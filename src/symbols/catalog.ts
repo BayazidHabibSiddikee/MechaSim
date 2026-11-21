@@ -1,0 +1,1014 @@
+import { CircuitComponent, DomainMode, Point, PortDef, PortSide, WorldPort } from '../types/circuit';
+
+export interface SymbolDefinition {
+  id: string;
+  name: string;
+  shortName: string;
+  domain: DomainMode;
+  category: string;
+  ports: PortDef[];
+  defaults: Record<string, number | string | boolean>;
+  defaultSize?: [number, number];
+}
+
+export const SYMBOL_LIST: SymbolDefinition[] = [
+  // ==================== HYDRAULIC ====================
+  // Sources
+  {
+    id: 'gear_pump',
+    name: 'Gear Pump',
+    shortName: 'Gear Pump',
+    domain: 'hydraulic',
+    category: 'Sources',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { running: true, pressure_max: 150, flow_rate: 30, rpm: 1500 },
+  },
+  {
+    id: 'pump',
+    name: 'Fixed Displacement Pump',
+    shortName: 'Fixed Pump',
+    domain: 'hydraulic',
+    category: 'Sources',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { running: true, pressure_max: 200, flow_rate: 20, rpm: 1500 },
+  },
+  {
+    id: 'pump_vane',
+    name: 'Vane Pump',
+    shortName: 'Vane Pump',
+    domain: 'hydraulic',
+    category: 'Sources',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { running: true, pressure_max: 175, flow_rate: 15, rpm: 1500 },
+  },
+  {
+    id: 'piston_pump',
+    name: 'Piston Pump',
+    shortName: 'Piston Pump',
+    domain: 'hydraulic',
+    category: 'Sources',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { running: true, pressure_max: 350, flow_rate: 40, rpm: 1500 },
+  },
+  {
+    id: 'variable_pump',
+    name: 'Variable Displacement Pump',
+    shortName: 'Var. Pump',
+    domain: 'hydraulic',
+    category: 'Sources',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { running: true, pressure_max: 250, flow_rate: 60, rpm: 1500 },
+  },
+  {
+    id: 'hydraulic_power_unit',
+    name: 'Hydraulic Power Unit',
+    shortName: 'Power Unit',
+    domain: 'hydraulic',
+    category: 'Sources',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { running: true, pressure_max: 160, flow_rate: 25, rpm: 1500 },
+    defaultSize: [96, 64],
+  },
+
+  // Actuators
+  {
+    id: 'cylinder_double',
+    name: 'Double-Acting Cylinder',
+    shortName: 'Double Cyl.',
+    domain: 'hydraulic',
+    category: 'Actuators',
+    ports: [
+      { side: 'bottom', label: 'A', offset: 0.25 },
+      { side: 'bottom', label: 'B', offset: 0.75 },
+    ],
+    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 4 },
+    defaultSize: [120, 60],
+  },
+  {
+    id: 'cylinder_single',
+    name: 'Single-Acting Cylinder',
+    shortName: 'Single Cyl.',
+    domain: 'hydraulic',
+    category: 'Actuators',
+    ports: [
+      { side: 'bottom', label: 'A', offset: 0.25 },
+      { side: 'bottom', label: 'T', offset: 0.75 },
+    ],
+    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 3, spring_k: 45 },
+    defaultSize: [120, 60],
+  },
+  {
+    id: 'cylinder_cushioned',
+    name: 'Cushioned Cylinder',
+    shortName: 'Cushioned Cyl.',
+    domain: 'hydraulic',
+    category: 'Actuators',
+    ports: [
+      { side: 'bottom', label: 'A', offset: 0.25 },
+      { side: 'bottom', label: 'B', offset: 0.75 },
+    ],
+    defaults: { bore: 63, stroke: 250, rod_diameter: 25, mass: 5 },
+    defaultSize: [120, 60],
+  },
+  {
+    id: 'cylinder_telescopic',
+    name: 'Telescopic Cylinder',
+    shortName: 'Telescopic',
+    domain: 'hydraulic',
+    category: 'Actuators',
+    ports: [
+      { side: 'bottom', label: 'A', offset: 0.25 },
+      { side: 'bottom', label: 'B', offset: 0.75 },
+    ],
+    defaults: { bore: 80, stroke: 400, stages: 3, mass: 8 },
+    defaultSize: [120, 60],
+  },
+  {
+    id: 'plunger_cylinder',
+    name: 'Plunger Cylinder',
+    shortName: 'Plunger Cyl.',
+    domain: 'hydraulic',
+    category: 'Actuators',
+    ports: [{ side: 'bottom', label: 'A' }],
+    defaults: { bore: 50, stroke: 200, mass: 5, spring_k: 35 },
+    defaultSize: [110, 60],
+  },
+  {
+    id: 'motor',
+    name: 'Hydraulic Motor',
+    shortName: 'Hyd. Motor',
+    domain: 'hydraulic',
+    category: 'Actuators',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { displacement: 25, rpm_max: 3000 },
+  },
+  {
+    id: 'motor_bi',
+    name: 'Reversible Motor',
+    shortName: 'Bi-Motor',
+    domain: 'hydraulic',
+    category: 'Actuators',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+    ],
+    defaults: { displacement: 25, rpm_max: 3000 },
+  },
+
+  // Directional Valves
+  {
+    id: 'valve_2_2',
+    name: '2/2 Way Valve',
+    shortName: '2/2 Valve',
+    domain: 'hydraulic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'bottom', label: 'P' },
+      { side: 'top', label: 'A' },
+    ],
+    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid' },
+    defaultSize: [96, 56],
+  },
+  {
+    id: 'valve_3_2',
+    name: '3/2 Way Valve',
+    shortName: '3/2 Valve',
+    domain: 'hydraulic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A' },
+    ],
+    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid' },
+    defaultSize: [96, 56],
+  },
+  {
+    id: 'valve_4_2',
+    name: '4/2 Way Valve',
+    shortName: '4/2 Valve',
+    domain: 'hydraulic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'top', label: 'A', offset: 0.3 },
+      { side: 'top', label: 'B', offset: 0.7 },
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+    ],
+    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid' },
+    defaultSize: [104, 56],
+  },
+  {
+    id: 'valve_4_3',
+    name: '4/3 Way Valve (Center Closed)',
+    shortName: '4/3 Valve',
+    domain: 'hydraulic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'top', label: 'A', offset: 0.3 },
+      { side: 'top', label: 'B', offset: 0.7 },
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+    ],
+    defaults: { actuated: false, valve_pos: 0, actuation: 'lever' },
+    defaultSize: [120, 56],
+  },
+  {
+    id: 'valve_5_2',
+    name: '5/2 Way Valve',
+    shortName: '5/2 Valve',
+    domain: 'hydraulic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'top', label: 'A', offset: 0.3 },
+      { side: 'top', label: 'B', offset: 0.7 },
+      { side: 'bottom', label: 'P', offset: 0.5 },
+      { side: 'bottom', label: 'R', offset: 0.2 },
+      { side: 'bottom', label: 'S', offset: 0.8 },
+    ],
+    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid' },
+    defaultSize: [112, 56],
+  },
+  {
+    id: 'valve_5_3',
+    name: '5/3 Way Valve',
+    shortName: '5/3 Valve',
+    domain: 'hydraulic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'top', label: 'A', offset: 0.3 },
+      { side: 'top', label: 'B', offset: 0.7 },
+      { side: 'bottom', label: 'P', offset: 0.5 },
+      { side: 'bottom', label: 'R', offset: 0.2 },
+      { side: 'bottom', label: 'S', offset: 0.8 },
+    ],
+    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid' },
+    defaultSize: [124, 56],
+  },
+
+  // Pressure & Flow Valves
+  {
+    id: 'check_valve',
+    name: 'Check Valve',
+    shortName: 'Check Valve',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+    ],
+    defaults: { cracking_pressure: 0.5 },
+  },
+  {
+    id: 'pilot_check_valve',
+    name: 'Pilot Check Valve',
+    shortName: 'Pilot Check',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+      { side: 'bottom', label: 'X' },
+    ],
+    defaults: { cracking_pressure: 0.5, pilot_pressure: 20 },
+  },
+  {
+    id: 'relief_valve',
+    name: 'Pressure Relief Valve',
+    shortName: 'Relief Valve',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { set_pressure: 120, flow_max: 50 },
+  },
+  {
+    id: 'pressure_reducer',
+    name: 'Pressure Reducing Valve',
+    shortName: 'Reducer',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'left', label: 'P' },
+      { side: 'right', label: 'A' },
+    ],
+    defaults: { set_pressure: 80, flow_max: 40 },
+  },
+  {
+    id: 'throttle',
+    name: 'Throttle Valve',
+    shortName: 'Throttle',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+    ],
+    defaults: { opening: 60, flow_max: 30 },
+  },
+  {
+    id: 'one_way_flow_control',
+    name: 'One-Way Flow Control',
+    shortName: 'Flow Control',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+    ],
+    defaults: { opening: 50, flow_max: 30 },
+  },
+
+  // Sensors
+  {
+    id: 'pressure_gauge',
+    name: 'Pressure Gauge',
+    shortName: 'Gauge',
+    domain: 'hydraulic',
+    category: 'Sensors',
+    ports: [{ side: 'bottom', label: 'P' }],
+    defaults: { range_max: 250 },
+    defaultSize: [64, 64],
+  },
+  {
+    id: 'bourdon_gauge',
+    name: 'Bourdon Pressure Gauge',
+    shortName: 'Bourdon',
+    domain: 'hydraulic',
+    category: 'Sensors',
+    ports: [{ side: 'bottom', label: 'P' }],
+    defaults: { range_max: 250 },
+    defaultSize: [64, 64],
+  },
+  {
+    id: 'flow_meter',
+    name: 'Flow Meter',
+    shortName: 'Flow Meter',
+    domain: 'hydraulic',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+    ],
+    defaults: { range_max: 100 },
+    defaultSize: [72, 56],
+  },
+  {
+    id: 'pressure_switch',
+    name: 'Pressure Switch',
+    shortName: 'Press. Switch',
+    domain: 'hydraulic',
+    category: 'Sensors',
+    ports: [
+      { side: 'bottom', label: 'P' },
+      { side: 'top', label: 'S' },
+    ],
+    defaults: { set_pressure: 100, hysteresis: 10 },
+    defaultSize: [68, 60],
+  },
+
+  // Accessories
+  {
+    id: 'tank',
+    name: 'Tank / Reservoir',
+    shortName: 'Tank',
+    domain: 'hydraulic',
+    category: 'Accessories',
+    ports: [{ side: 'top', label: 'T' }],
+    defaults: { volume: 50 },
+    defaultSize: [72, 52],
+  },
+  {
+    id: 'filter',
+    name: 'Hydraulic Filter',
+    shortName: 'Filter',
+    domain: 'hydraulic',
+    category: 'Accessories',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+    ],
+    defaults: { rating: 10 },
+    defaultSize: [72, 56],
+  },
+  {
+    id: 'accumulator',
+    name: 'Hydraulic Accumulator',
+    shortName: 'Accumulator',
+    domain: 'hydraulic',
+    category: 'Accessories',
+    ports: [{ side: 'bottom', label: 'P' }],
+    defaults: { volume: 1.0, pre_charge: 80 },
+    defaultSize: [60, 76],
+  },
+  {
+    id: 'heat_exchanger',
+    name: 'Cooler / Heat Exchanger',
+    shortName: 'Cooler',
+    domain: 'hydraulic',
+    category: 'Accessories',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+    ],
+    defaults: { power_kw: 5 },
+    defaultSize: [72, 56],
+  },
+
+  // ==================== PNEUMATIC ====================
+  {
+    id: 'compressor',
+    name: 'Air Compressor',
+    shortName: 'Compressor',
+    domain: 'pneumatic',
+    category: 'Sources',
+    ports: [{ side: 'top', label: 'P' }],
+    defaults: { running: true, pressure_max: 6, flow_rate: 500 },
+  },
+  {
+    id: 'air_supply',
+    name: 'Compressed Air Supply',
+    shortName: 'Air Supply',
+    domain: 'pneumatic',
+    category: 'Sources',
+    ports: [{ side: 'top', label: 'P' }],
+    defaults: { running: true, pressure: 6, flow_rate: 800 },
+    defaultSize: [64, 56],
+  },
+  {
+    id: 'air_service_unit',
+    name: 'Air Service Unit (FRL)',
+    shortName: 'FRL Unit',
+    domain: 'pneumatic',
+    category: 'Accessories',
+    ports: [
+      { side: 'left', label: 'P' },
+      { side: 'right', label: 'A' },
+    ],
+    defaults: { set_pressure: 6 },
+    defaultSize: [96, 56],
+  },
+  {
+    id: 'silencer',
+    name: 'Exhaust Silencer',
+    shortName: 'Exhaust',
+    domain: 'pneumatic',
+    category: 'Accessories',
+    ports: [{ side: 'top', label: 'T' }],
+    defaults: {},
+    defaultSize: [56, 48],
+  },
+  {
+    id: 'pneu_cylinder_single',
+    name: 'Pneumatic Single-Acting Cyl.',
+    shortName: 'Pneu. Single',
+    domain: 'pneumatic',
+    category: 'Actuators',
+    ports: [{ side: 'bottom', label: 'A', offset: 0.25 }],
+    defaults: { bore: 40, stroke: 150, mass: 1.2, spring_k: 12 },
+    defaultSize: [120, 60],
+  },
+  {
+    id: 'pneu_cylinder_double',
+    name: 'Pneumatic Double-Acting Cyl.',
+    shortName: 'Pneu. Double',
+    domain: 'pneumatic',
+    category: 'Actuators',
+    ports: [
+      { side: 'bottom', label: 'A', offset: 0.25 },
+      { side: 'bottom', label: 'B', offset: 0.75 },
+    ],
+    defaults: { bore: 40, stroke: 150, rod_diameter: 16, mass: 1.5 },
+    defaultSize: [120, 60],
+  },
+  {
+    id: 'air_motor',
+    name: 'Pneumatic Air Motor',
+    shortName: 'Air Motor',
+    domain: 'pneumatic',
+    category: 'Actuators',
+    ports: [
+      { side: 'top', label: 'P' },
+      { side: 'bottom', label: 'T' },
+    ],
+    defaults: { displacement: 30, rpm_max: 6000 },
+  },
+  {
+    id: 'valve_3_2_unloaded',
+    name: '3/2 Pushbutton Valve',
+    shortName: '3/2 Pushbtn',
+    domain: 'pneumatic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A' },
+    ],
+    defaults: { actuated: false, valve_pos: 0, actuation: 'manual' },
+    defaultSize: [96, 56],
+  },
+  {
+    id: 'shuttle_valve',
+    name: 'Shuttle Valve (OR)',
+    shortName: 'Shuttle (OR)',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+      { side: 'top', label: 'C' },
+    ],
+    defaults: {},
+    defaultSize: [88, 56],
+  },
+  {
+    id: 'two_pressure_valve',
+    name: 'Two-Pressure Valve (AND)',
+    shortName: 'Two-Press (AND)',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'B' },
+      { side: 'top', label: 'C' },
+    ],
+    defaults: {},
+    defaultSize: [88, 56],
+  },
+  {
+    id: 'quick_exhaust',
+    name: 'Quick Exhaust Valve',
+    shortName: 'Quick Exhaust',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'left', label: 'P' },
+      { side: 'top', label: 'A' },
+      { side: 'right', label: 'R' },
+    ],
+    defaults: {},
+    defaultSize: [84, 56],
+  },
+
+  // ==================== ELECTRICAL ====================
+  {
+    id: 'dc_supply',
+    name: '24V DC Power Supply',
+    shortName: '24V DC',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [
+      { side: 'top', label: '+' },
+      { side: 'bottom', label: '-' },
+    ],
+    defaults: { voltage: 24, running: true },
+    defaultSize: [68, 60],
+  },
+  {
+    id: 'battery',
+    name: 'DC Battery',
+    shortName: 'Battery',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [
+      { side: 'top', label: '+' },
+      { side: 'bottom', label: '-' },
+    ],
+    defaults: { voltage: 12, running: true },
+    defaultSize: [68, 60],
+  },
+  {
+    id: 'ground',
+    name: '0V Ground',
+    shortName: '0V GND',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [{ side: 'top', label: 'G' }],
+    defaults: {},
+    defaultSize: [56, 48],
+  },
+  {
+    id: 'switch_toggle',
+    name: 'Toggle Switch (NO)',
+    shortName: 'Toggle SW',
+    domain: 'electrical',
+    category: 'Switches',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { actuated: false },
+    defaultSize: [80, 48],
+  },
+  {
+    id: 'switch_push',
+    name: 'Push Button (NO)',
+    shortName: 'Push NO',
+    domain: 'electrical',
+    category: 'Switches',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { actuated: false },
+    defaultSize: [80, 48],
+  },
+  {
+    id: 'switch_push_nc',
+    name: 'Push Button (NC)',
+    shortName: 'Push NC',
+    domain: 'electrical',
+    category: 'Switches',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { actuated: false },
+    defaultSize: [80, 48],
+  },
+  {
+    id: 'lamp',
+    name: 'Indicator Lamp',
+    shortName: 'Lamp',
+    domain: 'electrical',
+    category: 'Loads',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'K' },
+    ],
+    defaults: { color: '#f59e0b' },
+    defaultSize: [64, 56],
+  },
+  {
+    id: 'solenoid',
+    name: 'Valve Solenoid Coil',
+    shortName: 'Solenoid',
+    domain: 'electrical',
+    category: 'Loads',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'K' },
+    ],
+    defaults: { tag: 'Y1' },
+    defaultSize: [76, 52],
+  },
+  {
+    id: 'relay',
+    name: 'Relay Coil',
+    shortName: 'Relay',
+    domain: 'electrical',
+    category: 'Loads',
+    ports: [
+      { side: 'left', label: 'A1' },
+      { side: 'right', label: 'A2' },
+    ],
+    defaults: { tag: 'K1' },
+    defaultSize: [76, 52],
+  },
+  {
+    id: 'fuse',
+    name: 'Fuse',
+    shortName: 'Fuse',
+    domain: 'electrical',
+    category: 'Protection',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { rating_a: 5 },
+    defaultSize: [76, 44],
+  },
+
+  // ==================== DIGITAL & CONTROL ====================
+  {
+    id: 'and_gate',
+    name: 'AND Gate',
+    shortName: 'AND',
+    domain: 'digital',
+    category: 'Logic Gates',
+    ports: [
+      { side: 'left', label: 'A', offset: 0.3 },
+      { side: 'left', label: 'B', offset: 0.7 },
+      { side: 'right', label: 'Y' },
+    ],
+    defaults: {},
+    defaultSize: [84, 56],
+  },
+  {
+    id: 'or_gate',
+    name: 'OR Gate',
+    shortName: 'OR',
+    domain: 'digital',
+    category: 'Logic Gates',
+    ports: [
+      { side: 'left', label: 'A', offset: 0.3 },
+      { side: 'left', label: 'B', offset: 0.7 },
+      { side: 'right', label: 'Y' },
+    ],
+    defaults: {},
+    defaultSize: [84, 56],
+  },
+  {
+    id: 'not_gate',
+    name: 'NOT Gate',
+    shortName: 'NOT',
+    domain: 'digital',
+    category: 'Logic Gates',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'Y' },
+    ],
+    defaults: {},
+    defaultSize: [76, 52],
+  },
+  {
+    id: 'nand_gate',
+    name: 'NAND Gate',
+    shortName: 'NAND',
+    domain: 'digital',
+    category: 'Logic Gates',
+    ports: [
+      { side: 'left', label: 'A', offset: 0.3 },
+      { side: 'left', label: 'B', offset: 0.7 },
+      { side: 'right', label: 'Y' },
+    ],
+    defaults: {},
+    defaultSize: [84, 56],
+  },
+  {
+    id: 'nor_gate',
+    name: 'NOR Gate',
+    shortName: 'NOR',
+    domain: 'digital',
+    category: 'Logic Gates',
+    ports: [
+      { side: 'left', label: 'A', offset: 0.3 },
+      { side: 'left', label: 'B', offset: 0.7 },
+      { side: 'right', label: 'Y' },
+    ],
+    defaults: {},
+    defaultSize: [84, 56],
+  },
+  {
+    id: 'xor_gate',
+    name: 'XOR Gate',
+    shortName: 'XOR',
+    domain: 'digital',
+    category: 'Logic Gates',
+    ports: [
+      { side: 'left', label: 'A', offset: 0.3 },
+      { side: 'left', label: 'B', offset: 0.7 },
+      { side: 'right', label: 'Y' },
+    ],
+    defaults: {},
+    defaultSize: [84, 56],
+  },
+  {
+    id: 'timer',
+    name: 'On-Delay Timer',
+    shortName: 'Timer',
+    domain: 'digital',
+    category: 'Sequential',
+    ports: [
+      { side: 'left', label: 'IN' },
+      { side: 'right', label: 'OUT' },
+    ],
+    defaults: { delay_s: 2.0 },
+    defaultSize: [88, 56],
+  },
+  {
+    id: 'sr_latch',
+    name: 'SR Latch',
+    shortName: 'SR Latch',
+    domain: 'digital',
+    category: 'Sequential',
+    ports: [
+      { side: 'left', label: 'S', offset: 0.3 },
+      { side: 'left', label: 'R', offset: 0.7 },
+      { side: 'right', label: 'Q' },
+    ],
+    defaults: {},
+    defaultSize: [88, 56],
+  },
+  {
+    id: 'plc',
+    name: 'PLC Controller',
+    shortName: 'PLC',
+    domain: 'digital',
+    category: 'Controllers',
+    ports: [
+      { side: 'left', label: 'I1', offset: 0.3 },
+      { side: 'left', label: 'I2', offset: 0.7 },
+      { side: 'right', label: 'Q1', offset: 0.3 },
+      { side: 'right', label: 'Q2', offset: 0.7 },
+    ],
+    defaults: { logic: 'AND' },
+    defaultSize: [100, 68],
+  },
+];
+
+export const SYMBOL_MAP: Record<string, SymbolDefinition> = Object.fromEntries(
+  SYMBOL_LIST.map((s) => [s.id, s])
+);
+
+export const DIRECTIONAL_VALVE_TYPES = new Set([
+  'valve_2_2',
+  'valve_3_2',
+  'valve_3_2_unloaded',
+  'valve_4_2',
+  'valve_4_3',
+  'valve_5_2',
+  'valve_5_3',
+]);
+
+export const THREE_POS_VALVE_TYPES = new Set(['valve_4_3', 'valve_5_3']);
+
+export const INTERACTIVE_SWITCH_TYPES = new Set([
+  'switch_toggle',
+  'switch_push',
+  'switch_push_nc',
+]);
+
+export const PRESSURE_SOURCE_TYPES = new Set([
+  'gear_pump',
+  'pump',
+  'pump_vane',
+  'piston_pump',
+  'variable_pump',
+  'hydraulic_power_unit',
+  'compressor',
+  'air_supply',
+]);
+
+export const DRAIN_TYPES = new Set(['tank', 'silencer']);
+
+export const CYLINDER_TYPES = new Set([
+  'cylinder_single',
+  'cylinder_double',
+  'cylinder_cushioned',
+  'cylinder_telescopic',
+  'plunger_cylinder',
+  'pneu_cylinder_single',
+  'pneu_cylinder_double',
+]);
+
+export const MOTOR_TYPES = new Set(['motor', 'motor_bi', 'air_motor']);
+
+export const GAUGE_TYPES = new Set(['pressure_gauge', 'bourdon_gauge', 'pressure_switch']);
+
+export const ELECTRICAL_TYPES = new Set([
+  'dc_supply',
+  'battery',
+  'ground',
+  'switch_toggle',
+  'switch_push',
+  'switch_push_nc',
+  'lamp',
+  'solenoid',
+  'relay',
+  'fuse',
+]);
+
+export const DIGITAL_TYPES = new Set([
+  'and_gate',
+  'or_gate',
+  'not_gate',
+  'nand_gate',
+  'nor_gate',
+  'xor_gate',
+  'timer',
+  'sr_latch',
+  'plc',
+]);
+
+export function isActuatable(type: string): boolean {
+  return DIRECTIONAL_VALVE_TYPES.has(type) || INTERACTIVE_SWITCH_TYPES.has(type);
+}
+
+/**
+ * Compute rotated world-space port coordinates for a component.
+ * Guarantees ports, hitboxes, and rendered SVG symbols stay 100% aligned at any rotation.
+ */
+export function getComponentPorts(comp: CircuitComponent): WorldPort[] {
+  const def = SYMBOL_MAP[comp.type];
+  const portDefs: PortDef[] = def?.ports ?? [
+    { side: 'top', label: 'A' },
+    { side: 'bottom', label: 'B' },
+  ];
+
+  const { x, y, width: w, height: h } = comp;
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const rad = ((comp.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+
+  return portDefs.map((pd) => {
+    const frac = pd.offset ?? 0.5;
+    let lx = cx;
+    let ly = cy;
+    switch (pd.side) {
+      case 'top':
+        lx = x + w * frac;
+        ly = y;
+        break;
+      case 'bottom':
+        lx = x + w * frac;
+        ly = y + h;
+        break;
+      case 'left':
+        lx = x;
+        ly = y + h * frac;
+        break;
+      case 'right':
+        lx = x + w;
+        ly = y + h * frac;
+        break;
+    }
+
+    // Rotate around component center
+    const dx = lx - cx;
+    const dy = ly - cy;
+    const wx = cx + dx * cos - dy * sin;
+    const wy = cy + dx * sin + dy * cos;
+
+    return {
+      compId: comp.id,
+      side: pd.side,
+      label: pd.label,
+      key: `${pd.side}:${pd.label}`,
+      pos: { x: Math.round(wx * 100) / 100, y: Math.round(wy * 100) / 100 },
+    };
+  });
+}
+
+/** Resolve a port reference (supports both new label/key and legacy side strings from FluidSim Linux JSON). */
+export function findPortOnComponent(comp: CircuitComponent, portRef: string): WorldPort | null {
+  const ports = getComponentPorts(comp);
+  if (!ports.length) return null;
+  return (
+    ports.find((p) => p.label === portRef) ||
+    ports.find((p) => p.key === portRef) ||
+    ports.find((p) => p.side === portRef) ||
+    ports[0]
+  );
+}
+
+/**
+ * Clean orthogonal L/Z wire routing with NO coordinate clamping bug (supports negative coordinates cleanly).
+ */
+export function routeOrthogonalWire(p1: Point, p2: Point, s1?: PortSide, s2?: PortSide): Point[] {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+
+  if (Math.abs(dx) < 2 || Math.abs(dy) < 2) {
+    return [p1, p2];
+  }
+
+  const verticalFirst =
+    s1 === 'top' || s1 === 'bottom'
+      ? true
+      : s1 === 'left' || s1 === 'right'
+        ? false
+        : Math.abs(dy) >= Math.abs(dx);
+
+  // If both ports are vertical (top/bottom) and not aligned, use a clean 3-segment Z-route
+  if ((s1 === 'top' || s1 === 'bottom') && (s2 === 'top' || s2 === 'bottom')) {
+    const midY = Math.round((p1.y + p2.y) / 2);
+    return [p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2];
+  }
+
+  // If both ports are horizontal (left/right), use a clean Z-route
+  if ((s1 === 'left' || s1 === 'right') && (s2 === 'left' || s2 === 'right')) {
+    const midX = Math.round((p1.x + p2.x) / 2);
+    return [p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2];
+  }
+
+  if (verticalFirst) {
+    return [p1, { x: p1.x, y: p2.y }, p2];
+  }
+  return [p1, { x: p2.x, y: p1.y }, p2];
+}

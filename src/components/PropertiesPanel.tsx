@@ -1,0 +1,531 @@
+import React from 'react';
+import { RotateCw, Trash2, Zap } from 'lucide-react';
+import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
+import {
+  CYLINDER_TYPES,
+  DIRECTIONAL_VALVE_TYPES,
+  DRAIN_TYPES,
+  ELECTRICAL_TYPES,
+  GAUGE_TYPES,
+  INTERACTIVE_SWITCH_TYPES,
+  MOTOR_TYPES,
+  PRESSURE_SOURCE_TYPES,
+  SYMBOL_MAP,
+  THREE_POS_VALVE_TYPES,
+  isActuatable,
+} from '../symbols/catalog';
+
+interface PropertiesPanelProps {
+  component: CircuitComponent | null;
+  connection: CircuitConnection | null;
+  simState?: ComponentSimState;
+  simRunning: boolean;
+  onUpdateField: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
+  onUpdateProperty: (compId: string, key: string, value: number | string | boolean) => void;
+  onToggleActuation: (compId: string) => void;
+  onRotate: () => void;
+  onDelete: () => void;
+}
+
+/**
+ * Non-destructive Properties Panel:
+ * Never tears down inputs during simulation ticks, keeping focus stable while
+ * updating live pressure/position/RPM readouts in tabular monospace figures.
+ */
+export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
+  component,
+  connection,
+  simState,
+  simRunning,
+  onUpdateField,
+  onUpdateProperty,
+  onToggleActuation,
+  onRotate,
+  onDelete,
+}) => {
+  if (!component && connection) {
+    return (
+      <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full p-4">
+        <h2 className="text-sm font-semibold text-slate-200 mb-1">Wire Connection</h2>
+        <p className="text-xs text-slate-400 mb-4 font-mono">
+          Port {connection.from_port} → Port {connection.to_port}
+        </p>
+        <button
+          type="button"
+          onClick={onDelete}
+          className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-colors cursor-pointer"
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          Delete Wire
+        </button>
+      </aside>
+    );
+  }
+
+  if (!component) {
+    return (
+      <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full p-4">
+        <h2 className="text-sm font-semibold text-slate-200 mb-2">Properties</h2>
+        <p className="text-xs text-slate-400 leading-relaxed mb-4">
+          Select a component on the canvas to inspect parameters, rotate, or watch live simulation values.
+        </p>
+        <div className="border-t border-[#2B313C] pt-3 space-y-2 text-xs text-slate-400">
+          <div className="font-medium text-slate-300">Quick Workflow</div>
+          <p>1. Press <span className="font-mono text-slate-200">F5</span> or click Start to run physics.</p>
+          <p>2. Use <span className="font-mono text-slate-200">Actuate (A)</span> or double-click any directional valve or switch to toggle it.</p>
+          <p>3. Use <span className="font-mono text-slate-200">Wire (W)</span> to connect ports. Drag symbols from the left panel to add parts.</p>
+        </div>
+      </aside>
+    );
+  }
+
+  const def = SYMBOL_MAP[component.type];
+  const props = component.properties;
+  const actuatable = isActuatable(component.type);
+  const is3Pos = THREE_POS_VALVE_TYPES.has(component.type);
+
+  return (
+    <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full overflow-y-auto">
+      {/* Header */}
+      <div className="p-3.5 border-b border-[#2B313C]">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-slate-100 truncate">
+              {def?.name ?? component.type}
+            </h2>
+            <div className="text-[11px] text-slate-500 mt-0.5 capitalize">
+              {def?.domain ?? 'fluid'} · {def?.category ?? 'component'}
+            </div>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onRotate}
+              title="Rotate 90° (R)"
+              className="p-1.5 rounded bg-[#232933] text-slate-300 hover:bg-[#2F3746] hover:text-white transition-colors cursor-pointer"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onDelete}
+              title="Delete (Del)"
+              className="p-1.5 rounded bg-[#232933] text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Direct Actuation Control for Valves & Switches */}
+        {actuatable && (
+          <div className="mt-3">
+            {is3Pos ? (
+              <div className="grid grid-cols-3 gap-1 p-0.5 bg-[#13161C] rounded-md border border-[#2B313C]">
+                {[
+                  { val: 1, label: 'Extend' },
+                  { val: 0, label: 'Center' },
+                  { val: -1, label: 'Retract' },
+                ].map((opt) => {
+                  const cur = Number(props.valve_pos ?? 0);
+                  const active = cur === opt.val;
+                  return (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() => {
+                        onUpdateProperty(component.id, 'valve_pos', opt.val);
+                        onUpdateProperty(component.id, 'actuated', opt.val !== 0);
+                      }}
+                      className={`py-1.5 text-[11px] font-medium rounded transition-colors cursor-pointer ${
+                        active ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onToggleActuation(component.id)}
+                className={`w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+                  props.actuated
+                    ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                    : 'bg-[#232933] border-[#333C4A] text-slate-200 hover:border-sky-500'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                {props.actuated ? 'Actuated — Click to Release' : 'Neutral — Click to Actuate'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Live Simulation Values */}
+      {simState && (
+        <div className="p-3.5 border-b border-[#2B313C] bg-[#161A20]">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-semibold text-sky-400">Live Simulation</span>
+            <span className="text-[11px] font-mono text-slate-500">
+              {simRunning ? 'Active' : 'Paused'}
+            </span>
+          </div>
+          <div className="space-y-1.5 text-xs">
+            {CYLINDER_TYPES.has(component.type) && (
+              <>
+                <LiveRow label="Extension" value={`${Math.round((simState.position ?? 0) * 100)}%`} />
+                <LiveRow label="Port A Pressure" value={`${(simState.pressureA ?? 0).toFixed(1)} bar`} />
+                {component.type !== 'cylinder_single' &&
+                  component.type !== 'plunger_cylinder' &&
+                  component.type !== 'pneu_cylinder_single' && (
+                    <LiveRow label="Port B Pressure" value={`${(simState.pressureB ?? 0).toFixed(1)} bar`} />
+                  )}
+              </>
+            )}
+            {DIRECTIONAL_VALVE_TYPES.has(component.type) && (
+              <>
+                <LiveRow
+                  label="Spool State"
+                  value={
+                    simState.valvePos === 1
+                      ? 'Actuated (P→A)'
+                      : simState.valvePos === -1
+                        ? 'Reverse (P→B)'
+                        : 'Neutral'
+                  }
+                />
+                <LiveRow label="Port P" value={`${(simState.portPressures.P ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Port A" value={`${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
+                {simState.portPressures.B !== undefined && (
+                  <LiveRow label="Port B" value={`${(simState.portPressures.B ?? 0).toFixed(1)} bar`} />
+                )}
+              </>
+            )}
+            {PRESSURE_SOURCE_TYPES.has(component.type) && (
+              <>
+                <LiveRow label="Outlet Pressure" value={`${(simState.reading ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
+              </>
+            )}
+            {GAUGE_TYPES.has(component.type) && (
+              <>
+                <LiveRow label="Reading" value={`${(simState.reading ?? 0).toFixed(1)} bar`} />
+                {component.type === 'pressure_switch' && (
+                  <LiveRow label="Contact" value={simState.open ? 'Triggered' : 'Open'} />
+                )}
+              </>
+            )}
+            {component.type === 'flow_meter' && (
+              <LiveRow label="Measured Flow" value={`${(simState.reading ?? 0).toFixed(1)} L/min`} />
+            )}
+            {component.type === 'relief_valve' && (
+              <>
+                <LiveRow label="Line Pressure" value={`${(simState.pressureA ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Relief State" value={simState.open ? 'Venting' : 'Seated'} />
+              </>
+            )}
+            {MOTOR_TYPES.has(component.type) && (
+              <>
+                <LiveRow label="Speed" value={`${simState.speed ?? 0} RPM`} />
+                <LiveRow label="Torque" value={`${(simState.torque ?? 0).toFixed(1)} Nm`} />
+              </>
+            )}
+            {DRAIN_TYPES.has(component.type) && (
+              <LiveRow label="Pressure" value="0.0 bar (Atm)" />
+            )}
+            {(ELECTRICAL_TYPES.has(component.type) || simState.logicOut !== undefined) && (
+              <>
+                {simState.voltage !== undefined && (
+                  <LiveRow label="Voltage" value={`${simState.voltage.toFixed(1)} V`} />
+                )}
+                {simState.energized !== undefined && (
+                  <LiveRow label="State" value={simState.energized ? 'Energized' : 'Off'} />
+                )}
+                {simState.logicOut !== undefined && (
+                  <LiveRow label="Logic Output" value={simState.logicOut ? 'HIGH (1)' : 'LOW (0)'} />
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Geometry & Identity */}
+      <div className="p-3.5 border-b border-[#2B313C] space-y-2.5">
+        <div className="text-xs font-semibold text-slate-300">Geometry</div>
+        <FieldRow label="Name">
+          <input
+            type="text"
+            value={component.name}
+            onChange={(e) => onUpdateField(component.id, 'name', e.target.value)}
+            className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+          />
+        </FieldRow>
+        <div className="grid grid-cols-2 gap-2">
+          <FieldRow label="X">
+            <input
+              type="number"
+              step={20}
+              value={Math.round(component.x)}
+              onChange={(e) => onUpdateField(component.id, 'x', Number(e.target.value) || 0)}
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
+            />
+          </FieldRow>
+          <FieldRow label="Y">
+            <input
+              type="number"
+              step={20}
+              value={Math.round(component.y)}
+              onChange={(e) => onUpdateField(component.id, 'y', Number(e.target.value) || 0)}
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
+            />
+          </FieldRow>
+        </div>
+        <FieldRow label="Rotation">
+          <div className="grid grid-cols-4 gap-1">
+            {[0, 90, 180, 270].map((deg) => (
+              <button
+                key={deg}
+                type="button"
+                onClick={() => onUpdateField(component.id, 'rotation', deg)}
+                className={`py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer ${
+                  (component.rotation || 0) === deg
+                    ? 'bg-sky-600/20 border-sky-500 text-sky-300'
+                    : 'bg-[#13161C] border-[#2E3542] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {deg}°
+              </button>
+            ))}
+          </div>
+        </FieldRow>
+      </div>
+
+      {/* Type-Specific Parameters */}
+      <div className="p-3.5 space-y-2.5">
+        <div className="text-xs font-semibold text-slate-300">Parameters</div>
+
+        {PRESSURE_SOURCE_TYPES.has(component.type) && (
+          <>
+            <CheckboxRow
+              label="Running"
+              checked={props.running !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'running', v)}
+            />
+            <NumberRow
+              label={component.type === 'air_supply' ? 'Supply Pressure (bar)' : 'Max Pressure (bar)'}
+              value={Number(props.pressure ?? props.pressure_max ?? (component.type === 'compressor' || component.type === 'air_supply' ? 6 : 150))}
+              min={0}
+              max={component.type === 'compressor' || component.type === 'air_supply' ? 30 : 500}
+              step={1}
+              onChange={(v) =>
+                onUpdateProperty(
+                  component.id,
+                  component.type === 'air_supply' ? 'pressure' : 'pressure_max',
+                  v
+                )
+              }
+            />
+            <NumberRow
+              label="Flow Rate (L/min)"
+              value={Number(props.flow_rate ?? 30)}
+              min={0}
+              max={2000}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'flow_rate', v)}
+            />
+          </>
+        )}
+
+        {CYLINDER_TYPES.has(component.type) && (
+          <>
+            <NumberRow
+              label="Bore Diameter (mm)"
+              value={Number(props.bore ?? 50)}
+              min={10}
+              max={400}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'bore', v)}
+            />
+            <NumberRow
+              label="Stroke Length (mm)"
+              value={Number(props.stroke ?? 200)}
+              min={20}
+              max={2000}
+              step={10}
+              onChange={(v) => onUpdateProperty(component.id, 'stroke', v)}
+            />
+            <NumberRow
+              label="Load Mass (kg)"
+              value={Number(props.mass ?? 4)}
+              min={0.5}
+              max={500}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'mass', v)}
+            />
+          </>
+        )}
+
+        {(component.type === 'relief_valve' ||
+          component.type === 'pressure_reducer' ||
+          component.type === 'air_service_unit' ||
+          component.type === 'pressure_switch') && (
+          <NumberRow
+            label="Set Pressure (bar)"
+            value={Number(props.set_pressure ?? 100)}
+            min={1}
+            max={400}
+            step={5}
+            onChange={(v) => onUpdateProperty(component.id, 'set_pressure', v)}
+          />
+        )}
+
+        {(component.type === 'throttle' || component.type === 'one_way_flow_control') && (
+          <div className="space-y-1">
+            <div className="flex justify-between text-xs">
+              <span className="text-slate-400">Throttle Opening</span>
+              <span className="font-mono tabular-nums text-slate-200">{Number(props.opening ?? 50)}%</span>
+            </div>
+            <input
+              type="range"
+              min={5}
+              max={100}
+              step={5}
+              value={Number(props.opening ?? 50)}
+              onChange={(e) => onUpdateProperty(component.id, 'opening', Number(e.target.value))}
+              className="w-full accent-sky-500 cursor-pointer"
+            />
+          </div>
+        )}
+
+        {(component.type === 'pressure_gauge' || component.type === 'bourdon_gauge') && (
+          <NumberRow
+            label="Max Scale (bar)"
+            value={Number(props.range_max ?? 250)}
+            min={5}
+            max={1000}
+            step={10}
+            onChange={(v) => onUpdateProperty(component.id, 'range_max', v)}
+          />
+        )}
+
+        {(component.type === 'dc_supply' || component.type === 'battery') && (
+          <>
+            <CheckboxRow
+              label="Power On"
+              checked={props.running !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'running', v)}
+            />
+            <NumberRow
+              label="Voltage (V DC)"
+              value={Number(props.voltage ?? 24)}
+              min={0}
+              max={240}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'timer' && (
+          <NumberRow
+            label="On-Delay (seconds)"
+            value={Number(props.delay_s ?? 2.0)}
+            min={0.2}
+            max={30}
+            step={0.2}
+            onChange={(v) => onUpdateProperty(component.id, 'delay_s', v)}
+          />
+        )}
+
+        {component.type === 'plc' && (
+          <FieldRow label="Program Logic">
+            <select
+              value={String(props.logic ?? 'AND')}
+              onChange={(e) => onUpdateProperty(component.id, 'logic', e.target.value)}
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+            >
+              <option value="AND">AND (I1 &amp; I2)</option>
+              <option value="OR">OR (I1 | I2)</option>
+              <option value="XOR">XOR (I1 ^ I2)</option>
+            </select>
+          </FieldRow>
+        )}
+
+        {!PRESSURE_SOURCE_TYPES.has(component.type) &&
+          !CYLINDER_TYPES.has(component.type) &&
+          !GAUGE_TYPES.has(component.type) &&
+          !INTERACTIVE_SWITCH_TYPES.has(component.type) &&
+          !DIRECTIONAL_VALVE_TYPES.has(component.type) &&
+          component.type !== 'relief_valve' &&
+          component.type !== 'pressure_reducer' &&
+          component.type !== 'air_service_unit' &&
+          component.type !== 'throttle' &&
+          component.type !== 'one_way_flow_control' &&
+          component.type !== 'dc_supply' &&
+          component.type !== 'battery' &&
+          component.type !== 'timer' &&
+          component.type !== 'plc' && (
+            <p className="text-xs text-slate-500">No configurable parameters for this component.</p>
+          )}
+      </div>
+    </aside>
+  );
+};
+
+const FieldRow: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <label className="block space-y-1">
+    <span className="text-[11px] text-slate-400">{label}</span>
+    {children}
+  </label>
+);
+
+const NumberRow: React.FC<{
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (v: number) => void;
+}> = ({ label, value, min, max, step = 1, onChange }) => (
+  <FieldRow label={label}>
+    <input
+      type="number"
+      value={value}
+      min={min}
+      max={max}
+      step={step}
+      onChange={(e) => {
+        const parsed = Number(e.target.value);
+        if (!Number.isNaN(parsed)) onChange(parsed);
+      }}
+      className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
+    />
+  </FieldRow>
+);
+
+const CheckboxRow: React.FC<{
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}> = ({ label, checked, onChange }) => (
+  <label className="flex items-center justify-between py-1 cursor-pointer">
+    <span className="text-xs text-slate-300">{label}</span>
+    <input
+      type="checkbox"
+      checked={checked}
+      onChange={(e) => onChange(e.target.checked)}
+      className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
+    />
+  </label>
+);
+
+const LiveRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
+  <div className="flex items-center justify-between">
+    <span className="text-slate-400">{label}</span>
+    <span className="font-mono tabular-nums font-medium text-slate-100">{value}</span>
+  </div>
+);

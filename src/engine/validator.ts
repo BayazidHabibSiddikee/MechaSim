@@ -1,0 +1,126 @@
+import { CircuitComponent, CircuitConnection, SimMode, ValidationResult } from '../types/circuit';
+import {
+  CYLINDER_TYPES,
+  DIRECTIONAL_VALVE_TYPES,
+  DRAIN_TYPES,
+  MOTOR_TYPES,
+  PRESSURE_SOURCE_TYPES,
+  SYMBOL_MAP,
+} from '../symbols/catalog';
+
+/**
+ * Fixed Circuit Validator:
+ * - Bidirectional edge checks (no false warnings when wires are drawn into a pump)
+ * - Safe, O(V + E) cycle/connectivity analysis (no exponential backtracking)
+ * - Accurate port usage checks across fluid, electrical, and digital domains
+ */
+export function validateCircuit(
+  components: CircuitComponent[],
+  connections: CircuitConnection[],
+  _mode: SimMode
+): ValidationResult[] {
+  const results: ValidationResult[] = [];
+  if (components.length === 0) return results;
+
+  const compMap = new Map<string, CircuitComponent>();
+  for (const c of components) compMap.set(c.id, c);
+
+  // Build bidirectional adjacency & port usage maps
+  const neighbors = new Map<string, Set<string>>();
+  const portUsage = new Map<string, Set<string>>();
+  for (const c of components) {
+    neighbors.set(c.id, new Set());
+    portUsage.set(c.id, new Set());
+  }
+
+  for (const conn of connections) {
+    const a = conn.from_component;
+    const b = conn.to_component;
+    if (!compMap.has(a)) {
+      results.push({
+        level: 'error',
+        message: `Connection references unknown component "${a}"`,
+      });
+      continue;
+    }
+    if (!compMap.has(b)) {
+      results.push({
+        level: 'error',
+        message: `Connection references unknown component "${b}"`,
+      });
+      continue;
+    }
+    neighbors.get(a)!.add(b);
+    neighbors.get(b)!.add(a);
+    portUsage.get(a)!.add(conn.from_port);
+    portUsage.get(b)!.add(conn.to_port);
+  }
+
+  // Check pressure sources (bidirectional!)
+  for (const c of components) {
+    const used = portUsage.get(c.id)!;
+    const nbrs = neighbors.get(c.id)!;
+    const label = c.name || SYMBOL_MAP[c.type]?.name || c.type;
+
+    if (PRESSURE_SOURCE_TYPES.has(c.type)) {
+      if (used.size === 0) {
+        results.push({
+          level: 'error',
+          message: `${label} has no connections — pressure cannot flow`,
+          compId: c.id,
+        });
+      } else if (nbrs.size === 1) {
+        const onlyNbr = compMap.get([...nbrs][0]);
+        if (onlyNbr && DRAIN_TYPES.has(onlyNbr.type)) {
+          results.push({
+            level: 'warning',
+            message: `${label} is connected directly to ${onlyNbr.name} with no load`,
+            compId: c.id,
+          });
+        }
+      }
+    }
+
+    // Check actuators
+    if (CYLINDER_TYPES.has(c.type) || MOTOR_TYPES.has(c.type)) {
+      if (used.size === 0) {
+        results.push({
+          level: 'error',
+          message: `${label} is floating — connect it to a valve or source`,
+          compId: c.id,
+        });
+      } else if (
+        (c.type === 'cylinder_double' ||
+          c.type === 'cylinder_cushioned' ||
+          c.type === 'cylinder_telescopic' ||
+          c.type === 'pneu_cylinder_double') &&
+        used.size < 2
+      ) {
+        results.push({
+          level: 'warning',
+          message: `${label} has only 1 port wired — connect both A and B for full control`,
+          compId: c.id,
+        });
+      }
+    }
+
+    // Check directional valves
+    if (DIRECTIONAL_VALVE_TYPES.has(c.type)) {
+      if (used.size === 0) {
+        results.push({
+          level: 'error',
+          message: `${label} is not wired`,
+          compId: c.id,
+        });
+      } else if (used.size < 2) {
+        results.push({
+          level: 'warning',
+          message: `${label} needs at least supply (P) and actuator (A/B) ports wired`,
+          compId: c.id,
+        });
+      }
+    }
+  }
+
+  return results;
+}

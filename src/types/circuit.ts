@@ -1,0 +1,109 @@
+export type DomainMode = 'hydraulic' | 'pneumatic' | 'electrical' | 'digital';
+export type SimMode = 'hydraulic' | 'pneumatic';
+export type ToolId = 'select' | 'wire' | 'place' | 'delete' | 'toggle';
+export type PortSide = 'top' | 'right' | 'bottom' | 'left';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+export interface PortDef {
+  side: PortSide;
+  label: string;
+  /** Optional fractional offset along that side (0.5 = center, 0.25 / 0.75 for dual ports on one side) */
+  offset?: number;
+}
+
+export interface WorldPort {
+  compId: string;
+  side: PortSide;
+  label: string;
+  key: string; // unique per port on component: `${side}:${label}`
+  pos: Point;
+}
+
+export interface CircuitComponent {
+  id: string;
+  type: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number; // 0 | 90 | 180 | 270
+  properties: Record<string, number | string | boolean>;
+}
+
+export interface CircuitConnection {
+  id: string;
+  from_component: string;
+  from_port: string; // port label or side (we normalize cleanly)
+  to_component: string;
+  to_port: string;
+  points: Point[];
+}
+
+export interface CircuitData {
+  name?: string;
+  mode?: SimMode;
+  components: CircuitComponent[];
+  connections: CircuitConnection[];
+}
+
+export interface ComponentSimState {
+  /** Normalized cylinder extension 0..1 */
+  position?: number;
+  velocity?: number;
+  /** Gauge pressure in bar on each port label */
+  portPressures: Record<string, number>;
+  /** Convenience bar readings */
+  pressureA?: number;
+  pressureB?: number;
+  /** Gauge / flow readings */
+  reading?: number;
+  flowRate?: number;
+  /** Directional valve state: 0 = neutral, 1 = actuated (+1), -1 = reverse (-1 for 4/3, 5/3) */
+  valvePos?: number;
+  actuated?: boolean;
+  /** Relief / check valve open state */
+  open?: boolean;
+  /** Motor rotation state */
+  speed?: number;
+  torque?: number;
+  angle?: number;
+  /** Tank level 0..1 */
+  level?: number;
+  /** Electrical / Digital states */
+  voltage?: number;
+  energized?: boolean;
+  logicOut?: boolean;
+  portVoltages?: Record<string, number>;
+  portLogic?: Record<string, boolean>;
+  timerAcc?: number;
+  count?: number;
+  prevClk?: boolean;
+}
+
+export interface SimulationSnapshot {
+  time: number;
+  componentStates: Record<string, ComponentSimState>;
+  /** Pressurized/energized state per connection ID */
+  connectionStates: Record<
+    string,
+    {
+      pressureBar: number;
+      energized: boolean;
+      flowing: boolean;
+      domain: 'fluid' | 'electrical' | 'digital';
+    }
+  >;
+}
+
+export type ValidationLevel = 'error' | 'warning' | 'info';
+
+export interface ValidationResult {
+  level: ValidationLevel;
+  message: string;
+  compId?: string;
+}
