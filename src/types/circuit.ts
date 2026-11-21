@@ -68,6 +68,8 @@ export interface ComponentSimState {
   flowRate?: number;
   /** Relief valve bypass flow to tank in L/min */
   reliefFlowLpm?: number;
+  /** Normalized relief valve poppet lift (0 = seated, 1 = nominal full override opening) */
+  valveOpening?: number;
   /** Directional valve state: 0 = neutral, 1 = actuated (+1), -1 = reverse (-1 for 4/3, 5/3) */
   valvePos?: number;
   actuated?: boolean;

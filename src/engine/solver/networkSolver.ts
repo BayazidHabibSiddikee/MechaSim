@@ -25,6 +25,12 @@ export interface FluidBranch {
   setBar?: number;
   /** Rated maximum flow (L/min) */
   flowMax?: number;
+  /** Optional proportional override pressure band above set pressure (bar) for relief valves */
+  overrideBand?: number;
+  /** Optional reseat hysteresis pressure band below set pressure (bar) for relief valves */
+  hysteresisBar?: number;
+  /** Optional dynamic poppet response time constant (ms) for relief valves */
+  responseMs?: number;
   /** Allow reverse conduction (V -> U) */
   bidirectional?: boolean;
   /** Asymmetric reverse Kv (e.g. one-way flow control free bypass) */
@@ -54,6 +60,8 @@ export interface HydraulicNetworkTopology {
 export interface FluidSolverContext {
   /** Persisted gauge pressure (bar) per port key (`${compId}::${portLabel}`) across physics steps */
   portPressures: Map<string, number>;
+  /** Persisted dynamic poppet opening (0 = seated, 1 = nominal full override) per relief valve ID */
+  reliefLift: Map<string, number>;
 }
 
 export interface NetworkFlowAccumulators {
@@ -105,6 +113,7 @@ class UnionFind {
 export function createFluidSolverContext(): FluidSolverContext {
   return {
     portPressures: new Map<string, number>(),
+    reliefLift: new Map<string, number>(),
   };
 }
 
@@ -318,6 +327,10 @@ export function buildHydraulicTopology(
       const netU = getNet(c.id, 'P');
       const netV = getNet(c.id, 'T');
       if (netU >= 0 && netV >= 0 && netU !== netV) {
+        const setBar = Math.max(1, Number(c.properties.set_pressure ?? 120));
+        const overrideProp = Number(c.properties.override_band);
+        const hysteresisProp = Number(c.properties.hysteresis);
+        const responseProp = Number(c.properties.response_ms);
         branches.push({
           compId: c.id,
           compType: c.type,
@@ -325,8 +338,12 @@ export function buildHydraulicTopology(
           netV,
           kind: 'relief',
           kv: valveKv * 1.4,
-          setBar: Math.max(1, Number(c.properties.set_pressure ?? 120)),
+          setBar,
           flowMax: Math.max(5, Number(c.properties.flow_max ?? 50)),
+          overrideBand: Number.isFinite(overrideProp) && overrideProp > 0 ? overrideProp : undefined,
+          hysteresisBar:
+            Number.isFinite(hysteresisProp) && hysteresisProp >= 0 ? hysteresisProp : undefined,
+          responseMs: Number.isFinite(responseProp) && responseProp > 0 ? responseProp : undefined,
         });
       }
     } else if (c.type === 'pressure_reducer' || c.type === 'air_service_unit') {

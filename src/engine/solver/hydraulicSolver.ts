@@ -49,23 +49,152 @@ export function orificeFlowLpm(dpBar: number, kv: number): number {
   return Math.sign(dpBar) * q;
 }
 
+const RELIEF_MAX_OPENING = 2.5;
+const RELIEF_OPEN_TAU_S = 0.008;
+const RELIEF_CLOSE_TAU_S = 0.012;
+
+export interface ReliefValveStepResult {
+  /** Normalized poppet opening (0 = seated, 1 = nominal full override, up to 2.5 overload) */
+  opening: number;
+  /** Instantaneous bypass volumetric flow rate from P to T in L/min */
+  flowLpm: number;
+}
+
 /**
- * Proportional relief valve pressure-flow relationship:
- * - Seated (Q = 0) below set pressure P_set.
- * - Opens proportionally over the override band (max(2 bar, 4% of P_set)) and discharges
- *   turbulent bypass flow Q = Q_max * opening * sqrt(dP / P_set) into the return manifold.
+ * Computes the static spring-force equilibrium opening of a direct-acting spring-loaded
+ * pressure relief valve as a function of net pressure differential across the poppet
+ * (dP = P_in - P_tank, accounting for return-line backpressure on port T):
+ *   - Seated (x = 0) until driving pressure exceeds cracking set pressure P_set.
+ *   - Opens proportionally across the override band dP_override = max(2 bar, 4% of P_set).
+ *   - Includes realistic seat reseat hysteresis when closing to prevent valve chatter.
+ */
+export function reliefValveTargetOpening(
+  pUpstreamBar: number,
+  dpBar: number,
+  setPressureBar: number,
+  prevOpening = 0,
+  overrideBandBar?: number,
+  hysteresisBar?: number
+): number {
+  const setP = Math.max(0.5, setPressureBar);
+  const overrideBand =
+    overrideBandBar !== undefined && overrideBandBar > 0
+      ? overrideBandBar
+      : Math.max(2.0, setP * 0.04);
+  const hyst =
+    hysteresisBar !== undefined && hysteresisBar >= 0
+      ? Math.min(overrideBand * 0.5, hysteresisBar)
+      : Math.min(overrideBand * 0.25, Math.max(0.2, setP * 0.01));
+
+  // Net hydraulic force on the poppet opposes spring preload + return-port backpressure
+  const pDrive = Math.min(pUpstreamBar, dpBar);
+  if (dpBar <= 0) return 0;
+
+  if (pDrive > setP) {
+    return Math.min(RELIEF_MAX_OPENING, (pDrive - setP) / overrideBand);
+  }
+
+  // When already unseated, bleed smoothly shut across the reseat hysteresis band
+  if (prevOpening > 1e-4 && hyst > 1e-6) {
+    const pReseat = Math.max(0, setP - hyst);
+    if (pDrive > pReseat) {
+      const bleed = ((pDrive - pReseat) / hyst) * 0.05;
+      return Math.min(prevOpening, bleed);
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Pressure-dependent relief valve orifice discharge law (P -> T):
+ *   Q(x, dP) = Q_rated * x * sqrt(dP_eff / P_set)
+ * - Uses either an externally integrated dynamic poppet lift `openingOverride`
+ *   or evaluates the static proportional cracking/override opening when omitted.
+ * - Linearizes sqrt(dP) below 0.25 bar to preserve C1 smoothness near zero differential.
+ * - Strictly returns 0 L/min when dP <= 0 (e.g. blocked or backpressurized tank port).
  */
 export function reliefValveFlowLpm(
   pUpstreamBar: number,
   dpBar: number,
   setPressureBar: number,
-  flowMaxLpm: number
+  flowMaxLpm: number,
+  openingOverride?: number,
+  overrideBandBar?: number
 ): number {
   const setP = Math.max(0.5, setPressureBar);
-  const overrideBand = Math.max(2.0, setP * 0.04);
-  if (pUpstreamBar <= setP || dpBar <= 0) return 0;
-  const opening = Math.min(2.5, (pUpstreamBar - setP) / overrideBand);
-  return Math.max(0, flowMaxLpm) * opening * Math.sqrt(dpBar / setP);
+  if (dpBar <= 0 || flowMaxLpm <= 0) return 0;
+
+  const opening =
+    openingOverride !== undefined
+      ? Math.max(0, Math.min(RELIEF_MAX_OPENING, openingOverride))
+      : reliefValveTargetOpening(pUpstreamBar, dpBar, setP, 0, overrideBandBar, 0);
+
+  if (opening <= 1e-5) return 0;
+
+  const dpLin = 0.25;
+  const sqrtDp = dpBar < dpLin ? dpBar / Math.sqrt(dpLin) : Math.sqrt(dpBar);
+  return Math.max(0, flowMaxLpm) * opening * (sqrtDp / Math.sqrt(setP));
+}
+
+/**
+ * Integrates dynamic relief valve poppet/spool response over substep `h` (seconds)
+ * using unconditionally stable exponential relaxation with asymmetric opening/closing
+ * time constants, capturing transient pressure overshoot on rapid dead-heading and
+ * smooth pressure recovery when reseating.
+ */
+export function stepReliefValveDynamics(
+  pUpstreamBar: number,
+  pDownstreamBar: number,
+  setPressureBar: number,
+  flowMaxLpm: number,
+  prevOpening: number,
+  h: number,
+  options?: {
+    overrideBandBar?: number;
+    hysteresisBar?: number;
+    responseMs?: number;
+  }
+): ReliefValveStepResult {
+  const dp = pUpstreamBar - pDownstreamBar;
+  const targetOpening = reliefValveTargetOpening(
+    pUpstreamBar,
+    dp,
+    setPressureBar,
+    prevOpening,
+    options?.overrideBandBar,
+    options?.hysteresisBar
+  );
+
+  const openTau =
+    options?.responseMs !== undefined && options.responseMs > 0
+      ? options.responseMs / 1000
+      : RELIEF_OPEN_TAU_S;
+  const closeTau =
+    options?.responseMs !== undefined && options.responseMs > 0
+      ? (options.responseMs * 1.5) / 1000
+      : RELIEF_CLOSE_TAU_S;
+  const tau = targetOpening > prevOpening ? openTau : closeTau;
+
+  let nextOpening =
+    h > 0 && tau > 1e-6
+      ? targetOpening + (prevOpening - targetOpening) * Math.exp(-h / tau)
+      : targetOpening;
+
+  if (targetOpening === 0 && nextOpening < 1e-4) {
+    nextOpening = 0;
+  }
+
+  const flowLpm = reliefValveFlowLpm(
+    pUpstreamBar,
+    dp,
+    setPressureBar,
+    flowMaxLpm,
+    nextOpening,
+    options?.overrideBandBar
+  );
+
+  return { opening: nextOpening, flowLpm };
 }
 
 /**
@@ -209,7 +338,8 @@ export function propagateNetworkSubstep(
   compMap: Map<string, CircuitComponent>,
   netP: Float64Array,
   accumulators: NetworkFlowAccumulators,
-  h: number
+  h: number,
+  ctx?: FluidSolverContext
 ): Float64Array {
   const { numNets, isDrainNet, netCap, netPortCount, branches, getNet } = topology;
   const netQ = new Float64Array(numNets);
@@ -274,7 +404,22 @@ export function propagateNetworkSubstep(
       }
       qLpm = checkValveFlowLpm(dp, crack, br.kv, pilotOpen);
     } else if (br.kind === 'relief') {
-      qLpm = reliefValveFlowLpm(pu, dp, br.setBar ?? 120, br.flowMax ?? 50);
+      const prevLift = ctx?.reliefLift.get(br.compId) ?? 0;
+      const res = stepReliefValveDynamics(
+        pu,
+        pv,
+        br.setBar ?? 120,
+        br.flowMax ?? 50,
+        prevLift,
+        h,
+        {
+          overrideBandBar: br.overrideBand,
+          hysteresisBar: br.hysteresisBar,
+          responseMs: br.responseMs,
+        }
+      );
+      ctx?.reliefLift.set(br.compId, res.opening);
+      qLpm = res.flowLpm;
     } else if (br.kind === 'reducer') {
       qLpm = pressureReducerFlowLpm(pu, pv, br.setBar ?? 80, br.kv, br.flowMax ?? 40);
     } else if (br.kind === 'motor') {
@@ -443,7 +588,8 @@ export function solveHydraulicSystem(
       compMap,
       netP,
       accumulators,
-      h
+      h,
+      ctx
     );
 
     for (const c of components) {
@@ -562,12 +708,15 @@ export function solveHydraulicSystem(
       st.flowRate = st.reading;
     } else if (c.type === 'relief_valve') {
       const pIn = nextPorts.P ?? 0;
-      const setP = Number(c.properties.set_pressure ?? 120);
+      const pOut = nextPorts.T ?? 0;
       const qBypass = (accumulators.reliefBypassSum.get(c.id) ?? 0) / SUBSTEPS;
+      const lift = ctx.reliefLift.get(c.id) ?? 0;
       st.pressureA = pIn;
+      st.pressureB = pOut;
       st.reliefFlowLpm = Number(qBypass.toFixed(2));
       st.flowRate = st.reliefFlowLpm;
-      st.open = qBypass > 0.1 || pIn >= setP;
+      st.valveOpening = Number(lift.toFixed(3));
+      st.open = qBypass > 0.05 || lift > 0.01;
     } else if (c.type === 'check_valve' || c.type === 'pilot_check_valve') {
       st.pressureA = nextPorts.A ?? 0;
       st.pressureB = nextPorts.B ?? 0;
@@ -609,14 +758,30 @@ export function solveHydraulicSystem(
   for (const fc of topology.fluidConns) {
     const nid = topology.portToNet.get(fc.u);
     const p = nid !== undefined ? Math.max(0, netP[nid]) : 0;
+    const isDrain = nid !== undefined && topology.isDrainNet[nid] === 1;
+    const fromComp = compMap.get(fc.conn.from_component);
+    const toComp = compMap.get(fc.conn.to_component);
+    const fromIsDrain = fromComp ? DRAIN_TYPES.has(fromComp.type) : false;
+    const toIsDrain = toComp ? DRAIN_TYPES.has(toComp.type) : false;
     const fromFlow = states[fc.conn.from_component]?.flowRate ?? 0;
     const toFlow = states[fc.conn.to_component]?.flowRate ?? 0;
-    const flow = Math.max(fromFlow, toFlow);
+
+    // On drain/tank return lines, attribute flow to the active discharging/suction component
+    // rather than inheriting unrelated return flow from a shared reservoir.
+    let flow: number;
+    if (fromIsDrain && !toIsDrain) {
+      flow = toFlow;
+    } else if (toIsDrain && !fromIsDrain) {
+      flow = fromFlow;
+    } else {
+      flow = Math.max(fromFlow, toFlow);
+    }
+
     connStates[fc.conn.id] = {
       pressureBar: Number(p.toFixed(2)),
       flowLpm: Number(flow.toFixed(2)),
       energized: p > 0.5,
-      flowing: p > 0.5 && flow > 0.1,
+      flowing: flow > 0.1 && (p > 0.5 || isDrain),
       domain: 'fluid',
     };
   }
