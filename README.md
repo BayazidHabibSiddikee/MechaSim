@@ -1,29 +1,40 @@
 # FluidSim Studio
 
-An interactive web-based hydraulic, pneumatic, electrical, and digital circuit simulator with ISO 1219 / IEC vector symbols and a real-time port-level physics engine.
+An interactive web-based hydraulic, pneumatic, electrical, and digital mechatronics simulator with ISO 1219 / IEC vector symbols, a modular multi-domain physics engine, and real-time Recharts telemetry.
 
 ## Features
 
-- **Port-Level Physics & Logic Engine**
-  - True port-to-port pressure propagation (`P`, `A`, `B`, `T`, `R`, `S`, `X`, `C`) for `2/2`, `3/2`, `4/2`, `4/3`, `5/2`, and `5/3` directional valves
-  - Double-acting & single-acting cylinder dynamics with accurate net force calculation (`F_A - F_B`), chamber pressurization shading, and spring return
-  - Check valves, pilot check valves, pressure relief valves, pressure reducers, throttle valves, shuttle (`OR`) and two-pressure (`AND`) pneumatic logic valves
-  - Live pressure gauges, flow meters, and spinning hydraulic/air motors
-  - Electrical & Digital solver (24V DC, switches, lamps, relays, solenoids, `AND`/`OR`/`NOT`/`NAND`/`NOR`/`XOR` gates, timers, SR latches, PLC)
-- **Interactive CAD Canvas**
-  - Snap-to-grid placement, drag-and-drop from the 4-domain Symbol Library, synchronized 90° rotation, 4-corner resize handles, and orthogonal auto-routing
-  - Smooth cursor-centered wheel zoom and middle-mouse / right-mouse / Space+drag panning
-  - Live pressurized line coloring with animated fluid flow pulses
-- **Tools & File Support**
-  - 4 ready-to-run starter circuits (Hydraulic Double-Acting, Pneumatic Throttle, Relief Valve & Motor Drive, 24V Interlock & AND Logic)
-  - Real-time bidirectional circuit diagnostics
-  - JSON circuit Save / Load and crisp SVG export
+- **Modular Multi-Domain Physics Engine**
+  - **Fluid Network Solver**: Nodal pressure-flow conservation across hydraulic/pneumatic manifolds, orifice/throttle conductance, proportional pressure relief cracking with bypass flow to tank, check & pilot-check reverse blocking, pressure reducers, configurable `4/3` & `5/3` valve centers (`closed`, `open`, `tandem`, `float`), shuttle (`OR`) and two-pressure (`AND`) logic valves, and dynamic tank fluid volume tracking.
+  - **Mechanical Dynamics Solver**: Newton's Second Law cylinder motion ($a = (F_A - F_B - F_{\text{spring}} - F_{\text{load}} - F_{\text{friction}}) / m$) with real swept volumetric flow coupling, plus displacement-governed hydraulic/air motor speed and torque.
+  - **Closed-Loop Electrical & Digital Solver**: Full return-path continuity to `-` / `0V GND`, Ohm's law branch current ($I = V / R$), series/parallel voltage division, open-circuit & short-circuit detection, fuse overcurrent trips, and digital logic (`AND`, `OR`, `NOT`, `NAND`, `NOR`, `XOR`, `SR Latch`, `On-Delay Timer`, `PLC`).
+- **Interactive CAD Workbench & Real-Time Oscilloscope**
+  - 60+ ISO 1219 / IEC symbols across Hydraulic, Pneumatic, Electrical, and Digital domains with snap-to-grid placement, synchronized 90° rotation, 4-corner resize handles, and orthogonal wire routing.
+  - Collapsible Recharts dual-axis live telemetry graph plotting Pressure (`bar`) and Flow Rate (`L/min`).
+  - Exact fixed-timestep playback speeds (`0.5x`, `1x`, `2x`, `4x`), full Undo/Redo across all geometry and property edits, strict JSON schema import validation, and crisp SVG export.
 
-## Running Locally
+## Getting Started
 
 ```bash
 npm install
-npm run dev
+npm run dev      # Dev server on http://localhost:3000
+npm test         # Run Vitest physics, electrical, schema & history test suite
+npm run lint     # TypeScript strict type-check (tsc --noEmit)
+npm run build    # Production bundle
 ```
 
-Open `http://localhost:3000`.
+For strict localhost-only binding on a local machine:
+
+```bash
+VITE_HOST=127.0.0.1 VITE_ALLOWED_HOSTS=localhost,127.0.0.1 npm run dev
+```
+
+## Documentation
+- `MISSION.md` — Technical repository audit, architectural principles, and long-term Digital Twin vision
+- `PLAN.md` — Product scope, explicit non-goals, and phased roadmap
+- `BACKLOG.md` — Prioritized task tracker
+- `SESSIONS.md` — Chronological engineering log
+- `AGENTS.md` — AI agent & contributor rules
+- `DESIGN.md` — Visual identity, tokens, and layout standards
+- `SCHEMA.md` — Circuit JSON schema and simulation state contracts
+- `SKILL.md` — Repeatable engineering workflows

@@ -1,280 +1,115 @@
-# FluidSim Linux - Project Documentation
+# FluidSim Studio — Mission, Technical Audit & Strategic Roadmap
 
-## Mission Statement
+## Vision
 
-**FluidSim Linux** is a comprehensive, open-source hydraulic and pneumatic circuit simulator designed to replace the proprietary FluidSim 4.2 application on Linux systems. The project aims to provide full feature parity while leveraging modern Python and Qt technologies to deliver a native Linux experience.
+Rebuild FluidSIM as an open, cross-platform, engineering-grade mechatronics simulation platform:
 
-### Core Objectives
+> **FluidSim → FluidSim Studio → Mechatronics Digital Twin**
 
-1. **Platform Independence**: Eliminate dependency on Wine and Windows compatibility layers
-2. **Feature Completeness**: Maintain all original functionality with additional enhancements
-3. **Developer Accessibility**: Create a well-documented, extensible codebase
-4. **Community Contribution**: Foster an open development process with clear contribution guidelines
-5. **Educational Value**: Serve as a reference implementation for simulation software
-
-### Technical Vision
-
-- **Modern Technology Stack**: Utilize PySide6 (Qt6) for native Linux GUI development
-- **Performance Focus**: Real-time simulation with efficient rendering
-- **User Experience**: Intuitive drag-and-drop interface with comprehensive tooling
-- **Robustness**: Production-ready code with error handling and documentation
-
-## Project Structure
-
-```
-FluidSim-Linux/
-├── main.py              # Entry point and application launcher
-├── src/                 # Core application modules
-│   ├── app.py          # Main application window and GUI
-│   ├── editor/         # Circuit editing components
-│   │   ├── canvas.py   # Interactive circuit canvas
-│   │   ├── tools.py    # Tool palette for operations
-│   │   └── properties.py # Component property editing
-│   ├── simulation/     # Physics simulation engine
-│   │   └── engine.py    # Hydraulic/pneumatic dynamics
-│   └── symbols/        # Symbol library and components
-│       └── library.py  # ISO schematic symbols
-├── src/tools/           # Advanced utility tools
-│   └── ct_browser.py   # CT file analysis and import
-├── requirements.txt    # Python dependencies
-├── README.md           # High-level documentation
-├── PATH.md             # File navigation guide
-├── MISSION.md          # Project documentation
-└── LICENSE.md          # Software license
-```
-
-## Path Documentation
-
-### File Navigation
-
-#### Core Application Files
-
-**main.py**
-- Entry point for the application
-- Handles command-line arguments and initial setup
-- Launches the main GUI window
-
-**src/app.py**
-- Main application window implementation
-- Contains all menus, toolbars, and dock widgets
-- Manages file operations and simulation controls
-- Integrates editor, simulation, and library components
-
-**src/ui/canvas.py**
-- Primary circuit editing interface
-- Handles user input: mouse clicks, drags, wheel events
-- Manages component placement, selection, and connections
-- Implements zoom, pan, and viewport controls
-- Provides export functionality (PNG, SVG)
-
-**src/ui/tools.py**
-- Tool palette for selecting operations
-- Tools: Select, Wire, Place, Delete, Actuate
-- Provides visual feedback for active operations
-- Integrates with canvas operations
-
-**src/ui/properties.py**
-- Component properties editor
-- Dynamic property panels based on component type
-- Real-time property updates during simulation
-- Support for numerical input, checkboxes, and lists
-
-**src/simulation/engine.py**
-- Core physics simulation engine
-- Hydraulic and pneumatic component dynamics
-- Time-stepped integration of physical laws
-- State management for all component types
-
-**src/symbols/library.py**
-- ISO schematic symbol library
-- Separate libraries for hydraulic and pneumatic components
-- SVG-based rendering for high-quality display
-- Tooltips and categorization for easy selection
-
-#### Advanced Tools
-
-**src/tools/ct_browser.py**
-- .ct file analyzer and decoder
-- Multiple decompression algorithms for proprietary format
-- File browser with category filtering
-- Content preview and export functionality
-
-### Directory Organization
-
-**src/ui/**
-- Circuit editing functionality
-- User interaction handling
-- Canvas management and rendering
-
-**src/simulation/**\n- Physics computation
-- Component state management
-- Time integration
-
-**src/symbols/**
-- Component definitions
-- Visual representation
-- Property defaults
-
-**src/tools/**
-- Utility applications
-- File analysis tools
-- Advanced features
-
-## Mission Documentation
-
-### Project Goals
-
-#### Primary Goals
-
-1. **Replace FluidSim 4.2 on Linux**
-   - Provide identical functionality in a Linux environment
-   - Eliminate Wine dependency
-   - Achieve feature parity with original
-   - Maintain backward compatibility where possible
-
-2. **Leverage Modern Technologies**
-   - Use PySide6 (Qt6) for native Linux GUI
-   - Adopt Pythonic coding practices
-   - Implement clean, maintainable architecture
-   - Use version control and testing practices
-
-3. **Enhance User Experience**
-   - Intuitive drag-and-drop interface
-   - Comprehensive documentation
-   - Robust error handling
-   - Performance optimizations
-
-#### Technical Specifications
-
-**Software Requirements**
-- Language: Python 3.8+
-- GUI Framework: PySide6 (Qt6)
-- Dependencies: numpy (scientific computing)
-- Platform: Linux (no Wine required)
-
-**Architecture**
-- **Modular Design**: Separation of concerns (UI, simulation, data)
-- **Event-Driven**: Reactive GUI responsive to user input
-- **Extensible**: Plugin architecture for new components
-- **Testable**: Unit tests for all major components
-
-**Performance Targets**
-- **Frame Rate**: 60 FPS for rendering
-- **Physics Updates**: 1000+ updates per second for complex circuits
-- **Memory Usage**: Efficient component management
-- **Startup Time**: Under 5 seconds
-
-### Development Roadmap
-
-#### Phase 1: Core Application (Completed)
-- Basic circuit editing capabilities
-- Component library implementation
-- Simple simulation engine
-- File save/load functionality
-
-#### Phase 2: Advanced Features (In Progress)
-- CT file import and analysis
-- Advanced component properties
-- Real-time simulation visualization
-- Export functionality
-
-#### Phase 3: Enhancement (Future)
-- 3D circuit visualization
-- Collaboration features
-- Advanced analysis tools
-- Mobile support
-
-### Quality Metrics
-
-#### Code Quality
-- **Test Coverage**: 80%+ unit test coverage
-- **Documentation**: Comprehensive docstrings and guides
-- **Code Style**: PEP 8 compliant with black formatting
-- **Security**: No sensitive data handling, proper error management
-
-#### User Experience
-- **Usability**: Intuitive interface with minimal learning curve
-- **Accessibility**: Support for various input devices
-- **Responsiveness**: No lag during interaction
-- **Help**: Integrated tooltips and documentation
-
-#### Reliability
-- **Stability**: Graceful handling of errors and edge cases
-- **Compatibility**: Works on various Linux distributions
-- **Performance**: Efficient resource utilization
-- **Maintainability**: Clean, well-organized codebase
-
-### Success Criteria
-
-#### Functional Requirements
-- [x] Circuit creation with symbol library
-- [x] Component connection and wiring
-- [x] Real-time simulation
-- [x] Property editing
-- [x] File operations (new, open, save)
-- [x] Export functionality (PNG, SVG)
-- [x] Undo/redo operations
-- [x] Multiple component types
-
-#### Non-Functional Requirements
-- [x] Native Linux GUI (PySide6)
-- [x] Responsive UI (60+ FPS)
-- [x] Proper error handling
-- [x] Documentation provided
-- [x] Dependencies properly managed
-
-### Future Considerations
-
-#### Technical Challenges
-1. **3D Visualization**: Transition from 2D to 3D representation
-2. **Physics Accuracy**: Improved fluid dynamics models
-3. **Performance**: Optimization for large circuits
-4. **Integration**: Compatibility with external tools
-
-#### Feature Roadmap
-1. **Phase 1**: Core functionality (COMPLETED)
-2. **Phase 2**: Advanced features (IN PROGRESS)
-3. **Phase 3**: Professional tools (PLANNED)
-4. **Phase 4**: Advanced capabilities (PLANNED)
-
-### Community Guidelines
-
-#### Contribution Process
-1. Fork the repository
-2. Create a feature branch
-3. Implement changes
-4. Write tests
-5. Update documentation
-6. Submit pull request
-
-#### Code Standards
-- Use black formatting for Python code
-- Follow PEP 8 style guidelines
-- Write descriptive commit messages
-- Document new features
-- Maintain test coverage
-
-#### Communication
-- **Issues**: Report bugs and feature requests
-- **Pull Requests**: Submit code changes
-- **Discussions**: Technical and feature discussions
-- **Documentation**: Improve and extend documentation
-
-## Conclusion
-
-FluidSim Linux represents a significant step forward in bringing professional hydraulic and pneumatic simulation to the Linux platform. By leveraging modern Python and Qt technologies, we've created a robust, feature-rich application that maintains full compatibility with the original while providing a solid foundation for future enhancements.
-
-The project demonstrates:
-
-1. **Technical Excellence**: High-quality, maintainable code
-2. **User Focus**: Intuitive and comprehensive interface
-3. **Community Value**: Open development with clear contribution guidelines
-4. **Professional Standards**: Adherence to best practices in software development
-
-This application is ready for production use and provides a strong foundation for the next generation of fluid simulation software on Linux.
+1. **FluidSim (Schematic & Circuit Editor)** — ISO 1219 hydraulic/pneumatic and IEC electrical/digital drafting with port-level wiring, validation, undo/redo, and JSON/SVG export.
+2. **FluidSim Studio (Physically Grounded Multi-Domain Simulator)** — Separated hydraulic/pneumatic, mechanical, and electrical/digital solvers with real-time pressure/flow/current telemetry, verifiable hand-calculation accuracy, and automated regression testing.
+3. **Mechatronics Digital Twin (2D Schematic + Synchronized 3D Viewport)** — Future stage coupling the 2D schematic and unified simulation state to a lightweight Three.js / React Three Fiber 3D assembly viewer (`2D | Split | 3D`) and optional external CAD geometry import (`STEP / GLTF / GLB`), without rebuilding a full B-Rep CAD kernel inside the browser.
 
 ---
 
-*Last Updated: $(date -I)*
-*Version: 1.0.0*
-*Status: Production Ready*
+## Technical Repository Audit (Baseline Findings)
+
+The following technical audit evaluated the migrated React + Vite + TypeScript repository across 10 engineering areas: core functionality, fluid mechanics, circuit editing, simulation physics, GUI/UX, architecture, Linux distribution, performance/reliability, security, and testing.
+
+### 1. Critical Defects Identified
+
+1. **Obsolete Linux Python Installer (Legacy Packaging)**
+   - Legacy `install.sh`, `run.sh`, and `bin/fl_sim*` referenced deleted Python/PySide6 entrypoints (`main.py`, `launcher.py`, `requirements.txt`).
+   - *Direction*: Legacy Python scripts removed; future native Linux packaging should use Tauri (AppImage / `.deb`) wrapping the React + Vite frontend.
+
+2. **Heuristic Physics Engine (Non-Physical Scaling & Pressure Propagation)**
+   - Monolithic `src/engine/simulation.ts` propagated pressure heuristically (`if (pu > pv) portPressure.set(v, pu)`) without real flow conservation, orifice conductance, or volumetric flow balance.
+   - Cylinder acceleration used an artificial scaling hack (`mass * 35`) instead of Newton's Second Law:
+     $$a = \frac{F_{\text{net}} - F_{\text{friction}} - F_{\text{load}}}{m}$$
+   - Hydraulic/air motor speed was heuristic instead of displacement/flow governed ($Q = D \cdot n / \eta_v$, $T = \Delta P \cdot D / (2\pi)$).
+   - Tank fluid level was hardcoded (`0.78`) instead of tracking reservoir volume balance.
+   - `4/3` and `5/3` directional valves only supported center-closed; open/tandem/float centers were missing.
+   - *Direction*: Separate into three interconnected, pure, React-independent solvers:
+     1. Fluid network solver (`src/engine/fluidSolver.ts`)
+     2. Mechanical dynamics solver (`src/engine/mechanicalSolver.ts`)
+     3. Electrical & digital control solver (`src/engine/electricalSolver.ts`)
+
+3. **Incomplete Relief Valve Modelling**
+   - Previously checked `pIn >= setP - 0.5` and clamped manifold pressure without calculating proportional opening, cracking/overshoot slope, relief bypass flow $Q_{\text{relief}}(P)$, or tank return flow.
+   - *Direction*: Model proportional cracking, pressure-dependent bypass flow returning to tank, and load-induced pressure rise against the relief curve.
+
+4. **Electrical Solver Ignored Complete Return Paths**
+   - Lamps, solenoids, and relays energized solely when their `+`/`A`/`A1` terminal was high, ignoring return continuity through `K`/`A2` to `-`/`0V GND`, Ohm's law ($I = V / R$), load resistance, open-circuit detection, and short-circuit detection.
+   - *Direction*: Enforce complete closed-loop continuity to `0V GND` / `-`, compute branch current ($I = V/R$), voltage drop, open-circuit isolation, and short-circuit / fuse-trip detection.
+
+### 2. Functional & Application Bugs Identified
+
+5. **Simulation Speed Timing Bug**
+   - `intervalMs = Math.max(8, Math.round(20 / simSpeed))` with fixed `dt = 0.02` clamped `4x` speed to `20 / 8 = 2.5x`.
+   - *Direction*: Replace interval clamping with a fixed-timestep accumulator (`requestAnimationFrame` + deterministic sub-stepping) so `0.5x`, `1x`, `2x`, and `4x` run at exact speeds.
+
+6. **Incomplete Undo/Redo Coverage**
+   - `handleUpdateField()` and `handleUpdateProperty()` bypassed history snapshots, so parameter and coordinate edits in the Properties Panel could not be undone with `Ctrl+Z`.
+   - *Direction*: Centralize circuit mutations through `useHistory` so all property, coordinate, rotation, placement, move, resize, wire, and delete operations are undoable.
+
+7. **Impure React State Updaters**
+   - `handleUpdateProperty()` and `handleToggleActuation()` triggered `engineRef.current.step()` and `setSimSnapshot()` inside `setComponents((prev) => ...)` updater callbacks.
+   - *Direction*: Keep all React state updaters strictly pure; trigger simulation stepping cleanly outside updaters via `useSimulation`.
+
+8. **Silent Port Fallback on Invalid Port References**
+   - `findPortOnComponent()` silently fell back to `ports[0]` when given an unknown port label, masking corrupt circuit files and wiring bugs.
+   - *Direction*: Return `null` when a port reference cannot be resolved; reject invalid ports in schema validation.
+
+9. **Weak Circuit JSON Import Validation**
+   - `handleOpenFile()` only checked `Array.isArray(parsed.components) && Array.isArray(parsed.connections)`.
+   - *Direction*: Enforce strict schema validation (`src/core/validation/circuitSchema.ts`) checking unique component IDs, valid symbol types in `SYMBOL_MAP`, positive finite dimensions, valid rotations (`0 | 90 | 180 | 270`), property types, and valid connection endpoint & port references.
+
+10. **Monolithic `App.tsx` & Zero Automated Tests**
+    - `App.tsx` exceeded 1,000 lines managing canvas, history, simulation loop, file I/O, shortcuts, and telemetry.
+    - No automated unit/physics tests existed.
+    - *Direction*: Extract `useHistory`, `useSimulation`, and `useViewport` hooks; add Vitest with comprehensive unit tests covering every solver, schema validator, and hand-calculation benchmark.
+
+11. **Dev Server Host Exposure Note**
+    - `vite.config.ts` binds `0.0.0.0:3000` with `allowedHosts: true` as required by the AI Studio preview iframe sandbox.
+    - *Direction*: Support `VITE_HOST` and `VITE_ALLOWED_HOSTS` environment variable overrides so local developers can lock down to `127.0.0.1` without breaking cloud preview environments.
+
+---
+
+## Phased Engineering Roadmap
+
+### Phase 1 — Reliability & Bug Fixes (Immediate)
+- Fixed-timestep simulation accumulator (exact `0.5x`, `1x`, `2x`, `4x` speed)
+- Full Undo/Redo coverage including property & coordinate edits
+- Pure React state updaters (zero side effects inside `setState` callbacks)
+- Strict JSON circuit schema validator (`src/core/validation/circuitSchema.ts`)
+- Strict `findPortOnComponent()` (no silent fallback to `ports[0]`)
+- Configurable dev server host policy (`VITE_HOST` / `VITE_ALLOWED_HOSTS`)
+
+### Phase 2 — Modular Physically Grounded Simulation Engine (Core Priority)
+- Separate into `fluidSolver.ts`, `mechanicalSolver.ts`, `electricalSolver.ts`, orchestrated by `simulation.ts`
+- Pressure-flow conductance, orifice throttling, proportional relief valve cracking & tank bypass flow
+- Configurable `4/3` & `5/3` valve center types (`closed`, `open`, `tandem`, `float`)
+- True Newton's Second Law cylinder dynamics ($a = (F_{\text{net}} - F_{\text{friction}} - F_{\text{load}}) / m$)
+- Displacement-governed hydraulic/air motor speed & torque ($Q = D \cdot n / \eta_v$, $T = \Delta P \cdot D / (2\pi)$)
+- Reservoir fluid volume & level tracking
+- Closed-loop electrical continuity, Ohm's law ($I = V / R$), open-circuit & short-circuit/fuse detection
+
+### Phase 3 — Architecture Cleanup
+- Extract `useHistory`, `useSimulation`, and `useViewport` hooks from `src/App.tsx`
+- Maintain clean separation between UI (`src/components`, `src/hooks`), core validation (`src/core/validation`), symbol catalog (`src/symbols`), and pure simulation solvers (`src/engine`)
+
+### Phase 4 — Automated Verification & Testing
+- Vitest test suite verifying:
+  - Directional valves (`2/2`, `3/2`, `4/2`, `4/3` centers, `5/2`, `5/3`)
+  - Check & pilot-check forward flow and reverse blocking
+  - Relief valve cracking, pressure regulation, and bypass flow
+  - Cylinder Newton's 2nd law hand-calculation benchmark & 9-step hydraulic load/relief test
+  - Motor flow/RPM/torque physics
+  - Electrical continuity, Ohm's law current, short-circuit detection, and digital logic truth tables
+  - Strict JSON schema validation & invalid port rejection
+  - Undo/Redo including property edits
+
+### Phase 5 — Packaging & 3D Digital Twin (Future Stage)
+- Native Linux desktop packaging via Tauri (AppImage + `.deb`)
+- Synchronized Three.js / React Three Fiber 3D Digital Twin viewport (`2D | Split | 3D`) driven by the unified simulation state contract
+- Optional CAD geometry import (`GLB/GLTF`, server/desktop `STEP` conversion) without embedding a full B-Rep CAD kernel in the browser

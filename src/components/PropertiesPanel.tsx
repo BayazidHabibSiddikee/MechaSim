@@ -177,6 +177,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             {CYLINDER_TYPES.has(component.type) && (
               <>
                 <LiveRow label="Extension" value={`${Math.round((simState.position ?? 0) * 100)}%`} />
+                <LiveRow label="Velocity" value={`${(simState.velocity ?? 0).toFixed(2)} m/s`} />
+                <LiveRow label="Net Force" value={`${Math.round(simState.forceNetN ?? 0)} N`} />
                 <LiveRow label="Port A Pressure" value={`${(simState.pressureA ?? 0).toFixed(1)} bar`} />
                 {component.type !== 'cylinder_single' &&
                   component.type !== 'plunger_cylinder' &&
@@ -202,6 +204,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 {simState.portPressures.B !== undefined && (
                   <LiveRow label="Port B" value={`${(simState.portPressures.B ?? 0).toFixed(1)} bar`} />
                 )}
+                <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
               </>
             )}
             {PRESSURE_SOURCE_TYPES.has(component.type) && (
@@ -225,21 +228,47 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <>
                 <LiveRow label="Line Pressure" value={`${(simState.pressureA ?? 0).toFixed(1)} bar`} />
                 <LiveRow label="Relief State" value={simState.open ? 'Venting' : 'Seated'} />
+                <LiveRow label="Bypass Flow" value={`${(simState.reliefFlowLpm ?? 0).toFixed(1)} L/min`} />
               </>
             )}
             {MOTOR_TYPES.has(component.type) && (
               <>
                 <LiveRow label="Speed" value={`${simState.speed ?? 0} RPM`} />
                 <LiveRow label="Torque" value={`${(simState.torque ?? 0).toFixed(1)} Nm`} />
+                <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
               </>
             )}
             {DRAIN_TYPES.has(component.type) && (
-              <LiveRow label="Pressure" value="0.0 bar (Atm)" />
+              <>
+                <LiveRow label="Pressure" value="0.0 bar (Atm)" />
+                {component.type === 'tank' && (
+                  <>
+                    <LiveRow
+                      label="Fluid Level"
+                      value={`${Math.round((simState.level ?? 0.78) * 100)}% (${(simState.tankVolumeL ?? 39).toFixed(1)} L)`}
+                    />
+                    <LiveRow label="Return Flow" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
+                  </>
+                )}
+              </>
             )}
             {(ELECTRICAL_TYPES.has(component.type) || simState.logicOut !== undefined) && (
               <>
                 {simState.voltage !== undefined && (
                   <LiveRow label="Voltage" value={`${simState.voltage.toFixed(1)} V`} />
+                )}
+                {simState.currentA !== undefined && (
+                  <LiveRow label="Current" value={`${simState.currentA.toFixed(2)} A`} />
+                )}
+                {simState.shortCircuit && (
+                  <div className="text-[11px] font-mono font-semibold text-rose-400 bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
+                    SHORT CIRCUIT DETECTED
+                  </div>
+                )}
+                {simState.blown && (
+                  <div className="text-[11px] font-mono font-semibold text-rose-400 bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
+                    FUSE BLOWN (Reset F7)
+                  </div>
                 )}
                 {simState.energized !== undefined && (
                   <LiveRow label="State" value={simState.energized ? 'Energized' : 'Off'} />
@@ -366,7 +395,38 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               step={0.5}
               onChange={(v) => onUpdateProperty(component.id, 'mass', v)}
             />
+            <NumberRow
+              label="External Load Force (N)"
+              value={Number(props.load_force ?? 0)}
+              min={-50000}
+              max={100000}
+              step={500}
+              onChange={(v) => onUpdateProperty(component.id, 'load_force', v)}
+            />
+            <NumberRow
+              label="Seal Friction (N)"
+              value={Number(props.friction ?? 40)}
+              min={0}
+              max={5000}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'friction', v)}
+            />
           </>
+        )}
+
+        {THREE_POS_VALVE_TYPES.has(component.type) && (
+          <FieldRow label="Center Configuration">
+            <select
+              value={String(props.center_type ?? 'closed')}
+              onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+            >
+              <option value="closed">Closed Center (All Blocked)</option>
+              <option value="open">Open Center (P, A, B → T)</option>
+              <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
+              <option value="float">Float Center (P Blocked, A/B → T)</option>
+            </select>
+          </FieldRow>
         )}
 
         {(component.type === 'relief_valve' ||
@@ -455,6 +515,32 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </FieldRow>
         )}
 
+        {(component.type === 'lamp' ||
+          component.type === 'solenoid' ||
+          component.type === 'relay') && (
+          <NumberRow
+            label="Load Resistance (Ω)"
+            value={Number(
+              props.resistance ?? (component.type === 'solenoid' ? 24 : component.type === 'relay' ? 120 : 48)
+            )}
+            min={1}
+            max={10000}
+            step={1}
+            onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+          />
+        )}
+
+        {component.type === 'fuse' && (
+          <NumberRow
+            label="Fuse Rating (A)"
+            value={Number(props.rating_a ?? 5)}
+            min={0.5}
+            max={100}
+            step={0.5}
+            onChange={(v) => onUpdateProperty(component.id, 'rating_a', v)}
+          />
+        )}
+
         {!PRESSURE_SOURCE_TYPES.has(component.type) &&
           !CYLINDER_TYPES.has(component.type) &&
           !GAUGE_TYPES.has(component.type) &&
@@ -467,6 +553,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type !== 'one_way_flow_control' &&
           component.type !== 'dc_supply' &&
           component.type !== 'battery' &&
+          component.type !== 'lamp' &&
+          component.type !== 'solenoid' &&
+          component.type !== 'relay' &&
+          component.type !== 'fuse' &&
           component.type !== 'timer' &&
           component.type !== 'plc' && (
             <p className="text-xs text-slate-500">No configurable parameters for this component.</p>

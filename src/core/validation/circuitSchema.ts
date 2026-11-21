@@ -1,0 +1,228 @@
+import { CircuitComponent, CircuitConnection, CircuitData, Point, SimMode } from '../../types/circuit';
+import { SYMBOL_MAP, findPortOnComponent } from '../../symbols/catalog';
+
+export interface CircuitSchemaValidationResult {
+  valid: boolean;
+  data?: CircuitData;
+  errors: string[];
+}
+
+const VALID_ROTATIONS = new Set([0, 90, 180, 270]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isFiniteNumber(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+/**
+ * Strictly validates an untrusted JSON payload against the FluidSim Studio CircuitData schema.
+ * Rejects unknown component types, invalid dimensions/rotations, duplicate IDs,
+ * broken connection targets, and nonexistent port references.
+ */
+export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult {
+  const errors: string[] = [];
+
+  if (!isPlainObject(raw)) {
+    return { valid: false, errors: ['Circuit root must be a JSON object'] };
+  }
+
+  if (!Array.isArray(raw.components)) {
+    errors.push('Missing or invalid "components" array');
+  }
+  if (!Array.isArray(raw.connections)) {
+    errors.push('Missing or invalid "connections" array');
+  }
+  if (errors.length > 0) {
+    return { valid: false, errors };
+  }
+
+  const rawComponents = raw.components as unknown[];
+  const rawConnections = raw.connections as unknown[];
+
+  const mode: SimMode | undefined =
+    raw.mode === 'hydraulic' || raw.mode === 'pneumatic'
+      ? raw.mode
+      : raw.mode === undefined
+        ? undefined
+        : (errors.push(`Invalid mode "${String(raw.mode)}" (expected "hydraulic" or "pneumatic")`), undefined);
+
+  const name =
+    typeof raw.name === 'string' && raw.name.trim().length > 0
+      ? raw.name.trim()
+      : undefined;
+
+  const components: CircuitComponent[] = [];
+  const compMap = new Map<string, CircuitComponent>();
+
+  rawComponents.forEach((item, index) => {
+    const prefix = `components[${index}]`;
+    if (!isPlainObject(item)) {
+      errors.push(`${prefix} must be an object`);
+      return;
+    }
+
+    const id = item.id;
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      errors.push(`${prefix}.id must be a non-empty string`);
+      return;
+    }
+    if (compMap.has(id)) {
+      errors.push(`${prefix}.id "${id}" is duplicated`);
+      return;
+    }
+
+    const type = item.type;
+    if (typeof type !== 'string' || !SYMBOL_MAP[type]) {
+      errors.push(`${prefix}.type "${String(type)}" is not a known symbol`);
+      return;
+    }
+
+    const compName =
+      typeof item.name === 'string' && item.name.trim().length > 0
+        ? item.name
+        : SYMBOL_MAP[type].shortName;
+
+    if (!isFiniteNumber(item.x) || !isFiniteNumber(item.y)) {
+      errors.push(`${prefix} ("${id}") must have finite numeric x and y coordinates`);
+      return;
+    }
+
+    if (!isFiniteNumber(item.width) || item.width <= 0 || !isFiniteNumber(item.height) || item.height <= 0) {
+      errors.push(`${prefix} ("${id}") must have positive finite width and height`);
+      return;
+    }
+
+    const rotation = item.rotation === undefined ? 0 : item.rotation;
+    if (!isFiniteNumber(rotation) || !VALID_ROTATIONS.has(rotation)) {
+      errors.push(`${prefix} ("${id}") rotation must be 0, 90, 180, or 270`);
+      return;
+    }
+
+    const rawProps = item.properties === undefined ? {} : item.properties;
+    if (!isPlainObject(rawProps)) {
+      errors.push(`${prefix} ("${id}").properties must be an object`);
+      return;
+    }
+
+    const properties: Record<string, number | string | boolean> = {};
+    for (const [k, v] of Object.entries(rawProps)) {
+      if (typeof v === 'number') {
+        if (!Number.isFinite(v)) {
+          errors.push(`${prefix} ("${id}").properties.${k} must be finite`);
+          continue;
+        }
+        properties[k] = v;
+      } else if (typeof v === 'string' || typeof v === 'boolean') {
+        properties[k] = v;
+      } else {
+        errors.push(`${prefix} ("${id}").properties.${k} has unsupported value type`);
+      }
+    }
+
+    const comp: CircuitComponent = {
+      id,
+      type,
+      name: compName,
+      x: item.x,
+      y: item.y,
+      width: item.width,
+      height: item.height,
+      rotation,
+      properties,
+    };
+
+    components.push(comp);
+    compMap.set(id, comp);
+  });
+
+  const connections: CircuitConnection[] = [];
+  const connIds = new Set<string>();
+
+  rawConnections.forEach((item, index) => {
+    const prefix = `connections[${index}]`;
+    if (!isPlainObject(item)) {
+      errors.push(`${prefix} must be an object`);
+      return;
+    }
+
+    const id = typeof item.id === 'string' && item.id.trim().length > 0 ? item.id : `conn_${index + 1}`;
+    if (connIds.has(id)) {
+      errors.push(`${prefix}.id "${id}" is duplicated`);
+      return;
+    }
+
+    const fromCompId = item.from_component;
+    const toCompId = item.to_component;
+    const fromPort = item.from_port;
+    const toPort = item.to_port;
+
+    if (typeof fromCompId !== 'string' || !compMap.has(fromCompId)) {
+      errors.push(`${prefix}.from_component "${String(fromCompId)}" does not exist`);
+      return;
+    }
+    if (typeof toCompId !== 'string' || !compMap.has(toCompId)) {
+      errors.push(`${prefix}.to_component "${String(toCompId)}" does not exist`);
+      return;
+    }
+    if (typeof fromPort !== 'string' || !fromPort.trim()) {
+      errors.push(`${prefix}.from_port must be a non-empty string`);
+      return;
+    }
+    if (typeof toPort !== 'string' || !toPort.trim()) {
+      errors.push(`${prefix}.to_port must be a non-empty string`);
+      return;
+    }
+
+    const fc = compMap.get(fromCompId)!;
+    const tc = compMap.get(toCompId)!;
+    const resolvedFrom = findPortOnComponent(fc, fromPort);
+    const resolvedTo = findPortOnComponent(tc, toPort);
+
+    if (!resolvedFrom) {
+      errors.push(`${prefix}.from_port "${fromPort}" is invalid for component "${fc.id}" (${fc.type})`);
+      return;
+    }
+    if (!resolvedTo) {
+      errors.push(`${prefix}.to_port "${toPort}" is invalid for component "${tc.id}" (${tc.type})`);
+      return;
+    }
+
+    const points: Point[] = [];
+    if (item.points !== undefined) {
+      if (!Array.isArray(item.points)) {
+        errors.push(`${prefix}.points must be an array`);
+        return;
+      }
+      for (const pt of item.points) {
+        if (!isPlainObject(pt) || !isFiniteNumber(pt.x) || !isFiniteNumber(pt.y)) {
+          errors.push(`${prefix}.points contains an invalid coordinate`);
+          return;
+        }
+        points.push({ x: pt.x, y: pt.y });
+      }
+    }
+
+    connIds.add(id);
+    connections.push({
+      id,
+      from_component: fromCompId,
+      from_port: resolvedFrom.label,
+      to_component: toCompId,
+      to_port: resolvedTo.label,
+      points,
+    });
+  });
+
+  if (errors.length > 0) {
+    return { valid: false, errors };
+  }
+
+  return {
+    valid: true,
+    data: { name, mode, components, connections },
+    errors: [],
+  };
+}

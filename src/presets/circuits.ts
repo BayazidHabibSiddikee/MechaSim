@@ -375,6 +375,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
       [
         ['dc1', '+', 'sw1', '1'],
         ['dc1', '+', 'sw2', '1'],
+        ['dc1', '-', 'gnd1', 'G'],
         ['sw1', '2', 'and1', 'A'],
         ['sw2', '2', 'and1', 'B'],
         ['and1', 'Y', 'lamp1', 'A'],

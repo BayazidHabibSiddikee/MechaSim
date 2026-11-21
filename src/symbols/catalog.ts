@@ -99,7 +99,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'B', offset: 0.75 },
     ],
-    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 4 },
+    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 4, load_force: 0, friction: 40 },
     defaultSize: [120, 60],
   },
   {
@@ -112,7 +112,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'T', offset: 0.75 },
     ],
-    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 3, spring_k: 45 },
+    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 3, spring_k: 45, load_force: 0, friction: 35 },
     defaultSize: [120, 60],
   },
   {
@@ -125,7 +125,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'B', offset: 0.75 },
     ],
-    defaults: { bore: 63, stroke: 250, rod_diameter: 25, mass: 5 },
+    defaults: { bore: 63, stroke: 250, rod_diameter: 25, mass: 5, load_force: 0, friction: 45 },
     defaultSize: [120, 60],
   },
   {
@@ -138,7 +138,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'B', offset: 0.75 },
     ],
-    defaults: { bore: 80, stroke: 400, stages: 3, mass: 8 },
+    defaults: { bore: 80, stroke: 400, stages: 3, mass: 8, load_force: 0, friction: 60 },
     defaultSize: [120, 60],
   },
   {
@@ -148,7 +148,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     domain: 'hydraulic',
     category: 'Actuators',
     ports: [{ side: 'bottom', label: 'A' }],
-    defaults: { bore: 50, stroke: 200, mass: 5, spring_k: 35 },
+    defaults: { bore: 50, stroke: 200, mass: 5, spring_k: 35, load_force: 0, friction: 35 },
     defaultSize: [110, 60],
   },
   {
@@ -221,7 +221,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'valve_4_3',
-    name: '4/3 Way Valve (Center Closed)',
+    name: '4/3 Way Valve',
     shortName: '4/3 Valve',
     domain: 'hydraulic',
     category: 'Directional Valves',
@@ -231,7 +231,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'P', offset: 0.3 },
       { side: 'bottom', label: 'T', offset: 0.7 },
     ],
-    defaults: { actuated: false, valve_pos: 0, actuation: 'lever' },
+    defaults: { actuated: false, valve_pos: 0, actuation: 'lever', center_type: 'closed' },
     defaultSize: [120, 56],
   },
   {
@@ -263,7 +263,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'R', offset: 0.2 },
       { side: 'bottom', label: 'S', offset: 0.8 },
     ],
-    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid' },
+    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid', center_type: 'closed' },
     defaultSize: [124, 56],
   },
 
@@ -488,7 +488,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     domain: 'pneumatic',
     category: 'Actuators',
     ports: [{ side: 'bottom', label: 'A', offset: 0.25 }],
-    defaults: { bore: 40, stroke: 150, mass: 1.2, spring_k: 12 },
+    defaults: { bore: 40, stroke: 150, mass: 1.2, spring_k: 12, load_force: 0, friction: 12 },
     defaultSize: [120, 60],
   },
   {
@@ -501,7 +501,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'B', offset: 0.75 },
     ],
-    defaults: { bore: 40, stroke: 150, rod_diameter: 16, mass: 1.5 },
+    defaults: { bore: 40, stroke: 150, rod_diameter: 16, mass: 1.5, load_force: 0, friction: 15 },
     defaultSize: [120, 60],
   },
   {
@@ -659,7 +659,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A' },
       { side: 'right', label: 'K' },
     ],
-    defaults: { color: '#f59e0b' },
+    defaults: { color: '#f59e0b', resistance: 48 },
     defaultSize: [64, 56],
   },
   {
@@ -672,7 +672,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A' },
       { side: 'right', label: 'K' },
     ],
-    defaults: { tag: 'Y1' },
+    defaults: { tag: 'Y1', resistance: 24 },
     defaultSize: [76, 52],
   },
   {
@@ -685,7 +685,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A1' },
       { side: 'right', label: 'A2' },
     ],
-    defaults: { tag: 'K1' },
+    defaults: { tag: 'K1', resistance: 120 },
     defaultSize: [76, 52],
   },
   {
@@ -965,16 +965,21 @@ export function getComponentPorts(comp: CircuitComponent): WorldPort[] {
   });
 }
 
-/** Resolve a port reference (supports both new label/key and legacy side strings from FluidSim Linux JSON). */
+/**
+ * Resolve a port reference strictly (supports label, `${side}:${label}` key, or unambiguous legacy side string).
+ * Returns null if the port reference does not exist — never silently falls back to ports[0].
+ */
 export function findPortOnComponent(comp: CircuitComponent, portRef: string): WorldPort | null {
+  if (!portRef || typeof portRef !== 'string') return null;
   const ports = getComponentPorts(comp);
   if (!ports.length) return null;
-  return (
-    ports.find((p) => p.label === portRef) ||
-    ports.find((p) => p.key === portRef) ||
-    ports.find((p) => p.side === portRef) ||
-    ports[0]
-  );
+  const byLabel = ports.find((p) => p.label === portRef);
+  if (byLabel) return byLabel;
+  const byKey = ports.find((p) => p.key === portRef);
+  if (byKey) return byKey;
+  const bySide = ports.filter((p) => p.side === portRef);
+  if (bySide.length === 1) return bySide[0];
+  return null;
 }
 
 /**

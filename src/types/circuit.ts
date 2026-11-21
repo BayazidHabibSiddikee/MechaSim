@@ -54,7 +54,10 @@ export interface CircuitData {
 export interface ComponentSimState {
   /** Normalized cylinder extension 0..1 */
   position?: number;
+  /** Signed piston linear velocity in m/s */
   velocity?: number;
+  /** Net axial force on piston in Newtons */
+  forceNetN?: number;
   /** Gauge pressure in bar on each port label */
   portPressures: Record<string, number>;
   /** Convenience bar readings */
@@ -63,6 +66,8 @@ export interface ComponentSimState {
   /** Gauge / flow readings */
   reading?: number;
   flowRate?: number;
+  /** Relief valve bypass flow to tank in L/min */
+  reliefFlowLpm?: number;
   /** Directional valve state: 0 = neutral, 1 = actuated (+1), -1 = reverse (-1 for 4/3, 5/3) */
   valvePos?: number;
   actuated?: boolean;
@@ -72,10 +77,14 @@ export interface ComponentSimState {
   speed?: number;
   torque?: number;
   angle?: number;
-  /** Tank level 0..1 */
+  /** Tank level 0..1 and current volume in liters */
   level?: number;
+  tankVolumeL?: number;
   /** Electrical / Digital states */
   voltage?: number;
+  currentA?: number;
+  shortCircuit?: boolean;
+  blown?: boolean;
   energized?: boolean;
   logicOut?: boolean;
   portVoltages?: Record<string, number>;
@@ -93,6 +102,7 @@ export interface SimulationSnapshot {
     string,
     {
       pressureBar: number;
+      flowLpm?: number;
       energized: boolean;
       flowing: boolean;
       domain: 'fluid' | 'electrical' | 'digital';
