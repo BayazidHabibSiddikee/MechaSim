@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -28,54 +28,20 @@ import {
   CircuitConnection,
   CircuitData,
   DomainMode,
-  Point,
   SimMode,
   ToolId,
-  WorldPort,
 } from './types/circuit';
-import {
-  SYMBOL_MAP,
-  findPortOnComponent,
-  routeOrthogonalWire,
-} from './symbols/catalog';
-import { FluidSimEngine } from './engine/simulation';
-import { validateCircuit } from './engine/validator';
-import { validateCircuitData } from './core/validation/circuitSchema';
 import { CIRCUIT_PRESETS } from './presets/circuits';
 import { soundFX } from './utils/sound';
-import { useHistory } from './hooks/useHistory';
-import { useSimulation } from './hooks/useSimulation';
+import { rebuildConnections, useHistoryManager } from './hooks/useHistoryManager';
+import { useSimulationLifecycle } from './hooks/useSimulationLifecycle';
+import { useCircuitValidation } from './hooks/useCircuitValidation';
 import { useViewport } from './hooks/useViewport';
 import { SymbolLibraryPanel } from './components/SymbolLibraryPanel';
 import { CircuitCanvas } from './components/CircuitCanvas';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { HelpModal } from './components/HelpModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
-
-function rebuildConnections(
-  components: CircuitComponent[],
-  connections: CircuitConnection[]
-): CircuitConnection[] {
-  const compMap = new Map(components.map((c) => [c.id, c]));
-  return connections.map((conn) => {
-    const fc = compMap.get(conn.from_component);
-    const tc = compMap.get(conn.to_component);
-    if (!fc || !tc) return conn;
-    const fp = findPortOnComponent(fc, conn.from_port);
-    const tp = findPortOnComponent(tc, conn.to_port);
-    if (!fp || !tp) return conn;
-    return {
-      ...conn,
-      from_port: fp.label,
-      to_port: tp.label,
-      points: routeOrthogonalWire(fp.pos, tp.pos, fp.side, tp.side),
-    };
-  });
-}
-
-function makeId(prefix: string) {
-  return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
-}
 
 export function App() {
   const initialPreset = CIRCUIT_PRESETS[0];
@@ -98,208 +64,59 @@ export function App() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
-  const [validationOpen, setValidationOpen] = useState(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const simStepIfActiveRef = useRef<
+    (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => void
+  >(() => {});
 
-  // Centralized Undo/Redo circuit history (covers all geometry, wiring & property edits)
-  const history = useHistory({
-    components: initialPreset.data.components,
-    connections: initialPreset.data.connections,
+  // 1. History & circuit editing manager (Undo/Redo + pure geometry/wire/property mutations)
+  const history = useHistoryManager({
+    initial: {
+      components: initialPreset.data.components,
+      connections: initialPreset.data.connections,
+    },
+    onStatus: setStatusMsg,
+    onSelectComp: setSelectedCompId,
+    onSelectConn: setSelectedConnId,
+    onCircuitMutated: (nextComps, nextConns) => simStepIfActiveRef.current(nextComps, nextConns),
   });
   const { components, connections, presentRef } = history;
 
-  // Deterministic fixed-timestep simulation loop & live telemetry
-  const sim = useSimulation({
+  // 2. Simulation lifecycle manager (fixed-timestep loop, playback & Recharts telemetry)
+  const sim = useSimulationLifecycle({
     components,
     connections,
     simMode,
     onStatus: setStatusMsg,
   });
+  simStepIfActiveRef.current = sim.stepIfActive;
 
-  // Canvas zoom, pan, cursor coordinates & Fit View
+  // 3. Circuit diagnostics & JSON schema import validation
+  const validation = useCircuitValidation(components, connections, simMode);
+
+  // 4. Canvas viewport (zoom, pan, cursor coordinates & Fit View)
   const viewport = useViewport(svgRef, () => presentRef.current.components);
 
   useEffect(() => {
     soundFX.enabled = soundEnabled;
   }, [soundEnabled]);
 
-  // Circuit diagnostics
-  const validationResults = useMemo(
-    () => validateCircuit(components, connections, simMode),
-    [components, connections, simMode]
-  );
-  const errorCount = validationResults.filter((r) => r.level === 'error').length;
-  const warnCount = validationResults.filter((r) => r.level === 'warning').length;
-
-  const handleUndo = useCallback(() => {
-    if (history.undo()) {
-      setSelectedCompId(null);
-      setSelectedConnId(null);
-      setStatusMsg('Undid last action');
-    }
-  }, [history]);
-
-  const handleRedo = useCallback(() => {
-    if (history.redo()) {
-      setStatusMsg('Redid action');
-    }
-  }, [history]);
-
-  // Place new component
-  const handlePlaceSymbol = useCallback(
-    (symbolId: string, pt: Point) => {
-      const def = SYMBOL_MAP[symbolId];
-      if (!def) return;
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const [w, h] = def.defaultSize ?? [80, 60];
-      const existingCount = curComps.filter((c) => c.type === symbolId).length;
-      const newComp: CircuitComponent = {
-        id: makeId('c'),
-        type: symbolId,
-        name: `${def.shortName} ${existingCount + 1}`,
-        x: Math.round((pt.x - w / 2) / 20) * 20,
-        y: Math.round((pt.y - h / 2) / 20) * 20,
-        width: w,
-        height: h,
-        rotation: 0,
-        properties: { ...def.defaults },
-      };
-      history.commit({ components: [...curComps, newComp], connections: curConns });
-      setSelectedCompId(newComp.id);
-      setSelectedConnId(null);
-      soundFX.place();
-      setStatusMsg(`Placed ${newComp.name}`);
-    },
-    [history, presentRef]
-  );
-
-  // Live move & resize (strictly pure — no nested setState inside updaters)
-  const handleMoveCompLive = useCallback(
-    (id: string, x: number, y: number) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const nextComps = curComps.map((c) => (c.id === id ? { ...c, x, y } : c));
-      const nextConns = rebuildConnections(nextComps, curConns);
-      history.setLive({ components: nextComps, connections: nextConns });
-    },
-    [history, presentRef]
-  );
-
-  const handleCommitMove = useCallback(
-    (id: string, oldX: number, oldY: number, newX: number, newY: number) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const beforeComps = curComps.map((c) => (c.id === id ? { ...c, x: oldX, y: oldY } : c));
-      const beforeConns = rebuildConnections(beforeComps, curConns);
-      const afterComps = curComps.map((c) => (c.id === id ? { ...c, x: newX, y: newY } : c));
-      const afterConns = rebuildConnections(afterComps, curConns);
-      history.commit(
-        { components: afterComps, connections: afterConns },
-        { components: beforeComps, connections: beforeConns }
-      );
-    },
-    [history, presentRef]
-  );
-
-  const handleResizeCompLive = useCallback(
-    (id: string, x: number, y: number, width: number, height: number) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const nextComps = curComps.map((c) =>
-        c.id === id ? { ...c, x, y, width, height } : c
-      );
-      const nextConns = rebuildConnections(nextComps, curConns);
-      history.setLive({ components: nextComps, connections: nextConns });
-    },
-    [history, presentRef]
-  );
-
-  const handleCommitResize = useCallback(
-    (
-      id: string,
-      oldRect: { x: number; y: number; w: number; h: number },
-      newRect: { x: number; y: number; w: number; h: number }
-    ) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const beforeComps = curComps.map((c) =>
-        c.id === id
-          ? { ...c, x: oldRect.x, y: oldRect.y, width: oldRect.w, height: oldRect.h }
-          : c
-      );
-      const beforeConns = rebuildConnections(beforeComps, curConns);
-      const afterComps = curComps.map((c) =>
-        c.id === id
-          ? { ...c, x: newRect.x, y: newRect.y, width: newRect.w, height: newRect.h }
-          : c
-      );
-      const afterConns = rebuildConnections(afterComps, curConns);
-      history.commit(
-        { components: afterComps, connections: afterConns },
-        { components: beforeComps, connections: beforeConns }
-      );
-    },
-    [history, presentRef]
-  );
-
-  // Create wire
-  const handleCreateWire = useCallback(
-    (from: WorldPort, to: WorldPort) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const dup = curConns.some(
-        (c) =>
-          (c.from_component === from.compId &&
-            c.from_port === from.label &&
-            c.to_component === to.compId &&
-            c.to_port === to.label) ||
-          (c.from_component === to.compId &&
-            c.from_port === to.label &&
-            c.to_component === from.compId &&
-            c.to_port === from.label)
-      );
-      if (dup) {
-        setStatusMsg('Those ports are already connected');
-        return;
-      }
-      const conn: CircuitConnection = {
-        id: makeId('w'),
-        from_component: from.compId,
-        from_port: from.label,
-        to_component: to.compId,
-        to_port: to.label,
-        points: routeOrthogonalWire(from.pos, to.pos, from.side, to.side),
-      };
-      history.commit({ components: curComps, connections: [...curConns, conn] });
-      soundFX.wire();
-      setStatusMsg(`Connected port ${from.label} → ${to.label}`);
-    },
-    [history, presentRef]
-  );
-
   const handleDeleteComp = useCallback(
     (id: string) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      history.commit({
-        components: curComps.filter((c) => c.id !== id),
-        connections: curConns.filter((c) => c.from_component !== id && c.to_component !== id),
-      });
+      history.deleteComp(id);
       if (selectedCompId === id) setSelectedCompId(null);
-      soundFX.delete();
-      setStatusMsg('Deleted component');
     },
-    [history, presentRef, selectedCompId]
+    [history, selectedCompId]
   );
 
   const handleDeleteConn = useCallback(
     (id: string) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      history.commit({
-        components: curComps,
-        connections: curConns.filter((c) => c.id !== id),
-      });
+      history.deleteConn(id);
       if (selectedConnId === id) setSelectedConnId(null);
-      soundFX.delete();
-      setStatusMsg('Deleted wire');
     },
-    [history, presentRef, selectedConnId]
+    [history, selectedConnId]
   );
 
   const handleDeleteSelected = useCallback(() => {
@@ -308,83 +125,9 @@ export function App() {
   }, [selectedCompId, selectedConnId, handleDeleteComp, handleDeleteConn]);
 
   const handleRotateSelected = useCallback(() => {
-    if (!selectedCompId) return;
-    const { components: curComps, connections: curConns } = presentRef.current;
-    const nextComps = curComps.map((c) =>
-      c.id === selectedCompId ? { ...c, rotation: ((c.rotation || 0) + 90) % 360 } : c
-    );
-    const nextConns = rebuildConnections(nextComps, curConns);
-    history.commit({ components: nextComps, connections: nextConns });
-    setStatusMsg('Rotated component 90°');
-  }, [selectedCompId, history, presentRef]);
+    if (selectedCompId) history.rotateComp(selectedCompId);
+  }, [selectedCompId, history]);
 
-  // Properties Panel geometry edits — now fully undoable via Ctrl+Z & strictly pure
-  const handleUpdateField = useCallback(
-    (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const nextComps = curComps.map((c) => (c.id === compId ? { ...c, [field]: value } : c));
-      const nextConns = field !== 'name' ? rebuildConnections(nextComps, curConns) : curConns;
-      history.commitCoalesced(`field:${compId}:${field}`, {
-        components: nextComps,
-        connections: nextConns,
-      });
-    },
-    [history, presentRef]
-  );
-
-  // Properties Panel parameter edits — undoable & pure (no side effects inside React updaters)
-  const handleUpdateProperty = useCallback(
-    (compId: string, key: string, value: number | string | boolean) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const nextComps = curComps.map((c) =>
-        c.id === compId ? { ...c, properties: { ...c.properties, [key]: value } } : c
-      );
-      history.commitCoalesced(`prop:${compId}:${key}`, {
-        components: nextComps,
-        connections: curConns,
-      });
-      sim.stepIfActive(nextComps, curConns);
-    },
-    [history, presentRef, sim]
-  );
-
-  // Atomic multi-property patch (e.g. 3-position valve Extend/Center/Retract commits in one Undo step)
-  const handleUpdateProperties = useCallback(
-    (compId: string, patch: Record<string, number | string | boolean>) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const nextComps = curComps.map((c) =>
-        c.id === compId ? { ...c, properties: { ...c.properties, ...patch } } : c
-      );
-      history.commit({ components: nextComps, connections: curConns });
-      sim.stepIfActive(nextComps, curConns);
-    },
-    [history, presentRef, sim]
-  );
-
-  // Valve / switch actuation — pure state update + external simulation step
-  const handleToggleActuation = useCallback(
-    (compId: string) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      let statusLabel = '';
-      let targetName = '';
-      const nextComps = curComps.map((c) => {
-        if (c.id !== compId) return c;
-        const { nextProps, label } = FluidSimEngine.computeToggledProperties(c);
-        statusLabel = label;
-        targetName = c.name;
-        return { ...c, properties: nextProps };
-      });
-      history.commit({ components: nextComps, connections: curConns });
-      soundFX.toggle();
-      if (targetName) {
-        setStatusMsg(`${targetName} → ${statusLabel}`);
-      }
-      sim.stepIfActive(nextComps, curConns);
-    },
-    [history, presentRef, sim]
-  );
-
-  // Load preset
   const handleLoadPreset = (presetId: string) => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
@@ -402,7 +145,6 @@ export function App() {
     window.setTimeout(viewport.fitView, 30);
   };
 
-  // New empty circuit
   const handleNewCircuit = () => {
     sim.resetSim(true);
     history.commit({ components: [], connections: [] });
@@ -413,7 +155,6 @@ export function App() {
     setStatusMsg('Created new empty circuit');
   };
 
-  // Save JSON
   const handleSaveJSON = useCallback(() => {
     const { components: curComps, connections: curConns } = presentRef.current;
     const payload: CircuitData = {
@@ -433,44 +174,37 @@ export function App() {
     setStatusMsg(`Saved ${a.download}`);
   }, [circuitName, simMode, presentRef]);
 
-  // Open JSON with strict schema validation
   const handleOpenFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      try {
-        const parsed: unknown = JSON.parse(String(reader.result));
-        const validation = validateCircuitData(parsed);
-        if (!validation.valid || !validation.data) {
-          throw new Error(validation.errors.slice(0, 2).join('; '));
-        }
-        const validated = validation.data;
-        sim.resetSim(true);
-        const rebuilt = rebuildConnections(validated.components, validated.connections);
-        history.reset({ components: validated.components, connections: rebuilt });
-        setCircuitName(validated.name || file.name.replace(/\.(json|ct)$/i, ''));
-        if (validated.mode === 'hydraulic' || validated.mode === 'pneumatic') {
-          setSimMode(validated.mode);
-        }
-        setSelectedCompId(validated.components[0]?.id ?? null);
-        setSelectedConnId(null);
-        setStatusMsg(`Loaded ${file.name}`);
-        window.setTimeout(viewport.fitView, 30);
-      } catch (err) {
+      const parsed = validation.parseValidatedCircuitJson(String(reader.result));
+      if (!parsed.ok) {
         soundFX.error();
-        setStatusMsg(`Invalid circuit file: ${err instanceof Error ? err.message : 'Invalid JSON'}`);
+        setStatusMsg(`Invalid circuit file: ${parsed.error}`);
+        return;
       }
+      const validated = parsed.data;
+      sim.resetSim(true);
+      const rebuilt = rebuildConnections(validated.components, validated.connections);
+      history.reset({ components: validated.components, connections: rebuilt });
+      setCircuitName(validated.name || file.name.replace(/\.(json|ct)$/i, ''));
+      if (validated.mode === 'hydraulic' || validated.mode === 'pneumatic') {
+        setSimMode(validated.mode);
+      }
+      setSelectedCompId(validated.components[0]?.id ?? null);
+      setSelectedConnId(null);
+      setStatusMsg(`Loaded ${file.name}`);
+      window.setTimeout(viewport.fitView, 30);
     };
     reader.readAsText(file);
     e.target.value = '';
   };
 
-  // Export crisp SVG
   const handleExportSVG = useCallback(() => {
     if (!svgRef.current) return;
-    const serializer = new XMLSerializer();
-    const raw = serializer.serializeToString(svgRef.current);
+    const raw = new XMLSerializer().serializeToString(svgRef.current);
     const blob = new Blob([raw], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -511,15 +245,14 @@ export function App() {
         setHelpOpen((o) => !o);
         return;
       }
-
       if (inInput) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        handleUndo();
+        history.undo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        handleRedo();
+        history.redo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         handleSaveJSON();
@@ -539,7 +272,7 @@ export function App() {
           setSelectedCompId(null);
           setSelectedConnId(null);
           setPresetsOpen(false);
-          setValidationOpen(false);
+          validation.closeValidation();
         }
       }
     };
@@ -547,10 +280,10 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     sim,
-    handleUndo,
-    handleRedo,
-    handleSaveJSON,
+    history,
+    validation,
     viewport,
+    handleSaveJSON,
     handleRotateSelected,
     handleDeleteSelected,
   ]);
@@ -570,12 +303,10 @@ export function App() {
 
       {/* Top Application Header & Engineering Toolbar */}
       <header className="h-12 shrink-0 bg-[#1B1F26] border-b border-[#2B313C] px-4 flex items-center justify-between gap-4 select-none">
-        {/* Left: Brand & File Actions */}
         <div className="flex items-center gap-3 min-w-0">
           <span className="text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             FluidSim Studio
           </span>
-
           <div className="h-4 w-px bg-[#2E3542]" />
 
           <div className="relative">
@@ -607,40 +338,22 @@ export function App() {
 
           <div className="hidden lg:flex items-center gap-1">
             <ToolbarBtn icon={FilePlus2} label="New" onClick={handleNewCircuit} />
-            <ToolbarBtn
-              icon={FolderOpen}
-              label="Open"
-              onClick={() => fileInputRef.current?.click()}
-            />
+            <ToolbarBtn icon={FolderOpen} label="Open" onClick={() => fileInputRef.current?.click()} />
             <ToolbarBtn icon={Save} label="Save" onClick={handleSaveJSON} />
             <ToolbarBtn icon={Download} label="SVG" onClick={handleExportSVG} />
           </div>
         </div>
 
-        {/* Center: Edit, Zoom & Mode */}
         <div className="hidden md:flex items-center gap-1">
-          <ToolbarIconBtn
-            icon={Undo2}
-            title="Undo (Ctrl+Z)"
-            disabled={!history.canUndo}
-            onClick={handleUndo}
-          />
-          <ToolbarIconBtn
-            icon={Redo2}
-            title="Redo (Ctrl+Y)"
-            disabled={!history.canRedo}
-            onClick={handleRedo}
-          />
-
+          <ToolbarIconBtn icon={Undo2} title="Undo (Ctrl+Z)" disabled={!history.canUndo} onClick={history.undo} />
+          <ToolbarIconBtn icon={Redo2} title="Redo (Ctrl+Y)" disabled={!history.canRedo} onClick={history.redo} />
           <div className="h-4 w-px bg-[#2E3542] mx-1.5" />
-
           <ToolbarIconBtn icon={ZoomOut} title="Zoom Out" onClick={viewport.zoomOut} />
           <span className="text-[11px] font-mono tabular-nums text-slate-400 w-10 text-center">
             {Math.round(viewport.zoom * 100)}%
           </span>
           <ToolbarIconBtn icon={ZoomIn} title="Zoom In" onClick={viewport.zoomIn} />
           <ToolbarIconBtn icon={Maximize2} title="Fit View (Ctrl+0)" onClick={viewport.fitView} />
-
           <div className="h-4 w-px bg-[#2E3542] mx-1.5" />
 
           <select
@@ -670,7 +383,6 @@ export function App() {
           </select>
         </div>
 
-        {/* Right: Primary Simulation Playback Controls */}
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -687,7 +399,6 @@ export function App() {
 
           <ToolbarIconBtn icon={StepForward} title="Step (F6)" onClick={sim.stepSim} />
           <ToolbarIconBtn icon={RotateCcw} title="Reset (F7)" onClick={() => sim.resetSim()} />
-
           <div className="h-4 w-px bg-[#2E3542] mx-0.5" />
 
           <button
@@ -709,11 +420,7 @@ export function App() {
             title={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
             onClick={() => setSoundEnabled((v) => !v)}
           />
-          <ToolbarIconBtn
-            icon={HelpCircle}
-            title="Shortcuts & Help (F1)"
-            onClick={() => setHelpOpen(true)}
-          />
+          <ToolbarIconBtn icon={HelpCircle} title="Shortcuts & Help (F1)" onClick={() => setHelpOpen(true)} />
         </div>
       </header>
 
@@ -727,13 +434,10 @@ export function App() {
           activeDomain={activeDomain}
           onSelectDomain={(dom) => {
             setActiveDomain(dom);
-            if (dom === 'hydraulic' || dom === 'pneumatic') {
-              setSimMode(dom);
-            }
+            if (dom === 'hydraulic' || dom === 'pneumatic') setSimMode(dom);
           }}
         />
 
-        {/* Center Column: Interactive CAD Canvas + Collapsible Recharts Telemetry Graph */}
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
           <CircuitCanvas
             components={components}
@@ -758,15 +462,15 @@ export function App() {
               setSelectedConnId(id);
               if (id) setSelectedCompId(null);
             }}
-            onPlaceSymbol={handlePlaceSymbol}
-            onMoveCompLive={handleMoveCompLive}
-            onCommitMove={handleCommitMove}
-            onResizeCompLive={handleResizeCompLive}
-            onCommitResize={handleCommitResize}
-            onCreateWire={handleCreateWire}
+            onPlaceSymbol={history.placeSymbol}
+            onMoveCompLive={history.moveCompLive}
+            onCommitMove={history.commitMove}
+            onResizeCompLive={history.resizeCompLive}
+            onCommitResize={history.commitResize}
+            onCreateWire={history.createWire}
             onDeleteComp={handleDeleteComp}
             onDeleteConn={handleDeleteConn}
-            onToggleActuation={handleToggleActuation}
+            onToggleActuation={history.toggleActuation}
           />
 
           <TelemetryGraph
@@ -789,10 +493,10 @@ export function App() {
           connection={selectedConn}
           simState={selectedComp ? sim.simSnapshot?.componentStates[selectedComp.id] : undefined}
           simRunning={sim.simRunning}
-          onUpdateField={handleUpdateField}
-          onUpdateProperty={handleUpdateProperty}
-          onUpdateProperties={handleUpdateProperties}
-          onToggleActuation={handleToggleActuation}
+          onUpdateField={history.updateField}
+          onUpdateProperty={history.updateProperty}
+          onUpdateProperties={history.updateProperties}
+          onToggleActuation={history.toggleActuation}
           onRotate={handleRotateSelected}
           onDelete={handleDeleteSelected}
         />
@@ -814,21 +518,21 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => setValidationOpen((o) => !o)}
+            onClick={validation.toggleValidationOpen}
             className="flex items-center gap-1.5 font-sans font-medium hover:text-white transition-colors cursor-pointer"
           >
-            {errorCount > 0 ? (
+            {validation.errorCount > 0 ? (
               <>
                 <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
                 <span className="text-rose-400">
-                  {errorCount} {errorCount === 1 ? 'Error' : 'Errors'}
+                  {validation.errorCount} {validation.errorCount === 1 ? 'Error' : 'Errors'}
                 </span>
               </>
-            ) : warnCount > 0 ? (
+            ) : validation.warnCount > 0 ? (
               <>
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
                 <span className="text-amber-400">
-                  {warnCount} {warnCount === 1 ? 'Warning' : 'Warnings'}
+                  {validation.warnCount} {validation.warnCount === 1 ? 'Warning' : 'Warnings'}
                 </span>
               </>
             ) : (
@@ -840,7 +544,7 @@ export function App() {
           </button>
         </div>
 
-        {validationOpen && (
+        {validation.validationOpen && (
           <div className="absolute right-3 bottom-9 w-96 max-h-64 overflow-y-auto bg-[#1B1F26] border border-[#333B4A] rounded-lg shadow-2xl p-3 z-40">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-semibold text-slate-200">Circuit Diagnostics</span>
@@ -848,20 +552,18 @@ export function App() {
                 {components.length} parts · {connections.length} wires
               </span>
             </div>
-            {validationResults.length === 0 ? (
-              <p className="text-xs text-emerald-400 py-2">
-                No wiring or physics issues detected.
-              </p>
+            {validation.validationResults.length === 0 ? (
+              <p className="text-xs text-emerald-400 py-2">No wiring or physics issues detected.</p>
             ) : (
               <div className="space-y-1.5">
-                {validationResults.map((res, idx) => (
+                {validation.validationResults.map((res, idx) => (
                   <button
                     key={idx}
                     type="button"
                     onClick={() => {
                       if (res.compId) {
                         setSelectedCompId(res.compId);
-                        setValidationOpen(false);
+                        validation.closeValidation();
                       }
                     }}
                     className="w-full text-left flex items-start gap-2 p-2 rounded bg-[#14171D] hover:bg-[#232933] text-xs transition-colors cursor-pointer"
