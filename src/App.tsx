@@ -22,6 +22,8 @@ import {
   Layers,
   ChevronDown,
   Activity,
+  Box,
+  CircuitBoard,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -39,6 +41,7 @@ import { useCircuitValidation } from './hooks/useCircuitValidation';
 import { useViewport } from './hooks/useViewport';
 import { SymbolLibraryPanel } from './components/SymbolLibraryPanel';
 import { CircuitCanvas } from './components/CircuitCanvas';
+import { DigitalTwinView } from './components/DigitalTwinView';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { HelpModal } from './components/HelpModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
@@ -60,6 +63,7 @@ export function App() {
     'Ready — Press F5 to start simulation, then click the 4/2 valve with Actuate (A) or double-click it.'
   );
 
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [graphOpen, setGraphOpen] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -342,6 +346,38 @@ export function App() {
             <ToolbarBtn icon={Save} label="Save" onClick={handleSaveJSON} />
             <ToolbarBtn icon={Download} label="SVG" onClick={handleExportSVG} />
           </div>
+
+          <div className="h-4 w-px bg-[#2E3542]" />
+
+          {/* Dedicated 2D Schematic / 3D Digital Twin View Mode Switcher */}
+          <div className="flex items-center p-0.5 bg-[#13161C] border border-[#2E3542] rounded-md shrink-0">
+            <button
+              type="button"
+              onClick={() => setViewMode('2d')}
+              aria-pressed={viewMode === '2d'}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === '2d'
+                  ? 'bg-sky-600/25 text-sky-300 border border-sky-500/50'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <CircuitBoard className="w-3.5 h-3.5 shrink-0" />
+              <span>2D Schematic</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('3d')}
+              aria-pressed={viewMode === '3d'}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === '3d'
+                  ? 'bg-sky-600/25 text-sky-300 border border-sky-500/50'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5 shrink-0" />
+              <span>3D Digital Twin</span>
+            </button>
+          </div>
         </div>
 
         <div className="hidden md:flex items-center gap-1">
@@ -439,39 +475,54 @@ export function App() {
         />
 
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
-          <CircuitCanvas
-            components={components}
-            connections={connections}
-            selectedCompId={selectedCompId}
-            selectedConnId={selectedConnId}
-            activeTool={activeTool}
-            activeSymbolId={activeSymbolId}
-            simSnapshot={sim.simSnapshot}
-            simRunning={sim.simRunning}
-            zoom={viewport.zoom}
-            pan={viewport.pan}
-            svgRef={svgRef}
-            onZoomChange={viewport.handleZoomChange}
-            onPanChange={viewport.setPan}
-            onCursorMove={viewport.setCursorPos}
-            onSelectComp={(id) => {
-              setSelectedCompId(id);
-              if (id) setSelectedConnId(null);
-            }}
-            onSelectConn={(id) => {
-              setSelectedConnId(id);
-              if (id) setSelectedCompId(null);
-            }}
-            onPlaceSymbol={history.placeSymbol}
-            onMoveCompLive={history.moveCompLive}
-            onCommitMove={history.commitMove}
-            onResizeCompLive={history.resizeCompLive}
-            onCommitResize={history.commitResize}
-            onCreateWire={history.createWire}
-            onDeleteComp={handleDeleteComp}
-            onDeleteConn={handleDeleteConn}
-            onToggleActuation={history.toggleActuation}
-          />
+          {viewMode === '2d' ? (
+            <CircuitCanvas
+              components={components}
+              connections={connections}
+              selectedCompId={selectedCompId}
+              selectedConnId={selectedConnId}
+              activeTool={activeTool}
+              activeSymbolId={activeSymbolId}
+              simSnapshot={sim.simSnapshot}
+              simRunning={sim.simRunning}
+              zoom={viewport.zoom}
+              pan={viewport.pan}
+              svgRef={svgRef}
+              onZoomChange={viewport.handleZoomChange}
+              onPanChange={viewport.setPan}
+              onCursorMove={viewport.setCursorPos}
+              onSelectComp={(id) => {
+                setSelectedCompId(id);
+                if (id) setSelectedConnId(null);
+              }}
+              onSelectConn={(id) => {
+                setSelectedConnId(id);
+                if (id) setSelectedCompId(null);
+              }}
+              onPlaceSymbol={history.placeSymbol}
+              onMoveCompLive={history.moveCompLive}
+              onCommitMove={history.commitMove}
+              onResizeCompLive={history.resizeCompLive}
+              onCommitResize={history.commitResize}
+              onCreateWire={history.createWire}
+              onDeleteComp={handleDeleteComp}
+              onDeleteConn={handleDeleteConn}
+              onToggleActuation={history.toggleActuation}
+            />
+          ) : (
+            <DigitalTwinView
+              components={components}
+              connections={connections}
+              selectedCompId={selectedCompId}
+              simSnapshot={sim.simSnapshot}
+              simRunning={sim.simRunning}
+              onSelectComp={(id) => {
+                setSelectedCompId(id);
+                if (id) setSelectedConnId(null);
+              }}
+              onToggleActuation={history.toggleActuation}
+            />
+          )}
 
           <TelemetryGraph
             open={graphOpen}
