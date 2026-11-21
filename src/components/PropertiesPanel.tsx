@@ -189,6 +189,11 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   component.type !== 'pneu_cylinder_single' && (
                     <LiveRow label="Port B Pressure" value={`${(simState.pressureB ?? 0).toFixed(1)} bar`} />
                   )}
+                {simState.cavitation && (
+                  <div className="text-[11px] font-mono font-semibold text-rose-400 bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
+                    CHAMBER CAVITATION
+                  </div>
+                )}
               </>
             )}
             {DIRECTIONAL_VALVE_TYPES.has(component.type) && (
@@ -215,6 +220,11 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <>
                 <LiveRow label="Outlet Pressure" value={`${(simState.reading ?? 0).toFixed(1)} bar`} />
                 <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
+                {simState.cavitation && (
+                  <div className="text-[11px] font-mono font-semibold text-rose-400 bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
+                    SUCTION CAVITATION
+                  </div>
+                )}
               </>
             )}
             {GAUGE_TYPES.has(component.type) && (
@@ -233,6 +243,13 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <LiveRow label="Line Pressure" value={`${(simState.pressureA ?? 0).toFixed(1)} bar`} />
                 <LiveRow label="Relief State" value={simState.open ? 'Venting' : 'Seated'} />
                 <LiveRow label="Bypass Flow" value={`${(simState.reliefFlowLpm ?? 0).toFixed(1)} L/min`} />
+              </>
+            )}
+            {component.type === 'accumulator' && (
+              <>
+                <LiveRow label="Line Pressure" value={`${(simState.pressureA ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Stored Oil" value={`${(simState.tankVolumeL ?? 0).toFixed(3)} L`} />
+                <LiveRow label="Gas Charge" value={`${Math.round((simState.level ?? 0) * 100)}%`} />
               </>
             )}
             {MOTOR_TYPES.has(component.type) && (
@@ -258,6 +275,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             )}
             {(ELECTRICAL_TYPES.has(component.type) || simState.logicOut !== undefined) && (
               <>
+                {(component.type === 'relay_contact_no' || component.type === 'relay_contact_nc') && (
+                  <LiveRow label="Contact" value={simState.actuated ? 'Closed' : 'Open'} />
+                )}
                 {simState.voltage !== undefined && (
                   <LiveRow label="Voltage" value={`${simState.voltage.toFixed(1)} V`} />
                 )}
@@ -418,19 +438,64 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </>
         )}
 
-        {THREE_POS_VALVE_TYPES.has(component.type) && (
-          <FieldRow label="Center Configuration">
-            <select
-              value={String(props.center_type ?? 'closed')}
-              onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
-            >
-              <option value="closed">Closed Center (All Blocked)</option>
-              <option value="open">Open Center (P, A, B → T)</option>
-              <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
-              <option value="float">Float Center (P Blocked, A/B → T)</option>
-            </select>
-          </FieldRow>
+        {DIRECTIONAL_VALVE_TYPES.has(component.type) && (
+          <>
+            <FieldRow label="Solenoid A Tag (Extend)">
+              <input
+                type="text"
+                value={String(props.solenoid_a ?? '')}
+                placeholder="e.g. Y1"
+                onChange={(e) => onUpdateProperty(component.id, 'solenoid_a', e.target.value)}
+                className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+              />
+            </FieldRow>
+            {THREE_POS_VALVE_TYPES.has(component.type) && (
+              <>
+                <FieldRow label="Solenoid B Tag (Retract)">
+                  <input
+                    type="text"
+                    value={String(props.solenoid_b ?? '')}
+                    placeholder="e.g. Y2"
+                    onChange={(e) => onUpdateProperty(component.id, 'solenoid_b', e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                  />
+                </FieldRow>
+                <FieldRow label="Center Configuration">
+                  <select
+                    value={String(props.center_type ?? 'closed')}
+                    onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="closed">Closed Center (All Blocked)</option>
+                    <option value="open">Open Center (P, A, B → T)</option>
+                    <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
+                    <option value="float">Float Center (P Blocked, A/B → T)</option>
+                  </select>
+                </FieldRow>
+              </>
+            )}
+          </>
+        )}
+
+        {component.type === 'accumulator' && (
+          <>
+            <NumberRow
+              label="Gas Volume V₀ (L)"
+              value={Number(props.volume ?? 1.0)}
+              min={0.2}
+              max={100}
+              step={0.2}
+              onChange={(v) => onUpdateProperty(component.id, 'volume', v)}
+            />
+            <NumberRow
+              label="Pre-Charge N₂ (bar)"
+              value={Number(props.pre_charge ?? 80)}
+              min={2}
+              max={300}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'pre_charge', v)}
+            />
+          </>
         )}
 
         {(component.type === 'relief_valve' ||
@@ -519,6 +584,29 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </FieldRow>
         )}
 
+        {(component.type === 'solenoid' ||
+          component.type === 'relay' ||
+          component.type === 'relay_contact_no' ||
+          component.type === 'relay_contact_nc') && (
+          <FieldRow
+            label={
+              component.type === 'solenoid'
+                ? 'Solenoid Tag'
+                : component.type === 'relay'
+                  ? 'Relay Coil Tag'
+                  : 'Controlled By Relay Tag'
+            }
+          >
+            <input
+              type="text"
+              value={String(props.tag ?? (component.type === 'solenoid' ? 'Y1' : 'K1'))}
+              placeholder={component.type === 'solenoid' ? 'Y1' : 'K1'}
+              onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+            />
+          </FieldRow>
+        )}
+
         {(component.type === 'lamp' ||
           component.type === 'solenoid' ||
           component.type === 'relay') && (
@@ -555,11 +643,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type !== 'air_service_unit' &&
           component.type !== 'throttle' &&
           component.type !== 'one_way_flow_control' &&
+          component.type !== 'accumulator' &&
           component.type !== 'dc_supply' &&
           component.type !== 'battery' &&
           component.type !== 'lamp' &&
           component.type !== 'solenoid' &&
           component.type !== 'relay' &&
+          component.type !== 'relay_contact_no' &&
+          component.type !== 'relay_contact_nc' &&
           component.type !== 'fuse' &&
           component.type !== 'timer' &&
           component.type !== 'plc' && (

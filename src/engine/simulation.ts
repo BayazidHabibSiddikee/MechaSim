@@ -16,16 +16,16 @@ import {
 import {
   FluidSolverContext,
   createFluidSolverContext,
-  solveFluidAndMechanical,
-} from './fluidSolver';
+  solveHydraulicSystem,
+} from './solver/hydraulicSolver';
 import { solveElectricalAndDigital } from './electricalSolver';
 
 /**
  * Modular multi-domain mechatronics simulation orchestrator.
  * Separates physics into three pure, React-independent solvers:
- *   1. Fluid network solver (fluidSolver.ts) — nodal flow conservation, orifice/throttle resistance, proportional relief cracking
+ *   1. Hydraulic/pneumatic network solver (solver/networkSolver.ts + solver/hydraulicSolver.ts) — manifold topology, volumetric flow conservation, pressure-flow laws, proportional relief cracking, adiabatic accumulators & cavitation
  *   2. Mechanical dynamics solver (mechanicalSolver.ts) — Newton's 2nd law cylinders & displacement-torque motors
- *   3. Electrical & digital solver (electricalSolver.ts) — closed-loop continuity, Ohm's law, short-circuit/fuse protection, logic gates
+ *   3. Electrical & digital solver (electricalSolver.ts) — closed-loop continuity, Ohm's law, relay ladder contacts, short-circuit/fuse protection, logic gates
  */
 export class FluidSimEngine {
   public mode: SimMode = 'hydraulic';
@@ -121,6 +121,9 @@ export class FluidSimEngine {
     this.time = Number((this.time + this.dt).toFixed(4));
 
     const compMap = new Map<string, CircuitComponent>();
+    const manualValvePos = new Map<string, number>();
+    const prevPressureSwitchOpen = new Map<string, boolean>();
+
     for (const c of components) {
       compMap.set(c.id, c);
       const st = this.ensureState(c);
@@ -130,16 +133,74 @@ export class FluidSimEngine {
           : c.properties.actuated
             ? 1
             : 0;
+        manualValvePos.set(c.id, vpos);
         st.valvePos = vpos;
         st.actuated = vpos !== 0;
       }
       if (INTERACTIVE_SWITCH_TYPES.has(c.type)) {
         st.actuated = Boolean(c.properties.actuated);
       }
+      if (c.type === 'pressure_switch') {
+        prevPressureSwitchOpen.set(c.id, Boolean(st.open));
+      }
     }
 
-    // 1. Solve coupled hydraulic/pneumatic network & mechanical actuators
-    const connStates = solveFluidAndMechanical(
+    // 1. Solve closed-loop electrical circuit, relay contacts & digital logic gates first
+    //    so energized solenoids actuate directional valves with zero frame lag.
+    const elecConnStates: SimulationSnapshot['connectionStates'] = {};
+    solveElectricalAndDigital(
+      components,
+      connections,
+      compMap,
+      this.states,
+      elecConnStates,
+      this.dt
+    );
+
+    // 2. Electro-hydraulic / electro-pneumatic solenoid-to-valve tag coupling (e.g. Y1, Y2)
+    const presentSolenoidTags = new Set<string>();
+    const energizedSolenoidTags = new Set<string>();
+    for (const c of components) {
+      if (c.type !== 'solenoid') continue;
+      const tag = String(c.properties.tag ?? 'Y1').trim().toUpperCase();
+      if (!tag) continue;
+      presentSolenoidTags.add(tag);
+      if (this.states[c.id]?.energized) {
+        energizedSolenoidTags.add(tag);
+      }
+    }
+
+    if (presentSolenoidTags.size > 0) {
+      for (const c of components) {
+        if (!DIRECTIONAL_VALVE_TYPES.has(c.type)) continue;
+        const st = this.states[c.id];
+        if (!st) continue;
+        const tagA = String(c.properties.solenoid_a ?? '').trim().toUpperCase();
+        const tagB = THREE_POS_VALVE_TYPES.has(c.type)
+          ? String(c.properties.solenoid_b ?? '').trim().toUpperCase()
+          : '';
+        const boundA = tagA.length > 0 && presentSolenoidTags.has(tagA);
+        const boundB = tagB.length > 0 && presentSolenoidTags.has(tagB);
+        if (!boundA && !boundB) continue;
+
+        const aOn = boundA && energizedSolenoidTags.has(tagA);
+        const bOn = boundB && energizedSolenoidTags.has(tagB);
+        const manualPos = manualValvePos.get(c.id) ?? 0;
+
+        if (THREE_POS_VALVE_TYPES.has(c.type)) {
+          if (aOn && !bOn) st.valvePos = 1;
+          else if (bOn && !aOn) st.valvePos = -1;
+          else if (aOn && bOn) st.valvePos = 0;
+          else st.valvePos = manualPos;
+        } else {
+          st.valvePos = aOn ? 1 : manualPos;
+        }
+        st.actuated = st.valvePos !== 0;
+      }
+    }
+
+    // 3. Solve coupled hydraulic/pneumatic network (pressure propagation, flow conservation & actuators)
+    const fluidConnStates = solveHydraulicSystem(
       this.fluidCtx,
       components,
       connections,
@@ -149,15 +210,29 @@ export class FluidSimEngine {
       this.mode
     );
 
-    // 2. Solve closed-loop electrical circuit & digital logic gates
-    solveElectricalAndDigital(
-      components,
-      connections,
-      compMap,
-      this.states,
-      connStates,
-      this.dt
-    );
+    const connStates: SimulationSnapshot['connectionStates'] = {
+      ...fluidConnStates,
+      ...elecConnStates,
+    };
+
+    // 4. If any pressure switch changed contact state during fluid solve, immediately propagate to electrical
+    let pressureSwitchFlipped = false;
+    for (const [psId, wasOpen] of prevPressureSwitchOpen.entries()) {
+      if (Boolean(this.states[psId]?.open) !== wasOpen) {
+        pressureSwitchFlipped = true;
+        break;
+      }
+    }
+    if (pressureSwitchFlipped) {
+      solveElectricalAndDigital(
+        components,
+        connections,
+        compMap,
+        this.states,
+        connStates,
+        0
+      );
+    }
 
     // Shallow-clone state objects so React consumers always get immutable snapshots
     const snapshotStates: Record<string, ComponentSimState> = {};

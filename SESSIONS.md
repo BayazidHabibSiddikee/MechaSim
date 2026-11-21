@@ -58,3 +58,20 @@
   4. **Accurate Flow Animation (`src/components/CircuitCanvas.tsx`)**: Gated moving flow pulses on `cState.flowing` so pressurized static/dead-headed lines render solid hydraulic blue while actively flowing lines animate.
   5. **Strict Validator Port Checks (`src/engine/validator.ts`)**: Added strict `findPortOnComponent()` validation inside `validateCircuit()` so invalid port labels surface immediately in Circuit Diagnostics.
 - **Verification**: All unit tests, strict TypeScript lint, and production Vite build verified green.
+
+---
+
+## Session 6 — Phase 2 Completion (Cross-Domain Coupling, Relay Ladder Logic, Adiabatic Accumulators & Cavitation)
+- **Completed Work**:
+  1. **Electro-Hydraulic Solenoid Coupling (`src/engine/simulation.ts`)**: Reordered `FluidSimEngine.step()` to solve electrical/digital first so energized `solenoid` tags (`Y1`, `Y2`) actuate directional valves matching `solenoid_a`/`solenoid_b` with zero frame lag, followed by coupled fluid-mechanical solving and immediate pressure-switch feedback sync.
+  2. **Relay NO/NC Contact Symbols & Latching (`src/symbols/catalog.ts`, `renderer.tsx`, `electricalSolver.ts`)**: Added `relay_contact_no` and `relay_contact_nc` symbols with live animated contact blades, driven dynamically by matching `relay` coil tags (`K1`) across multi-pass nodal sweeps to support industrial seal-in/latching ladder circuits.
+  3. **Adiabatic Nitrogen Accumulator & Cavitation Detection (`src/engine/solver/networkSolver.ts`, `fluidSolver.ts`, `renderer.tsx`)**: Implemented $P V^{1.4} = \text{const}$ gas compression (`computeAccumulatorState`), dynamic pressure-dependent hydraulic capacitance $C_{\text{acc}}(P)$, live oil/bladder rendering, sub-atmospheric suction lift down to the `-0.85 bar` vapor-pressure floor, and suction/chamber cavitation alerts.
+  4. **Inspector Controls & Starter Preset #5 (`PropertiesPanel.tsx`, `src/presets/circuits.ts`)**: Added Solenoid A/B tags, Relay/Solenoid coil tags, Accumulator $V_0$ & pre-charge controls, live charge/cavitation readouts, and Preset #5 (`Electro-Hydraulic Solenoid Control`).
+  5. **Automated Tests (`src/__tests__/phase2Coupling.test.ts`, `networkSolver.test.ts`)**: Added tests for Preset #5 full electro-hydraulic chain, dual-solenoid `4/3` control, industrial relay seal-in latching, adiabatic accumulator formulas, and blocked-suction pump cavitation.
+- **Verification**:
+  - `npm test`: **6 test files passed, 28/28 tests passed**
+  - `npm run lint` (`tsc --noEmit`): **0 errors**
+  - `npm run build` (`vite build`): **Succeeded cleanly**
+- **Next Focus**:
+  - Phase 3 polish (CSV telemetry export, marquee multi-selection, legacy artifact cleanup).
+

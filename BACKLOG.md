@@ -15,7 +15,7 @@ Tracked directly against the Technical Repository Audit recommendations in `MISS
 
 ---
 
-## Phase 2 — Modular Physically Grounded Simulation Engine (Complete + Extensible)
+## Phase 2 — Modular Physically Grounded Simulation Engine (Complete)
 - [x] Extract pure hydraulic/pneumatic topology builder and nodal pressure-flow propagation into `src/engine/solver/networkSolver.ts`
 - [x] Refactor `src/engine/fluidSolver.ts` as coupled fluid-mechanical coordinator using `networkSolver.ts`
 - [x] Implement proportional relief valve cracking, pressure override band, real bypass flow returning to tank, and pressure recovery on unloading
@@ -24,9 +24,9 @@ Tracked directly against the Technical Repository Audit recommendations in `MISS
 - [x] Extract pure mechanical dynamics into `src/engine/mechanicalSolver.ts` with Newton's Second Law ($a = (F_A - F_B - F_{\text{spring}} - F_{\text{load}} - F_{\text{friction}}) / m$) removing the artificial `mass * 35` scaling factor
 - [x] Implement displacement-governed hydraulic/air motor speed ($n = Q \cdot 1000 \cdot \eta_v / D$) and torque ($T = \Delta P \cdot D / (20\pi) \cdot \eta_m$)
 - [x] Extract closed-loop electrical & digital solver into `src/engine/electricalSolver.ts` enforcing return continuity to `-` / `0V GND`, Ohm's law ($I = V / R$), series voltage division, short-circuit detection, and fuse trips
-- [ ] Add electro-hydraulic solenoid coupling (energized `solenoid` tag `Y1` automatically shifts directional valve tagged `Y1`)
-- [ ] Add relay NO/NC contact symbols controlled by relay coils (`K1`)
-- [ ] Add accumulator adiabatic gas pre-charge law ($P V^\gamma = \text{const}$) and cavitation warning below 0 bar abs
+- [x] Add electro-hydraulic solenoid coupling (energized `solenoid` tag `Y1`/`Y2` automatically shifts directional valve tagged `solenoid_a`/`solenoid_b`)
+- [x] Add relay NO/NC contact symbols (`relay_contact_no`, `relay_contact_nc`) dynamically controlled by relay coils (`K1`) with seal-in latching support
+- [x] Add adiabatic nitrogen accumulator gas law ($P V^{1.4} = \text{const}$), live oil/bladder rendering, and sub-atmospheric cavitation/starvation warnings
 
 ---
 

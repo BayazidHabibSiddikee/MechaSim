@@ -77,9 +77,11 @@ export interface ComponentSimState {
   speed?: number;
   torque?: number;
   angle?: number;
-  /** Tank level 0..1 and current volume in liters */
+  /** Tank / accumulator level 0..1 and current fluid volume in liters */
   level?: number;
   tankVolumeL?: number;
+  /** True when pump suction or cylinder intake experiences vacuum starvation / cavitation */
+  cavitation?: boolean;
   /** Electrical / Digital states */
   voltage?: number;
   currentA?: number;

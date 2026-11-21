@@ -1,0 +1,625 @@
+import {
+  CircuitComponent,
+  CircuitConnection,
+  ComponentSimState,
+  SimMode,
+  SimulationSnapshot,
+} from '../../types/circuit';
+import {
+  CYLINDER_TYPES,
+  DIGITAL_TYPES,
+  DIRECTIONAL_VALVE_TYPES,
+  DRAIN_TYPES,
+  ELECTRICAL_TYPES,
+  GAUGE_TYPES,
+  MOTOR_TYPES,
+  PRESSURE_SOURCE_TYPES,
+  SYMBOL_MAP,
+} from '../../symbols/catalog';
+import { computeMotorMechanics, stepCylinderDynamics } from '../mechanicalSolver';
+import {
+  FluidSolverContext,
+  HydraulicNetworkTopology,
+  NetworkFlowAccumulators,
+  buildHydraulicTopology,
+  createFluidSolverContext,
+  createNetworkFlowAccumulators,
+} from './networkSolver';
+
+export type { FluidSolverContext, HydraulicNetworkTopology, NetworkFlowAccumulators };
+export { createFluidSolverContext };
+
+const SUBSTEPS = 20;
+const ATM_BAR = 1.013;
+const NITROGEN_GAMMA = 1.4;
+const VAPOR_CAVITATION_FLOOR_BAR = -0.85;
+const CAVITATION_ALERT_BAR = -0.75;
+
+/**
+ * Smooth turbulent/laminar orifice pressure-flow relationship:
+ *   Q = Kv * sign(dP) * sqrt(|dP|)
+ * Linearized for |dP| < 0.25 bar to preserve C1 continuity and avoid derivative singularity at dP = 0.
+ * Returns volumetric flow rate in L/min.
+ */
+export function orificeFlowLpm(dpBar: number, kv: number): number {
+  const absDp = Math.abs(dpBar);
+  if (absDp < 1e-6 || kv <= 0) return 0;
+  const dpLin = 0.25;
+  const q = absDp < dpLin ? kv * (absDp / Math.sqrt(dpLin)) : kv * Math.sqrt(absDp);
+  return Math.sign(dpBar) * q;
+}
+
+/**
+ * Proportional relief valve pressure-flow relationship:
+ * - Seated (Q = 0) below set pressure P_set.
+ * - Opens proportionally over the override band (max(2 bar, 4% of P_set)) and discharges
+ *   turbulent bypass flow Q = Q_max * opening * sqrt(dP / P_set) into the return manifold.
+ */
+export function reliefValveFlowLpm(
+  pUpstreamBar: number,
+  dpBar: number,
+  setPressureBar: number,
+  flowMaxLpm: number
+): number {
+  const setP = Math.max(0.5, setPressureBar);
+  const overrideBand = Math.max(2.0, setP * 0.04);
+  if (pUpstreamBar <= setP || dpBar <= 0) return 0;
+  const opening = Math.min(2.5, (pUpstreamBar - setP) / overrideBand);
+  return Math.max(0, flowMaxLpm) * opening * Math.sqrt(dpBar / setP);
+}
+
+/**
+ * Check & pilot-operated check valve pressure-flow relationship:
+ * - Forward flow opens above cracking pressure P_crack.
+ * - Reverse flow is strictly blocked unless pilot-operated check is held open by pilot pressure.
+ */
+export function checkValveFlowLpm(
+  dpBar: number,
+  crackingBar: number,
+  kv: number,
+  pilotOpen = false
+): number {
+  if (dpBar > crackingBar) {
+    return orificeFlowLpm(dpBar - crackingBar, kv);
+  }
+  if (dpBar < 0 && pilotOpen) {
+    return orificeFlowLpm(dpBar, kv);
+  }
+  return 0;
+}
+
+/**
+ * Modulating pressure-reducing valve pressure-flow relationship:
+ * - Passes flow from upstream P to downstream A while P_out < P_set, throttling smoothly
+ *   as downstream pressure approaches the set pressure ceiling.
+ */
+export function pressureReducerFlowLpm(
+  pUpstreamBar: number,
+  pDownstreamBar: number,
+  setPressureBar: number,
+  kv: number,
+  flowMaxLpm: number
+): number {
+  const dp = pUpstreamBar - pDownstreamBar;
+  if (dp <= 0 || pDownstreamBar >= setPressureBar) return 0;
+  const headroom = Math.min(1, (setPressureBar - pDownstreamBar) / Math.max(1, setPressureBar * 0.08));
+  return Math.min(flowMaxLpm, orificeFlowLpm(dp, kv) * headroom);
+}
+
+/**
+ * Positive-displacement pump / air compressor volumetric delivery law:
+ * - Models volumetric slip (3% at P_max), pneumatic Boyle compression density scaling,
+ *   and smooth pressure-compensator unloading over a 4% band near P_max.
+ */
+export function pumpDeliveryFlowLpm(
+  pOutBar: number,
+  pMaxBar: number,
+  qRatedLpm: number,
+  isPneumatic: boolean
+): number {
+  const pMax = Math.max(0.5, pMaxBar);
+  let qBase = Math.max(0, qRatedLpm);
+  if (isPneumatic) {
+    qBase = qBase / (1 + Math.max(0, pOutBar) / ATM_BAR);
+  }
+  const band = Math.max(0.8, pMax * 0.04);
+  if (pOutBar < pMax - band) {
+    const slip = 0.03 * Math.max(0, pOutBar / pMax);
+    return qBase * (1 - slip);
+  }
+  if (pOutBar < pMax + band * 0.25) {
+    const frac = Math.max(0, (pMax - pOutBar) / band);
+    return qBase * Math.min(1, frac);
+  }
+  return 0;
+}
+
+/**
+ * Adiabatic nitrogen accumulator gas law (P * V^gamma = const, gamma = 1.4):
+ * - Below pre-charge pressure P0: bladder rests on poppet -> storedOilL = 0, capacitance = 0.
+ * - Above P0: V_gas = V0 * (P0_abs / P_abs)^(1/gamma), storedOilL = V0 - V_gas,
+ *   and instantaneous hydraulic capacitance C_acc(P) = |dV_gas/dP| (L/bar).
+ */
+export function computeAccumulatorState(
+  pGaugeBar: number,
+  volumeL: number,
+  preChargeBar: number
+): { storedOilL: number; level: number; capacitanceLPerBar: number } {
+  const v0 = Math.max(0.1, volumeL);
+  const p0Gauge = Math.max(0.5, preChargeBar);
+  if (pGaugeBar <= p0Gauge) {
+    return { storedOilL: 0, level: 0, capacitanceLPerBar: 0 };
+  }
+  const p0Abs = p0Gauge + ATM_BAR;
+  const pAbs = pGaugeBar + ATM_BAR;
+  const ratio = Math.pow(p0Abs / pAbs, 1 / NITROGEN_GAMMA);
+  const vGas = v0 * ratio;
+  const storedOilL = Math.max(0, v0 - vGas);
+  const capacitanceLPerBar = (v0 / (NITROGEN_GAMMA * pAbs)) * ratio;
+  return {
+    storedOilL,
+    level: Math.min(1, storedOilL / v0),
+    capacitanceLPerBar,
+  };
+}
+
+/**
+ * Initializes manifold pressure vector from persisted port pressures, pinning drain nets to 0 bar.
+ */
+export function initializeNetPressures(
+  ctx: FluidSolverContext,
+  topology: HydraulicNetworkTopology
+): Float64Array {
+  const netP = new Float64Array(topology.numNets);
+  const netCount = new Int32Array(topology.numNets);
+
+  for (const pk of topology.allFluidPorts) {
+    const nid = topology.portToNet.get(pk)!;
+    const prev = ctx.portPressures.get(pk);
+    if (prev !== undefined) {
+      netP[nid] += prev;
+      netCount[nid] += 1;
+    }
+  }
+
+  for (let i = 0; i < topology.numNets; i++) {
+    if (topology.isDrainNet[i]) {
+      netP[i] = 0;
+    } else if (netCount[i] > 0) {
+      netP[i] /= netCount[i];
+    }
+  }
+
+  return netP;
+}
+
+/**
+ * Evaluates a single hydraulic/pneumatic substep enforcing volumetric flow conservation (KCL)
+ * across every manifold node:
+ *   netQ[i] = sum(Q_sources_in) - sum(Q_branches_out) + sum(Q_branches_in)
+ * Covers:
+ *   - Pump / compressor / air supply volumetric delivery & wired suction draw
+ *   - Orifice, directional valve, throttle, check/pilot-check, proportional relief, reducer, and motor branches
+ *   - Pairwise equalization stability clamping across stiff low-capacitance manifolds
+ *   - Pneumatic shuttle (OR) and two-pressure (AND) valves
+ */
+export function propagateNetworkSubstep(
+  topology: HydraulicNetworkTopology,
+  components: CircuitComponent[],
+  compMap: Map<string, CircuitComponent>,
+  netP: Float64Array,
+  accumulators: NetworkFlowAccumulators,
+  h: number
+): Float64Array {
+  const { numNets, isDrainNet, netCap, netPortCount, branches, getNet } = topology;
+  const netQ = new Float64Array(numNets);
+
+  // 1. Pressure Sources (Pumps, Compressors, Air Supply)
+  for (const c of components) {
+    if (!PRESSURE_SOURCE_TYPES.has(c.type)) continue;
+    const running = c.properties.running !== false;
+    const netPOut = getNet(c.id, 'P');
+    if (!running || netPOut < 0) continue;
+
+    const isPneu = c.type === 'compressor' || c.type === 'air_supply';
+    const defaultP = isPneu ? 6 : 150;
+    const pMax = Math.max(0.5, Number(c.properties.pressure ?? c.properties.pressure_max ?? defaultP));
+    const qRated = Math.max(1, Number(c.properties.flow_rate ?? (isPneu ? 500 : 30)));
+    const pCur = netP[netPOut];
+
+    const qDeliver = pumpDeliveryFlowLpm(pCur, pMax, qRated, isPneu);
+    const maxQForPMax = ((Math.max(0, pMax - pCur) * netCap[netPOut]) / h) * 60 * 0.65;
+    const qActual = isDrainNet[netPOut]
+      ? qRated
+      : Math.min(qDeliver, Math.max(0, maxQForPMax + qRated * 0.25));
+
+    netQ[netPOut] += qActual;
+    accumulators.pumpDeliveredSum.set(
+      c.id,
+      (accumulators.pumpDeliveredSum.get(c.id) ?? 0) + qActual
+    );
+
+    const netT = getNet(c.id, 'T');
+    if (netT >= 0) {
+      accumulators.netSuctionFlowLpm[netT] += qActual;
+      // If suction line is explicitly wired to a non-drain manifold (e.g. closed suction valve), pull vacuum
+      if (!isDrainNet[netT] && netPortCount[netT] > 1) {
+        netQ[netT] -= qActual;
+      }
+    }
+  }
+
+  // 2. Branch Flow Propagation & Nodal Flow Conservation (netQ[U] -= Q, netQ[V] += Q)
+  for (const br of branches) {
+    const pu = netP[br.netU];
+    const pv = netP[br.netV];
+    const dp = pu - pv;
+    let qLpm = 0;
+
+    if (br.kind === 'orifice') {
+      if (dp >= 0) {
+        qLpm = orificeFlowLpm(dp, br.kv);
+      } else if (br.bidirectional) {
+        qLpm = orificeFlowLpm(dp, br.reverseKv ?? br.kv);
+      }
+    } else if (br.kind === 'check') {
+      const crack = br.setBar ?? 0.5;
+      let pilotOpen = false;
+      if (br.compType === 'pilot_check_valve' && dp < 0) {
+        const comp = compMap.get(br.compId);
+        const pilotNet = getNet(br.compId, 'X');
+        const pPilot = pilotNet >= 0 ? netP[pilotNet] : 0;
+        const reqPilot = Number(comp?.properties.pilot_pressure ?? 20);
+        pilotOpen = pPilot >= reqPilot;
+      }
+      qLpm = checkValveFlowLpm(dp, crack, br.kv, pilotOpen);
+    } else if (br.kind === 'relief') {
+      qLpm = reliefValveFlowLpm(pu, dp, br.setBar ?? 120, br.flowMax ?? 50);
+    } else if (br.kind === 'reducer') {
+      qLpm = pressureReducerFlowLpm(pu, pv, br.setBar ?? 80, br.kv, br.flowMax ?? 40);
+    } else if (br.kind === 'motor') {
+      if (dp > 0.1 || (dp < -0.1 && br.bidirectional)) {
+        qLpm = orificeFlowLpm(dp, br.kv);
+      }
+    }
+
+    // Pairwise equalization stability clamp (prevents overshoot / oscillation across stiff valves)
+    if (Math.abs(qLpm) > 1e-6) {
+      const drainU = isDrainNet[br.netU] === 1;
+      const drainV = isDrainNet[br.netV] === 1;
+      let cEff = 0;
+      if (!drainU && !drainV) {
+        cEff = (netCap[br.netU] * netCap[br.netV]) / (netCap[br.netU] + netCap[br.netV]);
+      } else if (!drainU && drainV) {
+        cEff = netCap[br.netU];
+      } else if (drainU && !drainV) {
+        cEff = netCap[br.netV];
+      }
+      if (cEff > 0) {
+        const maxEqLpm = ((Math.abs(dp) * cEff) / h) * 60 * 0.42;
+        if (Math.abs(qLpm) > maxEqLpm) {
+          qLpm = Math.sign(qLpm) * maxEqLpm;
+        }
+      }
+    }
+
+    // Strict nodal volumetric flow conservation
+    netQ[br.netU] -= qLpm;
+    netQ[br.netV] += qLpm;
+
+    if (qLpm > 0 && isDrainNet[br.netV]) {
+      accumulators.netReturnFlowLpm[br.netV] += qLpm;
+    } else if (qLpm < 0 && isDrainNet[br.netU]) {
+      accumulators.netReturnFlowLpm[br.netU] += -qLpm;
+    }
+
+    accumulators.compFlowSum.set(
+      br.compId,
+      (accumulators.compFlowSum.get(br.compId) ?? 0) + Math.abs(qLpm)
+    );
+    if (br.kind === 'relief') {
+      accumulators.reliefBypassSum.set(
+        br.compId,
+        (accumulators.reliefBypassSum.get(br.compId) ?? 0) + Math.max(0, qLpm)
+      );
+    }
+    if (br.kind === 'motor') {
+      accumulators.motorSignedFlowSum.set(
+        br.compId,
+        (accumulators.motorSignedFlowSum.get(br.compId) ?? 0) + qLpm
+      );
+    }
+  }
+
+  // 3. Pneumatic Logic Valves (Shuttle OR & Two-Pressure AND)
+  for (const c of components) {
+    if (c.type === 'shuttle_valve') {
+      const nA = getNet(c.id, 'A');
+      const nB = getNet(c.id, 'B');
+      const nC = getNet(c.id, 'C');
+      if (nC >= 0 && !isDrainNet[nC]) {
+        const targetP = Math.max(nA >= 0 ? netP[nA] : 0, nB >= 0 ? netP[nB] : 0);
+        netP[nC] += (targetP - netP[nC]) * 0.45;
+      }
+    } else if (c.type === 'two_pressure_valve') {
+      const nA = getNet(c.id, 'A');
+      const nB = getNet(c.id, 'B');
+      const nC = getNet(c.id, 'C');
+      if (nC >= 0 && !isDrainNet[nC]) {
+        const pA = nA >= 0 ? netP[nA] : 0;
+        const pB = nB >= 0 ? netP[nB] : 0;
+        const targetP = pA > 0.2 && pB > 0.2 ? Math.min(pA, pB) : 0;
+        netP[nC] += (targetP - netP[nC]) * 0.45;
+      }
+    }
+  }
+
+  return netQ;
+}
+
+/**
+ * Integrates manifold pressures over substep `h` using bulk-modulus compressibility
+ * plus live pressure-dependent adiabatic nitrogen accumulator capacitance C_acc(P):
+ *   dP_i = ((Q_net_i - Q_leak_i) / 60) * h / C_eff_i
+ * Supports sub-atmospheric suction lift down to the vapor-pressure floor (-0.85 bar gauge)
+ * and flags cavitation starvation when pulled below -0.75 bar gauge under negative net flow.
+ */
+export function integrateNetPressures(
+  topology: HydraulicNetworkTopology,
+  netP: Float64Array,
+  netQ: Float64Array,
+  h: number,
+  accumulators?: NetworkFlowAccumulators
+) {
+  const { numNets, isDrainNet, netCap, accumulatorNets } = topology;
+
+  let effectiveCap = netCap;
+  if (accumulatorNets.length > 0) {
+    effectiveCap = new Float64Array(netCap);
+    for (const acc of accumulatorNets) {
+      const seed = computeAccumulatorState(acc.preChargeBar + 10, acc.volumeL, acc.preChargeBar);
+      const live = computeAccumulatorState(netP[acc.netId], acc.volumeL, acc.preChargeBar);
+      effectiveCap[acc.netId] = Math.max(
+        0.001,
+        effectiveCap[acc.netId] - seed.capacitanceLPerBar + live.capacitanceLPerBar
+      );
+    }
+  }
+
+  for (let i = 0; i < numNets; i++) {
+    if (isDrainNet[i]) {
+      netP[i] = 0;
+      continue;
+    }
+    const leakLpm = netP[i] > 0 ? netP[i] * 0.002 : 0;
+    const dP = (((netQ[i] - leakLpm) / 60) * h) / effectiveCap[i];
+    const rawNext = netP[i] + dP;
+    if (rawNext <= CAVITATION_ALERT_BAR && netQ[i] < -0.5 && accumulators) {
+      accumulators.netStarved[i] = 1;
+    }
+    netP[i] = Math.max(VAPOR_CAVITATION_FLOOR_BAR, Math.min(500, rawNext));
+  }
+}
+
+/** Persists solved manifold pressures back onto per-port keys for the next timestep. */
+export function persistPortPressures(
+  ctx: FluidSolverContext,
+  topology: HydraulicNetworkTopology,
+  netP: Float64Array
+) {
+  for (const pk of topology.allFluidPorts) {
+    const nid = topology.portToNet.get(pk)!;
+    ctx.portPressures.set(pk, netP[nid]);
+  }
+}
+
+/**
+ * Full coupled hydraulic/pneumatic solver step:
+ *   1. Builds manifold topology and active fluid branch graph via `networkSolver.ts`
+ *   2. Sub-steps pressure propagation, volumetric flow conservation, cylinder swept-volume continuity,
+ *      and compressible nodal pressure integration (`SUBSTEPS = 20`)
+ *   3. Computes reservoir mass balance, cavitation alerts, adiabatic accumulator charge, and component telemetry
+ * Pure solver module with zero React or DOM dependencies.
+ */
+export function solveHydraulicSystem(
+  ctx: FluidSolverContext,
+  components: CircuitComponent[],
+  connections: CircuitConnection[],
+  compMap: Map<string, CircuitComponent>,
+  states: Record<string, ComponentSimState>,
+  dt: number,
+  mode: SimMode
+): SimulationSnapshot['connectionStates'] {
+  const topology = buildHydraulicTopology(components, connections, compMap, states, mode);
+  const netP = initializeNetPressures(ctx, topology);
+  const accumulators = createNetworkFlowAccumulators(topology.numNets);
+  const h = dt / SUBSTEPS;
+
+  // Sub-stepped coupled hydraulic conservation + mechanical cylinder continuity
+  for (let sub = 0; sub < SUBSTEPS; sub++) {
+    const netQ = propagateNetworkSubstep(
+      topology,
+      components,
+      compMap,
+      netP,
+      accumulators,
+      h
+    );
+
+    for (const c of components) {
+      if (!CYLINDER_TYPES.has(c.type)) continue;
+      const st = states[c.id];
+      if (!st) continue;
+      const nA = topology.getNet(c.id, 'A');
+      const nB = topology.getNet(c.id, 'B');
+      const pA = nA >= 0 ? netP[nA] : 0;
+      const pB = nB >= 0 ? netP[nB] : 0;
+
+      const res = stepCylinderDynamics(c, st, pA, pB, h, mode);
+      st.position = res.position;
+      st.velocity = res.velocity;
+      st.forceNetN = res.forceNetN;
+
+      if (nA >= 0) netQ[nA] -= res.flowALpm;
+      if (nB >= 0) netQ[nB] -= res.flowBLpm;
+
+      const cylFlow = Math.max(Math.abs(res.flowALpm), Math.abs(res.flowBLpm));
+      accumulators.compFlowSum.set(
+        c.id,
+        (accumulators.compFlowSum.get(c.id) ?? 0) + cylFlow
+      );
+    }
+
+    integrateNetPressures(topology, netP, netQ, h, accumulators);
+  }
+
+  persistPortPressures(ctx, topology, netP);
+
+  // Update reservoir volume balance first so pumps detect empty-tank cavitation immediately
+  const emptyTankNets = new Set<number>();
+  for (const c of components) {
+    if (!DRAIN_TYPES.has(c.type)) continue;
+    const st = states[c.id];
+    if (!st) continue;
+    const nid = topology.tankNetIds.get(c.id);
+    const capVol = Math.max(5, Number(c.properties.volume ?? 50));
+    const curVol = st.tankVolumeL ?? capVol * 0.78;
+    const qRet = nid !== undefined ? accumulators.netReturnFlowLpm[nid] / SUBSTEPS : 0;
+    const qSuc = nid !== undefined ? accumulators.netSuctionFlowLpm[nid] / SUBSTEPS : 0;
+    const nextVol = Math.max(0, Math.min(capVol, curVol + ((qRet - qSuc) / 60) * dt));
+    st.tankVolumeL = Number(nextVol.toFixed(3));
+    st.level = Number((nextVol / capVol).toFixed(3));
+    st.pressureA = 0;
+    st.flowRate = Number(qRet.toFixed(2));
+    st.portPressures = { T: 0 };
+    if (c.type === 'tank' && nid !== undefined && nextVol <= 0.05) {
+      emptyTankNets.add(nid);
+    }
+  }
+
+  // Write averaged fluid & mechanical telemetry into component states
+  for (const c of components) {
+    if (ELECTRICAL_TYPES.has(c.type) || DIGITAL_TYPES.has(c.type) || DRAIN_TYPES.has(c.type)) continue;
+    const st = states[c.id];
+    if (!st) continue;
+
+    const def = SYMBOL_MAP[c.type];
+    const nextPorts: Record<string, number> = {};
+    if (def) {
+      for (const p of def.ports) {
+        const nid = topology.getNet(c.id, p.label);
+        nextPorts[p.label] = nid >= 0 ? Number(Math.max(0, netP[nid]).toFixed(2)) : 0;
+      }
+    }
+    st.portPressures = nextPorts;
+    const avgFlow = (accumulators.compFlowSum.get(c.id) ?? 0) / SUBSTEPS;
+
+    if (PRESSURE_SOURCE_TYPES.has(c.type)) {
+      const pOut = nextPorts.P ?? 0;
+      const qOut = (accumulators.pumpDeliveredSum.get(c.id) ?? 0) / SUBSTEPS;
+      const netT = topology.getNet(c.id, 'T');
+      const running = c.properties.running !== false;
+      const isPneu = c.type === 'compressor' || c.type === 'air_supply';
+      st.reading = pOut;
+      st.pressureA = pOut;
+      st.flowRate = Number(qOut.toFixed(2));
+      st.cavitation =
+        !isPneu &&
+        running &&
+        netT >= 0 &&
+        (accumulators.netStarved[netT] === 1 || emptyTankNets.has(netT));
+    } else if (CYLINDER_TYPES.has(c.type)) {
+      const nA = topology.getNet(c.id, 'A');
+      const nB = topology.getNet(c.id, 'B');
+      st.pressureA = nextPorts.A ?? 0;
+      st.pressureB = nextPorts.B ?? 0;
+      st.flowRate = Number(avgFlow.toFixed(2));
+      st.cavitation =
+        (nA >= 0 && accumulators.netStarved[nA] === 1) ||
+        (nB >= 0 && accumulators.netStarved[nB] === 1);
+    } else if (DIRECTIONAL_VALVE_TYPES.has(c.type)) {
+      st.pressureA = Math.max(nextPorts.P ?? 0, nextPorts.A ?? 0, nextPorts.B ?? 0);
+      st.pressureB = nextPorts.B ?? 0;
+      st.flowRate = Number(avgFlow.toFixed(2));
+    } else if (GAUGE_TYPES.has(c.type)) {
+      const pBar = nextPorts.P ?? 0;
+      st.reading = pBar;
+      st.pressureA = pBar;
+      st.flowRate = 0;
+      if (c.type === 'pressure_switch') {
+        const setP = Number(c.properties.set_pressure ?? 100);
+        const hyst = Math.max(0, Number(c.properties.hysteresis ?? 5));
+        if (st.open) {
+          st.open = pBar >= setP - hyst;
+        } else {
+          st.open = pBar >= setP;
+        }
+        st.energized = st.open;
+      }
+    } else if (c.type === 'flow_meter') {
+      st.pressureA = Math.max(nextPorts.A ?? 0, nextPorts.B ?? 0);
+      st.reading = Number(avgFlow.toFixed(2));
+      st.flowRate = st.reading;
+    } else if (c.type === 'relief_valve') {
+      const pIn = nextPorts.P ?? 0;
+      const setP = Number(c.properties.set_pressure ?? 120);
+      const qBypass = (accumulators.reliefBypassSum.get(c.id) ?? 0) / SUBSTEPS;
+      st.pressureA = pIn;
+      st.reliefFlowLpm = Number(qBypass.toFixed(2));
+      st.flowRate = st.reliefFlowLpm;
+      st.open = qBypass > 0.1 || pIn >= setP;
+    } else if (c.type === 'check_valve' || c.type === 'pilot_check_valve') {
+      st.pressureA = nextPorts.A ?? 0;
+      st.pressureB = nextPorts.B ?? 0;
+      st.open = avgFlow > 0.05;
+      st.flowRate = Number(avgFlow.toFixed(2));
+    } else if (c.type === 'throttle' || c.type === 'one_way_flow_control') {
+      st.pressureA = Math.max(nextPorts.A ?? 0, nextPorts.B ?? 0);
+      st.pressureB = nextPorts.B ?? 0;
+      st.flowRate = Number(avgFlow.toFixed(2));
+    } else if (c.type === 'accumulator') {
+      const pBar = nextPorts.P ?? 0;
+      const volumeL = Math.max(0.2, Number(c.properties.volume ?? 1.0));
+      const preChargeBar = Math.max(1, Number(c.properties.pre_charge ?? 80));
+      const accState = computeAccumulatorState(pBar, volumeL, preChargeBar);
+      st.pressureA = pBar;
+      st.tankVolumeL = Number(accState.storedOilL.toFixed(3));
+      st.level = Number(accState.level.toFixed(3));
+      st.flowRate = Number(avgFlow.toFixed(2));
+    } else if (MOTOR_TYPES.has(c.type)) {
+      const pIn = c.type === 'motor_bi' ? nextPorts.A ?? 0 : nextPorts.P ?? 0;
+      const pOut = c.type === 'motor_bi' ? nextPorts.B ?? 0 : nextPorts.T ?? 0;
+      const signedQ = (accumulators.motorSignedFlowSum.get(c.id) ?? 0) / SUBSTEPS;
+      const res = computeMotorMechanics(c, st.angle ?? 0, pIn - pOut, signedQ, dt);
+      st.pressureA = pIn;
+      st.pressureB = pOut;
+      st.speed = res.speedRpm;
+      st.torque = res.torqueNm;
+      st.angle = res.angleDeg;
+      st.flowRate = res.flowLpm;
+    } else {
+      const vals = Object.values(nextPorts);
+      st.pressureA = vals.length ? Math.max(...vals) : 0;
+      st.flowRate = Number(avgFlow.toFixed(2));
+    }
+  }
+
+  // Build visual connection states
+  const connStates: SimulationSnapshot['connectionStates'] = {};
+  for (const fc of topology.fluidConns) {
+    const nid = topology.portToNet.get(fc.u);
+    const p = nid !== undefined ? Math.max(0, netP[nid]) : 0;
+    const fromFlow = states[fc.conn.from_component]?.flowRate ?? 0;
+    const toFlow = states[fc.conn.to_component]?.flowRate ?? 0;
+    const flow = Math.max(fromFlow, toFlow);
+    connStates[fc.conn.id] = {
+      pressureBar: Number(p.toFixed(2)),
+      flowLpm: Number(flow.toFixed(2)),
+      energized: p > 0.5,
+      flowing: p > 0.5 && flow > 0.1,
+      domain: 'fluid',
+    };
+  }
+
+  return connStates;
+}

@@ -84,8 +84,19 @@ export function solveElectricalAndDigital(
     elecConns.push({ conn, u, v, domain: isDig ? 'digital' : 'electrical' });
   }
 
-  // Helper to build conducting equipotential nets (wires + closed switches + intact fuses + common GND bus)
-  const buildNets = () => {
+  const normalizeTag = (raw: unknown, fallback: string) =>
+    String(raw ?? fallback).trim().toUpperCase();
+
+  // Seed energized relay tags from prior step so industrial seal-in/latching circuits hold cleanly
+  let energizedRelayTags = new Set<string>();
+  for (const c of elecComps) {
+    if (c.type === 'relay' && states[c.id]?.energized) {
+      energizedRelayTags.add(normalizeTag(c.properties.tag, 'K1'));
+    }
+  }
+
+  // Helper to build conducting equipotential nets (wires + closed switches + relay contacts + intact fuses + common GND bus)
+  const buildNets = (activeRelayTags: Set<string>) => {
     const uf = new UnionFind();
     const allPorts = new Set<string>();
 
@@ -119,6 +130,20 @@ export function solveElectricalAndDigital(
         if (!Boolean(c.properties.actuated)) {
           uf.union(k('1'), k('2'));
         }
+      } else if (c.type === 'relay_contact_no') {
+        register(k('1'));
+        register(k('2'));
+        const tag = normalizeTag(c.properties.tag, 'K1');
+        if (activeRelayTags.has(tag)) {
+          uf.union(k('1'), k('2'));
+        }
+      } else if (c.type === 'relay_contact_nc') {
+        register(k('1'));
+        register(k('2'));
+        const tag = normalizeTag(c.properties.tag, 'K1');
+        if (!activeRelayTags.has(tag)) {
+          uf.union(k('1'), k('2'));
+        }
       } else if (c.type === 'fuse') {
         register(k('1'));
         register(k('2'));
@@ -149,13 +174,13 @@ export function solveElectricalAndDigital(
     return { uf, allPorts, GND_BUS, hasGround };
   };
 
-  // Iterative pass (allows digital gates & fuse trips to settle cleanly)
+  // Iterative pass (allows relay contacts, digital gates & fuse trips to settle cleanly)
   let finalNodeVoltage = new Map<string, number>();
   let finalNetVoltage = new Map<string, number>();
   let shortDetectedOnSupply = new Set<string>();
 
   for (let pass = 0; pass < 5; pass++) {
-    const { uf, allPorts, GND_BUS, hasGround } = buildNets();
+    const { uf, allPorts, GND_BUS, hasGround } = buildNets(energizedRelayTags);
     shortDetectedOnSupply = new Set<string>();
 
     // Collect fixed voltage sources (netRoot -> voltage)
@@ -386,6 +411,20 @@ export function solveElectricalAndDigital(
       }
     }
 
+    // Re-evaluate energized relay coils so NO/NC contacts switch within the same simulation step
+    const nextRelayTags = new Set<string>();
+    for (const c of elecComps) {
+      if (c.type !== 'relay') continue;
+      const v1 = netV.get(uf.find(`${c.id}::A1`)) ?? 0;
+      const v2 = netV.get(uf.find(`${c.id}::A2`)) ?? 0;
+      const rOhm = Math.max(0.5, Number(c.properties.resistance ?? 120));
+      const vDrop = Math.abs(v1 - v2);
+      if (vDrop >= 3.0 && vDrop / rOhm > 0.005) {
+        nextRelayTags.add(normalizeTag(c.properties.tag, 'K1'));
+      }
+    }
+    energizedRelayTags = nextRelayTags;
+
     finalNetVoltage = netV;
     finalNodeVoltage = new Map<string, number>();
     for (const pk of allPorts) {
@@ -431,6 +470,15 @@ export function solveElectricalAndDigital(
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;
       st.voltage = Number(Math.max(v1, v2).toFixed(2));
       st.energized = st.voltage >= 3.0;
+    } else if (c.type === 'relay_contact_no' || c.type === 'relay_contact_nc') {
+      const tag = normalizeTag(c.properties.tag, 'K1');
+      const coilOn = energizedRelayTags.has(tag);
+      const closed = c.type === 'relay_contact_no' ? coilOn : !coilOn;
+      const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
+      const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;
+      st.actuated = closed;
+      st.voltage = Number(Math.max(v1, v2).toFixed(2));
+      st.energized = closed && st.voltage >= 3.0;
     } else if (c.type === 'fuse') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;

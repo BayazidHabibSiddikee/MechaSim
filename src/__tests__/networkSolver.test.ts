@@ -3,12 +3,15 @@ import {
   buildHydraulicTopology,
   createFluidSolverContext,
   createNetworkFlowAccumulators,
+} from '../engine/solver/networkSolver';
+import {
+  computeAccumulatorState,
   initializeNetPressures,
   integrateNetPressures,
   orificeFlowLpm,
   persistPortPressures,
   propagateNetworkSubstep,
-} from '../engine/solver/networkSolver';
+} from '../engine/solver/hydraulicSolver';
 import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
 
 function comp(
@@ -43,7 +46,7 @@ describe('Hydraulic Network Topology & Pressure Propagation Solver (networkSolve
   it('merges wire-connected fluid ports into shared manifolds and pins drain nets', () => {
     const pump = comp('p1', 'gear_pump', { running: true, pressure_max: 150, flow_rate: 30 });
     const gauge = comp('g1', 'pressure_gauge');
-    const acc = comp('a1', 'accumulator', { volume: 2.0 });
+    const acc = comp('a1', 'accumulator', { volume: 2.0, pre_charge: 80 });
     const tank = comp('t1', 'tank', { volume: 50 });
 
     const components = [pump, gauge, acc, tank];
@@ -63,8 +66,17 @@ describe('Hydraulic Network Topology & Pressure Propagation Solver (networkSolve
     expect(topo.getNet('g1', 'P')).toBe(pumpPNet);
     expect(topo.getNet('a1', 'P')).toBe(pumpPNet);
 
-    // Accumulator increases manifold capacitance above default hydraulic compliance (0.0018)
-    expect(topo.netCap[pumpPNet]).toBeGreaterThan(0.04);
+    // Adiabatic accumulator registers on the manifold and boosts compliance above hydraulic base (0.0018)
+    expect(topo.accumulatorNets).toHaveLength(1);
+    expect(topo.accumulatorNets[0].netId).toBe(pumpPNet);
+    expect(topo.netCap[pumpPNet]).toBeGreaterThan(0.015);
+
+    // Verify exact adiabatic nitrogen gas law P * V^1.4 = const
+    expect(computeAccumulatorState(70, 2.0, 80).storedOilL).toBe(0);
+    const above = computeAccumulatorState(120, 1.0, 60);
+    const expectedOil = 1.0 * (1 - Math.pow((60 + 1.013) / (120 + 1.013), 1 / 1.4));
+    expect(above.storedOilL).toBeCloseTo(expectedOil, 4);
+    expect(above.capacitanceLPerBar).toBeGreaterThan(0.003);
 
     // Tank T & Pump T share a drain net pinned to atmospheric 0 bar
     const tankNet = topo.getNet('t1', 'T');

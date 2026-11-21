@@ -685,12 +685,26 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const rx = w * 0.28;
     const ry = h * 0.36;
     const acy = cy - 4;
+    const charge = Math.max(0, Math.min(1, simState?.level ?? 0));
+    const bladderY = acy + ry * (0.55 - charge * 1.1);
     return (
       <g>
-        <line x1={cx} y1={acy + ry} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+        <line x1={cx} y1={acy + ry} x2={cx} y2={h} stroke={charge > 0.02 ? STROKE_ACTIVE : stroke} strokeWidth={sw} />
         <ellipse cx={cx} cy={acy} rx={rx} ry={ry} fill="#FFFFFF" stroke={stroke} strokeWidth={sw} />
-        <path d={`M ${cx - rx + 2} ${acy} Q ${cx} ${acy + 8} ${cx + rx - 2} ${acy}`} fill="none" stroke={stroke} strokeWidth={1.3} />
-        <text x={cx} y={acy - 5} textAnchor="middle" fontSize={9} fontWeight={600} fill="#475569">
+        {charge > 0.02 && (
+          <path
+            d={`M ${cx - rx * 0.85} ${bladderY} L ${cx + rx * 0.85} ${bladderY} A ${rx * 0.9} ${ry * 0.9} 0 0 1 ${cx - rx * 0.85} ${bladderY} Z`}
+            fill="#BAE6FD"
+            opacity={0.75}
+          />
+        )}
+        <path
+          d={`M ${cx - rx + 2} ${bladderY} Q ${cx} ${bladderY + 6} ${cx + rx - 2} ${bladderY}`}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={1.3}
+        />
+        <text x={cx} y={acy - 6} textAnchor="middle" fontSize={9} fontWeight={600} fill="#475569">
           N₂
         </text>
       </g>
@@ -727,9 +741,19 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
-  if (type === 'switch_toggle' || type === 'switch_push' || type === 'switch_push_nc') {
-    const closed =
-      type === 'switch_push_nc'
+  if (
+    type === 'switch_toggle' ||
+    type === 'switch_push' ||
+    type === 'switch_push_nc' ||
+    type === 'relay_contact_no' ||
+    type === 'relay_contact_nc'
+  ) {
+    const isRelayContact = type === 'relay_contact_no' || type === 'relay_contact_nc';
+    const closed = isRelayContact
+      ? simState?.actuated !== undefined
+        ? Boolean(simState.actuated)
+        : type === 'relay_contact_nc'
+      : type === 'switch_push_nc'
         ? !Boolean(properties?.actuated)
         : Boolean(properties?.actuated);
     return (
@@ -748,8 +772,13 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           strokeWidth={2.2}
           strokeLinecap="round"
         />
-        {type !== 'switch_toggle' && (
+        {(type === 'switch_push' || type === 'switch_push_nc') && (
           <line x1={cx} y1={cy - 18} x2={cx} y2={closed ? cy - 2 : cy - 8} stroke="#64748B" strokeWidth={1.3} strokeDasharray="2 2" />
+        )}
+        {isRelayContact && !thumbnail && (
+          <text x={cx} y={cy - 14} textAnchor="middle" fontSize={9} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill={closed ? STROKE_ACTUATED : '#475569'}>
+            {String(properties?.tag ?? 'K1')}
+          </text>
         )}
       </g>
     );
@@ -778,6 +807,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
 
   if (type === 'solenoid' || type === 'relay' || type === 'fuse') {
     const on = Boolean(simState?.energized);
+    const blown = Boolean(simState?.blown);
     const bw = w * 0.56;
     const bh = h * 0.52;
     return (
@@ -789,21 +819,34 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           y={cy - bh / 2}
           width={bw}
           height={bh}
-          fill={on ? FILL_ACTUATED : '#FFFFFF'}
-          stroke={on ? STROKE_ACTUATED : stroke}
+          fill={blown ? '#FEE2E2' : on ? FILL_ACTUATED : '#FFFFFF'}
+          stroke={blown ? '#DC2626' : on ? STROKE_ACTUATED : stroke}
           strokeWidth={sw}
         />
         {type === 'solenoid' && (
-          <line x1={cx - bw / 2 + 4} y1={cy + bh / 2 - 4} x2={cx + bw / 2 - 4} y2={cy - bh / 2 + 4} stroke={stroke} strokeWidth={1.5} />
+          <>
+            <line x1={cx - bw / 2 + 4} y1={cy + bh / 2 - 4} x2={cx + bw / 2 - 4} y2={cy - bh / 2 + 4} stroke={stroke} strokeWidth={1.3} opacity={0.45} />
+            {!thumbnail && (
+              <text x={cx} y={cy + 3.5} textAnchor="middle" fontSize={9.5} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill={on ? '#92400E' : stroke}>
+                {String(properties?.tag ?? 'Y1')}
+              </text>
+            )}
+          </>
         )}
         {type === 'relay' && (
           <text x={cx} y={cy + 4} textAnchor="middle" fontSize={10} fontWeight={700} fill={stroke}>
             {String(properties?.tag ?? 'K1')}
           </text>
         )}
-        {type === 'fuse' && (
-          <line x1={cx - bw / 2} y1={cy} x2={cx + bw / 2} y2={cy} stroke={stroke} strokeWidth={1.4} />
-        )}
+        {type === 'fuse' &&
+          (blown ? (
+            <>
+              <line x1={cx - bw / 2} y1={cy} x2={cx - 4} y2={cy} stroke="#DC2626" strokeWidth={1.6} />
+              <line x1={cx + 4} y1={cy} x2={cx + bw / 2} y2={cy} stroke="#DC2626" strokeWidth={1.6} />
+            </>
+          ) : (
+            <line x1={cx - bw / 2} y1={cy} x2={cx + bw / 2} y2={cy} stroke={stroke} strokeWidth={1.4} />
+          ))}
       </g>
     );
   }
