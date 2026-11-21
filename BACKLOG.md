@@ -1,38 +1,59 @@
-# BACKLOG.md — Prioritized Task Tracker
+# BACKLOG.md — Phased Engineering Roadmap (Phases 1–5)
 
-## Now (Ready to Pick Up Next)
-- [ ] Add electro-hydraulic coupling (energized `solenoid` tag `Y1` automatically actuates directional valve tagged `Y1`)
-- [ ] Add multi-component selection & marquee drag on `CircuitCanvas`
-- [ ] Add CSV telemetry export from `TelemetryGraph`
-- [ ] Clean up legacy unused repository directories (`releases/`, old Python `doc/` notes)
+Tracked directly against the Technical Repository Audit recommendations in `MISSION.md`.
 
-## Next (Advanced Simulation & Tooling)
-- [ ] Add accumulator nitrogen pre-charge gas law ($P V^\gamma = \text{const}$)
-- [ ] Add variable-displacement pressure-compensated pump swashplate curve
-- [ ] Add relay NO/NC contact pairs controlled by relay coils (`K1`)
-- [ ] Add automated browser E2E smoke tests (Playwright)
+---
 
-## Later (Phase 5 — Packaging & 3D Digital Twin)
-- [ ] Tauri native desktop wrapper with Linux AppImage and `.deb` CI build pipeline
-- [ ] Unified 3D Digital Twin viewport (`2D | Split | 3D`) powered by Three.js / React Three Fiber
-- [ ] Parametric 3D procedural actuators (cylinders, valves, manifolds, motors, hoses) bound to `SimulationSnapshot`
-- [ ] External CAD assembly import (`GLB/GLTF` native + optional FreeCAD headless `STEP → GLB` converter)
+## Phase 1 — Reliability & Core Bug Fixes (Complete)
+- [x] Fix simulation speed timing bug (`4x` clamped to `2.5x` by `Math.max(8, 20 / simSpeed)`) via deterministic `requestAnimationFrame` accumulator (`src/hooks/useSimulation.ts`)
+- [x] Fix Undo/Redo gaps so `handleUpdateField` and `handleUpdateProperty` edits are fully undoable (`src/hooks/useHistory.ts`)
+- [x] Remove all side effects from React `setState` updaters (`handleUpdateProperty`, `handleToggleActuation`, move/resize/rotate)
+- [x] Implement strict JSON circuit import schema validation (`src/core/validation/circuitSchema.ts`)
+- [x] Remove silent `ports[0]` fallback from `findPortOnComponent()` in `src/symbols/catalog.ts`
+- [x] Support strict local host hardening (`VITE_HOST` / `VITE_ALLOWED_HOSTS`) in `vite.config.ts` while preserving preview sandbox defaults
+- [x] Remove incompatible legacy Python/PySide6 installer scripts (`install.sh`, `run.sh`, `bin/fl_sim*`, `main.py`)
 
-## Done
-- [x] Migrated legacy Python/PySide6 codebase to React 19 + TypeScript + Vite 6 + Tailwind CSS v4
-- [x] Built 60+ ISO 1219 / IEC SVG symbol catalog and live animated canvas renderer
-- [x] Implemented 4 ready-to-run starter presets (Hydraulic, Pneumatic, Relief/Motor, 24V Interlock Logic)
-- [x] Integrated Recharts real-time Pressure (bar) & Flow Rate (L/min) telemetry oscilloscope
-- [x] Deleted incompatible legacy Python launcher scripts (`main.py`, `install.sh`, `run.sh`, `bin/fl_sim*`)
-- [x] Added `VITE_HOST` / `VITE_ALLOWED_HOSTS` environment overrides in `vite.config.ts`
-- [x] Created structured documentation suite (`MISSION.md`, `AGENTS.md`, `PLAN.md`, `BACKLOG.md`, `SESSIONS.md`, `DESIGN.md`, `SCHEMA.md`, `SKILL.md`)
-- [x] Fixed simulation speed timing bug (`4x` clamped to `2.5x`) with deterministic `requestAnimationFrame` fixed-timestep accumulator (`src/hooks/useSimulation.ts`)
-- [x] Centralized Undo/Redo in `src/hooks/useHistory.ts` covering all geometry, wiring, and Properties Panel edits
-- [x] Removed all side effects from React `setState` updaters across `src/App.tsx`
-- [x] Implemented strict JSON circuit schema validator (`src/core/validation/circuitSchema.ts`) and wired into file import
-- [x] Removed silent `ports[0]` fallback from `findPortOnComponent()` in `src/symbols/catalog.ts`
-- [x] Separated physics engine into modular pure solvers (`fluidSolver.ts`, `mechanicalSolver.ts`, `electricalSolver.ts`, orchestrated by `simulation.ts`)
-- [x] Implemented Newton's 2nd law cylinder dynamics, proportional relief valve cracking & tank bypass flow, displacement-torque motor physics, tank volume balance, and configurable `4/3` & `5/3` valve center types (`closed`, `open`, `tandem`, `float`)
-- [x] Implemented closed-loop DC electrical solver with return continuity to `-`/`0V GND`, Ohm's law current ($I = V / R$), series/parallel nodal voltage drop, and short-circuit / fuse-trip protection
-- [x] Extracted `useHistory`, `useSimulation`, and `useViewport` hooks out of `src/App.tsx`
-- [x] Installed Vitest and added 20 unit & physics tests across 4 suites (`npm test` passing 20/20)
+---
+
+## Phase 2 — Modular Physically Grounded Simulation Engine (Complete + Extensible)
+- [x] Extract pure hydraulic/pneumatic topology builder and nodal pressure-flow propagation into `src/engine/solver/networkSolver.ts`
+- [x] Refactor `src/engine/fluidSolver.ts` as coupled fluid-mechanical coordinator using `networkSolver.ts`
+- [x] Implement proportional relief valve cracking, pressure override band, real bypass flow returning to tank, and pressure recovery on unloading
+- [x] Implement configurable `4/3` & `5/3` directional valve center types (`closed`, `open`, `tandem`, `float`)
+- [x] Implement dynamic reservoir fluid volume and fill-level balance (`tankVolumeL`, `level`)
+- [x] Extract pure mechanical dynamics into `src/engine/mechanicalSolver.ts` with Newton's Second Law ($a = (F_A - F_B - F_{\text{spring}} - F_{\text{load}} - F_{\text{friction}}) / m$) removing the artificial `mass * 35` scaling factor
+- [x] Implement displacement-governed hydraulic/air motor speed ($n = Q \cdot 1000 \cdot \eta_v / D$) and torque ($T = \Delta P \cdot D / (20\pi) \cdot \eta_m$)
+- [x] Extract closed-loop electrical & digital solver into `src/engine/electricalSolver.ts` enforcing return continuity to `-` / `0V GND`, Ohm's law ($I = V / R$), series voltage division, short-circuit detection, and fuse trips
+- [ ] Add electro-hydraulic solenoid coupling (energized `solenoid` tag `Y1` automatically shifts directional valve tagged `Y1`)
+- [ ] Add relay NO/NC contact symbols controlled by relay coils (`K1`)
+- [ ] Add accumulator adiabatic gas pre-charge law ($P V^\gamma = \text{const}$) and cavitation warning below 0 bar abs
+
+---
+
+## Phase 3 — Frontend Architecture Refactor & UX Polish (Core Complete)
+- [x] Extract `useHistory.ts`, `useSimulation.ts`, and `useViewport.ts` custom hooks out of `src/App.tsx`
+- [x] Expose external load force, seal friction, `4/3`/`5/3` center type, load resistance, fuse rating, and live velocity/force/bypass/current/fault telemetry in `PropertiesPanel.tsx`
+- [x] Integrate Recharts real-time dual-axis Pressure (bar) & Flow Rate (L/min) telemetry oscilloscope (`TelemetryGraph.tsx`)
+- [ ] Add CSV telemetry export from `TelemetryGraph.tsx`
+- [ ] Add multi-component marquee selection & batch drag/delete on `CircuitCanvas.tsx`
+- [ ] Clean up obsolete legacy repository artifacts (`releases/`, old Python `doc/` text files)
+
+---
+
+## Phase 4 — Automated Verification & Testing (Core Complete)
+- [x] Install Vitest and configure `npm test` script
+- [x] Add `src/__tests__/networkSolver.test.ts` (manifold merging, drain pinning, accumulator capacitance, analytical pressure ramp, orifice symmetry)
+- [x] Add `src/__tests__/fluidSolver.test.ts` (relief cracking/recovery, check & pilot-check blocking, `4/3` closed/tandem/open centers, pressure reducer, throttle)
+- [x] Add `src/__tests__/mechanicalSolver.test.ts` (Newton's 2nd law check, full 9-step hydraulic load/relief benchmark, motor RPM/torque formulas)
+- [x] Add `src/__tests__/electricalSolver.test.ts` (open-circuit lamp rejection, Ohm's law current, series voltage division, short-circuit & fuse trips, all digital logic truth tables)
+- [x] Add `src/__tests__/schemaAndHistory.test.ts` (strict schema validation, strict port lookup, exact `0.5x`–`4x` accumulator speed, property/coordinate undo/redo, validator diagnostics)
+- [ ] Add GitHub Actions CI workflow running `npm test`, `npm run lint`, and `npm run build` on pull requests
+- [ ] Add Playwright end-to-end UI smoke tests for canvas wiring, valve actuation, and file import/export
+
+---
+
+## Phase 5 — Native Linux Distribution & 3D Digital Twin (Planned)
+- [ ] Package FluidSim Studio as a lightweight native Linux desktop app via Tauri (AppImage + `.deb` builds)
+- [ ] Implement synchronized `2D | Split | 3D` Digital Twin viewport powered by Three.js / React Three Fiber driven by `SimulationSnapshot`
+- [ ] Build parametric 3D procedural component models (cylinders with live piston extension, directional valves, manifolds, gauges, hoses with pressure color gradients)
+- [ ] Support external CAD assembly mesh import (`GLB / GLTF` native + optional headless FreeCAD `STEP → GLB` conversion pipeline)

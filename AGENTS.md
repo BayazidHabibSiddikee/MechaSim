@@ -1,46 +1,61 @@
-# AGENTS.md — AI Coding Agent Handbook
+# AGENTS.md — AI Role Definitions & Engineering Rules
 
-## Project Overview
-**FluidSim Studio** is a React 19 + TypeScript + Vite 6 + Tailwind CSS v4 multi-domain mechatronics simulator (Hydraulic, Pneumatic, Electrical, and Digital Logic) with ISO 1219 / IEC schematic drafting, modular physics solvers, and real-time Recharts telemetry.
+## Project Identity
+**FluidSim Studio** is a React 19 + TypeScript + Vite 6 + Tailwind CSS v4 multi-domain mechatronics simulator (Hydraulic, Pneumatic, Electrical, and Digital Logic) designed to evolve from an ISO 1219 / IEC schematic simulator into a synchronized Mechatronics Digital Twin.
 
-## Build, Lint & Test Commands
+---
+
+## AI Role Definitions
+
+When working on this repository, agents operate within clearly separated engineering roles and ownership boundaries:
+
+### 1. Simulation & Physics Engineer
+- **Owned Paths**: `src/engine/solver/networkSolver.ts`, `src/engine/fluidSolver.ts`, `src/engine/mechanicalSolver.ts`, `src/engine/electricalSolver.ts`, `src/engine/simulation.ts`, `src/engine/validator.ts`
+- **Responsibilities**:
+  - Maintain strict physical units (`bar`, `L/min`, `m`, `m/s`, `N`, `kg`, `RPM`, `Nm`, `V`, `A`, `Ω`).
+  - Keep all solver modules 100% pure TypeScript with **zero React or DOM imports**.
+  - Never introduce artificial scaling hacks (e.g., `mass * 35`); verify equations against analytical hand calculations (`F = P·A`, `a = F_net / m`, `Q = v·A`, `n = Q·1000·η_v / D`, `T = ΔP·D / (20π)·η_m`, `I = V / R`).
+
+### 2. Core Data & Schema Architect
+- **Owned Paths**: `src/types/circuit.ts`, `src/symbols/catalog.ts`, `src/core/validation/circuitSchema.ts`, `src/presets/circuits.ts`
+- **Responsibilities**:
+  - Maintain strict runtime validation for all imported circuit JSON files.
+  - Enforce strict port resolution in `findPortOnComponent()` (return `null` on unknown ports; never silently fall back to `ports[0]`).
+  - Keep `SimulationSnapshot` backward-compatible and ready to drive both 2D schematics and future 3D Digital Twin views.
+
+### 3. CAD & Frontend UI Engineer
+- **Owned Paths**: `src/App.tsx`, `src/hooks/*`, `src/components/*`, `src/symbols/renderer.tsx`, `src/utils/sound.ts`
+- **Responsibilities**:
+  - Keep all React `setState(prev => ...)` updaters strictly pure (no simulation stepping, audio, or nested `setState` side effects inside updaters).
+  - Route every circuit mutation (including Properties Panel field and parameter edits) through `useHistory`.
+  - Keep simulation timing deterministic via the `requestAnimationFrame` fixed-timestep accumulator in `useSimulation` (exact `0.5x`, `1x`, `2x`, `4x` speeds).
+  - Follow `DESIGN.md` tokens and keep the central CAD viewport dominant and responsive.
+
+### 4. QA & Verification Engineer
+- **Owned Paths**: `src/__tests__/*`
+- **Responsibilities**:
+  - Write deterministic Vitest unit tests for every solver rule, valve center type, relief curve, Newton's 2nd law benchmark, electrical loop continuity, digital truth table, schema rejection case, and undo/redo transition.
+  - Block completion of any code change until `npm test`, `npm run lint`, and `npm run build` all succeed cleanly.
+
+### 5. Packaging & Digital Twin Architect (Phase 5)
+- **Owned Paths**: `vite.config.ts`, future `src-tauri/` and `src/components/viewer3d/`
+- **Responsibilities**:
+  - Maintain Linux desktop packaging (Tauri AppImage / `.deb`) replacing obsolete Python installers.
+  - Keep 3D visualization lightweight (Three.js / React Three Fiber driven by `SimulationSnapshot`) without embedding a heavy B-Rep CAD kernel inside the browser.
+
+---
+
+## Standard Commands
+
 ```bash
-npm run dev      # Start Vite dev server on port 3000 (host 0.0.0.0 for AI Studio preview)
+npm run dev      # Start Vite dev server on port 3000
+npm test         # Run full Vitest physics, electrical, schema & history suite
+npm run lint     # Strict TypeScript check (tsc --noEmit)
 npm run build    # Production bundle via Vite
-npm run lint     # TypeScript strict type-check (tsc --noEmit)
-npm test         # Run Vitest unit & physics verification suite (vitest run)
 ```
 
-> **Verification Requirement**: Before finishing any code change, always run `npm test`, `npm run lint`, and `npm run build` and confirm zero errors.
-
-## Architecture Rules
-1. **Strict Solver Separation** (`src/engine/`):
-   - `fluidSolver.ts` — Hydraulic & pneumatic pressure-flow network solver (pure TypeScript, zero React imports).
-   - `mechanicalSolver.ts` — Cylinder Newton's 2nd law dynamics & motor displacement/torque physics (pure TypeScript, zero React imports).
-   - `electricalSolver.ts` — Closed-loop DC electrical solver (continuity, Ohm's law, short-circuit/fuse protection) & digital logic evaluator (pure TypeScript, zero React imports).
-   - `simulation.ts` — `FluidSimEngine` orchestrator combining the three solvers into a single `SimulationSnapshot`.
-   - `validator.ts` — O(V + E) bidirectional circuit topology diagnostics.
-2. **Strict Schema & Port Validation**:
-   - All external circuit JSON files MUST pass `validateCircuitData()` in `src/core/validation/circuitSchema.ts` before entering React state.
-   - `findPortOnComponent()` in `src/symbols/catalog.ts` MUST return `null` on unknown ports — never silently fall back to `ports[0]`.
-3. **Pure React State & Hook Boundaries** (`src/hooks/`):
-   - Never invoke simulation steps, audio side effects, or other `setState` calls inside a React `setState(prev => ...)` updater callback.
-   - Keep history management in `useHistory.ts`, fixed-timestep simulation loop in `useSimulation.ts`, and zoom/pan viewport math in `useViewport.ts`.
-4. **No Fake Physics Constants**:
-   - Do not introduce arbitrary scaling hacks (e.g., `mass * 35`). Derive actuator acceleration from $a = (F_{\text{net}} - F_{\text{friction}} - F_{\text{load}}) / m$ and keep units consistent: pressure in `bar` ($1\text{ bar} = 10^5\text{ Pa}$), flow in `L/min`, length in `mm`/`m`, force in `N`, current in `A`, resistance in `Ω`.
-
-## Runtime & Environment Constraints
-- **Port 3000**: Dev server must serve on port `3000`.
-- **Host Policy**: `vite.config.ts` defaults to `host: '0.0.0.0'` and `allowedHosts: true` so the AI Studio preview iframe works. Local developers can tighten this via `VITE_HOST=127.0.0.1` and `VITE_ALLOWED_HOSTS=localhost,127.0.0.1`.
-- **HMR**: Disabled (`hmr: false`) in sandboxed preview environments.
-- **Browser APIs**: Avoid `window.alert`, `window.confirm`, and `window.open`.
-
-## Documentation Map
-- `README.md` — Human onboarding and quick start
-- `MISSION.md` — Full technical audit and long-term vision
-- `PLAN.md` — Product scope, non-goals, and phased milestones
-- `BACKLOG.md` — Prioritized task tracker (`Now`, `Next`, `Later`, `Done`)
-- `SESSIONS.md` — Chronological engineering log & decisions
-- `DESIGN.md` — Visual tokens, typography, and layout discipline
-- `SCHEMA.md` — Circuit JSON schema and simulation state contracts
-- `SKILL.md` — Repeatable step-by-step workflows for contributors/agents
+## Safety & Environment Boundaries
+- **Port 3000**: Dev server must run on port `3000`.
+- **Host Binding**: `vite.config.ts` defaults to `host: '0.0.0.0'` and `allowedHosts: true` for preview sandboxes; local machines can restrict via `VITE_HOST=127.0.0.1 VITE_ALLOWED_HOSTS=localhost,127.0.0.1`.
+- **Forbidden Browser APIs**: Do not use `window.alert`, `window.confirm`, or `window.open`.
+- **Pre-Finish Gate**: Always run `npm test`, `npm run lint`, and `npm run build` before concluding a task.
