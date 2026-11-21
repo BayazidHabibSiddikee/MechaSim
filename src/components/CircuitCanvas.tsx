@@ -120,10 +120,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     setHoverPort(null);
   }, [activeTool]);
 
-  // Track Spacebar for convenient pan mode
+  // Track Spacebar for convenient pan mode (ignoring form inputs)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' && document.activeElement?.tagName !== 'INPUT') {
+      const tag = document.activeElement?.tagName;
+      const inFormField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+      if (e.code === 'Space' && !inFormField) {
+        e.preventDefault();
         spaceHeldRef.current = true;
       }
       if (e.key === 'Escape') {
@@ -173,22 +176,31 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     [components, zoom]
   );
 
-  // Wheel zoom centered at cursor
-  const handleWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    const nextZoom = Math.max(0.25, Math.min(3.5, zoom * factor));
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const sceneX = (mx - pan.x) / zoom;
-    const sceneY = (my - pan.y) / zoom;
-    onZoomChange(nextZoom, {
-      x: mx - sceneX * nextZoom,
-      y: my - sceneY * nextZoom,
-    });
-  };
+  // Non-passive native wheel listener for smooth cursor-centered zoom without passive-listener warnings
+  const viewportRef = useRef({ zoom, pan, onZoomChange });
+  viewportRef.current = { zoom, pan, onZoomChange };
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const { zoom: curZoom, pan: curPan, onZoomChange: notifyZoom } = viewportRef.current;
+      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+      const nextZoom = Math.max(0.25, Math.min(3.5, curZoom * factor));
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const sceneX = (mx - curPan.x) / curZoom;
+      const sceneY = (my - curPan.y) / curZoom;
+      notifyZoom(nextZoom, {
+        x: mx - sceneX * nextZoom,
+        y: my - sceneY * nextZoom,
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   const handleBackgroundPointerDown = (e: React.PointerEvent) => {
     // Middle mouse, right mouse, or Space+left mouse starts panning!
@@ -453,7 +465,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       ref={containerRef}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
-      onWheel={handleWheel}
       onContextMenu={(e) => e.preventDefault()}
       className={`relative flex-1 h-full overflow-hidden bg-[#F8FAFC] select-none ${cursorClass}`}
     >
@@ -552,8 +563,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   strokeLinecap="round"
                   pointerEvents="none"
                 />
-                {/* Animated flow overlay when pressurized */}
-                {simRunning && isPressurized && (
+                {/* Animated flow overlay only when pressurized fluid is actively flowing */}
+                {simRunning && isPressurized && Boolean(cState?.flowing) && (
                   <path
                     d={d}
                     fill="none"

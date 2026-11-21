@@ -45,6 +45,33 @@ When working on this repository, agents operate within clearly separated enginee
 
 ---
 
+## AI Workflows
+
+### Workflow A — Solver & Physics Changes
+1. Modify pure math strictly inside `src/engine/solver/networkSolver.ts`, `fluidSolver.ts`, `mechanicalSolver.ts`, or `electricalSolver.ts` (zero React imports).
+2. Validate equations against analytical hand calculations (`F = P·A`, `a = F_net / m`, `Q = v·A`, `I = V / R`).
+3. Add or update deterministic Vitest benchmarks under `src/__tests__/`.
+4. Run `npm test && npm run lint && npm run build`.
+
+### Workflow B — Editor, Hook & UI Changes
+1. Keep all React `setState(prev => ...)` callbacks strictly pure (never call `engine.step()` or nested `setState` inside an updater).
+2. Route every circuit mutation through `useHistory` so `Ctrl+Z` / `Ctrl+Y` remains complete.
+3. Preserve `DESIGN.md` layout hierarchy and monospace tabular data formatting.
+4. Run `npm test && npm run lint && npm run build`.
+
+### Workflow C — Adding a New Circuit Component
+1. Register symbol geometry, ports, and defaults in `src/symbols/catalog.ts`.
+2. Render ISO/IEC vector symbol in `src/symbols/renderer.tsx`.
+3. Implement physical behavior in the corresponding pure solver under `src/engine/`.
+4. Expose parameters and live readouts in `src/components/PropertiesPanel.tsx`.
+5. Add schema & solver tests under `src/__tests__/`.
+
+### Workflow D — Session Tracking & Documentation Hygiene
+1. Keep `BACKLOG.md` updated as Phase 1–5 items move to `[x]`.
+2. Append key architectural decisions, bugs fixed, and verification metrics to `SESSIONS.md`.
+
+---
+
 ## Standard Commands
 
 ```bash

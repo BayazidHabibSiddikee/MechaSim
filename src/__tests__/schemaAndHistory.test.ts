@@ -138,7 +138,7 @@ describe('Schema Validation, Strict Port Lookup, Timing & Undo/Redo', () => {
     expect(hist.present.components[0].properties.bore).toBe(80);
   });
 
-  it('flags disconnected sources and actuators in circuit diagnostics validator', () => {
+  it('flags disconnected sources and invalid port connections in circuit diagnostics validator', () => {
     const floatingPump: CircuitComponent = {
       id: 'p1',
       type: 'gear_pump',
@@ -150,7 +150,65 @@ describe('Schema Validation, Strict Port Lookup, Timing & Undo/Redo', () => {
       rotation: 0,
       properties: {},
     };
-    const issues = validateCircuit([floatingPump], [], 'hydraulic');
-    expect(issues.some((i) => i.level === 'error' && i.compId === 'p1')).toBe(true);
+    const tank: CircuitComponent = {
+      id: 't1',
+      type: 'tank',
+      name: 'Tank 1',
+      x: 120,
+      y: 0,
+      width: 72,
+      height: 52,
+      rotation: 0,
+      properties: {},
+    };
+
+    const issues1 = validateCircuit([floatingPump], [], 'hydraulic');
+    expect(issues1.some((i) => i.level === 'error' && i.compId === 'p1')).toBe(true);
+
+    const issues2 = validateCircuit(
+      [floatingPump, tank],
+      [
+        {
+          id: 'bad_w',
+          from_component: 'p1',
+          from_port: 'BOGUS',
+          to_component: 't1',
+          to_port: 'T',
+          points: [],
+        },
+      ],
+      'hydraulic'
+    );
+    expect(
+      issues2.some((i) => i.level === 'error' && i.message.includes('invalid port "BOGUS"'))
+    ).toBe(true);
+  });
+
+  it('commits and undoes multi-property 3-position valve state atomically in one step', () => {
+    const valve: CircuitComponent = {
+      id: 'v43',
+      type: 'valve_4_3',
+      name: '4/3 Valve',
+      x: 0,
+      y: 0,
+      width: 120,
+      height: 56,
+      rotation: 0,
+      properties: { valve_pos: 0, actuated: false, center_type: 'closed' },
+    };
+
+    let hist = createHistoryState({ components: [valve], connections: [] });
+    hist = commitHistoryState(hist, {
+      components: [{ ...valve, properties: { ...valve.properties, valve_pos: -1, actuated: true } }],
+      connections: [],
+    });
+
+    expect(hist.present.components[0].properties.valve_pos).toBe(-1);
+    expect(hist.present.components[0].properties.actuated).toBe(true);
+
+    // Single undo restores both valve_pos and actuated together
+    hist = undoHistoryState(hist);
+    expect(hist.present.components[0].properties.valve_pos).toBe(0);
+    expect(hist.present.components[0].properties.actuated).toBe(false);
   });
 });

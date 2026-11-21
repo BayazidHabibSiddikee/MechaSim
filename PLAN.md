@@ -34,6 +34,18 @@ Build an open, cross-platform, engineering-grade FluidSIM alternative that runs 
 
 ---
 
+## Phased Roadmap (From Technical Audit)
+
+| Phase | Focus Area | Key Deliverables | Status |
+|-------|------------|------------------|--------|
+| **Phase 1** | Reliability & Bug Fixes | Fixed-timestep `0.5x`–`4x` accumulator, complete Undo/Redo (including properties), pure React updaters, strict JSON schema validation, strict port lookup (`null` on invalid port), host-binding env controls, removal of obsolete Python installers | Complete |
+| **Phase 2** | Modular Physics Engine | Pure separated solvers (`solver/networkSolver.ts`, `fluidSolver.ts`, `mechanicalSolver.ts`, `electricalSolver.ts`), Newton's 2nd law cylinders, proportional relief cracking & bypass flow, configurable `4/3` & `5/3` centers, displacement-torque motors, closed-loop electrical continuity & Ohm's law, solenoid/relay coupling | Core Complete |
+| **Phase 3** | Frontend Architecture & UX | Extract `useHistory`, `useSimulation`, `useViewport` hooks from `App.tsx`, Recharts dual-axis oscilloscope, expanded `PropertiesPanel` readouts, CSV export & multi-select | Core Complete |
+| **Phase 4** | Automated Verification | Vitest suite (`networkSolver`, `fluidSolver`, `mechanicalSolver` 9-step benchmark, `electricalSolver`, `schemaAndHistory`), CI pipeline, Playwright E2E smoke tests | Core Complete (23/23 tests) |
+| **Phase 5** | Packaging & 3D Digital Twin | Tauri native Linux packaging (AppImage / `.deb`), synchronized `2D \| Split \| 3D` Three.js viewport driven by `SimulationSnapshot`, parametric 3D actuators & optional `GLB/GLTF` CAD import | Planned |
+
+---
+
 ## Target Users
 - Mechatronics, mechanical, and automation engineering students
 - Hydraulics and pneumatics technicians prototyping industrial control circuits

@@ -46,4 +46,15 @@
   - `npm run lint` (`tsc --noEmit`): **0 errors**
   - `npm run build` (`vite build`): **Succeeded cleanly**
 - **Next Focus**:
-  - Electro-hydraulic solenoid-to-valve tag coupling (`Y1`), relay contact pairs (`K1`), CSV telemetry export, and GitHub Actions CI setup before starting Phase 5 (Tauri packaging & 3D Digital Twin).
+  - Phase 2 extensions (electro-hydraulic solenoid-to-valve tag coupling `Y1`, relay contact pairs `K1`), CSV telemetry export, and GitHub Actions CI setup.
+
+---
+
+## Session 5 — Phase 1 Deep Reliability Hardening Pass
+- **Bugs Found & Fixed**:
+  1. **3-Position Valve Atomic Update (`PropertiesPanel.tsx` + `App.tsx`)**: Clicking `Extend`/`Center`/`Retract` previously issued two sequential `onUpdateProperty` calls against a stale ref, dropping `valve_pos` and splitting undo frames. Added atomic `handleUpdateProperties` committing both `valve_pos` and `actuated` in one clean history entry.
+  2. **Pure Undo/Redo State Updates (`src/hooks/useHistory.ts`)**: Removed outer-variable mutation (`changed = true`) inside `setHistory(prev => ...)` updater and synchronized `historyRef`/`presentRef` cleanly for React 19 batching safety.
+  3. **Non-Passive Wheel Zoom & Spacebar Pan Guard (`src/components/CircuitCanvas.tsx`)**: Replaced passive React `onWheel` with native `{ passive: false }` wheel listener to eliminate passive-listener warnings; guarded Spacebar panning across `INPUT`, `TEXTAREA`, and `SELECT` with `preventDefault()`.
+  4. **Accurate Flow Animation (`src/components/CircuitCanvas.tsx`)**: Gated moving flow pulses on `cState.flowing` so pressurized static/dead-headed lines render solid hydraulic blue while actively flowing lines animate.
+  5. **Strict Validator Port Checks (`src/engine/validator.ts`)**: Added strict `findPortOnComponent()` validation inside `validateCircuit()` so invalid port labels surface immediately in Circuit Diagnostics.
+- **Verification**: All unit tests, strict TypeScript lint, and production Vite build verified green.

@@ -22,6 +22,7 @@ interface PropertiesPanelProps {
   simRunning: boolean;
   onUpdateField: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
   onUpdateProperty: (compId: string, key: string, value: number | string | boolean) => void;
+  onUpdateProperties: (compId: string, patch: Record<string, number | string | boolean>) => void;
   onToggleActuation: (compId: string) => void;
   onRotate: () => void;
   onDelete: () => void;
@@ -39,6 +40,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   simRunning,
   onUpdateField,
   onUpdateProperty,
+  onUpdateProperties,
   onToggleActuation,
   onRotate,
   onDelete,
@@ -134,8 +136,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       key={opt.val}
                       type="button"
                       onClick={() => {
-                        onUpdateProperty(component.id, 'valve_pos', opt.val);
-                        onUpdateProperty(component.id, 'actuated', opt.val !== 0);
+                        onUpdateProperties(component.id, {
+                          valve_pos: opt.val,
+                          actuated: opt.val !== 0,
+                        });
                       }}
                       className={`py-1.5 text-[11px] font-medium rounded transition-colors cursor-pointer ${
                         active ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-slate-200'

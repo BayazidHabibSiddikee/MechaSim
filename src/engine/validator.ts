@@ -6,12 +6,14 @@ import {
   MOTOR_TYPES,
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
+  findPortOnComponent,
 } from '../symbols/catalog';
 
 /**
  * Fixed Circuit Validator:
  * - Bidirectional edge checks (no false warnings when wires are drawn into a pump)
  * - Safe, O(V + E) cycle/connectivity analysis (no exponential backtracking)
+ * - Strict port resolution checks (catches invalid port labels with zero silent fallbacks)
  * - Accurate port usage checks across fluid, electrical, and digital domains
  */
 export function validateCircuit(
@@ -36,24 +38,44 @@ export function validateCircuit(
   for (const conn of connections) {
     const a = conn.from_component;
     const b = conn.to_component;
-    if (!compMap.has(a)) {
+    const compA = compMap.get(a);
+    const compB = compMap.get(b);
+    if (!compA) {
       results.push({
         level: 'error',
         message: `Connection references unknown component "${a}"`,
       });
       continue;
     }
-    if (!compMap.has(b)) {
+    if (!compB) {
       results.push({
         level: 'error',
         message: `Connection references unknown component "${b}"`,
       });
       continue;
     }
+    const portA = findPortOnComponent(compA, conn.from_port);
+    const portB = findPortOnComponent(compB, conn.to_port);
+    if (!portA) {
+      results.push({
+        level: 'error',
+        message: `Connection "${conn.id}" references invalid port "${conn.from_port}" on ${compA.name}`,
+        compId: compA.id,
+      });
+      continue;
+    }
+    if (!portB) {
+      results.push({
+        level: 'error',
+        message: `Connection "${conn.id}" references invalid port "${conn.to_port}" on ${compB.name}`,
+        compId: compB.id,
+      });
+      continue;
+    }
     neighbors.get(a)!.add(b);
     neighbors.get(b)!.add(a);
-    portUsage.get(a)!.add(conn.from_port);
-    portUsage.get(b)!.add(conn.to_port);
+    portUsage.get(a)!.add(portA.label);
+    portUsage.get(b)!.add(portB.label);
   }
 
   // Check pressure sources (bidirectional!)

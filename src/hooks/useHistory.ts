@@ -51,7 +51,7 @@ export function commitHistoryState(
 export function replacePresentState(state: HistoryState, next: CircuitSnapshot): HistoryState {
   return {
     ...state,
-    present: next,
+    present: cloneCircuit(next.components, next.connections),
   };
 }
 
@@ -79,9 +79,13 @@ export function redoHistoryState(state: HistoryState): HistoryState {
  * Centralized Undo/Redo hook covering ALL circuit mutations:
  * placement, movement, resizing, rotation, wiring, deletion,
  * AND Properties Panel field/parameter edits (with smart coalescing).
+ * All React state updates are 100% pure with synchronous ref consistency.
  */
 export function useHistory(initial: CircuitSnapshot) {
   const [history, setHistory] = useState<HistoryState>(() => createHistoryState(initial));
+
+  const historyRef = useRef<HistoryState>(history);
+  historyRef.current = history;
 
   const presentRef = useRef<CircuitSnapshot>(history.present);
   presentRef.current = history.present;
@@ -89,61 +93,69 @@ export function useHistory(initial: CircuitSnapshot) {
   // Coalescing metadata so continuous slider/text input pushes a single undo frame
   const lastCoalesceRef = useRef<{ key: string; time: number }>({ key: '', time: 0 });
 
+  const applyNextState = useCallback((nextState: HistoryState) => {
+    historyRef.current = nextState;
+    presentRef.current = nextState.present;
+    setHistory(nextState);
+  }, []);
+
   const commit = useCallback(
     (next: CircuitSnapshot, snapshotBefore?: CircuitSnapshot) => {
       lastCoalesceRef.current = { key: '', time: 0 };
-      setHistory((prev) => commitHistoryState(prev, next, snapshotBefore));
+      applyNextState(commitHistoryState(historyRef.current, next, snapshotBefore));
     },
-    []
+    [applyNextState]
   );
 
   /**
    * Commit a property or coordinate edit with automatic coalescing (450ms window on same key),
    * guaranteeing Ctrl+Z undoes every inspector edit cleanly without spamming undo frames.
    */
-  const commitCoalesced = useCallback((coalesceKey: string, next: CircuitSnapshot) => {
-    const now = Date.now();
-    const isSameBurst =
-      lastCoalesceRef.current.key === coalesceKey && now - lastCoalesceRef.current.time < 450;
-    lastCoalesceRef.current = { key: coalesceKey, time: now };
+  const commitCoalesced = useCallback(
+    (coalesceKey: string, next: CircuitSnapshot) => {
+      const now = Date.now();
+      const isSameBurst =
+        lastCoalesceRef.current.key === coalesceKey && now - lastCoalesceRef.current.time < 450;
+      lastCoalesceRef.current = { key: coalesceKey, time: now };
 
-    setHistory((prev) =>
-      isSameBurst ? replacePresentState(prev, next) : commitHistoryState(prev, next)
-    );
-  }, []);
+      const nextState = isSameBurst
+        ? replacePresentState(historyRef.current, next)
+        : commitHistoryState(historyRef.current, next);
+      applyNextState(nextState);
+    },
+    [applyNextState]
+  );
 
   /** Live preview update (during drag/resize before commit) — pure state update, no history entry yet. */
-  const setLive = useCallback((next: CircuitSnapshot) => {
-    setHistory((prev) => replacePresentState(prev, next));
-  }, []);
+  const setLive = useCallback(
+    (next: CircuitSnapshot) => {
+      applyNextState(replacePresentState(historyRef.current, next));
+    },
+    [applyNextState]
+  );
 
   /** Reset circuit and clear undo/redo stacks (e.g. loading a preset or JSON file). */
-  const reset = useCallback((next: CircuitSnapshot) => {
-    lastCoalesceRef.current = { key: '', time: 0 };
-    setHistory(createHistoryState(next));
-  }, []);
+  const reset = useCallback(
+    (next: CircuitSnapshot) => {
+      lastCoalesceRef.current = { key: '', time: 0 };
+      applyNextState(createHistoryState(next));
+    },
+    [applyNextState]
+  );
 
   const undo = useCallback((): boolean => {
     lastCoalesceRef.current = { key: '', time: 0 };
-    let changed = false;
-    setHistory((prev) => {
-      if (prev.past.length === 0) return prev;
-      changed = true;
-      return undoHistoryState(prev);
-    });
-    return changed;
-  }, []);
+    if (historyRef.current.past.length === 0) return false;
+    applyNextState(undoHistoryState(historyRef.current));
+    return true;
+  }, [applyNextState]);
 
   const redo = useCallback((): boolean => {
     lastCoalesceRef.current = { key: '', time: 0 };
-    let changed = false;
-    setHistory((prev) => {
-      if (prev.future.length === 0) return prev;
-      changed = true;
-      return redoHistoryState(prev);
-    });
-    return changed;
-  }, []);
+    if (historyRef.current.future.length === 0) return false;
+    applyNextState(redoHistoryState(historyRef.current));
+    return true;
+  }, [applyNextState]);
 
   return {
     components: history.present.components,

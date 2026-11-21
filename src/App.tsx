@@ -348,6 +348,19 @@ export function App() {
     [history, presentRef, sim]
   );
 
+  // Atomic multi-property patch (e.g. 3-position valve Extend/Center/Retract commits in one Undo step)
+  const handleUpdateProperties = useCallback(
+    (compId: string, patch: Record<string, number | string | boolean>) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const nextComps = curComps.map((c) =>
+        c.id === compId ? { ...c, properties: { ...c.properties, ...patch } } : c
+      );
+      history.commit({ components: nextComps, connections: curConns });
+      sim.stepIfActive(nextComps, curConns);
+    },
+    [history, presentRef, sim]
+  );
+
   // Valve / switch actuation — pure state update + external simulation step
   const handleToggleActuation = useCallback(
     (compId: string) => {
@@ -778,6 +791,7 @@ export function App() {
           simRunning={sim.simRunning}
           onUpdateField={handleUpdateField}
           onUpdateProperty={handleUpdateProperty}
+          onUpdateProperties={handleUpdateProperties}
           onToggleActuation={handleToggleActuation}
           onRotate={handleRotateSelected}
           onDelete={handleDeleteSelected}
