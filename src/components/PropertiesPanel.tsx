@@ -1,6 +1,12 @@
 import React from 'react';
-import { RotateCw, Trash2, Zap } from 'lucide-react';
+import { Eye, EyeOff, FileBox, Link2, RotateCw, Trash2, Zap } from 'lucide-react';
 import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
+import {
+  CadKinematicLink,
+  CadMaterialFinish,
+  CadUnitSystem,
+  ImportedCadModel,
+} from '../core/cad/types';
 import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
@@ -18,6 +24,8 @@ import {
 interface PropertiesPanelProps {
   component: CircuitComponent | null;
   connection: CircuitConnection | null;
+  selectedCadModel?: ImportedCadModel | null;
+  allComponents?: CircuitComponent[];
   simState?: ComponentSimState;
   simRunning: boolean;
   onUpdateField: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
@@ -26,16 +34,21 @@ interface PropertiesPanelProps {
   onToggleActuation: (compId: string) => void;
   onRotate: () => void;
   onDelete: () => void;
+  onUpdateCadModel?: (cadId: string, updater: (m: ImportedCadModel) => ImportedCadModel) => void;
+  onDeleteCadModel?: (cadId: string) => void;
 }
 
 /**
  * Non-destructive Properties Panel:
  * Never tears down inputs during simulation ticks, keeping focus stable while
  * updating live pressure/position/RPM readouts in tabular monospace figures.
+ * Also acts as the 3D CAD Asset Inspector when an imported CAD file is selected.
  */
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   component,
   connection,
+  selectedCadModel,
+  allComponents = [],
   simState,
   simRunning,
   onUpdateField,
@@ -44,7 +57,242 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onToggleActuation,
   onRotate,
   onDelete,
+  onUpdateCadModel,
+  onDeleteCadModel,
 }) => {
+  if (!component && !connection && selectedCadModel && onUpdateCadModel) {
+    const bbox = selectedCadModel.metadata.boundingBox;
+    const t = selectedCadModel.transform;
+    return (
+      <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full overflow-y-auto">
+        <div className="p-3.5 border-b border-[#2B313C]">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <FileBox className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <h2 className="text-sm font-semibold text-slate-100 truncate">
+                  {selectedCadModel.name}
+                </h2>
+              </div>
+              <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                {selectedCadModel.metadata.software} · .{selectedCadModel.format.toUpperCase()}
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                title={selectedCadModel.visible ? 'Hide in 3D' : 'Show in 3D'}
+                onClick={() =>
+                  onUpdateCadModel(selectedCadModel.id, (m) => ({ ...m, visible: !m.visible }))
+                }
+                className="p-1.5 rounded bg-[#232933] text-slate-300 hover:bg-[#2F3746] hover:text-white cursor-pointer"
+              >
+                {selectedCadModel.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              </button>
+              {onDeleteCadModel && (
+                <button
+                  type="button"
+                  title="Remove CAD asset from project"
+                  onClick={() => onDeleteCadModel(selectedCadModel.id)}
+                  className="p-1.5 rounded bg-[#232933] text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {selectedCadModel.metadata.previewDataUrl && (
+            <img
+              src={selectedCadModel.metadata.previewDataUrl}
+              alt={`${selectedCadModel.name} CAD thumbnail`}
+              className="mt-2.5 w-full h-24 object-contain rounded bg-[#14171D] border border-[#2B313C]"
+            />
+          )}
+        </div>
+
+        {/* CAD Geometry Metrics */}
+        <div className="p-3.5 border-b border-[#2B313C] bg-[#161A20] space-y-1.5 text-xs">
+          <div className="text-xs font-semibold text-sky-400 mb-1">CAD Geometry Info</div>
+          <LiveRow label="Triangles" value={selectedCadModel.metadata.triangleCount.toLocaleString()} />
+          <LiveRow label="B-Rep Edges" value={selectedCadModel.metadata.edgeCount.toLocaleString()} />
+          <LiveRow
+            label="Bounds (mm)"
+            value={`${bbox.size[0].toFixed(0)}×${bbox.size[1].toFixed(0)}×${bbox.size[2].toFixed(0)}`}
+          />
+          {selectedCadModel.metadata.version && (
+            <LiveRow label="Version" value={selectedCadModel.metadata.version} />
+          )}
+        </div>
+
+        {/* 3D Bench Transform */}
+        <div className="p-3.5 border-b border-[#2B313C] space-y-2.5">
+          <div className="text-xs font-semibold text-slate-300">3D Workbench Transform</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(['x', 'y', 'z'] as const).map((axis) => (
+              <FieldRow key={axis} label={axis.toUpperCase()}>
+                <input
+                  type="number"
+                  step={0.25}
+                  value={Number(t[axis].toFixed(2))}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    if (!Number.isNaN(v)) {
+                      onUpdateCadModel(selectedCadModel.id, (m) => ({
+                        ...m,
+                        transform: { ...m.transform, [axis]: v },
+                      }));
+                    }
+                  }}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-1.5 py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </FieldRow>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <NumberRow
+              label="Rotation Y (°)"
+              value={Math.round(t.ry)}
+              min={-360}
+              max={360}
+              step={15}
+              onChange={(v) =>
+                onUpdateCadModel(selectedCadModel.id, (m) => ({
+                  ...m,
+                  transform: { ...m.transform, ry: v },
+                }))
+              }
+            />
+            <NumberRow
+              label="Scale"
+              value={Number(t.scale.toFixed(2))}
+              min={0.1}
+              max={10}
+              step={0.1}
+              onChange={(v) =>
+                onUpdateCadModel(selectedCadModel.id, (m) => ({
+                  ...m,
+                  transform: { ...m.transform, scale: Math.max(0.1, v) },
+                }))
+              }
+            />
+          </div>
+          <FieldRow label="Unit Conversion">
+            <select
+              value={selectedCadModel.unitSystem}
+              onChange={(e) =>
+                onUpdateCadModel(selectedCadModel.id, (m) => ({
+                  ...m,
+                  unitSystem: e.target.value as CadUnitSystem,
+                }))
+              }
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+            >
+              <option value="auto">Auto-Fit Bench</option>
+              <option value="mm">Millimeters (mm)</option>
+              <option value="cm">Centimeters (cm)</option>
+              <option value="in">Inches (in)</option>
+              <option value="m">Meters (m)</option>
+            </select>
+          </FieldRow>
+          <FieldRow label="Material Finish">
+            <select
+              value={selectedCadModel.materialFinish}
+              onChange={(e) =>
+                onUpdateCadModel(selectedCadModel.id, (m) => ({
+                  ...m,
+                  materialFinish: e.target.value as CadMaterialFinish,
+                }))
+              }
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+            >
+              <option value="machined_steel">Machined Steel</option>
+              <option value="anodized_aluminum">Anodized Aluminum</option>
+              <option value="cast_iron">Cast Iron</option>
+              <option value="hydraulic_blue">Hydraulic Blue</option>
+              <option value="brass">Machined Brass</option>
+              <option value="cad_original">Original CAD Colors</option>
+            </select>
+          </FieldRow>
+          <CheckboxRow
+            label="CAD Edge Wireframe Overlay"
+            checked={selectedCadModel.wireframeOverlay}
+            onChange={(v) =>
+              onUpdateCadModel(selectedCadModel.id, (m) => ({ ...m, wireframeOverlay: v }))
+            }
+          />
+        </div>
+
+        {/* Simulation Kinematic Coupling */}
+        <div className="p-3.5 border-b border-[#2B313C] space-y-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+            <Link2 className="w-3.5 h-3.5" />
+            <span>Physics Kinematic Link</span>
+          </div>
+          <FieldRow label="Motion Coupling">
+            <select
+              value={selectedCadModel.kinematicLink}
+              onChange={(e) =>
+                onUpdateCadModel(selectedCadModel.id, (m) => ({
+                  ...m,
+                  kinematicLink: e.target.value as CadKinematicLink,
+                }))
+              }
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+            >
+              <option value="static">Static Fixture</option>
+              <option value="cylinder_rod">Translate w/ Cylinder Rod</option>
+              <option value="motor_rotor">Spin w/ Pump / Motor</option>
+              <option value="valve_spool">Shift w/ Valve Spool</option>
+            </select>
+          </FieldRow>
+          <FieldRow label="Driven By Circuit Part">
+            <select
+              value={selectedCadModel.linkedComponentId ?? ''}
+              disabled={selectedCadModel.kinematicLink === 'static'}
+              onChange={(e) =>
+                onUpdateCadModel(selectedCadModel.id, (m) => ({
+                  ...m,
+                  linkedComponentId: e.target.value || null,
+                }))
+              }
+              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 disabled:opacity-50 focus:outline-none focus:border-sky-500"
+            >
+              <option value="">None</option>
+              {allComponents.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </FieldRow>
+        </div>
+
+        {/* Feature / Assembly Tree */}
+        <div className="p-3.5 space-y-2">
+          <div className="text-xs font-semibold text-slate-300">
+            Assembly Tree ({selectedCadModel.assemblyTree.length})
+          </div>
+          <div className="space-y-1 text-[11px] font-mono text-slate-300">
+            {selectedCadModel.assemblyTree.slice(0, 14).map((node) => (
+              <div key={node.id} className="flex items-center justify-between gap-2 truncate">
+                <span className="truncate">{node.name}</span>
+                <span className="text-[10px] text-slate-500 shrink-0">{node.type}</span>
+              </div>
+            ))}
+          </div>
+          {selectedCadModel.metadata.notes.length > 0 && (
+            <div className="pt-2 border-t border-[#2B313C] text-[11px] text-slate-400 space-y-1 leading-relaxed">
+              {selectedCadModel.metadata.notes.map((n, i) => (
+                <p key={i}>{n}</p>
+              ))}
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
   if (!component && connection) {
     return (
       <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full p-4">
@@ -69,13 +317,13 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full p-4">
         <h2 className="text-sm font-semibold text-slate-200 mb-2">Properties</h2>
         <p className="text-xs text-slate-400 leading-relaxed mb-4">
-          Select a component on the canvas to inspect parameters, rotate, or watch live simulation values.
+          Select a schematic component or an imported 3D CAD model to inspect parameters, kinematics, or live simulation telemetry.
         </p>
         <div className="border-t border-[#2B313C] pt-3 space-y-2 text-xs text-slate-400">
           <div className="font-medium text-slate-300">Quick Workflow</div>
           <p>1. Press <span className="font-mono text-slate-200">F5</span> or click Start to run physics.</p>
-          <p>2. Use <span className="font-mono text-slate-200">Actuate (A)</span> or double-click any directional valve or switch to toggle it.</p>
-          <p>3. Use <span className="font-mono text-slate-200">Wire (W)</span> to connect ports. Drag symbols from the left panel to add parts.</p>
+          <p>2. Use <span className="font-mono text-slate-200">Project Files</span> to manage FluidSIM <span className="font-mono text-slate-200">.ct</span> / <span className="font-mono text-slate-200">.prj</span> files &amp; CAD models.</p>
+          <p>3. Click <span className="font-mono text-slate-200">Import CAD</span> for FreeCAD, Fusion 360, SolidWorks, or STEP/STL assemblies.</p>
         </div>
       </aside>
     );

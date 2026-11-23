@@ -89,7 +89,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   };
 
   return (
-    <aside className="w-[276px] shrink-0 bg-[#1B1F26] border-r border-[#2B313C] flex flex-col h-full select-none">
+    <aside className="w-full bg-[#1B1F26] flex flex-col h-full select-none">
       {/* Tool Palette — mutually exclusive */}
       <div className="p-3 border-b border-[#2B313C]">
         <div className="flex items-center justify-between mb-2">

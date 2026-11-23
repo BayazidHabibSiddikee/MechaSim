@@ -24,6 +24,10 @@ import {
   Activity,
   Box,
   CircuitBoard,
+  Cpu,
+  FileBox,
+  FolderTree,
+  Shapes,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -33,15 +37,22 @@ import {
   SimMode,
   ToolId,
 } from './types/circuit';
+import { CAD_ACCEPT_STRING, ImportedCadModel } from './core/cad/types';
 import { CIRCUIT_PRESETS } from './presets/circuits';
 import { soundFX } from './utils/sound';
 import { rebuildConnections, useHistoryManager } from './hooks/useHistoryManager';
 import { useSimulationLifecycle } from './hooks/useSimulationLifecycle';
 import { useCircuitValidation } from './hooks/useCircuitValidation';
 import { useViewport } from './hooks/useViewport';
+import { useProjectFilesystem } from './hooks/useProjectFilesystem';
+import { usePlcController } from './hooks/usePlcController';
 import { SymbolLibraryPanel } from './components/SymbolLibraryPanel';
+import { ProjectExplorerPanel } from './components/ProjectExplorerPanel';
+import { DocumentTabBar } from './components/DocumentTabBar';
+import { CadImportModal } from './components/CadImportModal';
 import { CircuitCanvas } from './components/CircuitCanvas';
 import { DigitalTwinView } from './components/DigitalTwinView';
+import { LadderEditor } from './components/LadderEditor';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { HelpModal } from './components/HelpModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
@@ -60,13 +71,15 @@ export function App() {
   );
   const [selectedConnId, setSelectedConnId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState(
-    'Ready — Press F5 to start simulation, then click the 4/2 valve with Actuate (A) or double-click it.'
+    'Ready — Press F5 to run simulation, switch to Project Files for .ct/.prj files, or click Import CAD.'
   );
 
-  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
+  const [leftTab, setLeftTab] = useState<'symbols' | 'files'>('symbols');
+  const [viewMode, setViewMode] = useState<'2d' | '3d' | 'plc'>('2d');
   const [graphOpen, setGraphOpen] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [cadModalOpen, setCadModalOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -74,6 +87,10 @@ export function App() {
   const simStepIfActiveRef = useRef<
     (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => void
   >(() => {});
+  const fsSyncRef = useRef<
+    (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => void
+  >(() => {});
+  const loadFromFsRef = useRef<(data: CircuitData, mode: SimMode) => void>(() => {});
 
   // 1. History & circuit editing manager (Undo/Redo + pure geometry/wire/property mutations)
   const history = useHistoryManager({
@@ -84,7 +101,10 @@ export function App() {
     onStatus: setStatusMsg,
     onSelectComp: setSelectedCompId,
     onSelectConn: setSelectedConnId,
-    onCircuitMutated: (nextComps, nextConns) => simStepIfActiveRef.current(nextComps, nextConns),
+    onCircuitMutated: (nextComps, nextConns) => {
+      simStepIfActiveRef.current(nextComps, nextConns);
+      fsSyncRef.current(nextComps, nextConns);
+    },
   });
   const { components, connections, presentRef } = history;
 
@@ -102,6 +122,47 @@ export function App() {
 
   // 4. Canvas viewport (zoom, pan, cursor coordinates & Fit View)
   const viewport = useViewport(svgRef, () => presentRef.current.components);
+
+  // 5. Actual FluidSIM Filesystem (.prj workspace, .ct multi-document tabs, CAD model store)
+  const fs = useProjectFilesystem({
+    onOpenCircuit: (data, mode) => loadFromFsRef.current(data, mode),
+    onStatus: setStatusMsg,
+  });
+  fsSyncRef.current = (nextComps, nextConns) => fs.syncActiveCircuit(nextComps, nextConns, simMode);
+
+  loadFromFsRef.current = (data: CircuitData, mode: SimMode) => {
+    sim.resetSim(true);
+    const rebuilt = rebuildConnections(data.components, data.connections);
+    history.reset({ components: data.components, connections: rebuilt });
+    setCircuitName(data.name || 'Untitled Circuit');
+    setSimMode(mode);
+    setSelectedCompId(data.components[0]?.id ?? null);
+    setSelectedConnId(null);
+    fs.setSelectedCadId(null);
+    window.setTimeout(viewport.fitView, 30);
+  };
+
+  // Sync structural edits (place, drag, wire, delete, undo/redo) back to active .ct node
+  const prevCompsRef = useRef(components);
+  const prevConnsRef = useRef(connections);
+  useEffect(() => {
+    if (prevCompsRef.current !== components || prevConnsRef.current !== connections) {
+      prevCompsRef.current = components;
+      prevConnsRef.current = connections;
+      fs.syncActiveCircuit(components, connections, simMode, true);
+    }
+  }, [components, connections, simMode, fs.syncActiveCircuit]);
+
+  // 6. IEC 61131-3 PLC Ladder Controller coupled to live 2D/3D simulation
+  const plc = usePlcController({
+    components,
+    simSnapshot: sim.simSnapshot,
+    simRunning: sim.simRunning,
+    onDriveValve: (compId, valvePos, actuated) => {
+      history.updateProperties(compId, { valve_pos: valvePos, actuated });
+    },
+    onStatus: setStatusMsg,
+  });
 
   useEffect(() => {
     soundFX.enabled = soundEnabled;
@@ -135,28 +196,20 @@ export function App() {
   const handleLoadPreset = (presetId: string) => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
-    sim.resetSim(true);
-    history.reset({
-      components: preset.data.components,
-      connections: preset.data.connections,
-    });
-    setCircuitName(preset.title);
-    setSimMode(preset.mode);
-    setSelectedCompId(preset.data.components[0]?.id ?? null);
-    setSelectedConnId(null);
+    const presetNodeId = `ct_${preset.id}`;
+    if (fs.project.nodes[presetNodeId]) {
+      fs.openCircuitTab(presetNodeId);
+    } else {
+      loadFromFsRef.current(preset.data, preset.mode);
+    }
     setPresetsOpen(false);
     setStatusMsg(`Loaded example: ${preset.title}`);
-    window.setTimeout(viewport.fitView, 30);
   };
 
   const handleNewCircuit = () => {
-    sim.resetSim(true);
-    history.commit({ components: [], connections: [] });
-    setSelectedCompId(null);
-    setSelectedConnId(null);
-    setCircuitName('Untitled Circuit');
-    soundFX.delete();
-    setStatusMsg('Created new empty circuit');
+    const count = Object.values(fs.project.nodes).filter((n) => n.kind === 'circuit').length;
+    fs.createNewCircuitFile(`circuit_${count + 1}.ct`, simMode);
+    soundFX.place();
   };
 
   const handleSaveJSON = useCallback(() => {
@@ -167,44 +220,34 @@ export function App() {
       components: curComps,
       connections: curConns,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${circuitName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'circuit'}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    fs.downloadActiveCtFile(payload);
     soundFX.place();
-    setStatusMsg(`Saved ${a.download}`);
-  }, [circuitName, simMode, presentRef]);
+  }, [circuitName, simMode, presentRef, fs]);
 
-  const handleOpenFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const parsed = validation.parseValidatedCircuitJson(String(reader.result));
-      if (!parsed.ok) {
-        soundFX.error();
-        setStatusMsg(`Invalid circuit file: ${parsed.error}`);
-        return;
-      }
-      const validated = parsed.data;
-      sim.resetSim(true);
-      const rebuilt = rebuildConnections(validated.components, validated.connections);
-      history.reset({ components: validated.components, connections: rebuilt });
-      setCircuitName(validated.name || file.name.replace(/\.(json|ct)$/i, ''));
-      if (validated.mode === 'hydraulic' || validated.mode === 'pneumatic') {
-        setSimMode(validated.mode);
-      }
-      setSelectedCompId(validated.components[0]?.id ?? null);
+  const handleOpenFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const res = await fs.importFilesFromDisk(files);
+    if (res.importedCadIds.length > 0) {
+      setSelectedCompId(null);
       setSelectedConnId(null);
-      setStatusMsg(`Loaded ${file.name}`);
-      window.setTimeout(viewport.fitView, 30);
-    };
-    reader.readAsText(file);
+      setViewMode('3d');
+      setLeftTab('files');
+    }
     e.target.value = '';
   };
+
+  const handleCommitCadModel = useCallback(
+    (model: ImportedCadModel, openIn3D: boolean) => {
+      fs.addCadModel(model);
+      setSelectedCompId(null);
+      setSelectedConnId(null);
+      setLeftTab('files');
+      if (openIn3D) setViewMode('3d');
+      soundFX.place();
+    },
+    [fs]
+  );
 
   const handleExportSVG = useCallback(() => {
     if (!svgRef.current) return;
@@ -294,20 +337,22 @@ export function App() {
 
   const selectedComp = components.find((c) => c.id === selectedCompId) ?? null;
   const selectedConn = connections.find((c) => c.id === selectedConnId) ?? null;
+  const selectedCadModel = fs.cadModels.find((m) => m.id === fs.selectedCadId) ?? null;
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#14171D] text-slate-100 overflow-hidden">
       <input
         ref={fileInputRef}
         type="file"
-        accept=".json,.ct"
+        multiple
+        accept={`.ct,.prj,.json,.fct,${CAD_ACCEPT_STRING}`}
         onChange={handleOpenFile}
         className="hidden"
       />
 
       {/* Top Application Header & Engineering Toolbar */}
-      <header className="h-12 shrink-0 bg-[#1B1F26] border-b border-[#2B313C] px-4 flex items-center justify-between gap-4 select-none">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-12 shrink-0 bg-[#1B1F26] border-b border-[#2B313C] px-4 flex items-center justify-between gap-3 select-none">
+        <div className="flex items-center gap-2.5 min-w-0">
           <span className="text-sm font-bold tracking-tight text-white whitespace-nowrap shrink-0">
             FluidSim Studio
           </span>
@@ -340,16 +385,26 @@ export function App() {
             )}
           </div>
 
-          <div className="hidden lg:flex items-center gap-1">
-            <ToolbarBtn icon={FilePlus2} label="New" onClick={handleNewCircuit} />
+          <div className="hidden xl:flex items-center gap-0.5">
+            <ToolbarBtn icon={FilePlus2} label="New .ct" onClick={handleNewCircuit} />
             <ToolbarBtn icon={FolderOpen} label="Open" onClick={() => fileInputRef.current?.click()} />
-            <ToolbarBtn icon={Save} label="Save" onClick={handleSaveJSON} />
+            <ToolbarBtn icon={Save} label="Save .ct" onClick={handleSaveJSON} />
             <ToolbarBtn icon={Download} label="SVG" onClick={handleExportSVG} />
           </div>
 
+          <button
+            type="button"
+            onClick={() => setCadModalOpen(true)}
+            title="Import FreeCAD (.FCStd), Fusion 360 (.f3d/.f3z), SolidWorks (.sldprt/.sldasm), STEP, IGES, STL, OBJ, GLB, 3MF, DXF"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-emerald-200 bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/40 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileBox className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Import CAD</span>
+          </button>
+
           <div className="h-4 w-px bg-[#2E3542]" />
 
-          {/* Dedicated 2D Schematic / 3D Digital Twin View Mode Switcher */}
+          {/* 3-Way Mode Switcher: 2D Schematic | 3D Digital Twin | PLC Ladder */}
           <div className="flex items-center p-0.5 bg-[#13161C] border border-[#2E3542] rounded-md shrink-0">
             <button
               type="button"
@@ -362,7 +417,7 @@ export function App() {
               }`}
             >
               <CircuitBoard className="w-3.5 h-3.5 shrink-0" />
-              <span>2D Schematic</span>
+              <span>2D</span>
             </button>
             <button
               type="button"
@@ -375,7 +430,20 @@ export function App() {
               }`}
             >
               <Box className="w-3.5 h-3.5 shrink-0" />
-              <span>3D Digital Twin</span>
+              <span>3D Twin</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('plc')}
+              aria-pressed={viewMode === 'plc'}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'plc'
+                  ? 'bg-emerald-600/25 text-emerald-300 border border-emerald-500/50'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <Cpu className="w-3.5 h-3.5 shrink-0" />
+              <span>PLC</span>
             </button>
           </div>
         </div>
@@ -383,14 +451,14 @@ export function App() {
         <div className="hidden md:flex items-center gap-1">
           <ToolbarIconBtn icon={Undo2} title="Undo (Ctrl+Z)" disabled={!history.canUndo} onClick={history.undo} />
           <ToolbarIconBtn icon={Redo2} title="Redo (Ctrl+Y)" disabled={!history.canRedo} onClick={history.redo} />
-          <div className="h-4 w-px bg-[#2E3542] mx-1.5" />
+          <div className="h-4 w-px bg-[#2E3542] mx-1" />
           <ToolbarIconBtn icon={ZoomOut} title="Zoom Out" onClick={viewport.zoomOut} />
           <span className="text-[11px] font-mono tabular-nums text-slate-400 w-10 text-center">
             {Math.round(viewport.zoom * 100)}%
           </span>
           <ToolbarIconBtn icon={ZoomIn} title="Zoom In" onClick={viewport.zoomIn} />
           <ToolbarIconBtn icon={Maximize2} title="Fit View (Ctrl+0)" onClick={viewport.fitView} />
-          <div className="h-4 w-px bg-[#2E3542] mx-1.5" />
+          <div className="h-4 w-px bg-[#2E3542] mx-1" />
 
           <select
             aria-label="Simulation mode"
@@ -412,6 +480,7 @@ export function App() {
             onChange={(e) => sim.setSimSpeed(Number(e.target.value))}
             className="bg-[#13161C] border border-[#2E3542] text-slate-200 text-xs font-mono rounded-md px-2 py-1 focus:outline-none focus:border-sky-500 cursor-pointer"
           >
+            <option value={0.1}>0.1x</option>
             <option value={0.5}>0.5x</option>
             <option value={1}>1x</option>
             <option value={2}>2x</option>
@@ -462,19 +531,98 @@ export function App() {
 
       {/* Main 3-Pane CAD Workspace */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        <SymbolLibraryPanel
-          activeTool={activeTool}
-          onSelectTool={setActiveTool}
-          activeSymbolId={activeSymbolId}
-          onSelectSymbol={setActiveSymbolId}
-          activeDomain={activeDomain}
-          onSelectDomain={(dom) => {
-            setActiveDomain(dom);
-            if (dom === 'hydraulic' || dom === 'pneumatic') setSimMode(dom);
-          }}
-        />
+        {/* Left Workbench Rail: Symbols Catalog | FluidSIM Project Filesystem */}
+        <div className="w-[276px] shrink-0 bg-[#1B1F26] border-r border-[#2B313C] flex flex-col h-full min-h-0">
+          <div className="grid grid-cols-2 p-1.5 gap-1 bg-[#161A20] border-b border-[#2B313C] shrink-0">
+            <button
+              type="button"
+              onClick={() => setLeftTab('symbols')}
+              className={`flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                leftTab === 'symbols'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-[#222730]'
+              }`}
+            >
+              <Shapes className="w-3.5 h-3.5" />
+              <span>Symbols</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLeftTab('files')}
+              className={`flex items-center justify-center gap-1.5 py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                leftTab === 'files'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-[#222730]'
+              }`}
+            >
+              <FolderTree className="w-3.5 h-3.5" />
+              <span>Project Files</span>
+            </button>
+          </div>
+
+          {leftTab === 'symbols' ? (
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <SymbolLibraryPanel
+                activeTool={activeTool}
+                onSelectTool={setActiveTool}
+                activeSymbolId={activeSymbolId}
+                onSelectSymbol={setActiveSymbolId}
+                activeDomain={activeDomain}
+                onSelectDomain={(dom) => {
+                  setActiveDomain(dom);
+                  if (dom === 'hydraulic' || dom === 'pneumatic') setSimMode(dom);
+                }}
+              />
+            </div>
+          ) : (
+            <ProjectExplorerPanel
+              project={fs.project}
+              dirtyTabIds={fs.dirtyTabIds}
+              selectedCadId={fs.selectedCadId}
+              onOpenCircuit={(nodeId) => {
+                fs.openCircuitTab(nodeId);
+                if (viewMode === 'plc') setViewMode('2d');
+              }}
+              onSelectCad={(cadId) => {
+                setSelectedCompId(null);
+                setSelectedConnId(null);
+                fs.setSelectedCadId(cadId);
+                setViewMode('3d');
+              }}
+              onToggleCadVisibility={(cadId) => {
+                fs.updateCadModel(cadId, (m) => ({ ...m, visible: !m.visible }));
+              }}
+              onCreateCircuit={(name, parentId) => fs.createNewCircuitFile(name, simMode, parentId)}
+              onCreateFolder={fs.createNewFolder}
+              onRenameNode={fs.renameNode}
+              onDuplicateNode={fs.duplicateNode}
+              onDeleteNode={fs.deleteNode}
+              onOpenCadModal={() => setCadModalOpen(true)}
+              onImportFiles={(files, folderId) => {
+                void fs.importFilesFromDisk(files, folderId).then((res) => {
+                  if (res.importedCadIds.length > 0) {
+                    setSelectedCompId(null);
+                    setSelectedConnId(null);
+                    setViewMode('3d');
+                  }
+                });
+              }}
+              onExportPrj={fs.downloadProjectPrj}
+              onRenameProject={fs.renameProject}
+              onResetWorkspace={fs.resetToDefaultWorkspace}
+            />
+          )}
+        </div>
 
         <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+          <DocumentTabBar
+            project={fs.project}
+            dirtyTabIds={fs.dirtyTabIds}
+            onSelectTab={(nodeId) => fs.openCircuitTab(nodeId)}
+            onCloseTab={(nodeId) => fs.closeCircuitTab(nodeId)}
+            onNewCircuitTab={handleNewCircuit}
+          />
+
           {viewMode === '2d' ? (
             <CircuitCanvas
               components={components}
@@ -493,11 +641,17 @@ export function App() {
               onCursorMove={viewport.setCursorPos}
               onSelectComp={(id) => {
                 setSelectedCompId(id);
-                if (id) setSelectedConnId(null);
+                if (id) {
+                  setSelectedConnId(null);
+                  fs.setSelectedCadId(null);
+                }
               }}
               onSelectConn={(id) => {
                 setSelectedConnId(id);
-                if (id) setSelectedCompId(null);
+                if (id) {
+                  setSelectedCompId(null);
+                  fs.setSelectedCadId(null);
+                }
               }}
               onPlaceSymbol={history.placeSymbol}
               onMoveCompLive={history.moveCompLive}
@@ -509,18 +663,46 @@ export function App() {
               onDeleteConn={handleDeleteConn}
               onToggleActuation={history.toggleActuation}
             />
-          ) : (
+          ) : viewMode === '3d' ? (
             <DigitalTwinView
               components={components}
               connections={connections}
+              cadModels={fs.cadModels}
               selectedCompId={selectedCompId}
+              selectedCadId={fs.selectedCadId}
               simSnapshot={sim.simSnapshot}
               simRunning={sim.simRunning}
               onSelectComp={(id) => {
                 setSelectedCompId(id);
-                if (id) setSelectedConnId(null);
+                if (id) {
+                  setSelectedConnId(null);
+                  fs.setSelectedCadId(null);
+                }
+              }}
+              onSelectCad={(cadId) => {
+                fs.setSelectedCadId(cadId);
+                if (cadId) {
+                  setSelectedCompId(null);
+                  setSelectedConnId(null);
+                }
               }}
               onToggleActuation={history.toggleActuation}
+              onOpenCadImport={() => setCadModalOpen(true)}
+            />
+          ) : (
+            <LadderEditor
+              program={plc.program}
+              memory={plc.memory}
+              telemetry={plc.telemetry}
+              warnings={plc.warnings}
+              forces={plc.forces}
+              plcRunning={plc.plcRunning}
+              onChangeProgram={plc.setProgram}
+              onTogglePlcRun={plc.togglePlcRun}
+              onSingleScan={plc.singleScan}
+              onResetPlc={plc.resetPlc}
+              onSetForce={plc.setForce}
+              onLoadTemplate={plc.loadTemplate}
             />
           )}
 
@@ -532,6 +714,7 @@ export function App() {
             onSelectComponent={(id) => {
               setSelectedCompId(id);
               setSelectedConnId(null);
+              fs.setSelectedCadId(null);
             }}
             series={selectedComp ? sim.telemetryHistory[selectedComp.id] ?? [] : []}
             simRunning={sim.simRunning}
@@ -542,6 +725,8 @@ export function App() {
         <PropertiesPanel
           component={selectedComp}
           connection={selectedConn}
+          selectedCadModel={selectedCadModel}
+          allComponents={components}
           simState={selectedComp ? sim.simSnapshot?.componentStates[selectedComp.id] : undefined}
           simRunning={sim.simRunning}
           onUpdateField={history.updateField}
@@ -550,6 +735,8 @@ export function App() {
           onToggleActuation={history.toggleActuation}
           onRotate={handleRotateSelected}
           onDelete={handleDeleteSelected}
+          onUpdateCadModel={fs.updateCadModel}
+          onDeleteCadModel={fs.deleteNode}
         />
       </div>
 
@@ -634,6 +821,12 @@ export function App() {
       </footer>
 
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <CadImportModal
+        open={cadModalOpen}
+        onClose={() => setCadModalOpen(false)}
+        components={components}
+        onCommitCadModel={handleCommitCadModel}
+      />
     </div>
   );
 }

@@ -1,0 +1,336 @@
+import { BitAddress, LadderNode, PLCProgram, PLCRung, PLCTemplate } from './types';
+
+export interface LintWarning {
+  rungId: string;
+  nodeId: string;
+  severity: 'warning' | 'error';
+  message: string;
+}
+
+function makeShortId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID().slice(0, 6)}`;
+  }
+  return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/** Detects duplicate standard COIL writes (the #1 PLC bug) and invalid writes to I0.x */
+export function lintPLCProgram(program: PLCProgram): LintWarning[] {
+  const warnings: LintWarning[] = [];
+  const coilWrites = new Map<BitAddress, { rungId: string; nodeId: string }[]>();
+
+  const walk = (node: LadderNode, rungId: string) => {
+    if (node.kind === 'COIL' || node.kind === 'SET' || node.kind === 'RESET') {
+      if (node.address.startsWith('I')) {
+        warnings.push({
+          rungId,
+          nodeId: node.id,
+          severity: 'error',
+          message: `Cannot write to physical input ${node.address}.`,
+        });
+      }
+      if (node.kind === 'COIL') {
+        const list = coilWrites.get(node.address) ?? [];
+        list.push({ rungId, nodeId: node.id });
+        coilWrites.set(node.address, list);
+      }
+    }
+    if (node.kind === 'SERIES') node.children.forEach((c) => walk(c, rungId));
+    if (node.kind === 'PARALLEL') node.branches.forEach((b) => walk(b, rungId));
+  };
+
+  program.rungs.forEach((r) => walk(r.root, r.id));
+
+  for (const [address, hits] of coilWrites.entries()) {
+    if (hits.length > 1) {
+      hits.forEach((h) =>
+        warnings.push({
+          rungId: h.rungId,
+          nodeId: h.nodeId,
+          severity: 'warning',
+          message: `Double-coil conflict on ${address}: last rung overwrites earlier rungs. Use SET/RESET or OR logic.`,
+        })
+      );
+    }
+  }
+  return warnings;
+}
+
+/** Immutably updates a node by ID anywhere in a rung tree */
+export function updateNodeInTree(
+  root: LadderNode,
+  targetId: string,
+  updater: (node: LadderNode) => LadderNode
+): LadderNode {
+  if (root.id === targetId) return updater(root);
+  if (root.kind === 'SERIES') {
+    return { ...root, children: root.children.map((c) => updateNodeInTree(c, targetId, updater)) };
+  }
+  if (root.kind === 'PARALLEL') {
+    return { ...root, branches: root.branches.map((b) => updateNodeInTree(b, targetId, updater)) };
+  }
+  return root;
+}
+
+/** Finds a node by ID anywhere in a rung tree */
+export function findNodeInTree(root: LadderNode, targetId: string): LadderNode | null {
+  if (root.id === targetId) return root;
+  if (root.kind === 'SERIES') {
+    for (const c of root.children) {
+      const hit = findNodeInTree(c, targetId);
+      if (hit) return hit;
+    }
+  }
+  if (root.kind === 'PARALLEL') {
+    for (const b of root.branches) {
+      const hit = findNodeInTree(b, targetId);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/** Wraps an existing node in a PARALLEL OR-branch with a new contact */
+export function addParallelBranch(
+  root: LadderNode,
+  targetId: string,
+  newBranch: LadderNode
+): LadderNode {
+  return updateNodeInTree(root, targetId, (node) => {
+    if (node.kind === 'PARALLEL') {
+      return { ...node, branches: [...node.branches, newBranch] };
+    }
+    return {
+      id: makeShortId('par'),
+      kind: 'PARALLEL',
+      branches: [node, newBranch],
+    };
+  });
+}
+
+/** Inserts a new element immediately after targetId in a SERIES chain */
+export function insertAfterNode(
+  root: LadderNode,
+  targetId: string,
+  newNode: LadderNode
+): LadderNode {
+  if (root.id === targetId) {
+    return { id: makeShortId('ser'), kind: 'SERIES', children: [root, newNode] };
+  }
+  if (root.kind === 'SERIES') {
+    const nextChildren: LadderNode[] = [];
+    for (const child of root.children) {
+      if (child.id === targetId) {
+        nextChildren.push(child, newNode);
+      } else {
+        nextChildren.push(insertAfterNode(child, targetId, newNode));
+      }
+    }
+    return { ...root, children: nextChildren };
+  }
+  if (root.kind === 'PARALLEL') {
+    return {
+      ...root,
+      branches: root.branches.map((b) =>
+        b.id === targetId
+          ? { id: makeShortId('ser'), kind: 'SERIES', children: [b, newNode] }
+          : insertAfterNode(b, targetId, newNode)
+      ),
+    };
+  }
+  return root;
+}
+
+/** Removes a node by ID cleanly, collapsing single-child SERIES/PARALLEL wrappers */
+export function removeNodeFromTree(root: LadderNode, targetId: string): LadderNode | null {
+  if (root.id === targetId) return null;
+  if (root.kind === 'SERIES') {
+    const remaining = root.children
+      .map((c) => removeNodeFromTree(c, targetId))
+      .filter((c): c is LadderNode => c !== null);
+    if (remaining.length === 0) return null;
+    if (remaining.length === 1) return remaining[0];
+    return { ...root, children: remaining };
+  }
+  if (root.kind === 'PARALLEL') {
+    const remaining = root.branches
+      .map((b) => removeNodeFromTree(b, targetId))
+      .filter((b): b is LadderNode => b !== null);
+    if (remaining.length === 0) return null;
+    if (remaining.length === 1) return remaining[0];
+    return { ...root, branches: remaining };
+  }
+  return root;
+}
+
+export function createEmptyRung(index: number): PLCRung {
+  return {
+    id: makeShortId('rung'),
+    comment: `Network ${index + 1}`,
+    root: {
+      id: makeShortId('ser'),
+      kind: 'SERIES',
+      children: [
+        { id: makeShortId('no'), kind: 'NO', address: 'I0.0' },
+        { id: makeShortId('coil'), kind: 'COIL', address: 'Q0.0' },
+      ],
+    },
+  };
+}
+
+/** Ready-to-run FluidSIM Electro-Pneumatic / Electro-Hydraulic PLC Lab Templates */
+export const PLC_TEMPLATES: PLCTemplate[] = [
+  {
+    id: 'extend_dwell_retract',
+    title: 'A+ → 2s Dwell → A- Cycle',
+    subtitle: 'Self-holding Run Latch + Limit Switches a0/a1 + TON 2s Dwell',
+    program: {
+      name: 'Electro-Pneumatic Dwell Cycle',
+      symbolTable: {
+        'I0.0': 'START_PB',
+        'I0.1': 'ESTOP_NC',
+        'I0.2': 'CYL_a0',
+        'I0.3': 'CYL_a1',
+        'M0.0': 'CYCLE_RUN',
+        'Q0.0': 'SOL_Y1',
+        'Q0.1': 'SOL_Y2',
+        T1: 'DWELL_2S',
+      },
+      rungs: [
+        {
+          id: 'r_latch',
+          comment: 'Self-Holding Cycle Start / E-Stop Latch',
+          root: {
+            id: 's_latch',
+            kind: 'SERIES',
+            children: [
+              {
+                id: 'p_latch',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'n_start', kind: 'NO', address: 'I0.0' },
+                  { id: 'n_seal', kind: 'NO', address: 'M0.0' },
+                ],
+              },
+              { id: 'n_estop', kind: 'NO', address: 'I0.1' },
+              { id: 'n_m0', kind: 'COIL', address: 'M0.0' },
+            ],
+          },
+        },
+        {
+          id: 'r_ext',
+          comment: 'Extend Cylinder (A+) when at Home Limit a0',
+          root: {
+            id: 's_ext',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_m0_e', kind: 'NO', address: 'M0.0' },
+              { id: 'n_a0', kind: 'NO', address: 'I0.2' },
+              { id: 'n_y1', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        {
+          id: 'r_ret',
+          comment: 'Dwell 2.0s at a1, then Retract Cylinder (A-)',
+          root: {
+            id: 's_ret',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_m0_r', kind: 'NO', address: 'M0.0' },
+              { id: 'n_a1', kind: 'NO', address: 'I0.3' },
+              { id: 'n_ton1', kind: 'TON', address: 'T1', presetMs: 2000 },
+              { id: 'n_y2', kind: 'COIL', address: 'Q0.1' },
+            ],
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: 'two_hand_safety',
+    title: 'Two-Hand Press Safety',
+    subtitle: 'Dual Start Buttons (I0.0 & I0.1) + Guard Interlock -> Solenoid Y1',
+    program: {
+      name: 'Two-Hand Press Safety',
+      symbolTable: {
+        'I0.0': 'LEFT_BTN',
+        'I0.1': 'RIGHT_BTN',
+        'I0.2': 'GUARD_OK',
+        'Q0.0': 'SOL_Y1',
+      },
+      rungs: [
+        {
+          id: 'r_safe',
+          comment: 'Press Extend requires Both Hands + Closed Safety Guard',
+          root: {
+            id: 's_safe',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_lh', kind: 'NO', address: 'I0.0' },
+              { id: 'n_rh', kind: 'NO', address: 'I0.1' },
+              { id: 'n_gd', kind: 'NO', address: 'I0.2' },
+              { id: 'n_q0', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+      ],
+    },
+  },
+  {
+    id: 'batch_counter',
+    title: 'CTU Batch Stroke Counter',
+    subtitle: 'Count 3 Cylinder Strokes (C1) -> Batch Complete Lamp (Q0.1)',
+    program: {
+      name: 'CTU Batch Counter',
+      symbolTable: {
+        'I0.0': 'CYCLE_PB',
+        'I0.1': 'RESET_PB',
+        'I0.3': 'CYL_a1',
+        'Q0.0': 'SOL_Y1',
+        'Q0.1': 'BATCH_DONE',
+        C1: 'STROKE_CNT',
+      },
+      rungs: [
+        {
+          id: 'r_drive',
+          comment: 'Drive Solenoid Y1 from Cycle Pushbutton',
+          root: {
+            id: 's_drive',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_pb', kind: 'NO', address: 'I0.0' },
+              { id: 'n_not_done', kind: 'NC', address: 'Q0.1' },
+              { id: 'n_sol', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        {
+          id: 'r_cnt',
+          comment: 'Count Full Extensions at Limit Switch a1 (Preset = 3)',
+          root: {
+            id: 's_cnt',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_a1c', kind: 'NO', address: 'I0.3' },
+              { id: 'n_ctu', kind: 'CTU', address: 'C1', preset: 3 },
+              { id: 'n_done', kind: 'COIL', address: 'Q0.1' },
+            ],
+          },
+        },
+        {
+          id: 'r_rst',
+          comment: 'Reset Batch Counter on I0.1',
+          root: {
+            id: 's_rst',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_rpb', kind: 'NO', address: 'I0.1' },
+              { id: 'n_crst', kind: 'CTU_RESET', address: 'C1' },
+            ],
+          },
+        },
+      ],
+    },
+  },
+];

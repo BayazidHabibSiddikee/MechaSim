@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Box, ChevronDown, ChevronUp, Compass, Layers, RotateCcw } from 'lucide-react';
+import { Box, ChevronDown, ChevronUp, Compass, FileBox, Layers, RotateCcw } from 'lucide-react';
 import {
   CircuitComponent,
   CircuitConnection,
@@ -13,6 +13,7 @@ import {
   ELECTRICAL_TYPES,
   isActuatable,
 } from '../symbols/catalog';
+import { ImportedCadModel } from '../core/cad/types';
 import { createTwinMaterialLibrary, TwinMaterialLibrary } from './digitalTwin/materials';
 import {
   ComponentRig3D,
@@ -20,15 +21,23 @@ import {
   buildComponentAssembly3D,
   buildConnectionTube3D,
 } from './digitalTwin/componentBuilders';
+import {
+  ImportedCadRig3D,
+  buildImportedCadAssembly3D,
+} from './digitalTwin/cadMeshBuilder';
 
 interface DigitalTwinViewProps {
   components: CircuitComponent[];
   connections: CircuitConnection[];
+  cadModels: ImportedCadModel[];
   selectedCompId: string | null;
+  selectedCadId: string | null;
   simSnapshot: SimulationSnapshot | null;
   simRunning: boolean;
   onSelectComp: (id: string | null) => void;
+  onSelectCad: (id: string | null) => void;
   onToggleActuation: (id: string) => void;
+  onOpenCadImport: () => void;
 }
 
 type CameraPresetId = 'iso' | 'front' | 'top';
@@ -65,7 +74,7 @@ function detectSoftwareWebGL(): boolean {
 
 function disposeObjectSubtree(group: THREE.Object3D, ownedMaterials: THREE.Material[]) {
   group.traverse((obj) => {
-    if ((obj as THREE.Mesh).isMesh) {
+    if ((obj as THREE.Mesh).isMesh || (obj as THREE.LineSegments).isLineSegments) {
       (obj as THREE.Mesh).geometry.dispose();
     }
   });
@@ -77,11 +86,15 @@ function disposeObjectSubtree(group: THREE.Object3D, ownedMaterials: THREE.Mater
 export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   components,
   connections,
+  cadModels,
   selectedCompId,
+  selectedCadId,
   simSnapshot,
   simRunning,
   onSelectComp,
+  onSelectCad,
   onToggleActuation,
+  onOpenCadImport,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
@@ -91,22 +104,27 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   // Mutable refs so React prop updates never recreate the WebGL context
   const componentsRef = useRef(components);
   const connectionsRef = useRef(connections);
+  const cadModelsRef = useRef(cadModels);
   const selectedCompIdRef = useRef(selectedCompId);
+  const selectedCadIdRef = useRef(selectedCadId);
   const simSnapshotRef = useRef(simSnapshot);
   const simRunningRef = useRef(simRunning);
   const explodeRef = useRef(explodeFactor);
-  const callbacksRef = useRef({ onSelectComp, onToggleActuation });
+  const callbacksRef = useRef({ onSelectComp, onSelectCad, onToggleActuation });
 
   componentsRef.current = components;
   connectionsRef.current = connections;
+  cadModelsRef.current = cadModels;
   selectedCompIdRef.current = selectedCompId;
+  selectedCadIdRef.current = selectedCadId;
   simSnapshotRef.current = simSnapshot;
   simRunningRef.current = simRunning;
   explodeRef.current = explodeFactor;
-  callbacksRef.current = { onSelectComp, onToggleActuation };
+  callbacksRef.current = { onSelectComp, onSelectCad, onToggleActuation };
 
   // Imperative scene hooks exposed by the WebGL mount effect
   const rebuildAssemblyRef = useRef<(() => void) | null>(null);
+  const rebuildCadRef = useRef<(() => void) | null>(null);
   const requestRenderRef = useRef<(() => void) | null>(null);
   const cameraGoalRef = useRef<{
     active: boolean;
@@ -201,14 +219,35 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     benchGroup.add(floorPlane);
     scene.add(benchGroup);
 
-    // Dynamic assembly container
+    // Dynamic assembly & imported CAD containers
     const assemblyGroup = new THREE.Group();
     scene.add(assemblyGroup);
+    const cadGroup = new THREE.Group();
+    scene.add(cadGroup);
 
     let rigs: ComponentRig3D[] = [];
     let tubes: ConnectionTube3D[] = [];
+    let cadRigs: ImportedCadRig3D[] = [];
     const rigMap = new Map<string, ComponentRig3D>();
     let currentExplode = explodeRef.current;
+
+    const clearCadModels = () => {
+      for (const cr of cadRigs) {
+        cadGroup.remove(cr.root);
+        disposeObjectSubtree(cr.root, cr.ownedMaterials);
+      }
+      cadRigs = [];
+    };
+
+    const rebuildCadModels = () => {
+      clearCadModels();
+      for (const model of cadModelsRef.current) {
+        if (!model.visible) continue;
+        const rig = buildImportedCadAssembly3D(model, mats);
+        cadGroup.add(rig.root);
+        cadRigs.push(rig);
+      }
+    };
 
     const clearAssembly = () => {
       for (const r of rigs) {
@@ -268,7 +307,9 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     };
 
     rebuildAssembly();
+    rebuildCadModels();
     rebuildAssemblyRef.current = rebuildAssembly;
+    rebuildCadRef.current = rebuildCadModels;
 
     // OrbitControls (disable damping on software WebGL per skill directives)
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -292,17 +333,21 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     const raycaster = new THREE.Raycaster();
     let pointerDownPos = { x: 0, y: 0 };
 
-    const pickComponentId = (event: MouseEvent): string | null => {
+    const pickTarget = (event: MouseEvent): { compId: string | null; cadId: string | null } => {
       const rect = renderer.domElement.getBoundingClientRect();
       _ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       _ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(_ndc, camera);
-      const hits = raycaster.intersectObjects(assemblyGroup.children, true);
+      const hits = raycaster.intersectObjects([...assemblyGroup.children, ...cadGroup.children], true);
       for (const h of hits) {
-        const id = h.object.userData?.compId;
-        if (typeof id === 'string') return id;
+        if (typeof h.object.userData?.cadId === 'string') {
+          return { compId: null, cadId: h.object.userData.cadId };
+        }
+        if (typeof h.object.userData?.compId === 'string') {
+          return { compId: h.object.userData.compId, cadId: null };
+        }
       }
-      return null;
+      return { compId: null, cadId: null };
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -313,17 +358,23 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       const dx = e.clientX - pointerDownPos.x;
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 5) return; // Ignore orbit drags
-      const picked = pickComponentId(e);
-      callbacksRef.current.onSelectComp(picked);
+      const picked = pickTarget(e);
+      if (picked.cadId) {
+        callbacksRef.current.onSelectComp(null);
+        callbacksRef.current.onSelectCad(picked.cadId);
+      } else {
+        callbacksRef.current.onSelectCad(null);
+        callbacksRef.current.onSelectComp(picked.compId);
+      }
       requestRender();
     };
 
     const onDblClick = (e: MouseEvent) => {
-      const picked = pickComponentId(e);
-      if (!picked) return;
-      const comp = componentsRef.current.find((c) => c.id === picked);
+      const picked = pickTarget(e);
+      if (!picked.compId) return;
+      const comp = componentsRef.current.find((c) => c.id === picked.compId);
       if (comp && isActuatable(comp.type)) {
-        callbacksRef.current.onToggleActuation(picked);
+        callbacksRef.current.onToggleActuation(picked.compId);
         requestRender();
       }
     };
@@ -501,6 +552,42 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         }
       }
 
+      // 9. Imported CAD Models: selection highlight + live kinematic coupling to circuit components
+      const cadMap = new Map(cadModelsRef.current.map((m) => [m.id, m]));
+      const activeCadId = selectedCadIdRef.current;
+      for (const cr of cadRigs) {
+        const model = cadMap.get(cr.cadId);
+        if (!model) continue;
+        cr.selectionRing.visible = cr.cadId === activeCadId;
+
+        const linkedSt = model.linkedComponentId
+          ? snap?.componentStates[model.linkedComponentId]
+          : undefined;
+        const linkedComp = model.linkedComponentId ? compMap.get(model.linkedComponentId) : undefined;
+
+        let targetX = cr.basePos.x;
+        const targetY = cr.basePos.y + currentExplode * 0.65;
+        const targetZ = cr.basePos.z;
+
+        if (model.kinematicLink === 'cylinder_rod' && linkedSt) {
+          const ext = linkedSt.position ?? 0;
+          targetX = cr.basePos.x + ext * 0.9;
+        } else if (model.kinematicLink === 'valve_spool' && linkedSt) {
+          const vpos = linkedSt.valvePos ?? Number(linkedComp?.properties.valve_pos ?? 0);
+          targetX = cr.basePos.x + vpos * 0.28;
+        } else if (model.kinematicLink === 'motor_rotor' && simRunningRef.current) {
+          const rpm = linkedSt?.speed ?? (linkedComp?.properties.running !== false ? 300 : 0);
+          if (Math.abs(rpm) > 1) {
+            cr.contentPivot.rotation.y += (rpm / 60) * Math.PI * 2 * dt * 0.25;
+            animating = true;
+          }
+        }
+
+        cr.root.position.x = THREE.MathUtils.damp(cr.root.position.x, targetX, 14, dt);
+        cr.root.position.y = THREE.MathUtils.damp(cr.root.position.y, targetY, 10, dt);
+        cr.root.position.z = targetZ;
+      }
+
       return animating || simRunningRef.current;
     };
 
@@ -587,6 +674,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       renderer.domElement.removeEventListener('click', onClick);
       renderer.domElement.removeEventListener('dblclick', onDblClick);
       clearAssembly();
+      clearCadModels();
       benchGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           (obj as THREE.Mesh).geometry.dispose();
@@ -600,6 +688,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         container.removeChild(renderer.domElement);
       }
       rebuildAssemblyRef.current = null;
+      rebuildCadRef.current = null;
       requestRenderRef.current = null;
     };
   }, []);
@@ -610,10 +699,16 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     requestRenderRef.current?.();
   }, [components, connections]);
 
+  // Rebuild imported CAD meshes when models or transforms/materials change
+  useEffect(() => {
+    rebuildCadRef.current?.();
+    requestRenderRef.current?.();
+  }, [cadModels]);
+
   // Trigger render on simulation tick, selection, or explode slider change
   useEffect(() => {
     requestRenderRef.current?.();
-  }, [simSnapshot, simRunning, selectedCompId, explodeFactor]);
+  }, [simSnapshot, simRunning, selectedCompId, selectedCadId, explodeFactor]);
 
   const applyCameraPreset = (preset: CameraPresetId) => {
     setActivePreset(preset);
@@ -697,6 +792,18 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                 {Math.round(explodeFactor * 100)}%
               </span>
             </label>
+
+            <div className="h-4 w-px bg-[#2E3542]" />
+
+            {/* Quick CAD Import trigger right in the 3D dock */}
+            <button
+              type="button"
+              onClick={onOpenCadImport}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/50 text-sky-200 transition-colors cursor-pointer"
+            >
+              <FileBox className="w-3.5 h-3.5" />
+              <span>Import CAD ({cadModels.length})</span>
+            </button>
           </div>
         )}
       </div>
