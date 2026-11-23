@@ -1356,25 +1356,33 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       {/* Isolated WebGL mount container */}
       <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* Minimal Top-Left Scene Spec Badge (Static status — zero pulsating dots) */}
+      {/* Minimal Top-Left Scene Spec Status */}
       <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-[#1B1F26]/95 border border-[#2E3542] text-[11px] text-slate-300">
-        <Box className="w-3.5 h-3.5 text-sky-400" />
-        <span className="font-semibold text-slate-100">3D Digital Twin</span>
+        <Box className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+        <span className="font-semibold text-slate-100 whitespace-nowrap">3D Digital Twin</span>
         <span className="text-slate-500">·</span>
         {collisionEnabled ? (
           collisionIssues.length > 0 ? (
-            <span className="flex items-center gap-1 font-medium text-rose-400">
+            <button
+              type="button"
+              onClick={() => {
+                setDockOpen(true);
+                setIssuesDrawerOpen((o) => !o);
+              }}
+              title="Click to inspect 3D collision & hose routing issues"
+              className="pointer-events-auto flex items-center gap-1 font-medium text-rose-400 hover:text-rose-300 underline decoration-rose-400/50 underline-offset-2 cursor-pointer whitespace-nowrap"
+            >
               <AlertTriangle className="w-3.5 h-3.5" />
               {collisionIssues.length} {collisionIssues.length === 1 ? 'Collision' : 'Collisions'}
-            </span>
+            </button>
           ) : (
-            <span className="flex items-center gap-1 font-medium text-emerald-400">
+            <span className="flex items-center gap-1 font-medium text-emerald-400 whitespace-nowrap">
               <CheckCircle2 className="w-3.5 h-3.5" />
               Clearance OK
             </span>
           )
         ) : (
-          <span className="text-slate-400">Collision Guard Off</span>
+          <span className="text-slate-400 whitespace-nowrap">Collision Guard Off</span>
         )}
       </div>
 
@@ -1458,7 +1466,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
               </button>
             </div>
 
-            <div className="h-4 w-px bg-[#2E3542]" />
+            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
 
             {/* Exploded View Slider */}
             <label className="flex items-center gap-2 text-[11px] text-slate-300">
@@ -1478,7 +1486,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
               </span>
             </label>
 
-            <div className="h-4 w-px bg-[#2E3542]" />
+            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
 
             {/* Collision Detection Toggle & Issue Inspector */}
             <div className="flex items-center gap-1.5">
@@ -1511,7 +1519,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
 
             {onOpenCadImport && (
               <>
-                <div className="h-4 w-px bg-[#2E3542]" />
+                <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
                 <button
                   type="button"
                   onClick={onOpenCadImport}

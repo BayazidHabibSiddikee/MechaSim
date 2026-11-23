@@ -111,14 +111,14 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
                 type="button"
                 title={`${tip} (${shortcut})`}
                 onClick={() => onSelectTool(id)}
-                className={`flex flex-col items-center justify-center py-2 px-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`flex flex-col items-center justify-center py-2 px-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 ${
                   active
                     ? 'bg-sky-600/20 border-sky-500 text-sky-300'
                     : 'bg-[#222730] border-transparent text-slate-400 hover:text-slate-200 hover:bg-[#29303B]'
                 }`}
               >
-                <Icon className="w-4 h-4 mb-1" />
-                <span className="leading-none">{label}</span>
+                <Icon className="w-4 h-4 mb-1 shrink-0" />
+                <span className="leading-none whitespace-nowrap">{label}</span>
               </button>
             );
           })}
@@ -216,6 +216,8 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           <div className="grid grid-cols-2 gap-2">
             {filteredSymbols.map((sym) => {
               const isSelected = activeSymbolId === sym.id && activeTool === 'place';
+              const [tw, th] = sym.defaultSize ?? [80, 60];
+              const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
               return (
                 <button
                   key={sym.id}
@@ -227,15 +229,19 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
                     onSelectTool('place');
                   }}
                   title={`${sym.name} — Click to place or drag onto canvas`}
-                  className={`group flex flex-col items-center p-2 rounded-md border text-left transition-colors cursor-grab active:cursor-grabbing ${
+                  className={`group flex flex-col items-center p-2 rounded-md border text-left transition-colors cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-500 ${
                     isSelected
                       ? 'bg-sky-500/15 border-sky-500'
                       : 'bg-[#222730] border-[#2C3340] hover:border-slate-500'
                   }`}
                 >
-                  <div className="w-full h-11 bg-[#F8FAFC] rounded border border-slate-300/60 flex items-center justify-center mb-1.5 overflow-hidden">
-                    <svg viewBox="0 0 96 56" className="w-16 h-10">
-                      <SymbolGraphic type={sym.id} width={96} height={56} thumbnail />
+                  <div className="w-full h-11 bg-[#F8FAFC] rounded border border-slate-300/60 flex items-center justify-center mb-1.5 px-1 overflow-hidden">
+                    <svg
+                      viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
+                      preserveAspectRatio="xMidYMid meet"
+                      className="w-full h-10"
+                    >
+                      <SymbolGraphic type={sym.id} width={tw} height={th} thumbnail />
                     </svg>
                   </div>
                   <span className="text-[11px] text-slate-200 font-medium leading-tight text-center line-clamp-1 w-full">

@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { Cpu, RotateCcw, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useMemo } from 'react';
+import { Cpu, FileCode2, RotateCcw, X } from 'lucide-react';
 import { CircuitComponent, ComponentSimState } from '../types/circuit';
 import {
   DEFAULT_PLC_PROGRAM,
@@ -31,6 +31,18 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
   const code = String(component?.properties.program ?? DEFAULT_PLC_PROGRAM);
   const lineCount = useMemo(() => code.split(/\r?\n/).length, [code]);
 
+  useEffect(() => {
+    if (!component) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [component, onClose]);
+
   if (!component) return null;
 
   const plcInputs = simState?.plcInputs ?? {};
@@ -61,23 +73,15 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
                 PLC Program — {component.name}
               </h2>
             </div>
-            <span
-              className={`text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded border ${
-                simRunning
-                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                  : 'bg-[#232933] border-[#343D4D] text-slate-400'
-              }`}
-            >
-              {simRunning ? 'RUN' : 'STOP'}
-            </span>
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {simState?.plcScanCount !== undefined && (
-              <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                Scans: {simState.plcScanCount}
+            <span className="text-[11px] font-mono tabular-nums text-slate-400">
+              <span className={simRunning ? 'text-emerald-400 font-semibold' : 'text-slate-400'}>
+                {simRunning ? 'RUN' : 'STOP'}
               </span>
-            )}
+              {simState?.plcScanCount !== undefined ? ` · Scans: ${simState.plcScanCount}` : ''}
+            </span>
             <button
               type="button"
               onClick={onClose}
@@ -189,7 +193,7 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
         <div className="px-4 py-2.5 border-b border-[#2B313C] bg-[#1B1F26] shrink-0">
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+              <FileCode2 className="w-3.5 h-3.5 text-sky-400" />
               Industrial Program Templates
             </span>
             <button

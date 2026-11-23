@@ -270,12 +270,12 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
           {activeTab === 'displacement' && (cylTracks.length > 0 || digitalTracks.length > 0) && (
             <div className="hidden lg:flex items-center gap-3 text-[10.5px] font-mono">
               {cylTracks.slice(0, 2).map((tr) => (
-                <span key={tr.key} className="text-sky-300">
+                <span key={tr.key} style={{ color: tr.color }}>
                   ● {tr.label}
                 </span>
               ))}
               {digitalTracks.slice(0, 4).map((tr) => (
-                <span key={tr.key} className="text-slate-300">
+                <span key={tr.key} style={{ color: tr.color }}>
                   ▪ {tr.label}
                 </span>
               ))}
@@ -592,13 +592,16 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       />
                       <YAxis
                         domain={[0, digitalYMax]}
-                        width={46}
-                        ticks={digitalTracks.map((_, idx) =>
-                          Number(((digitalTracks.length - 1 - idx) * 1.35 + 0.4).toFixed(2))
-                        )}
-                        tickFormatter={(_v, idx) =>
-                          digitalTracks[idx]?.label.slice(0, 8) ?? ''
-                        }
+                        width={54}
+                        ticks={digitalTracks
+                          .map((_, idx) =>
+                            Number((idx * 1.35 + 0.4).toFixed(2))
+                          )}
+                        tickFormatter={(v: number) => {
+                          const laneFromBottom = Math.round((Number(v) - 0.4) / 1.35);
+                          const trackIdx = digitalTracks.length - 1 - laneFromBottom;
+                          return digitalTracks[trackIdx]?.label.slice(0, 8) ?? '';
+                        }}
                         stroke="#64748B"
                         tick={{ fontSize: 9, fontFamily: 'IBM Plex Mono, monospace', fill: '#CBD5E1' }}
                       />

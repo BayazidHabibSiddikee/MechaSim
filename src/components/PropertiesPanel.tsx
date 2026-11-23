@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Cpu, Eye, EyeOff, FileBox, Link2, RotateCw, Trash2, Zap } from 'lucide-react';
 import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
 import {
@@ -114,6 +114,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             <img
               src={selectedCadModel.metadata.previewDataUrl}
               alt={`${selectedCadModel.name} CAD thumbnail`}
+              referrerPolicy="no-referrer"
               className="mt-2.5 w-full h-24 object-contain rounded bg-[#14171D] border border-[#2B313C]"
             />
           )}
@@ -138,23 +139,21 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           <div className="text-xs font-semibold text-slate-300">3D Workbench Transform</div>
           <div className="grid grid-cols-3 gap-1.5">
             {(['x', 'y', 'z'] as const).map((axis) => (
-              <FieldRow key={axis} label={axis.toUpperCase()}>
-                <input
-                  type="number"
-                  step={0.25}
-                  value={Number(t[axis].toFixed(2))}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (!Number.isNaN(v)) {
-                      onUpdateCadModel(selectedCadModel.id, (m) => ({
-                        ...m,
-                        transform: { ...m.transform, [axis]: v },
-                      }));
-                    }
-                  }}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-1.5 py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
-                />
-              </FieldRow>
+              <NumberRow
+                key={axis}
+                label={axis.toUpperCase()}
+                value={Number(t[axis].toFixed(2))}
+                min={-100}
+                max={100}
+                step={0.25}
+                compact
+                onChange={(v) =>
+                  onUpdateCadModel(selectedCadModel.id, (m) => ({
+                    ...m,
+                    transform: { ...m.transform, [axis]: v },
+                  }))
+                }
+              />
             ))}
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -412,12 +411,28 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 onClick={() => onToggleActuation(component.id)}
                 className={`w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
                   props.actuated
-                    ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                    ? component.type === 'estop_nc'
+                      ? 'bg-rose-500/20 border-rose-500 text-rose-300'
+                      : 'bg-amber-500/20 border-amber-500 text-amber-300'
                     : 'bg-[#232933] border-[#333C4A] text-slate-200 hover:border-sky-500'
                 }`}
               >
                 <Zap className="w-3.5 h-3.5" />
-                {props.actuated ? 'Actuated — Click to Release' : 'Neutral — Click to Actuate'}
+                {component.type === 'estop_nc'
+                  ? props.actuated
+                    ? 'Pressed (Open) — Click to Reset'
+                    : 'Armed (NC) — Click to Press E-Stop'
+                  : component.type === 'switch_push_nc'
+                    ? props.actuated
+                      ? 'Open — Click to Release'
+                      : 'Closed (NC) — Click to Open'
+                    : component.type === 'switch_toggle' || component.type === 'switch_push'
+                      ? props.actuated
+                        ? 'Closed — Click to Open'
+                        : 'Open — Click to Close'
+                      : props.actuated
+                        ? 'Actuated — Click to Release'
+                        : 'Neutral — Click to Actuate'}
               </button>
             )}
           </div>
@@ -627,41 +642,42 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           />
         </FieldRow>
         <div className="grid grid-cols-2 gap-2">
-          <FieldRow label="X">
-            <input
-              type="number"
-              step={20}
-              value={Math.round(component.x)}
-              onChange={(e) => onUpdateField(component.id, 'x', Number(e.target.value) || 0)}
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
-            />
-          </FieldRow>
-          <FieldRow label="Y">
-            <input
-              type="number"
-              step={20}
-              value={Math.round(component.y)}
-              onChange={(e) => onUpdateField(component.id, 'y', Number(e.target.value) || 0)}
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
-            />
-          </FieldRow>
+          <NumberRow
+            label="X"
+            value={Math.round(component.x)}
+            min={-10000}
+            max={10000}
+            step={20}
+            onChange={(v) => onUpdateField(component.id, 'x', v)}
+          />
+          <NumberRow
+            label="Y"
+            value={Math.round(component.y)}
+            min={-10000}
+            max={10000}
+            step={20}
+            onChange={(v) => onUpdateField(component.id, 'y', v)}
+          />
         </div>
         <FieldRow label="Rotation">
           <div className="grid grid-cols-4 gap-1">
-            {[0, 90, 180, 270].map((deg) => (
-              <button
-                key={deg}
-                type="button"
-                onClick={() => onUpdateField(component.id, 'rotation', deg)}
-                className={`py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer ${
-                  (component.rotation || 0) === deg
-                    ? 'bg-sky-600/20 border-sky-500 text-sky-300'
-                    : 'bg-[#13161C] border-[#2E3542] text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {deg}°
-              </button>
-            ))}
+            {[0, 90, 180, 270].map((deg) => {
+              const normRot = (((component.rotation || 0) % 360) + 360) % 360;
+              return (
+                <button
+                  key={deg}
+                  type="button"
+                  onClick={() => onUpdateField(component.id, 'rotation', deg)}
+                  className={`py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer ${
+                    normRot === deg
+                      ? 'bg-sky-600/20 border-sky-500 text-sky-300'
+                      : 'bg-[#13161C] border-[#2E3542] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {deg}°
+                </button>
+              );
+            })}
           </div>
         </FieldRow>
       </div>
@@ -753,14 +769,16 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 step={5}
                 onChange={(v) => onUpdateProperty(component.id, 'bore', v)}
               />
-              <NumberRow
-                label="Rod Diameter (mm)"
-                value={rodVal}
-                min={6}
-                max={Math.max(8, Math.round(boreVal * 0.85))}
-                step={2}
-                onChange={(v) => onUpdateProperty(component.id, 'rod_diameter', v)}
-              />
+              {component.type !== 'plunger_cylinder' && (
+                <NumberRow
+                  label="Rod Diameter (mm)"
+                  value={rodVal}
+                  min={6}
+                  max={Math.max(8, Math.round(boreVal * 0.85))}
+                  step={2}
+                  onChange={(v) => onUpdateProperty(component.id, 'rod_diameter', v)}
+                />
+              )}
               <NumberRow
                 label="Stroke Length (mm)"
                 value={Number(props.stroke ?? 200)}
@@ -769,6 +787,28 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 step={10}
                 onChange={(v) => onUpdateProperty(component.id, 'stroke', v)}
               />
+              {component.type === 'cylinder_telescopic' && (
+                <NumberRow
+                  label="Telescopic Stages"
+                  value={Number(props.stages ?? 3)}
+                  min={2}
+                  max={5}
+                  step={1}
+                  onChange={(v) => onUpdateProperty(component.id, 'stages', Math.max(2, Math.min(5, Math.round(v))))}
+                />
+              )}
+              {(component.type === 'cylinder_single' ||
+                component.type === 'pneu_cylinder_single' ||
+                component.type === 'plunger_cylinder') && (
+                <NumberRow
+                  label="Return Spring k (N/m)"
+                  value={Number(props.spring_k ?? 1500)}
+                  min={50}
+                  max={50000}
+                  step={100}
+                  onChange={(v) => onUpdateProperty(component.id, 'spring_k', v)}
+                />
+              )}
               <NumberRow
                 label="Load Mass (kg)"
                 value={Number(props.mass ?? 4)}
@@ -861,13 +901,80 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type === 'pressure_reducer' ||
           component.type === 'air_service_unit' ||
           component.type === 'pressure_switch') && (
+          <>
+            <NumberRow
+              label="Set Pressure (bar)"
+              value={Number(props.set_pressure ?? 100)}
+              min={1}
+              max={400}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'set_pressure', v)}
+            />
+            {component.type === 'pressure_switch' && (
+              <NumberRow
+                label="Hysteresis (bar)"
+                value={Number(props.hysteresis ?? 5)}
+                min={0.5}
+                max={50}
+                step={0.5}
+                onChange={(v) => onUpdateProperty(component.id, 'hysteresis', v)}
+              />
+            )}
+          </>
+        )}
+
+        {(component.type === 'check_valve' || component.type === 'pilot_check_valve') && (
+          <>
+            <NumberRow
+              label="Cracking Pressure (bar)"
+              value={Number(props.cracking_pressure ?? 0.5)}
+              min={0}
+              max={20}
+              step={0.1}
+              onChange={(v) => onUpdateProperty(component.id, 'cracking_pressure', v)}
+            />
+            {component.type === 'pilot_check_valve' && (
+              <NumberRow
+                label="Pilot Pressure (bar)"
+                value={Number(props.pilot_pressure ?? 2.0)}
+                min={0.2}
+                max={50}
+                step={0.5}
+                onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
+              />
+            )}
+          </>
+        )}
+
+        {MOTOR_TYPES.has(component.type) && (
+          <>
+            <NumberRow
+              label="Displacement (cc/rev)"
+              value={Number(props.displacement ?? 25)}
+              min={1}
+              max={500}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'displacement', v)}
+            />
+            <NumberRow
+              label="Max Speed (RPM)"
+              value={Number(props.rpm_max ?? 1500)}
+              min={100}
+              max={10000}
+              step={100}
+              onChange={(v) => onUpdateProperty(component.id, 'rpm_max', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'tank' && (
           <NumberRow
-            label="Set Pressure (bar)"
-            value={Number(props.set_pressure ?? 100)}
-            min={1}
-            max={400}
+            label="Reservoir Volume (L)"
+            value={Number(props.volume ?? 50)}
+            min={5}
+            max={2000}
             step={5}
-            onChange={(v) => onUpdateProperty(component.id, 'set_pressure', v)}
+            onChange={(v) => onUpdateProperty(component.id, 'volume', v)}
           />
         )}
 
@@ -1051,8 +1158,19 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           />
         )}
 
+        {INTERACTIVE_SWITCH_TYPES.has(component.type) && (
+          <p className="text-[11px] text-slate-400 leading-relaxed">
+            {component.type === 'estop_nc'
+              ? 'Normally-closed latching emergency stop. Use the button above or double-click on the canvas to press or twist-reset.'
+              : component.type === 'switch_push_nc'
+                ? 'Normally-closed pushbutton contact. Opens the circuit while actuated.'
+                : 'Manual electrical contact. Click the toggle button above or double-click on the canvas to change state.'}
+          </p>
+        )}
+
         {!PRESSURE_SOURCE_TYPES.has(component.type) &&
           !CYLINDER_TYPES.has(component.type) &&
+          !MOTOR_TYPES.has(component.type) &&
           !GAUGE_TYPES.has(component.type) &&
           !INTERACTIVE_SWITCH_TYPES.has(component.type) &&
           !LIMIT_SWITCH_TYPES.has(component.type) &&
@@ -1060,6 +1178,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type !== 'relief_valve' &&
           component.type !== 'pressure_reducer' &&
           component.type !== 'air_service_unit' &&
+          component.type !== 'check_valve' &&
+          component.type !== 'pilot_check_valve' &&
+          component.type !== 'tank' &&
           component.type !== 'throttle' &&
           component.type !== 'one_way_flow_control' &&
           component.type !== 'accumulator' &&
@@ -1095,23 +1216,60 @@ const NumberRow: React.FC<{
   min: number;
   max: number;
   step?: number;
+  compact?: boolean;
   onChange: (v: number) => void;
-}> = ({ label, value, min, max, step = 1, onChange }) => (
-  <FieldRow label={label}>
-    <input
-      type="number"
-      value={value}
-      min={min}
-      max={max}
-      step={step}
-      onChange={(e) => {
-        const parsed = Number(e.target.value);
-        if (!Number.isNaN(parsed)) onChange(parsed);
-      }}
-      className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500"
-    />
-  </FieldRow>
-);
+}> = ({ label, value, min, max, step = 1, compact = false, onChange }) => {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setDraft(String(value));
+    }
+  }, [value, focused]);
+
+  return (
+    <FieldRow label={label}>
+      <input
+        type="number"
+        value={focused ? draft : String(value)}
+        min={min}
+        max={max}
+        step={step}
+        onFocus={() => {
+          setFocused(true);
+          setDraft(String(value));
+        }}
+        onBlur={() => {
+          setFocused(false);
+          const trimmed = draft.trim();
+          if (trimmed === '' || trimmed === '-') {
+            setDraft(String(value));
+            return;
+          }
+          const parsed = Number(trimmed);
+          if (!Number.isNaN(parsed)) {
+            onChange(Math.min(max, Math.max(min, parsed)));
+          } else {
+            setDraft(String(value));
+          }
+        }}
+        onChange={(e) => {
+          const next = e.target.value;
+          setDraft(next);
+          if (next.trim() === '' || next === '-') return;
+          const parsed = Number(next);
+          if (!Number.isNaN(parsed)) {
+            onChange(parsed);
+          }
+        }}
+        className={`w-full bg-[#13161C] border border-[#2E3542] rounded ${
+          compact ? 'px-1.5' : 'px-2'
+        } py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500`}
+      />
+    </FieldRow>
+  );
+};
 
 const CheckboxRow: React.FC<{
   label: string;

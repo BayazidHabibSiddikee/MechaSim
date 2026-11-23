@@ -203,6 +203,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     active: boolean;
     compId: string;
     dir: HandleDir;
+    rotation: number;
     startScene: Point;
     orig: { x: number; y: number; w: number; h: number };
     last: { x: number; y: number; w: number; h: number };
@@ -590,27 +591,46 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
     if (resizeStateRef.current?.active) {
       const rs = resizeStateRef.current;
-      const dx = scenePt.x - rs.startScene.x;
-      const dy = scenePt.y - rs.startScene.y;
+      const dxWorld = scenePt.x - rs.startScene.x;
+      const dyWorld = scenePt.y - rs.startScene.y;
+      const rotRad = (rs.rotation * Math.PI) / 180;
+      const cosR = Math.cos(rotRad);
+      const sinR = Math.sin(rotRad);
+      // Project world delta into component-local axes (rotate by -rotation)
+      const dx = dxWorld * cosR + dyWorld * sinR;
+      const dy = -dxWorld * sinR + dyWorld * cosR;
       const minSize = 40;
-      let { x, y, w, h } = rs.orig;
+      let w = rs.orig.w;
+      let h = rs.orig.h;
 
       if (rs.dir.includes('e')) {
         w = Math.max(minSize, snap(rs.orig.w + dx));
+      } else if (rs.dir.includes('w')) {
+        w = Math.max(minSize, snap(rs.orig.w - dx));
       }
       if (rs.dir.includes('s')) {
         h = Math.max(minSize, snap(rs.orig.h + dy));
+      } else if (rs.dir.includes('n')) {
+        h = Math.max(minSize, snap(rs.orig.h - dy));
       }
-      if (rs.dir.includes('w')) {
-        const nextW = Math.max(minSize, snap(rs.orig.w - dx));
-        x = rs.orig.x + (rs.orig.w - nextW);
-        w = nextW;
-      }
-      if (rs.dir.includes('n')) {
-        const nextH = Math.max(minSize, snap(rs.orig.h - dy));
-        y = rs.orig.y + (rs.orig.h - nextH);
-        h = nextH;
-      }
+
+      // Keep opposite corner pinned in world space regardless of rotation
+      const localShiftX = rs.dir.includes('e')
+        ? (w - rs.orig.w) / 2
+        : rs.dir.includes('w')
+          ? -(w - rs.orig.w) / 2
+          : 0;
+      const localShiftY = rs.dir.includes('s')
+        ? (h - rs.orig.h) / 2
+        : rs.dir.includes('n')
+          ? -(h - rs.orig.h) / 2
+          : 0;
+      const cx0 = rs.orig.x + rs.orig.w / 2;
+      const cy0 = rs.orig.y + rs.orig.h / 2;
+      const cx1 = cx0 + localShiftX * cosR - localShiftY * sinR;
+      const cy1 = cy0 + localShiftX * sinR + localShiftY * cosR;
+      const x = Math.round(cx1 - w / 2);
+      const y = Math.round(cy1 - h / 2);
 
       if (x !== rs.last.x || y !== rs.last.y || w !== rs.last.w || h !== rs.last.h) {
         rs.last = { x, y, w, h };
@@ -869,6 +889,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       active: true,
       compId: comp.id,
       dir,
+      rotation: comp.rotation || 0,
       startScene: scenePt,
       orig,
       last: { ...orig },
@@ -1277,6 +1298,29 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       ? '#0284C7'
                       : '#334155';
 
+                  const sideOrder: Array<'top' | 'right' | 'bottom' | 'left'> = ['top', 'right', 'bottom', 'left'];
+                  const sideIdx = sideOrder.indexOf(port.side);
+                  const rotSteps = ((Math.round(rot / 90) % 4) + 4) % 4;
+                  const worldSide = sideIdx >= 0 ? sideOrder[(sideIdx + rotSteps) % 4] : port.side;
+                  const isPlcPin = comp.type === 'plc_8i8o' && (worldSide === 'top' || worldSide === 'bottom');
+                  const labelX = isPlcPin
+                    ? port.pos.x
+                    : worldSide === 'left'
+                      ? port.pos.x - 7
+                      : port.pos.x + 7;
+                  const labelY = isPlcPin
+                    ? worldSide === 'top'
+                      ? port.pos.y - 8
+                      : port.pos.y + 13
+                    : worldSide === 'bottom'
+                      ? port.pos.y + 12
+                      : port.pos.y - 5;
+                  const labelAnchor: 'start' | 'middle' | 'end' = isPlcPin
+                    ? 'middle'
+                    : worldSide === 'left'
+                      ? 'end'
+                      : 'start';
+
                   return (
                     <g
                       key={port.key}
@@ -1304,12 +1348,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         strokeWidth={1.3}
                       />
                       <text
-                        x={port.pos.x + 6}
-                        y={port.pos.y - 5}
-                        fontSize={9}
+                        x={labelX}
+                        y={labelY}
+                        textAnchor={labelAnchor}
+                        fontSize={isPlcPin ? 8 : 9}
                         fontWeight={600}
                         fontFamily="IBM Plex Mono, monospace"
                         fill={isHovered || isStart ? '#047857' : isPressurizedPort ? '#0369A1' : '#475569'}
+                        stroke="#F8FAFC"
+                        strokeWidth={2.5}
+                        paintOrder="stroke"
                         pointerEvents="none"
                       >
                         {port.label}
@@ -1318,14 +1366,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   );
                 })}
 
-                {/* Component Label */}
+                {/* Component Label positioned cleanly below rotated visual bounds */}
                 <text
                   x={cx}
-                  y={comp.y + comp.height + 16}
+                  y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : 16)}
                   textAnchor="middle"
                   fontSize={10.5}
                   fontWeight={500}
                   fill={isSel ? '#0369A1' : '#334155'}
+                  stroke="#F8FAFC"
+                  strokeWidth={3.5}
+                  paintOrder="stroke"
                   pointerEvents="none"
                 >
                   {comp.name}
@@ -1360,58 +1411,72 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           {selectedCompIds.length > 1 &&
             components
               .filter((c) => selectedCompIds.includes(c.id))
-              .map((c) => (
+              .map((c) => {
+                const rot = c.rotation || 0;
+                const cx = c.x + c.width / 2;
+                const cy = c.y + c.height / 2;
+                return (
+                  <rect
+                    key={`sel_${c.id}`}
+                    transform={rot ? `rotate(${rot}, ${cx}, ${cy})` : undefined}
+                    x={c.x - 5}
+                    y={c.y - 5}
+                    width={c.width + 10}
+                    height={c.height + 10}
+                    fill="rgba(2, 132, 199, 0.06)"
+                    stroke="#0284C7"
+                    strokeWidth={1.5}
+                    strokeDasharray="4 3"
+                    pointerEvents="none"
+                  />
+                );
+              })}
+
+          {selectedComp && selectedCompIds.length <= 1 && (() => {
+            const rot = selectedComp.rotation || 0;
+            const cx = selectedComp.x + selectedComp.width / 2;
+            const cy = selectedComp.y + selectedComp.height / 2;
+            const swapDiag = Math.abs(rot) % 180 !== 0;
+            const nwse = swapDiag ? 'cursor-nesw-resize' : 'cursor-nwse-resize';
+            const nesw = swapDiag ? 'cursor-nwse-resize' : 'cursor-nesw-resize';
+            return (
+              <g transform={rot ? `rotate(${rot}, ${cx}, ${cy})` : undefined}>
                 <rect
-                  key={`sel_${c.id}`}
-                  x={c.x - 5}
-                  y={c.y - 5}
-                  width={c.width + 10}
-                  height={c.height + 10}
-                  fill="rgba(2, 132, 199, 0.06)"
+                  x={selectedComp.x - 5}
+                  y={selectedComp.y - 5}
+                  width={selectedComp.width + 10}
+                  height={selectedComp.height + 10}
+                  fill="none"
                   stroke="#0284C7"
                   strokeWidth={1.5}
                   strokeDasharray="4 3"
                   pointerEvents="none"
                 />
-              ))}
-
-          {selectedComp && selectedCompIds.length <= 1 && (
-            <g>
-              <rect
-                x={selectedComp.x - 5}
-                y={selectedComp.y - 5}
-                width={selectedComp.width + 10}
-                height={selectedComp.height + 10}
-                fill="none"
-                stroke="#0284C7"
-                strokeWidth={1.5}
-                strokeDasharray="4 3"
-                pointerEvents="none"
-              />
-              {(
-                [
-                  ['nw', selectedComp.x - 5, selectedComp.y - 5, 'cursor-nwse-resize'],
-                  ['ne', selectedComp.x + selectedComp.width + 5, selectedComp.y - 5, 'cursor-nesw-resize'],
-                  ['sw', selectedComp.x - 5, selectedComp.y + selectedComp.height + 5, 'cursor-nesw-resize'],
-                  ['se', selectedComp.x + selectedComp.width + 5, selectedComp.y + selectedComp.height + 5, 'cursor-nwse-resize'],
-                ] as Array<[HandleDir, number, number, string]>
-              ).map(([dir, hx, hy, curClass]) => (
-                <rect
-                  key={dir}
-                  x={hx - 4}
-                  y={hy - 4}
-                  width={8}
-                  height={8}
-                  rx={1.5}
-                  fill="#0284C7"
-                  stroke="#FFFFFF"
-                  strokeWidth={1.5}
-                  className={curClass}
-                  onPointerDown={(e) => handleResizePointerDown(e, selectedComp, dir)}
-                />
-              ))}
-            </g>
-          )}
+                {(
+                  [
+                    ['nw', selectedComp.x - 5, selectedComp.y - 5, nwse],
+                    ['ne', selectedComp.x + selectedComp.width + 5, selectedComp.y - 5, nesw],
+                    ['sw', selectedComp.x - 5, selectedComp.y + selectedComp.height + 5, nesw],
+                    ['se', selectedComp.x + selectedComp.width + 5, selectedComp.y + selectedComp.height + 5, nwse],
+                  ] as Array<[HandleDir, number, number, string]>
+                ).map(([dir, hx, hy, curClass]) => (
+                  <rect
+                    key={dir}
+                    x={hx - 4}
+                    y={hy - 4}
+                    width={8}
+                    height={8}
+                    rx={1.5}
+                    fill="#0284C7"
+                    stroke="#FFFFFF"
+                    strokeWidth={1.5}
+                    className={curClass}
+                    onPointerDown={(e) => handleResizePointerDown(e, selectedComp, dir)}
+                  />
+                ))}
+              </g>
+            );
+          })()}
 
           {/* 6. Active Marquee Selection Box */}
           {marqueeRect && (marqueeRect.w > 2 || marqueeRect.h > 2) && (
@@ -1505,12 +1570,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 onClick={() => onToggleActuation(selectedComp.id)}
                 className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   selectedComp.properties.actuated
-                    ? 'bg-amber-600 text-white hover:bg-amber-500'
+                    ? selectedComp.type === 'estop_nc'
+                      ? 'bg-rose-600 text-white hover:bg-rose-500'
+                      : 'bg-amber-600 text-white hover:bg-amber-500'
                     : 'bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40'
                 }`}
               >
                 <Zap className="w-3 h-3" />
-                <span>{selectedComp.properties.actuated ? 'Release' : 'Actuate'}</span>
+                <span>
+                  {selectedComp.type === 'estop_nc'
+                    ? selectedComp.properties.actuated
+                      ? 'Reset E-Stop'
+                      : 'Press E-Stop'
+                    : selectedComp.type === 'switch_push_nc'
+                      ? selectedComp.properties.actuated
+                        ? 'Release Switch'
+                        : 'Open Switch'
+                      : selectedComp.type === 'switch_toggle' || selectedComp.type === 'switch_push'
+                        ? selectedComp.properties.actuated
+                          ? 'Open Switch'
+                          : 'Close Switch'
+                        : selectedComp.properties.actuated
+                          ? 'Release'
+                          : 'Actuate'}
+                </span>
               </button>
             ))}
 
@@ -1578,7 +1661,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
       {/* Contextual Action Hint (bottom-left) */}
       {(wireSession || activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle') && (
-        <div className="absolute bottom-3 left-3 bg-[#1B1F26]/95 text-slate-200 text-xs px-3 py-1.5 rounded-md border border-[#313948] shadow-md pointer-events-none">
+        <div className="absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate bg-[#1B1F26]/95 text-slate-200 text-xs px-3 py-1.5 rounded-md border border-[#313948] shadow-md pointer-events-none">
           {wireSession &&
             `Routing from ${wireSession.fromJunction ? 'wire junction' : `port ${wireSession.startPort.label}`}${
               wireSession.waypoints.length > 0

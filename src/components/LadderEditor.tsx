@@ -367,7 +367,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
           </span>
           <select
             aria-label="PLC template"
-            defaultValue=""
+            value=""
             onChange={(e) => {
               if (e.target.value) {
                 onLoadTemplate(e.target.value);
@@ -532,10 +532,31 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => insertSeriesElement('CTU')}
+                className="px-2 py-0.5 rounded bg-[#232933] hover:bg-[#2F3746] text-slate-200 font-mono text-[11px] cursor-pointer"
+              >
+                + CTU
+              </button>
+              <button
+                type="button"
                 onClick={() => insertSeriesElement('COIL')}
                 className="px-2 py-0.5 rounded bg-[#232933] hover:bg-[#2F3746] text-slate-200 font-mono text-[11px] cursor-pointer"
               >
                 + COIL
+              </button>
+              <button
+                type="button"
+                onClick={() => insertSeriesElement('SET')}
+                className="px-2 py-0.5 rounded bg-[#232933] hover:bg-[#2F3746] text-slate-200 font-mono text-[11px] cursor-pointer"
+              >
+                + SET
+              </button>
+              <button
+                type="button"
+                onClick={() => insertSeriesElement('RESET')}
+                className="px-2 py-0.5 rounded bg-[#232933] hover:bg-[#2F3746] text-slate-200 font-mono text-[11px] cursor-pointer"
+              >
+                + RST
               </button>
               <button
                 type="button"
@@ -548,6 +569,12 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
+            </div>
+          )}
+
+          {!selectedContext && (
+            <div className="px-3 py-1.5 rounded-md bg-[#181C23] border border-[#262C37] text-[11px] text-slate-400">
+              Click any contact, coil, timer, or counter in a rung below to edit its address or insert ladder elements.
             </div>
           )}
 

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { ComponentSimState } from '../types/circuit';
 import { PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
 
@@ -32,6 +32,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   selected,
   thumbnail = false,
 }) => {
+  const uid = useId();
   const sw = thumbnail ? 2 : 1.7;
   const stroke = selected ? STROKE_ACTIVE : STROKE;
   const cx = w / 2;
@@ -50,6 +51,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const isPneumatic = type === 'compressor';
     const running = properties?.running !== false;
     const isActive = running && (simState?.reading ?? 0) > 0;
+    const shaftEnd = Math.min(w - 2, cx + r + 8);
     return (
       <g>
         <line x1={cx} y1={0} x2={cx} y2={cy - r} stroke={stroke} strokeWidth={sw} />
@@ -73,54 +75,101 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         />
         {type === 'gear_pump' && (
           <>
-            <circle cx={cx - r * 0.28} cy={cy + r * 0.25} r={r * 0.22} fill="none" stroke={stroke} strokeWidth={1.2} />
-            <circle cx={cx + r * 0.28} cy={cy + r * 0.25} r={r * 0.22} fill="none" stroke={stroke} strokeWidth={1.2} />
+            <circle cx={cx - r * 0.28} cy={cy + r * 0.28} r={r * 0.22} fill="none" stroke={stroke} strokeWidth={1.2} />
+            <circle cx={cx + r * 0.28} cy={cy + r * 0.28} r={r * 0.22} fill="none" stroke={stroke} strokeWidth={1.2} />
+          </>
+        )}
+        {type === 'pump_vane' && (
+          <>
+            <circle cx={cx} cy={cy + r * 0.26} r={r * 0.18} fill="none" stroke={stroke} strokeWidth={1.1} />
+            <line x1={cx - r * 0.46} y1={cy + r * 0.26} x2={cx + r * 0.46} y2={cy + r * 0.26} stroke={stroke} strokeWidth={1.1} />
+            <line x1={cx} y1={cy + r * 0.02} x2={cx} y2={cy + r * 0.56} stroke={stroke} strokeWidth={1.1} />
+          </>
+        )}
+        {type === 'piston_pump' && (
+          <>
+            <rect x={cx - r * 0.36} y={cy + r * 0.12} width={r * 0.26} height={r * 0.34} fill="none" stroke={stroke} strokeWidth={1.1} />
+            <rect x={cx + r * 0.1} y={cy + r * 0.12} width={r * 0.26} height={r * 0.34} fill="none" stroke={stroke} strokeWidth={1.1} />
           </>
         )}
         {type === 'variable_pump' && (
-          <line
-            x1={cx - r * 1.1}
-            y1={cy + r * 1.0}
-            x2={cx + r * 1.1}
-            y2={cy - r * 1.0}
-            stroke={stroke}
-            strokeWidth={1.4}
-          />
+          <>
+            <line
+              x1={cx - r * 1.08}
+              y1={cy + r * 0.96}
+              x2={cx + r * 1.08}
+              y2={cy - r * 0.96}
+              stroke={stroke}
+              strokeWidth={1.4}
+            />
+            <polygon
+              points={`${cx + r * 1.15},${cy - r * 1.02} ${cx + r * 0.72},${cy - r * 0.92} ${cx + r * 0.98},${cy - r * 0.62}`}
+              fill={stroke}
+            />
+          </>
         )}
         {/* Drive shaft lines */}
-        <line x1={cx + r} y1={cy - 3} x2={cx + r + 8} y2={cy - 3} stroke={stroke} strokeWidth={1.3} />
-        <line x1={cx + r} y1={cy + 3} x2={cx + r + 8} y2={cy + 3} stroke={stroke} strokeWidth={1.3} />
+        <line x1={cx + r} y1={cy - 3} x2={shaftEnd} y2={cy - 3} stroke={stroke} strokeWidth={1.3} />
+        <line x1={cx + r} y1={cy + 3} x2={shaftEnd} y2={cy + 3} stroke={stroke} strokeWidth={1.3} />
       </g>
     );
   }
 
   if (type === 'hydraulic_power_unit') {
-    const r = Math.min(w, h) * 0.24;
+    const r = Math.min(w, h) * 0.22;
     const px = w * 0.34;
+    const txL = w * 0.6;
+    const txR = w * 0.86;
+    const txM = (txL + txR) / 2;
     const isActive = properties?.running !== false && (simState?.reading ?? 0) > 0;
     return (
       <g>
         <rect
           x={6}
-          y={10}
+          y={8}
           width={w - 12}
-          height={h - 20}
+          height={h - 16}
           rx={3}
           fill={isActive ? '#F0F9FF' : '#FFFFFF'}
           stroke={stroke}
           strokeWidth={1.2}
           strokeDasharray="4 2"
         />
-        <line x1={cx} y1={0} x2={cx} y2={10} stroke={stroke} strokeWidth={sw} />
-        <line x1={cx} y1={h - 10} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+        {/* Internal piping connecting top P port to pump outlet and bottom T port to pump suction & tank */}
+        <path
+          d={`M ${cx} 0 L ${cx} 12 L ${px} 12 L ${px} ${cy - r}`}
+          fill="none"
+          stroke={isActive ? STROKE_ACTIVE : stroke}
+          strokeWidth={sw}
+        />
+        <path
+          d={`M ${px} ${cy + r} L ${px} ${h - 12} L ${cx} ${h - 12} L ${cx} ${h}`}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={sw}
+        />
+        <path
+          d={`M ${cx} ${h - 12} L ${txM} ${h - 12} L ${txM} ${cy + 8}`}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={1.3}
+        />
         <circle cx={px} cy={cy} r={r} fill="#FFFFFF" stroke={stroke} strokeWidth={sw} />
         <polygon
-          points={`${px},${cy - r + 2} ${px - r * 0.45},${cy + r * 0.1} ${px + r * 0.45},${cy + r * 0.1}`}
+          points={`${px},${cy - r + 2} ${px - r * 0.44},${cy + r * 0.08} ${px + r * 0.44},${cy + r * 0.08}`}
           fill={stroke}
         />
         {/* Integrated tank symbol */}
+        <rect
+          x={txL + 1}
+          y={cy + 1}
+          width={txR - txL - 2}
+          height={9}
+          fill="#BAE6FD"
+          opacity={0.7}
+        />
         <path
-          d={`M ${w * 0.58} ${cy - 8} L ${w * 0.58} ${cy + 10} L ${w * 0.85} ${cy + 10} L ${w * 0.85} ${cy - 8}`}
+          d={`M ${txL} ${cy - 7} L ${txL} ${cy + 10} L ${txR} ${cy + 10} L ${txR} ${cy - 7}`}
           fill="none"
           stroke={stroke}
           strokeWidth={sw}
@@ -159,18 +208,24 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
       type === 'cylinder_single' ||
       type === 'plunger_cylinder' ||
       type === 'pneu_cylinder_single';
+    const isPlunger = type === 'plunger_cylinder';
+    const isTelescopic = type === 'cylinder_telescopic';
     const pos = Math.max(0, Math.min(1, simState?.position ?? 0));
     const pA = simState?.pressureA ?? 0;
     const pB = simState?.pressureB ?? 0;
 
-    const barrelX = w * 0.08;
-    const barrelY = h * 0.16;
-    const barrelW = w * 0.62;
-    const barrelH = h * 0.56;
-    const pistonW = Math.max(6, barrelW * 0.12);
+    // Barrel spans 0.06w..0.80w so both bottom Port A (0.25w) and Port B (0.75w) connect directly to it
+    const barrelX = w * 0.06;
+    const barrelY = h * 0.22;
+    const barrelW = w * 0.74;
+    const barrelH = h * 0.54;
+    const pistonW = Math.max(6, barrelW * 0.1);
     const travel = barrelW - pistonW - 8;
     const pistonX = barrelX + 4 + pos * travel;
-    const rodLen = w * 0.24 + pos * travel * 0.45;
+    const rodStartX = pistonX + pistonW;
+    const maxRodEnd = w - 3;
+    const rodEndX = Math.min(maxRodEnd, barrelX + barrelW + 5 + pos * (maxRodEnd - (barrelX + barrelW) - 5));
+    const portAX = isPlunger ? w * 0.5 : w * 0.25;
 
     return (
       <g>
@@ -216,7 +271,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               pistonX + pistonW + 2,
               barrelX + barrelW - 2,
               barrelY + barrelH / 2,
-              barrelH * 0.34,
+              barrelH * 0.32,
               5
             )}
             fill="none"
@@ -225,7 +280,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           />
         )}
 
-        {/* Piston & Extending Rod */}
+        {/* Piston & Extending Rod (with stepped telescopic sleeves for cylinder_telescopic) */}
         <rect
           x={pistonX}
           y={barrelY + 1.5}
@@ -233,34 +288,67 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           height={barrelH - 3}
           fill={pos > 0.02 ? '#0284C7' : '#334155'}
         />
-        <rect
-          x={pistonX + pistonW}
-          y={barrelY + barrelH * 0.38}
-          width={Math.min(w - (pistonX + pistonW) + 12, rodLen)}
-          height={barrelH * 0.24}
-          fill="#CBD5E1"
+        {isTelescopic ? (
+          <>
+            <rect
+              x={rodStartX}
+              y={barrelY + barrelH * 0.24}
+              width={Math.max(4, (rodEndX - rodStartX) * 0.58)}
+              height={barrelH * 0.52}
+              fill="#E2E8F0"
+              stroke={stroke}
+              strokeWidth={1.1}
+            />
+            <rect
+              x={rodStartX + Math.max(4, (rodEndX - rodStartX) * 0.54)}
+              y={barrelY + barrelH * 0.35}
+              width={Math.max(4, (rodEndX - rodStartX) * 0.46)}
+              height={barrelH * 0.3}
+              fill="#CBD5E1"
+              stroke={stroke}
+              strokeWidth={1.1}
+            />
+          </>
+        ) : (
+          <rect
+            x={rodStartX}
+            y={barrelY + barrelH * 0.37}
+            width={Math.max(4, rodEndX - rodStartX)}
+            height={barrelH * 0.26}
+            fill="#CBD5E1"
+            stroke={stroke}
+            strokeWidth={1.2}
+          />
+        )}
+        {/* Rod end clevis cap */}
+        <line
+          x1={rodEndX}
+          y1={barrelY + barrelH * 0.25}
+          x2={rodEndX}
+          y2={barrelY + barrelH * 0.75}
           stroke={stroke}
-          strokeWidth={1.2}
+          strokeWidth={1.8}
+          strokeLinecap="round"
         />
 
         {/* Cushion indicators */}
         {type === 'cylinder_cushioned' && (
           <>
-            <rect x={barrelX + 2} y={barrelY + barrelH * 0.35} width={5} height={barrelH * 0.3} fill={stroke} />
-            <rect x={barrelX + barrelW - 7} y={barrelY + barrelH * 0.35} width={5} height={barrelH * 0.3} fill={stroke} />
+            <rect x={barrelX + 2} y={barrelY + barrelH * 0.33} width={5} height={barrelH * 0.34} fill={stroke} />
+            <rect x={barrelX + barrelW - 7} y={barrelY + barrelH * 0.33} width={5} height={barrelH * 0.34} fill={stroke} />
           </>
         )}
 
-        {/* Port stems connecting to bottom ports */}
+        {/* Port stems connecting directly to bottom of barrel */}
         <line
-          x1={w * 0.25}
+          x1={portAX}
           y1={barrelY + barrelH}
-          x2={w * 0.25}
+          x2={portAX}
           y2={h}
           stroke={pA > 0.5 ? STROKE_ACTIVE : stroke}
           strokeWidth={sw}
         />
-        {type !== 'plunger_cylinder' && type !== 'pneu_cylinder_single' && (
+        {!isPlunger && type !== 'pneu_cylinder_single' && (
           <line
             x1={w * 0.75}
             y1={barrelY + barrelH}
@@ -270,22 +358,37 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
             strokeWidth={sw}
           />
         )}
-        {/* Cylinder ruler bar & stroke markers (a0 / a1) when cylinder has a tag */}
+
+        {/* Cylinder stroke markers (a0 / a1) when cylinder has a tag */}
         {!thumbnail && properties?.tag && (
           <g>
             <line
               x1={barrelX}
-              y1={4}
+              y1={barrelY - 6}
               x2={barrelX + barrelW}
-              y2={4}
-              stroke="#64748B"
-              strokeWidth={1}
+              y2={barrelY - 6}
+              stroke="#94A3B8"
+              strokeWidth={0.9}
             />
-            <line x1={barrelX + 4} y1={1} x2={barrelX + 4} y2={7} stroke={pos <= 0.08 ? '#059669' : '#64748B'} strokeWidth={1.3} />
-            <line x1={barrelX + barrelW - 4} y1={1} x2={barrelX + barrelW - 4} y2={7} stroke={pos >= 0.92 ? '#059669' : '#64748B'} strokeWidth={1.3} />
+            <line
+              x1={barrelX + 4}
+              y1={barrelY - 9}
+              x2={barrelX + 4}
+              y2={barrelY - 3}
+              stroke={pos <= 0.08 ? '#059669' : '#64748B'}
+              strokeWidth={1.3}
+            />
+            <line
+              x1={barrelX + barrelW - 4}
+              y1={barrelY - 9}
+              x2={barrelX + barrelW - 4}
+              y2={barrelY - 3}
+              stroke={pos >= 0.92 ? '#059669' : '#64748B'}
+              strokeWidth={1.3}
+            />
             <text
-              x={barrelX + 10}
-              y={8}
+              x={barrelX + 8}
+              y={barrelY - 4}
               fontSize={7.5}
               fontFamily="IBM Plex Mono, monospace"
               fontWeight={700}
@@ -294,8 +397,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               a0
             </text>
             <text
-              x={barrelX + barrelW - 18}
-              y={8}
+              x={barrelX + barrelW - 8}
+              y={barrelY - 4}
+              textAnchor="end"
               fontSize={7.5}
               fontFamily="IBM Plex Mono, monospace"
               fontWeight={700}
@@ -305,15 +409,20 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
             </text>
           </g>
         )}
-        {/* Extension percentage micro readout when running */}
+
+        {/* Extension percentage micro readout cleanly centered without colliding with a0/a1 */}
         {!thumbnail && simState && (
           <text
             x={barrelX + barrelW / 2}
-            y={barrelY - 3}
+            y={barrelY - 4}
             textAnchor="middle"
-            fontSize={9}
+            fontSize={8.5}
+            fontWeight={600}
             fontFamily="IBM Plex Mono, monospace"
-            fill="#475569"
+            fill="#334155"
+            paintOrder="stroke"
+            stroke="#F8FAFC"
+            strokeWidth={2.5}
           >
             {Math.round(pos * 100)}%
           </text>
@@ -392,6 +501,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const activeIdx = is3Pos ? (vpos === 1 ? 0 : vpos === -1 ? 2 : 1) : vpos === 1 ? 0 : 1;
     const tagA = String(properties?.solenoid_a ?? '').trim();
     const tagB = String(properties?.solenoid_b ?? '').trim();
+    const centerType = String(properties?.center_type ?? 'closed');
 
     return (
       <g>
@@ -399,7 +509,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         <rect
           x={2}
           y={cy - 7}
-          width={padX - 2}
+          width={Math.max(6, padX - 2)}
           height={14}
           fill={vpos === 1 ? FILL_ACTUATED : '#F1F5F9'}
           stroke={vpos === 1 ? STROKE_ACTUATED : stroke}
@@ -407,31 +517,37 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         />
         <line
           x1={4}
-          y1={cy + 6}
-          x2={padX - 2}
-          y2={cy - 6}
+          y1={cy + 5}
+          x2={Math.max(6, padX - 2)}
+          y2={cy - 5}
           stroke={vpos === 1 ? STROKE_ACTUATED : stroke}
           strokeWidth={1.2}
         />
 
         {/* Right pilot solenoid (for 5/2 Bistable or 3-pos) OR return spring */}
-        {isBistable || (is3Pos && tagB) ? (
+        {isBistable || is3Pos ? (
           <g>
             <rect
               x={padX + bodyW}
               y={cy - 7}
-              width={padX - 2}
+              width={Math.max(6, padX - 2)}
               height={14}
-              fill={vpos <= 0 && (isBistable ? vpos === 0 : vpos === -1) ? '#E0F2FE' : '#F1F5F9'}
+              fill={
+                vpos === -1
+                  ? FILL_ACTUATED
+                  : isBistable && vpos === 0
+                    ? '#E0F2FE'
+                    : '#F1F5F9'
+              }
               stroke={vpos === -1 ? STROKE_ACTUATED : stroke}
               strokeWidth={1.3}
             />
             <line
               x1={padX + bodyW + 2}
-              y1={cy + 6}
+              y1={cy + 5}
               x2={w - 4}
-              y2={cy - 6}
-              stroke={stroke}
+              y2={cy - 5}
+              stroke={vpos === -1 ? STROKE_ACTUATED : stroke}
               strokeWidth={1.2}
             />
           </g>
@@ -447,7 +563,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         {/* Solenoid link tag micro-labels (Y1 / Y2) */}
         {!thumbnail && tagA && (
           <text
-            x={padX * 0.5}
+            x={Math.max(8, padX * 0.55)}
             y={cy - 10}
             textAnchor="middle"
             fontSize={8}
@@ -460,7 +576,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         )}
         {!thumbnail && (isBistable || is3Pos) && tagB && (
           <text
-            x={w - padX * 0.5}
+            x={Math.min(w - 8, w - padX * 0.55)}
             y={cy - 10}
             textAnchor="middle"
             fontSize={8}
@@ -487,7 +603,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
                 stroke={isActiveCell && actuated ? STROKE_ACTUATED : stroke}
                 strokeWidth={sw}
               />
-              {renderValveCellArrows(type, idx, bx, padY, cellW, bodyH, stroke)}
+              {renderValveCellArrows(type, idx, bx, padY, cellW, bodyH, stroke, centerType)}
             </g>
           );
         })}
@@ -529,22 +645,23 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
 
   // ---------- CHECK VALVES ----------
   if (type === 'check_valve' || type === 'pilot_check_valve') {
-    const open = simState?.open;
+    const open = Boolean(simState?.open);
     const r = Math.min(w, h) * 0.16;
+    const ballX = open ? cx + r * 0.45 : cx;
     return (
       <g>
-        <line x1={0} y1={cy} x2={cx - r * 1.4} y2={cy} stroke={stroke} strokeWidth={sw} />
-        <line x1={cx + r * 0.9} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={0} y1={cy} x2={cx - r * 1.3} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={ballX + r} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
         {/* Seat V */}
         <polyline
-          points={`${cx + r * 0.6},${cy - r * 1.6} ${cx - r * 1.3},${cy} ${cx + r * 0.6},${cy + r * 1.6}`}
+          points={`${cx + r * 0.55},${cy - r * 1.55} ${cx - r * 1.3},${cy} ${cx + r * 0.55},${cy + r * 1.55}`}
           fill="none"
           stroke={stroke}
           strokeWidth={sw}
         />
         {/* Ball */}
         <circle
-          cx={open ? cx + r * 0.5 : cx}
+          cx={ballX}
           cy={cy}
           r={r}
           fill={open ? '#BAE6FD' : '#FFFFFF'}
@@ -552,7 +669,15 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           strokeWidth={sw}
         />
         {type === 'pilot_check_valve' && (
-          <line x1={cx} y1={cy + r * 1.6} x2={cx} y2={h} stroke={stroke} strokeWidth={1.3} strokeDasharray="3 2" />
+          <line
+            x1={cx}
+            y1={cy + r * 1.0}
+            x2={cx}
+            y2={h}
+            stroke={stroke}
+            strokeWidth={1.3}
+            strokeDasharray="3 2"
+          />
         )}
       </g>
     );
@@ -618,24 +743,67 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   // ---------- THROTTLE / FLOW CONTROL ----------
   if (type === 'throttle' || type === 'one_way_flow_control') {
     const opening = Number(properties?.opening ?? 50);
+    const isOneWay = type === 'one_way_flow_control';
+    const ty = isOneWay ? cy - 8 : cy;
+    const byY = cy + 12;
+    const br = 4.2;
     return (
       <g>
-        <line x1={0} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={0} y1={cy} x2={w * 0.16} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.84} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        {isOneWay ? (
+          <>
+            {/* Upper throttle branch */}
+            <path
+              d={`M ${w * 0.16} ${cy} L ${w * 0.16} ${ty} L ${w * 0.84} ${ty} L ${w * 0.84} ${cy}`}
+              fill="none"
+              stroke={stroke}
+              strokeWidth={sw}
+            />
+            {/* Lower parallel check valve bypass */}
+            <path
+              d={`M ${w * 0.16} ${cy} L ${w * 0.16} ${byY} L ${cx - br * 1.3} ${byY}`}
+              fill="none"
+              stroke={stroke}
+              strokeWidth={1.4}
+            />
+            <path
+              d={`M ${cx + br} ${byY} L ${w * 0.84} ${byY} L ${w * 0.84} ${cy}`}
+              fill="none"
+              stroke={stroke}
+              strokeWidth={1.4}
+            />
+            <polyline
+              points={`${cx + br * 0.6},${byY - br * 1.3} ${cx - br * 1.2},${byY} ${cx + br * 0.6},${byY + br * 1.3}`}
+              fill="none"
+              stroke={stroke}
+              strokeWidth={1.4}
+            />
+            <circle cx={cx} cy={byY} r={br} fill="#FFFFFF" stroke={stroke} strokeWidth={1.4} />
+          </>
+        ) : (
+          <line x1={w * 0.16} y1={cy} x2={w * 0.84} y2={cy} stroke={stroke} strokeWidth={sw} />
+        )}
         <path
-          d={`M ${cx - 14} ${cy - 12} Q ${cx} ${cy - 3} ${cx + 14} ${cy - 12}`}
+          d={`M ${cx - 12} ${ty - 9} Q ${cx} ${ty - 2} ${cx + 12} ${ty - 9}`}
           fill="none"
           stroke={stroke}
           strokeWidth={sw}
         />
         <path
-          d={`M ${cx - 14} ${cy + 12} Q ${cx} ${cy + 3} ${cx + 14} ${cy + 12}`}
+          d={`M ${cx - 12} ${ty + 9} Q ${cx} ${ty + 2} ${cx + 12} ${ty + 9}`}
           fill="none"
           stroke={stroke}
           strokeWidth={sw}
         />
-        <line x1={cx - 10} y1={cy + 14} x2={cx + 10} y2={cy - 14} stroke={stroke} strokeWidth={1.4} />
+        {/* Variable adjustment diagonal arrow with arrowhead */}
+        <line x1={cx - 9} y1={ty + 11} x2={cx + 9} y2={ty - 11} stroke={stroke} strokeWidth={1.3} />
+        <polygon
+          points={`${cx + 10.5},${ty - 12.5} ${cx + 5},${ty - 10.5} ${cx + 9.2},${ty - 6.8}`}
+          fill={stroke}
+        />
         {!thumbnail && (
-          <text x={cx} y={h - 4} textAnchor="middle" fontSize={9} fontFamily="IBM Plex Mono, monospace" fill="#475569">
+          <text x={cx} y={h - 2} textAnchor="middle" fontSize={8.5} fontFamily="IBM Plex Mono, monospace" fill="#475569">
             {opening}%
           </text>
         )}
@@ -659,23 +827,34 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
-  // ---------- PRESSURE GAUGE & SWITCH (ANIMATED NEEDLE!) ----------
+  // ---------- PRESSURE GAUGE & SWITCH (ANIMATED NEEDLE + DIAL TICKS) ----------
   if (type === 'pressure_gauge' || type === 'bourdon_gauge' || type === 'pressure_switch') {
-    const r = Math.min(w, h) * 0.36;
-    const gcy = cy - 4;
-    const maxRange = Number(properties?.range_max ?? 250);
+    const isSwitch = type === 'pressure_switch';
+    const r = Math.min(w, h) * (isSwitch ? 0.31 : 0.36);
+    const gcy = isSwitch ? cy + 2 : cy - 4;
+    const maxRange = Number(properties?.range_max ?? (isSwitch ? 200 : 250));
     const reading = simState?.reading ?? 0;
     const frac = Math.max(0, Math.min(1, reading / Math.max(1, maxRange)));
     const angleDeg = -130 + frac * 260;
     const rad = ((angleDeg - 90) * Math.PI) / 180;
-    const nx = cx + r * 0.72 * Math.cos(rad);
-    const ny = gcy + r * 0.72 * Math.sin(rad);
+    const nx = cx + r * 0.7 * Math.cos(rad);
+    const ny = gcy + r * 0.7 * Math.sin(rad);
 
     return (
       <g>
         <line x1={cx} y1={gcy + r} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
-        {type === 'pressure_switch' && (
-          <line x1={cx} y1={0} x2={cx} y2={gcy - r} stroke={simState?.open ? STROKE_ACTUATED : stroke} strokeWidth={sw} />
+        {isSwitch && (
+          <g>
+            <line x1={cx} y1={0} x2={cx} y2={gcy - r - 6} stroke={simState?.open ? STROKE_ACTUATED : stroke} strokeWidth={sw} />
+            <line
+              x1={cx}
+              y1={gcy - r}
+              x2={simState?.open ? cx : cx + 5}
+              y2={gcy - r - 6}
+              stroke={simState?.open ? STROKE_ACTUATED : stroke}
+              strokeWidth={1.8}
+            />
+          </g>
         )}
         <circle
           cx={cx}
@@ -685,19 +864,46 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           stroke={stroke}
           strokeWidth={sw}
         />
-        <line x1={cx} y1={gcy} x2={nx} y2={ny} stroke="#DC2626" strokeWidth={2} strokeLinecap="round" />
-        <circle cx={cx} cy={gcy} r={2.5} fill={stroke} />
+        {/* Crisp dial tick marks */}
+        {[-120, -60, 0, 60, 120].map((deg) => {
+          const tr = ((deg - 90) * Math.PI) / 180;
+          return (
+            <line
+              key={deg}
+              x1={cx + r * 0.78 * Math.cos(tr)}
+              y1={gcy + r * 0.78 * Math.sin(tr)}
+              x2={cx + r * 0.94 * Math.cos(tr)}
+              y2={gcy + r * 0.94 * Math.sin(tr)}
+              stroke="#94A3B8"
+              strokeWidth={1}
+            />
+          );
+        })}
+        <line x1={cx} y1={gcy} x2={nx} y2={ny} stroke="#DC2626" strokeWidth={1.8} strokeLinecap="round" />
+        <circle cx={cx} cy={gcy} r={2.3} fill={stroke} />
         {!thumbnail && (
-          <text
-            x={cx}
-            y={gcy + r * 0.62}
-            textAnchor="middle"
-            fontSize={8}
-            fontFamily="IBM Plex Mono, monospace"
-            fill="#0F172A"
-          >
-            {reading.toFixed(0)}b
-          </text>
+          <g>
+            <rect
+              x={cx - r * 0.56}
+              y={gcy + r * 0.28}
+              width={r * 1.12}
+              height={10}
+              rx={2}
+              fill={simState?.open ? FILL_ACTUATED : '#FFFFFF'}
+              opacity={0.92}
+            />
+            <text
+              x={cx}
+              y={gcy + r * 0.28 + 8}
+              textAnchor="middle"
+              fontSize={7.5}
+              fontWeight={600}
+              fontFamily="IBM Plex Mono, monospace"
+              fill="#0F172A"
+            >
+              {reading.toFixed(0)}b
+            </text>
+          </g>
         )}
       </g>
     );
@@ -772,29 +978,41 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   }
 
   if (type === 'accumulator') {
-    const rx = w * 0.28;
-    const ry = h * 0.36;
+    const rx = Math.min(w * 0.34, h * 0.28);
+    const ry = h * 0.37;
     const acy = cy - 4;
     const charge = Math.max(0, Math.min(1, simState?.level ?? 0));
-    const bladderY = acy + ry * (0.55 - charge * 1.1);
+    const bladderY = acy + ry * (0.68 - charge * 1.2);
+    const clipId = `acc-clip-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
     return (
       <g>
+        <defs>
+          <clipPath id={clipId}>
+            <ellipse cx={cx} cy={acy} rx={rx - 1} ry={ry - 1} />
+          </clipPath>
+        </defs>
         <line x1={cx} y1={acy + ry} x2={cx} y2={h} stroke={charge > 0.02 ? STROKE_ACTIVE : stroke} strokeWidth={sw} />
         <ellipse cx={cx} cy={acy} rx={rx} ry={ry} fill="#FFFFFF" stroke={stroke} strokeWidth={sw} />
-        {charge > 0.02 && (
+        {/* Clipped hydraulic oil chamber & bladder curve — never spills outside elliptical shell */}
+        <g clipPath={`url(#${clipId})`}>
+          {charge > 0.02 && (
+            <rect
+              x={cx - rx}
+              y={bladderY}
+              width={rx * 2}
+              height={acy + ry - bladderY + 2}
+              fill="#BAE6FD"
+              opacity={0.85}
+            />
+          )}
           <path
-            d={`M ${cx - rx * 0.85} ${bladderY} L ${cx + rx * 0.85} ${bladderY} A ${rx * 0.9} ${ry * 0.9} 0 0 1 ${cx - rx * 0.85} ${bladderY} Z`}
-            fill="#BAE6FD"
-            opacity={0.75}
+            d={`M ${cx - rx} ${bladderY} Q ${cx} ${bladderY + 5} ${cx + rx} ${bladderY}`}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={1.3}
           />
-        )}
-        <path
-          d={`M ${cx - rx + 2} ${bladderY} Q ${cx} ${bladderY + 6} ${cx + rx - 2} ${bladderY}`}
-          fill="none"
-          stroke={stroke}
-          strokeWidth={1.3}
-        />
-        <text x={cx} y={acy - 6} textAnchor="middle" fontSize={9} fontWeight={600} fill="#475569">
+        </g>
+        <text x={cx} y={acy - ry * 0.28} textAnchor="middle" fontSize={8.5} fontWeight={600} fill="#475569">
           N₂
         </text>
       </g>
@@ -805,14 +1023,46 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   if (type === 'dc_supply' || type === 'battery') {
     const v = Number(properties?.voltage ?? (type === 'battery' ? 12 : 24));
     const on = properties?.running !== false;
+    const isBattery = type === 'battery';
     return (
       <g>
-        <line x1={cx} y1={0} x2={cx} y2={cy - 7} stroke={on ? STROKE_ACTUATED : stroke} strokeWidth={sw} />
-        <line x1={cx} y1={cy + 7} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
-        <line x1={cx - 14} y1={cy - 7} x2={cx + 14} y2={cy - 7} stroke={stroke} strokeWidth={2.2} />
-        <line x1={cx - 8} y1={cy + 7} x2={cx + 8} y2={cy + 7} stroke={stroke} strokeWidth={3.2} />
+        {isBattery ? (
+          <>
+            <line x1={cx} y1={0} x2={cx} y2={cy - 10} stroke={on ? STROKE_ACTUATED : stroke} strokeWidth={sw} />
+            <line x1={cx} y1={cy + 10} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+            <line x1={cx - 12} y1={cy - 10} x2={cx + 12} y2={cy - 10} stroke={stroke} strokeWidth={2} />
+            <line x1={cx - 6} y1={cy - 4} x2={cx + 6} y2={cy - 4} stroke={stroke} strokeWidth={2.8} />
+            <line x1={cx - 12} y1={cy + 4} x2={cx + 12} y2={cy + 4} stroke={stroke} strokeWidth={2} />
+            <line x1={cx - 6} y1={cy + 10} x2={cx + 6} y2={cy + 10} stroke={stroke} strokeWidth={2.8} />
+          </>
+        ) : (
+          <>
+            <line x1={cx} y1={0} x2={cx} y2={cy - 6} stroke={on ? STROKE_ACTUATED : stroke} strokeWidth={sw} />
+            <line x1={cx} y1={cy + 6} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+            <line x1={cx - 12} y1={cy - 6} x2={cx + 12} y2={cy - 6} stroke={stroke} strokeWidth={2.1} />
+            <line x1={cx - 7} y1={cy + 6} x2={cx + 7} y2={cy + 6} stroke={stroke} strokeWidth={3} />
+          </>
+        )}
+        {/* Polarity marks on left */}
+        <text x={cx - 15} y={cy - 4} textAnchor="end" fontSize={9} fontWeight={700} fill="#DC2626">
+          +
+        </text>
+        <text x={cx - 15} y={cy + 11} textAnchor="end" fontSize={9} fontWeight={700} fill="#475569">
+          −
+        </text>
         {!thumbnail && (
-          <text x={w - 4} y={cy + 3} textAnchor="end" fontSize={9} fontFamily="IBM Plex Mono, monospace" fill="#B45309" fontWeight={600}>
+          <text
+            x={w - 1}
+            y={cy + 3}
+            textAnchor="end"
+            fontSize={8.5}
+            fontFamily="IBM Plex Mono, monospace"
+            fill="#B45309"
+            fontWeight={600}
+            paintOrder="stroke"
+            stroke="#F8FAFC"
+            strokeWidth={2}
+          >
             {v}V
           </text>
         )}
@@ -844,12 +1094,17 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const isRelayContact = type === 'relay_contact_no' || type === 'relay_contact_nc';
     const isLimitSwitch = type === 'limit_switch_no' || type === 'limit_switch_nc';
     const isEstop = type === 'estop_nc';
+    const isNC =
+      type === 'switch_push_nc' ||
+      isEstop ||
+      type === 'limit_switch_nc' ||
+      type === 'relay_contact_nc';
     const closed =
       isRelayContact || isLimitSwitch
         ? simState?.actuated !== undefined
           ? Boolean(simState.actuated)
-          : type === 'relay_contact_nc' || type === 'limit_switch_nc'
-        : type === 'switch_push_nc' || isEstop
+          : isNC
+        : isNC
           ? !Boolean(properties?.actuated)
           : Boolean(properties?.actuated);
     const sensorTripped = isLimitSwitch && Boolean(simState?.open);
@@ -858,20 +1113,42 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
       <g>
         <line x1={0} y1={cy} x2={w * 0.28} y2={cy} stroke={stroke} strokeWidth={sw} />
         <line x1={w * 0.72} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        {/* IEC Normally-Closed vertical catch post on right terminal so NC vs NO is unmistakable */}
+        {isNC && (
+          <line
+            x1={w * 0.72}
+            y1={cy}
+            x2={w * 0.72}
+            y2={cy - 10}
+            stroke={stroke}
+            strokeWidth={1.8}
+          />
+        )}
         <circle cx={w * 0.28} cy={cy} r={3} fill="#FFFFFF" stroke={stroke} strokeWidth={1.6} />
         <circle cx={w * 0.72} cy={cy} r={3} fill="#FFFFFF" stroke={stroke} strokeWidth={1.6} />
         {/* Contact blade */}
         <line
           x1={w * 0.28}
           y1={cy}
-          x2={w * 0.72}
-          y2={closed ? cy : cy - 12}
+          x2={isNC ? w * 0.75 : w * 0.72}
+          y2={isNC ? (closed ? cy - 5 : cy + 9) : closed ? cy : cy - 12}
           stroke={isEstop && !closed ? '#DC2626' : closed ? STROKE_ACTUATED : stroke}
           strokeWidth={2.2}
           strokeLinecap="round"
         />
         {(type === 'switch_push' || type === 'switch_push_nc') && (
-          <line x1={cx} y1={cy - 18} x2={cx} y2={closed ? cy - 2 : cy - 8} stroke="#64748B" strokeWidth={1.3} strokeDasharray="2 2" />
+          <g>
+            <line
+              x1={cx}
+              y1={cy - 17}
+              x2={cx}
+              y2={isNC ? (closed ? cy - 3 : cy + 4) : closed ? cy - 2 : cy - 8}
+              stroke="#64748B"
+              strokeWidth={1.3}
+              strokeDasharray="2 2"
+            />
+            <line x1={cx - 7} y1={cy - 17} x2={cx + 7} y2={cy - 17} stroke={stroke} strokeWidth={1.8} strokeLinecap="round" />
+          </g>
         )}
         {/* Red mushroom actuator cap for E-Stop NC */}
         {isEstop && (
@@ -1026,10 +1303,11 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   // ---------- COMPACT INDUSTRIAL PLC (8 DI / 8 DO) ----------
   if (type === 'plc_8i8o') {
     const powered = simState?.energized !== false;
-    const padX = 10;
-    const padY = 12;
+    const padX = Math.max(8, w * 0.036);
+    const padY = Math.max(8, h * 0.12);
     const bw = w - padX * 2;
     const bh = h - padY * 2;
+    const headerH = bh * 0.32;
     return (
       <g>
         {/* Power terminal stems */}
@@ -1048,7 +1326,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           strokeWidth={sw}
         />
         {/* Header stripe */}
-        <rect x={padX + 1} y={padY + 1} width={bw - 2} height={bh * 0.34} rx={3} fill="#1E293B" />
+        <rect x={padX + 1} y={padY + 1} width={bw - 2} height={headerH} rx={3} fill="#1E293B" />
 
         {/* Input stems + live LEDs (I0.0..I0.7) */}
         {PLC_INPUT_PORTS.map((lbl, idx) => {
@@ -1059,9 +1337,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               <line x1={px} y1={0} x2={px} y2={padY} stroke={active ? '#059669' : stroke} strokeWidth={1.4} />
               <circle
                 cx={px}
-                cy={padY + 12}
-                r={thumbnail ? 2 : 3.2}
-                fill={active ? '#10B981' : '#475569'}
+                cy={padY + headerH * 0.52}
+                r={thumbnail ? 2.4 : 3.2}
+                fill={active ? '#10B981' : '#64748B'}
                 stroke="#0F172A"
                 strokeWidth={0.8}
               />
@@ -1078,8 +1356,8 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               <line x1={px} y1={padY + bh} x2={px} y2={h} stroke={active ? '#D97706' : stroke} strokeWidth={1.4} />
               <circle
                 cx={px}
-                cy={padY + bh - 12}
-                r={thumbnail ? 2 : 3.2}
+                cy={padY + bh - headerH * 0.48}
+                r={thumbnail ? 2.4 : 3.2}
                 fill={active ? '#F59E0B' : '#CBD5E1'}
                 stroke="#475569"
                 strokeWidth={0.8}
@@ -1197,16 +1475,53 @@ function renderValveCellArrows(
   by: number,
   cw: number,
   ch: number,
-  stroke: string
+  stroke: string,
+  centerType = 'closed'
 ) {
   const xL = bx + cw * 0.28;
   const xR = bx + cw * 0.72;
   const xM = bx + cw * 0.5;
   const yT = by + 4;
   const yB = by + ch - 4;
+  const yMid = by + ch * 0.5;
 
-  // Center-closed cell for 4/3 or 5/3
+  // Center cell for 4/3 or 5/3 — authentic ISO 1219 center configurations
   if ((type === 'valve_4_3' || type === 'valve_5_3') && cellIdx === 1) {
+    if (centerType === 'open') {
+      return (
+        <g stroke={stroke} strokeWidth={1.4} fill="none">
+          <line x1={xL} y1={yT} x2={xL} y2={yB} />
+          <line x1={xR} y1={yT} x2={xR} y2={yB} />
+          <line x1={xL} y1={yMid} x2={xR} y2={yMid} />
+        </g>
+      );
+    }
+    if (centerType === 'tandem') {
+      return (
+        <g stroke={stroke} strokeWidth={1.4} fill="none">
+          {/* A and B blocked at top */}
+          <line x1={xL} y1={yT} x2={xL} y2={yT + 6} />
+          <line x1={xL - 3} y1={yT + 6} x2={xL + 3} y2={yT + 6} />
+          <line x1={xR} y1={yT} x2={xR} y2={yT + 6} />
+          <line x1={xR - 3} y1={yT + 6} x2={xR + 3} y2={yT + 6} />
+          {/* P connected directly to T at bottom */}
+          <path d={`M ${xL} ${yB} L ${xL} ${yMid + 3} L ${xR} ${yMid + 3} L ${xR} ${yB}`} />
+        </g>
+      );
+    }
+    if (centerType === 'float') {
+      return (
+        <g stroke={stroke} strokeWidth={1.4} fill="none">
+          {/* P blocked at bottom-left */}
+          <line x1={xL} y1={yB} x2={xL} y2={yB - 6} />
+          <line x1={xL - 3} y1={yB - 6} x2={xL + 3} y2={yB - 6} />
+          {/* A and B both drained to T */}
+          <path d={`M ${xL} ${yT} L ${xL} ${yMid} L ${xR} ${yMid}`} />
+          <line x1={xR} y1={yT} x2={xR} y2={yB} />
+        </g>
+      );
+    }
+    // Default: Closed center (all ports blocked)
     return (
       <g stroke={stroke} strokeWidth={1.4}>
         <line x1={xL} y1={yT} x2={xL} y2={yT + 6} />
@@ -1223,11 +1538,23 @@ function renderValveCellArrows(
 
   // Parallel flow (P->A, B->T) on left cell (actuated)
   if (cellIdx === 0) {
-    if (type === 'valve_2_2' || type === 'valve_3_2' || type === 'valve_3_2_unloaded') {
+    if (type === 'valve_2_2') {
       return (
         <g stroke={stroke} strokeWidth={1.4}>
           <line x1={xM} y1={yB} x2={xM} y2={yT} />
           <polygon points={`${xM},${yT} ${xM - 3},${yT + 6} ${xM + 3},${yT + 6}`} fill={stroke} />
+        </g>
+      );
+    }
+    if (type === 'valve_3_2' || type === 'valve_3_2_unloaded') {
+      return (
+        <g stroke={stroke} strokeWidth={1.4}>
+          {/* P -> A flow */}
+          <line x1={xL} y1={yB} x2={xM} y2={yT} />
+          <polygon points={`${xM},${yT} ${xM - 4.5},${yT + 4.5} ${xM + 0.5},${yT + 6}`} fill={stroke} />
+          {/* T blocked */}
+          <line x1={xR} y1={yB} x2={xR} y2={yB - 6} />
+          <line x1={xR - 3} y1={yB - 6} x2={xR + 3} y2={yB - 6} />
         </g>
       );
     }

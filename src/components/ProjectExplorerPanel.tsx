@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { FluidSimProject, FsNode } from '../core/filesystem/types';
 import { DEFAULT_FOLDER_IDS, getChildNodes } from '../core/filesystem/projectStore';
@@ -238,10 +239,10 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
             )}
           </div>
 
-          {/* Hover actions */}
+          {/* Hover / Focus actions */}
           {renamingId !== node.id && (
             <div
-              className="hidden group-hover:flex items-center gap-0.5 shrink-0"
+              className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
               onClick={(e) => e.stopPropagation()}
             >
               {node.kind === 'cad' && node.cadModel && (
@@ -258,7 +259,9 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   )}
                 </button>
               )}
-              {isFolder && node.id === DEFAULT_FOLDER_IDS.circuits && (
+              {isFolder &&
+                node.id !== DEFAULT_FOLDER_IDS.cad &&
+                node.id !== DEFAULT_FOLDER_IDS.exports && (
                 <button
                   type="button"
                   title="New .ct circuit in folder"
@@ -475,6 +478,12 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
               type="text"
               value={draftName}
               onChange={(e) => setDraftName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setCreatingMode(null);
+                  setDraftName('');
+                }
+              }}
               placeholder={creatingMode === 'circuit' ? 'circuit.ct' : 'Folder name'}
               className="flex-1 min-w-0 bg-[#13161C] border border-sky-500 rounded px-2 py-1 text-xs text-white focus:outline-none"
             />
@@ -483,6 +492,18 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
               className="px-2 py-1 text-[11px] font-medium bg-sky-600 hover:bg-sky-500 text-white rounded cursor-pointer"
             >
               Add
+            </button>
+            <button
+              type="button"
+              title="Cancel"
+              aria-label="Cancel creating item"
+              onClick={() => {
+                setCreatingMode(null);
+                setDraftName('');
+              }}
+              className="p-1 text-slate-400 hover:text-white hover:bg-[#232933] rounded cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </form>
         )}

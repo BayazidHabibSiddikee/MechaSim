@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 
 interface HelpModalProps {
@@ -42,6 +42,18 @@ const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> 
 ];
 
 export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (

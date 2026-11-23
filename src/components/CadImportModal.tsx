@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Box,
@@ -64,6 +64,25 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
   const [openIn3D, setOpenIn3D] = useState(true);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const handleClose = useCallback(() => {
+    setPreviewModel(null);
+    setError(null);
+    setDragActive(false);
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        handleClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, handleClose]);
+
   if (!open) return null;
 
   const processBuffer = async (fileName: string, buffer: ArrayBuffer) => {
@@ -116,7 +135,7 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
-      onClick={onClose}
+      onClick={handleClose}
     >
       <div
         className="w-full max-w-3xl max-h-[88vh] flex flex-col bg-[#1B1F26] border border-[#313948] rounded-lg shadow-2xl overflow-hidden"
@@ -135,7 +154,7 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Close CAD import dialog"
             className="p-1.5 rounded text-slate-400 hover:text-white hover:bg-[#262D3A] cursor-pointer"
           >
@@ -226,6 +245,7 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
                   <img
                     src={previewModel.metadata.previewDataUrl}
                     alt={`${previewModel.name} embedded preview`}
+                    referrerPolicy="no-referrer"
                     className="w-16 h-16 object-contain rounded border border-[#2E3542] bg-[#1B1F26] shrink-0"
                   />
                 )}
@@ -456,7 +476,7 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className="px-3 py-1.5 text-xs text-slate-400 hover:text-white rounded-md cursor-pointer"
             >
               Cancel

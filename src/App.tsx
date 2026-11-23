@@ -6,9 +6,6 @@ import {
   RotateCcw,
   Undo2,
   Redo2,
-  ZoomIn,
-  ZoomOut,
-  Maximize2,
   FolderOpen,
   Save,
   FilePlus2,
@@ -116,6 +113,8 @@ export function App() {
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const presetsMenuRef = useRef<HTMLDivElement | null>(null);
+  const validationPopoverRef = useRef<HTMLDivElement | null>(null);
   const plcMemoryRef = useRef<PLCMemory | null>(null);
   const simStepIfActiveRef = useRef<
     (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => void
@@ -214,6 +213,27 @@ export function App() {
   useEffect(() => {
     soundFX.enabled = soundEnabled;
   }, [soundEnabled]);
+
+  // Dismiss Examples dropdown and Circuit Diagnostics popover on outside click
+  useEffect(() => {
+    if (!presetsOpen && !validation.validationOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (presetsOpen && presetsMenuRef.current && !presetsMenuRef.current.contains(target)) {
+        setPresetsOpen(false);
+      }
+      if (
+        validation.validationOpen &&
+        validationPopoverRef.current &&
+        !validationPopoverRef.current.contains(target)
+      ) {
+        validation.closeValidation();
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => window.removeEventListener('pointerdown', onPointerDown);
+  }, [presetsOpen, validation]);
 
   const handlePlaceSymbol = useCallback(
     (symbolId: string, pt: Point, keepPlacing = false) => {
@@ -400,6 +420,8 @@ export function App() {
         else if (k === 'r') handleRotateSelected();
         else if (e.key === 'Delete' || e.key === 'Backspace') handleDeleteSelected();
         else if (e.key === 'Escape') {
+          setHelpOpen(false);
+          setCadModalOpen(false);
           selectSingleComp(null);
           setSelectedConnId(null);
           setPlcEditorCompId(null);
@@ -446,9 +468,10 @@ export function App() {
           </span>
           <div className="h-4 w-px bg-[#2E3542]" />
 
-          <div className="relative">
+          <div ref={presetsMenuRef} className="relative">
             <button
               type="button"
+              aria-expanded={presetsOpen}
               onClick={() => setPresetsOpen((o) => !o)}
               className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-200 bg-[#232933] hover:bg-[#2C3442] rounded-md border border-[#313948] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -473,7 +496,7 @@ export function App() {
             )}
           </div>
 
-          <div className="hidden xl:flex items-center gap-0.5">
+          <div className="hidden lg:flex items-center gap-0.5">
             <ToolbarBtn icon={FilePlus2} label="New .ct" onClick={handleNewCircuit} />
             <ToolbarBtn icon={FolderOpen} label="Open" onClick={() => fileInputRef.current?.click()} />
             <ToolbarBtn icon={Save} label="Save .ct" onClick={handleSaveJSON} />
@@ -552,13 +575,6 @@ export function App() {
         <div className="hidden md:flex items-center gap-1">
           <ToolbarIconBtn icon={Undo2} title="Undo (Ctrl+Z)" disabled={!history.canUndo} onClick={history.undo} />
           <ToolbarIconBtn icon={Redo2} title="Redo (Ctrl+Y)" disabled={!history.canRedo} onClick={history.redo} />
-          <div className="h-4 w-px bg-[#2E3542] mx-1" />
-          <ToolbarIconBtn icon={ZoomOut} title="Zoom Out" onClick={viewport.zoomOut} />
-          <span className="text-[11px] font-mono tabular-nums text-slate-400 w-10 text-center">
-            {Math.round(viewport.zoom * 100)}%
-          </span>
-          <ToolbarIconBtn icon={ZoomIn} title="Zoom In" onClick={viewport.zoomIn} />
-          <ToolbarIconBtn icon={Maximize2} title="Fit View (Ctrl+0)" onClick={viewport.fitView} />
           <div className="h-4 w-px bg-[#2E3542] mx-1" />
 
           <select
@@ -896,70 +912,73 @@ export function App() {
             </span>
           )}
 
-          <button
-            type="button"
-            onClick={validation.toggleValidationOpen}
-            className="flex items-center gap-1.5 font-sans font-medium hover:text-white transition-colors cursor-pointer"
-          >
-            {validation.errorCount > 0 ? (
-              <>
-                <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
-                <span className="text-rose-400">
-                  {validation.errorCount} {validation.errorCount === 1 ? 'Error' : 'Errors'}
-                </span>
-              </>
-            ) : validation.warnCount > 0 ? (
-              <>
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
-                <span className="text-amber-400">
-                  {validation.warnCount} {validation.warnCount === 1 ? 'Warning' : 'Warnings'}
-                </span>
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="text-emerald-400">Circuit Valid</span>
-              </>
-            )}
-          </button>
-        </div>
+          <div ref={validationPopoverRef} className="relative">
+            <button
+              type="button"
+              aria-expanded={validation.validationOpen}
+              onClick={validation.toggleValidationOpen}
+              className="flex items-center gap-1.5 font-sans font-medium hover:text-white transition-colors cursor-pointer"
+            >
+              {validation.errorCount > 0 ? (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-400" />
+                  <span className="text-rose-400">
+                    {validation.errorCount} {validation.errorCount === 1 ? 'Error' : 'Errors'}
+                  </span>
+                </>
+              ) : validation.warnCount > 0 ? (
+                <>
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="text-amber-400">
+                    {validation.warnCount} {validation.warnCount === 1 ? 'Warning' : 'Warnings'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="text-emerald-400">Circuit Valid</span>
+                </>
+              )}
+            </button>
 
-        {validation.validationOpen && (
-          <div className="absolute right-3 bottom-9 w-96 max-h-64 overflow-y-auto bg-[#1B1F26] border border-[#333B4A] rounded-lg shadow-2xl p-3 z-40">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-semibold text-slate-200">Circuit Diagnostics</span>
-              <span className="text-[11px] text-slate-500">
-                {components.length} parts · {connections.length} wires
-              </span>
-            </div>
-            {validation.validationResults.length === 0 ? (
-              <p className="text-xs text-emerald-400 py-2">No wiring or physics issues detected.</p>
-            ) : (
-              <div className="space-y-1.5">
-                {validation.validationResults.map((res, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => {
-                      if (res.compId) {
-                        selectSingleComp(res.compId);
-                        validation.closeValidation();
-                      }
-                    }}
-                    className="w-full text-left flex items-start gap-2 p-2 rounded bg-[#14171D] hover:bg-[#232933] text-xs transition-colors cursor-pointer"
-                  >
-                    {res.level === 'error' ? (
-                      <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
-                    ) : (
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-                    )}
-                    <span className="text-slate-200">{res.message}</span>
-                  </button>
-                ))}
+            {validation.validationOpen && (
+              <div className="absolute right-0 bottom-8 w-96 max-h-64 overflow-y-auto bg-[#1B1F26] border border-[#333B4A] rounded-lg shadow-2xl p-3 z-40 font-sans">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-semibold text-slate-200">Circuit Diagnostics</span>
+                  <span className="text-[11px] text-slate-500">
+                    {components.length} parts · {connections.length} wires
+                  </span>
+                </div>
+                {validation.validationResults.length === 0 ? (
+                  <p className="text-xs text-emerald-400 py-2">No wiring or physics issues detected.</p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {validation.validationResults.map((res, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => {
+                          if (res.compId) {
+                            selectSingleComp(res.compId);
+                            validation.closeValidation();
+                          }
+                        }}
+                        className="w-full text-left flex items-start gap-2 p-2 rounded bg-[#14171D] hover:bg-[#232933] text-xs transition-colors cursor-pointer"
+                      >
+                        {res.level === 'error' ? (
+                          <AlertCircle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                        ) : (
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        )}
+                        <span className="text-slate-200">{res.message}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
-        )}
+        </div>
       </footer>
 
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
@@ -987,11 +1006,13 @@ const ToolbarBtn: React.FC<{
 }> = ({ icon: Icon, label, onClick }) => (
   <button
     type="button"
+    title={label}
+    aria-label={label}
     onClick={onClick}
     className="flex items-center gap-1 px-2 py-1.5 text-xs text-slate-300 hover:text-white hover:bg-[#262C37] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
   >
-    <Icon className="w-3.5 h-3.5" />
-    <span>{label}</span>
+    <Icon className="w-3.5 h-3.5 shrink-0" />
+    <span className="hidden 2xl:inline">{label}</span>
   </button>
 );
 
