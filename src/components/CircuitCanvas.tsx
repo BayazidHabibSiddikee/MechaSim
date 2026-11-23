@@ -1,26 +1,49 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Copy,
+  Cpu,
+  Layers,
+  Magnet,
+  Maximize2,
+  RotateCw,
+  Trash2,
+  Zap,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import {
   CircuitComponent,
   CircuitConnection,
+  GridSizePx,
   Point,
   SimulationSnapshot,
   ToolId,
   WorldPort,
 } from '../types/circuit';
 import {
+  SYMBOL_MAP,
+  THREE_POS_VALVE_TYPES,
+  findPortOnComponent,
   getComponentPorts,
   isActuatable,
   routeOrthogonalWire,
 } from '../symbols/catalog';
 import { SymbolGraphic } from '../symbols/renderer';
-
-const GRID = 20;
-const snap = (v: number) => Math.round(v / GRID) * GRID;
+import { WireRouteOptions } from '../hooks/useHistoryManager';
+import {
+  WireSnapTarget,
+  buildManualOrthogonalPath,
+  buildWireVisualTopology,
+  findNearestPointOnConnections,
+  snapCoord,
+  snapPointToGrid,
+} from '../utils/wireRouter';
 
 interface CircuitCanvasProps {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   selectedCompId: string | null;
+  selectedCompIds?: string[];
   selectedConnId: string | null;
   activeTool: ToolId;
   activeSymbolId: string | null;
@@ -28,33 +51,58 @@ interface CircuitCanvasProps {
   simRunning: boolean;
   zoom: number;
   pan: Point;
+  gridSize?: GridSizePx;
+  snapToGrid?: boolean;
   svgRef: React.RefObject<SVGSVGElement | null>;
   onZoomChange: (zoom: number, pan: Point) => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onFitView?: () => void;
+  onGridSizeChange?: (size: GridSizePx) => void;
+  onToggleSnapToGrid?: () => void;
+  onOpenPlcEditor?: (compId: string) => void;
   onPanChange: (pan: Point) => void;
   onCursorMove: (pt: Point) => void;
   onSelectComp: (id: string | null) => void;
+  onSelectComps?: (ids: string[]) => void;
   onSelectConn: (id: string | null) => void;
-  onPlaceSymbol: (symbolId: string, pt: Point) => void;
+  onPlaceSymbol: (symbolId: string, pt: Point, keepPlacing?: boolean) => void;
   onMoveCompLive: (id: string, x: number, y: number) => void;
+  onMoveCompsLive?: (positions: Record<string, Point>) => void;
   onCommitMove: (id: string, oldX: number, oldY: number, newX: number, newY: number) => void;
+  onCommitMoves?: (origPositions: Record<string, Point>, nextPositions: Record<string, Point>) => void;
   onResizeCompLive: (id: string, x: number, y: number, w: number, h: number) => void;
   onCommitResize: (
     id: string,
     oldRect: { x: number; y: number; w: number; h: number },
     newRect: { x: number; y: number; w: number; h: number }
   ) => void;
-  onCreateWire: (from: WorldPort, to: WorldPort) => void;
+  onCreateWire: (from: WorldPort, to: WorldPort, options?: WireRouteOptions) => void;
   onDeleteComp: (id: string) => void;
   onDeleteConn: (id: string) => void;
+  onRotateComp?: (id: string) => void;
+  onDuplicateComp?: (id: string) => void;
   onToggleActuation: (id: string) => void;
+  onUpdateProperties?: (compId: string, patch: Record<string, number | string | boolean>) => void;
+  onLoadStarterPreset?: (presetId: string) => void;
 }
 
 type HandleDir = 'nw' | 'ne' | 'sw' | 'se';
+
+interface ActiveWireSession {
+  startPort: WorldPort;
+  startPos: Point;
+  startSide?: WorldPort['side'];
+  waypoints: Point[];
+  fromJunction?: Point;
+  sourceConnId?: string;
+}
 
 export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   components,
   connections,
   selectedCompId,
+  selectedCompIds = [],
   selectedConnId,
   activeTool,
   activeSymbolId,
@@ -62,48 +110,95 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   simRunning,
   zoom,
   pan,
+  gridSize = 20,
+  snapToGrid = true,
   svgRef,
   onZoomChange,
+  onZoomIn,
+  onZoomOut,
+  onFitView,
+  onGridSizeChange,
+  onToggleSnapToGrid,
+  onOpenPlcEditor,
   onPanChange,
   onCursorMove,
   onSelectComp,
+  onSelectComps,
   onSelectConn,
   onPlaceSymbol,
   onMoveCompLive,
+  onMoveCompsLive,
   onCommitMove,
+  onCommitMoves,
   onResizeCompLive,
   onCommitResize,
   onCreateWire,
   onDeleteComp,
   onDeleteConn,
+  onRotateComp,
+  onDuplicateComp,
   onToggleActuation,
+  onUpdateProperties,
+  onLoadStarterPreset,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Wire drawing state
-  const [wireStart, setWireStart] = useState<WorldPort | null>(null);
-  const [hoverPort, setHoverPort] = useState<WorldPort | null>(null);
-  const [wireCursor, setWireCursor] = useState<Point | null>(null);
+  const selectMultiple = useCallback(
+    (ids: string[]) => {
+      if (onSelectComps) {
+        onSelectComps(ids);
+      } else {
+        onSelectComp(ids[0] ?? null);
+      }
+    },
+    [onSelectComps, onSelectComp]
+  );
 
-  // Panning state (works with Middle Mouse, Right Mouse, or Space+Left Drag!)
+  const snap = useCallback(
+    (v: number) => snapCoord(v, gridSize, snapToGrid),
+    [gridSize, snapToGrid]
+  );
+
+  // Multi-waypoint & wire-to-wire T-junction drawing state (Select & Wire modes)
+  const [wireSession, setWireSession] = useState<ActiveWireSession | null>(null);
+  const wireSessionRef = useRef<ActiveWireSession | null>(null);
+  wireSessionRef.current = wireSession;
+  const [hoverPort, setHoverPort] = useState<WorldPort | null>(null);
+  const [hoverWireTarget, setHoverWireTarget] = useState<WireSnapTarget | null>(null);
+  const [wireCursor, setWireCursor] = useState<Point | null>(null);
+  const wireDragOriginRef = useRef<Point | null>(null);
+
+  // Ghost placement preview cursor & active grid-snap alignment crosshair
+  const [ghostCursor, setGhostCursor] = useState<Point | null>(null);
+  const [snapGuide, setSnapGuide] = useState<Point | null>(null);
+
+  // Panning state (Middle Mouse, Right Mouse, or Space+Left Drag)
   const panStateRef = useRef<{
     active: boolean;
+    button: number;
+    moved: boolean;
     startClient: Point;
     startPan: Point;
-  }>({ active: false, startClient: { x: 0, y: 0 }, startPan: { x: 0, y: 0 } });
+  }>({ active: false, button: 0, moved: false, startClient: { x: 0, y: 0 }, startPan: { x: 0, y: 0 } });
   const [isPanning, setIsPanning] = useState(false);
   const spaceHeldRef = useRef(false);
 
-  // Component drag state
+  // Component drag state (single & batch multi-selection)
   const dragStateRef = useRef<{
     active: boolean;
-    compId: string;
     startScene: Point;
-    origPos: Point;
-    lastPos: Point;
+    origPositions: Record<string, Point>;
+    lastPositions: Record<string, Point>;
+    moved: boolean;
   } | null>(null);
 
-  // Resize drag state (anchored to original rect — zero compounding drift bug!)
+  // Marquee multi-selection drag state
+  const marqueeRef = useRef<{ active: boolean; start: Point; current: Point } | null>(null);
+  const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
+    null
+  );
+
+  // Resize drag state
   const resizeStateRef = useRef<{
     active: boolean;
     compId: string;
@@ -113,14 +208,36 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     last: { x: number; y: number; w: number; h: number };
   } | null>(null);
 
-  // Clear pending wire when tool changes
-  useEffect(() => {
-    setWireStart(null);
+  const cancelWire = useCallback(() => {
+    setWireSession(null);
     setWireCursor(null);
     setHoverPort(null);
-  }, [activeTool]);
+    setHoverWireTarget(null);
+    setSnapGuide(null);
+    wireDragOriginRef.current = null;
+  }, []);
 
-  // Track Spacebar for convenient pan mode (ignoring form inputs)
+  const popLastWaypointOrCancel = useCallback(() => {
+    const cur = wireSessionRef.current;
+    if (!cur) return;
+    if (cur.waypoints.length > 0) {
+      setWireSession((prev) =>
+        prev ? { ...prev, waypoints: prev.waypoints.slice(0, -1) } : null
+      );
+    } else {
+      cancelWire();
+    }
+  }, [cancelWire]);
+
+  // Clear pending wire / ghost preview when switching modes
+  useEffect(() => {
+    cancelWire();
+    if (activeTool !== 'place') {
+      setGhostCursor(null);
+    }
+  }, [activeTool, cancelWire]);
+
+  // Track Spacebar for convenient pan mode, Backspace to undo last bend, & Escape to cancel wire/placement
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = document.activeElement?.tagName;
@@ -129,21 +246,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         e.preventDefault();
         spaceHeldRef.current = true;
       }
+      if (e.key === 'Backspace' && !inFormField && wireSessionRef.current) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        popLastWaypointOrCancel();
+        return;
+      }
       if (e.key === 'Escape') {
-        setWireStart(null);
-        setWireCursor(null);
+        if (wireSessionRef.current) {
+          e.stopImmediatePropagation();
+          cancelWire();
+        }
+        setGhostCursor(null);
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') spaceHeldRef.current = false;
     };
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp);
     return () => {
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, []);
+  }, [cancelWire, popLastWaypointOrCancel]);
 
   const clientToScene = useCallback(
     (clientX: number, clientY: number): Point => {
@@ -158,7 +284,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const findNearestPort = useCallback(
     (scenePt: Point, excludeCompId?: string): WorldPort | null => {
-      const maxDist = 18 / zoom;
+      const maxDist = 20 / zoom;
       let best: WorldPort | null = null;
       let bestDist = maxDist;
       for (const comp of components) {
@@ -176,7 +302,123 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     [components, zoom]
   );
 
-  // Non-passive native wheel listener for smooth cursor-centered zoom without passive-listener warnings
+  const resolvePortFromConnection = useCallback(
+    (conn: CircuitConnection, avoidCompId?: string): WorldPort | null => {
+      const candidates: Array<{ compId: string; portLabel: string }> = [
+        { compId: conn.from_component, portLabel: conn.from_port },
+        { compId: conn.to_component, portLabel: conn.to_port },
+      ];
+      const ordered = avoidCompId
+        ? [
+            ...candidates.filter((c) => c.compId !== avoidCompId),
+            ...candidates.filter((c) => c.compId === avoidCompId),
+          ]
+        : candidates;
+
+      for (const item of ordered) {
+        const comp = components.find((c) => c.id === item.compId);
+        if (!comp) continue;
+        const found = findPortOnComponent(comp, item.portLabel);
+        if (found) return found;
+      }
+      return null;
+    },
+    [components]
+  );
+
+  const startWireFromPort = useCallback((port: WorldPort, clientOrigin?: Point) => {
+    setWireSession({
+      startPort: port,
+      startPos: port.pos,
+      startSide: port.side,
+      waypoints: [],
+    });
+    setWireCursor(port.pos);
+    setHoverWireTarget(null);
+    wireDragOriginRef.current = clientOrigin ?? null;
+  }, []);
+
+  const startWireFromConnection = useCallback(
+    (target: WireSnapTarget, clientOrigin?: Point) => {
+      const anchorPort = resolvePortFromConnection(target.conn);
+      if (!anchorPort) return;
+      setWireSession({
+        startPort: anchorPort,
+        startPos: target.pos,
+        startSide: undefined,
+        waypoints: [],
+        fromJunction: target.pos,
+        sourceConnId: target.conn.id,
+      });
+      setWireCursor(target.pos);
+      setHoverWireTarget(null);
+      wireDragOriginRef.current = clientOrigin ?? null;
+    },
+    [resolvePortFromConnection]
+  );
+
+  const completeWireToPort = useCallback(
+    (session: ActiveWireSession, targetPort: WorldPort) => {
+      if (targetPort.compId === session.startPort.compId) {
+        if (session.waypoints.length === 0) {
+          cancelWire();
+        }
+        return;
+      }
+      const options: WireRouteOptions | undefined =
+        session.waypoints.length > 0 || session.fromJunction
+          ? {
+              waypoints: session.waypoints.length > 0 ? session.waypoints : undefined,
+              fromJunction: session.fromJunction,
+            }
+          : undefined;
+      onCreateWire(session.startPort, targetPort, options);
+      cancelWire();
+    },
+    [cancelWire, onCreateWire]
+  );
+
+  const completeWireToConnection = useCallback(
+    (session: ActiveWireSession, target: WireSnapTarget) => {
+      if (session.sourceConnId === target.conn.id && session.waypoints.length === 0) {
+        return;
+      }
+      const targetPort = resolvePortFromConnection(target.conn, session.startPort.compId);
+      if (!targetPort || targetPort.compId === session.startPort.compId) {
+        return;
+      }
+      onCreateWire(session.startPort, targetPort, {
+        waypoints: session.waypoints.length > 0 ? session.waypoints : undefined,
+        fromJunction: session.fromJunction,
+        toJunction: target.pos,
+      });
+      cancelWire();
+    },
+    [cancelWire, onCreateWire, resolvePortFromConnection]
+  );
+
+  const appendWireWaypoint = useCallback(
+    (scenePt: Point) => {
+      const nextWp = snapPointToGrid(scenePt, gridSize, snapToGrid);
+      setWireSession((prev) => {
+        if (!prev) return null;
+        const lastAnchor =
+          prev.waypoints.length > 0 ? prev.waypoints[prev.waypoints.length - 1] : prev.startPos;
+        if (Math.hypot(nextWp.x - lastAnchor.x, nextWp.y - lastAnchor.y) < 2) {
+          return prev;
+        }
+        return {
+          ...prev,
+          waypoints: [...prev.waypoints, nextWp],
+        };
+      });
+      setWireCursor(nextWp);
+      wireDragOriginRef.current = null;
+    },
+    [gridSize, snapToGrid]
+  );
+
+  // Non-passive native wheel listener for smooth cursor-centered zoom
   const viewportRef = useRef({ zoom, pan, onZoomChange });
   viewportRef.current = { zoom, pan, onZoomChange };
 
@@ -203,11 +445,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   }, []);
 
   const handleBackgroundPointerDown = (e: React.PointerEvent) => {
-    // Middle mouse, right mouse, or Space+left mouse starts panning!
     if (e.button === 1 || e.button === 2 || (e.button === 0 && spaceHeldRef.current)) {
       e.preventDefault();
       panStateRef.current = {
         active: true,
+        button: e.button,
+        moved: false,
         startClient: { x: e.clientX, y: e.clientY },
         startPan: { ...pan },
       };
@@ -220,40 +463,76 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     const scenePt = clientToScene(e.clientX, e.clientY);
 
     if (activeTool === 'place' && activeSymbolId) {
-      onPlaceSymbol(activeSymbolId, { x: snap(scenePt.x), y: snap(scenePt.y) });
+      onPlaceSymbol(activeSymbolId, { x: snap(scenePt.x), y: snap(scenePt.y) }, e.shiftKey);
       return;
     }
 
+    // Active multi-waypoint wiring: finish on port/wire, or lock clicked point as a new waypoint
+    if (wireSession) {
+      const nearestPort = findNearestPort(scenePt, wireSession.startPort.compId);
+      if (nearestPort) {
+        completeWireToPort(wireSession, nearestPort);
+        return;
+      }
+      const nearestWire = findNearestPointOnConnections(
+        scenePt,
+        connections,
+        14 / zoom,
+        gridSize,
+        snapToGrid,
+        wireSession.waypoints.length === 0 ? wireSession.sourceConnId : undefined
+      );
+      if (nearestWire) {
+        completeWireToConnection(wireSession, nearestWire);
+        return;
+      }
+      appendWireWaypoint(scenePt);
+      return;
+    }
+
+    // Wire tool mode: start from nearest port or tap off an existing wire
     if (activeTool === 'wire') {
-      const nearest = findNearestPort(scenePt, wireStart?.compId);
-      if (nearest) {
-        if (!wireStart) {
-          setWireStart(nearest);
-          setWireCursor(nearest.pos);
-        } else if (nearest.compId !== wireStart.compId) {
-          onCreateWire(wireStart, nearest);
-          setWireStart(null);
-          setWireCursor(null);
-        }
-      } else {
-        setWireStart(null);
-        setWireCursor(null);
+      const nearestPort = findNearestPort(scenePt);
+      if (nearestPort) {
+        startWireFromPort(nearestPort, { x: e.clientX, y: e.clientY });
+        return;
+      }
+      const nearestWire = findNearestPointOnConnections(
+        scenePt,
+        connections,
+        14 / zoom,
+        gridSize,
+        snapToGrid
+      );
+      if (nearestWire) {
+        startWireFromConnection(nearestWire, { x: e.clientX, y: e.clientY });
       }
       return;
     }
 
-    // Clicked empty canvas -> deselect
-    onSelectComp(null);
+    // Clicked empty canvas in Select mode -> deselect and start marquee box
+    selectMultiple([]);
     onSelectConn(null);
+    if (activeTool === 'select') {
+      marqueeRef.current = { active: true, start: scenePt, current: scenePt };
+      setMarqueeRect({ x: scenePt.x, y: scenePt.y, w: 0, h: 0 });
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
     const scenePt = clientToScene(e.clientX, e.clientY);
     onCursorMove({ x: Math.round(scenePt.x), y: Math.round(scenePt.y) });
 
+    if (activeTool === 'place' && activeSymbolId) {
+      setGhostCursor({ x: snap(scenePt.x), y: snap(scenePt.y) });
+    }
+
     if (panStateRef.current.active) {
       const dx = e.clientX - panStateRef.current.startClient.x;
       const dy = e.clientY - panStateRef.current.startClient.y;
+      if (Math.hypot(dx, dy) > 4) {
+        panStateRef.current.moved = true;
+      }
       onPanChange({
         x: panStateRef.current.startPan.x + dx,
         y: panStateRef.current.startPan.y + dy,
@@ -261,13 +540,50 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
+    if (marqueeRef.current?.active) {
+      marqueeRef.current.current = scenePt;
+      const x = Math.min(marqueeRef.current.start.x, scenePt.x);
+      const y = Math.min(marqueeRef.current.start.y, scenePt.y);
+      const w = Math.abs(scenePt.x - marqueeRef.current.start.x);
+      const h = Math.abs(scenePt.y - marqueeRef.current.start.y);
+      setMarqueeRect({ x, y, w, h });
+      return;
+    }
+
     if (dragStateRef.current?.active) {
       const st = dragStateRef.current;
-      const nx = snap(st.origPos.x + (scenePt.x - st.startScene.x));
-      const ny = snap(st.origPos.y + (scenePt.y - st.startScene.y));
-      if (nx !== st.lastPos.x || ny !== st.lastPos.y) {
-        st.lastPos = { x: nx, y: ny };
-        onMoveCompLive(st.compId, nx, ny);
+      const dx = snap(scenePt.x - st.startScene.x);
+      const dy = snap(scenePt.y - st.startScene.y);
+      const ids = Object.keys(st.origPositions);
+      let changed = false;
+      const nextPositions: Record<string, Point> = {};
+      for (const id of ids) {
+        const orig = st.origPositions[id];
+        const nx = snap(orig.x + dx);
+        const ny = snap(orig.y + dy);
+        nextPositions[id] = { x: nx, y: ny };
+        if (st.lastPositions[id]?.x !== nx || st.lastPositions[id]?.y !== ny) {
+          changed = true;
+        }
+      }
+      if (snapToGrid && ids.length > 0) {
+        setSnapGuide(nextPositions[ids[0]]);
+      } else {
+        setSnapGuide(null);
+      }
+      if (changed) {
+        st.lastPositions = nextPositions;
+        st.moved = true;
+        if (ids.length === 1) {
+          const id = ids[0];
+          onMoveCompLive(id, nextPositions[id].x, nextPositions[id].y);
+        } else if (onMoveCompsLive) {
+          onMoveCompsLive(nextPositions);
+        } else {
+          for (const id of ids) {
+            onMoveCompLive(id, nextPositions[id].x, nextPositions[id].y);
+          }
+        }
       }
       return;
     }
@@ -303,25 +619,124 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
-    if (activeTool === 'wire') {
-      const nearest = findNearestPort(scenePt, wireStart?.compId);
-      setHoverPort(nearest);
-      if (wireStart) {
-        setWireCursor(nearest ? nearest.pos : scenePt);
+    // Live port highlighting, wire T-junction magnetic snapping & grid-snapped preview
+    if (activeTool === 'wire' || activeTool === 'select' || wireSession) {
+      const nearestPort = findNearestPort(scenePt, wireSession?.startPort.compId);
+      setHoverPort(nearestPort);
+
+      if (wireSession || activeTool === 'wire') {
+        const nearestWire = nearestPort
+          ? null
+          : findNearestPointOnConnections(
+              scenePt,
+              connections,
+              14 / zoom,
+              gridSize,
+              snapToGrid,
+              wireSession && wireSession.waypoints.length === 0
+                ? wireSession.sourceConnId
+                : undefined
+            );
+        setHoverWireTarget(nearestWire);
+
+        if (wireSession) {
+          const nextCursor =
+            nearestPort?.pos ??
+            nearestWire?.pos ??
+            snapPointToGrid(scenePt, gridSize, snapToGrid);
+          setWireCursor(nextCursor);
+          setSnapGuide(!nearestPort && snapToGrid ? nextCursor : null);
+        }
+      } else {
+        setHoverWireTarget(null);
       }
     }
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp = (e: React.PointerEvent) => {
     if (panStateRef.current.active) {
+      const wasRightClickTap =
+        panStateRef.current.button === 2 && !panStateRef.current.moved;
       panStateRef.current.active = false;
       setIsPanning(false);
+      if (wasRightClickTap && wireSession) {
+        popLastWaypointOrCancel();
+        return;
+      }
+    }
+
+    // Support drag-to-wire: dragging > 6px and releasing directly on a target port or wire completes immediately
+    if (wireDragOriginRef.current && wireSession) {
+      const origin = wireDragOriginRef.current;
+      wireDragOriginRef.current = null;
+      const dragDist = Math.hypot(e.clientX - origin.x, e.clientY - origin.y);
+      if (dragDist > 6) {
+        const scenePt = clientToScene(e.clientX, e.clientY);
+        const targetPort = findNearestPort(scenePt, wireSession.startPort.compId);
+        if (targetPort && targetPort.compId !== wireSession.startPort.compId) {
+          completeWireToPort(wireSession, targetPort);
+          return;
+        }
+        const targetWire = findNearestPointOnConnections(
+          scenePt,
+          connections,
+          14 / zoom,
+          gridSize,
+          snapToGrid,
+          wireSession.waypoints.length === 0 ? wireSession.sourceConnId : undefined
+        );
+        if (targetWire) {
+          completeWireToConnection(wireSession, targetWire);
+          return;
+        }
+      }
+    }
+
+    if (marqueeRef.current?.active) {
+      const m = marqueeRef.current;
+      marqueeRef.current = null;
+      setMarqueeRect(null);
+      const minX = Math.min(m.start.x, m.current.x);
+      const maxX = Math.max(m.start.x, m.current.x);
+      const minY = Math.min(m.start.y, m.current.y);
+      const maxY = Math.max(m.start.y, m.current.y);
+      if (maxX - minX > 4 || maxY - minY > 4) {
+        const hitIds = components
+          .filter(
+            (c) =>
+              c.x + c.width >= minX &&
+              c.x <= maxX &&
+              c.y + c.height >= minY &&
+              c.y <= maxY
+          )
+          .map((c) => c.id);
+        selectMultiple(hitIds);
+      }
     }
     if (dragStateRef.current?.active) {
       const st = dragStateRef.current;
       dragStateRef.current = null;
-      if (st.lastPos.x !== st.origPos.x || st.lastPos.y !== st.origPos.y) {
-        onCommitMove(st.compId, st.origPos.x, st.origPos.y, st.lastPos.x, st.lastPos.y);
+      setSnapGuide(null);
+      if (st.moved) {
+        const ids = Object.keys(st.origPositions);
+        if (ids.length === 1) {
+          const id = ids[0];
+          const orig = st.origPositions[id];
+          const last = st.lastPositions[id];
+          if (last.x !== orig.x || last.y !== orig.y) {
+            onCommitMove(id, orig.x, orig.y, last.x, last.y);
+          }
+        } else if (onCommitMoves) {
+          onCommitMoves(st.origPositions, st.lastPositions);
+        } else {
+          for (const id of ids) {
+            const orig = st.origPositions[id];
+            const last = st.lastPositions[id];
+            if (last.x !== orig.x || last.y !== orig.y) {
+              onCommitMove(id, orig.x, orig.y, last.x, last.y);
+            }
+          }
+        }
       }
     }
     if (resizeStateRef.current?.active) {
@@ -355,38 +770,74 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
-    if (activeTool === 'wire') {
+    if (activeTool === 'wire' || wireSession) {
       const scenePt = clientToScene(e.clientX, e.clientY);
-      const nearest = findNearestPort(scenePt, wireStart?.compId);
-      if (nearest) {
-        if (!wireStart) {
-          setWireStart(nearest);
-          setWireCursor(nearest.pos);
-        } else if (nearest.compId !== wireStart.compId) {
-          onCreateWire(wireStart, nearest);
-          setWireStart(null);
-          setWireCursor(null);
+      const nearestPort = findNearestPort(scenePt, wireSession?.startPort.compId);
+      if (nearestPort) {
+        if (!wireSession) {
+          startWireFromPort(nearestPort, { x: e.clientX, y: e.clientY });
+        } else {
+          completeWireToPort(wireSession, nearestPort);
+        }
+        return;
+      }
+      if (wireSession) {
+        const nearestWire = findNearestPointOnConnections(
+          scenePt,
+          connections,
+          14 / zoom,
+          gridSize,
+          snapToGrid,
+          wireSession.waypoints.length === 0 ? wireSession.sourceConnId : undefined
+        );
+        if (nearestWire) {
+          completeWireToConnection(wireSession, nearestWire);
+        } else {
+          appendWireWaypoint(scenePt);
         }
       }
       return;
     }
 
     if (activeTool === 'select') {
-      onSelectComp(comp.id);
+      const alreadyInMulti = selectedCompIds.includes(comp.id);
+      let activeIds: string[];
+      if (e.shiftKey) {
+        activeIds = alreadyInMulti
+          ? selectedCompIds.filter((id) => id !== comp.id)
+          : [...selectedCompIds, comp.id];
+        selectMultiple(activeIds);
+      } else if (alreadyInMulti && selectedCompIds.length > 1) {
+        activeIds = selectedCompIds;
+      } else {
+        activeIds = [comp.id];
+        onSelectComp(comp.id);
+      }
+
+      if (activeIds.length === 0) return;
+
       const scenePt = clientToScene(e.clientX, e.clientY);
+      const origPositions: Record<string, Point> = {};
+      const lastPositions: Record<string, Point> = {};
+      for (const id of activeIds) {
+        const target = components.find((c) => c.id === id);
+        if (target) {
+          origPositions[id] = { x: target.x, y: target.y };
+          lastPositions[id] = { x: target.x, y: target.y };
+        }
+      }
       dragStateRef.current = {
         active: true,
-        compId: comp.id,
         startScene: scenePt,
-        origPos: { x: comp.x, y: comp.y },
-        lastPos: { x: comp.x, y: comp.y },
+        origPositions,
+        lastPositions,
+        moved: false,
       };
     }
   };
 
   const handleComponentDoubleClick = (e: React.MouseEvent, comp: CircuitComponent) => {
     e.stopPropagation();
-    // Convenient direct actuation on double-click of any valve or switch!
     if (isActuatable(comp.type)) {
       onToggleActuation(comp.id);
     }
@@ -397,16 +848,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     e.stopPropagation();
 
     if (activeTool === 'wire' || activeTool === 'select') {
-      if (!wireStart) {
-        setWireStart(port);
-        setWireCursor(port.pos);
-      } else if (port.compId !== wireStart.compId) {
-        onCreateWire(wireStart, port);
-        setWireStart(null);
-        setWireCursor(null);
+      if (!wireSession) {
+        startWireFromPort(port, { x: e.clientX, y: e.clientY });
       } else {
-        setWireStart(null);
-        setWireCursor(null);
+        completeWireToPort(wireSession, port);
       }
     }
   };
@@ -442,29 +887,74 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       e.dataTransfer.getData('text/plain');
     if (!symId) return;
     const scenePt = clientToScene(e.clientX, e.clientY);
-    onPlaceSymbol(symId, { x: snap(scenePt.x), y: snap(scenePt.y) });
+    onPlaceSymbol(symId, { x: snap(scenePt.x), y: snap(scenePt.y) }, false);
   };
 
-  const wirePreviewPoints =
-    wireStart && wireCursor
-      ? routeOrthogonalWire(wireStart.pos, wireCursor, wireStart.side, hoverPort?.side)
-      : null;
+  const wireCommittedPoints = useMemo(() => {
+    if (!wireSession || wireSession.waypoints.length === 0) return null;
+    const wps = wireSession.waypoints;
+    return buildManualOrthogonalPath(
+      wireSession.startPos,
+      wps.slice(0, -1),
+      wps[wps.length - 1],
+      wireSession.startSide,
+      undefined
+    );
+  }, [wireSession]);
+
+  const wireActiveLegPoints = useMemo(() => {
+    if (!wireSession || !wireCursor) return null;
+    const wps = wireSession.waypoints;
+    if (wps.length === 0) {
+      if (hoverPort && !wireSession.fromJunction) {
+        return routeOrthogonalWire(
+          wireSession.startPos,
+          hoverPort.pos,
+          wireSession.startSide,
+          hoverPort.side,
+          components,
+          gridSize
+        );
+      }
+      return buildManualOrthogonalPath(
+        wireSession.startPos,
+        [],
+        wireCursor,
+        wireSession.startSide,
+        hoverPort?.side
+      );
+    }
+    const lastAnchor = wps[wps.length - 1];
+    return buildManualOrthogonalPath(lastAnchor, [], wireCursor, undefined, hoverPort?.side);
+  }, [wireSession, wireCursor, hoverPort, components, gridSize]);
+
+  const wireTopology = useMemo(
+    () => buildWireVisualTopology(connections, 6),
+    [connections]
+  );
 
   const cursorClass = isPanning
     ? 'cursor-grabbing'
-    : activeTool === 'wire' || activeTool === 'place'
+    : wireSession || activeTool === 'wire' || activeTool === 'place'
       ? 'cursor-crosshair'
       : activeTool === 'toggle'
         ? 'cursor-pointer'
         : 'cursor-default';
 
   const selectedComp = components.find((c) => c.id === selectedCompId) ?? null;
+  const selectedConn = connections.find((c) => c.id === selectedConnId) ?? null;
+  const ghostDef = activeTool === 'place' && activeSymbolId ? SYMBOL_MAP[activeSymbolId] : null;
+  const [ghostW, ghostH] = ghostDef?.defaultSize ?? [80, 60];
 
   return (
     <div
       ref={containerRef}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
+      onPointerLeave={() => {
+        setGhostCursor(null);
+        setSnapGuide(null);
+      }}
       onContextMenu={(e) => e.preventDefault()}
       className={`relative flex-1 h-full overflow-hidden bg-[#F8FAFC] select-none ${cursorClass}`}
     >
@@ -479,30 +969,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         <defs>
           <pattern
             id="fluidsim-minor-grid"
-            width={GRID * zoom}
-            height={GRID * zoom}
+            width={gridSize * zoom}
+            height={gridSize * zoom}
             patternUnits="userSpaceOnUse"
-            patternTransform={`translate(${pan.x % (GRID * zoom)}, ${pan.y % (GRID * zoom)})`}
+            patternTransform={`translate(${pan.x % (gridSize * zoom)}, ${pan.y % (gridSize * zoom)})`}
           >
             <path
-              d={`M ${GRID * zoom} 0 L 0 0 0 ${GRID * zoom}`}
+              d={`M ${gridSize * zoom} 0 L 0 0 0 ${gridSize * zoom}`}
               fill="none"
-              stroke="#E2E8F0"
+              stroke={snapToGrid ? '#E2E8F0' : '#EEF2F6'}
               strokeWidth={0.8}
             />
           </pattern>
           <pattern
             id="fluidsim-major-grid"
-            width={GRID * 5 * zoom}
-            height={GRID * 5 * zoom}
+            width={gridSize * 5 * zoom}
+            height={gridSize * 5 * zoom}
             patternUnits="userSpaceOnUse"
-            patternTransform={`translate(${pan.x % (GRID * 5 * zoom)}, ${pan.y % (GRID * 5 * zoom)})`}
+            patternTransform={`translate(${pan.x % (gridSize * 5 * zoom)}, ${pan.y % (gridSize * 5 * zoom)})`}
           >
-            <rect width={GRID * 5 * zoom} height={GRID * 5 * zoom} fill="url(#fluidsim-minor-grid)" />
+            <rect width={gridSize * 5 * zoom} height={gridSize * 5 * zoom} fill="url(#fluidsim-minor-grid)" />
             <path
-              d={`M ${GRID * 5 * zoom} 0 L 0 0 0 ${GRID * 5 * zoom}`}
+              d={`M ${gridSize * 5 * zoom} 0 L 0 0 0 ${gridSize * 5 * zoom}`}
               fill="none"
-              stroke="#CBD5E1"
+              stroke={snapToGrid ? '#CBD5E1' : '#E2E8F0'}
               strokeWidth={1}
             />
           </pattern>
@@ -513,12 +1003,39 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
         {/* World Transform Group */}
         <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-          {/* 1. Connections / Wires */}
+          {/* 0. Active Grid-Snap Alignment Crosshairs */}
+          {snapToGrid && (snapGuide || ghostCursor) && (() => {
+            const pt = snapGuide ?? ghostCursor!;
+            return (
+              <g pointerEvents="none" opacity={0.45}>
+                <line
+                  x1={pt.x - 1600}
+                  y1={pt.y}
+                  x2={pt.x + 1600}
+                  y2={pt.y}
+                  stroke="#0284C7"
+                  strokeWidth={0.9 / zoom}
+                  strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+                />
+                <line
+                  x1={pt.x}
+                  y1={pt.y - 1600}
+                  x2={pt.x}
+                  y2={pt.y + 1600}
+                  stroke="#0284C7"
+                  strokeWidth={0.9 / zoom}
+                  strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+                />
+              </g>
+            );
+          })()}
+
+          {/* 1. Connections / Wires (Obstacle-Avoided + Semicircular Jump-Over Bridge Arcs) */}
           {connections.map((conn) => {
             if (conn.points.length < 2) return null;
-            const d = conn.points
-              .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
-              .join(' ');
+            const d =
+              wireTopology.pathByConnId[conn.id] ||
+              conn.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
             const isSel = conn.id === selectedConnId;
             const cState = simSnapshot?.connectionStates[conn.id];
             const isPressurized = Boolean(cState?.domain === 'fluid' && cState.energized);
@@ -537,23 +1054,53 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
             return (
               <g key={conn.id}>
-                {/* Wide invisible hit target */}
                 <path
                   d={d}
                   fill="none"
                   stroke="transparent"
-                  strokeWidth={12}
-                  className="cursor-pointer"
+                  strokeWidth={14}
+                  className={wireSession || activeTool === 'wire' ? 'cursor-crosshair' : 'cursor-pointer'}
                   onPointerDown={(e) => {
+                    if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
                     e.stopPropagation();
                     if (activeTool === 'delete') {
                       onDeleteConn(conn.id);
-                    } else if (activeTool === 'select') {
+                      return;
+                    }
+                    const scenePt = clientToScene(e.clientX, e.clientY);
+                    if (wireSession) {
+                      const snappedOnThis = findNearestPointOnConnections(
+                        scenePt,
+                        [conn],
+                        28 / zoom,
+                        gridSize,
+                        snapToGrid
+                      );
+                      if (snappedOnThis) {
+                        completeWireToConnection(wireSession, snappedOnThis);
+                      } else {
+                        appendWireWaypoint(scenePt);
+                      }
+                      return;
+                    }
+                    if (activeTool === 'wire') {
+                      const snappedOnThis = findNearestPointOnConnections(
+                        scenePt,
+                        [conn],
+                        28 / zoom,
+                        gridSize,
+                        snapToGrid
+                      );
+                      if (snappedOnThis) {
+                        startWireFromConnection(snappedOnThis, { x: e.clientX, y: e.clientY });
+                      }
+                      return;
+                    }
+                    if (activeTool === 'select') {
                       onSelectConn(conn.id);
                     }
                   }}
                 />
-                {/* Visible wire */}
                 <path
                   d={d}
                   fill="none"
@@ -563,7 +1110,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   strokeLinecap="round"
                   pointerEvents="none"
                 />
-                {/* Animated flow overlay only when pressurized fluid is actively flowing */}
                 {simRunning && isPressurized && Boolean(cState?.flowing) && (
                   <path
                     d={d}
@@ -579,23 +1125,99 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             );
           })}
 
-          {/* 2. Live Wire Preview */}
-          {wirePreviewPoints && wirePreviewPoints.length >= 2 && (
+          {/* 1b. Shared Node Junction Dots (distinguishes electrical/fluid tees from bridge crossings) */}
+          {wireTopology.junctionDots.map((dot) => (
+            <circle
+              key={`junc_${dot.key}`}
+              cx={dot.x}
+              cy={dot.y}
+              r={4.2}
+              fill="#0F172A"
+              stroke="#FFFFFF"
+              strokeWidth={1.1}
+              pointerEvents="none"
+            />
+          ))}
+
+          {/* 2. Live Multi-Waypoint Wire Preview & Wire-Tap Target Ring */}
+          {wireCommittedPoints && wireCommittedPoints.length >= 2 && (
             <path
-              d={wirePreviewPoints
+              d={wireCommittedPoints
                 .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
                 .join(' ')}
               fill="none"
               stroke="#0284C7"
-              strokeWidth={2}
-              strokeDasharray="6 4"
+              strokeWidth={2.4}
+              strokeLinejoin="round"
+              strokeLinecap="round"
               pointerEvents="none"
             />
           )}
 
-          {/* 3. Components (with TRUE synchronized rotation!) */}
+          {wireSession?.fromJunction && (
+            <circle
+              cx={wireSession.fromJunction.x}
+              cy={wireSession.fromJunction.y}
+              r={4.4}
+              fill="#0284C7"
+              stroke="#FFFFFF"
+              strokeWidth={1.4}
+              pointerEvents="none"
+            />
+          )}
+
+          {wireSession &&
+            wireSession.waypoints.map((wp, idx) => (
+              <circle
+                key={`wp_${idx}_${wp.x}_${wp.y}`}
+                cx={wp.x}
+                cy={wp.y}
+                r={3.8}
+                fill="#FFFFFF"
+                stroke="#0284C7"
+                strokeWidth={2}
+                pointerEvents="none"
+              />
+            ))}
+
+          {wireActiveLegPoints && wireActiveLegPoints.length >= 2 && (
+            <path
+              d={wireActiveLegPoints
+                .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
+                .join(' ')}
+              fill="none"
+              stroke={hoverPort || hoverWireTarget ? '#10B981' : '#0284C7'}
+              strokeWidth={2.2}
+              strokeDasharray="6 4"
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+          )}
+
+          {hoverWireTarget && (wireSession || activeTool === 'wire') && (
+            <g pointerEvents="none">
+              <circle
+                cx={hoverWireTarget.pos.x}
+                cy={hoverWireTarget.pos.y}
+                r={8.5}
+                fill="rgba(16, 185, 129, 0.2)"
+                stroke="#10B981"
+                strokeWidth={1.3}
+              />
+              <circle
+                cx={hoverWireTarget.pos.x}
+                cy={hoverWireTarget.pos.y}
+                r={4.2}
+                fill="#10B981"
+                stroke="#FFFFFF"
+                strokeWidth={1.3}
+              />
+            </g>
+          )}
+
+          {/* 3. Components */}
           {components.map((comp) => {
-            const isSel = comp.id === selectedCompId;
+            const isSel = comp.id === selectedCompId || selectedCompIds.includes(comp.id);
             const simState = simSnapshot?.componentStates[comp.id];
             const ports = getComponentPorts(comp);
             const cx = comp.x + comp.width / 2;
@@ -605,7 +1227,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
             return (
               <g key={comp.id}>
-                {/* Rotated symbol body */}
                 <g
                   transform={`rotate(${rot}, ${cx}, ${cy}) translate(${comp.x}, ${comp.y})`}
                   onPointerDown={(e) => handleComponentPointerDown(e, comp)}
@@ -620,7 +1241,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           : ''
                   }
                 >
-                  {/* Transparent hitbox covering full component bounds */}
                   <rect
                     x={0}
                     y={0}
@@ -638,13 +1258,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   />
                 </g>
 
-                {/* World-space Ports (100% aligned with rotated symbol!) */}
+                {/* World-space Ports with magnetic hover feedback */}
                 {ports.map((port) => {
                   const pBar = simState?.portPressures?.[port.label] ?? 0;
                   const isHovered =
                     hoverPort?.compId === port.compId && hoverPort?.key === port.key;
                   const isStart =
-                    wireStart?.compId === port.compId && wireStart?.key === port.key;
+                    !wireSession?.fromJunction &&
+                    wireSession?.startPort.compId === port.compId &&
+                    wireSession?.startPort.key === port.key;
+                  const isValidTarget = Boolean(
+                    wireSession && wireSession.startPort.compId !== port.compId
+                  );
                   const isPressurizedPort = pBar > 0.5;
                   const dotFill = isHovered || isStart
                     ? '#10B981'
@@ -658,15 +1283,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       onPointerDown={(e) => handlePortPointerDown(e, port)}
                       className="cursor-crosshair"
                     >
-                      {/* Generous invisible hit circle for easy port wiring */}
-                      <circle cx={port.pos.x} cy={port.pos.y} r={10} fill="transparent" />
+                      <circle cx={port.pos.x} cy={port.pos.y} r={12} fill="transparent" />
+                      {(isHovered || isStart) && (
+                        <circle
+                          cx={port.pos.x}
+                          cy={port.pos.y}
+                          r={8.5}
+                          fill="rgba(16, 185, 129, 0.2)"
+                          stroke="#10B981"
+                          strokeWidth={1.2}
+                          pointerEvents="none"
+                        />
+                      )}
                       <circle
                         cx={port.pos.x}
                         cy={port.pos.y}
-                        r={isHovered || isStart ? 5.5 : 3.6}
+                        r={isHovered || isStart ? 5.2 : isValidTarget ? 4.4 : 3.8}
                         fill={dotFill}
                         stroke="#FFFFFF"
-                        strokeWidth={1.2}
+                        strokeWidth={1.3}
                       />
                       <text
                         x={port.pos.x + 6}
@@ -674,7 +1309,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         fontSize={9}
                         fontWeight={600}
                         fontFamily="IBM Plex Mono, monospace"
-                        fill={isPressurizedPort ? '#0369A1' : '#475569'}
+                        fill={isHovered || isStart ? '#047857' : isPressurizedPort ? '#0369A1' : '#475569'}
                         pointerEvents="none"
                       >
                         {port.label}
@@ -683,7 +1318,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   );
                 })}
 
-                {/* Component Label (always upright below component) */}
+                {/* Component Label */}
                 <text
                   x={cx}
                   y={comp.y + comp.height + 16}
@@ -699,8 +1334,48 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             );
           })}
 
-          {/* 4. Selection Outline & 4-Corner Resize Handles */}
-          {selectedComp && (
+          {/* 4. Ghost Placement Preview */}
+          {ghostDef && ghostCursor && (
+            <g
+              transform={`translate(${snap(ghostCursor.x - ghostW / 2)}, ${snap(ghostCursor.y - ghostH / 2)})`}
+              opacity={0.55}
+              pointerEvents="none"
+            >
+              <rect
+                x={-4}
+                y={-4}
+                width={ghostW + 8}
+                height={ghostH + 8}
+                rx={4}
+                fill="rgba(14, 165, 233, 0.08)"
+                stroke="#0284C7"
+                strokeWidth={1.4}
+                strokeDasharray="4 3"
+              />
+              <SymbolGraphic type={ghostDef.id} width={ghostW} height={ghostH} />
+            </g>
+          )}
+
+          {/* 5. Multi-Selection Outlines & Single-Selection Resize Handles */}
+          {selectedCompIds.length > 1 &&
+            components
+              .filter((c) => selectedCompIds.includes(c.id))
+              .map((c) => (
+                <rect
+                  key={`sel_${c.id}`}
+                  x={c.x - 5}
+                  y={c.y - 5}
+                  width={c.width + 10}
+                  height={c.height + 10}
+                  fill="rgba(2, 132, 199, 0.06)"
+                  stroke="#0284C7"
+                  strokeWidth={1.5}
+                  strokeDasharray="4 3"
+                  pointerEvents="none"
+                />
+              ))}
+
+          {selectedComp && selectedCompIds.length <= 1 && (
             <g>
               <rect
                 x={selectedComp.x - 5}
@@ -715,12 +1390,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               />
               {(
                 [
-                  ['nw', selectedComp.x - 5, selectedComp.y - 5, 'nwse-resize'],
-                  ['ne', selectedComp.x + selectedComp.width + 5, selectedComp.y - 5, 'nesw-resize'],
-                  ['sw', selectedComp.x - 5, selectedComp.y + selectedComp.height + 5, 'nesw-resize'],
-                  ['se', selectedComp.x + selectedComp.width + 5, selectedComp.y + selectedComp.height + 5, 'nwse-resize'],
+                  ['nw', selectedComp.x - 5, selectedComp.y - 5, 'cursor-nwse-resize'],
+                  ['ne', selectedComp.x + selectedComp.width + 5, selectedComp.y - 5, 'cursor-nesw-resize'],
+                  ['sw', selectedComp.x - 5, selectedComp.y + selectedComp.height + 5, 'cursor-nesw-resize'],
+                  ['se', selectedComp.x + selectedComp.width + 5, selectedComp.y + selectedComp.height + 5, 'cursor-nwse-resize'],
                 ] as Array<[HandleDir, number, number, string]>
-              ).map(([dir, hx, hy, cur]) => (
+              ).map(([dir, hx, hy, curClass]) => (
                 <rect
                   key={dir}
                   x={hx - 4}
@@ -731,30 +1406,284 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   fill="#0284C7"
                   stroke="#FFFFFF"
                   strokeWidth={1.5}
-                  style={{ cursor: cur }}
+                  className={curClass}
                   onPointerDown={(e) => handleResizePointerDown(e, selectedComp, dir)}
                 />
               ))}
             </g>
           )}
+
+          {/* 6. Active Marquee Selection Box */}
+          {marqueeRect && (marqueeRect.w > 2 || marqueeRect.h > 2) && (
+            <rect
+              x={marqueeRect.x}
+              y={marqueeRect.y}
+              width={marqueeRect.w}
+              height={marqueeRect.h}
+              fill="rgba(14, 165, 233, 0.14)"
+              stroke="#0284C7"
+              strokeWidth={1.25 / zoom}
+              strokeDasharray={`${5 / zoom} ${3 / zoom}`}
+              pointerEvents="none"
+            />
+          )}
         </g>
       </svg>
 
-      {/* Subtle contextual hint when wiring or placing */}
-      {(activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle') && (
-        <div className="absolute bottom-3 left-3 bg-[#181B20]/90 text-slate-200 text-xs px-3 py-1.5 rounded-md border border-[#2B313C] pointer-events-none">
-          {activeTool === 'wire' &&
-            (wireStart
-              ? `Wiring from port ${wireStart.label} — click target port or Esc to cancel`
-              : 'Click any port dot to start a connection')}
-          {activeTool === 'place' &&
-            (activeSymbolId
-              ? 'Click anywhere on the grid to place symbol · Drag from library also works'
-              : 'Choose a symbol from the left library first')}
-          {activeTool === 'toggle' &&
-            'Click any directional valve or electrical switch to toggle its state'}
+      {/* Friendly Empty-Canvas Starter Prompt */}
+      {components.length === 0 && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none p-6">
+          <div className="pointer-events-auto max-w-md w-full bg-[#1B1F26] border border-[#313948] rounded-lg shadow-xl p-5 text-slate-200">
+            <h2 className="text-sm font-semibold text-white">Start Your Circuit</h2>
+            <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+              Drag any pump, valve, or cylinder from the Parts Library on the left, or load a ready-to-run starter example.
+            </p>
+            {onLoadStarterPreset && (
+              <div className="flex flex-wrap items-center gap-2 mt-4">
+                <button
+                  type="button"
+                  onClick={() => onLoadStarterPreset('hydraulic_double_acting')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-sky-600 hover:bg-sky-500 text-white transition-colors cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  Load Hydraulic Starter
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onLoadStarterPreset('pneumatic_single_acting')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#262D3A] hover:bg-[#313A4B] text-slate-100 border border-[#384254] transition-colors cursor-pointer"
+                >
+                  Load Pneumatic Starter
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
+
+      {/* Contextual Quick Action Bar for Selected Component or Wire */}
+      {selectedComp && selectedCompIds.length <= 1 && !wireSession && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 px-2 py-1.5 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-xs text-slate-200 max-w-[94%]">
+          <span className="text-[11px] font-medium text-slate-300 px-1.5 truncate max-w-[140px]">
+            {selectedComp.name}
+          </span>
+          <div className="h-4 w-px bg-[#2E3542]" />
+
+          {isActuatable(selectedComp.type) &&
+            (THREE_POS_VALVE_TYPES.has(selectedComp.type) && onUpdateProperties ? (
+              <div className="flex items-center gap-0.5 bg-[#13161C] p-0.5 rounded border border-[#2B313C]">
+                {[
+                  { val: 1, label: 'Extend' },
+                  { val: 0, label: 'Center' },
+                  { val: -1, label: 'Retract' },
+                ].map((opt) => {
+                  const active = Number(selectedComp.properties.valve_pos ?? 0) === opt.val;
+                  return (
+                    <button
+                      key={opt.val}
+                      type="button"
+                      onClick={() =>
+                        onUpdateProperties(selectedComp.id, {
+                          valve_pos: opt.val,
+                          actuated: opt.val !== 0,
+                        })
+                      }
+                      className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-600 text-white'
+                          : 'text-slate-400 hover:text-slate-100'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onToggleActuation(selectedComp.id)}
+                className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                  selectedComp.properties.actuated
+                    ? 'bg-amber-600 text-white hover:bg-amber-500'
+                    : 'bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40'
+                }`}
+              >
+                <Zap className="w-3 h-3" />
+                <span>{selectedComp.properties.actuated ? 'Release' : 'Actuate'}</span>
+              </button>
+            ))}
+
+          {selectedComp.type === 'plc_8i8o' && onOpenPlcEditor && (
+            <button
+              type="button"
+              onClick={() => onOpenPlcEditor(selectedComp.id)}
+              className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Cpu className="w-3.5 h-3.5" />
+              <span>Edit PLC Logic</span>
+            </button>
+          )}
+
+          {onRotateComp && (
+            <button
+              type="button"
+              onClick={() => onRotateComp(selectedComp.id)}
+              title="Rotate 90° (R)"
+              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-[#262D3A] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Rotate</span>
+            </button>
+          )}
+          {onDuplicateComp && (
+            <button
+              type="button"
+              onClick={() => onDuplicateComp(selectedComp.id)}
+              title="Duplicate (Ctrl+D)"
+              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-[#262D3A] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Copy</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onDeleteComp(selectedComp.id)}
+            title="Delete (Del)"
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Delete</span>
+          </button>
+        </div>
+      )}
+
+      {selectedConn && !selectedComp && !wireSession && (
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-2.5 py-1.5 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-xs text-slate-200">
+          <span className="text-[11px] font-mono text-slate-300">
+            Wire {selectedConn.from_port} → {selectedConn.to_port}
+          </span>
+          <div className="h-4 w-px bg-[#2E3542]" />
+          <button
+            type="button"
+            onClick={() => onDeleteConn(selectedConn.id)}
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete Wire
+          </button>
+        </div>
+      )}
+
+      {/* Contextual Action Hint (bottom-left) */}
+      {(wireSession || activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle') && (
+        <div className="absolute bottom-3 left-3 bg-[#1B1F26]/95 text-slate-200 text-xs px-3 py-1.5 rounded-md border border-[#313948] shadow-md pointer-events-none">
+          {wireSession &&
+            `Routing from ${wireSession.fromJunction ? 'wire junction' : `port ${wireSession.startPort.label}`}${
+              wireSession.waypoints.length > 0
+                ? ` (${wireSession.waypoints.length} bend${wireSession.waypoints.length === 1 ? '' : 's'})`
+                : ''
+            } — Click canvas to place bend · Click port or wire to finish · Backspace / Right-click to undo bend · Esc to cancel`}
+          {!wireSession &&
+            activeTool === 'wire' &&
+            'Click any port dot or existing wire to start routing'}
+          {!wireSession &&
+            activeTool === 'place' &&
+            (ghostDef
+              ? `Click on the grid to place ${ghostDef.shortName} · Hold Shift for multiple · Esc to cancel`
+              : 'Choose a part from the left library')}
+          {!wireSession &&
+            activeTool === 'toggle' &&
+            'Click any directional valve or electrical switch to toggle it'}
+        </div>
+      )}
+
+      {/* Floating Canvas Grid-Snap + Zoom & Fit Controls (bottom-right) */}
+      <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5">
+        {(onToggleSnapToGrid || onGridSizeChange) && (
+          <div className="flex items-center gap-0.5 p-1 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-slate-300">
+            {onToggleSnapToGrid && (
+              <button
+                type="button"
+                onClick={onToggleSnapToGrid}
+                aria-pressed={snapToGrid}
+                title="Toggle Grid Snapping (G)"
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  snapToGrid
+                    ? 'bg-sky-600/25 text-sky-300 border border-sky-500/50'
+                    : 'text-slate-400 hover:text-white hover:bg-[#262D3A] border border-transparent'
+                }`}
+              >
+                <Magnet className="w-3.5 h-3.5" />
+                <span>Snap</span>
+              </button>
+            )}
+            {onGridSizeChange && (
+              <>
+                <div className="h-4 w-px bg-[#2E3542] mx-0.5" />
+                {([10, 20, 40] as GridSizePx[]).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => onGridSizeChange(sz)}
+                    title={`Set grid spacing to ${sz}px`}
+                    className={`px-1.5 py-1 rounded text-[10px] font-mono tabular-nums transition-colors cursor-pointer ${
+                      gridSize === sz
+                        ? 'bg-[#2C3545] text-white font-semibold'
+                        : 'text-slate-400 hover:text-slate-100 hover:bg-[#242B37]'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+
+        {(onZoomIn || onZoomOut || onFitView) && (
+          <div className="flex items-center gap-0.5 p-1 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-slate-300">
+            {onZoomOut && (
+              <button
+                type="button"
+                onClick={onZoomOut}
+                title="Zoom Out"
+                className="p-1.5 rounded hover:bg-[#262D3A] hover:text-white transition-colors cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <span className="text-[11px] font-mono tabular-nums text-slate-300 w-10 text-center">
+              {Math.round(zoom * 100)}%
+            </span>
+            {onZoomIn && (
+              <button
+                type="button"
+                onClick={onZoomIn}
+                title="Zoom In"
+                className="p-1.5 rounded hover:bg-[#262D3A] hover:text-white transition-colors cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {onFitView && (
+              <>
+                <div className="h-4 w-px bg-[#2E3542] mx-0.5" />
+                <button
+                  type="button"
+                  onClick={onFitView}
+                  title="Fit Circuit to Screen (Ctrl+0)"
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium hover:bg-[#262D3A] hover:text-white transition-colors cursor-pointer"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" />
+                  <span>Fit</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

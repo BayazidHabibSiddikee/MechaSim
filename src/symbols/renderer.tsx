@@ -1,5 +1,6 @@
 import React from 'react';
 import { ComponentSimState } from '../types/circuit';
+import { PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
 
 interface SymbolRendererProps {
   type: string;
@@ -269,6 +270,41 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
             strokeWidth={sw}
           />
         )}
+        {/* Cylinder ruler bar & stroke markers (a0 / a1) when cylinder has a tag */}
+        {!thumbnail && properties?.tag && (
+          <g>
+            <line
+              x1={barrelX}
+              y1={4}
+              x2={barrelX + barrelW}
+              y2={4}
+              stroke="#64748B"
+              strokeWidth={1}
+            />
+            <line x1={barrelX + 4} y1={1} x2={barrelX + 4} y2={7} stroke={pos <= 0.08 ? '#059669' : '#64748B'} strokeWidth={1.3} />
+            <line x1={barrelX + barrelW - 4} y1={1} x2={barrelX + barrelW - 4} y2={7} stroke={pos >= 0.92 ? '#059669' : '#64748B'} strokeWidth={1.3} />
+            <text
+              x={barrelX + 10}
+              y={8}
+              fontSize={7.5}
+              fontFamily="IBM Plex Mono, monospace"
+              fontWeight={700}
+              fill={pos <= 0.08 ? '#059669' : '#64748B'}
+            >
+              a0
+            </text>
+            <text
+              x={barrelX + barrelW - 18}
+              y={8}
+              fontSize={7.5}
+              fontFamily="IBM Plex Mono, monospace"
+              fontWeight={700}
+              fill={pos >= 0.92 ? '#059669' : '#64748B'}
+            >
+              a1
+            </text>
+          </g>
+        )}
         {/* Extension percentage micro readout when running */}
         {!thumbnail && simState && (
           <text
@@ -329,7 +365,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
-  // ---------- DIRECTIONAL VALVES (2/2, 3/2, 4/2, 4/3, 5/2, 5/3) ----------
+  // ---------- DIRECTIONAL VALVES (2/2, 3/2, 4/2, 4/3, 5/2, 5/2 Bistable, 5/3) ----------
   if (
     type === 'valve_2_2' ||
     type === 'valve_3_2' ||
@@ -337,9 +373,11 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     type === 'valve_4_2' ||
     type === 'valve_4_3' ||
     type === 'valve_5_2' ||
+    type === 'valve_5_2_bistable' ||
     type === 'valve_5_3'
   ) {
     const is3Pos = type === 'valve_4_3' || type === 'valve_5_3';
+    const isBistable = type === 'valve_5_2_bistable';
     const boxCount = is3Pos ? 3 : 2;
     const vpos = simState?.valvePos ?? Number(properties?.valve_pos ?? (properties?.actuated ? 1 : 0));
     const actuated = vpos !== 0;
@@ -352,6 +390,8 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
 
     // Highlight active spool cell
     const activeIdx = is3Pos ? (vpos === 1 ? 0 : vpos === -1 ? 2 : 1) : vpos === 1 ? 0 : 1;
+    const tagA = String(properties?.solenoid_a ?? '').trim();
+    const tagB = String(properties?.solenoid_b ?? '').trim();
 
     return (
       <g>
@@ -361,8 +401,8 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           y={cy - 7}
           width={padX - 2}
           height={14}
-          fill={actuated ? FILL_ACTUATED : '#F1F5F9'}
-          stroke={actuated ? STROKE_ACTUATED : stroke}
+          fill={vpos === 1 ? FILL_ACTUATED : '#F1F5F9'}
+          stroke={vpos === 1 ? STROKE_ACTUATED : stroke}
           strokeWidth={1.3}
         />
         <line
@@ -370,17 +410,67 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           y1={cy + 6}
           x2={padX - 2}
           y2={cy - 6}
-          stroke={actuated ? STROKE_ACTUATED : stroke}
+          stroke={vpos === 1 ? STROKE_ACTUATED : stroke}
           strokeWidth={1.2}
         />
 
-        {/* Right return spring */}
-        <path
-          d={buildSpringPath(padX + bodyW, w - 2, cy, 6, 3)}
-          fill="none"
-          stroke={stroke}
-          strokeWidth={1.2}
-        />
+        {/* Right pilot solenoid (for 5/2 Bistable or 3-pos) OR return spring */}
+        {isBistable || (is3Pos && tagB) ? (
+          <g>
+            <rect
+              x={padX + bodyW}
+              y={cy - 7}
+              width={padX - 2}
+              height={14}
+              fill={vpos <= 0 && (isBistable ? vpos === 0 : vpos === -1) ? '#E0F2FE' : '#F1F5F9'}
+              stroke={vpos === -1 ? STROKE_ACTUATED : stroke}
+              strokeWidth={1.3}
+            />
+            <line
+              x1={padX + bodyW + 2}
+              y1={cy + 6}
+              x2={w - 4}
+              y2={cy - 6}
+              stroke={stroke}
+              strokeWidth={1.2}
+            />
+          </g>
+        ) : (
+          <path
+            d={buildSpringPath(padX + bodyW, w - 2, cy, 6, 3)}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={1.2}
+          />
+        )}
+
+        {/* Solenoid link tag micro-labels (Y1 / Y2) */}
+        {!thumbnail && tagA && (
+          <text
+            x={padX * 0.5}
+            y={cy - 10}
+            textAnchor="middle"
+            fontSize={8}
+            fontFamily="IBM Plex Mono, monospace"
+            fontWeight={700}
+            fill={vpos === 1 ? '#B45309' : '#475569'}
+          >
+            {tagA}
+          </text>
+        )}
+        {!thumbnail && (isBistable || is3Pos) && tagB && (
+          <text
+            x={w - padX * 0.5}
+            y={cy - 10}
+            textAnchor="middle"
+            fontSize={8}
+            fontFamily="IBM Plex Mono, monospace"
+            fontWeight={700}
+            fill={vpos === -1 ? '#B45309' : '#475569'}
+          >
+            {tagB}
+          </text>
+        )}
 
         {/* Valve spool cells */}
         {Array.from({ length: boxCount }).map((_, idx) => {
@@ -424,7 +514,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
             <line x1={w * 0.7} y1={padY + bodyH} x2={w * 0.7} y2={h} stroke={stroke} strokeWidth={sw} />
           </>
         )}
-        {(type === 'valve_5_2' || type === 'valve_5_3') && (
+        {(type === 'valve_5_2' || type === 'valve_5_2_bistable' || type === 'valve_5_3') && (
           <>
             <line x1={w * 0.3} y1={0} x2={w * 0.3} y2={padY} stroke={stroke} strokeWidth={sw} />
             <line x1={w * 0.7} y1={0} x2={w * 0.7} y2={padY} stroke={stroke} strokeWidth={sw} />
@@ -745,17 +835,25 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     type === 'switch_toggle' ||
     type === 'switch_push' ||
     type === 'switch_push_nc' ||
+    type === 'estop_nc' ||
+    type === 'limit_switch_no' ||
+    type === 'limit_switch_nc' ||
     type === 'relay_contact_no' ||
     type === 'relay_contact_nc'
   ) {
     const isRelayContact = type === 'relay_contact_no' || type === 'relay_contact_nc';
-    const closed = isRelayContact
-      ? simState?.actuated !== undefined
-        ? Boolean(simState.actuated)
-        : type === 'relay_contact_nc'
-      : type === 'switch_push_nc'
-        ? !Boolean(properties?.actuated)
-        : Boolean(properties?.actuated);
+    const isLimitSwitch = type === 'limit_switch_no' || type === 'limit_switch_nc';
+    const isEstop = type === 'estop_nc';
+    const closed =
+      isRelayContact || isLimitSwitch
+        ? simState?.actuated !== undefined
+          ? Boolean(simState.actuated)
+          : type === 'relay_contact_nc' || type === 'limit_switch_nc'
+        : type === 'switch_push_nc' || isEstop
+          ? !Boolean(properties?.actuated)
+          : Boolean(properties?.actuated);
+    const sensorTripped = isLimitSwitch && Boolean(simState?.open);
+
     return (
       <g>
         <line x1={0} y1={cy} x2={w * 0.28} y2={cy} stroke={stroke} strokeWidth={sw} />
@@ -768,16 +866,90 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           y1={cy}
           x2={w * 0.72}
           y2={closed ? cy : cy - 12}
-          stroke={closed ? STROKE_ACTUATED : stroke}
+          stroke={isEstop && !closed ? '#DC2626' : closed ? STROKE_ACTUATED : stroke}
           strokeWidth={2.2}
           strokeLinecap="round"
         />
         {(type === 'switch_push' || type === 'switch_push_nc') && (
           <line x1={cx} y1={cy - 18} x2={cx} y2={closed ? cy - 2 : cy - 8} stroke="#64748B" strokeWidth={1.3} strokeDasharray="2 2" />
         )}
+        {/* Red mushroom actuator cap for E-Stop NC */}
+        {isEstop && (
+          <g>
+            <line x1={cx} y1={cy - 14} x2={cx} y2={closed ? cy - 2 : cy - 7} stroke="#DC2626" strokeWidth={1.6} />
+            <path
+              d={`M ${cx - 11} ${cy - 13} A 11 8 0 0 1 ${cx + 11} ${cy - 13} Z`}
+              fill={closed ? '#EF4444' : '#991B1B'}
+              stroke="#7F1D1D"
+              strokeWidth={1.2}
+            />
+          </g>
+        )}
+        {/* Magnetic Reed / Limit Switch diamond badge + live emerald trigger LED */}
+        {isLimitSwitch && (
+          <g>
+            <polygon
+              points={`${cx},${cy - 17} ${cx + 6},${cy - 11} ${cx},${cy - 5} ${cx - 6},${cy - 11}`}
+              fill={sensorTripped ? '#10B981' : '#FFFFFF'}
+              stroke={sensorTripped ? '#047857' : stroke}
+              strokeWidth={1.2}
+            />
+            {!thumbnail && (
+              <text
+                x={cx}
+                y={cy + 14}
+                textAnchor="middle"
+                fontSize={9}
+                fontFamily="IBM Plex Mono, monospace"
+                fontWeight={700}
+                fill={sensorTripped ? '#047857' : '#475569'}
+              >
+                {String(properties?.tag ?? (type === 'limit_switch_nc' ? 'a0' : 'a1'))}
+              </text>
+            )}
+          </g>
+        )}
         {isRelayContact && !thumbnail && (
           <text x={cx} y={cy - 14} textAnchor="middle" fontSize={9} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill={closed ? STROKE_ACTUATED : '#475569'}>
             {String(properties?.tag ?? 'K1')}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- IEC +24V & 0V HORIZONTAL POWER RAILS ----------
+  if (type === 'rail_24v' || type === 'rail_0v') {
+    const is24 = type === 'rail_24v';
+    const busY = is24 ? h * 0.42 : h * 0.58;
+    const railColor = is24 ? '#DC2626' : '#2563EB';
+    const taps = [0.14, 0.38, 0.62, 0.86];
+    return (
+      <g>
+        <line x1={6} y1={busY} x2={w - 6} y2={busY} stroke={railColor} strokeWidth={3.2} strokeLinecap="round" />
+        {taps.map((frac, idx) => (
+          <g key={idx}>
+            <line
+              x1={w * frac}
+              y1={busY}
+              x2={w * frac}
+              y2={is24 ? h : 0}
+              stroke={railColor}
+              strokeWidth={1.6}
+            />
+            <circle cx={w * frac} cy={busY} r={2.8} fill={railColor} />
+          </g>
+        ))}
+        {!thumbnail && (
+          <text
+            x={10}
+            y={is24 ? busY - 5 : busY + 11}
+            fontSize={9.5}
+            fontWeight={700}
+            fontFamily="IBM Plex Mono, monospace"
+            fill={railColor}
+          >
+            {is24 ? `+${Number(properties?.voltage ?? 24)}V BUS` : '0V RETURN BUS'}
           </text>
         )}
       </g>
@@ -847,6 +1019,91 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           ) : (
             <line x1={cx - bw / 2} y1={cy} x2={cx + bw / 2} y2={cy} stroke={stroke} strokeWidth={1.4} />
           ))}
+      </g>
+    );
+  }
+
+  // ---------- COMPACT INDUSTRIAL PLC (8 DI / 8 DO) ----------
+  if (type === 'plc_8i8o') {
+    const powered = simState?.energized !== false;
+    const padX = 10;
+    const padY = 12;
+    const bw = w - padX * 2;
+    const bh = h - padY * 2;
+    return (
+      <g>
+        {/* Power terminal stems */}
+        <line x1={0} y1={h * 0.3} x2={padX} y2={h * 0.3} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.7} x2={padX} y2={h * 0.7} stroke="#2563EB" strokeWidth={sw} />
+
+        {/* Chassis body */}
+        <rect
+          x={padX}
+          y={padY}
+          width={bw}
+          height={bh}
+          rx={4}
+          fill="#F8FAFC"
+          stroke={stroke}
+          strokeWidth={sw}
+        />
+        {/* Header stripe */}
+        <rect x={padX + 1} y={padY + 1} width={bw - 2} height={bh * 0.34} rx={3} fill="#1E293B" />
+
+        {/* Input stems + live LEDs (I0.0..I0.7) */}
+        {PLC_INPUT_PORTS.map((lbl, idx) => {
+          const px = w * (0.1 + idx * (0.8 / 7));
+          const active = Boolean(simState?.plcInputs?.[lbl]);
+          return (
+            <g key={lbl}>
+              <line x1={px} y1={0} x2={px} y2={padY} stroke={active ? '#059669' : stroke} strokeWidth={1.4} />
+              <circle
+                cx={px}
+                cy={padY + 12}
+                r={thumbnail ? 2 : 3.2}
+                fill={active ? '#10B981' : '#475569'}
+                stroke="#0F172A"
+                strokeWidth={0.8}
+              />
+            </g>
+          );
+        })}
+
+        {/* Output stems + live LEDs (Q0.0..Q0.7) */}
+        {PLC_OUTPUT_PORTS.map((lbl, idx) => {
+          const px = w * (0.1 + idx * (0.8 / 7));
+          const active = Boolean(simState?.plcOutputs?.[lbl]);
+          return (
+            <g key={lbl}>
+              <line x1={px} y1={padY + bh} x2={px} y2={h} stroke={active ? '#D97706' : stroke} strokeWidth={1.4} />
+              <circle
+                cx={px}
+                cy={padY + bh - 12}
+                r={thumbnail ? 2 : 3.2}
+                fill={active ? '#F59E0B' : '#CBD5E1'}
+                stroke="#475569"
+                strokeWidth={0.8}
+              />
+            </g>
+          );
+        })}
+
+        {!thumbnail && (
+          <>
+            <circle cx={padX + 12} cy={cy + 2} r={3.5} fill={powered ? '#10B981' : '#94A3B8'} />
+            <text
+              x={cx}
+              y={cy + 5}
+              textAnchor="middle"
+              fontSize={10.5}
+              fontWeight={700}
+              fontFamily="IBM Plex Mono, monospace"
+              fill="#0F172A"
+            >
+              PLC 8I/8O · RUN
+            </text>
+          </>
+        )}
       </g>
     );
   }

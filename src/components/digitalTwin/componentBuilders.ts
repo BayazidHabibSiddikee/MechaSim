@@ -9,8 +9,82 @@ import {
   GAUGE_TYPES,
   MOTOR_TYPES,
   PRESSURE_SOURCE_TYPES,
+  SYMBOL_LIST,
 } from '../../symbols/catalog';
-import { TwinMaterialLibrary } from './materials';
+import {
+  CylinderMaterialId,
+  TwinMaterialLibrary,
+  resolveCylinderMaterialId,
+  resolveCylinderMaterialSet,
+} from './materials';
+import {
+  CYLINDER_RADIAL_SCALE,
+  CYLINDER_STROKE_SCALE,
+  ComponentPortMap3D,
+  CylinderParametricDims,
+  CylinderPropertiesInput,
+  InternalPortSpec3D,
+  PortAnchor3D,
+  buildHoseControlPoints3D,
+  computeAccumulatorGeometryParams,
+  computeCylinderGeometryParams,
+  computeDinModuleGeometryParams,
+  computeDirectionalValveGeometryParams,
+  computeInlineBlockGeometryParams,
+  computeMotorGeometryParams,
+  computePumpGeometryParams,
+  computeTankGeometryParams,
+  computeWorldPortEndpoint,
+  getComponentPortMap3D,
+  resolveLocalPortSpec,
+} from './portMapping';
+
+export type {
+  ComponentPortMap3D,
+  CylinderParametricDims,
+  CylinderPropertiesInput,
+  InternalPortSpec3D,
+  PortAnchor3D,
+};
+export {
+  CYLINDER_RADIAL_SCALE,
+  CYLINDER_STROKE_SCALE,
+  computeCylinderGeometryParams,
+  computeWorldPortEndpoint,
+  getComponentPortMap3D,
+};
+
+export interface TelescopicSleeveRig {
+  mesh: THREE.Mesh;
+  restX: number;
+  travel: number;
+}
+
+export interface CylinderRodExtensionState {
+  /** Normalized extension ratio in [0, 1] */
+  extensionFraction: number;
+  /** Physical piston rod travel in 3D scene meters (`strokeTravel * extensionFraction`) */
+  extensionMeters: number;
+  /** Physical piston rod travel in millimeters (`strokeMm * extensionFraction`) */
+  extensionMm: number;
+  /** Local-space X position of the sliding `pistonRod` group (`pistonRestX + extensionMeters`) */
+  rodGroupX: number;
+  /** Local-space X position of the outermost clevis front face */
+  clevisTipX: number;
+  /** Total local-space assembly length from rear cap face to extended clevis tip */
+  overallLength: number;
+  /** Per-stage local-space X positions for intermediate telescopic sleeves (empty for single-stage) */
+  sleevePositions: number[];
+}
+
+export interface CylinderAssemblyParts3D {
+  group: THREE.Group;
+  dims: CylinderParametricDims;
+  materialId: CylinderMaterialId;
+  pistonRod: THREE.Group;
+  telescopicSleeves: TelescopicSleeveRig[];
+  selectionRadius: number;
+}
 
 export interface ComponentRig3D {
   compId: string;
@@ -18,32 +92,77 @@ export interface ComponentRig3D {
   root: THREE.Group;
   basePos: THREE.Vector3;
   explodeLift: number;
+  /** Fallback local port anchor if a port label is not in portAnchors */
   portAnchor: THREE.Vector3;
+  /** Exact per-port local 3D anchors & outward exit normals keyed by port label and `${side}:${label}` */
+  portAnchors: Record<string, PortAnchor3D>;
+  /** Full internal port map specification for this component */
+  portMap?: ComponentPortMap3D;
+  /** Parametric cylinder dimensions when comp is a cylinder */
+  cylinderDims?: CylinderParametricDims;
+  /** Active Three.js physical material preset ID when comp is a cylinder */
+  cylinderMaterialId?: CylinderMaterialId;
+  /** Parametric pump/motor/valve scale factor */
+  parametricScale?: number;
   selectionRing: THREE.Mesh;
+  /** Red ground collision halo ring & bounding-box wireframe shown on overlap/bounds violation */
+  collisionRing: THREE.Mesh;
+  collisionBox: THREE.LineSegments;
   // Live-animated sub-assemblies driven by SimulationSnapshot
   pistonRod?: THREE.Group;
+  pistonRestX?: number;
   pistonTravel?: number;
+  telescopicSleeves?: TelescopicSleeveRig[];
   rotor?: THREE.Group;
   needle?: THREE.Object3D;
   spool?: THREE.Object3D;
+  spoolTravel?: number;
   oilMesh?: THREE.Mesh;
   oilMaxH?: number;
   oilBaseY?: number;
   lever?: THREE.Object3D;
+  estopCap?: THREE.Object3D;
   statusLedMat?: THREE.MeshStandardMaterial;
   solenoidMatA?: THREE.MeshStandardMaterial;
   solenoidMatB?: THREE.MeshStandardMaterial;
+  plcInputLedMats?: Record<string, THREE.MeshStandardMaterial>;
+  plcOutputLedMats?: Record<string, THREE.MeshStandardMaterial>;
   ownedMaterials: THREE.Material[];
 }
 
 export interface ConnectionTube3D {
   connId: string;
+  fromCompId: string;
+  toCompId: string;
+  fromPortLabel: string;
+  toPortLabel: string;
   domain: 'fluid' | 'electrical' | 'digital';
+  radius: number;
+  curve: THREE.CatmullRomCurve3;
   mesh: THREE.Mesh;
   material: THREE.MeshStandardMaterial;
 }
 
+/** Input context passed to every dynamic component geometry mapper */
+export interface GeometryMapperContext {
+  comp: CircuitComponent;
+  mats: TwinMaterialLibrary;
+  rig: ComponentRig3D;
+  ownedMaterials: THREE.Material[];
+}
+
+/** Layout metadata returned by a dynamic component geometry mapper */
+export interface GeometryMapperResult {
+  explodeLift: number;
+  selectionRadius: number;
+  parametricScale?: number;
+}
+
+/** Function mapping a CircuitComponent's physical properties into grounded 3D meshes on `ctx.rig.root` */
+export type ComponentGeometryMapper = (ctx: GeometryMapperContext) => GeometryMapperResult;
+
 const WORLD_SCALE = 0.015; // Maps 2D schematic pixels (~600x450) into ~9m x 6.7m optical bench
+const _UP = new THREE.Vector3(0, 1, 0);
 
 /** Maps 2D schematic center coordinates into grounded 3D test-bench coordinates (X, 0, Z). */
 export function schematicToWorldXZ(
@@ -54,6 +173,34 @@ export function schematicToWorldXZ(
   const cx = comp.x + comp.width / 2 - centerX;
   const cy = comp.y + comp.height / 2 - centerY;
   return new THREE.Vector3(cx * WORLD_SCALE, 0, cy * WORLD_SCALE);
+}
+
+/**
+ * Resolves a port's true world-space 3D endpoint and outward normal direction by applying
+ * the component's complete world transform (translation, full 3D orientation, scale, and explode lift).
+ */
+export function resolveWorldPortAnchor(
+  rig: ComponentRig3D,
+  portRef: string
+): { pos: THREE.Vector3; dir: THREE.Vector3 } {
+  rig.root.updateMatrixWorld(true);
+
+  const normalized = portRef.includes(':') ? portRef.split(':').pop() ?? portRef : portRef;
+  let local: PortAnchor3D | undefined = rig.portAnchors[portRef] ?? rig.portAnchors[normalized];
+
+  if (!local && rig.portMap) {
+    const spec = resolveLocalPortSpec(rig.portMap, portRef);
+    if (spec) {
+      local = { pos: spec.tipPos, dir: spec.outwardDir };
+    }
+  }
+
+  const resolvedLocal = local ?? {
+    pos: rig.portAnchor,
+    dir: _UP,
+  };
+
+  return computeWorldPortEndpoint(resolvedLocal.pos, resolvedLocal.dir, rig.root.matrixWorld);
 }
 
 function enableShadows(group: THREE.Object3D, cast = true, receive = true) {
@@ -78,12 +225,1383 @@ function createSelectionRing(radius: number, mats: TwinMaterialLibrary): THREE.M
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = 0.015;
   mesh.visible = false;
+  mesh.userData.isHelperOverlay = true;
   return mesh;
 }
 
+function createCollisionRing(radius: number, mats: TwinMaterialLibrary): THREE.Mesh {
+  const geo = new THREE.RingGeometry(radius + 0.02, radius + 0.11, 36);
+  const mesh = new THREE.Mesh(geo, mats.collisionAccent);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.022;
+  mesh.visible = false;
+  mesh.userData.isHelperOverlay = true;
+  return mesh;
+}
+
+function createCollisionWireBox(root: THREE.Group, mats: TwinMaterialLibrary): THREE.LineSegments {
+  const localBox = new THREE.Box3();
+  const childBox = new THREE.Box3();
+  root.updateMatrixWorld(true);
+  const invRoot = root.matrixWorld.clone().invert();
+
+  root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    if (obj.userData?.isHelperOverlay) return;
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    if (!mesh.geometry.boundingBox) return;
+    childBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld).applyMatrix4(invRoot);
+    localBox.union(childBox);
+  });
+
+  const size = new THREE.Vector3(0.8, 0.6, 0.6);
+  const center = new THREE.Vector3(0, 0.3, 0);
+  if (!localBox.isEmpty()) {
+    localBox.getSize(size);
+    localBox.getCenter(center);
+  }
+  const boxGeo = new THREE.BoxGeometry(size.x + 0.06, size.y + 0.06, size.z + 0.06);
+  const edges = new THREE.EdgesGeometry(boxGeo);
+  boxGeo.dispose();
+
+  const wire = new THREE.LineSegments(edges, mats.collisionWireMat);
+  wire.position.copy(center);
+  wire.visible = false;
+  wire.userData.isHelperOverlay = true;
+  return wire;
+}
+
 /**
- * Builds a grounded (bottom-center pivot y=0), multi-part industrial 3D assembly
- * corresponding to a 2D circuit component.
+ * Builds the physical 3D port fitting hardware (hex nut + barrel, pneumatic push-to-connect
+ * collet, bolted flange, or polarity-coded electrical binding post) seated directly at
+ * `spec.mountPos` and extending along `spec.outwardDir` to `spec.tipPos`.
+ */
+function createPortFittingGroup(spec: InternalPortSpec3D, mats: TwinMaterialLibrary): THREE.Group {
+  const g = new THREE.Group();
+  const mid = spec.mountPos.clone().add(spec.tipPos).multiplyScalar(0.5);
+  g.position.copy(mid);
+  g.quaternion.setFromUnitVectors(_UP, spec.outwardDir);
+  g.userData.portLabel = spec.label;
+  g.userData.portKey = spec.key;
+  g.userData.partRole = 'portFitting';
+
+  const r = spec.fittingRadius;
+  const h = spec.fittingLength;
+
+  if (spec.fittingKind === 'pneumatic_push') {
+    const hexBase = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 1.15, r * 1.15, h * 0.45, 6),
+      mats.hardChrome
+    );
+    hexBase.position.y = -h * 0.275;
+    const body = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.92, r * 0.92, h * 0.4, 12),
+      mats.darkSteel
+    );
+    body.position.y = h * 0.1;
+    const collet = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.85, r * 0.78, h * 0.22, 12),
+      mats.pneumaticCollet
+    );
+    collet.position.y = h * 0.39;
+    g.add(hexBase, body, collet);
+  } else if (spec.fittingKind === 'flange') {
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 1.38, r * 1.38, h * 0.28, 12),
+      mats.darkSteel
+    );
+    collar.position.y = -h * 0.36;
+    const neck = new THREE.Mesh(
+      new THREE.CylinderGeometry(r, r, h * 0.78, 14),
+      mats.brassFitting
+    );
+    neck.position.y = h * 0.11;
+    g.add(collar, neck);
+  } else if (
+    spec.fittingKind === 'terminal_pos' ||
+    spec.fittingKind === 'terminal_neg' ||
+    spec.fittingKind === 'terminal_signal'
+  ) {
+    const postMat =
+      spec.fittingKind === 'terminal_pos'
+        ? mats.terminalRed
+        : spec.fittingKind === 'terminal_neg'
+          ? mats.terminalBlack
+          : mats.brassFitting;
+    const insulator = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 1.15, r * 1.25, h * 0.58, 12),
+      postMat
+    );
+    insulator.position.y = -h * 0.21;
+    const stud = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.65, r * 0.65, h * 0.45, 10),
+      mats.brassFitting
+    );
+    stud.position.y = h * 0.275;
+    g.add(insulator, stud);
+  } else {
+    const hexNut = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 1.22, r * 1.22, h * 0.4, 6),
+      mats.brassFitting
+    );
+    hexNut.position.y = -h * 0.3;
+    const barrel = new THREE.Mesh(
+      new THREE.CylinderGeometry(r * 0.92, r * 0.92, h * 0.68, 12),
+      mats.brassFitting
+    );
+    barrel.position.y = h * 0.16;
+    g.add(hexNut, barrel);
+  }
+
+  return g;
+}
+
+// ============================================================================
+// Parametric Cylinder Calculations, Builder & In-Place Dynamic Updater
+// ============================================================================
+
+function isCylinderParametricDims(
+  input: CircuitComponent | CylinderPropertiesInput | CylinderParametricDims
+): input is CylinderParametricDims {
+  return 'barrelLength' in input && 'strokeTravel' in input && 'pistonRestX' in input;
+}
+
+/**
+ * Dynamically computes the 3D cylinder barrel length directly from a `CircuitComponent`'s
+ * `bore`, `rodDiameter` (`rod_diameter`), and `stroke` (plus `stages` for telescopic cylinders),
+ * combining the effective axial stroke travel with the bore- and rod-proportional piston/cushion
+ * dead length.
+ */
+export function calculateCylinderBarrelLength(
+  input: CircuitComponent | CylinderPropertiesInput
+): number {
+  return computeCylinderGeometryParams(input).barrelLength;
+}
+
+/**
+ * Dynamically computes the 3D piston rod extension kinematics (travel in meters & mm, rod group X,
+ * clevis tip X, total extended assembly length, and multi-stage telescopic sleeve positions) for a
+ * given normalized extension fraction `[0, 1]` directly from the cylinder's `bore`, `rodDiameter`,
+ * and `stroke`.
+ */
+export function calculatePistonRodExtension(
+  input: CircuitComponent | CylinderPropertiesInput | CylinderParametricDims,
+  extensionFraction: number
+): CylinderRodExtensionState {
+  const dims = isCylinderParametricDims(input) ? input : computeCylinderGeometryParams(input);
+  const clampedExt = THREE.MathUtils.clamp(
+    Number.isFinite(extensionFraction) ? extensionFraction : 0,
+    0,
+    1
+  );
+
+  const extensionMeters = dims.strokeTravel * clampedExt;
+  const extensionMm = dims.strokeMm * clampedExt;
+  const rodGroupX = dims.pistonRestX + extensionMeters;
+  const clevisTipX = rodGroupX + dims.visibleStub + dims.clevisLength * 0.98;
+  const rearFaceX = dims.rearCapX - dims.capThickness / 2;
+  const overallLength = clevisTipX - rearFaceX;
+
+  const sleevePositions: number[] = [];
+  if (dims.stages > 1) {
+    const innerStages = dims.stages - 1;
+    const sleeveLen = Math.max(
+      dims.barrelLength * 0.72,
+      dims.strokeTravel / dims.stages + dims.capThickness
+    );
+    for (let s = 1; s <= innerStages; s++) {
+      const frac = s / dims.stages;
+      const restX = dims.pistonRestX + dims.glandLength * (0.4 + s * 0.25) - sleeveLen / 2;
+      sleevePositions.push(restX + dims.strokeTravel * frac * clampedExt);
+    }
+  }
+
+  return {
+    extensionFraction: clampedExt,
+    extensionMeters,
+    extensionMm,
+    rodGroupX,
+    clevisTipX,
+    overallLength,
+    sleevePositions,
+  };
+}
+
+/**
+ * Applies a dynamically calculated piston rod extension (from the rig's parametric `bore`,
+ * `rodDiameter`, and `stroke`) to `rig.pistonRod` and any `rig.telescopicSleeves`.
+ * When `dt` is provided (`> 0`), smoothly damps toward the target extension; otherwise snaps
+ * immediately to the exact target coordinate.
+ */
+export function applyPistonRodExtension(
+  rig: ComponentRig3D,
+  extensionFraction: number,
+  dt?: number
+): CylinderRodExtensionState | null {
+  if (!rig.pistonRod || !rig.cylinderDims) return null;
+  const extState = calculatePistonRodExtension(rig.cylinderDims, extensionFraction);
+
+  if (dt !== undefined && dt > 0) {
+    rig.pistonRod.position.x = THREE.MathUtils.damp(
+      rig.pistonRod.position.x,
+      extState.rodGroupX,
+      14,
+      dt
+    );
+    if (rig.telescopicSleeves && rig.telescopicSleeves.length > 0) {
+      for (let i = 0; i < rig.telescopicSleeves.length; i++) {
+        const sleeve = rig.telescopicSleeves[i];
+        const targetSleeveX =
+          extState.sleevePositions[i] ??
+          sleeve.restX + extState.extensionFraction * sleeve.travel;
+        sleeve.mesh.position.x = THREE.MathUtils.damp(
+          sleeve.mesh.position.x,
+          targetSleeveX,
+          14,
+          dt
+        );
+      }
+    }
+  } else {
+    rig.pistonRod.position.x = extState.rodGroupX;
+    if (rig.telescopicSleeves && rig.telescopicSleeves.length > 0) {
+      for (let i = 0; i < rig.telescopicSleeves.length; i++) {
+        const sleeve = rig.telescopicSleeves[i];
+        sleeve.mesh.position.x =
+          extState.sleevePositions[i] ??
+          sleeve.restX + extState.extensionFraction * sleeve.travel;
+      }
+    }
+  }
+
+  return extState;
+}
+
+/**
+ * Applies a Three.js `MeshPhysicalMaterial` finish preset (`polished_steel`, `anodized_aluminum`,
+ * `hard_anodized_black`, `powder_coated_blue`, `brushed_brass`, `carbon_composite`) to an
+ * existing cylinder rig's barrel, end caps, and mounting saddle in-place with zero mesh teardown.
+ */
+export function applyCylinderMaterial3D(
+  rig: ComponentRig3D,
+  materialId: unknown,
+  mats: TwinMaterialLibrary
+): CylinderMaterialId {
+  const matSet = resolveCylinderMaterialSet(mats, materialId);
+  rig.root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const role = mesh.userData.partRole;
+    if (role === 'barrel') {
+      mesh.material = matSet.barrel;
+    } else if (role === 'frontCap' || role === 'rearCap') {
+      mesh.material = matSet.endCap;
+    } else if (role === 'saddle') {
+      mesh.material = matSet.saddle;
+    }
+  });
+  rig.cylinderMaterialId = matSet.id;
+  return matSet.id;
+}
+
+/**
+ * Pure parametric cylinder mesh builder accepting physical properties (`bore`, `rodDiameter` /
+ * `rod_diameter`, `stroke`, optional `stages`, optional `material`) directly. Every Three.js mesh
+ * dimension — saddle, barrel, end caps, tie-rods, rod gland wiper collar, optional cushioning
+ * screws, optional telescopic sleeves, chrome piston rod shaft, clevis eye, and clevis pin — is
+ * computed dynamically from those physical properties, and barrel/caps/saddle use Three.js
+ * `MeshPhysicalMaterial` properties matching the selected finish.
+ */
+export function buildCylinderMeshes3D(
+  input: CircuitComponent | CylinderPropertiesInput,
+  mats: TwinMaterialLibrary,
+  compTypeOverride?: string
+): CylinderAssemblyParts3D {
+  const compType =
+    compTypeOverride ??
+    ('type' in input && typeof input.type === 'string' ? input.type : 'cylinder_double');
+  const dims = computeCylinderGeometryParams(
+    'properties' in input ? input : { ...input, type: compType }
+  );
+  const rawMaterial = 'properties' in input ? input.properties.material : input.material;
+  const cylMatSet = resolveCylinderMaterialSet(mats, rawMaterial);
+
+  const group = new THREE.Group();
+  group.userData.partRole = 'cylinderBodyGroup';
+
+  // 1. Parametric mounting base saddle (grounded flush at y = 0)
+  const saddle = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.saddleLength, dims.saddleHeight, dims.saddleWidth),
+    cylMatSet.saddle
+  );
+  saddle.position.set(0, dims.saddleHeight / 2, 0);
+  saddle.userData.partRole = 'saddle';
+  group.add(saddle);
+
+  // 2. Parametric cylinder barrel (Three.js MeshPhysicalMaterial + radius/length driven by bore & stroke)
+  const barrel = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.boreRadius, dims.boreRadius, dims.barrelLength, 24),
+    cylMatSet.barrel
+  );
+  barrel.rotation.z = Math.PI / 2;
+  barrel.position.set(0, dims.centerY, 0);
+  barrel.userData.partRole = 'barrel';
+  group.add(barrel);
+
+  // 3. Machined front & rear square end-caps scaled to bore
+  const capGeo = new THREE.BoxGeometry(dims.capThickness, dims.capSize, dims.capSize);
+  const rearCap = new THREE.Mesh(capGeo, cylMatSet.endCap);
+  rearCap.position.set(dims.rearCapX, dims.centerY, 0);
+  rearCap.userData.partRole = 'rearCap';
+
+  const frontCap = new THREE.Mesh(capGeo.clone(), cylMatSet.endCap);
+  frontCap.position.set(dims.frontCapX, dims.centerY, 0);
+  frontCap.userData.partRole = 'frontCap';
+  group.add(rearCap, frontCap);
+
+  // 4. Four stainless tie-rods connecting the end caps
+  const tieLen = dims.barrelLength + dims.capThickness * 1.4;
+  const offsets: Array<[number, number]> = [
+    [dims.tieRodOffset, dims.tieRodOffset],
+    [dims.tieRodOffset, -dims.tieRodOffset],
+    [-dims.tieRodOffset, dims.tieRodOffset],
+    [-dims.tieRodOffset, -dims.tieRodOffset],
+  ];
+  for (const [oy, oz] of offsets) {
+    const tie = new THREE.Mesh(
+      new THREE.CylinderGeometry(dims.tieRodRadius, dims.tieRodRadius, tieLen, 10),
+      mats.darkSteel
+    );
+    tie.rotation.z = Math.PI / 2;
+    tie.position.set(0, dims.centerY + oy, oz);
+    tie.userData.partRole = 'tieRod';
+    group.add(tie);
+  }
+
+  // 5. Machined front rod gland & wiper seal collar scaled to rodDiameter
+  const gland = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.glandRadius, dims.glandRadius * 1.06, dims.glandLength, 20),
+    mats.darkSteel
+  );
+  gland.rotation.z = Math.PI / 2;
+  gland.position.set(dims.pistonRestX + dims.glandLength / 2, dims.centerY, 0);
+  gland.userData.partRole = 'gland';
+  group.add(gland);
+
+  // 6. Optional cushioned-cylinder adjustable needle screws on rear & front caps
+  if (compType === 'cylinder_cushioned') {
+    const screwR = dims.boreRadius * 0.11;
+    const screwH = dims.capThickness * 0.45;
+    for (const capX of [dims.rearCapX, dims.frontCapX]) {
+      const screw = new THREE.Mesh(
+        new THREE.CylinderGeometry(screwR, screwR, screwH, 8),
+        mats.safetyAmber
+      );
+      screw.rotation.x = Math.PI / 2;
+      screw.position.set(capX, dims.centerY + dims.capSize * 0.24, dims.capSize / 2 + screwH / 2);
+      screw.userData.partRole = 'cushionScrew';
+      group.add(screw);
+    }
+  }
+
+  const initialExtState = calculatePistonRodExtension(dims, dims.initialExtension);
+
+  // 7. Optional intermediate sliding sleeves for multi-stage telescopic cylinders
+  const telescopicSleeves: TelescopicSleeveRig[] = [];
+  if (compType === 'cylinder_telescopic' && dims.stages > 1) {
+    const innerStages = dims.stages - 1;
+    const sleeveLen = Math.max(dims.barrelLength * 0.72, dims.strokeTravel / dims.stages + dims.capThickness);
+    for (let s = 1; s <= innerStages; s++) {
+      const frac = s / dims.stages;
+      const sleeveR = THREE.MathUtils.lerp(dims.boreRadius * 0.84, dims.rodRadius * 1.15, frac);
+      const sleeve = new THREE.Mesh(
+        new THREE.CylinderGeometry(sleeveR, sleeveR, sleeveLen, 20),
+        mats.hardChrome
+      );
+      sleeve.rotation.z = Math.PI / 2;
+      const restX = dims.pistonRestX + dims.glandLength * (0.4 + s * 0.25) - sleeveLen / 2;
+      const initX = initialExtState.sleevePositions[s - 1] ?? restX;
+      sleeve.position.set(initX, dims.centerY, 0);
+      sleeve.userData.partRole = 'telescopicSleeve';
+      group.add(sleeve);
+      telescopicSleeves.push({
+        mesh: sleeve,
+        restX,
+        travel: dims.strokeTravel * frac,
+      });
+    }
+  }
+
+  // 8. Parametric sliding hard-chrome piston rod + clevis eye + pin
+  const pistonRod = new THREE.Group();
+  pistonRod.position.set(initialExtState.rodGroupX, dims.centerY, 0);
+  pistonRod.userData.partRole = 'pistonRodGroup';
+
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.rodRadius, dims.rodRadius, dims.rodShaftLength, 20),
+    mats.hardChrome
+  );
+  shaft.rotation.z = Math.PI / 2;
+  shaft.position.set(dims.visibleStub - dims.rodShaftLength / 2, 0, 0);
+  shaft.userData.partRole = 'rodShaft';
+  pistonRod.add(shaft);
+
+  const clevisX = dims.visibleStub + dims.clevisLength * 0.48;
+  const clevis = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.clevisLength, dims.clevisHeight, dims.clevisWidth),
+    mats.safetyAmber
+  );
+  clevis.position.set(clevisX, 0, 0);
+  clevis.userData.partRole = 'clevis';
+  pistonRod.add(clevis);
+
+  const pin = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.pinRadius, dims.pinRadius, dims.clevisWidth * 1.24, 12),
+    mats.darkSteel
+  );
+  pin.rotation.x = Math.PI / 2;
+  pin.position.set(clevisX + dims.clevisLength * 0.1, 0, 0);
+  pin.userData.partRole = 'clevisPin';
+  pistonRod.add(pin);
+
+  group.add(pistonRod);
+
+  const selectionRadius = dims.saddleLength * 0.52 + dims.capSize * 0.22;
+  return {
+    group,
+    dims,
+    materialId: cylMatSet.id,
+    pistonRod,
+    telescopicSleeves,
+    selectionRadius,
+  };
+}
+
+/**
+ * Dynamically recalculates and replaces all Three.js meshes, port fittings, port anchors,
+ * and bounding overlays on an existing cylinder `ComponentRig3D` from updated physical
+ * properties (`bore`, `rodDiameter` / `rod_diameter`, `stroke`, `stages`) while disposing prior geometries.
+ */
+export function updateCylinderParametricMeshes(
+  rig: ComponentRig3D,
+  props: CylinderPropertiesInput,
+  mats: TwinMaterialLibrary
+): CylinderParametricDims {
+  // Preserve current normalized stroke extension across parametric mesh rebuilds
+  let preservedExt = 0;
+  if (
+    rig.pistonRod &&
+    rig.pistonRestX !== undefined &&
+    rig.pistonTravel &&
+    rig.pistonTravel > 1e-6
+  ) {
+    preservedExt = THREE.MathUtils.clamp(
+      (rig.pistonRod.position.x - rig.pistonRestX) / rig.pistonTravel,
+      0,
+      1
+    );
+  }
+
+  const toRemove = [...rig.root.children];
+  for (const child of toRemove) {
+    rig.root.remove(child);
+    child.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh || (obj as THREE.LineSegments).isLineSegments) {
+        (obj as THREE.Mesh).geometry.dispose();
+      }
+    });
+  }
+
+  const rodVal = props.rodDiameter ?? props.rod_diameter;
+  const resolvedMat = resolveCylinderMaterialId(props.material ?? rig.cylinderMaterialId);
+  const syntheticComp: CircuitComponent = {
+    id: rig.compId,
+    type: rig.compType,
+    name: rig.compId,
+    x: 0,
+    y: 0,
+    width: 120,
+    height: 60,
+    rotation: 0,
+    properties: {
+      ...(props.bore !== undefined ? { bore: props.bore } : {}),
+      ...(rodVal !== undefined ? { rodDiameter: rodVal, rod_diameter: rodVal } : {}),
+      ...(props.stroke !== undefined ? { stroke: props.stroke } : {}),
+      ...(props.stages !== undefined ? { stages: props.stages } : {}),
+      material: resolvedMat,
+    },
+  };
+
+  const cylParts = buildCylinderMeshes3D(syntheticComp, mats, rig.compType);
+  rig.root.add(cylParts.group);
+
+  const portMap = getComponentPortMap3D(syntheticComp);
+  const portAnchors: Record<string, PortAnchor3D> = {};
+  for (const spec of portMap.portList) {
+    const anchor: PortAnchor3D = {
+      pos: spec.tipPos.clone(),
+      dir: spec.outwardDir.clone(),
+    };
+    portAnchors[spec.label] = anchor;
+    portAnchors[spec.key] = anchor;
+    rig.root.add(createPortFittingGroup(spec, mats));
+  }
+
+  rig.cylinderDims = cylParts.dims;
+  rig.cylinderMaterialId = cylParts.materialId;
+  rig.pistonRod = cylParts.pistonRod;
+  rig.pistonRestX = cylParts.dims.pistonRestX;
+  rig.pistonTravel = cylParts.dims.strokeTravel;
+  rig.telescopicSleeves = cylParts.telescopicSleeves;
+  rig.portMap = portMap;
+  rig.portAnchors = portAnchors;
+  rig.portAnchor.copy(portMap.fallbackAnchor.pos);
+
+  if (preservedExt > 0) {
+    applyPistonRodExtension(rig, preservedExt);
+  }
+
+  rig.selectionRing = createSelectionRing(cylParts.selectionRadius, mats);
+  rig.collisionRing = createCollisionRing(cylParts.selectionRadius, mats);
+  rig.collisionBox = createCollisionWireBox(rig.root, mats);
+  rig.root.add(rig.selectionRing, rig.collisionRing, rig.collisionBox);
+
+  enableShadows(rig.root, true, true);
+  rig.selectionRing.castShadow = false;
+  rig.selectionRing.receiveShadow = false;
+  rig.collisionRing.castShadow = false;
+  rig.collisionRing.receiveShadow = false;
+  rig.collisionBox.castShadow = false;
+  rig.collisionBox.receiveShadow = false;
+  tagPickable(rig.root, rig.compId);
+  rig.root.updateMatrixWorld(true);
+
+  return cylParts.dims;
+}
+
+// ============================================================================
+// Dynamic Component Geometry Mappers & Extensible Registry
+// ============================================================================
+
+const mapCylinderGeometry: ComponentGeometryMapper = ({ comp, mats, rig }) => {
+  const cylParts = buildCylinderMeshes3D(comp, mats, comp.type);
+  rig.root.add(cylParts.group);
+  rig.cylinderDims = cylParts.dims;
+  rig.cylinderMaterialId = cylParts.materialId;
+  rig.pistonRod = cylParts.pistonRod;
+  rig.pistonRestX = cylParts.dims.pistonRestX;
+  rig.pistonTravel = cylParts.dims.strokeTravel;
+  rig.telescopicSleeves = cylParts.telescopicSleeves;
+  return {
+    explodeLift: Math.max(0.75, cylParts.dims.centerY + cylParts.dims.capSize * 0.9),
+    selectionRadius: cylParts.selectionRadius,
+  };
+};
+
+const mapDirectionalValveGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedMaterials }) => {
+  const dims = computeDirectionalValveGeometryParams(comp);
+  const { root } = rig;
+
+  const subplate = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.subplateW, dims.subplateH, dims.subplateD),
+    mats.anodizedAluminum
+  );
+  subplate.position.set(0, dims.subplateH / 2, 0);
+  subplate.userData.partRole = 'subplate';
+  root.add(subplate);
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(dims.bodyW, dims.bodyH, dims.bodyD), mats.castIron);
+  body.position.set(0, dims.subplateH + dims.bodyH / 2, 0);
+  body.userData.partRole = 'valveBody';
+  root.add(body);
+
+  const solMatA = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    metalness: 0.3,
+    roughness: 0.45,
+  });
+  const solMatB = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    metalness: 0.3,
+    roughness: 0.45,
+  });
+  ownedMaterials.push(solMatA, solMatB);
+
+  const coilOffset = dims.bodyW / 2 + dims.coilW / 2 + 0.01;
+  const coilY = dims.subplateH + dims.bodyH / 2;
+  const ledW = dims.coilW * 0.46;
+  const ledH = dims.bodyH * 0.19;
+  const ledD = dims.bodyD * 0.28;
+
+  const coilA = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.coilW, dims.bodyH * 0.8, dims.bodyD * 0.68),
+    mats.darkSteel
+  );
+  coilA.position.set(-coilOffset, coilY, 0);
+  const ledA = new THREE.Mesh(new THREE.BoxGeometry(ledW, ledH, ledD), solMatA);
+  ledA.position.set(-coilOffset, coilY + dims.bodyH * 0.45, 0);
+  root.add(coilA, ledA);
+
+  if (dims.is3Pos) {
+    const coilB = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.coilW, dims.bodyH * 0.8, dims.bodyD * 0.68),
+      mats.darkSteel
+    );
+    coilB.position.set(coilOffset, coilY, 0);
+    const ledB = new THREE.Mesh(new THREE.BoxGeometry(ledW, ledH, ledD), solMatB);
+    ledB.position.set(coilOffset, coilY + dims.bodyH * 0.45, 0);
+    root.add(coilB, ledB);
+  } else {
+    const springCap = new THREE.Mesh(
+      new THREE.CylinderGeometry(dims.bodyH * 0.32, dims.bodyH * 0.32, dims.springCapL, 16),
+      mats.anodizedAluminum
+    );
+    springCap.rotation.z = Math.PI / 2;
+    springCap.position.set(dims.bodyW / 2 + dims.springCapL / 2, coilY, 0);
+    root.add(springCap);
+  }
+
+  const actuation = String(comp.properties.actuation ?? 'solenoid');
+  if (actuation === 'lever' || actuation === 'manual') {
+    const leverH = 0.34 * dims.sizeScale;
+    const leverPivot = new THREE.Group();
+    leverPivot.position.set(dims.bodyW * 0.32, dims.subplateH + dims.bodyH, dims.bodyD * 0.18);
+    const stick = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.025 * dims.sizeScale, 0.03 * dims.sizeScale, leverH, 10),
+      mats.hardChrome
+    );
+    stick.position.set(0, leverH / 2, 0);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.065 * dims.sizeScale, 14, 12), mats.safetyAmber);
+    knob.position.set(0, leverH + 0.02 * dims.sizeScale, 0);
+    leverPivot.add(stick, knob);
+    root.add(leverPivot);
+  }
+
+  const spool = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.spoolW, dims.spoolH, dims.spoolD),
+    mats.safetyAmber
+  );
+  spool.position.set(0, coilY, dims.bodyD / 2 + dims.spoolD * 0.4);
+  spool.userData.partRole = 'spool';
+  root.add(spool);
+
+  rig.spool = spool;
+  rig.spoolTravel = dims.spoolTravel;
+  rig.solenoidMatA = solMatA;
+  rig.solenoidMatB = solMatB;
+
+  return {
+    explodeLift: 0.65,
+    selectionRadius: Math.max(0.82, dims.subplateW * 0.68),
+    parametricScale: dims.sizeScale,
+  };
+};
+
+const mapPressureSourceGeometry: ComponentGeometryMapper = ({ comp, mats, rig }) => {
+  const dims = computePumpGeometryParams(comp);
+  const { root } = rig;
+
+  const skid = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.skidW, dims.skidH, dims.skidD),
+    dims.isPowerUnit ? mats.castIron : mats.darkSteel
+  );
+  skid.position.set(0, dims.skidH / 2, 0);
+  skid.userData.partRole = 'skid';
+  root.add(skid);
+
+  if (dims.isPowerUnit) {
+    const breather = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075 * dims.scale, 0.075 * dims.scale, 0.1 * dims.scale, 14),
+      mats.safetyAmber
+    );
+    breather.position.set(-dims.skidW * 0.36, dims.skidH + 0.05 * dims.scale, -dims.skidD * 0.3);
+    root.add(breather);
+  }
+
+  const motorShell = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.motorR, dims.motorR, dims.motorL, 24),
+    mats.hydraulicBlue
+  );
+  motorShell.rotation.z = Math.PI / 2;
+  motorShell.position.set(-0.24 * dims.scale, dims.motorY, 0);
+  motorShell.userData.partRole = 'motorShell';
+  root.add(motorShell);
+
+  const finGeo = new THREE.CylinderGeometry(dims.motorR * 1.1, dims.motorR * 1.1, 0.03 * dims.scale, 24);
+  for (let i = -2; i <= 2; i++) {
+    const fin = new THREE.Mesh(finGeo, mats.hydraulicBlue);
+    fin.rotation.z = Math.PI / 2;
+    fin.position.set((-0.24 + i * 0.12) * dims.scale, dims.motorY, 0);
+    root.add(fin);
+  }
+
+  const bell = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18 * dims.scale, 0.24 * dims.scale, 0.22 * dims.scale, 18),
+    mats.anodizedAluminum
+  );
+  bell.rotation.z = Math.PI / 2;
+  bell.position.set(0.21 * dims.scale, dims.motorY, 0);
+  root.add(bell);
+
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.headW, dims.headSize, dims.headSize),
+    mats.castIron
+  );
+  head.position.set(dims.headX, dims.motorY, 0);
+  head.userData.partRole = 'pumpHead';
+  root.add(head);
+
+  const rotor = new THREE.Group();
+  rotor.position.set(-0.62 * dims.scale, dims.motorY, 0);
+  const hub = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.rotorHubR, dims.rotorHubR, dims.rotorHubR, 14),
+    mats.hardChrome
+  );
+  hub.rotation.z = Math.PI / 2;
+  rotor.add(hub);
+  for (let b = 0; b < 4; b++) {
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.03 * dims.scale, dims.motorR * 1.45, dims.rotorBladeW),
+      mats.safetyAmber
+    );
+    blade.rotation.x = (b * Math.PI) / 4;
+    rotor.add(blade);
+  }
+  root.add(rotor);
+  rig.rotor = rotor;
+
+  return {
+    explodeLift: 0.55,
+    selectionRadius: 0.88 * dims.scale,
+    parametricScale: dims.scale,
+  };
+};
+
+const mapMotorGeometry: ComponentGeometryMapper = ({ comp, mats, rig }) => {
+  const dims = computeMotorGeometryParams(comp);
+  const { root } = rig;
+
+  const base = new THREE.Mesh(
+    new THREE.BoxGeometry(0.9 * dims.scale, dims.baseH, 0.7 * dims.scale),
+    mats.castIron
+  );
+  base.position.set(0, dims.baseH / 2, 0);
+  root.add(base);
+
+  const casing = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.casingR, dims.casingR, dims.casingL, 24),
+    mats.hydraulicBlue
+  );
+  casing.rotation.z = Math.PI / 2;
+  casing.position.set(dims.casingX, dims.casingY, 0);
+  casing.userData.partRole = 'motorCasing';
+  root.add(casing);
+
+  const rotor = new THREE.Group();
+  rotor.position.set(0.36 * dims.scale, dims.casingY, 0);
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.shaftR, dims.shaftR, dims.shaftL, 16),
+    mats.hardChrome
+  );
+  shaft.rotation.z = Math.PI / 2;
+  rotor.add(shaft);
+
+  const wheel = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.wheelR, dims.wheelR, dims.wheelT, 24),
+    mats.anodizedAluminum
+  );
+  wheel.rotation.z = Math.PI / 2;
+  wheel.position.set(dims.shaftL * 0.42, 0, 0);
+  rotor.add(wheel);
+
+  const stripe = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.wheelT * 1.25, dims.wheelR * 1.72, 0.06 * dims.scale),
+    mats.safetyAmber
+  );
+  stripe.position.set(dims.shaftL * 0.44, 0, 0);
+  rotor.add(stripe);
+
+  root.add(rotor);
+  rig.rotor = rotor;
+
+  return {
+    explodeLift: 0.85,
+    selectionRadius: 0.78 * dims.scale,
+    parametricScale: dims.scale,
+  };
+};
+
+const mapSilencerGeometry: ComponentGeometryMapper = ({ mats, rig }) => {
+  const { root } = rig;
+  const hexBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.24, 6), mats.brassFitting);
+  hexBase.position.set(0, 0.12, 0);
+  const porousCone = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.1, 0.15, 0.36, 18),
+    mats.sinteredBronze
+  );
+  porousCone.position.set(0, 0.42, 0);
+  const topCap = new THREE.Mesh(
+    new THREE.SphereGeometry(0.1, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+    mats.sinteredBronze
+  );
+  topCap.position.set(0, 0.6, 0);
+  root.add(hexBase, porousCone, topCap);
+
+  return {
+    explodeLift: 0.4,
+    selectionRadius: 0.45,
+  };
+};
+
+const mapDrainTankGeometry: ComponentGeometryMapper = ({ comp, mats, rig }) => {
+  const dims = computeTankGeometryParams(comp);
+  const { root } = rig;
+
+  const footGeo = new THREE.BoxGeometry(dims.footW, dims.footH, dims.tankD + 0.04 * dims.scale);
+  const fL = new THREE.Mesh(footGeo, mats.darkSteel);
+  fL.position.set(-dims.tankW * 0.41, dims.footH / 2, 0);
+  const fR = new THREE.Mesh(footGeo.clone(), mats.darkSteel);
+  fR.position.set(dims.tankW * 0.41, dims.footH / 2, 0);
+  root.add(fL, fR);
+
+  const tankBack = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.tankW, dims.tankH, dims.tankD - 0.06 * dims.scale),
+    mats.castIron
+  );
+  tankBack.position.set(0, dims.footH + dims.tankH / 2, -0.04 * dims.scale);
+  tankBack.userData.partRole = 'tankBody';
+  root.add(tankBack);
+
+  const lidCenterY = dims.lidY - dims.lidH / 2;
+  const lid = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.tankW + 0.06 * dims.scale, dims.lidH, dims.tankD + 0.1 * dims.scale),
+    mats.anodizedAluminum
+  );
+  lid.position.set(0, lidCenterY, 0);
+  const breather = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.breatherR, dims.breatherR, dims.breatherH, 16),
+    mats.safetyAmber
+  );
+  breather.position.set(-dims.tankW * 0.3, dims.lidY + dims.breatherH / 2, 0);
+  root.add(lid, breather);
+
+  const glass = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.tankW * 0.78, dims.tankH * 0.76, 0.04 * dims.scale),
+    mats.polycarbonateGlass
+  );
+  glass.position.set(0, dims.footH + dims.tankH / 2, dims.tankD / 2);
+  glass.renderOrder = 2;
+  root.add(glass);
+
+  const oilMaxH = dims.tankH * 0.7;
+  const oilBaseY = dims.footH + dims.tankH * 0.14;
+  const oilMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.tankW * 0.72, oilMaxH, 0.08 * dims.scale),
+    mats.hydraulicOil
+  );
+  oilMesh.position.set(0, oilBaseY + oilMaxH / 2, dims.tankD / 2 - 0.05 * dims.scale);
+  root.add(oilMesh);
+  rig.oilMesh = oilMesh;
+  rig.oilMaxH = oilMaxH;
+  rig.oilBaseY = oilBaseY;
+
+  return {
+    explodeLift: 0.25,
+    selectionRadius: 0.85 * dims.scale,
+    parametricScale: dims.scale,
+  };
+};
+
+const mapAccumulatorGeometry: ComponentGeometryMapper = ({ comp, mats, rig }) => {
+  const dims = computeAccumulatorGeometryParams(comp);
+  const { root } = rig;
+
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.shellR * 1.15, dims.shellR * 1.28, dims.baseH, 20),
+    mats.darkSteel
+  );
+  base.position.set(0, dims.baseH / 2, 0);
+  const neck = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.neckR, dims.neckR, dims.neckH, 14),
+    mats.brassFitting
+  );
+  neck.position.set(0, dims.neckY, 0);
+  root.add(base, neck);
+
+  const shellBaseY = dims.baseH + dims.neckH;
+  const shell = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.shellR, dims.shellR, dims.shellH, 24),
+    mats.polycarbonateGlass
+  );
+  shell.position.set(0, shellBaseY + dims.shellH / 2, 0);
+  shell.renderOrder = 2;
+  shell.userData.partRole = 'accumulatorShell';
+
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(dims.shellR, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+    mats.hydraulicBlue
+  );
+  dome.position.set(0, shellBaseY + dims.shellH, 0);
+
+  const gasValve = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.gasValveR, dims.gasValveR, dims.gasValveH, 12),
+    mats.brassFitting
+  );
+  gasValve.position.set(0, shellBaseY + dims.shellH + dims.shellR + dims.gasValveH / 2, 0);
+  root.add(shell, dome, gasValve);
+
+  const oilMaxH = dims.shellH * 0.92;
+  const oilBaseY = shellBaseY + 0.01;
+  const oilMesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.shellR * 0.82, dims.shellR * 0.82, oilMaxH, 20),
+    mats.hydraulicOil
+  );
+  oilMesh.position.set(0, oilBaseY + oilMaxH / 2, 0);
+  oilMesh.scale.y = 0.02;
+  root.add(oilMesh);
+  rig.oilMesh = oilMesh;
+  rig.oilMaxH = oilMaxH;
+  rig.oilBaseY = oilBaseY;
+
+  return {
+    explodeLift: 0.7,
+    selectionRadius: 0.65 * dims.scale,
+    parametricScale: dims.scale,
+  };
+};
+
+const mapGaugeGeometry: ComponentGeometryMapper = ({ mats, rig, ownedMaterials }) => {
+  const { root } = rig;
+
+  const stemBase = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.32), mats.brassFitting);
+  stemBase.position.set(0, 0.08, 0);
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.28, 12), mats.brassFitting);
+  stem.position.set(0, 0.28, 0);
+  root.add(stemBase, stem);
+
+  const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.16, 28), mats.hardChrome);
+  bezel.rotation.x = Math.PI / 2;
+  bezel.position.set(0, 0.68, 0);
+  root.add(bezel);
+
+  const dialMat = new THREE.MeshStandardMaterial({
+    map: mats.gaugeDialTex,
+    roughness: 0.4,
+    metalness: 0.05,
+  });
+  ownedMaterials.push(dialMat);
+  const dialFace = new THREE.Mesh(new THREE.CircleGeometry(0.28, 28), dialMat);
+  dialFace.position.set(0, 0.68, 0.084);
+  root.add(dialFace);
+
+  const needlePivot = new THREE.Group();
+  needlePivot.position.set(0, 0.68, 0.095);
+  const needleMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.3,
+    roughness: 0.3,
+  });
+  ownedMaterials.push(needleMat);
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.22, 0.015), needleMat);
+  blade.position.set(0, 0.085, 0);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.025, 14), mats.darkSteel);
+  cap.rotation.x = Math.PI / 2;
+  needlePivot.add(blade, cap);
+  needlePivot.rotation.z = THREE.MathUtils.degToRad(135);
+  root.add(needlePivot);
+  rig.needle = needlePivot;
+
+  return {
+    explodeLift: 0.9,
+    selectionRadius: 0.55,
+  };
+};
+
+const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedMaterials }) => {
+  const dims = computeDinModuleGeometryParams(comp);
+  const { root } = rig;
+
+  // 35mm DIN top-hat mounting rail profile + slotted wire-duct collar rail
+  const railBase = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.railW + 0.12, 0.035, dims.housingD * 0.76),
+    mats.anodizedAluminum
+  );
+  railBase.position.set(0, 0.0175, 0);
+  const railLipFront = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.railW + 0.12, 0.045, 0.05),
+    mats.hardChrome
+  );
+  railLipFront.position.set(0, 0.055, dims.housingD * 0.34);
+  const railLipBack = railLipFront.clone();
+  railLipBack.position.z = -dims.housingD * 0.34;
+  root.add(railBase, railLipFront, railLipBack);
+
+  // Subtle slotted gray wire-duct channel lip in front of DIN rail modules
+  const ductTray = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.railW + 0.06, 0.06, 0.11),
+    mats.castIron
+  );
+  ductTray.position.set(0, 0.03, dims.housingD * 0.56);
+  root.add(ductTray);
+
+  if (dims.isGroundLug) {
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW, dims.housingH, dims.housingD),
+      mats.castIron
+    );
+    housing.position.set(0, 0.08 + dims.housingH / 2, 0);
+    const busStrip = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, 0.14), mats.brassFitting);
+    busStrip.position.set(0, dims.topY + 0.015, 0);
+    root.add(housing, busStrip);
+    return { explodeLift: 0.55, selectionRadius: Math.max(0.55, dims.railW * 0.65) };
+  }
+
+  // +24V / 0V IEC DIN-Rail Distribution Bus Bars
+  if (comp.type === 'rail_24v' || comp.type === 'rail_0v') {
+    const is24 = comp.type === 'rail_24v';
+    const busHousingMat = is24 ? mats.terminalRed : mats.hydraulicBlue;
+    const body = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW, dims.housingH, dims.housingD),
+      busHousingMat
+    );
+    body.position.set(0, 0.08 + dims.housingH / 2, 0);
+    const copperBus = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW * 0.92, 0.035, 0.09),
+      mats.brassFitting
+    );
+    copperBus.position.set(0, dims.topY + 0.015, 0);
+    root.add(body, copperBus);
+    return { explodeLift: 0.55, selectionRadius: Math.max(0.85, dims.railW * 0.55) };
+  }
+
+  // Compact Industrial PLC (8 DI / 8 DO) Chassis with live individual I0.x & Q0.x LEDs
+  if (comp.type === 'plc_8i8o') {
+    const chassis = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW, dims.housingH, dims.housingD),
+      mats.dinRailBody
+    );
+    chassis.position.set(0, 0.08 + dims.housingH / 2, 0);
+    const facePlate = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW * 0.94, dims.housingH * 0.72, 0.04),
+      mats.darkSteel
+    );
+    facePlate.position.set(0, 0.08 + dims.housingH * 0.52, dims.housingD / 2 + 0.01);
+    const ventStrip = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW * 0.9, 0.04, dims.housingD * 0.2),
+      mats.anodizedAluminum
+    );
+    ventStrip.position.set(0, dims.topY + 0.015, 0);
+    root.add(chassis, facePlate, ventStrip);
+
+    // Master RUN LED
+    const runLedMat = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x059669,
+      emissiveIntensity: 0.9,
+      roughness: 0.2,
+    });
+    ownedMaterials.push(runLedMat);
+    rig.statusLedMat = runLedMat;
+    const runLed = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.03, 12), runLedMat);
+    runLed.rotation.x = Math.PI / 2;
+    runLed.position.set(-dims.housingW * 0.42, 0.08 + dims.housingH * 0.55, dims.housingD / 2 + 0.032);
+    root.add(runLed);
+
+    // Individual I0.0..I0.7 (top row) and Q0.0..Q0.7 (bottom row) status LEDs
+    const inMats: Record<string, THREE.MeshStandardMaterial> = {};
+    const outMats: Record<string, THREE.MeshStandardMaterial> = {};
+    for (let i = 0; i < 8; i++) {
+      const lx = -dims.housingW * 0.34 + i * ((dims.housingW * 0.74) / 7);
+      const inMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+        roughness: 0.25,
+      });
+      const outMat = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+        roughness: 0.25,
+      });
+      ownedMaterials.push(inMat, outMat);
+      inMats[`I0.${i}`] = inMat;
+      outMats[`Q0.${i}`] = outMat;
+
+      const ledIn = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.035), inMat);
+      ledIn.position.set(lx, 0.08 + dims.housingH * 0.7, dims.housingD / 2 + 0.032);
+      const ledOut = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.035), outMat);
+      ledOut.position.set(lx, 0.08 + dims.housingH * 0.36, dims.housingD / 2 + 0.032);
+      root.add(ledIn, ledOut);
+    }
+    rig.plcInputLedMats = inMats;
+    rig.plcOutputLedMats = outMats;
+    return { explodeLift: 0.65, selectionRadius: Math.max(1.15, dims.railW * 0.58) };
+  }
+
+  // Clear-Housing Ice-Cube Relay (visible internal copper coil & brass contacts)
+  if (comp.type === 'relay') {
+    const socket = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW, 0.18, dims.housingD),
+      mats.dinRailBody
+    );
+    socket.position.set(0, 0.08 + 0.09, 0);
+    const coil = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.13, 0.13, 0.26, 16),
+      mats.brassFitting
+    );
+    coil.position.set(-0.08, 0.08 + 0.3, 0);
+    const armature = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.24, 0.16),
+      mats.hardChrome
+    );
+    armature.position.set(0.14, 0.08 + 0.3, 0);
+    const clearCase = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW * 0.9, dims.housingH * 0.72, dims.housingD * 0.88),
+      mats.polycarbonateGlass
+    );
+    clearCase.position.set(0, 0.08 + 0.18 + (dims.housingH * 0.72) / 2, 0);
+    clearCase.renderOrder = 2;
+
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+    });
+    ownedMaterials.push(ledMat);
+    rig.statusLedMat = ledMat;
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 10), ledMat);
+    led.position.set(0.22, 0.08 + dims.housingH * 0.78, dims.housingD * 0.35);
+    root.add(socket, coil, armature, clearCase, led);
+    return { explodeLift: 0.6, selectionRadius: Math.max(0.55, dims.railW * 0.68) };
+  }
+
+  // Red Mushroom E-Stop Safety Box
+  if (comp.type === 'estop_nc') {
+    const box = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW, dims.housingH * 0.75, dims.housingD),
+      mats.safetyAmber
+    );
+    box.position.set(0, 0.08 + (dims.housingH * 0.75) / 2, 0);
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.2, 0.06, 20),
+      mats.darkSteel
+    );
+    collar.position.set(0, 0.08 + dims.housingH * 0.75 + 0.03, 0);
+
+    const capGroup = new THREE.Group();
+    capGroup.position.set(0, 0.08 + dims.housingH * 0.75 + 0.14, 0);
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.12, 14), mats.hardChrome);
+    stem.position.set(0, -0.05, 0);
+    const mushroom = new THREE.Mesh(
+      new THREE.SphereGeometry(0.22, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      mats.terminalRed
+    );
+    mushroom.position.set(0, 0.02, 0);
+    capGroup.add(stem, mushroom);
+    rig.estopCap = capGroup;
+    root.add(box, collar, capGroup);
+    return { explodeLift: 0.6, selectionRadius: Math.max(0.55, dims.railW * 0.68) };
+  }
+
+  // Magnetic Reed / Limit Switch Sensor Block
+  if (comp.type === 'limit_switch_no' || comp.type === 'limit_switch_nc') {
+    const sensorBody = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW * 0.78, dims.housingH * 0.62, dims.housingD * 0.66),
+      mats.darkSteel
+    );
+    sensorBody.position.set(0, 0.08 + (dims.housingH * 0.62) / 2, 0);
+    const sensingFace = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.1, 0.1, 0.06, 16),
+      mats.hydraulicBlue
+    );
+    sensingFace.rotation.x = Math.PI / 2;
+    sensingFace.position.set(0, 0.08 + dims.housingH * 0.34, dims.housingD * 0.36);
+
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+    });
+    ownedMaterials.push(ledMat);
+    rig.statusLedMat = ledMat;
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.065, 14, 10), ledMat);
+    led.position.set(dims.housingW * 0.22, 0.08 + dims.housingH * 0.62 + 0.03, 0);
+    root.add(sensorBody, sensingFace, led);
+    return { explodeLift: 0.6, selectionRadius: Math.max(0.55, dims.railW * 0.65) };
+  }
+
+  // Standard DIN-Rail Electrical / Switch / Lamp / Solenoid / Logic Modules
+  const housing = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.housingW, dims.housingH, dims.housingD),
+    mats.dinRailBody
+  );
+  housing.position.set(0, 0.08 + dims.housingH / 2, 0);
+  root.add(housing);
+
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  ownedMaterials.push(ledMat);
+  rig.statusLedMat = ledMat;
+
+  if (comp.type === 'lamp') {
+    const bezel = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.21, 0.23, 0.08, 22),
+      mats.hardChrome
+    );
+    bezel.position.set(0, dims.topY + 0.04, 0);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.18, 22, 16), ledMat);
+    dome.position.set(0, dims.topY + 0.1, 0);
+    root.add(bezel, dome);
+  } else {
+    const ledBar = new THREE.Mesh(new THREE.BoxGeometry(dims.housingW * 0.48, 0.09, 0.08), ledMat);
+    ledBar.position.set(0, 0.08 + dims.housingH * 0.72, dims.housingD / 2 + 0.015);
+    root.add(ledBar);
+  }
+
+  if (
+    comp.type === 'switch_toggle' ||
+    comp.type === 'switch_push' ||
+    comp.type === 'switch_push_nc'
+  ) {
+    const collar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.11, 0.06, 16),
+      mats.hardChrome
+    );
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 0.34, dims.housingD / 2 + 0.02);
+    const leverPivot = new THREE.Group();
+    leverPivot.position.set(0, 0.34, dims.housingD / 2 + 0.03);
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.04, 0.26, 12), mats.hardChrome);
+    stick.rotation.x = Math.PI / 2;
+    stick.position.set(0, 0, 0.12);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.065, 14, 12), mats.safetyAmber);
+    tip.position.set(0, 0, 0.25);
+    leverPivot.add(stick, tip);
+    root.add(collar, leverPivot);
+    rig.lever = leverPivot;
+  }
+
+  return {
+    explodeLift: 0.6,
+    selectionRadius: Math.max(0.55, dims.railW * 0.68),
+  };
+};
+
+const mapInlineManifoldGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedMaterials }) => {
+  const dims = computeInlineBlockGeometryParams(comp);
+  const { root } = rig;
+
+  const block = new THREE.Mesh(
+    new THREE.BoxGeometry(dims.blockW, dims.blockH, dims.blockD),
+    mats.anodizedAluminum
+  );
+  block.position.set(0, dims.centerY, 0);
+  block.userData.partRole = 'inlineBlock';
+
+  const bonnet = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.bonnetTopR, dims.bonnetBotR, dims.bonnetH, 18),
+    mats.castIron
+  );
+  bonnet.position.set(0, dims.blockH + dims.bonnetH / 2, 0);
+
+  const knob = new THREE.Mesh(
+    new THREE.CylinderGeometry(dims.knobR, dims.knobR, dims.knobH, 16),
+    mats.safetyAmber
+  );
+  knob.position.set(0, dims.blockH + dims.bonnetH + dims.knobH / 2, 0);
+  root.add(block, bonnet, knob);
+
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    roughness: 0.3,
+  });
+  ownedMaterials.push(ledMat);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(dims.bonnetTopR * 1.06, 0.025 * dims.scale, 10, 20),
+    ledMat
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.set(0, dims.blockH + 0.02 * dims.scale, 0);
+  root.add(ring);
+  rig.statusLedMat = ledMat;
+
+  return {
+    explodeLift: 0.7,
+    selectionRadius: Math.max(0.68, dims.blockW * 0.75),
+    parametricScale: dims.scale,
+  };
+};
+
+/**
+ * Dynamic geometry mapping registry assigning every catalog component type to its
+ * specialized parametric Three.js geometry builder.
+ */
+export const COMPONENT_GEOMETRY_MAPPERS: Record<string, ComponentGeometryMapper> = (() => {
+  const registry: Record<string, ComponentGeometryMapper> = {};
+  for (const def of SYMBOL_LIST) {
+    const id = def.id;
+    if (CYLINDER_TYPES.has(id)) {
+      registry[id] = mapCylinderGeometry;
+    } else if (DIRECTIONAL_VALVE_TYPES.has(id)) {
+      registry[id] = mapDirectionalValveGeometry;
+    } else if (PRESSURE_SOURCE_TYPES.has(id)) {
+      registry[id] = mapPressureSourceGeometry;
+    } else if (MOTOR_TYPES.has(id)) {
+      registry[id] = mapMotorGeometry;
+    } else if (id === 'silencer') {
+      registry[id] = mapSilencerGeometry;
+    } else if (DRAIN_TYPES.has(id)) {
+      registry[id] = mapDrainTankGeometry;
+    } else if (id === 'accumulator') {
+      registry[id] = mapAccumulatorGeometry;
+    } else if (GAUGE_TYPES.has(id)) {
+      registry[id] = mapGaugeGeometry;
+    } else if (ELECTRICAL_TYPES.has(id) || DIGITAL_TYPES.has(id)) {
+      registry[id] = mapDinModuleGeometry;
+    } else {
+      registry[id] = mapInlineManifoldGeometry;
+    }
+  }
+  return registry;
+})();
+
+/** Resolves the dynamic geometry mapper for any component type (with safe inline-manifold fallback). */
+export function resolveComponentGeometryMapper(compType: string): ComponentGeometryMapper {
+  return COMPONENT_GEOMETRY_MAPPERS[compType] ?? mapInlineManifoldGeometry;
+}
+
+/** Registers or overrides a dynamic 3D geometry mapper for a component type at runtime. */
+export function registerComponentGeometryMapper(
+  compType: string,
+  mapper: ComponentGeometryMapper
+): void {
+  COMPONENT_GEOMETRY_MAPPERS[compType] = mapper;
+}
+
+// ============================================================================
+// Main Assembly & Hose Builders
+// ============================================================================
+
+/**
+ * Builds a grounded (bottom-center pivot y=0), multi-part parametric industrial 3D assembly
+ * through the dynamic geometry mapping registry, with exact per-port 3D fittings & anchor
+ * transforms corresponding to a 2D circuit component.
  */
 export function buildComponentAssembly3D(
   comp: CircuitComponent,
@@ -94,500 +1612,104 @@ export function buildComponentAssembly3D(
   const root = new THREE.Group();
   const basePos = schematicToWorldXZ(comp, centerX, centerY);
   root.position.copy(basePos);
+  // 2D schematic clockwise degrees map directly to clockwise top-down rotation around +Y in Three.js XZ
   root.rotation.y = -THREE.MathUtils.degToRad(comp.rotation || 0);
 
   const ownedMaterials: THREE.Material[] = [];
+  const portMap = getComponentPortMap3D(comp);
+  const portAnchors: Record<string, PortAnchor3D> = {};
+  for (const spec of portMap.portList) {
+    const anchor: PortAnchor3D = {
+      pos: spec.tipPos.clone(),
+      dir: spec.outwardDir.clone(),
+    };
+    portAnchors[spec.label] = anchor;
+    portAnchors[spec.key] = anchor;
+  }
+
+  const placeholderRing = createSelectionRing(0.75, mats);
+  const placeholderCollRing = createCollisionRing(0.75, mats);
+  const placeholderWire = new THREE.LineSegments(new THREE.BufferGeometry(), mats.collisionWireMat);
+  placeholderWire.userData.isHelperOverlay = true;
+
   const rig: ComponentRig3D = {
     compId: comp.id,
     compType: comp.type,
     root,
     basePos: basePos.clone(),
     explodeLift: 0.4,
-    portAnchor: new THREE.Vector3(0, 0.35, 0),
-    selectionRing: createSelectionRing(0.75, mats),
+    portAnchor: portMap.fallbackAnchor.pos.clone(),
+    portAnchors,
+    portMap,
+    selectionRing: placeholderRing,
+    collisionRing: placeholderCollRing,
+    collisionBox: placeholderWire,
     ownedMaterials,
   };
 
-  if (CYLINDER_TYPES.has(comp.type)) {
-    rig.explodeLift = 1.05;
-    rig.portAnchor.set(0, 0.42, 0.24);
-    rig.selectionRing = createSelectionRing(1.05, mats);
-
-    // 1. Mounting base saddle
-    const saddle = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.14, 0.62), mats.castIron);
-    saddle.position.set(0, 0.07, 0);
-    root.add(saddle);
-
-    // 2. Anodized cylinder barrel
-    const barrel = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.24, 1.32, 24),
-      mats.anodizedAluminum
-    );
-    barrel.rotation.z = Math.PI / 2;
-    barrel.position.set(-0.08, 0.42, 0);
-    root.add(barrel);
-
-    // 3. Machined front & rear square end-caps
-    const capGeo = new THREE.BoxGeometry(0.14, 0.56, 0.56);
-    const rearCap = new THREE.Mesh(capGeo, mats.hydraulicBlue);
-    rearCap.position.set(-0.74, 0.42, 0);
-    const frontCap = new THREE.Mesh(capGeo, mats.hydraulicBlue);
-    frontCap.position.set(0.58, 0.42, 0);
-    root.add(rearCap, frontCap);
-
-    // 4. Four stainless tie-rods connecting the end caps
-    const rodGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.46, 10);
-    const offsets: Array<[number, number]> = [
-      [0.21, 0.21],
-      [0.21, -0.21],
-      [-0.21, 0.21],
-      [-0.21, -0.21],
-    ];
-    for (const [oy, oz] of offsets) {
-      const tie = new THREE.Mesh(rodGeo, mats.darkSteel);
-      tie.rotation.z = Math.PI / 2;
-      tie.position.set(-0.08, 0.42 + oy, oz);
-      root.add(tie);
-    }
-
-    // 5. Brass hydraulic port fittings A & B
-    const fitGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.14, 12);
-    const portA = new THREE.Mesh(fitGeo, mats.brassFitting);
-    portA.position.set(-0.74, 0.75, 0);
-    const portB = new THREE.Mesh(fitGeo, mats.brassFitting);
-    portB.position.set(0.58, 0.75, 0);
-    root.add(portA, portB);
-
-    // 6. Sliding hard-chrome piston rod + clevis eye
-    const pistonRod = new THREE.Group();
-    pistonRod.position.set(0.58, 0.42, 0);
-
-    const shaft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.095, 0.095, 1.05, 20),
-      mats.hardChrome
-    );
-    shaft.rotation.z = Math.PI / 2;
-    shaft.position.set(0.28, 0, 0);
-    pistonRod.add(shaft);
-
-    const clevis = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.24, 0.22), mats.safetyAmber);
-    clevis.position.set(0.84, 0, 0);
-    pistonRod.add(clevis);
-
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.28, 12), mats.darkSteel);
-    pin.rotation.x = Math.PI / 2;
-    pin.position.set(0.86, 0, 0);
-    pistonRod.add(pin);
-
-    root.add(pistonRod);
-    rig.pistonRod = pistonRod;
-    rig.pistonTravel = 0.72;
-  } else if (DIRECTIONAL_VALVE_TYPES.has(comp.type)) {
-    rig.explodeLift = 0.65;
-    rig.portAnchor.set(0, 0.46, 0);
-    rig.selectionRing = createSelectionRing(0.82, mats);
-
-    // 1. Machined manifold subplate
-    const subplate = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.16, 0.72), mats.anodizedAluminum);
-    subplate.position.set(0, 0.08, 0);
-    root.add(subplate);
-
-    // 2. Cast-iron directional valve block
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.42, 0.56), mats.castIron);
-    body.position.set(0, 0.37, 0);
-    root.add(body);
-
-    // 3. Top brass port bosses
-    const portGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.12, 12);
-    for (const px of [-0.22, 0.22]) {
-      const p = new THREE.Mesh(portGeo, mats.brassFitting);
-      p.position.set(px, 0.63, 0);
-      root.add(p);
-    }
-
-    // 4. Dual industrial solenoid coil housings + live indicator LEDs
-    const solMatA = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
-      metalness: 0.3,
-      roughness: 0.45,
-    });
-    const solMatB = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
-      metalness: 0.3,
-      roughness: 0.45,
-    });
-    ownedMaterials.push(solMatA, solMatB);
-
-    const coilA = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.38), mats.darkSteel);
-    coilA.position.set(-0.58, 0.37, 0);
-    const ledA = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.16), solMatA);
-    ledA.position.set(-0.58, 0.57, 0);
-    root.add(coilA, ledA);
-
-    const coilB = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.34, 0.38), mats.darkSteel);
-    coilB.position.set(0.58, 0.37, 0);
-    const ledB = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.16), solMatB);
-    ledB.position.set(0.58, 0.57, 0);
-    root.add(coilB, ledB);
-
-    // 5. Visible sliding chrome spool indicator bar across front face
-    const spool = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.08), mats.safetyAmber);
-    spool.position.set(0, 0.37, 0.31);
-    root.add(spool);
-
-    rig.spool = spool;
-    rig.solenoidMatA = solMatA;
-    rig.solenoidMatB = solMatB;
-  } else if (PRESSURE_SOURCE_TYPES.has(comp.type)) {
-    rig.explodeLift = 0.55;
-    rig.portAnchor.set(0.28, 0.52, 0);
-    rig.selectionRing = createSelectionRing(0.88, mats);
-
-    // 1. Heavy steel skid base
-    const skid = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.12, 0.78), mats.darkSteel);
-    skid.position.set(0, 0.06, 0);
-    root.add(skid);
-
-    // 2. Electric motor housing (blue enamel) + cooling fins
-    const motorShell = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.32, 0.68, 24),
-      mats.hydraulicBlue
-    );
-    motorShell.rotation.z = Math.PI / 2;
-    motorShell.position.set(-0.24, 0.44, 0);
-    root.add(motorShell);
-
-    const finGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.03, 24);
-    for (let i = -2; i <= 2; i++) {
-      const fin = new THREE.Mesh(finGeo, mats.hydraulicBlue);
-      fin.rotation.z = Math.PI / 2;
-      fin.position.set(-0.24 + i * 0.12, 0.44, 0);
-      root.add(fin);
-    }
-
-    // 3. Bell housing + gear pump head
-    const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.22, 18), mats.anodizedAluminum);
-    bell.rotation.z = Math.PI / 2;
-    bell.position.set(0.21, 0.44, 0);
-    root.add(bell);
-
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.42), mats.castIron);
-    head.position.set(0.46, 0.44, 0);
-    root.add(head);
-
-    // 4. Brass discharge flange
-    const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.18, 12), mats.brassFitting);
-    flange.position.set(0.46, 0.72, 0);
-    root.add(flange);
-
-    // 5. Spinning rear cooling fan rotor
-    const rotor = new THREE.Group();
-    rotor.position.set(-0.62, 0.44, 0);
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 14), mats.hardChrome);
-    hub.rotation.z = Math.PI / 2;
-    rotor.add(hub);
-    for (let b = 0; b < 4; b++) {
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.46, 0.08), mats.safetyAmber);
-      blade.rotation.x = (b * Math.PI) / 4;
-      rotor.add(blade);
-    }
-    root.add(rotor);
-    rig.rotor = rotor;
-  } else if (MOTOR_TYPES.has(comp.type)) {
-    rig.explodeLift = 0.85;
-    rig.portAnchor.set(0, 0.56, 0);
-    rig.selectionRing = createSelectionRing(0.78, mats);
-
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.12, 0.7), mats.castIron);
-    base.position.set(0, 0.06, 0);
-    root.add(base);
-
-    const casing = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.56, 24), mats.hydraulicBlue);
-    casing.rotation.z = Math.PI / 2;
-    casing.position.set(-0.08, 0.46, 0);
-    root.add(casing);
-
-    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.14, 12), mats.brassFitting);
-    p1.position.set(-0.18, 0.84, 0);
-    const p2 = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.14, 12), mats.brassFitting);
-    p2.position.set(0.04, 0.84, 0);
-    root.add(p1, p2);
-
-    // Rotating output shaft + slotted indicator flywheel
-    const rotor = new THREE.Group();
-    rotor.position.set(0.36, 0.46, 0);
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.34, 16), mats.hardChrome);
-    shaft.rotation.z = Math.PI / 2;
-    rotor.add(shaft);
-
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 24), mats.anodizedAluminum);
-    wheel.rotation.z = Math.PI / 2;
-    wheel.position.set(0.14, 0, 0);
-    rotor.add(wheel);
-
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, 0.06), mats.safetyAmber);
-    stripe.position.set(0.15, 0, 0);
-    rotor.add(stripe);
-
-    root.add(rotor);
-    rig.rotor = rotor;
-  } else if (DRAIN_TYPES.has(comp.type)) {
-    rig.explodeLift = 0.25;
-    rig.portAnchor.set(0, 0.78, 0);
-    rig.selectionRing = createSelectionRing(0.85, mats);
-
-    // 1. Tank feet
-    const footGeo = new THREE.BoxGeometry(0.16, 0.08, 0.76);
-    const fL = new THREE.Mesh(footGeo, mats.darkSteel);
-    fL.position.set(-0.46, 0.04, 0);
-    const fR = new THREE.Mesh(footGeo, mats.darkSteel);
-    fR.position.set(0.46, 0.04, 0);
-    root.add(fL, fR);
-
-    // 2. Structural tank chassis (back/bottom/sides)
-    const tankBack = new THREE.Mesh(new THREE.BoxGeometry(1.12, 0.68, 0.68), mats.castIron);
-    tankBack.position.set(0, 0.42, -0.06);
-    root.add(tankBack);
-
-    // 3. Top cover plate + filler breather cap + return fitting
-    const lid = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.08, 0.84), mats.anodizedAluminum);
-    lid.position.set(0, 0.78, 0);
-    const breather = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.14, 16), mats.safetyAmber);
-    breather.position.set(-0.34, 0.88, 0);
-    const retPort = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.14, 12), mats.brassFitting);
-    retPort.position.set(0.26, 0.88, 0);
-    root.add(lid, breather, retPort);
-
-    // 4. Translucent front sight window + live amber hydraulic oil column
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.52, 0.04), mats.polycarbonateGlass);
-    glass.position.set(0, 0.42, 0.36);
-    glass.renderOrder = 2;
-    root.add(glass);
-
-    const oilMaxH = 0.48;
-    const oilMesh = new THREE.Mesh(new THREE.BoxGeometry(0.82, oilMaxH, 0.08), mats.hydraulicOil);
-    oilMesh.position.set(0, 0.18 + oilMaxH / 2, 0.31);
-    root.add(oilMesh);
-    rig.oilMesh = oilMesh;
-    rig.oilMaxH = oilMaxH;
-    rig.oilBaseY = 0.18;
-  } else if (comp.type === 'accumulator') {
-    rig.explodeLift = 0.7;
-    rig.portAnchor.set(0, 0.25, 0);
-    rig.selectionRing = createSelectionRing(0.65, mats);
-
-    // Forged mounting base + brass port
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.14, 20), mats.darkSteel);
-    base.position.set(0, 0.07, 0);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.14, 14), mats.brassFitting);
-    neck.position.set(0, 0.2, 0);
-    root.add(base, neck);
-
-    // Cutaway translucent pressure shell + top dome cap
-    const shell = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.28, 0.28, 0.84, 24),
-      mats.polycarbonateGlass
-    );
-    shell.position.set(0, 0.68, 0);
-    shell.renderOrder = 2;
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.28, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-      mats.hydraulicBlue
-    );
-    dome.position.set(0, 1.1, 0);
-    const gasValve = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.12, 12), mats.brassFitting);
-    gasValve.position.set(0, 1.4, 0);
-    root.add(shell, dome, gasValve);
-
-    // Live compressed oil column inside accumulator
-    const oilMaxH = 0.78;
-    const oilMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.23, 0.23, oilMaxH, 20),
-      mats.hydraulicOil
-    );
-    oilMesh.position.set(0, 0.28 + oilMaxH / 2, 0);
-    oilMesh.scale.y = 0.02;
-    root.add(oilMesh);
-    rig.oilMesh = oilMesh;
-    rig.oilMaxH = oilMaxH;
-    rig.oilBaseY = 0.28;
-  } else if (GAUGE_TYPES.has(comp.type)) {
-    rig.explodeLift = 0.9;
-    rig.portAnchor.set(0, 0.2, 0);
-    rig.selectionRing = createSelectionRing(0.55, mats);
-
-    // Brass base block + vertical stem
-    const stemBase = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.32), mats.brassFitting);
-    stemBase.position.set(0, 0.08, 0);
-    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.28, 12), mats.brassFitting);
-    stem.position.set(0, 0.28, 0);
-    root.add(stemBase, stem);
-
-    // Chrome gauge bezel casing
-    const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.16, 28), mats.hardChrome);
-    bezel.rotation.x = Math.PI / 2;
-    bezel.position.set(0, 0.68, 0);
-    root.add(bezel);
-
-    // Procedural dial face (SRGBColorSpace)
-    const dialMat = new THREE.MeshStandardMaterial({
-      map: mats.gaugeDialTex,
-      roughness: 0.4,
-      metalness: 0.05,
-    });
-    ownedMaterials.push(dialMat);
-    const dialFace = new THREE.Mesh(new THREE.CircleGeometry(0.28, 28), dialMat);
-    dialFace.position.set(0, 0.68, 0.084);
-    root.add(dialFace);
-
-    // Live rotating needle pivot
-    const needlePivot = new THREE.Group();
-    needlePivot.position.set(0, 0.68, 0.095);
-    const needleMat = new THREE.MeshStandardMaterial({
-      color: 0xdc2626,
-      emissive: 0x7f1d1d,
-      emissiveIntensity: 0.3,
-      roughness: 0.3,
-    });
-    ownedMaterials.push(needleMat);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.22, 0.015), needleMat);
-    blade.position.set(0, 0.085, 0);
-    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.025, 14), mats.darkSteel);
-    cap.rotation.x = Math.PI / 2;
-    needlePivot.add(blade, cap);
-    needlePivot.rotation.z = THREE.MathUtils.degToRad(135);
-    root.add(needlePivot);
-    rig.needle = needlePivot;
-  } else if (ELECTRICAL_TYPES.has(comp.type) || DIGITAL_TYPES.has(comp.type)) {
-    rig.explodeLift = 0.6;
-    rig.portAnchor.set(0, 0.38, 0);
-    rig.selectionRing = createSelectionRing(0.65, mats);
-
-    // DIN-rail mounting base + industrial enclosure
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.08, 0.44), mats.anodizedAluminum);
-    rail.position.set(0, 0.04, 0);
-    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.56, 0.54), mats.dinRailBody);
-    housing.position.set(0, 0.36, 0);
-    root.add(rail, housing);
-
-    // Brass screw terminals on top
-    for (const tx of [-0.2, 0.2]) {
-      const term = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.08, 12), mats.brassFitting);
-      term.position.set(tx, 0.66, 0);
-      root.add(term);
-    }
-
-    // Status LED / pilot lamp dome
-    const ledMat = new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
-      roughness: 0.22,
-      metalness: 0.1,
-    });
-    ownedMaterials.push(ledMat);
-    rig.statusLedMat = ledMat;
-
-    if (comp.type === 'lamp') {
-      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.18, 20, 14), ledMat);
-      dome.position.set(0, 0.72, 0);
-      root.add(dome);
-    } else {
-      const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.09, 0.08), ledMat);
-      ledBar.position.set(0, 0.48, 0.28);
-      root.add(ledBar);
-    }
-
-    // Physical pivoting toggle lever for switches
-    if (
-      comp.type === 'switch_toggle' ||
-      comp.type === 'switch_push' ||
-      comp.type === 'switch_push_nc'
-    ) {
-      const leverPivot = new THREE.Group();
-      leverPivot.position.set(0, 0.34, 0.27);
-      const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.04, 0.26, 12), mats.hardChrome);
-      stick.rotation.x = Math.PI / 2;
-      stick.position.set(0, 0, 0.12);
-      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 12), mats.safetyAmber);
-      tip.position.set(0, 0, 0.25);
-      leverPivot.add(stick, tip);
-      root.add(leverPivot);
-      rig.lever = leverPivot;
-    }
-  } else {
-    // Relief, pressure reducer, throttle, check, filter, cooler, flow meter, etc.
-    rig.explodeLift = 0.7;
-    rig.portAnchor.set(0, 0.34, 0);
-    rig.selectionRing = createSelectionRing(0.68, mats);
-
-    const block = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.46, 0.52), mats.anodizedAluminum);
-    block.position.set(0, 0.23, 0);
-    const bonnet = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.19, 0.26, 18), mats.castIron);
-    bonnet.position.set(0, 0.58, 0);
-    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.1, 16), mats.safetyAmber);
-    knob.position.set(0, 0.75, 0);
-    root.add(block, bonnet, knob);
-
-    const pL = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.14, 12), mats.brassFitting);
-    pL.rotation.z = Math.PI / 2;
-    pL.position.set(-0.42, 0.24, 0);
-    const pR = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.14, 12), mats.brassFitting);
-    pR.rotation.z = Math.PI / 2;
-    pR.position.set(0.42, 0.24, 0);
-    root.add(pL, pR);
-
-    const ledMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      emissive: 0x000000,
-      emissiveIntensity: 0,
-      roughness: 0.3,
-    });
-    ownedMaterials.push(ledMat);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.025, 10, 20), ledMat);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.set(0, 0.48, 0);
-    root.add(ring);
-    rig.statusLedMat = ledMat;
+  // Dispatch through the dynamic geometry mapping system
+  const mapper = resolveComponentGeometryMapper(comp.type);
+  const mapped = mapper({ comp, mats, rig, ownedMaterials });
+  rig.explodeLift = mapped.explodeLift;
+  if (mapped.parametricScale !== undefined) {
+    rig.parametricScale = mapped.parametricScale;
   }
 
-  root.add(rig.selectionRing);
+  // Render every physical port fitting directly from the single-source-of-truth port map
+  for (const spec of portMap.portList) {
+    root.add(createPortFittingGroup(spec, mats));
+  }
+
+  // Replace placeholder overlays with exact-fit selection & collision overlays
+  placeholderRing.geometry.dispose();
+  placeholderCollRing.geometry.dispose();
+  placeholderWire.geometry.dispose();
+
+  rig.selectionRing = createSelectionRing(mapped.selectionRadius, mats);
+  rig.collisionRing = createCollisionRing(mapped.selectionRadius, mats);
+  rig.collisionBox = createCollisionWireBox(root, mats);
+
+  root.add(rig.selectionRing, rig.collisionRing, rig.collisionBox);
   enableShadows(root, true, true);
   rig.selectionRing.castShadow = false;
   rig.selectionRing.receiveShadow = false;
+  rig.collisionRing.castShadow = false;
+  rig.collisionRing.receiveShadow = false;
+  rig.collisionBox.castShadow = false;
+  rig.collisionBox.receiveShadow = false;
   tagPickable(root, comp.id);
 
   return rig;
 }
 
 /**
- * Builds smooth 3D arched hydraulic hoses / electrical cables (`TubeGeometry`) between
- * connected component assemblies so live pressure/energization colors flow across the 3D bench.
+ * Builds a smooth 3D arched hydraulic hose or electrical cable (`TubeGeometry`) directly
+ * from resolved world-space port anchors `{ pos, dir }` tracked in the 3D scene.
  */
-export function buildConnectionTube3D(
+export function buildConnectionTubeFromWorldAnchors(
   conn: CircuitConnection,
-  fromRig: ComponentRig3D,
-  toRig: ComponentRig3D,
+  startAnchor: PortAnchor3D,
+  endAnchor: PortAnchor3D,
   isElectrical: boolean,
-  isDigital: boolean
+  isDigital: boolean,
+  fromPortLabel?: string,
+  toPortLabel?: string
 ): ConnectionTube3D {
-  const start = fromRig.basePos.clone().add(fromRig.portAnchor);
-  const end = toRig.basePos.clone().add(toRig.portAnchor);
-  const dist = start.distanceTo(end);
-  const archHeight = Math.min(1.15, 0.22 + dist * 0.16);
+  const fLabel = fromPortLabel ?? conn.from_port;
+  const tLabel = toPortLabel ?? conn.to_port;
 
-  const mid1 = start.clone().lerp(end, 0.28);
-  mid1.y = Math.max(start.y, end.y) + archHeight;
-  const mid2 = start.clone().lerp(end, 0.72);
-  mid2.y = Math.max(start.y, end.y) + archHeight;
-
-  const curve = new THREE.CatmullRomCurve3([start, mid1, mid2, end]);
+  const routeStyle: 'fluid' | 'electrical' = isElectrical || isDigital ? 'electrical' : 'fluid';
+  const controlPts = buildHoseControlPoints3D(
+    startAnchor.pos,
+    startAnchor.dir,
+    endAnchor.pos,
+    endAnchor.dir,
+    0.08,
+    routeStyle
+  );
+  const curve = new THREE.CatmullRomCurve3(controlPts);
   const radius = isElectrical || isDigital ? 0.022 : 0.04;
-  const geo = new THREE.TubeGeometry(curve, 20, radius, 8, false);
+  const geo = new THREE.TubeGeometry(curve, 28, radius, 8, false);
 
   const domain = isDigital ? 'digital' : isElectrical ? 'electrical' : 'fluid';
   const baseColor =
@@ -606,8 +1728,85 @@ export function buildConnectionTube3D(
 
   return {
     connId: conn.id,
+    fromCompId: conn.from_component,
+    toCompId: conn.to_component,
+    fromPortLabel: fLabel,
+    toPortLabel: tLabel,
     domain,
+    radius,
+    curve,
     mesh,
     material: mat,
   };
+}
+
+/**
+ * Updates an existing 3D hose/cable curve and `TubeGeometry` in place from updated
+ * world-space port anchors, properly disposing the prior GPU `BufferGeometry`.
+ */
+export function updateConnectionTubeFromWorldAnchors(
+  tube: ConnectionTube3D,
+  startAnchor: PortAnchor3D,
+  endAnchor: PortAnchor3D
+): void {
+  const routeStyle: 'fluid' | 'electrical' =
+    tube.domain === 'electrical' || tube.domain === 'digital' ? 'electrical' : 'fluid';
+  const controlPts = buildHoseControlPoints3D(
+    startAnchor.pos,
+    startAnchor.dir,
+    endAnchor.pos,
+    endAnchor.dir,
+    0.08,
+    routeStyle
+  );
+  const nextCurve = new THREE.CatmullRomCurve3(controlPts);
+  const nextGeo = new THREE.TubeGeometry(nextCurve, 28, tube.radius, 8, false);
+
+  tube.mesh.geometry.dispose();
+  tube.mesh.geometry = nextGeo;
+  tube.curve = nextCurve;
+}
+
+/**
+ * Builds smooth 3D arched hydraulic hoses / electrical cables (`TubeGeometry`) routed directly
+ * between the exact rotated world-space 3D port fittings of `from_port` and `to_port`.
+ */
+export function buildConnectionTube3D(
+  conn: CircuitConnection,
+  fromRig: ComponentRig3D,
+  toRig: ComponentRig3D,
+  isElectrical: boolean,
+  isDigital: boolean,
+  fromPortLabel?: string,
+  toPortLabel?: string
+): ConnectionTube3D {
+  const fLabel = fromPortLabel ?? conn.from_port;
+  const tLabel = toPortLabel ?? conn.to_port;
+  const startAnchor = resolveWorldPortAnchor(fromRig, fLabel);
+  const endAnchor = resolveWorldPortAnchor(toRig, tLabel);
+
+  return buildConnectionTubeFromWorldAnchors(
+    conn,
+    startAnchor,
+    endAnchor,
+    isElectrical,
+    isDigital,
+    fLabel,
+    tLabel
+  );
+}
+
+/**
+ * Dynamically recomputes a 3D hose/cable curve and `TubeGeometry` in place whenever either
+ * endpoint component changes its 3D position, orientation, or exploded-view elevation.
+ * Properly disposes the previous GPU `BufferGeometry` to prevent memory leaks.
+ */
+export function updateConnectionTube3D(
+  tube: ConnectionTube3D,
+  fromRig: ComponentRig3D,
+  toRig: ComponentRig3D
+): void {
+  const startAnchor = resolveWorldPortAnchor(fromRig, tube.fromPortLabel);
+  const endAnchor = resolveWorldPortAnchor(toRig, tube.toPortLabel);
+  updateConnectionTubeFromWorldAnchors(tube, startAnchor, endAnchor);
 }

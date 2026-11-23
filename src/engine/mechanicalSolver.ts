@@ -32,7 +32,10 @@ export interface MotorStepResult {
 /** Extract physical SI geometry and load parameters for a cylinder component. */
 export function getCylinderGeometry(comp: CircuitComponent, mode: SimMode): CylinderGeometry {
   const boreMm = Math.max(10, Number(comp.properties.bore ?? 50));
-  const rodMm = Math.min(boreMm - 4, Math.max(4, Number(comp.properties.rod_diameter ?? 20)));
+  const rodMm = Math.min(
+    boreMm - 4,
+    Math.max(4, Number(comp.properties.rodDiameter ?? comp.properties.rod_diameter ?? 20))
+  );
   const strokeM = Math.max(0.02, Number(comp.properties.stroke ?? 200) / 1000);
   const boreArea = (Math.PI * (boreMm / 1000) ** 2) / 4;
   const rodArea = (Math.PI * (rodMm / 1000) ** 2) / 4;

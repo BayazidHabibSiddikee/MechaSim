@@ -1,4 +1,6 @@
 import { CircuitComponent, DomainMode, Point, PortDef, PortSide, WorldPort } from '../types/circuit';
+import { DEFAULT_PLC_PROGRAM, PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
+import { routeOrthogonalWireAvoidObstacles } from '../utils/wireRouter';
 
 export interface SymbolDefinition {
   id: string;
@@ -247,8 +249,30 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'R', offset: 0.2 },
       { side: 'bottom', label: 'S', offset: 0.8 },
     ],
-    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid' },
+    defaults: { actuated: false, valve_pos: 0, actuation: 'solenoid', solenoid_a: 'Y1' },
     defaultSize: [112, 56],
+  },
+  {
+    id: 'valve_5_2_bistable',
+    name: '5/2 Double-Solenoid Valve (Bistable)',
+    shortName: '5/2 Bistable',
+    domain: 'pneumatic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'top', label: 'A', offset: 0.3 },
+      { side: 'top', label: 'B', offset: 0.7 },
+      { side: 'bottom', label: 'P', offset: 0.5 },
+      { side: 'bottom', label: 'R', offset: 0.2 },
+      { side: 'bottom', label: 'S', offset: 0.8 },
+    ],
+    defaults: {
+      actuated: false,
+      valve_pos: 0,
+      actuation: 'double_solenoid',
+      solenoid_a: 'Y1',
+      solenoid_b: 'Y2',
+    },
+    defaultSize: [120, 56],
   },
   {
     id: 'valve_5_3',
@@ -611,6 +635,36 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaultSize: [56, 48],
   },
   {
+    id: 'rail_24v',
+    name: '+24V Power Rail (IEC Bus)',
+    shortName: '+24V Rail',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [
+      { side: 'bottom', label: 'T1', offset: 0.14 },
+      { side: 'bottom', label: 'T2', offset: 0.38 },
+      { side: 'bottom', label: 'T3', offset: 0.62 },
+      { side: 'bottom', label: 'T4', offset: 0.86 },
+    ],
+    defaults: { voltage: 24, running: true },
+    defaultSize: [280, 32],
+  },
+  {
+    id: 'rail_0v',
+    name: '0V Return Rail (IEC Bus)',
+    shortName: '0V Rail',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [
+      { side: 'top', label: 'T1', offset: 0.14 },
+      { side: 'top', label: 'T2', offset: 0.38 },
+      { side: 'top', label: 'T3', offset: 0.62 },
+      { side: 'top', label: 'T4', offset: 0.86 },
+    ],
+    defaults: {},
+    defaultSize: [280, 32],
+  },
+  {
     id: 'switch_toggle',
     name: 'Toggle Switch (NO)',
     shortName: 'Toggle SW',
@@ -647,6 +701,45 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'right', label: '2' },
     ],
     defaults: { actuated: false },
+    defaultSize: [80, 48],
+  },
+  {
+    id: 'estop_nc',
+    name: 'E-Stop Mushroom (NC Latching)',
+    shortName: 'E-Stop NC',
+    domain: 'electrical',
+    category: 'Switches',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { actuated: false, tag: 'S0' },
+    defaultSize: [80, 52],
+  },
+  {
+    id: 'limit_switch_no',
+    name: 'Magnetic Reed / Limit Switch (NO)',
+    shortName: 'Reed NO',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { tag: 'a1', cylinder_tag: '1A1', trigger_pos: 0.96, tolerance: 0.06 },
+    defaultSize: [80, 48],
+  },
+  {
+    id: 'limit_switch_nc',
+    name: 'Magnetic Reed / Limit Switch (NC)',
+    shortName: 'Reed NC',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { tag: 'a0', cylinder_tag: '1A1', trigger_pos: 0.04, tolerance: 0.06 },
     defaultSize: [80, 48],
   },
   {
@@ -841,8 +934,8 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'plc',
-    name: 'PLC Controller',
-    shortName: 'PLC',
+    name: 'Mini Logic PLC (2I/2O)',
+    shortName: 'Mini PLC',
     domain: 'digital',
     category: 'Controllers',
     ports: [
@@ -853,6 +946,29 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { logic: 'AND' },
     defaultSize: [100, 68],
+  },
+  {
+    id: 'plc_8i8o',
+    name: 'Compact PLC (8 DI / 8 DO)',
+    shortName: 'PLC 8I/8O',
+    domain: 'digital',
+    category: 'Controllers',
+    ports: [
+      { side: 'left', label: '24V', offset: 0.3 },
+      { side: 'left', label: '0V', offset: 0.7 },
+      ...PLC_INPUT_PORTS.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.1 + idx * (0.8 / 7),
+      })),
+      ...PLC_OUTPUT_PORTS.map((lbl, idx) => ({
+        side: 'bottom' as PortSide,
+        label: lbl,
+        offset: 0.1 + idx * (0.8 / 7),
+      })),
+    ],
+    defaults: { program: DEFAULT_PLC_PROGRAM, auto_power: true },
+    defaultSize: [280, 100],
   },
 ];
 
@@ -867,8 +983,11 @@ export const DIRECTIONAL_VALVE_TYPES = new Set([
   'valve_4_2',
   'valve_4_3',
   'valve_5_2',
+  'valve_5_2_bistable',
   'valve_5_3',
 ]);
+
+export const BISTABLE_VALVE_TYPES = new Set(['valve_5_2_bistable']);
 
 export const THREE_POS_VALVE_TYPES = new Set(['valve_4_3', 'valve_5_3']);
 
@@ -876,7 +995,12 @@ export const INTERACTIVE_SWITCH_TYPES = new Set([
   'switch_toggle',
   'switch_push',
   'switch_push_nc',
+  'estop_nc',
 ]);
+
+export const LIMIT_SWITCH_TYPES = new Set(['limit_switch_no', 'limit_switch_nc']);
+
+export const POWER_RAIL_TYPES = new Set(['rail_24v', 'rail_0v']);
 
 export const PRESSURE_SOURCE_TYPES = new Set([
   'gear_pump',
@@ -909,9 +1033,14 @@ export const ELECTRICAL_TYPES = new Set([
   'dc_supply',
   'battery',
   'ground',
+  'rail_24v',
+  'rail_0v',
   'switch_toggle',
   'switch_push',
   'switch_push_nc',
+  'estop_nc',
+  'limit_switch_no',
+  'limit_switch_nc',
   'relay_contact_no',
   'relay_contact_nc',
   'lamp',
@@ -930,6 +1059,7 @@ export const DIGITAL_TYPES = new Set([
   'timer',
   'sr_latch',
   'plc',
+  'plc_8i8o',
 ]);
 
 export function isActuatable(type: string): boolean {
@@ -1011,37 +1141,16 @@ export function findPortOnComponent(comp: CircuitComponent, portRef: string): Wo
 }
 
 /**
- * Clean orthogonal L/Z wire routing with NO coordinate clamping bug (supports negative coordinates cleanly).
+ * Obstacle-avoiding, grid-snapped orthogonal Manhattan / A* wire router.
+ * Supports negative coordinates cleanly and routes around component bounding boxes when provided.
  */
-export function routeOrthogonalWire(p1: Point, p2: Point, s1?: PortSide, s2?: PortSide): Point[] {
-  const dx = p2.x - p1.x;
-  const dy = p2.y - p1.y;
-
-  if (Math.abs(dx) < 2 || Math.abs(dy) < 2) {
-    return [p1, p2];
-  }
-
-  const verticalFirst =
-    s1 === 'top' || s1 === 'bottom'
-      ? true
-      : s1 === 'left' || s1 === 'right'
-        ? false
-        : Math.abs(dy) >= Math.abs(dx);
-
-  // If both ports are vertical (top/bottom) and not aligned, use a clean 3-segment Z-route
-  if ((s1 === 'top' || s1 === 'bottom') && (s2 === 'top' || s2 === 'bottom')) {
-    const midY = Math.round((p1.y + p2.y) / 2);
-    return [p1, { x: p1.x, y: midY }, { x: p2.x, y: midY }, p2];
-  }
-
-  // If both ports are horizontal (left/right), use a clean Z-route
-  if ((s1 === 'left' || s1 === 'right') && (s2 === 'left' || s2 === 'right')) {
-    const midX = Math.round((p1.x + p2.x) / 2);
-    return [p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2];
-  }
-
-  if (verticalFirst) {
-    return [p1, { x: p1.x, y: p2.y }, p2];
-  }
-  return [p1, { x: p2.x, y: p1.y }, p2];
+export function routeOrthogonalWire(
+  p1: Point,
+  p2: Point,
+  s1?: PortSide,
+  s2?: PortSide,
+  components: CircuitComponent[] = [],
+  gridSize = 20
+): Point[] {
+  return routeOrthogonalWireAvoidObstacles(p1, p2, s1, s2, components, gridSize);
 }

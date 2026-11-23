@@ -9,6 +9,13 @@ import {
   ELECTRICAL_TYPES,
   findPortOnComponent,
 } from '../symbols/catalog';
+import {
+  DEFAULT_PLC_PROGRAM,
+  PLC_INPUT_PORTS,
+  PLC_OUTPUT_PORTS,
+  PlcScanMemory,
+  executePlcScanCycle,
+} from './plcEngine';
 
 class UnionFind {
   private parent = new Map<string, string>();
@@ -56,7 +63,8 @@ export function solveElectricalAndDigital(
   compMap: Map<string, CircuitComponent>,
   states: Record<string, ComponentSimState>,
   connStates: SimulationSnapshot['connectionStates'],
-  dt: number
+  dt: number,
+  triggeredLimitIds?: Set<string>
 ) {
   const elecComps = components.filter(
     (c) => ELECTRICAL_TYPES.has(c.type) || DIGITAL_TYPES.has(c.type) || c.type === 'pressure_switch'
@@ -105,9 +113,12 @@ export function solveElectricalAndDigital(
       allPorts.add(pk);
     };
 
-    // Common chassis ground rail uniting all `ground` symbols
+    // Common chassis ground rail uniting all `ground` & `rail_0v` symbols, plus common `+24V` rail bus
     const GND_BUS = '__COMMON_GND__';
+    const RAIL_24V_BUS = '__COMMON_24V__';
     let hasGround = false;
+    let hasRail24V = false;
+    const RAIL_TAPS = ['T1', 'T2', 'T3', 'T4'];
 
     for (const c of elecComps) {
       const k = (lbl: string) => `${c.id}::${lbl}`;
@@ -118,16 +129,40 @@ export function solveElectricalAndDigital(
         register(k('G'));
         uf.union(k('G'), GND_BUS);
         hasGround = true;
+      } else if (c.type === 'rail_24v') {
+        for (const t of RAIL_TAPS) {
+          register(k(t));
+          uf.union(k(t), RAIL_24V_BUS);
+        }
+        hasRail24V = true;
+      } else if (c.type === 'rail_0v') {
+        for (const t of RAIL_TAPS) {
+          register(k(t));
+          uf.union(k(t), GND_BUS);
+        }
+        hasGround = true;
       } else if (c.type === 'switch_toggle' || c.type === 'switch_push') {
         register(k('1'));
         register(k('2'));
         if (Boolean(c.properties.actuated)) {
           uf.union(k('1'), k('2'));
         }
-      } else if (c.type === 'switch_push_nc') {
+      } else if (c.type === 'switch_push_nc' || c.type === 'estop_nc') {
         register(k('1'));
         register(k('2'));
         if (!Boolean(c.properties.actuated)) {
+          uf.union(k('1'), k('2'));
+        }
+      } else if (c.type === 'limit_switch_no') {
+        register(k('1'));
+        register(k('2'));
+        if (triggeredLimitIds?.has(c.id)) {
+          uf.union(k('1'), k('2'));
+        }
+      } else if (c.type === 'limit_switch_nc') {
+        register(k('1'));
+        register(k('2'));
+        if (!triggeredLimitIds?.has(c.id)) {
           uf.union(k('1'), k('2'));
         }
       } else if (c.type === 'relay_contact_no') {
@@ -158,6 +193,11 @@ export function solveElectricalAndDigital(
         register(k('A2'));
       } else if (c.type === 'pressure_switch') {
         register(k('S'));
+      } else if (c.type === 'plc_8i8o') {
+        register(k('24V'));
+        register(k('0V'));
+        for (const p of PLC_INPUT_PORTS) register(k(p));
+        for (const p of PLC_OUTPUT_PORTS) register(k(p));
       } else if (DIGITAL_TYPES.has(c.type)) {
         for (const p of ['A', 'B', 'Y', 'IN', 'OUT', 'S', 'R', 'Q', 'I1', 'I2', 'Q1', 'Q2']) {
           register(k(p));
@@ -171,16 +211,20 @@ export function solveElectricalAndDigital(
       uf.union(ec.u, ec.v);
     }
 
-    return { uf, allPorts, GND_BUS, hasGround };
+    return { uf, allPorts, GND_BUS, RAIL_24V_BUS, hasGround, hasRail24V };
   };
 
   // Iterative pass (allows relay contacts, digital gates & fuse trips to settle cleanly)
   let finalNodeVoltage = new Map<string, number>();
   let finalNetVoltage = new Map<string, number>();
+  let finalUf = new UnionFind();
+  let finalResistors: ResistiveElement[] = [];
+  let finalClosedInternalEdges: Array<[string, string]> = [];
+  let finalGroundBus = '__COMMON_GND__';
   let shortDetectedOnSupply = new Set<string>();
 
   for (let pass = 0; pass < 5; pass++) {
-    const { uf, allPorts, GND_BUS, hasGround } = buildNets(energizedRelayTags);
+    const { uf, allPorts, GND_BUS, RAIL_24V_BUS, hasGround, hasRail24V } = buildNets(energizedRelayTags);
     shortDetectedOnSupply = new Set<string>();
 
     // Collect fixed voltage sources (netRoot -> voltage)
@@ -191,29 +235,35 @@ export function solveElectricalAndDigital(
       groundRoots.add(uf.find(GND_BUS));
     }
 
-    // 1. Check for direct short-circuits on DC supplies / batteries
+    // 1. Check for direct short-circuits on DC supplies / batteries / +24V rails
     for (const c of elecComps) {
-      if (c.type !== 'dc_supply' && c.type !== 'battery') continue;
-      const on = c.properties.running !== false;
-      const vSupply = on ? Math.max(0, Number(c.properties.voltage ?? (c.type === 'battery' ? 12 : 24))) : 0;
-      const posRoot = uf.find(`${c.id}::+`);
-      const negRoot = uf.find(`${c.id}::-`);
+      if (c.type === 'dc_supply' || c.type === 'battery') {
+        const on = c.properties.running !== false;
+        const vSupply = on ? Math.max(0, Number(c.properties.voltage ?? (c.type === 'battery' ? 12 : 24))) : 0;
+        const posRoot = uf.find(`${c.id}::+`);
+        const negRoot = uf.find(`${c.id}::-`);
 
-      groundRoots.add(negRoot);
+        groundRoots.add(negRoot);
 
-      if (on && vSupply > 0 && posRoot === negRoot) {
-        // Direct short circuit between + and -! Check if any intact fuse sits on this shorted net
-        const inlineFuses = elecComps.filter(
-          (f) => f.type === 'fuse' && !states[f.id]?.blown && uf.find(`${f.id}::1`) === posRoot
-        );
-        if (inlineFuses.length > 0) {
-          for (const f of inlineFuses) {
-            states[f.id].blown = true;
-            states[f.id].shortCircuit = true;
+        if (on && vSupply > 0 && posRoot === negRoot) {
+          const inlineFuses = elecComps.filter(
+            (f) => f.type === 'fuse' && !states[f.id]?.blown && uf.find(`${f.id}::1`) === posRoot
+          );
+          if (inlineFuses.length > 0) {
+            for (const f of inlineFuses) {
+              states[f.id].blown = true;
+              states[f.id].shortCircuit = true;
+            }
+            continue;
+          } else {
+            shortDetectedOnSupply.add(c.id);
           }
-          // Re-run pass with blown fuse breaking the short
-          continue;
-        } else {
+        }
+      } else if (c.type === 'rail_24v') {
+        const on = c.properties.running !== false;
+        const vSupply = on ? Math.max(0, Number(c.properties.voltage ?? 24)) : 0;
+        const posRoot = uf.find(RAIL_24V_BUS);
+        if (on && vSupply > 0 && hasGround && posRoot === uf.find(GND_BUS)) {
           shortDetectedOnSupply.add(c.id);
         }
       }
@@ -233,6 +283,13 @@ export function solveElectricalAndDigital(
         if (on && vSupply > 0 && !shortDetectedOnSupply.has(c.id)) {
           fixedVoltage.set(posRoot, Math.max(fixedVoltage.get(posRoot) ?? 0, vSupply));
         }
+      } else if (c.type === 'rail_24v') {
+        const on = c.properties.running !== false;
+        const vSupply = on ? Math.max(0, Number(c.properties.voltage ?? 24)) : 0;
+        const posRoot = uf.find(RAIL_24V_BUS);
+        if (hasRail24V && on && vSupply > 0 && !shortDetectedOnSupply.has(c.id)) {
+          fixedVoltage.set(posRoot, Math.max(fixedVoltage.get(posRoot) ?? 0, vSupply));
+        }
       } else if (c.type === 'pressure_switch') {
         if (states[c.id]?.open) {
           const r = uf.find(`${c.id}::S`);
@@ -243,7 +300,7 @@ export function solveElectricalAndDigital(
       }
     }
 
-    // Apply digital output drivers from previous pass / current logic states
+    // Apply digital & PLC output drivers from previous pass / current logic states
     const applyDigitalOutputs = () => {
       for (const c of elecComps) {
         if (!DIGITAL_TYPES.has(c.type)) continue;
@@ -258,7 +315,11 @@ export function solveElectricalAndDigital(
             fixedVoltage.set(r, 0);
           }
         };
-        if (c.type === 'plc') {
+        if (c.type === 'plc_8i8o') {
+          for (const outPort of PLC_OUTPUT_PORTS) {
+            drive(outPort, Boolean(st.plcOutputs?.[outPort]));
+          }
+        } else if (c.type === 'plc') {
           drive('Q1', Boolean(st.logicOut));
           drive('Q2', !Boolean(st.logicOut));
         } else if (c.type === 'sr_latch') {
@@ -389,6 +450,48 @@ export function solveElectricalAndDigital(
         const i1 = isHigh(c.id, 'I1');
         const i2 = isHigh(c.id, 'I2');
         st.logicOut = logicMode === 'OR' ? i1 || i2 : logicMode === 'XOR' ? i1 !== i2 : i1 && i2;
+      } else if (c.type === 'plc_8i8o') {
+        // Check 24V power terminal (auto-powered unless user wired 24V terminal and it's 0V, or auto_power=false)
+        const v24Wired = elecConns.some(
+          (ec) => ec.u === `${c.id}::24V` || ec.v === `${c.id}::24V`
+        );
+        const v24 = netV.get(uf.find(`${c.id}::24V`)) ?? 0;
+        const v0 = netV.get(uf.find(`${c.id}::0V`)) ?? 0;
+        const powered = v24Wired
+          ? v24 - v0 >= 15
+          : c.properties.auto_power !== false;
+
+        const inputVoltages: Record<string, number> = {};
+        for (const p of PLC_INPUT_PORTS) {
+          inputVoltages[p] = netV.get(uf.find(`${c.id}::${p}`)) ?? 0;
+        }
+        const prevMem: PlcScanMemory | undefined = st.plcInputs
+          ? {
+              inputs: st.plcInputs,
+              outputs: st.plcOutputs ?? {},
+              markers: st.plcMarkers ?? {},
+              timers: st.plcTimers ?? {},
+              counters: st.plcCounters ?? {},
+              scanCount: st.plcScanCount ?? 0,
+            }
+          : undefined;
+        const programCode = String(c.properties.program ?? DEFAULT_PLC_PROGRAM);
+        const nextMem = executePlcScanCycle(
+          programCode,
+          inputVoltages,
+          prevMem,
+          dt,
+          powered,
+          pass === 3 && dt > 0
+        );
+        st.plcInputs = nextMem.inputs;
+        st.plcOutputs = nextMem.outputs;
+        st.plcMarkers = nextMem.markers;
+        st.plcTimers = nextMem.timers;
+        st.plcCounters = nextMem.counters;
+        st.plcScanCount = nextMem.scanCount;
+        st.energized = powered;
+        st.logicOut = Object.values(nextMem.outputs).some(Boolean);
       }
     }
 
@@ -411,6 +514,38 @@ export function solveElectricalAndDigital(
       }
     }
 
+    // Collect closed internal conducting edges for per-branch current flow accounting
+    const closedEdges: Array<[string, string]> = [];
+    for (const c of elecComps) {
+      const k = (lbl: string) => `${c.id}::${lbl}`;
+      if (c.type === 'ground') {
+        closedEdges.push([k('G'), GND_BUS]);
+      } else if (c.type === 'rail_24v') {
+        closedEdges.push([k('T1'), k('T2')], [k('T2'), k('T3')], [k('T3'), k('T4')]);
+      } else if (c.type === 'rail_0v') {
+        closedEdges.push(
+          [k('T1'), GND_BUS],
+          [k('T2'), GND_BUS],
+          [k('T3'), GND_BUS],
+          [k('T4'), GND_BUS]
+        );
+      } else if (c.type === 'switch_toggle' || c.type === 'switch_push') {
+        if (Boolean(c.properties.actuated)) closedEdges.push([k('1'), k('2')]);
+      } else if (c.type === 'switch_push_nc' || c.type === 'estop_nc') {
+        if (!Boolean(c.properties.actuated)) closedEdges.push([k('1'), k('2')]);
+      } else if (c.type === 'limit_switch_no') {
+        if (triggeredLimitIds?.has(c.id)) closedEdges.push([k('1'), k('2')]);
+      } else if (c.type === 'limit_switch_nc') {
+        if (!triggeredLimitIds?.has(c.id)) closedEdges.push([k('1'), k('2')]);
+      } else if (c.type === 'relay_contact_no') {
+        if (energizedRelayTags.has(normalizeTag(c.properties.tag, 'K1'))) closedEdges.push([k('1'), k('2')]);
+      } else if (c.type === 'relay_contact_nc') {
+        if (!energizedRelayTags.has(normalizeTag(c.properties.tag, 'K1'))) closedEdges.push([k('1'), k('2')]);
+      } else if (c.type === 'fuse') {
+        if (!states[c.id]?.blown) closedEdges.push([k('1'), k('2')]);
+      }
+    }
+
     // Re-evaluate energized relay coils so NO/NC contacts switch within the same simulation step
     const nextRelayTags = new Set<string>();
     for (const c of elecComps) {
@@ -426,6 +561,10 @@ export function solveElectricalAndDigital(
     energizedRelayTags = nextRelayTags;
 
     finalNetVoltage = netV;
+    finalUf = uf;
+    finalResistors = resistors;
+    finalClosedInternalEdges = closedEdges;
+    finalGroundBus = GND_BUS;
     finalNodeVoltage = new Map<string, number>();
     for (const pk of allPorts) {
       finalNodeVoltage.set(pk, netV.get(uf.find(pk)) ?? 0);
@@ -434,9 +573,172 @@ export function solveElectricalAndDigital(
     if (pass === 4 && !fuseTripped) break;
   }
 
-  // Write final electrical states (voltage drop, Ohm's law current, continuity-verified energization)
-  let totalLoadCurrentA = 0;
+  // Exact per-net KCL current accounting & per-port current injections (zero cross-circuit bleeding)
+  // netOutflowA[netRoot] = total current leaving `netRoot` through resistive loads (positive => supplied by source on that net)
+  const netOutflowA = new Map<string, number>();
+  // portInjectionA[portKey] = net external current entering the wire graph at `portKey`
+  const portInjectionA = new Map<string, number>();
 
+  const addMap = (m: Map<string, number>, key: string, delta: number) => {
+    m.set(key, (m.get(key) ?? 0) + delta);
+  };
+
+  for (const r of finalResistors) {
+    const vA = finalNodeVoltage.get(r.portA) ?? 0;
+    const vB = finalNodeVoltage.get(r.portB) ?? 0;
+    const signedI = (vA - vB) / r.resistanceOhm; // Positive: A -> B through resistor
+    const ra = finalUf.find(r.portA);
+    const rb = finalUf.find(r.portB);
+    addMap(netOutflowA, ra, signedI);
+    addMap(netOutflowA, rb, -signedI);
+    // Resistor withdraws signedI from wire node A and injects signedI into wire node B
+    addMap(portInjectionA, r.portA, -signedI);
+    addMap(portInjectionA, r.portB, signedI);
+  }
+
+  // Count active non-shorted supplies per positive net & return sinks per negative/ground net
+  const activeSuppliesPerPosNet = new Map<string, string[]>();
+  const returnSinksPerNet = new Map<string, string[]>();
+
+  for (const c of elecComps) {
+    if (c.type === 'dc_supply' || c.type === 'battery') {
+      const isShort = shortDetectedOnSupply.has(c.id);
+      const on = c.properties.running !== false;
+      const vPos = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
+      if (on && !isShort && vPos > 0) {
+        const posRoot = finalUf.find(`${c.id}::+`);
+        if (!activeSuppliesPerPosNet.has(posRoot)) activeSuppliesPerPosNet.set(posRoot, []);
+        activeSuppliesPerPosNet.get(posRoot)!.push(`${c.id}::+`);
+      }
+      const negKey = `${c.id}::-`;
+      const negRoot = finalUf.find(negKey);
+      if (!returnSinksPerNet.has(negRoot)) returnSinksPerNet.set(negRoot, []);
+      returnSinksPerNet.get(negRoot)!.push(negKey);
+    } else if (c.type === 'rail_24v') {
+      const isShort = shortDetectedOnSupply.has(c.id);
+      const on = c.properties.running !== false;
+      const vPos = finalNodeVoltage.get(`${c.id}::T1`) ?? 0;
+      if (on && !isShort && vPos > 0) {
+        const posRoot = finalUf.find(`${c.id}::T1`);
+        if (!activeSuppliesPerPosNet.has(posRoot)) activeSuppliesPerPosNet.set(posRoot, []);
+        activeSuppliesPerPosNet.get(posRoot)!.push(`${c.id}::T1`);
+      }
+    } else if (c.type === 'rail_0v') {
+      for (const t of ['T1', 'T2', 'T3', 'T4']) {
+        const gKey = `${c.id}::${t}`;
+        const gRoot = finalUf.find(gKey);
+        if (!returnSinksPerNet.has(gRoot)) returnSinksPerNet.set(gRoot, []);
+        returnSinksPerNet.get(gRoot)!.push(gKey);
+      }
+    } else if (c.type === 'ground') {
+      const gKey = `${c.id}::G`;
+      const gRoot = finalUf.find(gKey);
+      if (!returnSinksPerNet.has(gRoot)) returnSinksPerNet.set(gRoot, []);
+      returnSinksPerNet.get(gRoot)!.push(gKey);
+    }
+  }
+
+  // Inject source currents at positive terminals and return sink currents at negative/ground terminals
+  for (const [posRoot, portKeys] of activeSuppliesPerPosNet.entries()) {
+    const netI = Math.max(0, netOutflowA.get(posRoot) ?? 0);
+    const share = netI / Math.max(1, portKeys.length);
+    for (const pk of portKeys) {
+      addMap(portInjectionA, pk, share);
+    }
+  }
+
+  // Also credit active digital/PLC/pressure-switch high-side drivers on any driven net without a DC supply
+  for (const c of elecComps) {
+    const drivePorts: string[] = [];
+    if (c.type === 'pressure_switch' && states[c.id]?.open) {
+      drivePorts.push(`${c.id}::S`);
+    } else if (DIGITAL_TYPES.has(c.type)) {
+      if (c.type === 'plc_8i8o') {
+        for (const outPort of PLC_OUTPUT_PORTS) {
+          if (states[c.id]?.plcOutputs?.[outPort]) {
+            drivePorts.push(`${c.id}::${outPort}`);
+          }
+        }
+      } else if (c.type === 'plc') {
+        if (states[c.id]?.logicOut) drivePorts.push(`${c.id}::Q1`);
+        else drivePorts.push(`${c.id}::Q2`);
+      } else if (c.type === 'sr_latch' && states[c.id]?.logicOut) {
+        drivePorts.push(`${c.id}::Q`);
+      } else if (c.type === 'timer' && states[c.id]?.logicOut) {
+        drivePorts.push(`${c.id}::OUT`);
+      } else if (states[c.id]?.logicOut) {
+        drivePorts.push(`${c.id}::Y`);
+      }
+    }
+    for (const pk of drivePorts) {
+      const root = finalUf.find(pk);
+      if (!activeSuppliesPerPosNet.has(root)) {
+        const netI = Math.max(0, netOutflowA.get(root) ?? 0);
+        if (netI > 1e-6) {
+          addMap(portInjectionA, pk, netI);
+          activeSuppliesPerPosNet.set(root, [pk]);
+        }
+      }
+    }
+  }
+
+  for (const [negRoot, sinkKeys] of returnSinksPerNet.entries()) {
+    const returnI = Math.max(0, -(netOutflowA.get(negRoot) ?? 0));
+    const share = returnI / Math.max(1, sinkKeys.length);
+    for (const sk of sinkKeys) {
+      addMap(portInjectionA, sk, -share);
+    }
+  }
+
+  // Solve exact per-wire current across each conducting equipotential net via spanning-tree DFS
+  interface WireGraphEdge {
+    to: string;
+    edgeId: string;
+    connId?: string;
+  }
+  const wireAdj = new Map<string, WireGraphEdge[]>();
+  const addGraphEdge = (u: string, v: string, edgeId: string, connId?: string) => {
+    if (!wireAdj.has(u)) wireAdj.set(u, []);
+    if (!wireAdj.has(v)) wireAdj.set(v, []);
+    wireAdj.get(u)!.push({ to: v, edgeId, connId });
+    wireAdj.get(v)!.push({ to: u, edgeId, connId });
+  };
+
+  for (const ec of elecConns) {
+    addGraphEdge(ec.u, ec.v, `conn:${ec.conn.id}`, ec.conn.id);
+  }
+  finalClosedInternalEdges.forEach(([u, v], idx) => {
+    addGraphEdge(u, v, `int:${idx}`);
+  });
+
+  const connCurrentA = new Map<string, number>();
+  const visitedNodes = new Set<string>();
+  const visitedEdges = new Set<string>();
+
+  const dfsCurrent = (node: string, parentEdge: WireGraphEdge | null): number => {
+    visitedNodes.add(node);
+    let subtreeSum = portInjectionA.get(node) ?? 0;
+    const neighbors = wireAdj.get(node) ?? [];
+    for (const e of neighbors) {
+      if (visitedEdges.has(e.edgeId)) continue;
+      if (!visitedNodes.has(e.to)) {
+        visitedEdges.add(e.edgeId);
+        subtreeSum += dfsCurrent(e.to, e);
+      }
+    }
+    if (parentEdge?.connId) {
+      connCurrentA.set(parentEdge.connId, Math.abs(subtreeSum));
+    }
+    return subtreeSum;
+  };
+
+  for (const node of wireAdj.keys()) {
+    if (!visitedNodes.has(node)) {
+      dfsCurrent(node, null);
+    }
+  }
+
+  // Write final electrical states (voltage drop, Ohm's law current, continuity-verified energization)
   for (const c of elecComps) {
     const st = states[c.id];
     if (!st) continue;
@@ -447,13 +749,10 @@ export function solveElectricalAndDigital(
       const vDrop = Math.abs(vA - vK);
       const rOhm = Math.max(0.5, Number(c.properties.resistance ?? (c.type === 'solenoid' ? 24 : 48)));
       const currentA = vDrop / rOhm;
-      // Only energizes when real current flows across a complete closed loop (vDrop >= 3V)!
-      // Note: if K is floating (open circuit), nodal analysis yields vK == vA => vDrop == 0 => OFF!
       st.voltage = Number(vDrop.toFixed(2));
       st.currentA = Number(currentA.toFixed(3));
       st.energized = vDrop >= 3.0 && currentA > 0.005;
       st.shortCircuit = false;
-      totalLoadCurrentA += currentA;
     } else if (c.type === 'relay') {
       const v1 = finalNodeVoltage.get(`${c.id}::A1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::A2`) ?? 0;
@@ -464,12 +763,25 @@ export function solveElectricalAndDigital(
       st.currentA = Number(currentA.toFixed(3));
       st.energized = vDrop >= 3.0 && currentA > 0.005;
       st.shortCircuit = false;
-      totalLoadCurrentA += currentA;
-    } else if (c.type === 'switch_toggle' || c.type === 'switch_push' || c.type === 'switch_push_nc') {
+    } else if (
+      c.type === 'switch_toggle' ||
+      c.type === 'switch_push' ||
+      c.type === 'switch_push_nc' ||
+      c.type === 'estop_nc'
+    ) {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;
       st.voltage = Number(Math.max(v1, v2).toFixed(2));
       st.energized = st.voltage >= 3.0;
+    } else if (c.type === 'limit_switch_no' || c.type === 'limit_switch_nc') {
+      const triggered = Boolean(triggeredLimitIds?.has(c.id));
+      const closed = c.type === 'limit_switch_no' ? triggered : !triggered;
+      const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
+      const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;
+      st.actuated = closed;
+      st.open = triggered;
+      st.voltage = Number(Math.max(v1, v2).toFixed(2));
+      st.energized = closed && st.voltage >= 3.0;
     } else if (c.type === 'relay_contact_no' || c.type === 'relay_contact_nc') {
       const tag = normalizeTag(c.properties.tag, 'K1');
       const coilOn = energizedRelayTags.has(tag);
@@ -484,16 +796,19 @@ export function solveElectricalAndDigital(
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;
       st.voltage = Number(Math.max(v1, v2).toFixed(2));
       st.energized = !st.blown && st.voltage >= 3.0;
-    } else if (c.type === 'ground') {
+    } else if (c.type === 'ground' || c.type === 'rail_0v') {
+      const key = c.type === 'rail_0v' ? `${c.id}::T1` : `${c.id}::G`;
+      const gRoot = finalUf.find(key);
+      const gReturnI = Math.max(0, -(netOutflowA.get(gRoot) ?? 0));
       st.voltage = 0;
-      st.currentA = Number(totalLoadCurrentA.toFixed(3));
+      st.currentA = Number(gReturnI.toFixed(3));
       st.energized = false;
     }
   }
 
-  // Update power supplies with total current and short-circuit fault flags
+  // Update power supplies & +24V rails with circuit-specific current delivered on their own positive net
   for (const c of elecComps) {
-    if (c.type !== 'dc_supply' && c.type !== 'battery') continue;
+    if (c.type !== 'dc_supply' && c.type !== 'battery' && c.type !== 'rail_24v') continue;
     const st = states[c.id];
     if (!st) continue;
     const isShort = shortDetectedOnSupply.has(c.id);
@@ -506,26 +821,35 @@ export function solveElectricalAndDigital(
       st.currentA = Number((ratedV / 0.1).toFixed(1)); // Fault current
       st.energized = false;
     } else {
-      st.voltage = Number((finalNodeVoltage.get(`${c.id}::+`) ?? 0).toFixed(2));
-      st.currentA = Number(totalLoadCurrentA.toFixed(3));
+      const posKey = c.type === 'rail_24v' ? `${c.id}::T1` : `${c.id}::+`;
+      const posRoot = finalUf.find(posKey);
+      const shareCount = Math.max(1, activeSuppliesPerPosNet.get(posRoot)?.length ?? 1);
+      const supplyCurrentA = on ? Math.max(0, netOutflowA.get(posRoot) ?? 0) / shareCount : 0;
+      st.voltage = Number((finalNodeVoltage.get(posKey) ?? 0).toFixed(2));
+      st.currentA = Number(supplyCurrentA.toFixed(3));
       st.energized = on && st.voltage > 0;
     }
   }
 
-  // Populate connection visual states
+  // Populate connection visual states using exact per-wire branch current
   for (const ec of elecConns) {
     const vu = finalNodeVoltage.get(ec.u) ?? 0;
     const vv = finalNodeVoltage.get(ec.v) ?? 0;
     const maxV = Math.max(vu, vv);
     const energized = maxV >= 3.0;
+    const branchI = connCurrentA.get(ec.conn.id) ?? 0;
+    const isFlowing = ec.domain === 'digital' ? energized : branchI > 0.005;
+
     connStates[ec.conn.id] = {
       pressureBar: 0,
+      currentA: Number(branchI.toFixed(3)),
       energized,
-      flowing: energized && (totalLoadCurrentA > 0.005 || ec.domain === 'digital'),
+      flowing: isFlowing,
       domain: ec.domain,
     };
   }
 
-  // Keep reference to finalNetVoltage unused warning clean
+  // Keep references clean
   void finalNetVoltage;
+  void finalGroundBus;
 }

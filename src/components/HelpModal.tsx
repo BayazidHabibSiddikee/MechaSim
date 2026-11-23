@@ -8,28 +8,30 @@ interface HelpModalProps {
 
 const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
   {
-    title: 'Tools',
+    title: 'Quick Workflow',
     items: [
-      ['V', 'Select / Move / Resize'],
-      ['W', 'Wire ports together'],
-      ['P', 'Place selected symbol'],
-      ['X', 'Delete component or wire'],
-      ['A', 'Actuate valve or switch'],
+      ['Drag From Port', 'Connect hoses or wires directly in Select mode'],
+      ['Double-Click Valve', 'Actuate or release any directional valve or switch'],
+      ['Click Part + Grid', 'Place a part (hold Shift to place multiple)'],
+      ['Esc', 'Cancel placement / wiring and return to Select'],
     ],
   },
   {
-    title: 'Simulation',
+    title: 'Modes & Simulation',
     items: [
+      ['V', 'Select / Move / Wire from ports'],
+      ['W', 'Wire mode (click port to port)'],
+      ['A', 'Actuate mode (single-click valves & switches)'],
       ['F5', 'Start / Pause simulation'],
       ['F6', 'Step one physics frame'],
       ['F7', 'Reset simulation state'],
-      ['Double-Click', 'Toggle any valve or switch directly'],
     ],
   },
   {
     title: 'Editing & View',
     items: [
       ['R', 'Rotate selected component 90°'],
+      ['Ctrl + D', 'Duplicate selected component'],
       ['Del / Backspace', 'Delete selected item'],
       ['Ctrl + Z / Y', 'Undo / Redo'],
       ['Mouse Wheel', 'Zoom toward cursor'],

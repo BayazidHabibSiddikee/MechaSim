@@ -1,5 +1,5 @@
 import React from 'react';
-import { Eye, EyeOff, FileBox, Link2, RotateCw, Trash2, Zap } from 'lucide-react';
+import { Cpu, Eye, EyeOff, FileBox, Link2, RotateCw, Trash2, Zap } from 'lucide-react';
 import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
 import {
   CadKinematicLink,
@@ -8,18 +8,24 @@ import {
   ImportedCadModel,
 } from '../core/cad/types';
 import {
+  BISTABLE_VALVE_TYPES,
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
   DRAIN_TYPES,
   ELECTRICAL_TYPES,
   GAUGE_TYPES,
   INTERACTIVE_SWITCH_TYPES,
+  LIMIT_SWITCH_TYPES,
   MOTOR_TYPES,
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
   isActuatable,
 } from '../symbols/catalog';
+import {
+  CYLINDER_MATERIAL_OPTIONS,
+  resolveCylinderMaterialId,
+} from './digitalTwin/materials';
 
 interface PropertiesPanelProps {
   component: CircuitComponent | null;
@@ -32,6 +38,7 @@ interface PropertiesPanelProps {
   onUpdateProperty: (compId: string, key: string, value: number | string | boolean) => void;
   onUpdateProperties: (compId: string, patch: Record<string, number | string | boolean>) => void;
   onToggleActuation: (compId: string) => void;
+  onOpenPlcEditor?: (compId: string) => void;
   onRotate: () => void;
   onDelete: () => void;
   onUpdateCadModel?: (cadId: string, updater: (m: ImportedCadModel) => ImportedCadModel) => void;
@@ -55,6 +62,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onUpdateProperty,
   onUpdateProperties,
   onToggleActuation,
+  onOpenPlcEditor,
   onRotate,
   onDelete,
   onUpdateCadModel,
@@ -521,10 +529,63 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 )}
               </>
             )}
-            {(ELECTRICAL_TYPES.has(component.type) || simState.logicOut !== undefined) && (
+            {(ELECTRICAL_TYPES.has(component.type) || simState.logicOut !== undefined || component.type === 'plc_8i8o') && (
               <>
                 {(component.type === 'relay_contact_no' || component.type === 'relay_contact_nc') && (
                   <LiveRow label="Contact" value={simState.actuated ? 'Closed' : 'Open'} />
+                )}
+                {LIMIT_SWITCH_TYPES.has(component.type) && (
+                  <LiveRow label="Reed Sensor" value={simState.actuated ? 'Triggered' : 'Idle'} />
+                )}
+                {component.type === 'estop_nc' && (
+                  <LiveRow label="E-Stop Latch" value={component.properties.actuated ? 'PRESSED (OPEN)' : 'Armed (NC)'} />
+                )}
+                {component.type === 'plc_8i8o' && (
+                  <div className="space-y-1.5 pt-0.5">
+                    <LiveRow label="Scan Cycles" value={String(simState.plcScanCount ?? 0)} />
+                    <div>
+                      <div className="text-[10px] text-slate-500 mb-1">Inputs (I0.0–I0.7)</div>
+                      <div className="grid grid-cols-8 gap-1">
+                        {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => {
+                          const on = Boolean(simState.plcInputs?.[pin]);
+                          return (
+                            <span
+                              key={pin}
+                              title={`${pin}: ${on ? 'HIGH' : 'LOW'}`}
+                              className={`text-center py-0.5 rounded text-[9px] font-mono ${
+                                on
+                                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/50'
+                                  : 'bg-[#101318] text-slate-600 border border-[#252B36]'
+                              }`}
+                            >
+                              {pin.slice(-1)}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] text-slate-500 mb-1">Outputs (Q0.0–Q0.7)</div>
+                      <div className="grid grid-cols-8 gap-1">
+                        {['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7'].map((pin) => {
+                          const on = Boolean(simState.plcOutputs?.[pin]);
+                          return (
+                            <span
+                              key={pin}
+                              title={`${pin}: ${on ? 'HIGH' : 'LOW'}`}
+                              className={`text-center py-0.5 rounded text-[9px] font-mono ${
+                                on
+                                  ? 'bg-amber-500/25 text-amber-300 border border-amber-500/50'
+                                  : 'bg-[#101318] text-slate-600 border border-[#252B36]'
+                              }`}
+                            >
+                              {pin.slice(-1)}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 )}
                 {simState.voltage !== undefined && (
                   <LiveRow label="Voltage" value={`${simState.voltage.toFixed(1)} V`} />
@@ -641,50 +702,100 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </>
         )}
 
-        {CYLINDER_TYPES.has(component.type) && (
-          <>
-            <NumberRow
-              label="Bore Diameter (mm)"
-              value={Number(props.bore ?? 50)}
-              min={10}
-              max={400}
-              step={5}
-              onChange={(v) => onUpdateProperty(component.id, 'bore', v)}
-            />
-            <NumberRow
-              label="Stroke Length (mm)"
-              value={Number(props.stroke ?? 200)}
-              min={20}
-              max={2000}
-              step={10}
-              onChange={(v) => onUpdateProperty(component.id, 'stroke', v)}
-            />
-            <NumberRow
-              label="Load Mass (kg)"
-              value={Number(props.mass ?? 4)}
-              min={0.5}
-              max={500}
-              step={0.5}
-              onChange={(v) => onUpdateProperty(component.id, 'mass', v)}
-            />
-            <NumberRow
-              label="External Load Force (N)"
-              value={Number(props.load_force ?? 0)}
-              min={-50000}
-              max={100000}
-              step={500}
-              onChange={(v) => onUpdateProperty(component.id, 'load_force', v)}
-            />
-            <NumberRow
-              label="Seal Friction (N)"
-              value={Number(props.friction ?? 40)}
-              min={0}
-              max={5000}
-              step={5}
-              onChange={(v) => onUpdateProperty(component.id, 'friction', v)}
-            />
-          </>
-        )}
+        {CYLINDER_TYPES.has(component.type) && (() => {
+          const activeMaterialId = resolveCylinderMaterialId(props.material);
+          const activeMaterialOpt =
+            CYLINDER_MATERIAL_OPTIONS.find((m) => m.id === activeMaterialId) ??
+            CYLINDER_MATERIAL_OPTIONS[0];
+          const boreVal = Number(props.bore ?? 50);
+          const rodVal = Number(
+            props.rod_diameter ?? props.rodDiameter ?? Math.max(8, Math.round(boreVal * 0.4))
+          );
+          return (
+            <>
+              <FieldRow label="Actuator Tag (for Reed Sensors)">
+                <input
+                  type="text"
+                  value={String(props.tag ?? '')}
+                  placeholder="e.g. 1A1"
+                  onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </FieldRow>
+              <FieldRow label="3D Body Material">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={`w-4 h-4 rounded-sm border border-[#3C4658] shrink-0 ${activeMaterialOpt.swatchClass}`}
+                    />
+                    <select
+                      aria-label="Cylinder 3D material"
+                      value={activeMaterialId}
+                      onChange={(e) => onUpdateProperty(component.id, 'material', e.target.value)}
+                      className="flex-1 bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500 cursor-pointer"
+                    >
+                      {CYLINDER_MATERIAL_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="text-[10px] text-slate-500">{activeMaterialOpt.finishNote}</div>
+                </div>
+              </FieldRow>
+              <NumberRow
+                label="Bore Diameter (mm)"
+                value={boreVal}
+                min={10}
+                max={400}
+                step={5}
+                onChange={(v) => onUpdateProperty(component.id, 'bore', v)}
+              />
+              <NumberRow
+                label="Rod Diameter (mm)"
+                value={rodVal}
+                min={6}
+                max={Math.max(8, Math.round(boreVal * 0.85))}
+                step={2}
+                onChange={(v) => onUpdateProperty(component.id, 'rod_diameter', v)}
+              />
+              <NumberRow
+                label="Stroke Length (mm)"
+                value={Number(props.stroke ?? 200)}
+                min={20}
+                max={2000}
+                step={10}
+                onChange={(v) => onUpdateProperty(component.id, 'stroke', v)}
+              />
+              <NumberRow
+                label="Load Mass (kg)"
+                value={Number(props.mass ?? 4)}
+                min={0.5}
+                max={500}
+                step={0.5}
+                onChange={(v) => onUpdateProperty(component.id, 'mass', v)}
+              />
+              <NumberRow
+                label="External Load Force (N)"
+                value={Number(props.load_force ?? 0)}
+                min={-50000}
+                max={100000}
+                step={500}
+                onChange={(v) => onUpdateProperty(component.id, 'load_force', v)}
+              />
+              <NumberRow
+                label="Seal Friction (N)"
+                value={Number(props.friction ?? 40)}
+                min={0}
+                max={5000}
+                step={5}
+                onChange={(v) => onUpdateProperty(component.id, 'friction', v)}
+              />
+            </>
+          );
+        })()}
 
         {DIRECTIONAL_VALVE_TYPES.has(component.type) && (
           <>
@@ -697,30 +808,30 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
               />
             </FieldRow>
+            {(THREE_POS_VALVE_TYPES.has(component.type) || BISTABLE_VALVE_TYPES.has(component.type)) && (
+              <FieldRow label="Solenoid B Tag (Retract)">
+                <input
+                  type="text"
+                  value={String(props.solenoid_b ?? '')}
+                  placeholder="e.g. Y2"
+                  onChange={(e) => onUpdateProperty(component.id, 'solenoid_b', e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </FieldRow>
+            )}
             {THREE_POS_VALVE_TYPES.has(component.type) && (
-              <>
-                <FieldRow label="Solenoid B Tag (Retract)">
-                  <input
-                    type="text"
-                    value={String(props.solenoid_b ?? '')}
-                    placeholder="e.g. Y2"
-                    onChange={(e) => onUpdateProperty(component.id, 'solenoid_b', e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
-                  />
-                </FieldRow>
-                <FieldRow label="Center Configuration">
-                  <select
-                    value={String(props.center_type ?? 'closed')}
-                    onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
-                  >
-                    <option value="closed">Closed Center (All Blocked)</option>
-                    <option value="open">Open Center (P, A, B → T)</option>
-                    <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
-                    <option value="float">Float Center (P Blocked, A/B → T)</option>
-                  </select>
-                </FieldRow>
-              </>
+              <FieldRow label="Center Configuration">
+                <select
+                  value={String(props.center_type ?? 'closed')}
+                  onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                >
+                  <option value="closed">Closed Center (All Blocked)</option>
+                  <option value="open">Open Center (P, A, B → T)</option>
+                  <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
+                  <option value="float">Float Center (P Blocked, A/B → T)</option>
+                </select>
+              </FieldRow>
             )}
           </>
         )}
@@ -789,7 +900,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           />
         )}
 
-        {(component.type === 'dc_supply' || component.type === 'battery') && (
+        {(component.type === 'dc_supply' || component.type === 'battery' || component.type === 'rail_24v') && (
           <>
             <CheckboxRow
               label="Power On"
@@ -804,6 +915,46 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               step={1}
               onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
             />
+          </>
+        )}
+
+        {LIMIT_SWITCH_TYPES.has(component.type) && (
+          <>
+            <FieldRow label="Sensor Tag">
+              <input
+                type="text"
+                value={String(props.tag ?? 'a0')}
+                placeholder="e.g. a0, a1"
+                onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
+                className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+              />
+            </FieldRow>
+            <FieldRow label="Linked Cylinder Tag">
+              <input
+                type="text"
+                value={String(props.cylinder_tag ?? '1A1')}
+                placeholder="e.g. 1A1"
+                onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
+                className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+              />
+            </FieldRow>
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-slate-400">Trigger Position</span>
+                <span className="font-mono tabular-nums text-slate-200">
+                  {Math.round(Number(props.trigger_pos ?? 0) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(Number(props.trigger_pos ?? 0) * 100)}
+                onChange={(e) => onUpdateProperty(component.id, 'trigger_pos', Number(e.target.value) / 100)}
+                className="w-full accent-sky-500 cursor-pointer"
+              />
+            </div>
           </>
         )}
 
@@ -830,6 +981,25 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <option value="XOR">XOR (I1 ^ I2)</option>
             </select>
           </FieldRow>
+        )}
+
+        {component.type === 'plc_8i8o' && (
+          <div className="space-y-2">
+            {onOpenPlcEditor && (
+              <button
+                type="button"
+                onClick={() => onOpenPlcEditor(component.id)}
+                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/50 text-sky-300 transition-colors cursor-pointer"
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                <span>Open PLC Ladder / ST Editor</span>
+              </button>
+            )}
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              Wire inputs <span className="font-mono text-slate-200">I0.0–I0.7</span> and outputs{' '}
+              <span className="font-mono text-slate-200">Q0.0–Q0.7</span> to +24V/0V rails, reed sensors, and solenoids.
+            </p>
+          </div>
         )}
 
         {(component.type === 'solenoid' ||
@@ -885,6 +1055,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           !CYLINDER_TYPES.has(component.type) &&
           !GAUGE_TYPES.has(component.type) &&
           !INTERACTIVE_SWITCH_TYPES.has(component.type) &&
+          !LIMIT_SWITCH_TYPES.has(component.type) &&
           !DIRECTIONAL_VALVE_TYPES.has(component.type) &&
           component.type !== 'relief_valve' &&
           component.type !== 'pressure_reducer' &&
@@ -894,6 +1065,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type !== 'accumulator' &&
           component.type !== 'dc_supply' &&
           component.type !== 'battery' &&
+          component.type !== 'rail_24v' &&
           component.type !== 'lamp' &&
           component.type !== 'solenoid' &&
           component.type !== 'relay' &&
@@ -901,7 +1073,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type !== 'relay_contact_nc' &&
           component.type !== 'fuse' &&
           component.type !== 'timer' &&
-          component.type !== 'plc' && (
+          component.type !== 'plc' &&
+          component.type !== 'plc_8i8o' && (
             <p className="text-xs text-slate-500">No configurable parameters for this component.</p>
           )}
       </div>

@@ -1,25 +1,29 @@
-#!/bin/bash
-# FluidSim Linux - Run Script
+#!/usr/bin/env bash
+set -euo pipefail
 
-# Get the directory of the script
-SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-cd "$SCRIPT_DIR"
+# FluidSim Studio — Linux Local Launcher (Vite Web Studio)
+# Defaults to strict loopback binding (127.0.0.1:3000) for local desktop security.
 
-# Check if Python 3 is installed
-if ! command -v python3 &> /dev/null
-then
-    echo "Error: python3 could not be found. Please install Python 3."
-    exit 1
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+HOST="${VITE_HOST:-127.0.0.1}"
+PORT="${PORT:-3000}"
+MODE="${1:-preview}"
+
+if [ ! -d node_modules ]; then
+  echo "Dependencies not installed. Running ./install.sh first..."
+  bash "$ROOT_DIR/install.sh"
 fi
 
-# Install dependencies if needed (only if not already installed)
-echo "Checking dependencies..."
-python3 -c "import PySide6" 2>/dev/null || pip3 install -r requirements.txt --quiet
-
-# Kill any existing instances
-pkill -f "python3 launcher.py" 2>/dev/null || true
-sleep 1
-
-# Run the application
-echo "Launching FluidSim Linux..."
-python3 launcher.py
+if [ "$MODE" = "dev" ]; then
+  echo "==> Starting FluidSim Studio (dev server) at http://${HOST}:${PORT}"
+  exec npx vite --host "$HOST" --port "$PORT"
+else
+  if [ ! -d dist ]; then
+    echo "==> Building production bundle..."
+    npm run build
+  fi
+  echo "==> Starting FluidSim Studio at http://${HOST}:${PORT}"
+  exec npx vite preview --host "$HOST" --port "$PORT"
+fi

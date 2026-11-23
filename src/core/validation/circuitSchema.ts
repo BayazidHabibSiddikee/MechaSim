@@ -205,15 +205,47 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       }
     }
 
+    const parseOptionalPoint = (val: unknown, fieldName: string): Point | undefined => {
+      if (val === undefined) return undefined;
+      if (!isPlainObject(val) || !isFiniteNumber(val.x) || !isFiniteNumber(val.y)) {
+        errors.push(`${prefix}.${fieldName} must be an object with finite numeric x and y`);
+        return undefined;
+      }
+      return { x: val.x, y: val.y };
+    };
+
+    let waypoints: Point[] | undefined;
+    if (item.waypoints !== undefined) {
+      if (!Array.isArray(item.waypoints)) {
+        errors.push(`${prefix}.waypoints must be an array`);
+        return;
+      }
+      waypoints = [];
+      for (const wp of item.waypoints) {
+        if (!isPlainObject(wp) || !isFiniteNumber(wp.x) || !isFiniteNumber(wp.y)) {
+          errors.push(`${prefix}.waypoints contains an invalid coordinate`);
+          return;
+        }
+        waypoints.push({ x: wp.x, y: wp.y });
+      }
+    }
+
+    const from_junction = parseOptionalPoint(item.from_junction, 'from_junction');
+    const to_junction = parseOptionalPoint(item.to_junction, 'to_junction');
+
     connIds.add(id);
-    connections.push({
+    const parsedConn: CircuitConnection = {
       id,
       from_component: fromCompId,
       from_port: resolvedFrom.label,
       to_component: toCompId,
       to_port: resolvedTo.label,
       points,
-    });
+    };
+    if (waypoints && waypoints.length > 0) parsedConn.waypoints = waypoints;
+    if (from_junction) parsedConn.from_junction = from_junction;
+    if (to_junction) parsedConn.to_junction = to_junction;
+    connections.push(parsedConn);
   });
 
   if (errors.length > 0) {

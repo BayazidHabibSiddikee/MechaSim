@@ -1,7 +1,8 @@
-export type DomainMode = 'hydraulic' | 'pneumatic' | 'electrical' | 'digital';
+export type DomainMode = 'all' | 'hydraulic' | 'pneumatic' | 'electrical' | 'digital';
 export type SimMode = 'hydraulic' | 'pneumatic';
 export type ToolId = 'select' | 'wire' | 'place' | 'delete' | 'toggle';
 export type PortSide = 'top' | 'right' | 'bottom' | 'left';
+export type GridSizePx = 10 | 20 | 40;
 
 export interface Point {
   x: number;
@@ -42,6 +43,16 @@ export interface CircuitConnection {
   to_component: string;
   to_port: string;
   points: Point[];
+  /** Optional user-placed intermediate orthogonal waypoints */
+  waypoints?: Point[];
+  /** Optional 2D T-junction tap coordinate on another wire at the start of this wire */
+  from_junction?: Point;
+  /** Optional 2D T-junction tap coordinate on another wire at the end of this wire */
+  to_junction?: Point;
+  /** Optional physical hose/pipe inner diameter in mm (defaults: 12 mm hydraulic, 8 mm pneumatic) */
+  diameter_mm?: number;
+  /** Optional physical hose/pipe length in meters (defaults to schematic distance scaling or 1.5 m) */
+  length_m?: number;
 }
 
 export interface CircuitData {
@@ -96,6 +107,13 @@ export interface ComponentSimState {
   timerAcc?: number;
   count?: number;
   prevClk?: boolean;
+  /** Compact PLC (8I/8O) live scan cycle registers */
+  plcInputs?: Record<string, boolean>;
+  plcOutputs?: Record<string, boolean>;
+  plcMarkers?: Record<string, boolean>;
+  plcTimers?: Record<string, { acc: number; done: boolean; preset: number }>;
+  plcCounters?: Record<string, { acc: number; done: boolean; preset: number; prevClk: boolean }>;
+  plcScanCount?: number;
 }
 
 export interface SimulationSnapshot {
@@ -107,6 +125,10 @@ export interface SimulationSnapshot {
     {
       pressureBar: number;
       flowLpm?: number;
+      /** Darcy-Weisbach frictional pressure loss along this fluid line in bar */
+      pressureDropBar?: number;
+      /** Exact per-branch electrical current in Amperes */
+      currentA?: number;
       energized: boolean;
       flowing: boolean;
       domain: 'fluid' | 'electrical' | 'digital';

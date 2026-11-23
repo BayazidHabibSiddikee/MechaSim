@@ -24,6 +24,7 @@ import {
   Activity,
   Box,
   CircuitBoard,
+  Columns2,
   Cpu,
   FileBox,
   FolderTree,
@@ -34,13 +35,22 @@ import {
   CircuitConnection,
   CircuitData,
   DomainMode,
+  GridSizePx,
+  Point,
   SimMode,
   ToolId,
+  WorldPort,
 } from './types/circuit';
+import { PLCMemory } from './plc/types';
 import { CAD_ACCEPT_STRING, ImportedCadModel } from './core/cad/types';
 import { CIRCUIT_PRESETS } from './presets/circuits';
+import { SYMBOL_MAP } from './symbols/catalog';
 import { soundFX } from './utils/sound';
-import { rebuildConnections, useHistoryManager } from './hooks/useHistoryManager';
+import {
+  WireRouteOptions,
+  rebuildConnections,
+  useHistoryManager,
+} from './hooks/useHistoryManager';
 import { useSimulationLifecycle } from './hooks/useSimulationLifecycle';
 import { useCircuitValidation } from './hooks/useCircuitValidation';
 import { useViewport } from './hooks/useViewport';
@@ -54,28 +64,50 @@ import { CircuitCanvas } from './components/CircuitCanvas';
 import { DigitalTwinView } from './components/DigitalTwinView';
 import { LadderEditor } from './components/LadderEditor';
 import { PropertiesPanel } from './components/PropertiesPanel';
+import { PlcEditorDrawer } from './components/PlcEditorDrawer';
 import { HelpModal } from './components/HelpModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
+
+function inferCircuitDomain(comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
+  const domains = new Set<string>();
+  for (const c of comps) {
+    const dom = SYMBOL_MAP[c.type]?.domain;
+    if (dom && dom !== 'all') domains.add(dom);
+  }
+  if (domains.size === 0) return fallbackMode;
+  if (domains.size === 1) {
+    const [only] = Array.from(domains);
+    return only as DomainMode;
+  }
+  return 'all';
+}
 
 export function App() {
   const initialPreset = CIRCUIT_PRESETS[0];
 
   const [circuitName, setCircuitName] = useState(initialPreset.data.name ?? 'Untitled');
   const [simMode, setSimMode] = useState<SimMode>(initialPreset.mode);
-  const [activeDomain, setActiveDomain] = useState<DomainMode>('hydraulic');
+  const [activeDomain, setActiveDomain] = useState<DomainMode>(
+    initialPreset.recommendedDomain ?? inferCircuitDomain(initialPreset.data.components, initialPreset.mode)
+  );
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [activeSymbolId, setActiveSymbolId] = useState<string | null>('gear_pump');
 
-  const [selectedCompId, setSelectedCompId] = useState<string | null>(
-    initialPreset.data.components[0]?.id ?? null
+  const initialCompId = initialPreset.data.components[0]?.id ?? null;
+  const [selectedCompId, setSelectedCompId] = useState<string | null>(initialCompId);
+  const [selectedCompIds, setSelectedCompIds] = useState<string[]>(
+    initialCompId ? [initialCompId] : []
   );
   const [selectedConnId, setSelectedConnId] = useState<string | null>(null);
+  const [gridSize, setGridSize] = useState<GridSizePx>(20);
+  const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
+  const [plcEditorCompId, setPlcEditorCompId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState(
     'Ready — Press F5 to run simulation, switch to Project Files for .ct/.prj files, or click Import CAD.'
   );
 
   const [leftTab, setLeftTab] = useState<'symbols' | 'files'>('symbols');
-  const [viewMode, setViewMode] = useState<'2d' | '3d' | 'plc'>('2d');
+  const [viewMode, setViewMode] = useState<'2d' | 'split' | '3d' | 'plc'>('2d');
   const [graphOpen, setGraphOpen] = useState(true);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -84,6 +116,7 @@ export function App() {
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const plcMemoryRef = useRef<PLCMemory | null>(null);
   const simStepIfActiveRef = useRef<
     (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => void
   >(() => {});
@@ -92,6 +125,16 @@ export function App() {
   >(() => {});
   const loadFromFsRef = useRef<(data: CircuitData, mode: SimMode) => void>(() => {});
 
+  const selectSingleComp = useCallback((id: string | null) => {
+    setSelectedCompId(id);
+    setSelectedCompIds(id ? [id] : []);
+  }, []);
+
+  const selectMultiComps = useCallback((ids: string[]) => {
+    setSelectedCompIds(ids);
+    setSelectedCompId(ids.length > 0 ? ids[ids.length - 1] : null);
+  }, []);
+
   // 1. History & circuit editing manager (Undo/Redo + pure geometry/wire/property mutations)
   const history = useHistoryManager({
     initial: {
@@ -99,7 +142,7 @@ export function App() {
       connections: initialPreset.data.connections,
     },
     onStatus: setStatusMsg,
-    onSelectComp: setSelectedCompId,
+    onSelectComp: selectSingleComp,
     onSelectConn: setSelectedConnId,
     onCircuitMutated: (nextComps, nextConns) => {
       simStepIfActiveRef.current(nextComps, nextConns);
@@ -108,11 +151,12 @@ export function App() {
   });
   const { components, connections, presentRef } = history;
 
-  // 2. Simulation lifecycle manager (fixed-timestep loop, playback & Recharts telemetry)
+  // 2. Simulation lifecycle manager (fixed-timestep loop, playback & Recharts telemetry + Displacement-Step)
   const sim = useSimulationLifecycle({
     components,
     connections,
     simMode,
+    externalPlcMemoryRef: plcMemoryRef,
     onStatus: setStatusMsg,
   });
   simStepIfActiveRef.current = sim.stepIfActive;
@@ -132,12 +176,14 @@ export function App() {
 
   loadFromFsRef.current = (data: CircuitData, mode: SimMode) => {
     sim.resetSim(true);
-    const rebuilt = rebuildConnections(data.components, data.connections);
+    const rebuilt = rebuildConnections(data.components, data.connections, gridSize);
     history.reset({ components: data.components, connections: rebuilt });
     setCircuitName(data.name || 'Untitled Circuit');
     setSimMode(mode);
-    setSelectedCompId(data.components[0]?.id ?? null);
+    setActiveDomain(inferCircuitDomain(data.components, mode));
+    selectSingleComp(data.components[0]?.id ?? null);
     setSelectedConnId(null);
+    setPlcEditorCompId(null);
     fs.setSelectedCadId(null);
     window.setTimeout(viewport.fitView, 30);
   };
@@ -163,17 +209,37 @@ export function App() {
     },
     onStatus: setStatusMsg,
   });
+  plcMemoryRef.current = plc.memory;
 
   useEffect(() => {
     soundFX.enabled = soundEnabled;
   }, [soundEnabled]);
 
+  const handlePlaceSymbol = useCallback(
+    (symbolId: string, pt: Point, keepPlacing = false) => {
+      history.placeSymbol(symbolId, pt, gridSize, snapToGrid);
+      if (!keepPlacing) {
+        setActiveTool('select');
+      }
+    },
+    [history, gridSize, snapToGrid]
+  );
+
+  const handleCreateWire = useCallback(
+    (from: WorldPort, to: WorldPort, options?: WireRouteOptions) => {
+      history.createWire(from, to, gridSize, options);
+    },
+    [history, gridSize]
+  );
+
   const handleDeleteComp = useCallback(
     (id: string) => {
       history.deleteComp(id);
+      setSelectedCompIds((prev) => prev.filter((item) => item !== id));
       if (selectedCompId === id) setSelectedCompId(null);
+      if (plcEditorCompId === id) setPlcEditorCompId(null);
     },
-    [history, selectedCompId]
+    [history, selectedCompId, plcEditorCompId]
   );
 
   const handleDeleteConn = useCallback(
@@ -185,12 +251,23 @@ export function App() {
   );
 
   const handleDeleteSelected = useCallback(() => {
-    if (selectedCompId) handleDeleteComp(selectedCompId);
-    else if (selectedConnId) handleDeleteConn(selectedConnId);
-  }, [selectedCompId, selectedConnId, handleDeleteComp, handleDeleteConn]);
+    if (selectedCompIds.length > 1) {
+      history.deleteComps(selectedCompIds);
+      selectSingleComp(null);
+      setPlcEditorCompId(null);
+    } else if (selectedCompId) {
+      handleDeleteComp(selectedCompId);
+    } else if (selectedConnId) {
+      handleDeleteConn(selectedConnId);
+    }
+  }, [selectedCompIds, selectedCompId, selectedConnId, history, selectSingleComp, handleDeleteComp, handleDeleteConn]);
 
   const handleRotateSelected = useCallback(() => {
     if (selectedCompId) history.rotateComp(selectedCompId);
+  }, [selectedCompId, history]);
+
+  const handleDuplicateSelected = useCallback(() => {
+    if (selectedCompId) history.duplicateComp(selectedCompId);
   }, [selectedCompId, history]);
 
   const handleLoadPreset = (presetId: string) => {
@@ -201,6 +278,9 @@ export function App() {
       fs.openCircuitTab(presetNodeId);
     } else {
       loadFromFsRef.current(preset.data, preset.mode);
+    }
+    if (preset.recommendedDomain) {
+      setActiveDomain(preset.recommendedDomain);
     }
     setPresetsOpen(false);
     setStatusMsg(`Loaded example: ${preset.title}`);
@@ -229,7 +309,7 @@ export function App() {
     if (!files || files.length === 0) return;
     const res = await fs.importFilesFromDisk(files);
     if (res.importedCadIds.length > 0) {
-      setSelectedCompId(null);
+      selectSingleComp(null);
       setSelectedConnId(null);
       setViewMode('3d');
       setLeftTab('files');
@@ -240,13 +320,13 @@ export function App() {
   const handleCommitCadModel = useCallback(
     (model: ImportedCadModel, openIn3D: boolean) => {
       fs.addCadModel(model);
-      setSelectedCompId(null);
+      selectSingleComp(null);
       setSelectedConnId(null);
       setLeftTab('files');
       if (openIn3D) setViewMode('3d');
       soundFX.place();
     },
-    [fs]
+    [fs, selectSingleComp]
   );
 
   const handleExportSVG = useCallback(() => {
@@ -303,6 +383,9 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         handleSaveJSON();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        handleDuplicateSelected();
       } else if ((e.ctrlKey || e.metaKey) && e.key === '0') {
         e.preventDefault();
         viewport.fitView();
@@ -313,11 +396,13 @@ export function App() {
         else if (k === 'p') setActiveTool('place');
         else if (k === 'x') setActiveTool('delete');
         else if (k === 'a') setActiveTool('toggle');
+        else if (k === 'g') setSnapToGrid((s) => !s);
         else if (k === 'r') handleRotateSelected();
         else if (e.key === 'Delete' || e.key === 'Backspace') handleDeleteSelected();
         else if (e.key === 'Escape') {
-          setSelectedCompId(null);
+          selectSingleComp(null);
           setSelectedConnId(null);
+          setPlcEditorCompId(null);
           setPresetsOpen(false);
           validation.closeValidation();
         }
@@ -332,12 +417,15 @@ export function App() {
     viewport,
     handleSaveJSON,
     handleRotateSelected,
+    handleDuplicateSelected,
     handleDeleteSelected,
+    selectSingleComp,
   ]);
 
   const selectedComp = components.find((c) => c.id === selectedCompId) ?? null;
   const selectedConn = connections.find((c) => c.id === selectedConnId) ?? null;
   const selectedCadModel = fs.cadModels.find((m) => m.id === fs.selectedCadId) ?? null;
+  const plcEditorComp = components.find((c) => c.id === plcEditorCompId) ?? null;
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#14171D] text-slate-100 overflow-hidden">
@@ -404,7 +492,7 @@ export function App() {
 
           <div className="h-4 w-px bg-[#2E3542]" />
 
-          {/* 3-Way Mode Switcher: 2D Schematic | 3D Digital Twin | PLC Ladder */}
+          {/* 4-Way Mode Switcher: 2D Schematic | Split 2D+3D | 3D Digital Twin | PLC Ladder */}
           <div className="flex items-center p-0.5 bg-[#13161C] border border-[#2E3542] rounded-md shrink-0">
             <button
               type="button"
@@ -418,6 +506,19 @@ export function App() {
             >
               <CircuitBoard className="w-3.5 h-3.5 shrink-0" />
               <span>2D</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('split')}
+              aria-pressed={viewMode === 'split'}
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'split'
+                  ? 'bg-sky-600/25 text-sky-300 border border-sky-500/50'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Split</span>
             </button>
             <button
               type="button"
@@ -584,7 +685,7 @@ export function App() {
                 if (viewMode === 'plc') setViewMode('2d');
               }}
               onSelectCad={(cadId) => {
-                setSelectedCompId(null);
+                selectSingleComp(null);
                 setSelectedConnId(null);
                 fs.setSelectedCadId(cadId);
                 setViewMode('3d');
@@ -601,7 +702,7 @@ export function App() {
               onImportFiles={(files, folderId) => {
                 void fs.importFilesFromDisk(files, folderId).then((res) => {
                   if (res.importedCadIds.length > 0) {
-                    setSelectedCompId(null);
+                    selectSingleComp(null);
                     setSelectedConnId(null);
                     setViewMode('3d');
                   }
@@ -623,73 +724,7 @@ export function App() {
             onNewCircuitTab={handleNewCircuit}
           />
 
-          {viewMode === '2d' ? (
-            <CircuitCanvas
-              components={components}
-              connections={connections}
-              selectedCompId={selectedCompId}
-              selectedConnId={selectedConnId}
-              activeTool={activeTool}
-              activeSymbolId={activeSymbolId}
-              simSnapshot={sim.simSnapshot}
-              simRunning={sim.simRunning}
-              zoom={viewport.zoom}
-              pan={viewport.pan}
-              svgRef={svgRef}
-              onZoomChange={viewport.handleZoomChange}
-              onPanChange={viewport.setPan}
-              onCursorMove={viewport.setCursorPos}
-              onSelectComp={(id) => {
-                setSelectedCompId(id);
-                if (id) {
-                  setSelectedConnId(null);
-                  fs.setSelectedCadId(null);
-                }
-              }}
-              onSelectConn={(id) => {
-                setSelectedConnId(id);
-                if (id) {
-                  setSelectedCompId(null);
-                  fs.setSelectedCadId(null);
-                }
-              }}
-              onPlaceSymbol={history.placeSymbol}
-              onMoveCompLive={history.moveCompLive}
-              onCommitMove={history.commitMove}
-              onResizeCompLive={history.resizeCompLive}
-              onCommitResize={history.commitResize}
-              onCreateWire={history.createWire}
-              onDeleteComp={handleDeleteComp}
-              onDeleteConn={handleDeleteConn}
-              onToggleActuation={history.toggleActuation}
-            />
-          ) : viewMode === '3d' ? (
-            <DigitalTwinView
-              components={components}
-              connections={connections}
-              cadModels={fs.cadModels}
-              selectedCompId={selectedCompId}
-              selectedCadId={fs.selectedCadId}
-              simSnapshot={sim.simSnapshot}
-              simRunning={sim.simRunning}
-              onSelectComp={(id) => {
-                setSelectedCompId(id);
-                if (id) {
-                  setSelectedConnId(null);
-                  fs.setSelectedCadId(null);
-                }
-              }}
-              onSelectCad={(cadId) => {
-                fs.setSelectedCadId(cadId);
-                if (cadId) {
-                  setSelectedCompId(null);
-                  setSelectedConnId(null);
-                }
-              }}
-              onToggleActuation={history.toggleActuation}
-              onOpenCadImport={() => setCadModalOpen(true)}
-            />
-          ) : (
+          {viewMode === 'plc' ? (
             <LadderEditor
               program={plc.program}
               memory={plc.memory}
@@ -704,6 +739,110 @@ export function App() {
               onSetForce={plc.setForce}
               onLoadTemplate={plc.loadTemplate}
             />
+          ) : (
+            <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
+              {(viewMode === '2d' || viewMode === 'split') && (
+                <div
+                  className={
+                    viewMode === 'split'
+                      ? 'flex-1 min-w-0 h-full border-r border-[#2B313C] flex'
+                      : 'flex-1 min-w-0 h-full flex'
+                  }
+                >
+                  <CircuitCanvas
+                    components={components}
+                    connections={connections}
+                    selectedCompId={selectedCompId}
+                    selectedCompIds={selectedCompIds}
+                    selectedConnId={selectedConnId}
+                    activeTool={activeTool}
+                    activeSymbolId={activeSymbolId}
+                    simSnapshot={sim.simSnapshot}
+                    simRunning={sim.simRunning}
+                    zoom={viewport.zoom}
+                    pan={viewport.pan}
+                    gridSize={gridSize}
+                    snapToGrid={snapToGrid}
+                    svgRef={svgRef}
+                    onZoomChange={viewport.handleZoomChange}
+                    onZoomIn={viewport.zoomIn}
+                    onZoomOut={viewport.zoomOut}
+                    onFitView={viewport.fitView}
+                    onGridSizeChange={setGridSize}
+                    onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
+                    onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
+                    onPanChange={viewport.setPan}
+                    onCursorMove={viewport.setCursorPos}
+                    onSelectComp={(id) => {
+                      selectSingleComp(id);
+                      if (id) {
+                        setSelectedConnId(null);
+                        fs.setSelectedCadId(null);
+                      }
+                    }}
+                    onSelectComps={(ids) => {
+                      selectMultiComps(ids);
+                      if (ids.length > 0) {
+                        setSelectedConnId(null);
+                        fs.setSelectedCadId(null);
+                      }
+                    }}
+                    onSelectConn={(id) => {
+                      setSelectedConnId(id);
+                      if (id) {
+                        selectSingleComp(null);
+                        fs.setSelectedCadId(null);
+                      }
+                    }}
+                    onPlaceSymbol={handlePlaceSymbol}
+                    onMoveCompLive={history.moveCompLive}
+                    onMoveCompsLive={history.moveCompsLive}
+                    onCommitMove={history.commitMove}
+                    onCommitMoves={history.commitMoves}
+                    onResizeCompLive={history.resizeCompLive}
+                    onCommitResize={history.commitResize}
+                    onCreateWire={handleCreateWire}
+                    onDeleteComp={handleDeleteComp}
+                    onDeleteConn={handleDeleteConn}
+                    onRotateComp={history.rotateComp}
+                    onDuplicateComp={history.duplicateComp}
+                    onToggleActuation={history.toggleActuation}
+                    onUpdateProperties={history.updateProperties}
+                    onLoadStarterPreset={handleLoadPreset}
+                  />
+                </div>
+              )}
+
+              {(viewMode === '3d' || viewMode === 'split') && (
+                <div className="flex-1 min-w-0 h-full flex">
+                  <DigitalTwinView
+                    components={components}
+                    connections={connections}
+                    cadModels={fs.cadModels}
+                    selectedCompId={selectedCompId}
+                    selectedCadId={fs.selectedCadId}
+                    simSnapshot={sim.simSnapshot}
+                    simRunning={sim.simRunning}
+                    onSelectComp={(id) => {
+                      selectSingleComp(id);
+                      if (id) {
+                        setSelectedConnId(null);
+                        fs.setSelectedCadId(null);
+                      }
+                    }}
+                    onSelectCad={(cadId) => {
+                      fs.setSelectedCadId(cadId);
+                      if (cadId) {
+                        selectSingleComp(null);
+                        setSelectedConnId(null);
+                      }
+                    }}
+                    onToggleActuation={history.toggleActuation}
+                    onOpenCadImport={() => setCadModalOpen(true)}
+                  />
+                </div>
+              )}
+            </div>
           )}
 
           <TelemetryGraph
@@ -712,12 +851,14 @@ export function App() {
             selectedComponent={selectedComp}
             components={components}
             onSelectComponent={(id) => {
-              setSelectedCompId(id);
+              selectSingleComp(id);
               setSelectedConnId(null);
               fs.setSelectedCadId(null);
             }}
             series={selectedComp ? sim.telemetryHistory[selectedComp.id] ?? [] : []}
+            displacementSeries={sim.displacementHistory}
             simRunning={sim.simRunning}
+            plcRunning={plc.plcRunning}
             onClearSeries={sim.clearTelemetry}
           />
         </div>
@@ -733,6 +874,7 @@ export function App() {
           onUpdateProperty={history.updateProperty}
           onUpdateProperties={history.updateProperties}
           onToggleActuation={history.toggleActuation}
+          onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
           onRotate={handleRotateSelected}
           onDelete={handleDeleteSelected}
           onUpdateCadModel={fs.updateCadModel}
@@ -800,7 +942,7 @@ export function App() {
                     type="button"
                     onClick={() => {
                       if (res.compId) {
-                        setSelectedCompId(res.compId);
+                        selectSingleComp(res.compId);
                         validation.closeValidation();
                       }
                     }}
@@ -826,6 +968,13 @@ export function App() {
         onClose={() => setCadModalOpen(false)}
         components={components}
         onCommitCadModel={handleCommitCadModel}
+      />
+      <PlcEditorDrawer
+        component={plcEditorComp}
+        simState={plcEditorComp ? sim.simSnapshot?.componentStates[plcEditorComp.id] : undefined}
+        simRunning={sim.simRunning}
+        onUpdateProgram={(compId, code) => history.updateProperty(compId, 'program', code)}
+        onClose={() => setPlcEditorCompId(null)}
       />
     </div>
   );

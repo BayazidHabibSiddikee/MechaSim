@@ -25,6 +25,11 @@ import {
   createFluidSolverContext,
   createNetworkFlowAccumulators,
 } from './networkSolver';
+import {
+  computePipePressureDropBar,
+  defaultPumpVolumetricEfficiency,
+  getFluidProperties,
+} from './fluidProperties';
 
 export type { FluidSolverContext, HydraulicNetworkTopology, NetworkFlowAccumulators };
 export { createFluidSolverContext };
@@ -237,30 +242,72 @@ export function pressureReducerFlowLpm(
 
 /**
  * Positive-displacement pump / air compressor volumetric delivery law:
- * - Models volumetric slip (3% at P_max), pneumatic Boyle compression density scaling,
- *   and smooth pressure-compensator unloading over a 4% band near P_max.
+ * - Models calibrated volumetric efficiency η_v (laminar internal leakage slip = (1 - η_v) * P / P_max),
+ *   pneumatic Boyle compression density scaling, and smooth pressure-compensator unloading over a 4% band near P_max.
  */
 export function pumpDeliveryFlowLpm(
   pOutBar: number,
   pMaxBar: number,
   qRatedLpm: number,
-  isPneumatic: boolean
+  isPneumatic: boolean,
+  volumetricEfficiency = 0.94
 ): number {
   const pMax = Math.max(0.5, pMaxBar);
+  const etaV = Math.max(0.5, Math.min(1, volumetricEfficiency));
   let qBase = Math.max(0, qRatedLpm);
   if (isPneumatic) {
     qBase = qBase / (1 + Math.max(0, pOutBar) / ATM_BAR);
   }
   const band = Math.max(0.8, pMax * 0.04);
   if (pOutBar < pMax - band) {
-    const slip = 0.03 * Math.max(0, pOutBar / pMax);
-    return qBase * (1 - slip);
+    const slip = (1 - etaV) * Math.max(0, pOutBar / pMax);
+    return qBase * Math.max(0, 1 - slip);
   }
   if (pOutBar < pMax + band * 0.25) {
     const frac = Math.max(0, (pMax - pOutBar) / band);
-    return qBase * Math.min(1, frac);
+    const slipAtMax = 1 - etaV;
+    return qBase * (1 - slipAtMax) * Math.min(1, frac);
   }
   return 0;
+}
+
+/**
+ * Computes volumetric flow rate (L/min) through a cylindrical pipe/hose driven by pressure differential `dpBar`,
+ * inverting the exact Hagen-Poiseuille laminar law and smoothly transitioning into turbulent Blasius flow.
+ */
+export function pipeFlowLpm(
+  dpBar: number,
+  lengthM: number,
+  diameterMm: number,
+  mode: SimMode
+): number {
+  const absDp = Math.abs(dpBar);
+  if (absDp < 1e-6) return 0;
+
+  const fluid = getFluidProperties(mode);
+  const L = Math.max(0.05, lengthM);
+  const d = Math.max(0.002, diameterMm / 1000);
+  const dpPa = absDp * 1e5;
+
+  // Exact Hagen-Poiseuille laminar solution: Q_lam = (pi * d^4 * dP) / (128 * mu * L)
+  const qLamM3s = (Math.PI * Math.pow(d, 4) * dpPa) / (128 * fluid.dynamicViscosityPaS * L);
+  const area = (Math.PI / 4) * d * d;
+  const vLam = qLamM3s / area;
+  const reLam = (fluid.densityKgM3 * vLam * d) / fluid.dynamicViscosityPaS;
+
+  if (reLam <= 2300) {
+    return Math.sign(dpBar) * qLamM3s * 60000;
+  }
+
+  // Turbulent Blasius inversion: dP = 0.3164 * Re^(-0.25) * (L/d) * (rho/2) * v^2
+  // => v^(7/4) = (2 * dP * d^(5/4)) / (0.3164 * L * rho^(3/4) * mu^(1/4))
+  const vTurb = Math.pow(
+    (2 * dpPa * Math.pow(d, 1.25)) /
+      (0.3164 * L * Math.pow(fluid.densityKgM3, 0.75) * Math.pow(fluid.dynamicViscosityPaS, 0.25)),
+    4 / 7
+  );
+  const qTurbM3s = vTurb * area;
+  return Math.sign(dpBar) * Math.min(qLamM3s, qTurbM3s) * 60000;
 }
 
 /**
@@ -354,10 +401,24 @@ export function propagateNetworkSubstep(
     const isPneu = c.type === 'compressor' || c.type === 'air_supply';
     const defaultP = isPneu ? 6 : 150;
     const pMax = Math.max(0.5, Number(c.properties.pressure ?? c.properties.pressure_max ?? defaultP));
-    const qRated = Math.max(1, Number(c.properties.flow_rate ?? (isPneu ? 500 : 30)));
+    const dispCc = Number(c.properties.displacement);
+    const rpm = Number(c.properties.rpm);
+    const derivedFlow =
+      Number.isFinite(dispCc) && dispCc > 0 && Number.isFinite(rpm) && rpm > 0
+        ? (dispCc * rpm) / 1000
+        : undefined;
+    const qRated = Math.max(
+      1,
+      Number(c.properties.flow_rate ?? derivedFlow ?? (isPneu ? 500 : 30))
+    );
+    const etaProp = Number(c.properties.volumetric_efficiency);
+    const etaV =
+      Number.isFinite(etaProp) && etaProp > 0 && etaProp <= 1
+        ? etaProp
+        : defaultPumpVolumetricEfficiency(c.type);
     const pCur = netP[netPOut];
 
-    const qDeliver = pumpDeliveryFlowLpm(pCur, pMax, qRated, isPneu);
+    const qDeliver = pumpDeliveryFlowLpm(pCur, pMax, qRated, isPneu, etaV);
     const maxQForPMax = ((Math.max(0, pMax - pCur) * netCap[netPOut]) / h) * 60 * 0.65;
     const qActual = isDrainNet[netPOut]
       ? qRated
@@ -426,6 +487,13 @@ export function propagateNetworkSubstep(
       if (dp > 0.1 || (dp < -0.1 && br.bidirectional)) {
         qLpm = orificeFlowLpm(dp, br.kv);
       }
+    } else if (br.kind === 'pipe') {
+      qLpm = pipeFlowLpm(
+        dp,
+        br.pipeLengthM ?? 1.5,
+        br.pipeDiameterMm ?? (topology.mode === 'pneumatic' ? 8 : 12),
+        topology.mode
+      );
     }
 
     // Pairwise equalization stability clamp (prevents overshoot / oscillation across stiff valves)
@@ -458,10 +526,17 @@ export function propagateNetworkSubstep(
       accumulators.netReturnFlowLpm[br.netU] += -qLpm;
     }
 
-    accumulators.compFlowSum.set(
-      br.compId,
-      (accumulators.compFlowSum.get(br.compId) ?? 0) + Math.abs(qLpm)
-    );
+    if (br.kind === 'pipe' && br.connId) {
+      accumulators.connFlowSum.set(
+        br.connId,
+        (accumulators.connFlowSum.get(br.connId) ?? 0) + Math.abs(qLpm)
+      );
+    } else {
+      accumulators.compFlowSum.set(
+        br.compId,
+        (accumulators.compFlowSum.get(br.compId) ?? 0) + Math.abs(qLpm)
+      );
+    }
     if (br.kind === 'relief') {
       accumulators.reliefBypassSum.set(
         br.compId,
@@ -536,7 +611,9 @@ export function integrateNetPressures(
       netP[i] = 0;
       continue;
     }
-    const leakLpm = netP[i] > 0 ? netP[i] * 0.002 : 0;
+    // Strictly zero phantom leakage: only explicit component-configured internal leakage bleeds pressure
+    const leakCoeff = topology.netLeakageLpmPerBar[i] ?? 0;
+    const leakLpm = leakCoeff > 0 && netP[i] > 0 ? netP[i] * leakCoeff : 0;
     const dP = (((netQ[i] - leakLpm) / 60) * h) / effectiveCap[i];
     const rawNext = netP[i] + dP;
     if (rawNext <= CAVITATION_ALERT_BAR && netQ[i] < -0.5 && accumulators) {
@@ -753,12 +830,17 @@ export function solveHydraulicSystem(
     }
   }
 
-  // Build visual connection states
+  // Build visual connection states with Darcy-Weisbach frictional line-loss telemetry
   const connStates: SimulationSnapshot['connectionStates'] = {};
   for (const fc of topology.fluidConns) {
-    const nid = topology.portToNet.get(fc.u);
-    const p = nid !== undefined ? Math.max(0, netP[nid]) : 0;
-    const isDrain = nid !== undefined && topology.isDrainNet[nid] === 1;
+    const nu = topology.portToNet.get(fc.u);
+    const nv = topology.portToNet.get(fc.v);
+    const pu = nu !== undefined ? Math.max(0, netP[nu]) : 0;
+    const pv = nv !== undefined ? Math.max(0, netP[nv]) : 0;
+    const p = Math.max(pu, pv);
+    const isDrain =
+      (nu !== undefined && topology.isDrainNet[nu] === 1) ||
+      (nv !== undefined && topology.isDrainNet[nv] === 1);
     const fromComp = compMap.get(fc.conn.from_component);
     const toComp = compMap.get(fc.conn.to_component);
     const fromIsDrain = fromComp ? DRAIN_TYPES.has(fromComp.type) : false;
@@ -766,10 +848,10 @@ export function solveHydraulicSystem(
     const fromFlow = states[fc.conn.from_component]?.flowRate ?? 0;
     const toFlow = states[fc.conn.to_component]?.flowRate ?? 0;
 
-    // On drain/tank return lines, attribute flow to the active discharging/suction component
-    // rather than inheriting unrelated return flow from a shared reservoir.
     let flow: number;
-    if (fromIsDrain && !toIsDrain) {
+    if (fc.isResistivePipe) {
+      flow = (accumulators.connFlowSum.get(fc.conn.id) ?? 0) / SUBSTEPS;
+    } else if (fromIsDrain && !toIsDrain) {
       flow = toFlow;
     } else if (toIsDrain && !fromIsDrain) {
       flow = fromFlow;
@@ -777,9 +859,14 @@ export function solveHydraulicSystem(
       flow = Math.max(fromFlow, toFlow);
     }
 
+    const lineLoss = fc.isResistivePipe
+      ? Math.abs(pu - pv)
+      : computePipePressureDropBar(flow, fc.lengthM, fc.diameterMm, mode).pressureDropBar;
+
     connStates[fc.conn.id] = {
       pressureBar: Number(p.toFixed(2)),
       flowLpm: Number(flow.toFixed(2)),
+      pressureDropBar: Number(lineLoss.toFixed(3)),
       energized: p > 0.5,
       flowing: flow > 0.1 && (p > 0.5 || isDrain),
       domain: 'fluid',

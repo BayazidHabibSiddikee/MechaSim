@@ -6,10 +6,12 @@ import {
   SimulationSnapshot,
 } from '../types/circuit';
 import {
+  BISTABLE_VALVE_TYPES,
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
   DRAIN_TYPES,
   INTERACTIVE_SWITCH_TYPES,
+  LIMIT_SWITCH_TYPES,
   MOTOR_TYPES,
   THREE_POS_VALVE_TYPES,
 } from '../symbols/catalog';
@@ -21,11 +23,49 @@ import {
 import { solveElectricalAndDigital } from './electricalSolver';
 
 /**
+ * Evaluate which Magnetic Reed / Limit Switches are currently tripped by their coupled cylinder's stroke.
+ * Matches via `cylinder_tag` (against cylinder `properties.tag`, `name`, or first cylinder when omitted).
+ */
+export function evaluateCylinderLimitSwitches(
+  components: CircuitComponent[],
+  states: Record<string, ComponentSimState>
+): Set<string> {
+  const triggered = new Set<string>();
+  const cylinders = components.filter((c) => CYLINDER_TYPES.has(c.type));
+  if (cylinders.length === 0) return triggered;
+
+  const normalize = (v: unknown) => String(v ?? '').trim().toUpperCase();
+
+  for (const sw of components) {
+    if (!LIMIT_SWITCH_TYPES.has(sw.type)) continue;
+    const targetTag = normalize(sw.properties.cylinder_tag);
+    const matchedCyl =
+      (targetTag
+        ? cylinders.find(
+            (cyl) =>
+              normalize(cyl.properties.tag) === targetTag ||
+              normalize(cyl.name).includes(targetTag)
+          )
+        : undefined) ?? cylinders[0];
+
+    if (!matchedCyl) continue;
+    const pos = Math.max(0, Math.min(1, states[matchedCyl.id]?.position ?? 0));
+    const triggerPos = Math.max(0, Math.min(1, Number(sw.properties.trigger_pos ?? 0.96)));
+    const tol = Math.max(0.02, Math.min(0.25, Number(sw.properties.tolerance ?? 0.06)));
+    if (Math.abs(pos - triggerPos) <= tol) {
+      triggered.add(sw.id);
+    }
+  }
+  return triggered;
+}
+
+/**
  * Modular multi-domain mechatronics simulation orchestrator.
- * Separates physics into three pure, React-independent solvers:
- *   1. Hydraulic/pneumatic network solver (solver/networkSolver.ts + solver/hydraulicSolver.ts) — manifold topology, volumetric flow conservation, pressure-flow laws, proportional relief cracking, adiabatic accumulators & cavitation
- *   2. Mechanical dynamics solver (mechanicalSolver.ts) — Newton's 2nd law cylinders & displacement-torque motors
- *   3. Electrical & digital solver (electricalSolver.ts) — closed-loop continuity, Ohm's law, relay ladder contacts, short-circuit/fuse protection, logic gates
+ * Separates physics into pure, React-independent solvers executed in strict co-simulation order:
+ *   1. Cylinder stroke reed-switch sensing (a0, a1, custom markers)
+ *   2. Electrical Nodal/Relay solver + Deterministic PLC Scan Cycle (I0.x -> Ladder/ST -> Q0.x)
+ *   3. Cross-domain tag propagation (Y1/Y2 solenoids -> single spring-return & bistable double-solenoid valves)
+ *   4. Hydraulic/pneumatic network & Newton's 2nd law cylinder/motor kinematics
  */
 export class FluidSimEngine {
   public mode: SimMode = 'hydraulic';
@@ -33,6 +73,7 @@ export class FluidSimEngine {
   public readonly dt = 0.02; // 50 Hz deterministic physics step
   public states: Record<string, ComponentSimState> = {};
   private fluidCtx: FluidSolverContext = createFluidSolverContext();
+  private bistableValveLatch: Record<string, number> = {};
 
   setMode(mode: SimMode) {
     this.mode = mode;
@@ -41,6 +82,7 @@ export class FluidSimEngine {
   reset() {
     this.time = 0;
     this.states = {};
+    this.bistableValveLatch = {};
     this.fluidCtx = createFluidSolverContext();
   }
 
@@ -102,7 +144,15 @@ export class FluidSimEngine {
       const next = !Boolean(comp.properties.actuated);
       nextProps.actuated = next;
       nextProps.valve_pos = next ? 1 : 0;
-      return { nextProps, label: next ? 'ACTUATED' : 'NEUTRAL' };
+      const label =
+        comp.type === 'estop_nc'
+          ? next
+            ? 'E-STOP ENGAGED (OPEN)'
+            : 'E-STOP RELEASED (CLOSED)'
+          : next
+            ? 'ACTUATED'
+            : 'NEUTRAL';
+      return { nextProps, label };
     }
     return { nextProps, label: 'UNCHANGED' };
   }
@@ -114,6 +164,9 @@ export class FluidSimEngine {
     const state = this.ensureState(comp);
     state.valvePos = Number(nextProps.valve_pos ?? 0);
     state.actuated = Boolean(nextProps.actuated);
+    if (BISTABLE_VALVE_TYPES.has(comp.type)) {
+      this.bistableValveLatch[comp.id] = state.valvePos;
+    }
     return THREE_POS_VALVE_TYPES.has(comp.type) ? state.valvePos : state.actuated;
   }
 
@@ -134,8 +187,16 @@ export class FluidSimEngine {
             ? 1
             : 0;
         manualValvePos.set(c.id, vpos);
-        st.valvePos = vpos;
-        st.actuated = vpos !== 0;
+        if (BISTABLE_VALVE_TYPES.has(c.type)) {
+          if (this.bistableValveLatch[c.id] === undefined) {
+            this.bistableValveLatch[c.id] = vpos;
+          }
+          st.valvePos = this.bistableValveLatch[c.id];
+          st.actuated = st.valvePos !== 0;
+        } else {
+          st.valvePos = vpos;
+          st.actuated = vpos !== 0;
+        }
       }
       if (INTERACTIVE_SWITCH_TYPES.has(c.type)) {
         st.actuated = Boolean(c.properties.actuated);
@@ -145,7 +206,10 @@ export class FluidSimEngine {
       }
     }
 
-    // 1. Solve closed-loop electrical circuit, relay contacts & digital logic gates first
+    // 0. Sense cylinder position markers (a0, a1, custom reed switches) from current piston positions
+    const triggeredLimitIds = evaluateCylinderLimitSwitches(components, this.states);
+
+    // 1. Solve closed-loop electrical circuit, relay contacts, reed switches & PLC scan cycle first
     //    so energized solenoids actuate directional valves with zero frame lag.
     const elecConnStates: SimulationSnapshot['connectionStates'] = {};
     solveElectricalAndDigital(
@@ -154,7 +218,8 @@ export class FluidSimEngine {
       compMap,
       this.states,
       elecConnStates,
-      this.dt
+      this.dt,
+      triggeredLimitIds
     );
 
     // 2. Electro-hydraulic / electro-pneumatic solenoid-to-valve tag coupling (e.g. Y1, Y2)
@@ -176,9 +241,8 @@ export class FluidSimEngine {
         const st = this.states[c.id];
         if (!st) continue;
         const tagA = String(c.properties.solenoid_a ?? '').trim().toUpperCase();
-        const tagB = THREE_POS_VALVE_TYPES.has(c.type)
-          ? String(c.properties.solenoid_b ?? '').trim().toUpperCase()
-          : '';
+        const isDualSolenoid = THREE_POS_VALVE_TYPES.has(c.type) || BISTABLE_VALVE_TYPES.has(c.type);
+        const tagB = isDualSolenoid ? String(c.properties.solenoid_b ?? '').trim().toUpperCase() : '';
         const boundA = tagA.length > 0 && presentSolenoidTags.has(tagA);
         const boundB = tagB.length > 0 && presentSolenoidTags.has(tagB);
         if (!boundA && !boundB) continue;
@@ -192,6 +256,15 @@ export class FluidSimEngine {
           else if (bOn && !aOn) st.valvePos = -1;
           else if (aOn && bOn) st.valvePos = 0;
           else st.valvePos = manualPos;
+        } else if (BISTABLE_VALVE_TYPES.has(c.type)) {
+          // Bistable 5/2 double-solenoid valve: Y1 latches spool to 1 (Extend), Y2 latches to 0 (Retract),
+          // holds last latched position when both coils de-energize!
+          if (aOn && !bOn) {
+            this.bistableValveLatch[c.id] = 1;
+          } else if (bOn && !aOn) {
+            this.bistableValveLatch[c.id] = 0;
+          }
+          st.valvePos = this.bistableValveLatch[c.id] ?? manualPos;
         } else {
           st.valvePos = aOn ? 1 : manualPos;
         }
@@ -215,22 +288,34 @@ export class FluidSimEngine {
       ...elecConnStates,
     };
 
-    // 4. If any pressure switch changed contact state during fluid solve, immediately propagate to electrical
-    let pressureSwitchFlipped = false;
-    for (const [psId, wasOpen] of prevPressureSwitchOpen.entries()) {
-      if (Boolean(this.states[psId]?.open) !== wasOpen) {
-        pressureSwitchFlipped = true;
-        break;
+    // 4. Re-evaluate cylinder reed switches & pressure switches after kinematics update
+    const nextTriggeredLimits = evaluateCylinderLimitSwitches(components, this.states);
+    let sensorFlipped = nextTriggeredLimits.size !== triggeredLimitIds.size;
+    if (!sensorFlipped) {
+      for (const id of nextTriggeredLimits) {
+        if (!triggeredLimitIds.has(id)) {
+          sensorFlipped = true;
+          break;
+        }
       }
     }
-    if (pressureSwitchFlipped) {
+    if (!sensorFlipped) {
+      for (const [psId, wasOpen] of prevPressureSwitchOpen.entries()) {
+        if (Boolean(this.states[psId]?.open) !== wasOpen) {
+          sensorFlipped = true;
+          break;
+        }
+      }
+    }
+    if (sensorFlipped) {
       solveElectricalAndDigital(
         components,
         connections,
         compMap,
         this.states,
         connStates,
-        0
+        0,
+        nextTriggeredLimits
       );
     }
 
@@ -240,6 +325,15 @@ export class FluidSimEngine {
       snapshotStates[id] = {
         ...st,
         portPressures: { ...st.portPressures },
+        plcInputs: st.plcInputs ? { ...st.plcInputs } : undefined,
+        plcOutputs: st.plcOutputs ? { ...st.plcOutputs } : undefined,
+        plcMarkers: st.plcMarkers ? { ...st.plcMarkers } : undefined,
+        plcTimers: st.plcTimers
+          ? Object.fromEntries(Object.entries(st.plcTimers).map(([k, v]) => [k, { ...v }]))
+          : undefined,
+        plcCounters: st.plcCounters
+          ? Object.fromEntries(Object.entries(st.plcCounters).map(([k, v]) => [k, { ...v }]))
+          : undefined,
       };
     }
 

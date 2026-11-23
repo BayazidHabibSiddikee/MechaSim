@@ -6,12 +6,21 @@ import {
   WorldPort,
 } from '../types/circuit';
 import {
+  DIGITAL_TYPES,
+  ELECTRICAL_TYPES,
   SYMBOL_MAP,
   findPortOnComponent,
   routeOrthogonalWire,
 } from '../symbols/catalog';
 import { FluidSimEngine } from '../engine/simulation';
 import { soundFX } from '../utils/sound';
+import { buildManualOrthogonalPath, snapCoord } from '../utils/wireRouter';
+
+export interface WireRouteOptions {
+  waypoints?: Point[];
+  fromJunction?: Point;
+  toJunction?: Point;
+}
 
 export interface CircuitSnapshot {
   components: CircuitComponent[];
@@ -32,13 +41,20 @@ export function cloneCircuit(
 ): CircuitSnapshot {
   return {
     components: components.map((c) => ({ ...c, properties: { ...c.properties } })),
-    connections: connections.map((c) => ({ ...c, points: c.points.map((p) => ({ ...p })) })),
+    connections: connections.map((c) => ({
+      ...c,
+      points: c.points.map((p) => ({ ...p })),
+      ...(c.waypoints ? { waypoints: c.waypoints.map((p) => ({ ...p })) } : {}),
+      ...(c.from_junction ? { from_junction: { ...c.from_junction } } : {}),
+      ...(c.to_junction ? { to_junction: { ...c.to_junction } } : {}),
+    })),
   };
 }
 
 export function rebuildConnections(
   components: CircuitComponent[],
-  connections: CircuitConnection[]
+  connections: CircuitConnection[],
+  gridSize = 20
 ): CircuitConnection[] {
   const compMap = new Map(components.map((c) => [c.id, c]));
   return connections.map((conn) => {
@@ -48,11 +64,24 @@ export function rebuildConnections(
     const fp = findPortOnComponent(fc, conn.from_port);
     const tp = findPortOnComponent(tc, conn.to_port);
     if (!fp || !tp) return conn;
+
+    const hasCustomRouting =
+      Boolean(conn.waypoints && conn.waypoints.length > 0) ||
+      Boolean(conn.from_junction) ||
+      Boolean(conn.to_junction);
+
+    const startPos = conn.from_junction ?? fp.pos;
+    const endPos = conn.to_junction ?? tp.pos;
+    const startSide = conn.from_junction ? undefined : fp.side;
+    const endSide = conn.to_junction ? undefined : tp.side;
+
     return {
       ...conn,
       from_port: fp.label,
       to_port: tp.label,
-      points: routeOrthogonalWire(fp.pos, tp.pos, fp.side, tp.side),
+      points: hasCustomRouting
+        ? buildManualOrthogonalPath(startPos, conn.waypoints ?? [], endPos, startSide, endSide)
+        : routeOrthogonalWire(fp.pos, tp.pos, fp.side, tp.side, components, gridSize),
     };
   });
 }
@@ -208,7 +237,7 @@ export function useHistoryManager({
   }, [applyNextState]);
 
   const placeSymbol = useCallback(
-    (symbolId: string, pt: Point) => {
+    (symbolId: string, pt: Point, gridSize = 20, snapEnabled = true) => {
       const def = SYMBOL_MAP[symbolId];
       if (!def) return;
       const { components: curComps, connections: curConns } = presentRef.current;
@@ -218,8 +247,8 @@ export function useHistoryManager({
         id: makeId('c'),
         type: symbolId,
         name: `${def.shortName} ${existingCount + 1}`,
-        x: Math.round((pt.x - w / 2) / 20) * 20,
-        y: Math.round((pt.y - h / 2) / 20) * 20,
+        x: snapCoord(pt.x - w / 2, gridSize, snapEnabled),
+        y: snapCoord(pt.y - h / 2, gridSize, snapEnabled),
         width: w,
         height: h,
         rotation: 0,
@@ -228,7 +257,7 @@ export function useHistoryManager({
       commit({ components: [...curComps, newComp], connections: curConns });
       callbacksRef.current.onSelectComp?.(newComp.id);
       callbacksRef.current.onSelectConn?.(null);
-      soundFX.place();
+      soundFX.place(def.domain);
       callbacksRef.current.onStatus?.(`Placed ${newComp.name}`);
     },
     [commit]
@@ -244,12 +273,46 @@ export function useHistoryManager({
     [setLive]
   );
 
+  const moveCompsLive = useCallback(
+    (positions: Record<string, Point>) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const nextComps = curComps.map((c) => {
+        const p = positions[c.id];
+        return p ? { ...c, x: p.x, y: p.y } : c;
+      });
+      const nextConns = rebuildConnections(nextComps, curConns);
+      setLive({ components: nextComps, connections: nextConns });
+    },
+    [setLive]
+  );
+
   const commitMove = useCallback(
     (id: string, oldX: number, oldY: number, newX: number, newY: number) => {
       const { components: curComps, connections: curConns } = presentRef.current;
       const beforeComps = curComps.map((c) => (c.id === id ? { ...c, x: oldX, y: oldY } : c));
       const beforeConns = rebuildConnections(beforeComps, curConns);
       const afterComps = curComps.map((c) => (c.id === id ? { ...c, x: newX, y: newY } : c));
+      const afterConns = rebuildConnections(afterComps, curConns);
+      commit(
+        { components: afterComps, connections: afterConns },
+        { components: beforeComps, connections: beforeConns }
+      );
+    },
+    [commit]
+  );
+
+  const commitMoves = useCallback(
+    (origPositions: Record<string, Point>, nextPositions: Record<string, Point>) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const beforeComps = curComps.map((c) => {
+        const p = origPositions[c.id];
+        return p ? { ...c, x: p.x, y: p.y } : c;
+      });
+      const beforeConns = rebuildConnections(beforeComps, curConns);
+      const afterComps = curComps.map((c) => {
+        const p = nextPositions[c.id];
+        return p ? { ...c, x: p.x, y: p.y } : c;
+      });
       const afterConns = rebuildConnections(afterComps, curConns);
       commit(
         { components: afterComps, connections: afterConns },
@@ -297,34 +360,68 @@ export function useHistoryManager({
   );
 
   const createWire = useCallback(
-    (from: WorldPort, to: WorldPort) => {
+    (from: WorldPort, to: WorldPort, gridSize = 20, options?: WireRouteOptions) => {
       const { components: curComps, connections: curConns } = presentRef.current;
-      const dup = curConns.some(
-        (c) =>
-          (c.from_component === from.compId &&
-            c.from_port === from.label &&
-            c.to_component === to.compId &&
-            c.to_port === to.label) ||
-          (c.from_component === to.compId &&
-            c.from_port === to.label &&
-            c.to_component === from.compId &&
-            c.to_port === from.label)
-      );
+      const waypoints = options?.waypoints?.length
+        ? options.waypoints.map((p) => ({ ...p }))
+        : undefined;
+      const fromJunction = options?.fromJunction ? { ...options.fromJunction } : undefined;
+      const toJunction = options?.toJunction ? { ...options.toJunction } : undefined;
+
+      // Prevent identical duplicate wires unless connecting via an explicit T-junction tap
+      const dup =
+        !fromJunction &&
+        !toJunction &&
+        curConns.some(
+          (c) =>
+            (c.from_component === from.compId &&
+              c.from_port === from.label &&
+              c.to_component === to.compId &&
+              c.to_port === to.label) ||
+            (c.from_component === to.compId &&
+              c.from_port === to.label &&
+              c.to_component === from.compId &&
+              c.to_port === from.label)
+        );
       if (dup) {
         callbacksRef.current.onStatus?.('Those ports are already connected');
         return;
       }
+
+      const startPos = fromJunction ?? from.pos;
+      const endPos = toJunction ?? to.pos;
+      const startSide = fromJunction ? undefined : from.side;
+      const endSide = toJunction ? undefined : to.side;
+      const hasCustomRouting = Boolean(waypoints && waypoints.length > 0) || Boolean(fromJunction) || Boolean(toJunction);
+
       const conn: CircuitConnection = {
         id: makeId('w'),
         from_component: from.compId,
         from_port: from.label,
         to_component: to.compId,
         to_port: to.label,
-        points: routeOrthogonalWire(from.pos, to.pos, from.side, to.side),
+        points: hasCustomRouting
+          ? buildManualOrthogonalPath(startPos, waypoints ?? [], endPos, startSide, endSide)
+          : routeOrthogonalWire(from.pos, to.pos, from.side, to.side, curComps, gridSize),
+        ...(waypoints ? { waypoints } : {}),
+        ...(fromJunction ? { from_junction: fromJunction } : {}),
+        ...(toJunction ? { to_junction: toJunction } : {}),
       };
+      const fromComp = curComps.find((c) => c.id === from.compId);
+      const toComp = curComps.find((c) => c.id === to.compId);
+      const wireDomain: 'fluid' | 'electrical' | 'digital' =
+        (fromComp && DIGITAL_TYPES.has(fromComp.type)) || (toComp && DIGITAL_TYPES.has(toComp.type))
+          ? 'digital'
+          : (fromComp && ELECTRICAL_TYPES.has(fromComp.type)) ||
+              (toComp && ELECTRICAL_TYPES.has(toComp.type))
+            ? 'electrical'
+            : 'fluid';
       commit({ components: curComps, connections: [...curConns, conn] });
-      soundFX.wire();
-      callbacksRef.current.onStatus?.(`Connected port ${from.label} → ${to.label}`);
+      soundFX.wire(wireDomain);
+      const junctionNote = fromJunction || toJunction ? ' (T-junction)' : '';
+      callbacksRef.current.onStatus?.(
+        `Connected port ${from.label} → ${to.label}${junctionNote}`
+      );
     },
     [commit]
   );
@@ -338,6 +435,25 @@ export function useHistoryManager({
       });
       soundFX.delete();
       callbacksRef.current.onStatus?.('Deleted component');
+    },
+    [commit]
+  );
+
+  const deleteComps = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const { components: curComps, connections: curConns } = presentRef.current;
+      commit({
+        components: curComps.filter((c) => !idSet.has(c.id)),
+        connections: curConns.filter(
+          (c) => !idSet.has(c.from_component) && !idSet.has(c.to_component)
+        ),
+      });
+      soundFX.delete();
+      callbacksRef.current.onStatus?.(
+        ids.length === 1 ? 'Deleted component' : `Deleted ${ids.length} components`
+      );
     },
     [commit]
   );
@@ -430,6 +546,30 @@ export function useHistoryManager({
     [commit]
   );
 
+  const duplicateComp = useCallback(
+    (compId: string) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const source = curComps.find((c) => c.id === compId);
+      if (!source) return;
+      const def = SYMBOL_MAP[source.type];
+      const existingCount = curComps.filter((c) => c.type === source.type).length;
+      const copy: CircuitComponent = {
+        ...source,
+        id: makeId('c'),
+        name: `${def?.shortName ?? source.type} ${existingCount + 1}`,
+        x: source.x + 40,
+        y: source.y + 40,
+        properties: { ...source.properties },
+      };
+      commit({ components: [...curComps, copy], connections: curConns });
+      callbacksRef.current.onSelectComp?.(copy.id);
+      callbacksRef.current.onSelectConn?.(null);
+      soundFX.place(def?.domain);
+      callbacksRef.current.onStatus?.(`Duplicated ${source.name}`);
+    },
+    [commit]
+  );
+
   return {
     components: history.present.components,
     connections: history.present.connections,
@@ -444,16 +584,20 @@ export function useHistoryManager({
     redo,
     placeSymbol,
     moveCompLive,
+    moveCompsLive,
     commitMove,
+    commitMoves,
     resizeCompLive,
     commitResize,
     createWire,
     deleteComp,
+    deleteComps,
     deleteConn,
     rotateComp,
     updateField,
     updateProperty,
     updateProperties,
     toggleActuation,
+    duplicateComp,
   };
 }

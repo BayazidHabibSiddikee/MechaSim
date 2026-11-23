@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import {
   CircuitComponent,
   CircuitConnection,
@@ -6,30 +6,87 @@ import {
   SimulationSnapshot,
 } from '../types/circuit';
 import { FluidSimEngine } from '../engine/simulation';
-import { TelemetryPoint } from '../components/TelemetryGraph';
+import {
+  CYLINDER_TYPES,
+  DIRECTIONAL_VALVE_TYPES,
+  LIMIT_SWITCH_TYPES,
+} from '../symbols/catalog';
+import { DisplacementStepPoint, TelemetryPoint } from '../components/TelemetryGraph';
+import { PLCMemory } from '../plc/types';
 import { soundFX } from '../utils/sound';
+
+const LADDER_INPUT_PINS = ['I0.0', 'I0.1', 'I0.2', 'I0.3'] as const;
+const LADDER_OUTPUT_PINS = ['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3'] as const;
+
+/**
+ * Pure sampler that builds a single synchronized Displacement-Step Diagram data frame
+ * from the live simulation snapshot and optional workspace Ladder PLC memory.
+ */
+export function buildDisplacementStepPoint(
+  snap: SimulationSnapshot,
+  components: CircuitComponent[],
+  externalPlcMemory?: PLCMemory | null
+): DisplacementStepPoint {
+  const stepPoint: DisplacementStepPoint = { t: Number(snap.time.toFixed(2)) };
+
+  for (const comp of components) {
+    const st = snap.componentStates[comp.id];
+    if (!st) continue;
+    if (CYLINDER_TYPES.has(comp.type)) {
+      stepPoint[`cyl_${comp.id}`] = Number(((st.position ?? 0) * 100).toFixed(1));
+    } else if (DIRECTIONAL_VALVE_TYPES.has(comp.type)) {
+      stepPoint[`val_${comp.id}`] = st.valvePos && st.valvePos !== 0 ? 1 : 0;
+    } else if (comp.type === 'solenoid') {
+      stepPoint[`sol_${comp.id}`] = st.energized ? 1 : 0;
+    } else if (LIMIT_SWITCH_TYPES.has(comp.type)) {
+      stepPoint[`lim_${comp.id}`] = st.actuated ? 1 : 0;
+    } else if (comp.type === 'plc_8i8o') {
+      const ins = st.plcInputs ?? {};
+      const outs = st.plcOutputs ?? {};
+      for (const key of LADDER_INPUT_PINS) {
+        stepPoint[`plc_${comp.id}_${key}`] = ins[key] ? 1 : 0;
+      }
+      for (const key of LADDER_OUTPUT_PINS) {
+        stepPoint[`plc_${comp.id}_${key}`] = outs[key] ? 1 : 0;
+      }
+    }
+  }
+
+  if (externalPlcMemory) {
+    for (const key of LADDER_INPUT_PINS) {
+      stepPoint[`ladder_${key}`] = externalPlcMemory.I[key] ? 1 : 0;
+    }
+    for (const key of LADDER_OUTPUT_PINS) {
+      stepPoint[`ladder_${key}`] = externalPlcMemory.Q[key] ? 1 : 0;
+    }
+  }
+
+  return stepPoint;
+}
 
 /**
  * Pure fixed-timestep accumulator calculation.
- * Guarantees exact 0.5x, 1x, 2x, and 4x simulation speeds without setInterval clamping bugs.
+ * Guarantees exact 0.5x, 1x, 2x, and 4x simulation speeds even under heavy 3D GPU load (down to ~8 FPS)
+ * while still preventing runaway tab-backgrounding stalls.
  */
 export function advanceAccumulator(
   accumulatorSec: number,
   realDeltaSec: number,
   simSpeed: number,
   fixedDt = 0.02,
-  maxStepsPerFrame = 10
+  maxStepsPerFrame = 25
 ): { steps: number; nextAccumulatorSec: number } {
-  const clampedDelta = Math.max(0, Math.min(0.1, realDeltaSec));
+  const clampedDelta = Math.max(0, Math.min(0.25, realDeltaSec));
   let acc = accumulatorSec + clampedDelta * simSpeed;
   let steps = 0;
   while (acc >= fixedDt - 1e-9 && steps < maxStepsPerFrame) {
     acc -= fixedDt;
     steps += 1;
   }
-  // Prevent spiral of death if tab was backgrounded
-  if (steps === maxStepsPerFrame && acc > fixedDt) {
-    acc = 0;
+  // Retain bounded carryover up to 2 fixed steps instead of discarding elapsed time on transient frame drops
+  const maxCarryover = fixedDt * 2;
+  if (steps === maxStepsPerFrame && acc > maxCarryover) {
+    acc = maxCarryover;
   }
   return { steps, nextAccumulatorSec: Math.max(0, acc) };
 }
@@ -38,6 +95,8 @@ export interface UseSimulationLifecycleArgs {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   simMode: SimMode;
+  externalPlcMemory?: PLCMemory | null;
+  externalPlcMemoryRef?: RefObject<PLCMemory | null>;
   onStatus: (msg: string) => void;
 }
 
@@ -45,29 +104,36 @@ export interface UseSimulationLifecycleArgs {
  * Manages the full simulation engine lifecycle:
  * - Deterministic requestAnimationFrame fixed-timestep accumulator (0.5x–4x)
  * - Start / Pause / Step / Reset controls with audio cues
- * - Live Recharts telemetry history sampling (~12.5 Hz rolling window)
+ * - Live Recharts telemetry & FluidSIM Displacement-Step Diagram history sampling (~12.5 Hz rolling window)
  * - Immediate single-step synchronization after valve/switch actuation or parameter changes
  */
 export function useSimulationLifecycle({
   components,
   connections,
   simMode,
+  externalPlcMemory,
+  externalPlcMemoryRef,
   onStatus,
 }: UseSimulationLifecycleArgs) {
   const [simRunning, setSimRunning] = useState(false);
   const [simSpeed, setSimSpeed] = useState<number>(1);
   const [simSnapshot, setSimSnapshot] = useState<SimulationSnapshot | null>(null);
   const [telemetryHistory, setTelemetryHistory] = useState<Record<string, TelemetryPoint[]>>({});
+  const [displacementHistory, setDisplacementHistory] = useState<DisplacementStepPoint[]>([]);
 
   const engineRef = useRef<FluidSimEngine>(new FluidSimEngine());
   const compsRef = useRef(components);
   const connsRef = useRef(connections);
+  const externalPlcRef = useRef<PLCMemory | null | undefined>(externalPlcMemory);
+  const externalPlcSourceRef = useRef<RefObject<PLCMemory | null> | undefined>(externalPlcMemoryRef);
   const lastSampleTimeRef = useRef<number>(-1);
   const simRunningRef = useRef(simRunning);
   const simSnapshotRef = useRef(simSnapshot);
 
   compsRef.current = components;
   connsRef.current = connections;
+  externalPlcRef.current = externalPlcMemory;
+  externalPlcSourceRef.current = externalPlcMemoryRef;
   simRunningRef.current = simRunning;
   simSnapshotRef.current = simSnapshot;
 
@@ -80,9 +146,11 @@ export function useSimulationLifecycle({
     if (!force && snap.time - lastSampleTimeRef.current < 0.075) return;
     lastSampleTimeRef.current = snap.time;
     const t = Number(snap.time.toFixed(2));
+    const currentComps = compsRef.current;
+
     setTelemetryHistory((prev) => {
       const next: Record<string, TelemetryPoint[]> = { ...prev };
-      for (const comp of compsRef.current) {
+      for (const comp of currentComps) {
         const st = snap.componentStates[comp.id];
         if (!st) continue;
         const pressure = Number((st.pressureA ?? st.reading ?? 0).toFixed(2));
@@ -95,6 +163,14 @@ export function useSimulationLifecycle({
         next[comp.id] = arr.length > 160 ? arr.slice(arr.length - 160) : arr;
       }
       return next;
+    });
+
+    const activePlcMem = externalPlcSourceRef.current?.current ?? externalPlcRef.current ?? null;
+    const stepPoint = buildDisplacementStepPoint(snap, currentComps, activePlcMem);
+
+    setDisplacementHistory((prev) => {
+      const next = [...prev, stepPoint];
+      return next.length > 160 ? next.slice(next.length - 160) : next;
     });
   }, []);
 
@@ -124,6 +200,7 @@ export function useSimulationLifecycle({
         }
         if (latestSnap) {
           setSimSnapshot(latestSnap);
+          soundFX.updateWorkingAudio(latestSnap, compsRef.current, true);
         }
       }
 
@@ -131,7 +208,10 @@ export function useSimulationLifecycle({
     };
 
     rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      soundFX.stopWorkingAudio();
+    };
   }, [simRunning, simSpeed, recordTelemetrySample]);
 
   const toggleSim = useCallback(() => {
@@ -170,10 +250,12 @@ export function useSimulationLifecycle({
   const resetSim = useCallback(
     (silent = false) => {
       setSimRunning(false);
+      soundFX.stopWorkingAudio();
       engineRef.current.reset();
       lastSampleTimeRef.current = -1;
       setSimSnapshot(null);
       setTelemetryHistory({});
+      setDisplacementHistory([]);
       if (!silent) onStatus('Simulation reset');
     },
     [onStatus]
@@ -182,6 +264,7 @@ export function useSimulationLifecycle({
   const clearTelemetry = useCallback(() => {
     lastSampleTimeRef.current = -1;
     setTelemetryHistory({});
+    setDisplacementHistory([]);
   }, []);
 
   return {
@@ -190,6 +273,7 @@ export function useSimulationLifecycle({
     setSimSpeed,
     simSnapshot,
     telemetryHistory,
+    displacementHistory,
     toggleSim,
     stepSim,
     stepIfActive,

@@ -12,13 +12,19 @@ import {
   SYMBOL_MAP,
   findPortOnComponent,
 } from '../../symbols/catalog';
+import {
+  computeManifoldCapacitanceLPerBar,
+  computePipeVolumeL,
+  getFluidProperties,
+  valveKvFromNominal,
+} from './fluidProperties';
 
 export interface FluidBranch {
   compId: string;
   compType: string;
   netU: number;
   netV: number;
-  kind: 'orifice' | 'check' | 'relief' | 'reducer' | 'motor';
+  kind: 'orifice' | 'check' | 'relief' | 'reducer' | 'motor' | 'pipe';
   /** Flow coefficient Kv in L/min / sqrt(bar) */
   kv: number;
   /** Cracking pressure (bar) for check valves or set pressure (bar) for relief/reducer */
@@ -35,22 +41,36 @@ export interface FluidBranch {
   bidirectional?: boolean;
   /** Asymmetric reverse Kv (e.g. one-way flow control free bypass) */
   reverseKv?: number;
+  /** Physical pipe geometry when kind === 'pipe' */
+  pipeLengthM?: number;
+  pipeDiameterMm?: number;
+  connId?: string;
 }
 
 export interface FluidConnectionBinding {
   conn: CircuitConnection;
   u: string;
   v: string;
+  lengthM: number;
+  diameterMm: number;
+  /** True when the connection is modeled as an explicit resistive Darcy-Weisbach pipe branch */
+  isResistivePipe: boolean;
 }
 
 export interface HydraulicNetworkTopology {
+  mode: SimMode;
   numNets: number;
   allFluidPorts: string[];
   portToNet: Map<string, number>;
   fluidConns: FluidConnectionBinding[];
   isDrainNet: Uint8Array;
   netPortCount: Int32Array;
+  /** Physical fluid volume per manifold net (L) derived from pipe & manifold geometry */
+  netVolumeL: Float64Array;
+  /** Hydraulic/pneumatic compliance per manifold net (L/bar) derived from fluid bulk modulus & volume */
   netCap: Float64Array;
+  /** Explicit user/component-specified internal leakage conductance per net (L/min per bar). Strictly 0 by default. */
+  netLeakageLpmPerBar: Float64Array;
   tankNetIds: Map<string, number>;
   accumulatorNets: Array<{ compId: string; netId: number; volumeL: number; preChargeBar: number }>;
   branches: FluidBranch[];
@@ -66,6 +86,7 @@ export interface FluidSolverContext {
 
 export interface NetworkFlowAccumulators {
   compFlowSum: Map<string, number>;
+  connFlowSum: Map<string, number>;
   reliefBypassSum: Map<string, number>;
   motorSignedFlowSum: Map<string, number>;
   pumpDeliveredSum: Map<string, number>;
@@ -120,6 +141,7 @@ export function createFluidSolverContext(): FluidSolverContext {
 export function createNetworkFlowAccumulators(numNets: number): NetworkFlowAccumulators {
   return {
     compFlowSum: new Map<string, number>(),
+    connFlowSum: new Map<string, number>(),
     reliefBypassSum: new Map<string, number>(),
     motorSignedFlowSum: new Map<string, number>(),
     pumpDeliveredSum: new Map<string, number>(),
@@ -130,10 +152,58 @@ export function createNetworkFlowAccumulators(numNets: number): NetworkFlowAccum
 }
 
 /**
- * Builds the hydraulic/pneumatic network topology from circuit components and wires:
- * - Merges wire-connected ports into equipotential manifolds (nets) using Union-Find
- * - Identifies atmospheric drain nets (tanks, silencers) and per-manifold capacitance
- * - Generates active fluid branches for valves, checks, reliefs, reducers, throttles, and motors
+ * Resolves calibrated valve Kv (L/min / sqrt(bar)) from component properties:
+ * 1. Explicit `kv` property if specified
+ * 2. Nominal CETOP/ISO 4411 rating (`rated_flow_lpm` @ `rated_dp_bar`, default 5 bar)
+ * 3. Calibrated industrial default (CETOP 3 NG6: 40 L/min @ 5 bar -> Kv = 17.89; Pneumatic ISO 1: 100 L/min @ 5 bar -> Kv = 44.72)
+ */
+function resolveValveKv(comp: CircuitComponent, mode: SimMode): number {
+  const explicitKv = Number(comp.properties.kv);
+  if (Number.isFinite(explicitKv) && explicitKv > 0) return explicitKv;
+
+  const ratedQ = Number(comp.properties.rated_flow_lpm);
+  const ratedDp = Number(comp.properties.rated_dp_bar);
+  if (Number.isFinite(ratedQ) && ratedQ > 0) {
+    return valveKvFromNominal(ratedQ, Number.isFinite(ratedDp) && ratedDp > 0 ? ratedDp : 5);
+  }
+
+  return mode === 'pneumatic'
+    ? valveKvFromNominal(100, 5) // ~44.72 L/min / sqrt(bar)
+    : valveKvFromNominal(40, 5); // ~17.89 L/min / sqrt(bar) (CETOP 3 / NG6)
+}
+
+/**
+ * Estimates physical hose/pipe length in meters from explicit connection metadata or
+ * fallback default length from fluid medium properties.
+ */
+function resolvePipeGeometry(
+  conn: CircuitConnection,
+  mode: SimMode
+): { lengthM: number; diameterMm: number; isResistivePipe: boolean } {
+  const fluid = getFluidProperties(mode);
+  const hasExplicitLength =
+    typeof conn.length_m === 'number' && Number.isFinite(conn.length_m) && conn.length_m > 0;
+  const hasExplicitDiam =
+    typeof conn.diameter_mm === 'number' && Number.isFinite(conn.diameter_mm) && conn.diameter_mm > 0;
+
+  const lengthM = hasExplicitLength ? conn.length_m! : fluid.defaultPipeLengthM;
+  const diameterMm = hasExplicitDiam ? conn.diameter_mm! : fluid.defaultPipeDiameterMm;
+
+  return {
+    lengthM,
+    diameterMm,
+    // Connections with explicit physical hose dimensions get a dedicated Darcy-Weisbach line-resistance branch
+    isResistivePipe: hasExplicitLength || hasExplicitDiam,
+  };
+}
+
+/**
+ * Builds the calibrated hydraulic/pneumatic network topology from circuit components and wires:
+ * - Merges ideal schematic wires into equipotential manifolds (nets) using Union-Find
+ * - Models connections with explicit pipe geometry (`length_m` / `diameter_mm`) as finite Darcy-Weisbach pipe branches
+ * - Derives per-manifold physical volume (L) and bulk-modulus compliance (L/bar) from real pipe & chamber dimensions
+ * - Registers explicit opt-in component internal leakage (strictly 0 by default — no phantom pressure bleed)
+ * - Generates calibrated active fluid branches for valves, checks, reliefs, reducers, throttles, motors, and pipes
  * Pure graph-topology module with zero React dependencies.
  */
 export function buildHydraulicTopology(
@@ -145,6 +215,7 @@ export function buildHydraulicTopology(
 ): HydraulicNetworkTopology {
   const uf = new UnionFind();
   const allFluidPorts: string[] = [];
+  const fluid = getFluidProperties(mode);
 
   for (const c of components) {
     if (ELECTRICAL_TYPES.has(c.type) || DIGITAL_TYPES.has(c.type)) continue;
@@ -175,8 +246,18 @@ export function buildHydraulicTopology(
     if (!fp || !tp) continue;
     const u = `${fc.id}::${fp.label}`;
     const v = `${tc.id}::${tp.label}`;
-    uf.union(u, v);
-    fluidConns.push({ conn, u, v });
+    const geom = resolvePipeGeometry(conn, mode);
+    if (!geom.isResistivePipe) {
+      uf.union(u, v);
+    }
+    fluidConns.push({
+      conn,
+      u,
+      v,
+      lengthM: geom.lengthM,
+      diameterMm: geom.diameterMm,
+      isResistivePipe: geom.isResistivePipe,
+    });
   }
 
   const rootToNet = new Map<string, number>();
@@ -202,10 +283,35 @@ export function buildHydraulicTopology(
     return nid === undefined ? -1 : nid;
   };
 
+  // Compute physical fluid volume per manifold net from attached pipe/hose volumes + base manifold block volume
+  const netVolumeL = new Float64Array(numNets);
+  const netPipeVolumeL = new Float64Array(numNets);
+  netVolumeL.fill(fluid.defaultManifoldVolumeL);
+
+  for (const fc of fluidConns) {
+    const pipeVolL = computePipeVolumeL(fc.lengthM, fc.diameterMm);
+    const nu = portToNet.get(fc.u);
+    const nv = portToNet.get(fc.v);
+    if (nu !== undefined && nv !== undefined) {
+      if (nu === nv) {
+        netVolumeL[nu] += pipeVolL;
+        netPipeVolumeL[nu] += pipeVolL;
+      } else {
+        netVolumeL[nu] += pipeVolL * 0.5;
+        netVolumeL[nv] += pipeVolL * 0.5;
+        netPipeVolumeL[nu] += pipeVolL * 0.5;
+        netPipeVolumeL[nv] += pipeVolL * 0.5;
+      }
+    }
+  }
+
   const isDrainNet = new Uint8Array(numNets);
   const netCap = new Float64Array(numNets);
-  const baseCap = mode === 'pneumatic' ? 0.035 : 0.0018;
-  netCap.fill(baseCap);
+  const netLeakageLpmPerBar = new Float64Array(numNets); // Strictly 0 unless explicitly specified on components
+
+  for (let i = 0; i < numNets; i++) {
+    netCap[i] = computeManifoldCapacitanceLPerBar(netVolumeL[i], mode, netPipeVolumeL[i]);
+  }
 
   const tankNetIds = new Map<string, number>();
   const accumulatorNets: Array<{ compId: string; netId: number; volumeL: number; preChargeBar: number }> = [];
@@ -225,9 +331,46 @@ export function buildHydraulicTopology(
         netCap[nid] += nominalAccumulatorCapacitance(volumeL, preChargeBar);
       }
     }
+
+    // Explicit opt-in internal leakage model (L/min @ 100 bar)
+    const explicitLeak = Number(c.properties.internal_leakage);
+    if (Number.isFinite(explicitLeak) && explicitLeak > 0) {
+      const def = SYMBOL_MAP[c.type];
+      if (def) {
+        const leakPerBar = explicitLeak / 100;
+        const primaryPort = def.ports[0]?.label;
+        if (primaryPort) {
+          const nid = getNet(c.id, primaryPort);
+          if (nid >= 0 && !isDrainNet[nid]) {
+            netLeakageLpmPerBar[nid] += leakPerBar;
+          }
+        }
+      }
+    }
   }
 
   const branches: FluidBranch[] = [];
+
+  // Add explicit Darcy-Weisbach pipe resistance branches for connections with physical hose geometry
+  for (const fc of fluidConns) {
+    if (!fc.isResistivePipe) continue;
+    const netU = portToNet.get(fc.u);
+    const netV = portToNet.get(fc.v);
+    if (netU === undefined || netV === undefined || netU === netV) continue;
+    branches.push({
+      compId: fc.conn.id,
+      compType: 'pipe',
+      connId: fc.conn.id,
+      netU,
+      netV,
+      kind: 'pipe',
+      kv: 100,
+      bidirectional: true,
+      pipeLengthM: fc.lengthM,
+      pipeDiameterMm: fc.diameterMm,
+    });
+  }
+
   const addOrifice = (
     compId: string,
     compType: string,
@@ -243,12 +386,11 @@ export function buildHydraulicTopology(
     branches.push({ compId, compType, netU, netV, kind: 'orifice', kv, bidirectional, reverseKv });
   };
 
-  const valveKv = mode === 'pneumatic' ? 45 : 18;
-
   for (const c of components) {
     if (ELECTRICAL_TYPES.has(c.type) || DIGITAL_TYPES.has(c.type)) continue;
     const st = states[c.id];
     const vpos = st?.valvePos ?? Number(c.properties.valve_pos ?? (c.properties.actuated ? 1 : 0));
+    const valveKv = resolveValveKv(c, mode);
 
     if (c.type === 'valve_2_2') {
       if (vpos === 1) addOrifice(c.id, c.type, 'P', 'A', valveKv * 2.5);
@@ -286,7 +428,7 @@ export function buildHydraulicTopology(
           addOrifice(c.id, c.type, 'B', 'T', valveKv);
         }
       }
-    } else if (c.type === 'valve_5_2') {
+    } else if (c.type === 'valve_5_2' || c.type === 'valve_5_2_bistable') {
       if (vpos === 1) {
         addOrifice(c.id, c.type, 'P', 'A', valveKv);
         addOrifice(c.id, c.type, 'B', 'S', valveKv);
@@ -364,16 +506,19 @@ export function buildHydraulicTopology(
     } else if (c.type === 'throttle') {
       const opening = Math.max(0.05, Math.min(1, Number(c.properties.opening ?? 50) / 100));
       const flowMax = Math.max(2, Number(c.properties.flow_max ?? 30));
-      const thrKv = Math.max(0.2, opening * (flowMax / 4.5));
+      const ratedDp = Number(c.properties.rated_dp_bar) || 20.25; // Matches 30 L/min @ 100% open -> Kv = 6.67
+      const thrKv = Math.max(0.2, opening * valveKvFromNominal(flowMax, ratedDp));
       addOrifice(c.id, c.type, 'A', 'B', thrKv, true);
     } else if (c.type === 'one_way_flow_control') {
       const opening = Math.max(0.05, Math.min(1, Number(c.properties.opening ?? 50) / 100));
       const flowMax = Math.max(2, Number(c.properties.flow_max ?? 30));
-      const thrKv = Math.max(0.2, opening * (flowMax / 4.5));
+      const ratedDp = Number(c.properties.rated_dp_bar) || 20.25;
+      const thrKv = Math.max(0.2, opening * valveKvFromNominal(flowMax, ratedDp));
       addOrifice(c.id, c.type, 'A', 'B', thrKv, true, valveKv);
     } else if (
       c.type === 'filter' ||
       c.type === 'cooler' ||
+      c.type === 'heat_exchanger' ||
       c.type === 'heater' ||
       c.type === 'flow_meter'
     ) {
@@ -403,13 +548,16 @@ export function buildHydraulicTopology(
   }
 
   return {
+    mode,
     numNets,
     allFluidPorts,
     portToNet,
     fluidConns,
     isDrainNet,
     netPortCount,
+    netVolumeL,
     netCap,
+    netLeakageLpmPerBar,
     tankNetIds,
     accumulatorNets,
     branches,

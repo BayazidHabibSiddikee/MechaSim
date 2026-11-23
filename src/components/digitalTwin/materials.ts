@@ -1,5 +1,281 @@
 import * as THREE from 'three';
 
+export type CylinderMaterialId =
+  | 'anodized_aluminum'
+  | 'polished_steel'
+  | 'hard_anodized_black'
+  | 'powder_coated_blue'
+  | 'brushed_brass'
+  | 'carbon_composite';
+
+export interface CylinderMaterialOption {
+  id: CylinderMaterialId;
+  label: string;
+  swatchClass: string;
+  finishNote: string;
+}
+
+export const DEFAULT_CYLINDER_MATERIAL_ID: CylinderMaterialId = 'anodized_aluminum';
+
+export const CYLINDER_MATERIAL_OPTIONS: ReadonlyArray<CylinderMaterialOption> = [
+  {
+    id: 'anodized_aluminum',
+    label: 'Anodized Aluminum',
+    swatchClass: 'bg-[#aab8c9]',
+    finishNote: 'Satin alloy barrel · clearcoated',
+  },
+  {
+    id: 'polished_steel',
+    label: 'Polished Steel (316L)',
+    swatchClass: 'bg-[#d9e2ec]',
+    finishNote: 'Mirror stainless · high clearcoat',
+  },
+  {
+    id: 'hard_anodized_black',
+    label: 'Hard Anodized Black',
+    swatchClass: 'bg-[#2a313d]',
+    finishNote: 'Type-III dark oxide · low glare',
+  },
+  {
+    id: 'powder_coated_blue',
+    label: 'Powder-Coated Blue',
+    swatchClass: 'bg-[#1d5fa8]',
+    finishNote: 'Industrial enamel · glossy coat',
+  },
+  {
+    id: 'brushed_brass',
+    label: 'Machined Naval Brass',
+    swatchClass: 'bg-[#d4a64a]',
+    finishNote: 'Corrosion-resistant alloy',
+  },
+  {
+    id: 'carbon_composite',
+    label: 'Carbon Fiber Composite',
+    swatchClass: 'bg-[#20242c]',
+    finishNote: 'High-gloss resin · subtle sheen',
+  },
+];
+
+export interface CylinderPhysicalMaterialSet {
+  id: CylinderMaterialId;
+  barrel: THREE.MeshPhysicalMaterial;
+  endCap: THREE.MeshPhysicalMaterial;
+  saddle: THREE.MeshPhysicalMaterial;
+}
+
+const VALID_CYLINDER_MATERIAL_IDS = new Set<string>(
+  CYLINDER_MATERIAL_OPTIONS.map((o) => o.id)
+);
+
+export function resolveCylinderMaterialId(raw: unknown): CylinderMaterialId {
+  if (typeof raw === 'string' && VALID_CYLINDER_MATERIAL_IDS.has(raw)) {
+    return raw as CylinderMaterialId;
+  }
+  return DEFAULT_CYLINDER_MATERIAL_ID;
+}
+
+/**
+ * Constructs physically-based Three.js `MeshPhysicalMaterial` instances (clearcoat, reflectivity,
+ * metalness, roughness, optional sheen) for a cylinder's barrel, end caps, and mounting saddle.
+ */
+export function createCylinderPhysicalMaterialSet(
+  id: CylinderMaterialId
+): CylinderPhysicalMaterialSet {
+  switch (id) {
+    case 'polished_steel':
+      return {
+        id,
+        barrel: new THREE.MeshPhysicalMaterial({
+          color: 0xd9e2ec,
+          metalness: 0.96,
+          roughness: 0.11,
+          clearcoat: 0.65,
+          clearcoatRoughness: 0.08,
+          reflectivity: 1.0,
+        }),
+        endCap: new THREE.MeshPhysicalMaterial({
+          color: 0x9aa8b8,
+          metalness: 0.92,
+          roughness: 0.18,
+          clearcoat: 0.4,
+          clearcoatRoughness: 0.14,
+          reflectivity: 0.95,
+        }),
+        saddle: new THREE.MeshPhysicalMaterial({
+          color: 0x5c6878,
+          metalness: 0.88,
+          roughness: 0.28,
+          clearcoat: 0.2,
+          clearcoatRoughness: 0.25,
+          reflectivity: 0.85,
+        }),
+      };
+
+    case 'hard_anodized_black':
+      return {
+        id,
+        barrel: new THREE.MeshPhysicalMaterial({
+          color: 0x252b36,
+          metalness: 0.82,
+          roughness: 0.32,
+          clearcoat: 0.28,
+          clearcoatRoughness: 0.32,
+          reflectivity: 0.75,
+        }),
+        endCap: new THREE.MeshPhysicalMaterial({
+          color: 0x181c24,
+          metalness: 0.78,
+          roughness: 0.38,
+          clearcoat: 0.22,
+          clearcoatRoughness: 0.36,
+          reflectivity: 0.68,
+        }),
+        saddle: new THREE.MeshPhysicalMaterial({
+          color: 0x1f242e,
+          metalness: 0.75,
+          roughness: 0.48,
+          clearcoat: 0.12,
+          clearcoatRoughness: 0.45,
+          reflectivity: 0.6,
+        }),
+      };
+
+    case 'powder_coated_blue':
+      return {
+        id,
+        barrel: new THREE.MeshPhysicalMaterial({
+          color: 0x1d5fa8,
+          metalness: 0.18,
+          roughness: 0.32,
+          clearcoat: 0.82,
+          clearcoatRoughness: 0.16,
+          reflectivity: 0.85,
+        }),
+        endCap: new THREE.MeshPhysicalMaterial({
+          color: 0x154378,
+          metalness: 0.22,
+          roughness: 0.38,
+          clearcoat: 0.7,
+          clearcoatRoughness: 0.2,
+          reflectivity: 0.78,
+        }),
+        saddle: new THREE.MeshPhysicalMaterial({
+          color: 0x263142,
+          metalness: 0.55,
+          roughness: 0.5,
+          clearcoat: 0.3,
+          clearcoatRoughness: 0.35,
+          reflectivity: 0.65,
+        }),
+      };
+
+    case 'brushed_brass':
+      return {
+        id,
+        barrel: new THREE.MeshPhysicalMaterial({
+          color: 0xd4a64a,
+          metalness: 0.93,
+          roughness: 0.22,
+          clearcoat: 0.38,
+          clearcoatRoughness: 0.18,
+          reflectivity: 0.92,
+        }),
+        endCap: new THREE.MeshPhysicalMaterial({
+          color: 0x8f6b29,
+          metalness: 0.88,
+          roughness: 0.3,
+          clearcoat: 0.28,
+          clearcoatRoughness: 0.25,
+          reflectivity: 0.85,
+        }),
+        saddle: new THREE.MeshPhysicalMaterial({
+          color: 0x453b2c,
+          metalness: 0.76,
+          roughness: 0.48,
+          clearcoat: 0.15,
+          clearcoatRoughness: 0.4,
+          reflectivity: 0.7,
+        }),
+      };
+
+    case 'carbon_composite':
+      return {
+        id,
+        barrel: new THREE.MeshPhysicalMaterial({
+          color: 0x20242c,
+          metalness: 0.24,
+          roughness: 0.24,
+          clearcoat: 0.95,
+          clearcoatRoughness: 0.1,
+          sheen: 0.35,
+          sheenRoughness: 0.35,
+          sheenColor: new THREE.Color(0x64748b),
+          reflectivity: 0.9,
+        }),
+        endCap: new THREE.MeshPhysicalMaterial({
+          color: 0x3b4554,
+          metalness: 0.84,
+          roughness: 0.26,
+          clearcoat: 0.4,
+          clearcoatRoughness: 0.22,
+          reflectivity: 0.82,
+        }),
+        saddle: new THREE.MeshPhysicalMaterial({
+          color: 0x1a1e26,
+          metalness: 0.4,
+          roughness: 0.45,
+          clearcoat: 0.35,
+          clearcoatRoughness: 0.3,
+          reflectivity: 0.72,
+        }),
+      };
+
+    case 'anodized_aluminum':
+    default:
+      return {
+        id: 'anodized_aluminum',
+        barrel: new THREE.MeshPhysicalMaterial({
+          color: 0xaab8c9,
+          metalness: 0.88,
+          roughness: 0.26,
+          clearcoat: 0.35,
+          clearcoatRoughness: 0.28,
+          reflectivity: 0.85,
+        }),
+        endCap: new THREE.MeshPhysicalMaterial({
+          color: 0x1e60ad,
+          metalness: 0.42,
+          roughness: 0.34,
+          clearcoat: 0.45,
+          clearcoatRoughness: 0.24,
+          reflectivity: 0.72,
+        }),
+        saddle: new THREE.MeshPhysicalMaterial({
+          color: 0x353e4d,
+          metalness: 0.72,
+          roughness: 0.56,
+          clearcoat: 0.08,
+          clearcoatRoughness: 0.5,
+          reflectivity: 0.55,
+        }),
+      };
+  }
+}
+
+export function createCylinderMaterialRecord(): Record<
+  CylinderMaterialId,
+  CylinderPhysicalMaterialSet
+> {
+  return {
+    anodized_aluminum: createCylinderPhysicalMaterialSet('anodized_aluminum'),
+    polished_steel: createCylinderPhysicalMaterialSet('polished_steel'),
+    hard_anodized_black: createCylinderPhysicalMaterialSet('hard_anodized_black'),
+    powder_coated_blue: createCylinderPhysicalMaterialSet('powder_coated_blue'),
+    brushed_brass: createCylinderPhysicalMaterialSet('brushed_brass'),
+    carbon_composite: createCylinderPhysicalMaterialSet('carbon_composite'),
+  };
+}
+
 export interface TwinMaterialLibrary {
   anodizedAluminum: THREE.MeshStandardMaterial;
   castIron: THREE.MeshStandardMaterial;
@@ -8,15 +284,38 @@ export interface TwinMaterialLibrary {
   hydraulicBlue: THREE.MeshStandardMaterial;
   safetyAmber: THREE.MeshStandardMaterial;
   brassFitting: THREE.MeshStandardMaterial;
+  pneumaticCollet: THREE.MeshStandardMaterial;
+  terminalRed: THREE.MeshStandardMaterial;
+  terminalBlack: THREE.MeshStandardMaterial;
+  sinteredBronze: THREE.MeshStandardMaterial;
   matteRubber: THREE.MeshStandardMaterial;
   polycarbonateGlass: THREE.MeshPhysicalMaterial;
   hydraulicOil: THREE.MeshStandardMaterial;
   dinRailBody: THREE.MeshStandardMaterial;
   selectionAccent: THREE.MeshStandardMaterial;
+  collisionAccent: THREE.MeshStandardMaterial;
+  collisionWireMat: THREE.LineBasicMaterial;
+  collisionMarkerMat: THREE.MeshStandardMaterial;
   workbenchTop: THREE.MeshStandardMaterial;
+  cylinderMaterials?: Record<CylinderMaterialId, CylinderPhysicalMaterialSet>;
   gaugeDialTex: THREE.CanvasTexture;
   workbenchTex: THREE.CanvasTexture;
   dispose: () => void;
+}
+
+/**
+ * Resolves the `CylinderPhysicalMaterialSet` for a cylinder material ID from `mats`, lazily
+ * populating `mats.cylinderMaterials` if a headless test stub omitted it.
+ */
+export function resolveCylinderMaterialSet(
+  mats: TwinMaterialLibrary,
+  materialId: unknown
+): CylinderPhysicalMaterialSet {
+  const id = resolveCylinderMaterialId(materialId);
+  if (!mats.cylinderMaterials) {
+    mats.cylinderMaterials = createCylinderMaterialRecord();
+  }
+  return mats.cylinderMaterials[id];
 }
 
 function createGaugeDialTexture(maxAnisotropy: number): THREE.CanvasTexture {
@@ -174,6 +473,30 @@ export function createTwinMaterialLibrary(
     roughness: 0.24,
   });
 
+  const pneumaticCollet = new THREE.MeshStandardMaterial({
+    color: 0x0284c7,
+    metalness: 0.18,
+    roughness: 0.36,
+  });
+
+  const terminalRed = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    metalness: 0.25,
+    roughness: 0.34,
+  });
+
+  const terminalBlack = new THREE.MeshStandardMaterial({
+    color: 0x181c24,
+    metalness: 0.22,
+    roughness: 0.42,
+  });
+
+  const sinteredBronze = new THREE.MeshStandardMaterial({
+    color: 0xb07d44,
+    metalness: 0.65,
+    roughness: 0.72,
+  });
+
   const matteRubber = new THREE.MeshStandardMaterial({
     color: 0x1a1e26,
     metalness: 0.08,
@@ -213,6 +536,33 @@ export function createTwinMaterialLibrary(
     roughness: 0.3,
   });
 
+  const collisionAccent = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xdc2626,
+    emissiveIntensity: 1.05,
+    metalness: 0.15,
+    roughness: 0.3,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+  });
+
+  const collisionWireMat = new THREE.LineBasicMaterial({
+    color: 0xef4444,
+    transparent: true,
+    opacity: 0.92,
+  });
+
+  const collisionMarkerMat = new THREE.MeshStandardMaterial({
+    color: 0xff2e2e,
+    emissive: 0xdc2626,
+    emissiveIntensity: 1.25,
+    metalness: 0.1,
+    roughness: 0.25,
+    transparent: true,
+    opacity: 0.9,
+  });
+
   const workbenchTop = new THREE.MeshStandardMaterial({
     map: workbenchTex,
     metalness: 0.42,
@@ -222,7 +572,9 @@ export function createTwinMaterialLibrary(
     polygonOffsetUnits: 1,
   });
 
-  const allMaterials = [
+  const cylinderMaterials = createCylinderMaterialRecord();
+
+  const allMaterials: THREE.Material[] = [
     anodizedAluminum,
     castIron,
     darkSteel,
@@ -230,12 +582,20 @@ export function createTwinMaterialLibrary(
     hydraulicBlue,
     safetyAmber,
     brassFitting,
+    pneumaticCollet,
+    terminalRed,
+    terminalBlack,
+    sinteredBronze,
     matteRubber,
     polycarbonateGlass,
     hydraulicOil,
     dinRailBody,
     selectionAccent,
+    collisionAccent,
+    collisionWireMat,
+    collisionMarkerMat,
     workbenchTop,
+    ...Object.values(cylinderMaterials).flatMap((set) => [set.barrel, set.endCap, set.saddle]),
   ];
 
   return {
@@ -246,12 +606,20 @@ export function createTwinMaterialLibrary(
     hydraulicBlue,
     safetyAmber,
     brassFitting,
+    pneumaticCollet,
+    terminalRed,
+    terminalBlack,
+    sinteredBronze,
     matteRubber,
     polycarbonateGlass,
     hydraulicOil,
     dinRailBody,
     selectionAccent,
+    collisionAccent,
+    collisionWireMat,
+    collisionMarkerMat,
     workbenchTop,
+    cylinderMaterials,
     gaugeDialTex,
     workbenchTex,
     dispose: () => {

@@ -75,3 +75,16 @@
 - **Next Focus**:
   - Phase 3 polish (CSV telemetry export, marquee multi-selection, legacy artifact cleanup).
 
+---
+
+## Session 7 — Engineering Audit Stabilization, Parametric 3D Digital Twin, Calibrated Hydraulics & Phases 3–4 Completion
+- **Context**: Addressed every P0–P3 engineering defect identified in the November 21, 2026 repository audit while completing Phase 3 (CSV export, marquee multi-select, procedural working music/audio, legacy cleanup) and Phase 4 (GitHub Actions CI + Playwright E2E + expanded Vitest suite).
+- **Key Fixes Delivered**:
+  1. **P0 — Modern Linux Installation (`install.sh`, `run.sh`)**: Replaced obsolete Python/PySide6 scripts with executable Node.js 20+ / Vite installer and strict-loopback (`127.0.0.1:3000`) launcher; removed legacy `releases/` tarballs, `CHANGES.txt`, and `doc/component_catalog.txt`.
+  2. **P1 — Parametric 3D Geometry & Port-to-Port Hose Routing (`src/components/digitalTwin/componentBuilders.ts`, `DigitalTwinView.tsx`, `PropertiesPanel.tsx`)**: Replaced hardcoded cylinder/valve/pump geometry with real parametric scaling (`bore`, `rod_diameter`, `stroke`, `flow_rate`, `pressure_max`, `volume`, `displacement`), exposed `Rod Diameter (mm)` in Inspector, built per-port 3D anchor maps (`portAnchors`) with full world-transform rotation (`resolveWorldPortAnchor`), and routed 3D hoses directly between connected physical ports. Added 3D spatial collision detection (`collisionDetection.ts`) highlighting overlapping components, extending piston-rod collisions, and invalid hoses in red.
+  3. **P1 — Calibrated Lumped-Parameter Hydraulics (`fluidProperties.ts`, `networkSolver.ts`, `hydraulicSolver.ts`)**: Removed artificial universal leakage (`netP[i] * 0.002`), derived manifold volume & bulk-modulus compliance from real pipe dimensions, added analytical Darcy-Weisbach laminar/turbulent pipe pressure drops & resistive pipe branches, calibrated CETOP valve $K_v$, and added pump volumetric efficiency $\eta_v$.
+  4. **P2 — Per-Network & Per-Branch Electrical Current Isolation (`src/engine/electricalSolver.ts`)**: Replaced global `totalLoadCurrentA` sum with KCL per-net source outflow and post-order spanning-tree DFS per-wire current accounting, eliminating cross-circuit telemetry contamination and false `flowing` flags on open branches.
+  5. **P2 — Timing Robustness & Automated Verification**: Raised fixed-timestep accumulator step budget (`25` steps/frame with bounded carryover) so `4x` playback holds exact speed under heavy 3D GPU load; added `.github/workflows/ci.yml`, `playwright.config.ts`, `e2e/smoke.spec.ts`, and `src/__tests__/auditFixesAnd3D.test.ts`.
+  6. **P3 & Phase 3 Polish**: Upgraded workspace to synchronized `2D | Split | 3D` view switcher (`App.tsx`), added CSV telemetry export (`telemetryCsv.ts`), marquee multi-select & batch drag/delete (`CircuitCanvas.tsx`), and procedural component/connection working audio + generative ambient music (`sound.ts`).
+
+

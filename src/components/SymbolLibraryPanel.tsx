@@ -36,10 +36,11 @@ const TOOLS: Array<{
 ];
 
 const DOMAINS: Array<{ id: DomainMode; label: string }> = [
-  { id: 'hydraulic', label: 'Hydraulic' },
-  { id: 'pneumatic', label: 'Pneumatic' },
-  { id: 'electrical', label: 'Electrical' },
-  { id: 'digital', label: 'Digital' },
+  { id: 'all', label: 'All' },
+  { id: 'hydraulic', label: 'Hydro' },
+  { id: 'pneumatic', label: 'Pneu' },
+  { id: 'electrical', label: 'Elec' },
+  { id: 'digital', label: 'PLC' },
 ];
 
 export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
@@ -54,7 +55,10 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
 
   const domainSymbols = useMemo(
-    () => SYMBOL_LIST.filter((s) => s.domain === activeDomain),
+    () =>
+      activeDomain === 'all'
+        ? SYMBOL_LIST
+        : SYMBOL_LIST.filter((s) => s.domain === activeDomain),
     [activeDomain]
   );
 
@@ -153,8 +157,8 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           )}
         </div>
 
-        {/* 4-Domain segmented tabs (Hydraulic / Pneumatic / Electrical / Digital) */}
-        <div className="grid grid-cols-4 gap-1 p-0.5 bg-[#13161C] rounded-md border border-[#2B313C]">
+        {/* 5-Domain segmented tabs (All / Hydro / Pneu / Elec / PLC) */}
+        <div className="grid grid-cols-5 gap-1 p-0.5 bg-[#13161C] rounded-md border border-[#2B313C]">
           {DOMAINS.map((d) => {
             const active = !search && activeDomain === d.id;
             return (
