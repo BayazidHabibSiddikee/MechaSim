@@ -1,0 +1,718 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Download,
+  FolderInput,
+  HardDrive,
+  LayoutPanelLeft,
+  Palette,
+  Puzzle,
+  RotateCcw,
+  Save,
+  Settings,
+  X,
+} from 'lucide-react';
+import { GridSizePx } from '../types/circuit';
+import { CadUnitSystem } from '../core/cad/types';
+import { FluidSimProject } from '../core/filesystem/types';
+import {
+  CircuitSaveFormat,
+  LEFT_PANEL_DEFAULT,
+  LEFT_PANEL_MAX,
+  LEFT_PANEL_MIN,
+  RIGHT_PANEL_DEFAULT,
+  RIGHT_PANEL_MAX,
+  RIGHT_PANEL_MIN,
+  StorageBackendMode,
+  UI_THEMES,
+  UiThemeId,
+  WorkspaceSettings,
+  isFileSystemAccessSupported,
+} from '../core/workspace/workspaceSettings';
+
+export type SettingsModalTab = 'ui' | 'files' | 'panels';
+
+interface SettingsModalProps {
+  open: boolean;
+  initialTab?: SettingsModalTab;
+  settings: WorkspaceSettings;
+  gridSize: GridSizePx;
+  snapToGrid: boolean;
+  graphOpen: boolean;
+  soundEnabled: boolean;
+  project: FluidSimProject;
+  onClose: () => void;
+  onChangeUiTheme: (theme: UiThemeId) => void;
+  onUpdateSettings: (updater: (prev: WorkspaceSettings) => WorkspaceSettings) => void;
+  onGridSizeChange: (size: GridSizePx) => void;
+  onToggleSnapToGrid: () => void;
+  onToggleGraph: () => void;
+  onToggleSound: () => void;
+  onSaveCircuitFile: () => void;
+  onSaveToDiskHandle: () => void;
+  onExportProjectPrj: () => void;
+  onOpenAddonsManager: () => void;
+  onCreateSnapshot: () => void;
+  onResetAllSettings: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  open,
+  initialTab = 'ui',
+  settings,
+  gridSize,
+  snapToGrid,
+  graphOpen,
+  soundEnabled,
+  project,
+  onClose,
+  onChangeUiTheme,
+  onUpdateSettings,
+  onGridSizeChange,
+  onToggleSnapToGrid,
+  onToggleGraph,
+  onToggleSound,
+  onSaveCircuitFile,
+  onSaveToDiskHandle,
+  onExportProjectPrj,
+  onOpenAddonsManager,
+  onCreateSnapshot,
+  onResetAllSettings,
+}) => {
+  const [tab, setTab] = useState<SettingsModalTab>(initialTab);
+
+  useEffect(() => {
+    if (open) setTab(initialTab);
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const fsSupported = isFileSystemAccessSupported();
+  const nodeValues = Object.values(project.nodes);
+  const circuitCount = nodeValues.filter((n) => n.kind === 'circuit').length;
+  const cadCount = nodeValues.filter((n) => n.kind === 'cad').length;
+  const exportCount = nodeValues.filter((n) => n.kind === 'telemetry').length;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Workspace & File Settings"
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-2xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden flex flex-col max-h-[88vh] text-[var(--fs-text-1)]"
+      >
+        {/* Header */}
+        <div className="px-5 py-3.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Settings className="w-4 h-4 shrink-0" style={{ color: 'var(--fs-accent-text)' }} />
+            <h2 className="text-sm font-semibold tracking-tight text-[var(--fs-text-1)]">
+              Workspace &amp; File Settings
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="p-1.5 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Navigation Tabs */}
+        <div className="px-5 py-2 bg-[var(--fs-surface-muted)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-1 p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded-md">
+            {(
+              [
+                ['ui', 'Appearance & UI', Palette],
+                ['files', 'File Settings', HardDrive],
+                ['panels', 'Panels & Layout', LayoutPanelLeft],
+              ] as const
+            ).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  tab === id
+                    ? 'bg-[var(--fs-accent)] text-white'
+                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onOpenAddonsManager();
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] border border-[var(--fs-border)] whitespace-nowrap cursor-pointer transition-colors"
+          >
+            <Puzzle className="w-3.5 h-3.5" style={{ color: 'var(--fs-accent-text)' }} />
+            <span>Add-ons Manager</span>
+          </button>
+        </div>
+
+        {/* Tab Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+          {tab === 'ui' && (
+            <>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-xs font-semibold text-[var(--fs-text-1)]">
+                      Interface Color Theme
+                    </h3>
+                    <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5">
+                      Choose between Dark Slate, White Paper, Skyblue Blueprint, Green Industrial, or Pink Quartz.
+                    </p>
+                  </div>
+                  <span className="font-mono text-[11px] text-[var(--fs-text-3)] uppercase">
+                    Active: {UI_THEMES.find((t) => t.id === settings.uiTheme)?.shortLabel}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {UI_THEMES.map((theme) => {
+                    const selected = settings.uiTheme === theme.id;
+                    return (
+                      <button
+                        key={theme.id}
+                        type="button"
+                        onClick={() => onChangeUiTheme(theme.id)}
+                        className={`text-left p-3 rounded-md border transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-[var(--fs-accent)] bg-[var(--fs-accent-soft)]'
+                            : 'border-[var(--fs-border)] bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)]'
+                        }`}
+                      >
+                        {/* Mini UI color swatch bar */}
+                        <div
+                          className="h-9 rounded border mb-2.5 flex items-center justify-between px-2"
+                          style={{
+                            backgroundColor: theme.swatchBg,
+                            borderColor: theme.swatchAccent,
+                          }}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="w-4 h-4 rounded-sm border border-black/15"
+                              style={{ backgroundColor: theme.swatchSurface }}
+                            />
+                            <span
+                              className="text-[10px] font-mono font-semibold"
+                              style={{ color: theme.swatchText }}
+                            >
+                              Aa
+                            </span>
+                          </div>
+                          <span
+                            className="px-1.5 py-0.5 rounded-sm text-[9px] font-mono font-semibold text-white"
+                            style={{ backgroundColor: theme.swatchAccent }}
+                          >
+                            {theme.isLight ? 'LIGHT' : 'DARK'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-semibold text-[var(--fs-text-1)]">
+                            {theme.label}
+                          </span>
+                          {selected && (
+                            <span
+                              className="text-[10px] font-mono font-semibold"
+                              style={{ color: 'var(--fs-accent-text)' }}
+                            >
+                              ACTIVE
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[var(--fs-text-3)] mt-1 leading-snug">
+                          {theme.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Schematic Drafting & Feedback Options */}
+              <div className="pt-4 border-t border-[var(--fs-border)] space-y-3">
+                <h3 className="text-xs font-semibold text-[var(--fs-text-1)]">
+                  Drafting Grid &amp; Workbench Feedback
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] flex items-center justify-between gap-3">
+                    <div>
+                      <div className="font-medium text-[var(--fs-text-1)]">Schematic Grid Size</div>
+                      <div className="text-[11px] text-[var(--fs-text-3)]">
+                        Snap spacing for ports and components
+                      </div>
+                    </div>
+                    <select
+                      aria-label="Schematic grid size"
+                      value={gridSize}
+                      onChange={(e) => {
+                        const next = Number(e.target.value) as GridSizePx;
+                        onGridSizeChange(next);
+                        onUpdateSettings((prev) => ({ ...prev, defaultGridSize: next }));
+                      }}
+                      className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs text-[var(--fs-text-1)] cursor-pointer"
+                    >
+                      <option value={10}>10 px</option>
+                      <option value={20}>20 px</option>
+                      <option value={40}>40 px</option>
+                    </select>
+                  </div>
+
+                  <ToggleRow
+                    title="Snap to Grid (G)"
+                    subtitle="Align component coordinates and wire waypoints"
+                    checked={snapToGrid}
+                    onToggle={() => {
+                      onToggleSnapToGrid();
+                      onUpdateSettings((prev) => ({
+                        ...prev,
+                        defaultSnapToGrid: !snapToGrid,
+                      }));
+                    }}
+                  />
+
+                  <ToggleRow
+                    title="Telemetry Oscilloscope"
+                    subtitle="Show bottom pressure, flow & displacement plot"
+                    checked={graphOpen}
+                    onToggle={onToggleGraph}
+                  />
+
+                  <ToggleRow
+                    title="Machinery Sound Effects"
+                    subtitle="Procedural audio for valves, flow, and wiring"
+                    checked={soundEnabled}
+                    onToggle={onToggleSound}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'files' && (
+            <>
+              {/* Current Workspace Summary */}
+              <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-[11px] font-mono text-[var(--fs-text-3)]">ACTIVE PROJECT</div>
+                  <div className="text-sm font-semibold text-[var(--fs-text-1)] font-mono">
+                    {project.fileName}
+                  </div>
+                  <div className="text-[11px] text-[var(--fs-text-3)] mt-0.5 font-mono tabular-nums">
+                    {circuitCount} circuits · {cadCount} CAD assets · {exportCount} exports
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onSaveCircuitFile}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Save {settings.fileSettings.defaultCircuitFormat}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onSaveToDiskHandle}
+                    title={
+                      fsSupported
+                        ? 'Write directly to a local file using native File System Access'
+                        : 'Save archive directly to downloads folder'
+                    }
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] border border-[var(--fs-border)] cursor-pointer"
+                  >
+                    <FolderInput className="w-3.5 h-3.5" />
+                    <span>Save to Disk</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onExportProjectPrj}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] border border-[var(--fs-border)] cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Export .prj</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Core File Configuration */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
+                  <label className="block font-medium text-[var(--fs-text-1)]">
+                    Default Circuit Save Format
+                  </label>
+                  <select
+                    aria-label="Default circuit save format"
+                    value={settings.fileSettings.defaultCircuitFormat}
+                    onChange={(e) =>
+                      onUpdateSettings((prev) => ({
+                        ...prev,
+                        fileSettings: {
+                          ...prev.fileSettings,
+                          defaultCircuitFormat: e.target.value as CircuitSaveFormat,
+                        },
+                      }))
+                    }
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2.5 py-1.5 font-mono text-xs text-[var(--fs-text-1)] cursor-pointer"
+                  >
+                    <option value=".ct">.ct — FluidSIM-CT-v1 Standard</option>
+                    <option value=".json">.json — Portable Circuit JSON</option>
+                    <option value=".fct">.fct — Legacy Compat Circuit</option>
+                  </select>
+                  <p className="text-[11px] text-[var(--fs-text-3)]">
+                    Used when creating new circuit tabs and exporting active schematics.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
+                  <label className="block font-medium text-[var(--fs-text-1)]">
+                    Workspace Storage Backend
+                  </label>
+                  <select
+                    aria-label="Workspace storage backend"
+                    value={settings.fileSettings.storageBackend}
+                    onChange={(e) =>
+                      onUpdateSettings((prev) => ({
+                        ...prev,
+                        fileSettings: {
+                          ...prev.fileSettings,
+                          storageBackend: e.target.value as StorageBackendMode,
+                        },
+                      }))
+                    }
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2.5 py-1.5 font-mono text-xs text-[var(--fs-text-1)] cursor-pointer"
+                  >
+                    <option value="indexeddb">IndexedDB Local Store (Persistent)</option>
+                    <option value="disk_handle">
+                      Local Disk Sync {fsSupported ? '(Native FS Supported)' : '(Download Fallback)'}
+                    </option>
+                    <option value="session">Session Memory Only (Ephemeral)</option>
+                  </select>
+                  <p className="text-[11px] text-[var(--fs-text-3)]">
+                    Controls how your multi-document .prj tree persists between sessions.
+                  </p>
+                </div>
+
+                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
+                  <label className="block font-medium text-[var(--fs-text-1)]">
+                    Auto-Save Debounce Interval
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          fileSettings: {
+                            ...prev.fileSettings,
+                            autoSaveEnabled: !prev.fileSettings.autoSaveEnabled,
+                          },
+                        }))
+                      }
+                      className={`px-2.5 py-1 rounded font-mono text-[11px] font-semibold cursor-pointer ${
+                        settings.fileSettings.autoSaveEnabled
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[var(--fs-elevated)] text-[var(--fs-text-3)] border border-[var(--fs-border)]'
+                      }`}
+                    >
+                      {settings.fileSettings.autoSaveEnabled ? 'AUTO-SAVE ON' : 'MANUAL'}
+                    </button>
+                    <select
+                      aria-label="Auto-save interval"
+                      disabled={!settings.fileSettings.autoSaveEnabled}
+                      value={settings.fileSettings.autoSaveIntervalMs}
+                      onChange={(e) =>
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          fileSettings: {
+                            ...prev.fileSettings,
+                            autoSaveIntervalMs: Number(e.target.value),
+                          },
+                        }))
+                      }
+                      className="flex-1 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs text-[var(--fs-text-1)] disabled:opacity-50 cursor-pointer"
+                    >
+                      <option value={350}>350 ms (Instant)</option>
+                      <option value={1000}>1.0 s</option>
+                      <option value={2500}>2.5 s</option>
+                      <option value={5000}>5.0 s</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
+                  <label className="block font-medium text-[var(--fs-text-1)]">
+                    Default 3D CAD Unit Scale
+                  </label>
+                  <select
+                    aria-label="Default CAD unit system"
+                    value={settings.fileSettings.cadDefaultUnits}
+                    onChange={(e) =>
+                      onUpdateSettings((prev) => ({
+                        ...prev,
+                        fileSettings: {
+                          ...prev.fileSettings,
+                          cadDefaultUnits: e.target.value as CadUnitSystem,
+                        },
+                        addonOptions: {
+                          ...prev.addonOptions,
+                          cadDefaultUnits: e.target.value as CadUnitSystem,
+                        },
+                      }))
+                    }
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2.5 py-1.5 font-mono text-xs text-[var(--fs-text-1)] cursor-pointer"
+                  >
+                    <option value="auto">Auto-detect from file header</option>
+                    <option value="mm">Millimeters (mm)</option>
+                    <option value="cm">Centimeters (cm)</option>
+                    <option value="m">Meters (m)</option>
+                    <option value="in">Inches (in)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Safety & Schema Guards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <ToggleRow
+                  title="Strict JSON Schema Validation"
+                  subtitle="Reject malformed .ct imports with missing ports (PLAN.md)"
+                  checked={settings.fileSettings.strictSchemaOnImport}
+                  onToggle={() =>
+                    onUpdateSettings((prev) => ({
+                      ...prev,
+                      fileSettings: {
+                        ...prev.fileSettings,
+                        strictSchemaOnImport: !prev.fileSettings.strictSchemaOnImport,
+                      },
+                    }))
+                  }
+                />
+
+                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium text-[var(--fs-text-1)]">Revision Backup Vault</div>
+                    <div className="text-[11px] text-[var(--fs-text-3)]">
+                      Save a timestamped rollback snapshot locally
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onCreateSnapshot}
+                    className="px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] border border-[var(--fs-border)] whitespace-nowrap cursor-pointer"
+                  >
+                    Save Snapshot
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === 'panels' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {/* Left Docked Panel Control */}
+                <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-semibold text-[var(--fs-text-1)]">Left Dock Panel</div>
+                      <div className="text-[11px] text-[var(--fs-text-3)]">
+                        Symbols Catalog &amp; Project Explorer
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          leftPanelOpen: !prev.leftPanelOpen,
+                        }))
+                      }
+                      className={`px-2.5 py-1 rounded font-mono text-[11px] font-semibold cursor-pointer ${
+                        settings.leftPanelOpen
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[var(--fs-elevated)] text-[var(--fs-text-3)] border border-[var(--fs-border)]'
+                      }`}
+                    >
+                      {settings.leftPanelOpen ? 'VISIBLE' : 'HIDDEN'}
+                    </button>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--fs-text-3)]">
+                      <span>Width</span>
+                      <span className="text-[var(--fs-text-1)] font-semibold">
+                        {settings.leftPanelWidth} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Left panel width"
+                      min={LEFT_PANEL_MIN}
+                      max={LEFT_PANEL_MAX}
+                      value={settings.leftPanelWidth}
+                      onChange={(e) =>
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          leftPanelWidth: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-[var(--fs-accent)] cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                {/* Right Docked Panel Control */}
+                <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-semibold text-[var(--fs-text-1)]">Right Inspector Panel</div>
+                      <div className="text-[11px] text-[var(--fs-text-3)]">
+                        Component Properties &amp; 3D CAD Inspector
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          rightPanelOpen: !prev.rightPanelOpen,
+                        }))
+                      }
+                      className={`px-2.5 py-1 rounded font-mono text-[11px] font-semibold cursor-pointer ${
+                        settings.rightPanelOpen
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[var(--fs-elevated)] text-[var(--fs-text-3)] border border-[var(--fs-border)]'
+                      }`}
+                    >
+                      {settings.rightPanelOpen ? 'VISIBLE' : 'HIDDEN'}
+                    </button>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-[var(--fs-text-3)]">
+                      <span>Width</span>
+                      <span className="text-[var(--fs-text-1)] font-semibold">
+                        {settings.rightPanelWidth} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Right panel width"
+                      min={RIGHT_PANEL_MIN}
+                      max={RIGHT_PANEL_MAX}
+                      value={settings.rightPanelWidth}
+                      onChange={(e) =>
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          rightPanelWidth: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-[var(--fs-accent)] cursor-pointer"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-2">
+                <p className="text-[11px] text-[var(--fs-text-3)]">
+                  Tip: Drag panel inner borders horizontally to resize, or click the × button to collapse either panel. Use the bottom bar buttons to restore them anytime.
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings((prev) => ({
+                      ...prev,
+                      leftPanelOpen: true,
+                      rightPanelOpen: true,
+                      leftPanelWidth: LEFT_PANEL_DEFAULT,
+                      rightPanelWidth: RIGHT_PANEL_DEFAULT,
+                    }))
+                  }
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] border border-[var(--fs-border)] whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Layout</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-3 bg-[var(--fs-surface-alt)] border-t border-[var(--fs-border)] flex items-center justify-between shrink-0 text-xs">
+          <button
+            type="button"
+            onClick={onResetAllSettings}
+            className="flex items-center gap-1.5 text-[var(--fs-text-3)] hover:text-rose-400 cursor-pointer transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset All Settings</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 rounded font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white cursor-pointer transition-colors"
+          >
+            Done
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const ToggleRow: React.FC<{
+  title: string;
+  subtitle: string;
+  checked: boolean;
+  onToggle: () => void;
+}> = ({ title, subtitle, checked, onToggle }) => (
+  <button
+    type="button"
+    onClick={onToggle}
+    aria-pressed={checked}
+    className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] hover:bg-[var(--fs-elevated)] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+  >
+    <div className="min-w-0">
+      <div className="font-medium text-[var(--fs-text-1)] truncate">{title}</div>
+      <div className="text-[11px] text-[var(--fs-text-3)] truncate">{subtitle}</div>
+    </div>
+    <span
+      className={`px-2 py-0.5 rounded font-mono text-[10.5px] font-semibold shrink-0 ${
+        checked
+          ? 'bg-emerald-600 text-white'
+          : 'bg-[var(--fs-input)] text-[var(--fs-text-3)] border border-[var(--fs-border)]'
+      }`}
+    >
+      {checked ? 'ON' : 'OFF'}
+    </span>
+  </button>
+);

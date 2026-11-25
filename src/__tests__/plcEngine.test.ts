@@ -12,6 +12,23 @@ import {
   updateNodeInTree,
 } from '../plc/editorUtils';
 import { PLCProgram } from '../plc/types';
+import {
+  buildAutoAssignIoPatches,
+  buildSyncTagsToSymbolTable,
+  detectIoAddressConflicts,
+  extractPhysicalIoDevices,
+  extractProgramAddressUsage,
+  resolveEffectivePlcInputs,
+  resolvePlcOutputPatches,
+} from '../plc/ioMapping';
+import {
+  PlcTimingSample,
+  analyzeTimingSequence,
+  buildTimingTracks,
+  capturePlcTimingSample,
+  extractTimingTransitions,
+} from '../plc/timingDiagram';
+import { CircuitComponent, SimulationSnapshot } from '../types/circuit';
 
 describe('IEC 61131-3 PLCEngine & Ladder Logic Suite', () => {
   it('enforces IEC 61131-2 input voltage hysteresis (5V..15V deadband)', () => {
@@ -426,5 +443,366 @@ describe('IEC 61131-3 PLCEngine & Ladder Logic Suite', () => {
     const lintWarnings = lintPLCProgram(lintProg);
     expect(lintWarnings.some((w) => w.message.includes('placed after output instruction'))).toBe(true);
     expect(lintWarnings.some((w) => w.message.includes('Duplicate timer address T1'))).toBe(true);
+  });
+
+  it('extracts physical I/O devices, ladder cross-references, and detects address conflicts', () => {
+    const comps: CircuitComponent[] = [
+      {
+        id: 'sw1',
+        type: 'switch_push',
+        name: 'Start PB',
+        x: 0,
+        y: 0,
+        rotation: 0,
+        width: 48,
+        height: 32,
+        properties: { actuated: true, tag: 'START PB' },
+      },
+      {
+        id: 's1',
+        type: 'inductive_sensor',
+        name: 'Part Detect',
+        x: 0,
+        y: 60,
+        rotation: 0,
+        width: 64,
+        height: 44,
+        properties: { plc_input: 'I0.4', tag: 'B_PART', actuated: true },
+      },
+      {
+        id: 's2',
+        type: 'optical_sensor',
+        name: 'Pallet Optical',
+        x: 0,
+        y: 120,
+        rotation: 0,
+        width: 64,
+        height: 44,
+        properties: { plc_input: 'I0.4', tag: 'B_PALLET', actuated: false },
+      },
+      {
+        id: 'v1',
+        type: 'valve_4_3',
+        name: 'Main 4/3 Valve',
+        x: 120,
+        y: 0,
+        rotation: 0,
+        width: 112,
+        height: 56,
+        properties: { solenoid_a: 'Y1', solenoid_b: 'Y2', plc_output: 'Q0.2', plc_output_b: 'Q0.3' },
+      },
+    ];
+
+    const devices = extractPhysicalIoDevices(comps);
+    expect(devices.map((d) => `${d.key}:${d.effectiveAddress}`)).toEqual([
+      'sw1:input:I0.0',
+      's1:input:I0.4',
+      's2:input:I0.4',
+      'v1:extend:Q0.2',
+      'v1:retract:Q0.3',
+    ]);
+
+    const conflicts = detectIoAddressConflicts(devices);
+    expect(Object.keys(conflicts)).toEqual(['I0.4']);
+    expect(conflicts['I0.4']).toHaveLength(2);
+
+    const usage = extractProgramAddressUsage(PLC_TEMPLATES[0].program);
+    expect(usage['I0.0']?.length).toBeGreaterThan(0);
+    expect(usage['Q0.0']?.some((r) => r.kind === 'COIL')).toBe(true);
+  });
+
+  it('auto-assigns unassigned field devices to free I/O channels and syncs device tags', () => {
+    const comps: CircuitComponent[] = [
+      {
+        id: 's_pinned',
+        type: 'inductive_sensor',
+        name: 'Pinned Proximity',
+        x: 0,
+        y: 0,
+        rotation: 0,
+        width: 64,
+        height: 44,
+        properties: { plc_input: 'I0.4', tag: 'B_PINNED' },
+      },
+      {
+        id: 's_free',
+        type: 'laser_sensor',
+        name: 'Laser Height',
+        x: 0,
+        y: 80,
+        rotation: 0,
+        width: 64,
+        height: 44,
+        properties: { plc_input: '', tag: 'B_LASER' },
+      },
+      {
+        id: 'lamp1',
+        type: 'lamp',
+        name: 'Cycle Done Lamp',
+        x: 120,
+        y: 0,
+        rotation: 0,
+        width: 40,
+        height: 40,
+        properties: { plc_output: '', tag: 'H_DONE' },
+      },
+    ];
+
+    const devices = extractPhysicalIoDevices(comps);
+    const { compPatches, nextSymbolTable, assignedCount } = buildAutoAssignIoPatches(devices, {
+      'I0.4': 'CUSTOM_ALIAS',
+    });
+
+    expect(assignedCount).toBe(2);
+    expect(compPatches['s_pinned']).toBeUndefined();
+    expect(compPatches['s_free']?.plc_input).toBe('I0.5');
+    expect(compPatches['lamp1']?.plc_output).toBe('Q0.0');
+    expect(nextSymbolTable['I0.4']).toBe('CUSTOM_ALIAS'); // Preserves existing alias
+    expect(nextSymbolTable['I0.5']).toBe('B_LASER');
+    expect(nextSymbolTable['Q0.0']).toBe('H_DONE');
+
+    const { nextSymbolTable: synced } = buildSyncTagsToSymbolTable(devices, {});
+    expect(synced['I0.4']).toBe('B_PINNED');
+  });
+
+  it('honors explicit plc_input and plc_output mappings in runtime scan helpers while keeping legacy defaults', () => {
+    const cyl: CircuitComponent = {
+      id: 'cyl1',
+      type: 'cylinder_double',
+      name: 'Cylinder A',
+      x: 300,
+      y: 0,
+      rotation: 0,
+      width: 120,
+      height: 48,
+      properties: {},
+    };
+    const sensorA: CircuitComponent = {
+      id: 'sA',
+      type: 'inductive_sensor',
+      name: 'Inductive A',
+      x: 0,
+      y: 0,
+      rotation: 0,
+      width: 64,
+      height: 44,
+      properties: { plc_input: 'I0.6', actuated: true },
+    };
+    const sensorB: CircuitComponent = {
+      id: 'sB',
+      type: 'optical_sensor',
+      name: 'Optical B (Shared)',
+      x: 0,
+      y: 60,
+      rotation: 0,
+      width: 64,
+      height: 44,
+      properties: { plc_input: 'I0.6', actuated: false },
+    };
+    const valveCustom: CircuitComponent = {
+      id: 'v_custom',
+      type: 'valve_4_3',
+      name: 'Station 2 Valve',
+      x: 150,
+      y: 0,
+      rotation: 0,
+      width: 112,
+      height: 56,
+      properties: { plc_output: 'Q0.4', plc_output_b: 'Q0.5', valve_pos: 0, actuated: false },
+    };
+    const pumpComp: CircuitComponent = {
+      id: 'p1',
+      type: 'gear_pump',
+      name: 'Main Pump',
+      x: 0,
+      y: 200,
+      rotation: 0,
+      width: 56,
+      height: 56,
+      properties: { plc_output: 'Q0.6', running: false },
+    };
+
+    const snap: SimulationSnapshot = {
+      time: 1,
+      componentStates: {
+        cyl1: {
+          position: 0,
+          velocity: 0,
+          forceNetN: 0,
+          pressureA: 0,
+          pressureB: 0,
+          flowRate: 0,
+          portPressures: {},
+        },
+        sA: { flowRate: 0, portPressures: {}, actuated: true, energized: true, open: true },
+        sB: { flowRate: 0, portPressures: {}, actuated: false, energized: false, open: false },
+      },
+      connectionStates: {},
+    };
+
+    const inputs = resolveEffectivePlcInputs([cyl, sensorA, sensorB], snap);
+    // Shared pin I0.6 OR-merges sA(HIGH) and sB(LOW) -> 24V
+    expect(inputs['I0.6']).toBe(24);
+    // Primary cylinder home reed fallback I0.2 remains intact
+    expect(inputs['I0.2']).toBe(24);
+    expect(inputs['I0.3']).toBe(0);
+
+    const patches = resolvePlcOutputPatches([valveCustom, pumpComp], {
+      'Q0.4': 0,
+      'Q0.5': 24,
+      'Q0.6': 24,
+    });
+    expect(patches).toEqual([
+      { compId: 'v_custom', patch: { valve_pos: -1, actuated: true } },
+      { compId: 'p1', patch: { running: true } },
+    ]);
+
+    // Legacy fallback: unmapped first valve still responds to Q0.0 / Q0.1
+    const legacyValve: CircuitComponent = {
+      id: 'v_legacy',
+      type: 'valve_5_2_bistable',
+      name: 'Legacy 5/2',
+      x: 0,
+      y: 0,
+      rotation: 0,
+      width: 112,
+      height: 56,
+      properties: { valve_pos: 0, actuated: false },
+    };
+    const legacyPatches = resolvePlcOutputPatches([legacyValve], { 'Q0.0': 24, 'Q0.1': 0 });
+    expect(legacyPatches).toEqual([
+      { compId: 'v_legacy', patch: { valve_pos: 1, actuated: true } },
+    ]);
+  });
+
+  it('captures timing waveforms comparing sensors vs active rungs and extracts clean edge transitions', () => {
+    const plc = new PLCEngine();
+    plc.start();
+    const prog = PLC_TEMPLATES[0].program; // extend_dwell_retract
+    const samples: PlcTimingSample[] = [];
+    let t = 0;
+
+    // Scan 1-2: Start PB pressed while at home a0 (I0.2=24V) -> Rung 1 latches M0.0 & Rung 2 activates Q0.0
+    for (let i = 1; i <= 4; i++) {
+      const startV = i <= 2 ? 24 : 0;
+      const a0V = i <= 3 ? 24 : 0;
+      const a1V = i === 4 ? 24 : 0;
+      plc.scan(prog, { 'I0.0': startV, 'I0.1': 24, 'I0.2': a0V, 'I0.3': a1V }, 50);
+      t += 50;
+      samples.push(
+        capturePlcTimingSample({
+          scanIndex: plc.lastTelemetry.scanCount,
+          timeMs: t,
+          dtMs: 50,
+          plcRunning: true,
+          memory: plc.snapshotMemory(),
+          program: prog,
+          telemetry: plc.lastTelemetry,
+        })
+      );
+    }
+
+    const tracks = buildTimingTracks(prog, [], samples);
+    const diStart = tracks.find((tr) => tr.id === 'DI:I0.0');
+    const rungExt = tracks.find((tr) => tr.id === 'RUNG:r_ext');
+    const doY1 = tracks.find((tr) => tr.id === 'DO:Q0.0');
+
+    expect(diStart?.readValue(samples[0])).toBe(true);
+    expect(rungExt?.readValue(samples[0])).toBe(true);
+    expect(doY1?.readValue(samples[0])).toBe(true);
+    // Once a0 drops on scan 4, Extend rung and Q0.0 drop cleanly
+    expect(rungExt?.readValue(samples[3])).toBe(false);
+    expect(doY1?.readValue(samples[3])).toBe(false);
+
+    const edges = extractTimingTransitions(samples, tracks);
+    expect(edges.some((e) => e.address === 'I0.3' && e.edge === 'rising')).toBe(true);
+    expect(edges.some((e) => e.address === 'NW 2' && e.edge === 'falling')).toBe(true);
+
+    // Nominal cycle without overlapping opposing coils/glitches reports zero faults
+    const faults = analyzeTimingSequence(prog, [], samples);
+    expect(faults).toHaveLength(0);
+  });
+
+  it('detects opposing coils, double-coil scan overwrites, sensor paradoxes, glitches, and sequence stalls', () => {
+    const plc = new PLCEngine();
+    plc.start();
+
+    // Faulty ladder program: NW1 drives Q0.0 ON via I0.0, NW2 overwrites Q0.0 OFF when I0.4=0; NW3 drives Q0.1 ON via I0.5
+    const faultyProg: PLCProgram = {
+      name: 'Faulty Race Program',
+      symbolTable: { 'Q0.0': 'SOL_Y1', 'Q0.1': 'SOL_Y2', 'I0.2': 'CYL_a0', 'I0.3': 'CYL_a1' },
+      rungs: [
+        {
+          id: 'r1',
+          comment: 'Set Y1 on Start',
+          root: {
+            id: 's1',
+            kind: 'SERIES',
+            children: [
+              { id: 'c_start', kind: 'NO', address: 'I0.0' },
+              { id: 'coil_y1_a', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        {
+          id: 'r2',
+          comment: 'Double-coil overwrite Y1',
+          root: {
+            id: 's2',
+            kind: 'SERIES',
+            children: [
+              { id: 'c_perm', kind: 'NO', address: 'I0.4' },
+              { id: 'coil_y1_b', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        {
+          id: 'r3',
+          comment: 'Drive Y2 simultaneously',
+          root: {
+            id: 's3',
+            kind: 'SERIES',
+            children: [
+              { id: 'c_ret', kind: 'NO', address: 'I0.5' },
+              { id: 'coil_y2', kind: 'COIL', address: 'Q0.1' },
+            ],
+          },
+        },
+      ],
+    };
+
+    const samples: PlcTimingSample[] = [];
+    const pushScan = (inputs: Record<string, number>, timeMs: number) => {
+      plc.scan(faultyProg, inputs, 50);
+      samples.push(
+        capturePlcTimingSample({
+          scanIndex: plc.lastTelemetry.scanCount,
+          timeMs,
+          dtMs: 50,
+          plcRunning: true,
+          memory: plc.snapshotMemory(),
+          program: faultyProg,
+          telemetry: plc.lastTelemetry,
+        })
+      );
+    };
+
+    // Scan 1 (50ms): Double-coil race (I0.0=24 sets Q0.0, I0.4=0 overwrites Q0.0=0)
+    pushScan({ 'I0.0': 24, 'I0.4': 0, 'I0.5': 0, 'I0.2': 24, 'I0.3': 0 }, 50);
+    // Scan 2 (100ms): Single-scan glitch on Q0.0 + opposing coils Q0.0 & Q0.1 + reed sensor paradox I0.2 & I0.3
+    pushScan({ 'I0.0': 24, 'I0.4': 24, 'I0.5': 24, 'I0.2': 24, 'I0.3': 24 }, 100);
+    // Scan 3 (150ms): Q0.0 drops (completing 1-scan glitch), Q0.1 stays HIGH
+    pushScan({ 'I0.0': 0, 'I0.4': 0, 'I0.5': 24, 'I0.2': 0, 'I0.3': 24 }, 150);
+    // Scan 4 (5500ms): Long idle stall with Q0.1 still energized
+    pushScan({ 'I0.0': 0, 'I0.4': 0, 'I0.5': 24, 'I0.2': 0, 'I0.3': 24 }, 5500);
+
+    const faults = analyzeTimingSequence(faultyProg, [], samples);
+    const kinds = new Set(faults.map((f) => f.kind));
+
+    expect(kinds.has('double_coil_race')).toBe(true);
+    expect(kinds.has('opposing_outputs')).toBe(true);
+    expect(kinds.has('sensor_paradox')).toBe(true);
+    expect(kinds.has('short_glitch')).toBe(true);
+    expect(kinds.has('sequence_stall')).toBe(true);
   });
 });

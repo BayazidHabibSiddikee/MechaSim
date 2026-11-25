@@ -25,7 +25,7 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
     .filter((n): n is NonNullable<typeof n> => Boolean(n && n.kind === 'circuit'));
 
   return (
-    <div className="h-8 shrink-0 bg-[#161A20] border-b border-[#2B313C] flex items-center overflow-x-auto select-none">
+    <div className="h-8 shrink-0 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center overflow-x-auto select-none">
       <div role="tablist" aria-label="Open circuits" className="flex items-center h-full min-w-0">
         {openNodes.map((node) => {
           const active = project.activeTabId === node.id;
@@ -37,18 +37,20 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
               aria-selected={active}
               onClick={() => onSelectTab(node.id)}
               title={dirty ? `${node.name} (unsaved changes)` : node.name}
-              className={`group flex items-center gap-1.5 h-full px-3 border-r border-[#2B313C] text-xs cursor-pointer transition-colors shrink-0 max-w-[210px] ${
+              style={active ? { borderTopColor: 'var(--fs-accent)' } : undefined}
+              className={`group flex items-center gap-1.5 h-full px-3 border-r border-[var(--fs-border)] text-xs cursor-pointer transition-colors shrink-0 max-w-[210px] ${
                 active
-                  ? 'bg-[#1F252F] text-white border-t-2 border-t-sky-500'
-                  : 'text-slate-400 hover:bg-[#1C212A] hover:text-slate-200 border-t-2 border-t-transparent'
+                  ? 'bg-[var(--fs-surface)] text-[var(--fs-text-1)] font-medium border-t-2'
+                  : 'text-[var(--fs-text-3)] hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)] border-t-2 border-t-transparent'
               }`}
             >
               <FileCode2
-                className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-sky-400' : 'text-slate-500'}`}
+                className="w-3.5 h-3.5 shrink-0"
+                style={{ color: active ? 'var(--fs-accent-text)' : 'var(--fs-text-4)' }}
               />
               <span className="truncate font-mono text-[11px]">{node.name}</span>
               {dirty && (
-                <span aria-label="Unsaved changes" className="shrink-0 font-mono text-[11px] text-amber-400">
+                <span aria-label="Unsaved changes" className="shrink-0 font-mono text-[11px]" style={{ color: 'var(--fs-warn-text)' }}>
                   *
                 </span>
               )}
@@ -60,7 +62,7 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
                     e.stopPropagation();
                     onCloseTab(node.id);
                   }}
-                  className="ml-1 p-0.5 rounded text-slate-500 hover:text-white hover:bg-[#2F3746] opacity-70 group-hover:opacity-100 cursor-pointer shrink-0"
+                  className="ml-1 p-0.5 rounded text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)] opacity-70 group-hover:opacity-100 cursor-pointer shrink-0"
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -72,8 +74,8 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
         <button
           type="button"
           onClick={onNewCircuitTab}
-          title="New FluidSIM .ct circuit tab"
-          className="flex items-center justify-center h-full px-2.5 text-slate-400 hover:text-white hover:bg-[#1F252F] transition-colors shrink-0 cursor-pointer"
+          title="New FluidSIM circuit tab"
+          className="flex items-center justify-center h-full px-2.5 text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors shrink-0 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>

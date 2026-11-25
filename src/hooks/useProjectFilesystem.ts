@@ -25,12 +25,26 @@ import {
 } from '../core/filesystem/projectStore';
 import { FluidSimProject, FsNode } from '../core/filesystem/types';
 
+import {
+  FileSettings,
+  FileSystemAddonId,
+  createDefaultEnabledAddons,
+  resolveFileSupportStatus,
+} from '../core/workspace/workspaceSettings';
+
 export interface UseProjectFilesystemOptions {
   onOpenCircuit: (data: CircuitData, mode: SimMode, nodeId: string) => void;
   onStatus: (msg: string) => void;
+  fileSettings?: Partial<FileSettings>;
+  enabledAddons?: Record<FileSystemAddonId, boolean>;
 }
 
-export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFilesystemOptions) {
+export function useProjectFilesystem({
+  onOpenCircuit,
+  onStatus,
+  fileSettings,
+  enabledAddons,
+}: UseProjectFilesystemOptions) {
   const [project, setProject] = useState<FluidSimProject>(() => createDefaultFluidSimProject());
   const [hydrated, setHydrated] = useState(false);
   const [dirtyTabIds, setDirtyTabIds] = useState<Set<string>>(() => new Set());
@@ -41,6 +55,13 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
 
   const callbacksRef = useRef({ onOpenCircuit, onStatus });
   callbacksRef.current = { onOpenCircuit, onStatus };
+
+  const activeAddons = enabledAddons ?? createDefaultEnabledAddons();
+  const storageBackend = fileSettings?.storageBackend ?? 'indexeddb';
+  const autoSaveEnabled = fileSettings?.autoSaveEnabled ?? true;
+  const autoSaveIntervalMs = Math.max(200, fileSettings?.autoSaveIntervalMs ?? 350);
+  const defaultCircuitFormat = fileSettings?.defaultCircuitFormat ?? '.ct';
+  const cadDefaultUnits = fileSettings?.cadDefaultUnits ?? 'auto';
 
   // Hydrate persisted FluidSIM project from IndexedDB once on mount
   useEffect(() => {
@@ -66,14 +87,15 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
     };
   }, []);
 
-  // Debounced persist to IndexedDB whenever project tree changes
+  // Debounced persist to IndexedDB whenever project tree changes (honors File Settings backend & interval)
   useEffect(() => {
     if (!hydrated) return;
+    if (storageBackend === 'session' || !autoSaveEnabled) return;
     const handle = window.setTimeout(() => {
       void savePersistedProject(project);
-    }, 350);
+    }, autoSaveIntervalMs);
     return () => window.clearTimeout(handle);
-  }, [project, hydrated]);
+  }, [project, hydrated, storageBackend, autoSaveEnabled, autoSaveIntervalMs]);
 
   const cadModels = useMemo(() => getAllCadModels(project), [project]);
 
@@ -169,19 +191,22 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
   const createNewCircuitFile = useCallback(
     (fileName: string, mode: SimMode = 'hydraulic', parentId: string | null = DEFAULT_FOLDER_IDS.circuits) => {
       const cleanBase = fileName.replace(/\.(ct|json|fct)$/i, '') || 'Untitled Circuit';
+      const normalizedFileName = /\.(ct|json|fct)$/i.test(fileName)
+        ? fileName
+        : `${cleanBase}${defaultCircuitFormat}`;
       const emptyCircuit: CircuitData = {
         name: cleanBase,
         mode,
         components: [],
         connections: [],
       };
-      const res = createCircuitNode(projectRef.current, fileName, emptyCircuit, parentId);
+      const res = createCircuitNode(projectRef.current, normalizedFileName, emptyCircuit, parentId);
       setProject(res.project);
       callbacksRef.current.onOpenCircuit(emptyCircuit, mode, res.nodeId);
       callbacksRef.current.onStatus(`Created ${res.project.nodes[res.nodeId].name}`);
       return res.nodeId;
     },
-    []
+    [defaultCircuitFormat]
   );
 
   const createNewFolder = useCallback((name: string, parentId: string | null = null) => {
@@ -227,15 +252,19 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
 
   const addCadModel = useCallback(
     (model: ImportedCadModel, parentId: string | null = DEFAULT_FOLDER_IDS.cad) => {
-      const res = addCadAssetNode(projectRef.current, model, parentId);
+      const adjustedModel =
+        cadDefaultUnits !== 'auto' && model.unitSystem === 'auto'
+          ? { ...model, unitSystem: cadDefaultUnits }
+          : model;
+      const res = addCadAssetNode(projectRef.current, adjustedModel, parentId);
       setProject(res.project);
-      setSelectedCadId(model.id);
+      setSelectedCadId(adjustedModel.id);
       callbacksRef.current.onStatus(
-        `Imported ${model.fileName} (${model.metadata.software} · ${model.metadata.triangleCount} tris)`
+        `Imported ${adjustedModel.fileName} (${adjustedModel.metadata.software} · ${adjustedModel.metadata.triangleCount} tris)`
       );
-      return model.id;
+      return adjustedModel.id;
     },
-    []
+    [cadDefaultUnits]
   );
 
   const updateCadModel = useCallback(
@@ -251,31 +280,99 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
     callbacksRef.current.onStatus(`Saved ${fileName} to Exports & Data/`);
   }, []);
 
-  /** Exports the active .ct circuit file to disk. */
-  const downloadActiveCtFile = useCallback((circuit: CircuitData) => {
-    const activeNode = projectRef.current.activeTabId
-      ? projectRef.current.nodes[projectRef.current.activeTabId]
-      : undefined;
-    const fileName =
-      activeNode?.name ||
-      `${(circuit.name || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '_')}.ct`;
-    const ctText = serializeCtFile(circuit);
-    const blob = new Blob([ctText], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName.endsWith('.ct') ? fileName : `${fileName}.ct`;
-    a.click();
-    URL.revokeObjectURL(url);
-    if (projectRef.current.activeTabId) {
-      setDirtyTabIds((prev) => {
-        const next = new Set(prev);
-        next.delete(projectRef.current.activeTabId!);
-        return next;
-      });
-    }
-    callbacksRef.current.onStatus(`Saved FluidSIM circuit ${a.download}`);
-  }, []);
+  /** Exports the active circuit file to disk using File Settings default format. */
+  const downloadActiveCtFile = useCallback(
+    (circuit: CircuitData) => {
+      const activeNode = projectRef.current.activeTabId
+        ? projectRef.current.nodes[projectRef.current.activeTabId]
+        : undefined;
+      const baseSlug = (circuit.name || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      const ext = defaultCircuitFormat;
+      const rawName = activeNode?.name || `${baseSlug}${ext}`;
+      const downloadName = /\.(ct|json|fct)$/i.test(rawName)
+        ? rawName
+        : `${rawName}${ext}`;
+      const ctText = serializeCtFile(circuit);
+      const blob = new Blob([ctText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = downloadName;
+      a.click();
+      URL.revokeObjectURL(url);
+      if (projectRef.current.activeTabId) {
+        setDirtyTabIds((prev) => {
+          const next = new Set(prev);
+          next.delete(projectRef.current.activeTabId!);
+          return next;
+        });
+      }
+      callbacksRef.current.onStatus(`Saved FluidSIM circuit ${downloadName}`);
+    },
+    [defaultCircuitFormat]
+  );
+
+  /** Attempts direct File System Access handle save when supported & enabled, falling back cleanly to download. */
+  const saveActiveToDiskHandle = useCallback(
+    async (circuit: CircuitData) => {
+      if (!activeAddons.disk_fs_bridge) {
+        callbacksRef.current.onStatus(
+          'Local Disk & Tauri FS Bridge add-on is disabled. Saving browser download copy instead.'
+        );
+        downloadActiveCtFile(circuit);
+        return;
+      }
+
+      const activeNode = projectRef.current.activeTabId
+        ? projectRef.current.nodes[projectRef.current.activeTabId]
+        : undefined;
+      const ext = defaultCircuitFormat;
+      const suggestedName = activeNode?.name || `${(circuit.name || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '_')}${ext}`;
+      const win = window as unknown as {
+        showSaveFilePicker?: (opts?: {
+          suggestedName?: string;
+          types?: Array<{ description: string; accept: Record<string, string[]> }>;
+        }) => Promise<{
+          createWritable: () => Promise<{ write: (data: string) => Promise<void>; close: () => Promise<void> }>;
+          name?: string;
+        }>;
+      };
+
+      if (typeof win.showSaveFilePicker === 'function') {
+        try {
+          const handle = await win.showSaveFilePicker({
+            suggestedName,
+            types: [
+              {
+                description: 'FluidSIM Circuit File',
+                accept: { 'application/json': ['.ct', '.json', '.fct'] },
+              },
+            ],
+          });
+          const writable = await handle.createWritable();
+          await writable.write(serializeCtFile(circuit));
+          await writable.close();
+          if (projectRef.current.activeTabId) {
+            setDirtyTabIds((prev) => {
+              const next = new Set(prev);
+              next.delete(projectRef.current.activeTabId!);
+              return next;
+            });
+          }
+          callbacksRef.current.onStatus(`Written directly to disk: ${handle.name ?? suggestedName}`);
+          return;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            callbacksRef.current.onStatus('Save to disk cancelled.');
+            return;
+          }
+          // Cross-origin iframe SecurityError falls back cleanly to standard download
+        }
+      }
+      downloadActiveCtFile(circuit);
+    },
+    [activeAddons.disk_fs_bridge, defaultCircuitFormat, downloadActiveCtFile]
+  );
 
   /** Exports the entire FluidSIM project workspace as a real .prj ZIP archive. */
   const downloadProjectPrj = useCallback(() => {
@@ -295,7 +392,7 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
     callbacksRef.current.onStatus(`Exported FluidSIM project archive ${a.download}`);
   }, []);
 
-  /** Imports one or more files from disk (.ct, .json, .prj, or any supported CAD file). */
+  /** Imports one or more files from disk (.ct, .json, .prj, or any add-on-permitted CAD/telemetry file). */
   const importFilesFromDisk = useCallback(
     async (
       files: FileList | File[],
@@ -306,6 +403,14 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
       const importedCircuitIds: string[] = [];
 
       for (const file of list) {
+        const support = resolveFileSupportStatus(file.name, activeAddons);
+        if (!support.supported && support.requiredAddon) {
+          callbacksRef.current.onStatus(
+            `Skipped ${file.name}: Enable "${support.requiredAddon.name}" in Add-ons Manager.`
+          );
+          continue;
+        }
+
         const lower = file.name.toLowerCase();
         try {
           if (lower.endsWith('.prj')) {
@@ -326,7 +431,9 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
             callbacksRef.current.onStatus(`Opened FluidSIM project ${loadedProject.fileName}`);
           } else if (lower.endsWith('.ct') || lower.endsWith('.json') || lower.endsWith('.fct')) {
             const text = await file.text();
-            const parsed = parseCtFile(text, file.name);
+            const parsed = parseCtFile(text, file.name, {
+              allowLegacyFesto: activeAddons.festo_legacy_ct,
+            });
             if (!parsed.ok) {
               callbacksRef.current.onStatus(`Failed to import ${file.name}: ${parsed.error}`);
               continue;
@@ -349,17 +456,21 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
           } else if (isCadFileName(file.name)) {
             const buf = await file.arrayBuffer();
             const model = await importCadFile(file.name, buf);
+            const adjustedModel =
+              cadDefaultUnits !== 'auto' && model.unitSystem === 'auto'
+                ? { ...model, unitSystem: cadDefaultUnits }
+                : model;
             const res = addCadAssetNode(
               projectRef.current,
-              model,
+              adjustedModel,
               targetFolderId ?? DEFAULT_FOLDER_IDS.cad
             );
             setProject(res.project);
             projectRef.current = res.project;
-            importedCadIds.push(model.id);
-            setSelectedCadId(model.id);
+            importedCadIds.push(adjustedModel.id);
+            setSelectedCadId(adjustedModel.id);
             callbacksRef.current.onStatus(
-              `Imported CAD ${file.name} (${model.metadata.software})`
+              `Imported CAD ${file.name} (${adjustedModel.metadata.software})`
             );
           } else if (lower.endsWith('.csv') || lower.endsWith('.txt') || lower.endsWith('.svg')) {
             const text = await file.text();
@@ -382,27 +493,33 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
 
       return { importedCadIds, importedCircuitIds };
     },
-    []
+    [activeAddons, cadDefaultUnits]
   );
+
+  const replaceProject = useCallback((nextProject: FluidSimProject, statusNote?: string) => {
+    setProject(nextProject);
+    projectRef.current = nextProject;
+    setSelectedCadId(null);
+    setDirtyTabIds(new Set());
+    const active = nextProject.activeTabId
+      ? nextProject.nodes[nextProject.activeTabId]
+      : Object.values(nextProject.nodes).find((n) => n.kind === 'circuit');
+    if (active?.kind === 'circuit' && active.circuitData) {
+      callbacksRef.current.onOpenCircuit(
+        active.circuitData,
+        active.simMode ?? active.circuitData.mode ?? 'hydraulic',
+        active.id
+      );
+    }
+    if (statusNote) {
+      callbacksRef.current.onStatus(statusNote);
+    }
+  }, []);
 
   const resetToDefaultWorkspace = useCallback(() => {
     const fresh = createDefaultFluidSimProject();
-    setProject(fresh);
-    projectRef.current = fresh;
-    setSelectedCadId(null);
-    setDirtyTabIds(new Set());
-    if (fresh.activeTabId) {
-      const node = fresh.nodes[fresh.activeTabId];
-      if (node?.kind === 'circuit' && node.circuitData) {
-        callbacksRef.current.onOpenCircuit(
-          node.circuitData,
-          node.simMode ?? 'hydraulic',
-          node.id
-        );
-      }
-    }
-    callbacksRef.current.onStatus('Reset workspace to default Hydraulics_Lab.prj');
-  }, []);
+    replaceProject(fresh, 'Reset workspace to default Hydraulics_Lab.prj');
+  }, [replaceProject]);
 
   const renameProject = useCallback((newName: string) => {
     const clean = newName.trim().replace(/\.prj$/i, '');
@@ -433,8 +550,10 @@ export function useProjectFilesystem({ onOpenCircuit, onStatus }: UseProjectFile
     updateCadModel,
     saveTelemetryCsv,
     downloadActiveCtFile,
+    saveActiveToDiskHandle,
     downloadProjectPrj,
     importFilesFromDisk,
+    replaceProject,
     resetToDefaultWorkspace,
     renameProject,
   };

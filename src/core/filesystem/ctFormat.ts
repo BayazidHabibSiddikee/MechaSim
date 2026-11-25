@@ -97,7 +97,8 @@ function mapFestoType(rawType: string): string | null {
  */
 export function parseCtFile(
   rawText: string,
-  fileName: string
+  fileName: string,
+  options?: { allowLegacyFesto?: boolean }
 ): { ok: true; data: CircuitData; formatNote?: string } | { ok: false; error: string } {
   const trimmed = rawText.trim();
   const baseName = fileName.replace(/\.(ct|json|fct)$/i, '');
@@ -121,6 +122,12 @@ export function parseCtFile(
 
   // 2. Legacy Festo FluidSIM ASCII/INI .ct parser ([FluidSIM] / [Component ...] / [Connection ...])
   if (/\[FluidSIM\]|\[Component|Festo|FluidSIM/i.test(trimmed)) {
+    if (options?.allowLegacyFesto === false) {
+      return {
+        ok: false,
+        error: 'Legacy Festo ASCII .ct/.fct parser add-on is disabled. Enable it in Add-ons Manager.',
+      };
+    }
     const lines = trimmed.split(/\r?\n/);
     let mode: SimMode = /pneumatic/i.test(trimmed) ? 'pneumatic' : 'hydraulic';
     const components: CircuitComponent[] = [];

@@ -198,27 +198,27 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
   return (
     <section
       aria-label="Real-time telemetry and displacement-step diagram"
-      className="shrink-0 bg-[#161A20] border-t border-[#2B313C] flex flex-col select-none"
+      className="shrink-0 bg-[var(--fs-surface-alt)] border-t border-[var(--fs-border)] flex flex-col select-none"
     >
       {/* Header Bar */}
-      <div className="h-9 px-3.5 flex items-center justify-between gap-3 border-b border-[#252B36]">
+      <div className="h-9 px-3.5 flex items-center justify-between gap-3 border-b border-[var(--fs-border)]">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={onToggleOpen}
-            className="flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fs-text-1)] hover:text-[var(--fs-accent-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Activity className="w-3.5 h-3.5 text-sky-400" />
+            <Activity className="w-3.5 h-3.5" style={{ color: 'var(--fs-accent-text)' }} />
             <span>Diagnostics</span>
             {open ? (
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              <ChevronDown className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
             ) : (
-              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+              <ChevronUp className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
             )}
           </button>
 
           {/* 2-Tab Switcher: Pressure & Flow vs. FluidSIM Displacement-Step Diagram */}
-          <div className="flex items-center p-0.5 bg-[#101318] border border-[#282F3B] rounded">
+          <div className="flex items-center p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded">
             <button
               type="button"
               onClick={() => {
@@ -227,8 +227,8 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
               }}
               className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'pressure'
-                  ? 'bg-sky-600/25 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
               }`}
             >
               Pressure &amp; Flow
@@ -241,8 +241,8 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
               }}
               className={`flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                 activeTab === 'displacement'
-                  ? 'bg-sky-600/25 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
               }`}
             >
               <GitCommitHorizontal className="w-3 h-3" />
@@ -251,7 +251,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
           </div>
 
           {activeTab === 'pressure' && selectedComponent && (
-            <span className="hidden md:inline text-xs text-slate-400 truncate">
+            <span className="hidden md:inline text-xs text-[var(--fs-text-3)] truncate">
               · {selectedComponent.name}
             </span>
           )}
@@ -345,7 +345,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                 type="button"
                 onClick={onClearSeries}
                 title="Clear graph history"
-                className="flex items-center gap-1 px-2 py-1 text-[11px] text-slate-400 hover:text-slate-100 hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                className="flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] rounded transition-colors cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
                 <span>Clear</span>
@@ -360,7 +360,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
         <div className="h-[196px] w-full px-3 pt-2 pb-1.5 flex flex-col">
           {!selectedComponent ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center gap-2.5 px-4">
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[var(--fs-text-3)]">
                 Select a component on the canvas to monitor real-time pressure (bar) and flow rate (L/min).
               </p>
               {components.length > 0 && (
@@ -370,7 +370,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       key={c.id}
                       type="button"
                       onClick={() => onSelectComponent(c.id)}
-                      className="px-2.5 py-1 text-[11px] font-medium text-slate-300 bg-[#222730] hover:bg-[#2C3442] border border-[#313948] rounded transition-colors cursor-pointer"
+                      className="px-2.5 py-1 text-[11px] font-medium text-[var(--fs-text-2)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] border border-[var(--fs-border)] rounded transition-colors cursor-pointer"
                     >
                       {c.name}
                     </button>
@@ -380,12 +380,12 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
             </div>
           ) : series.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center gap-1">
-              <p className="text-xs text-slate-300 font-medium">
+              <p className="text-xs text-[var(--fs-text-2)] font-medium">
                 {simRunning
                   ? `Sampling ${selectedComponent.name}...`
                   : `Press Start (F5) to stream live pressure and flow data for ${selectedComponent.name}.`}
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[var(--fs-text-4)]">
                 Toggle valves or adjust throttles during simulation to inspect transient response.
               </p>
             </div>
@@ -402,21 +402,21 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       <stop offset="95%" stopColor="#0EA5E9" stopOpacity={0.02} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid stroke="#252B36" strokeDasharray="3 3" vertical={false} />
+                  <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" vertical={false} />
                   <XAxis
                     dataKey="t"
                     type="number"
                     domain={['dataMin', 'dataMax']}
                     tickFormatter={(v: number) => `${v.toFixed(1)}s`}
                     stroke="#64748B"
-                    tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: '#94A3B8' }}
+                    tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-3)' }}
                     minTickGap={36}
                   />
                   <YAxis
                     yAxisId="pressure"
                     orientation="left"
                     stroke="#0EA5E9"
-                    tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: '#38BDF8' }}
+                    tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-accent-text)' }}
                     width={48}
                     domain={[0, 'auto']}
                     tickFormatter={(v: number) => `${Math.round(v)}`}
@@ -425,14 +425,14 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       angle: -90,
                       position: 'insideLeft',
                       offset: 8,
-                      style: { fill: '#38BDF8', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
+                      style: { fill: 'var(--fs-accent-text)', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
                     }}
                   />
                   <YAxis
                     yAxisId="flow"
                     orientation="right"
                     stroke="#10B981"
-                    tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: '#34D399' }}
+                    tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-ok-text)' }}
                     width={52}
                     domain={[0, 'auto']}
                     tickFormatter={(v: number) => `${Math.round(v)}`}
@@ -441,18 +441,18 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       angle: 90,
                       position: 'insideRight',
                       offset: 8,
-                      style: { fill: '#34D399', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
+                      style: { fill: 'var(--fs-ok-text)', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
                     }}
                   />
                   <Tooltip
                     isAnimationActive={false}
                     contentStyle={{
-                      backgroundColor: '#1B1F26',
-                      border: '1px solid #333B4A',
+                      backgroundColor: 'var(--fs-surface)',
+                      border: '1px solid var(--fs-border-strong)',
                       borderRadius: '6px',
                       fontSize: '11px',
                       fontFamily: 'IBM Plex Mono, monospace',
-                      color: '#E2E8F0',
+                      color: 'var(--fs-text-1)',
                     }}
                     labelFormatter={(v) => `t = ${Number(v).toFixed(2)} s`}
                     formatter={(value: unknown, name: unknown) => {
@@ -509,12 +509,12 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
         <div className="h-[196px] w-full px-3 pt-2 pb-1.5 flex flex-col gap-1">
           {displacementSeries.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center gap-1">
-              <p className="text-xs text-slate-300 font-medium">
+              <p className="text-xs text-[var(--fs-text-2)] font-medium">
                 {simRunning
                   ? 'Recording cylinder stroke & I/O step waveforms...'
                   : 'Press Start (F5) to plot cylinder displacement (0–100%) alongside valve, reed switch, and PLC I/Q step signals.'}
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[var(--fs-text-4)]">
                 Try the PLC Electro-Pneumatic Auto Cycle example to inspect live A+ / A- timing.
               </p>
             </div>
@@ -529,7 +529,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       syncId="fluidsim-displacement-step"
                       margin={{ top: 4, right: 12, left: 4, bottom: 0 }}
                     >
-                      <CartesianGrid stroke="#252B36" strokeDasharray="3 3" />
+                      <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" />
                       <XAxis
                         dataKey="t"
                         type="number"
@@ -537,25 +537,25 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                         hide={digitalTracks.length > 0}
                         tickFormatter={(v: number) => `${v.toFixed(1)}s`}
                         stroke="#64748B"
-                        tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: '#94A3B8' }}
+                        tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-3)' }}
                       />
                       <YAxis
                         domain={[0, 100]}
                         ticks={[0, 50, 100]}
                         width={46}
                         stroke="#38BDF8"
-                        tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: '#38BDF8' }}
+                        tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-accent-text)' }}
                         tickFormatter={(v: number) => `${v}%`}
                       />
                       <Tooltip
                         isAnimationActive={false}
                         contentStyle={{
-                          backgroundColor: '#1B1F26',
-                          border: '1px solid #333B4A',
+                          backgroundColor: 'var(--fs-surface)',
+                          border: '1px solid var(--fs-border-strong)',
                           borderRadius: '6px',
                           fontSize: '11px',
                           fontFamily: 'IBM Plex Mono, monospace',
-                          color: '#E2E8F0',
+                          color: 'var(--fs-text-1)',
                         }}
                         labelFormatter={(v) => `t = ${Number(v).toFixed(2)} s`}
                         formatter={(value: unknown, name: unknown) => {
@@ -588,14 +588,14 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       syncId="fluidsim-displacement-step"
                       margin={{ top: 2, right: 12, left: 4, bottom: 2 }}
                     >
-                      <CartesianGrid stroke="#252B36" strokeDasharray="3 3" vertical={true} horizontal={false} />
+                      <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" vertical={true} horizontal={false} />
                       <XAxis
                         dataKey="t"
                         type="number"
                         domain={['dataMin', 'dataMax']}
                         tickFormatter={(v: number) => `${v.toFixed(1)}s`}
                         stroke="#64748B"
-                        tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: '#94A3B8' }}
+                        tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-3)' }}
                         minTickGap={36}
                       />
                       <YAxis
@@ -611,17 +611,17 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                           return digitalTracks[trackIdx]?.label.slice(0, 8) ?? '';
                         }}
                         stroke="#64748B"
-                        tick={{ fontSize: 9, fontFamily: 'IBM Plex Mono, monospace', fill: '#CBD5E1' }}
+                        tick={{ fontSize: 9, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-2)' }}
                       />
                       <Tooltip
                         isAnimationActive={false}
                         contentStyle={{
-                          backgroundColor: '#1B1F26',
-                          border: '1px solid #333B4A',
+                          backgroundColor: 'var(--fs-surface)',
+                          border: '1px solid var(--fs-border-strong)',
                           borderRadius: '6px',
                           fontSize: '11px',
                           fontFamily: 'IBM Plex Mono, monospace',
-                          color: '#E2E8F0',
+                          color: 'var(--fs-text-1)',
                         }}
                         labelFormatter={(v) => `t = ${Number(v).toFixed(2)} s`}
                         formatter={(_value: unknown, name: unknown, item: { payload?: Record<string, number> }) => {

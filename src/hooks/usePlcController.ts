@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PLCEngine } from '../plc/PLCEngine';
 import { PLC_TEMPLATES, lintPLCProgram } from '../plc/editorUtils';
+import { resolveEffectivePlcInputs, resolvePlcOutputPatches } from '../plc/ioMapping';
+import {
+  MAX_TIMING_SAMPLES,
+  PlcTimingSample,
+  capturePlcTimingSample,
+} from '../plc/timingDiagram';
 import { ForceValue, PLCMemory, PLCProgram, ScanTelemetry } from '../plc/types';
 import { CircuitComponent, SimulationSnapshot } from '../types/circuit';
-import { CYLINDER_TYPES, DIRECTIONAL_VALVE_TYPES } from '../symbols/catalog';
 
 export interface UsePlcControllerOptions {
   components: CircuitComponent[];
   simSnapshot: SimulationSnapshot | null;
   simRunning: boolean;
   onDriveValve?: (compId: string, valvePos: number, actuated: boolean) => void;
+  onDriveComponent?: (compId: string, patch: Record<string, number | string | boolean>) => void;
   onStatus?: (msg: string) => void;
 }
 
@@ -18,6 +24,7 @@ export function usePlcController({
   simSnapshot,
   simRunning,
   onDriveValve,
+  onDriveComponent,
   onStatus,
 }: UsePlcControllerOptions) {
   const engineRef = useRef<PLCEngine | null>(null);
@@ -32,87 +39,84 @@ export function usePlcController({
   const [telemetry, setTelemetry] = useState<ScanTelemetry>(() => ({
     ...engineRef.current!.lastTelemetry,
   }));
+  const [timingHistory, setTimingHistory] = useState<PlcTimingSample[]>([]);
+  const [timingRecording, setTimingRecording] = useState(true);
+  const timeMsRef = useRef(0);
 
-  const refs = useRef({ components, simSnapshot, program, onDriveValve, onStatus });
-  refs.current = { components, simSnapshot, program, onDriveValve, onStatus };
+  const refs = useRef({
+    components,
+    simSnapshot,
+    program,
+    timingRecording,
+    onDriveValve,
+    onDriveComponent,
+    onStatus,
+  });
+  refs.current = {
+    components,
+    simSnapshot,
+    program,
+    timingRecording,
+    onDriveValve,
+    onDriveComponent,
+    onStatus,
+  };
 
   const warnings = useMemo(() => lintPLCProgram(program), [program]);
 
-  const executeScan = useCallback((dtMs: number) => {
+  const executeScan = useCallback((dtMs: number, recordIfStopped = false) => {
     const engine = engineRef.current!;
-    const { components: comps, simSnapshot: snap, program: prog, onDriveValve: drive } = refs.current;
+    const {
+      components: comps,
+      simSnapshot: snap,
+      program: prog,
+      timingRecording: recording,
+      onDriveValve: driveValve,
+      onDriveComponent: driveComp,
+    } = refs.current;
 
-    // Sample physical plant sensors from live fluid simulation snapshot
-    const primaryCyl = comps.find((c) => CYLINDER_TYPES.has(c.type));
-    const cylExt = primaryCyl ? (snap?.componentStates[primaryCyl.id]?.position ?? 0) : 0;
-
-    const analogInputsV: Record<string, number> = {
-      'I0.0': 0, // Start pushbutton (drive via Force Table or schematic switch)
-      'I0.1': 24, // NC E-Stop healthy by default
-      'I0.2': cylExt <= 0.02 ? 24 : 0, // Home reed switch a0
-      'I0.3': cylExt >= 0.98 ? 24 : 0, // Extended reed switch a1
-    };
-
-    // Map E-Stop NC mushroom from schematic when present
-    const estop = comps.find((c) => c.type === 'estop_nc');
-    if (estop) {
-      analogInputsV['I0.1'] = estop.properties.actuated ? 0 : 24;
-    }
-
-    // Map toggle/push switches in the schematic into I0.0 (and I0.4+ for additional switches)
-    const switches = comps.filter(
-      (c) => c.type === 'switch_toggle' || c.type === 'switch_push' || c.type === 'switch_push_nc'
-    );
-    if (switches[0]) {
-      const closed =
-        switches[0].type === 'switch_push_nc'
-          ? !Boolean(switches[0].properties.actuated)
-          : Boolean(switches[0].properties.actuated);
-      analogInputsV['I0.0'] = closed ? 24 : 0;
-    }
-
-    // Map explicitly addressed or energized industrial sensors into PLC inputs (I0.4..I0.7 by default or user plc_input)
-    let autoSensorIdx = 4;
-    for (const c of comps) {
-      const explicitPin = String(c.properties.plc_input ?? '').trim().toUpperCase();
-      const targetPin =
-        /^I\d+\.\d+$/.test(explicitPin)
-          ? explicitPin
-          : autoSensorIdx <= 7 &&
-              (c.type === 'inductive_sensor' ||
-                c.type === 'capacitive_sensor' ||
-                c.type === 'optical_sensor' ||
-                c.type === 'laser_sensor')
-            ? `I0.${autoSensorIdx++}`
-            : '';
-      if (!targetPin) continue;
-      const st = snap?.componentStates[c.id];
-      const active = st ? Boolean(st.actuated || st.open || st.energized) : Boolean(c.properties.actuated);
-      analogInputsV[targetPin] = active ? 24 : 0;
-    }
+    // Sample physical plant sensors, switches, and explicit plc_input pins
+    const analogInputsV = resolveEffectivePlcInputs(comps, snap);
 
     const outV = engine.scan(prog, analogInputsV, dtMs);
-    setMemory(engine.snapshotMemory());
-    setTelemetry({ ...engine.lastTelemetry, nodePower: { ...engine.lastTelemetry.nodePower } });
+    const snapMem = engine.snapshotMemory();
+    const snapTel: ScanTelemetry = {
+      ...engine.lastTelemetry,
+      nodePower: { ...engine.lastTelemetry.nodePower },
+    };
+    setMemory(snapMem);
+    setTelemetry(snapTel);
 
-    // Drive linked directional valves (Q0.0 -> Extend/Y1, Q0.1 -> Retract/Y2)
-    if (engine.running && drive) {
-      const y1 = (outV['Q0.0'] ?? 0) >= 15;
-      const y2 = (outV['Q0.1'] ?? 0) >= 15;
-      const valve = comps.find((c) => DIRECTIONAL_VALVE_TYPES.has(c.type));
-      if (valve) {
-        const curPos = Number(valve.properties.valve_pos ?? (valve.properties.actuated ? 1 : 0));
-        let desiredPos = curPos;
-        if (valve.type === 'valve_4_3' || valve.type === 'valve_5_3') {
-          desiredPos = y1 && !y2 ? 1 : y2 && !y1 ? -1 : 0;
-        } else if (valve.type === 'valve_5_2_bistable') {
-          if (y1 && !y2) desiredPos = 1;
-          else if (y2 && !y1) desiredPos = 0;
-        } else {
-          desiredPos = y1 && !y2 ? 1 : 0;
-        }
-        if (curPos !== desiredPos) {
-          drive(valve.id, desiredPos, desiredPos !== 0);
+    if (recording && (engine.running || recordIfStopped)) {
+      timeMsRef.current += dtMs;
+      const sample = capturePlcTimingSample({
+        scanIndex: snapTel.scanCount,
+        timeMs: timeMsRef.current,
+        dtMs,
+        plcRunning: engine.running,
+        memory: snapMem,
+        program: prog,
+        telemetry: snapTel,
+      });
+      setTimingHistory((prev) =>
+        prev.length >= MAX_TIMING_SAMPLES
+          ? [...prev.slice(prev.length - MAX_TIMING_SAMPLES + 1), sample]
+          : [...prev, sample]
+      );
+    }
+
+    // Drive linked directional valves, solenoids, lamps, relays, and pumps/compressors
+    if (engine.running && (driveComp || driveValve)) {
+      const patches = resolvePlcOutputPatches(comps, outV);
+      for (const item of patches) {
+        if (driveComp) {
+          driveComp(item.compId, item.patch);
+        } else if (driveValve && 'valve_pos' in item.patch) {
+          driveValve(
+            item.compId,
+            Number(item.patch.valve_pos ?? 0),
+            Boolean(item.patch.actuated)
+          );
         }
       }
     }
@@ -133,7 +137,7 @@ export function usePlcController({
     if (engine.running) {
       engine.stop();
       setPlcRunning(false);
-      executeScan(10);
+      executeScan(10, true);
       refs.current.onStatus?.('PLC switched to STOP (all outputs fail-safe 0V)');
     } else {
       engine.start();
@@ -147,19 +151,26 @@ export function usePlcController({
     const engine = engineRef.current!;
     const wasRunning = engine.running;
     if (!wasRunning) engine.start();
-    executeScan(10);
+    executeScan(50);
     if (!wasRunning) {
       // Keep outputs latched visually for inspection during single-scan stepping
       setPlcRunning(false);
     }
-    refs.current.onStatus?.(`Executed 1 PLC scan cycle (10ms) — Scan #${engine.lastTelemetry.scanCount}`);
+    refs.current.onStatus?.(`Executed 1 PLC scan cycle (50ms) — Scan #${engine.lastTelemetry.scanCount}`);
   }, [executeScan]);
+
+  const clearTimingHistory = useCallback(() => {
+    timeMsRef.current = 0;
+    setTimingHistory([]);
+  }, []);
 
   const resetPlc = useCallback(() => {
     const engine = engineRef.current!;
     engine.reset();
+    timeMsRef.current = 0;
     setMemory(engine.snapshotMemory());
     setTelemetry({ ...engine.lastTelemetry });
+    setTimingHistory([]);
     refs.current.onStatus?.('Reset PLC memory (I/Q/M/T/C)');
   }, []);
 
@@ -181,9 +192,11 @@ export function usePlcController({
     const tpl = PLC_TEMPLATES.find((t) => t.id === templateId);
     if (!tpl) return;
     engineRef.current!.reset();
+    timeMsRef.current = 0;
     setProgram(tpl.program);
     setMemory(engineRef.current!.snapshotMemory());
     setTelemetry({ ...engineRef.current!.lastTelemetry });
+    setTimingHistory([]);
     refs.current.onStatus?.(`Loaded PLC template: ${tpl.title}`);
   }, []);
 
@@ -195,6 +208,10 @@ export function usePlcController({
     warnings,
     forces,
     plcRunning,
+    timingHistory,
+    timingRecording,
+    setTimingRecording,
+    clearTimingHistory,
     togglePlcRun,
     singleScan,
     resetPlc,

@@ -28,6 +28,7 @@ interface ProjectExplorerPanelProps {
   project: FluidSimProject;
   dirtyTabIds: Set<string>;
   selectedCadId: string | null;
+  filePickerAccept?: string;
   onOpenCircuit: (nodeId: string) => void;
   onSelectCad: (cadId: string) => void;
   onToggleCadVisibility: (cadId: string) => void;
@@ -69,6 +70,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
   project,
   dirtyTabIds,
   selectedCadId,
+  filePickerAccept,
   onOpenCircuit,
   onSelectCad,
   onToggleCadVisibility,
@@ -105,7 +107,6 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
   };
 
   const handleOpenLocalFolder = async () => {
-    // Attempt native File System Access API when supported outside cross-origin iframe
     const win = window as unknown as {
       showDirectoryPicker?: () => Promise<{
         values: () => AsyncIterable<{ kind: string; getFile?: () => Promise<File> }>;
@@ -180,30 +181,30 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
           }}
           className={`group flex items-center justify-between gap-1.5 pr-2 py-1.5 rounded text-xs cursor-pointer transition-colors ${
             isActiveCircuit || isActiveCad
-              ? 'bg-sky-600/20 text-sky-200'
-              : 'text-slate-300 hover:bg-[#232933] hover:text-white'
+              ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
+              : 'text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)]'
           }`}
         >
           <div className="flex items-center gap-1.5 min-w-0 flex-1">
             {isFolder ? (
               <>
                 {isOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0" />
                 ) : (
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                  <ChevronRight className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0" />
                 )}
                 {isOpen ? (
-                  <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <FolderOpen className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fs-warn-text)' }} />
                 ) : (
-                  <Folder className="w-3.5 h-3.5 text-amber-400/80 shrink-0" />
+                  <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fs-warn-text)' }} />
                 )}
               </>
             ) : node.kind === 'circuit' ? (
-              <FileCode2 className="w-3.5 h-3.5 text-sky-400 shrink-0 ml-3" />
+              <FileCode2 className="w-3.5 h-3.5 shrink-0 ml-3" style={{ color: 'var(--fs-accent-text)' }} />
             ) : node.kind === 'cad' ? (
-              <FileBox className="w-3.5 h-3.5 text-emerald-400 shrink-0 ml-3" />
+              <FileBox className="w-3.5 h-3.5 shrink-0 ml-3" style={{ color: 'var(--fs-ok-text)' }} />
             ) : (
-              <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400 shrink-0 ml-3" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0 ml-3" />
             )}
 
             {renamingId === node.id ? (
@@ -218,16 +219,20 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   if (e.key === 'Enter') commitRename(node.id);
                   else if (e.key === 'Escape') setRenamingId(null);
                 }}
-                className="flex-1 min-w-0 bg-[#13161C] border border-sky-500 rounded px-1.5 py-0.5 text-xs text-white focus:outline-none"
+                className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-1.5 py-0.5 text-xs text-[var(--fs-text-1)] focus:outline-none"
               />
             ) : (
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium leading-tight">
                   {node.name}
-                  {isDirty && <span className="text-amber-400 ml-1">*</span>}
+                  {isDirty && (
+                    <span className="ml-1" style={{ color: 'var(--fs-warn-text)' }}>
+                      *
+                    </span>
+                  )}
                 </div>
                 {!isFolder && (
-                  <div className="text-[10px] text-slate-500 truncate font-mono tabular-nums">
+                  <div className="text-[10px] text-[var(--fs-text-4)] truncate font-mono tabular-nums">
                     {node.kind === 'cad'
                       ? `${cadOriginShort(node.extension)} · ${node.cadModel?.metadata.triangleCount ?? 0} tris`
                       : node.kind === 'circuit'
@@ -250,12 +255,12 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   type="button"
                   title={node.cadModel.visible ? 'Hide in 3D view' : 'Show in 3D view'}
                   onClick={() => onToggleCadVisibility(node.id)}
-                  className="p-1 rounded text-slate-400 hover:text-white hover:bg-[#2F3746] cursor-pointer"
+                  className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
                 >
                   {node.cadModel.visible ? (
                     <Eye className="w-3 h-3" />
                   ) : (
-                    <EyeOff className="w-3 h-3 text-slate-500" />
+                    <EyeOff className="w-3 h-3 text-[var(--fs-text-4)]" />
                   )}
                 </button>
               )}
@@ -270,7 +275,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                     setCreatingParentId(node.id);
                     setDraftName('new_circuit.ct');
                   }}
-                  className="p-1 rounded text-slate-400 hover:text-sky-300 hover:bg-[#2F3746] cursor-pointer"
+                  className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-accent-text)] hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
                 >
                   <FilePlus2 className="w-3 h-3" />
                 </button>
@@ -282,7 +287,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   setRenamingId(node.id);
                   setRenameText(node.name);
                 }}
-                className="p-1 rounded text-slate-400 hover:text-white hover:bg-[#2F3746] cursor-pointer"
+                className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
               >
                 <Pencil className="w-3 h-3" />
               </button>
@@ -291,7 +296,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   type="button"
                   title="Duplicate"
                   onClick={() => onDuplicateNode(node.id)}
-                  className="p-1 rounded text-slate-400 hover:text-white hover:bg-[#2F3746] cursor-pointer"
+                  className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
                 >
                   <Copy className="w-3 h-3" />
                 </button>
@@ -300,7 +305,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                 type="button"
                 title="Delete"
                 onClick={() => onDeleteNode(node.id)}
-                className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                className="p-1 rounded text-[var(--fs-text-3)] hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -313,7 +318,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
             {children.length === 0 ? (
               <div
                 style={{ paddingLeft: `${26 + depth * 14}px` }}
-                className="py-1 text-[11px] text-slate-500 italic"
+                className="py-1 text-[11px] text-[var(--fs-text-4)] italic"
               >
                 {node.id === DEFAULT_FOLDER_IDS.cad
                   ? 'No CAD files — click Import CAD'
@@ -335,8 +340,8 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
 
   return (
     <div
-      className={`flex-1 flex flex-col min-h-0 select-none transition-colors ${
-        dragOver ? 'bg-sky-950/30 ring-1 ring-inset ring-sky-500' : ''
+      className={`flex-1 flex flex-col min-h-0 select-none transition-colors bg-[var(--fs-surface)] ${
+        dragOver ? 'bg-[var(--fs-accent-soft)] ring-1 ring-inset ring-[var(--fs-accent)]' : ''
       }`}
       onDragOver={(e) => {
         e.preventDefault();
@@ -350,7 +355,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
         ref={filePickerRef}
         type="file"
         multiple
-        accept={`.ct,.prj,.json,.fct,.csv,${CAD_ACCEPT_STRING}`}
+        accept={filePickerAccept ?? `.ct,.prj,.json,.fct,.csv,${CAD_ACCEPT_STRING}`}
         onChange={(e) => {
           if (e.target.files && e.target.files.length > 0) onImportFiles(e.target.files);
           e.target.value = '';
@@ -370,7 +375,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
       />
 
       {/* Project Header (.prj) */}
-      <div className="px-3 py-2.5 border-b border-[#2B313C] space-y-2">
+      <div className="px-3 py-2.5 border-b border-[var(--fs-border)] space-y-2">
         <div className="flex items-center justify-between gap-2">
           {editingPrjName ? (
             <input
@@ -391,7 +396,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   setEditingPrjName(false);
                 }
               }}
-              className="flex-1 min-w-0 bg-[#13161C] border border-sky-500 rounded px-1.5 py-0.5 text-xs font-mono text-white focus:outline-none"
+              className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-1.5 py-0.5 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none"
             />
           ) : (
             <button
@@ -403,10 +408,10 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
               title="Click to rename FluidSIM .prj project"
               className="text-left min-w-0 flex-1 group cursor-pointer"
             >
-              <div className="text-xs font-semibold text-slate-100 truncate font-mono group-hover:text-sky-300 transition-colors">
+              <div className="text-xs font-semibold text-[var(--fs-text-1)] truncate font-mono group-hover:text-[var(--fs-accent-text)] transition-colors">
                 {project.fileName}
               </div>
-              <div className="text-[10px] text-slate-500 tabular-nums">
+              <div className="text-[10px] text-[var(--fs-text-4)] tabular-nums">
                 {circuitCount} circuits · {cadCount} CAD models
               </div>
             </button>
@@ -415,9 +420,9 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
             type="button"
             title="Export complete FluidSIM .prj archive"
             onClick={onExportPrj}
-            className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#232933] hover:bg-[#2F3746] text-slate-200 rounded border border-[#313948] shrink-0 cursor-pointer"
+            className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] rounded border border-[var(--fs-border)] shrink-0 cursor-pointer"
           >
-            <Download className="w-3 h-3 text-sky-400" />
+            <Download className="w-3 h-3" style={{ color: 'var(--fs-accent-text)' }} />
             <span>.prj</span>
           </button>
         </div>
@@ -432,9 +437,9 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
               setCreatingParentId(DEFAULT_FOLDER_IDS.circuits);
               setDraftName('circuit_1.ct');
             }}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded bg-[#222730] hover:bg-[#2C3340] text-slate-300 hover:text-white text-[10px] gap-0.5 cursor-pointer"
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] text-[10px] gap-0.5 cursor-pointer"
           >
-            <FilePlus2 className="w-3.5 h-3.5 text-sky-400" />
+            <FilePlus2 className="w-3.5 h-3.5" style={{ color: 'var(--fs-accent-text)' }} />
             <span>New .ct</span>
           </button>
           <button
@@ -445,27 +450,27 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
               setCreatingParentId(null);
               setDraftName('Subsystems');
             }}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded bg-[#222730] hover:bg-[#2C3340] text-slate-300 hover:text-white text-[10px] gap-0.5 cursor-pointer"
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] text-[10px] gap-0.5 cursor-pointer"
           >
-            <FolderPlus className="w-3.5 h-3.5 text-amber-400" />
+            <FolderPlus className="w-3.5 h-3.5" style={{ color: 'var(--fs-warn-text)' }} />
             <span>Folder</span>
           </button>
           <button
             type="button"
             title="Import FreeCAD, Fusion 360, SolidWorks, STEP, STL, OBJ, GLB, DXF"
             onClick={onOpenCadModal}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-200 text-[10px] gap-0.5 cursor-pointer"
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded bg-[var(--fs-accent-soft)] hover:bg-[var(--fs-accent)] hover:text-white border border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] text-[10px] gap-0.5 cursor-pointer transition-colors"
           >
-            <FileBox className="w-3.5 h-3.5 text-sky-300" />
+            <FileBox className="w-3.5 h-3.5" />
             <span>CAD</span>
           </button>
           <button
             type="button"
             title="Mount local folder of .ct / .prj / CAD files"
             onClick={handleOpenLocalFolder}
-            className="flex flex-col items-center justify-center py-1.5 px-1 rounded bg-[#222730] hover:bg-[#2C3340] text-slate-300 hover:text-white text-[10px] gap-0.5 cursor-pointer"
+            className="flex flex-col items-center justify-center py-1.5 px-1 rounded bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] text-[10px] gap-0.5 cursor-pointer"
           >
-            <FolderInput className="w-3.5 h-3.5 text-emerald-400" />
+            <FolderInput className="w-3.5 h-3.5" style={{ color: 'var(--fs-ok-text)' }} />
             <span>Disk Dir</span>
           </button>
         </div>
@@ -485,11 +490,11 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                 }
               }}
               placeholder={creatingMode === 'circuit' ? 'circuit.ct' : 'Folder name'}
-              className="flex-1 min-w-0 bg-[#13161C] border border-sky-500 rounded px-2 py-1 text-xs text-white focus:outline-none"
+              className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none"
             />
             <button
               type="submit"
-              className="px-2 py-1 text-[11px] font-medium bg-sky-600 hover:bg-sky-500 text-white rounded cursor-pointer"
+              className="px-2 py-1 text-[11px] font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white rounded cursor-pointer"
             >
               Add
             </button>
@@ -501,7 +506,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                 setCreatingMode(null);
                 setDraftName('');
               }}
-              className="p-1 text-slate-400 hover:text-white hover:bg-[#232933] rounded cursor-pointer"
+              className="p-1 text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] rounded cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -515,26 +520,26 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
       </div>
 
       {/* Bottom Drop Hint & Quick Disk Upload */}
-      <div className="p-2.5 border-t border-[#2B313C] bg-[#161A20] space-y-1.5">
+      <div className="p-2.5 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => filePickerRef.current?.click()}
-            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-medium bg-[#232933] hover:bg-[#2D3543] text-slate-200 rounded border border-[#313948] transition-colors cursor-pointer"
+            className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] rounded border border-[var(--fs-border)] transition-colors cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5 text-sky-400" />
+            <Upload className="w-3.5 h-3.5" style={{ color: 'var(--fs-accent-text)' }} />
             <span>Open .ct / .prj / CAD</span>
           </button>
           <button
             type="button"
             title="Reset project tree to default FluidSIM workspace"
             onClick={onResetWorkspace}
-            className="p-1.5 text-slate-400 hover:text-white bg-[#232933] hover:bg-[#2D3543] rounded border border-[#313948] cursor-pointer"
+            className="p-1.5 text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] rounded border border-[var(--fs-border)] cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
           </button>
         </div>
-        <div className="text-[10px] text-slate-500 text-center">
+        <div className="text-[10px] text-[var(--fs-text-4)] text-center">
           Drop .ct, .prj, .FCStd, .f3d, .sldprt, .step, .stl here
         </div>
       </div>

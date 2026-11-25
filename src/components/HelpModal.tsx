@@ -58,22 +58,22 @@ export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl bg-[#1B1F26] border border-[#2E3542] rounded-lg shadow-2xl overflow-hidden"
+        className="w-full max-w-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#2B313C]">
-          <h2 className="text-sm font-semibold text-slate-100">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)]">
+          <h2 className="text-sm font-semibold text-[var(--fs-text-1)]">
             FluidSim Studio — Controls &amp; Shortcuts
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close help"
-            className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+            className="text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] p-1 rounded cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -82,12 +82,14 @@ export const HelpModal: React.FC<HelpModalProps> = ({ open, onClose }) => {
         <div className="p-5 space-y-5 max-h-[75vh] overflow-y-auto">
           {SHORTCUT_GROUPS.map((group) => (
             <div key={group.title}>
-              <h3 className="text-xs font-semibold text-sky-400 mb-2">{group.title}</h3>
-              <div className="divide-y divide-[#252B36] border-t border-b border-[#252B36]">
+              <h3 className="text-xs font-semibold mb-2" style={{ color: 'var(--fs-accent-text)' }}>
+                {group.title}
+              </h3>
+              <div className="divide-y divide-[var(--fs-border)] border-t border-b border-[var(--fs-border)]">
                 {group.items.map(([key, desc]) => (
                   <div key={key} className="flex items-center justify-between py-2 text-xs">
-                    <span className="text-slate-300">{desc}</span>
-                    <kbd className="font-mono text-[11px] bg-[#13161C] border border-[#2E3542] text-slate-200 px-2 py-0.5 rounded">
+                    <span className="text-[var(--fs-text-2)]">{desc}</span>
+                    <kbd className="font-mono text-[11px] bg-[var(--fs-input)] border border-[var(--fs-border-strong)] text-[var(--fs-text-1)] px-2 py-0.5 rounded">
                       {key}
                     </kbd>
                   </div>

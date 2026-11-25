@@ -18,6 +18,7 @@ import {
   CircuitConnection,
   GridSizePx,
   Point,
+  SimMode,
   SimulationSnapshot,
   ToolId,
   WorldPort,
@@ -44,6 +45,10 @@ import {
   snapCoord,
   snapPointToGrid,
 } from '../utils/wireRouter';
+import {
+  computeConnectionVisualProfile,
+  getPolylineMidpoint,
+} from '../utils/wireVisuals';
 
 interface CircuitCanvasProps {
   components: CircuitComponent[];
@@ -55,6 +60,7 @@ interface CircuitCanvasProps {
   activeSymbolId: string | null;
   simSnapshot: SimulationSnapshot | null;
   simRunning: boolean;
+  simMode?: SimMode;
   zoom: number;
   pan: Point;
   gridSize?: GridSizePx;
@@ -117,6 +123,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   activeSymbolId,
   simSnapshot,
   simRunning,
+  simMode = 'hydraulic',
   zoom,
   pan,
   gridSize = 20,
@@ -155,10 +162,88 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [sensorEditorOpen, setSensorEditorOpen] = useState(false);
+  const [hoveredConnId, setHoveredConnId] = useState<string | null>(null);
+  const [activeWireSurges, setActiveWireSurges] = useState<Record<string, number>>({});
+  const prevWireStateKeysRef = useRef<Record<string, string>>({});
+  const wireSurgeCounterRef = useRef(0);
+  const surgeTimersRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     setSensorEditorOpen(false);
   }, [selectedCompId]);
+
+  useEffect(() => {
+    return () => {
+      for (const timerId of Object.values(surgeTimersRef.current)) {
+        window.clearTimeout(timerId);
+      }
+      surgeTimersRef.current = {};
+    };
+  }, []);
+
+  // Detect discrete connection state changes and trigger transient surge pulses
+  useEffect(() => {
+    if (!simSnapshot) {
+      for (const timerId of Object.values(surgeTimersRef.current)) {
+        window.clearTimeout(timerId);
+      }
+      surgeTimersRef.current = {};
+      prevWireStateKeysRef.current = {};
+      setActiveWireSurges((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      return;
+    }
+
+    const nextKeys: Record<string, string> = {};
+    const changedTokens: Record<string, number> = {};
+    const connIds = new Set<string>();
+
+    for (const conn of connections) {
+      connIds.add(conn.id);
+      const profile = computeConnectionVisualProfile(
+        simSnapshot.connectionStates[conn.id],
+        { simMode }
+      );
+      nextKeys[conn.id] = profile.stateKey;
+      const prevKey = prevWireStateKeysRef.current[conn.id] ?? 'idle';
+      if (prevKey !== profile.stateKey) {
+        wireSurgeCounterRef.current += 1;
+        changedTokens[conn.id] = wireSurgeCounterRef.current;
+      }
+    }
+
+    // Prune timers for deleted connections
+    for (const existingId of Object.keys(surgeTimersRef.current)) {
+      if (!connIds.has(existingId)) {
+        window.clearTimeout(surgeTimersRef.current[existingId]);
+        delete surgeTimersRef.current[existingId];
+      }
+    }
+
+    prevWireStateKeysRef.current = nextKeys;
+
+    const changedEntries = Object.entries(changedTokens);
+    if (changedEntries.length === 0) return;
+
+    setActiveWireSurges((prev) => ({
+      ...prev,
+      ...changedTokens,
+    }));
+
+    for (const [connId, token] of changedEntries) {
+      if (surgeTimersRef.current[connId] !== undefined) {
+        window.clearTimeout(surgeTimersRef.current[connId]);
+      }
+      surgeTimersRef.current[connId] = window.setTimeout(() => {
+        delete surgeTimersRef.current[connId];
+        setActiveWireSurges((prev) => {
+          if (prev[connId] !== token) return prev;
+          const next = { ...prev };
+          delete next[connId];
+          return next;
+        });
+      }, 600);
+    }
+  }, [connections, simSnapshot, simMode]);
 
   const selectMultiple = useCallback(
     (ids: string[]) => {
@@ -981,6 +1066,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const selectedComp = components.find((c) => c.id === selectedCompId) ?? null;
   const selectedConn = connections.find((c) => c.id === selectedConnId) ?? null;
+  const selectedConnVisual = selectedConn
+    ? computeConnectionVisualProfile(simSnapshot?.connectionStates[selectedConn.id], {
+        selected: true,
+        simMode,
+      })
+    : null;
   const ghostDef = activeTool === 'place' && activeSymbolId ? SYMBOL_MAP[activeSymbolId] : null;
   const [ghostW, ghostH] = ghostDef?.defaultSize ?? [80, 60];
 
@@ -1077,27 +1168,27 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             );
           })()}
 
-          {/* 1. Connections / Wires (Obstacle-Avoided + Semicircular Jump-Over Bridge Arcs) */}
+          {/* 1. Connections / Wires (Obstacle-Avoided + Semicircular Jump-Over Bridge Arcs + Dynamic State/Intensity Visuals) */}
           {connections.map((conn) => {
             if (conn.points.length < 2) return null;
             const d =
               wireTopology.pathByConnId[conn.id] ||
               conn.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
             const isSel = conn.id === selectedConnId;
+            const isHovered = hoveredConnId === conn.id;
             const cState = simSnapshot?.connectionStates[conn.id];
-            const isPressurized = Boolean(cState?.domain === 'fluid' && cState.energized);
-            const isElecLive = Boolean(cState?.domain === 'electrical' && cState.energized);
-            const isDigLive = Boolean(cState?.domain === 'digital' && cState.energized);
-
-            const baseStroke = isSel
-              ? '#0284C7'
-              : isPressurized
-                ? '#0284C7'
-                : isElecLive
-                  ? '#D97706'
-                  : isDigLive
-                    ? '#059669'
-                    : '#334155';
+            const visual = computeConnectionVisualProfile(cState, {
+              selected: isSel,
+              simMode,
+            });
+            const surgeToken = activeWireSurges[conn.id] ?? 0;
+            const showHalo = visual.shouldPulseAura || isSel || isHovered;
+            const haloWidth =
+              visual.strokeWidth + 4 + visual.intensity * 3 + (isHovered ? 1.2 : 0);
+            const midpoint =
+              isHovered && !wireSession && visual.telemetryText
+                ? getPolylineMidpoint(conn.points)
+                : null;
 
             return (
               <g key={conn.id}>
@@ -1107,6 +1198,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   stroke="transparent"
                   strokeWidth={14}
                   className={wireSession || activeTool === 'wire' ? 'cursor-crosshair' : 'cursor-pointer'}
+                  onPointerEnter={() => setHoveredConnId(conn.id)}
+                  onPointerLeave={() =>
+                    setHoveredConnId((cur) => (cur === conn.id ? null : cur))
+                  }
                   onPointerDown={(e) => {
                     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
                     e.stopPropagation();
@@ -1148,25 +1243,103 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     }
                   }}
                 />
-                <path
-                  d={d}
-                  fill="none"
-                  stroke={baseStroke}
-                  strokeWidth={isSel || isPressurized || isElecLive || isDigLive ? 2.6 : 1.9}
-                  strokeLinejoin="round"
-                  strokeLinecap="round"
-                  pointerEvents="none"
-                />
-                {simRunning && isPressurized && Boolean(cState?.flowing) && (
+                {showHalo && (
                   <path
                     d={d}
                     fill="none"
-                    stroke="#7DD3FC"
-                    strokeWidth={1.6}
+                    stroke={visual.haloStroke}
+                    strokeWidth={haloWidth}
                     strokeLinejoin="round"
-                    className="wire-flow-active"
+                    strokeLinecap="round"
+                    opacity={
+                      simRunning && visual.shouldPulseAura
+                        ? undefined
+                        : isHovered
+                          ? Math.max(0.24, visual.haloOpacity)
+                          : Math.max(0.16, visual.haloOpacity * 0.78)
+                    }
+                    className={
+                      simRunning && visual.shouldPulseAura ? 'wire-intensity-pulse' : undefined
+                    }
+                    style={
+                      simRunning && visual.shouldPulseAura
+                        ? ({
+                            '--wire-pulse-duration': `${visual.pulseDurationSec}s`,
+                            '--wire-pulse-opacity': `${visual.haloOpacity}`,
+                          } as React.CSSProperties)
+                        : undefined
+                    }
                     pointerEvents="none"
                   />
+                )}
+                {surgeToken > 0 && (
+                  <path
+                    key={`surge_${conn.id}_${surgeToken}`}
+                    d={d}
+                    fill="none"
+                    stroke={visual.pulseStroke}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    className="wire-state-surge"
+                    pointerEvents="none"
+                  />
+                )}
+                <path
+                  d={d}
+                  fill="none"
+                  stroke={visual.baseStroke}
+                  strokeWidth={isHovered ? visual.strokeWidth + 0.55 : visual.strokeWidth}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  className="wire-core-transition"
+                  pointerEvents="none"
+                />
+                {simRunning && visual.shouldAnimateFlow && (
+                  <path
+                    d={d}
+                    fill="none"
+                    stroke={visual.pulseStroke}
+                    strokeWidth={Math.max(1.4, visual.strokeWidth * 0.6)}
+                    strokeDasharray={visual.dashArray}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    className="wire-flow-active"
+                    style={
+                      {
+                        '--wire-flow-duration': `${visual.flowDurationSec}s`,
+                      } as React.CSSProperties
+                    }
+                    pointerEvents="none"
+                  />
+                )}
+                {midpoint && visual.telemetryText && (
+                  <g
+                    transform={`translate(${midpoint.x}, ${midpoint.y - 14})`}
+                    pointerEvents="none"
+                  >
+                    <rect
+                      x={-54}
+                      y={-11}
+                      width={108}
+                      height={18}
+                      rx={4}
+                      fill="#0F172A"
+                      fillOpacity={0.9}
+                      stroke={visual.baseStroke}
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={0}
+                      y={1}
+                      textAnchor="middle"
+                      fontSize={9}
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontWeight={600}
+                      fill="#F8FAFC"
+                    >
+                      {visual.telemetryText}
+                    </text>
+                  </g>
                 )}
               </g>
             );
@@ -1680,15 +1853,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             onPointerDown={(e) => e.stopPropagation()}
             className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[94%]"
           >
-            <div className="flex items-center gap-1 px-2 py-1.5 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-xs text-slate-200">
-              <span className="text-[11px] font-medium text-slate-300 px-1.5 truncate max-w-[140px]">
+            <div className="flex items-center gap-1 px-2 py-1.5 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-xs text-[var(--fs-text-2)]">
+              <span className="text-[11px] font-medium text-[var(--fs-text-2)] px-1.5 truncate max-w-[140px]">
                 {selectedComp.name}
               </span>
-              <div className="h-4 w-px bg-[#2E3542]" />
+              <div className="h-4 w-px bg-[var(--fs-border)]" />
 
               {isActuatable(selectedComp.type) &&
                 (THREE_POS_VALVE_TYPES.has(selectedComp.type) && onUpdateProperties ? (
-                  <div className="flex items-center gap-0.5 bg-[#13161C] p-0.5 rounded border border-[#2B313C]">
+                  <div className="flex items-center gap-0.5 bg-[var(--fs-input)] p-0.5 rounded border border-[var(--fs-border)]">
                     {[
                       { val: 1, label: 'Extend' },
                       { val: 0, label: 'Center' },
@@ -1708,7 +1881,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
                             active
                               ? 'bg-amber-600 text-white'
-                              : 'text-slate-400 hover:text-slate-100'
+                              : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                           }`}
                         >
                           {opt.label}
@@ -1725,7 +1898,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         ? selectedComp.type === 'estop_nc'
                           ? 'bg-rose-600 text-white hover:bg-rose-500'
                           : 'bg-amber-600 text-white hover:bg-amber-500'
-                        : 'bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40'
+                        : 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 border border-[var(--fs-accent-border)]'
                     }`}
                   >
                     <Zap className="w-3 h-3" />
@@ -1762,7 +1935,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap border ${
                     sensorEditorOpen
                       ? 'bg-emerald-600 text-white border-emerald-500'
-                      : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border-emerald-500/40'
+                      : 'bg-emerald-500/15 text-[var(--fs-ok-text)] hover:bg-emerald-500/25 border-emerald-500/40'
                   }`}
                 >
                   <SlidersHorizontal className="w-3 h-3" />
@@ -1774,7 +1947,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenPlcEditor(selectedComp.id)}
-                  className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40 transition-colors cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 border border-[var(--fs-accent-border)] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Cpu className="w-3.5 h-3.5" />
                   <span>Edit PLC Logic</span>
@@ -1786,7 +1959,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   type="button"
                   onClick={() => onRotateComp(selectedComp.id)}
                   title="Rotate 90° (R)"
-                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-[#262D3A] transition-colors cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Rotate</span>
@@ -1797,7 +1970,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   type="button"
                   onClick={() => onDuplicateComp(selectedComp.id)}
                   title="Duplicate (Ctrl+D)"
-                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-[#262D3A] transition-colors cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Copy</span>
@@ -1807,7 +1980,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 type="button"
                 onClick={() => onDeleteComp(selectedComp.id)}
                 title="Delete (Del)"
-                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap"
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-[var(--fs-err-text)] hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Delete</span>
@@ -1815,20 +1988,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             </div>
 
             {isSelectedSensor && sensorEditorOpen && (
-              <div className="w-[380px] max-w-[92vw] bg-[#1B1F26] border border-[#343D4D] rounded-lg shadow-2xl p-3 text-slate-200 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#2B313C]">
+              <div className="w-[380px] max-w-[92vw] bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl p-3 text-[var(--fs-text-1)] space-y-2.5">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--fs-border)]">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fs-ok-text)]">
                         Sensor &amp; Data Editor
                       </span>
                       <span
                         className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
                           selectedSensorStatus?.shouldGlowPulse
-                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            ? 'bg-emerald-500/15 text-[var(--fs-ok-text)] border-emerald-500/40'
                             : selectedSensorStatus?.isConnected
-                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
-                              : 'bg-slate-800 text-slate-400 border-[#2E3542]'
+                              ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent-border)]'
+                              : 'bg-[var(--fs-elevated)] text-[var(--fs-text-3)] border-[var(--fs-border)]'
                         }`}
                       >
                         {selectedSensorStatus?.shouldGlowPulse
@@ -1843,7 +2016,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     type="button"
                     onClick={() => setSensorEditorOpen(false)}
                     title="Close Sensor Data Editor"
-                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-[#262D3A] cursor-pointer"
+                    className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -1851,11 +2024,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
                 {onChangeComponentType && (
                   <div>
-                    <span className="block text-[10px] font-medium text-slate-400 mb-1">
+                    <span className="block text-[10px] font-medium text-[var(--fs-text-3)] mb-1">
                       {isSelectedIndustrial ? 'Sensor Model' : 'Switch Contact Polarity'}
                     </span>
                     {isSelectedIndustrial ? (
-                      <div className="grid grid-cols-4 gap-1 bg-[#14171D] p-1 rounded border border-[#2B313C]">
+                      <div className="grid grid-cols-4 gap-1 bg-[var(--fs-input)] p-1 rounded border border-[var(--fs-border)]">
                         {[
                           { id: 'inductive_sensor', label: 'Inductive' },
                           { id: 'capacitive_sensor', label: 'Capacitive' },
@@ -1868,8 +2041,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                             onClick={() => onChangeComponentType(selectedComp.id, opt.id)}
                             className={`py-1 px-1.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
                               selectedComp.type === opt.id
-                                ? 'bg-sky-600 text-white'
-                                : 'text-slate-400 hover:text-slate-200 hover:bg-[#232934]'
+                                ? 'bg-[var(--fs-accent)] text-white'
+                                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
                             }`}
                           >
                             {opt.label}
@@ -1877,7 +2050,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         ))}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 gap-1 bg-[#14171D] p-1 rounded border border-[#2B313C]">
+                      <div className="grid grid-cols-2 gap-1 bg-[var(--fs-input)] p-1 rounded border border-[var(--fs-border)]">
                         {[
                           { id: 'limit_switch_no', label: 'Reed NO (Normally Open)' },
                           { id: 'limit_switch_nc', label: 'Reed NC (Normally Closed)' },
@@ -1888,8 +2061,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                             onClick={() => onChangeComponentType(selectedComp.id, opt.id)}
                             className={`py-1 px-1.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
                               selectedComp.type === opt.id
-                                ? 'bg-sky-600 text-white'
-                                : 'text-slate-400 hover:text-slate-200 hover:bg-[#232934]'
+                                ? 'bg-[var(--fs-accent)] text-white'
+                                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
                             }`}
                           >
                             {opt.label}
@@ -1902,31 +2075,31 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
                 <div className="grid grid-cols-3 gap-2">
                   <label className="block col-span-1">
-                    <span className="block text-[10px] text-slate-400 mb-1">Sensor Tag</span>
+                    <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Sensor Tag</span>
                     <input
                       type="text"
                       value={String(selectedComp.properties.tag ?? 'B1')}
                       onChange={(e) => onUpdateProperty?.(selectedComp.id, 'tag', e.target.value)}
-                      className="w-full px-2 py-1 text-xs font-mono bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                      className="w-full px-2 py-1 text-xs font-mono bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     />
                   </label>
                   <label className="block col-span-1">
-                    <span className="block text-[10px] text-slate-400 mb-1">Label</span>
+                    <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Label</span>
                     <input
                       type="text"
                       value={selectedComp.name}
                       onChange={(e) => onUpdateField?.(selectedComp.id, 'name', e.target.value)}
-                      className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                      className="w-full px-2 py-1 text-xs bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     />
                   </label>
                   <label className="block col-span-1">
-                    <span className="block text-[10px] text-slate-400 mb-1">PLC Input</span>
+                    <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">PLC Input</span>
                     <select
                       value={String(selectedComp.properties.plc_input ?? '')}
                       onChange={(e) =>
                         onUpdateProperty?.(selectedComp.id, 'plc_input', e.target.value)
                       }
-                      className="w-full px-1.5 py-1 text-xs font-mono bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                      className="w-full px-1.5 py-1 text-xs font-mono bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     >
                       <option value="">Auto</option>
                       {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((addr) => (
@@ -1942,26 +2115,26 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   <>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="block">
-                        <span className="block text-[10px] text-slate-400 mb-1">Output Stage</span>
+                        <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Output Stage</span>
                         <select
                           value={String(selectedComp.properties.output_type ?? 'PNP')}
                           onChange={(e) =>
                             onUpdateProperty?.(selectedComp.id, 'output_type', e.target.value)
                           }
-                          className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          className="w-full px-2 py-1 text-xs bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                         >
                           <option value="PNP">PNP (Sourcing)</option>
                           <option value="NPN">NPN (Sinking)</option>
                         </select>
                       </label>
                       <label className="block">
-                        <span className="block text-[10px] text-slate-400 mb-1">Contact Logic</span>
+                        <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Contact Logic</span>
                         <select
                           value={String(selectedComp.properties.contact_mode ?? 'NO')}
                           onChange={(e) =>
                             onUpdateProperty?.(selectedComp.id, 'contact_mode', e.target.value)
                           }
-                          className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          className="w-full px-2 py-1 text-xs bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                         >
                           <option value="NO">NO (Normally Open)</option>
                           <option value="NC">NC (Normally Closed)</option>
@@ -1969,10 +2142,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       </label>
                     </div>
 
-                    <div className="bg-[#14171D] border border-[#2B313C] rounded p-2 space-y-1.5">
+                    <div className="bg-[var(--fs-input)] border border-[var(--fs-border)] rounded p-2 space-y-1.5">
                       <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-slate-400">Target Distance</span>
-                        <span className="font-mono tabular-nums text-sky-300 font-semibold">
+                        <span className="text-[var(--fs-text-3)]">Target Distance</span>
+                        <span className="font-mono tabular-nums text-[var(--fs-accent-text)] font-semibold">
                           {curTargetDist.toFixed(1)} mm
                         </span>
                       </div>
@@ -1998,7 +2171,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       />
                       <div className="grid grid-cols-3 gap-2 pt-1">
                         <label className="block">
-                          <span className="block text-[10px] text-slate-400 mb-0.5">Sn (mm)</span>
+                          <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Sn (mm)</span>
                           <input
                             type="number"
                             min={0.5}
@@ -2011,11 +2184,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                 Number(e.target.value)
                               )
                             }
-                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#1B1F26] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                           />
                         </label>
                         <label className="block">
-                          <span className="block text-[10px] text-slate-400 mb-0.5">Dist (mm)</span>
+                          <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Dist (mm)</span>
                           <input
                             type="number"
                             min={0}
@@ -2028,11 +2201,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                 Number(e.target.value)
                               )
                             }
-                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#1B1F26] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                           />
                         </label>
                         <label className="block">
-                          <span className="block text-[10px] text-slate-400 mb-0.5">Hyst (mm)</span>
+                          <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Hyst (mm)</span>
                           <input
                             type="number"
                             min={0}
@@ -2045,7 +2218,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                 Number(e.target.value)
                               )
                             }
-                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#1B1F26] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                           />
                         </label>
                       </div>
@@ -2055,13 +2228,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       {(selectedComp.type === 'inductive_sensor' ||
                         selectedComp.type === 'capacitive_sensor') && (
                         <label className="block col-span-2">
-                          <span className="block text-[10px] text-slate-400 mb-1">Target Material</span>
+                          <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Target Material</span>
                           <select
                             value={String(selectedComp.properties.target_material ?? 'steel')}
                             onChange={(e) =>
                               onUpdateProperty?.(selectedComp.id, 'target_material', e.target.value)
                             }
-                            className="w-full px-1.5 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                            className="w-full px-1.5 py-1 text-xs bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                           >
                             <option value="steel">Steel (Fe360)</option>
                             <option value="aluminum">Aluminum</option>
@@ -2074,7 +2247,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       )}
                       {selectedComp.type === 'capacitive_sensor' && (
                         <label className="block col-span-1">
-                          <span className="block text-[10px] text-slate-400 mb-1">Sens (%)</span>
+                          <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Sens (%)</span>
                           <input
                             type="number"
                             min={20}
@@ -2088,19 +2261,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                 Number(e.target.value)
                               )
                             }
-                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                           />
                         </label>
                       )}
                       {selectedComp.type === 'optical_sensor' && (
                         <label className="block col-span-3">
-                          <span className="block text-[10px] text-slate-400 mb-1">Optical Mode</span>
+                          <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Optical Mode</span>
                           <select
                             value={String(selectedComp.properties.optical_mode ?? 'diffuse')}
                             onChange={(e) =>
                               onUpdateProperty?.(selectedComp.id, 'optical_mode', e.target.value)
                             }
-                            className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                            className="w-full px-2 py-1 text-xs bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                           >
                             <option value="diffuse">Diffuse Energetic (1.0x)</option>
                             <option value="retroreflective">Retro-Reflective (4.0x)</option>
@@ -2110,7 +2283,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       )}
                       {selectedComp.type === 'laser_sensor' && (
                         <label className="block col-span-3">
-                          <span className="block text-[10px] text-slate-400 mb-1">
+                          <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">
                             Switch Setpoint (mm)
                           </span>
                           <input
@@ -2125,7 +2298,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                                 Number(e.target.value)
                               )
                             }
-                            className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                            className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                           />
                         </label>
                       )}
@@ -2133,7 +2306,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
                     <div className="grid grid-cols-3 gap-2">
                       <label className="block">
-                        <span className="block text-[10px] text-slate-400 mb-0.5">Min V</span>
+                        <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Min V</span>
                         <input
                           type="number"
                           min={0}
@@ -2142,11 +2315,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           onChange={(e) =>
                             onUpdateProperty?.(selectedComp.id, 'supply_min_v', Number(e.target.value))
                           }
-                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                         />
                       </label>
                       <label className="block">
-                        <span className="block text-[10px] text-slate-400 mb-0.5">Max V</span>
+                        <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Max V</span>
                         <input
                           type="number"
                           min={5}
@@ -2155,11 +2328,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           onChange={(e) =>
                             onUpdateProperty?.(selectedComp.id, 'supply_max_v', Number(e.target.value))
                           }
-                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                         />
                       </label>
                       <label className="block">
-                        <span className="block text-[10px] text-slate-400 mb-0.5">Load mA</span>
+                        <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Load mA</span>
                         <input
                           type="number"
                           min={10}
@@ -2169,7 +2342,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           onChange={(e) =>
                             onUpdateProperty?.(selectedComp.id, 'load_max_ma', Number(e.target.value))
                           }
-                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                         />
                       </label>
                     </div>
@@ -2178,13 +2351,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
                 <div className="grid grid-cols-3 gap-2">
                   <label className="block col-span-1">
-                    <span className="block text-[10px] text-slate-400 mb-0.5">Cylinder Link</span>
+                    <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Cylinder Link</span>
                     <select
                       value={String(selectedComp.properties.cylinder_tag ?? '')}
                       onChange={(e) =>
                         onUpdateProperty?.(selectedComp.id, 'cylinder_tag', e.target.value)
                       }
-                      className="w-full px-1.5 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                      className="w-full px-1.5 py-1 text-xs bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     >
                       <option value="">Manual</option>
                       {components
@@ -2197,7 +2370,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     </select>
                   </label>
                   <label className="block col-span-1">
-                    <span className="block text-[10px] text-slate-400 mb-0.5">Trigger %</span>
+                    <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Trigger %</span>
                     <input
                       type="number"
                       min={0}
@@ -2209,11 +2382,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       onChange={(e) =>
                         onUpdateProperty?.(selectedComp.id, 'trigger_pos', Number(e.target.value))
                       }
-                      className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                      className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     />
                   </label>
                   <label className="block col-span-1">
-                    <span className="block text-[10px] text-slate-400 mb-0.5">Tol %</span>
+                    <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Tol %</span>
                     <input
                       type="number"
                       min={1}
@@ -2223,13 +2396,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       onChange={(e) =>
                         onUpdateProperty?.(selectedComp.id, 'tolerance', Number(e.target.value))
                       }
-                      className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                      className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     />
                   </label>
                 </div>
 
                 <label className="block">
-                  <span className="block text-[10px] text-slate-400 mb-0.5">Spec / Notes</span>
+                  <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Spec / Notes</span>
                   <input
                     type="text"
                     placeholder="e.g. M12 shielded 24VDC 200mA"
@@ -2237,7 +2410,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     onChange={(e) =>
                       onUpdateProperty?.(selectedComp.id, 'spec_note', e.target.value)
                     }
-                    className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full px-2 py-1 text-xs bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   />
                 </label>
               </div>
@@ -2247,15 +2420,27 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       })()}
 
       {selectedConn && !selectedComp && !wireSession && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-2.5 py-1.5 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-xs text-slate-200">
-          <span className="text-[11px] font-mono text-slate-300">
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-2.5 py-1.5 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-xs text-[var(--fs-text-2)]">
+          <span className="text-[11px] font-mono text-[var(--fs-text-2)]">
             Wire {selectedConn.from_port} → {selectedConn.to_port}
           </span>
-          <div className="h-4 w-px bg-[#2E3542]" />
+          {selectedConnVisual?.telemetryText && (
+            <>
+              <div className="h-4 w-px bg-[var(--fs-border)]" />
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[var(--fs-text-1)]">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: selectedConnVisual.baseStroke }}
+                />
+                {selectedConnVisual.telemetryText}
+              </span>
+            </>
+          )}
+          <div className="h-4 w-px bg-[var(--fs-border)]" />
           <button
             type="button"
             onClick={() => onDeleteConn(selectedConn.id)}
-            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-[var(--fs-err-text)] hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap"
           >
             <Trash2 className="w-3.5 h-3.5" />
             Delete Wire
@@ -2265,7 +2450,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
       {/* Contextual Action Hint (bottom-left) */}
       {(wireSession || activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle') && (
-        <div className="absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate bg-[#1B1F26]/95 text-slate-200 text-xs px-3 py-1.5 rounded-md border border-[#313948] shadow-md pointer-events-none">
+        <div className="absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate bg-[var(--fs-surface)] text-[var(--fs-text-1)] text-xs px-3 py-1.5 rounded-md border border-[var(--fs-border-strong)] shadow-md pointer-events-none">
           {wireSession &&
             `Routing from ${wireSession.fromJunction ? 'wire junction' : `port ${wireSession.startPort.label}`}${
               wireSession.waypoints.length > 0
@@ -2289,7 +2474,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       {/* Floating Canvas Grid-Snap + Zoom & Fit Controls (bottom-right) */}
       <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5">
         {(onToggleSnapToGrid || onGridSizeChange) && (
-          <div className="flex items-center gap-0.5 p-1 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-slate-300">
+          <div className="flex items-center gap-0.5 p-1 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-[var(--fs-text-2)]">
             {onToggleSnapToGrid && (
               <button
                 type="button"
@@ -2298,8 +2483,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 title="Toggle Grid Snapping (G)"
                 className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   snapToGrid
-                    ? 'bg-sky-600/25 text-sky-300 border border-sky-500/50'
-                    : 'text-slate-400 hover:text-white hover:bg-[#262D3A] border border-transparent'
+                    ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] border border-transparent'
                 }`}
               >
                 <Magnet className="w-3.5 h-3.5" />
@@ -2308,7 +2493,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             )}
             {onGridSizeChange && (
               <>
-                <div className="h-4 w-px bg-[#2E3542] mx-0.5" />
+                <div className="h-4 w-px bg-[var(--fs-border)] mx-0.5" />
                 {([10, 20, 40] as GridSizePx[]).map((sz) => (
                   <button
                     key={sz}
@@ -2317,8 +2502,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     title={`Set grid spacing to ${sz}px`}
                     className={`px-1.5 py-1 rounded text-[10px] font-mono tabular-nums transition-colors cursor-pointer ${
                       gridSize === sz
-                        ? 'bg-[#2C3545] text-white font-semibold'
-                        : 'text-slate-400 hover:text-slate-100 hover:bg-[#242B37]'
+                        ? 'bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] font-semibold'
+                        : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
                     }`}
                   >
                     {sz}
@@ -2330,18 +2515,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         )}
 
         {(onZoomIn || onZoomOut || onFitView) && (
-          <div className="flex items-center gap-0.5 p-1 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-slate-300">
+          <div className="flex items-center gap-0.5 p-1 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-[var(--fs-text-2)]">
             {onZoomOut && (
               <button
                 type="button"
                 onClick={onZoomOut}
                 title="Zoom Out"
-                className="p-1.5 rounded hover:bg-[#262D3A] hover:text-white transition-colors cursor-pointer"
+                className="p-1.5 rounded hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
               >
                 <ZoomOut className="w-3.5 h-3.5" />
               </button>
             )}
-            <span className="text-[11px] font-mono tabular-nums text-slate-300 w-10 text-center">
+            <span className="text-[11px] font-mono tabular-nums text-[var(--fs-text-2)] w-10 text-center">
               {Math.round(zoom * 100)}%
             </span>
             {onZoomIn && (
@@ -2349,19 +2534,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 type="button"
                 onClick={onZoomIn}
                 title="Zoom In"
-                className="p-1.5 rounded hover:bg-[#262D3A] hover:text-white transition-colors cursor-pointer"
+                className="p-1.5 rounded hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
               >
                 <ZoomIn className="w-3.5 h-3.5" />
               </button>
             )}
             {onFitView && (
               <>
-                <div className="h-4 w-px bg-[#2E3542] mx-0.5" />
+                <div className="h-4 w-px bg-[var(--fs-border)] mx-0.5" />
                 <button
                   type="button"
                   onClick={onFitView}
                   title="Fit Circuit to Screen (Ctrl+0)"
-                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium hover:bg-[#262D3A] hover:text-white transition-colors cursor-pointer"
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span>Fit</span>

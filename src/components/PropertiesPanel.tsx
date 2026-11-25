@@ -23,6 +23,7 @@ import {
   THREE_POS_VALVE_TYPES,
   isActuatable,
 } from '../symbols/catalog';
+import { PLC_DI_CHANNELS, PLC_DO_CHANNELS } from '../plc/ioMapping';
 import {
   CYLINDER_MATERIAL_OPTIONS,
   resolveCylinderMaterialId,
@@ -75,17 +76,17 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     const bbox = selectedCadModel.metadata.boundingBox;
     const t = selectedCadModel.transform;
     return (
-      <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full overflow-y-auto">
-        <div className="p-3.5 border-b border-[#2B313C]">
+      <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col overflow-y-auto">
+        <div className="p-3.5 border-b border-[var(--fs-border)]">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <FileBox className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <h2 className="text-sm font-semibold text-slate-100 truncate">
+                <FileBox className="w-3.5 h-3.5 text-[var(--fs-ok-text)] shrink-0" />
+                <h2 className="text-sm font-semibold text-[var(--fs-text-1)] truncate">
                   {selectedCadModel.name}
                 </h2>
               </div>
-              <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+              <div className="text-[11px] text-[var(--fs-text-3)] mt-0.5 truncate">
                 {selectedCadModel.metadata.software} · .{selectedCadModel.format.toUpperCase()}
               </div>
             </div>
@@ -96,7 +97,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 onClick={() =>
                   onUpdateCadModel(selectedCadModel.id, (m) => ({ ...m, visible: !m.visible }))
                 }
-                className="p-1.5 rounded bg-[#232933] text-slate-300 hover:bg-[#2F3746] hover:text-white cursor-pointer"
+                className="p-1.5 rounded bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated-hover)] hover:text-[var(--fs-text-1)] cursor-pointer"
               >
                 {selectedCadModel.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               </button>
@@ -105,7 +106,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   type="button"
                   title="Remove CAD asset from project"
                   onClick={() => onDeleteCadModel(selectedCadModel.id)}
-                  className="p-1.5 rounded bg-[#232933] text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                  className="p-1.5 rounded bg-[var(--fs-elevated)] text-[var(--fs-err-text)] hover:bg-rose-500/20 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                 </button>
@@ -118,14 +119,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               src={selectedCadModel.metadata.previewDataUrl}
               alt={`${selectedCadModel.name} CAD thumbnail`}
               referrerPolicy="no-referrer"
-              className="mt-2.5 w-full h-24 object-contain rounded bg-[#14171D] border border-[#2B313C]"
+              className="mt-2.5 w-full h-24 object-contain rounded bg-[var(--fs-bg)] border border-[var(--fs-border)]"
             />
           )}
         </div>
 
         {/* CAD Geometry Metrics */}
-        <div className="p-3.5 border-b border-[#2B313C] bg-[#161A20] space-y-1.5 text-xs">
-          <div className="text-xs font-semibold text-sky-400 mb-1">CAD Geometry Info</div>
+        <div className="p-3.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5 text-xs">
+          <div className="text-xs font-semibold text-[var(--fs-accent-text)] mb-1">CAD Geometry Info</div>
           <LiveRow label="Triangles" value={selectedCadModel.metadata.triangleCount.toLocaleString()} />
           <LiveRow label="B-Rep Edges" value={selectedCadModel.metadata.edgeCount.toLocaleString()} />
           <LiveRow
@@ -138,8 +139,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         </div>
 
         {/* 3D Bench Transform */}
-        <div className="p-3.5 border-b border-[#2B313C] space-y-2.5">
-          <div className="text-xs font-semibold text-slate-300">3D Workbench Transform</div>
+        <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2.5">
+          <div className="text-xs font-semibold text-[var(--fs-text-2)]">3D Workbench Transform</div>
           <div className="grid grid-cols-3 gap-1.5">
             {(['x', 'y', 'z'] as const).map((axis) => (
               <NumberRow
@@ -196,7 +197,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   unitSystem: e.target.value as CadUnitSystem,
                 }))
               }
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
             >
               <option value="auto">Auto-Fit Bench</option>
               <option value="mm">Millimeters (mm)</option>
@@ -214,7 +215,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   materialFinish: e.target.value as CadMaterialFinish,
                 }))
               }
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
             >
               <option value="machined_steel">Machined Steel</option>
               <option value="anodized_aluminum">Anodized Aluminum</option>
@@ -234,8 +235,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         </div>
 
         {/* Simulation Kinematic Coupling */}
-        <div className="p-3.5 border-b border-[#2B313C] space-y-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+        <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fs-warn-text)]">
             <Link2 className="w-3.5 h-3.5" />
             <span>Physics Kinematic Link</span>
           </div>
@@ -248,7 +249,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   kinematicLink: e.target.value as CadKinematicLink,
                 }))
               }
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
             >
               <option value="static">Static Fixture</option>
               <option value="cylinder_rod">Translate w/ Cylinder Rod</option>
@@ -266,7 +267,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   linkedComponentId: e.target.value || null,
                 }))
               }
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 disabled:opacity-50 focus:outline-none focus:border-sky-500"
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] disabled:opacity-50 focus:outline-none focus:border-[var(--fs-accent)]"
             >
               <option value="">None</option>
               {allComponents.map((c) => (
@@ -280,62 +281,62 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {/* Feature / Assembly Tree */}
         <div className="p-3.5 space-y-2">
-          <div className="text-xs font-semibold text-slate-300">
+          <div className="text-xs font-semibold text-[var(--fs-text-2)]">
             Assembly Tree ({selectedCadModel.assemblyTree.length})
           </div>
-          <div className="space-y-1 text-[11px] font-mono text-slate-300">
+          <div className="space-y-1 text-[11px] font-mono text-[var(--fs-text-2)]">
             {selectedCadModel.assemblyTree.slice(0, 14).map((node) => (
               <div key={node.id} className="flex items-center justify-between gap-2 truncate">
                 <span className="truncate">{node.name}</span>
-                <span className="text-[10px] text-slate-500 shrink-0">{node.type}</span>
+                <span className="text-[10px] text-[var(--fs-text-4)] shrink-0">{node.type}</span>
               </div>
             ))}
           </div>
           {selectedCadModel.metadata.notes.length > 0 && (
-            <div className="pt-2 border-t border-[#2B313C] text-[11px] text-slate-400 space-y-1 leading-relaxed">
+            <div className="pt-2 border-t border-[var(--fs-border)] text-[11px] text-[var(--fs-text-3)] space-y-1 leading-relaxed">
               {selectedCadModel.metadata.notes.map((n, i) => (
                 <p key={i}>{n}</p>
               ))}
             </div>
           )}
         </div>
-      </aside>
+      </div>
     );
   }
 
   if (!component && connection) {
     return (
-      <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full p-4">
-        <h2 className="text-sm font-semibold text-slate-200 mb-1">Wire Connection</h2>
-        <p className="text-xs text-slate-400 mb-4 font-mono">
+      <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col p-4 overflow-y-auto">
+        <h2 className="text-sm font-semibold text-[var(--fs-text-1)] mb-1">Wire Connection</h2>
+        <p className="text-xs text-[var(--fs-text-3)] mb-4 font-mono">
           Port {connection.from_port} → Port {connection.to_port}
         </p>
         <button
           type="button"
           onClick={onDelete}
-          className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition-colors cursor-pointer"
+          className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium rounded-md bg-rose-500/15 text-[var(--fs-err-text)] border border-rose-500/35 hover:bg-rose-500/25 transition-colors cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" />
           Delete Wire
         </button>
-      </aside>
+      </div>
     );
   }
 
   if (!component) {
     return (
-      <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full p-4">
-        <h2 className="text-sm font-semibold text-slate-200 mb-2">Properties</h2>
-        <p className="text-xs text-slate-400 leading-relaxed mb-4">
+      <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col p-4 overflow-y-auto">
+        <h2 className="text-sm font-semibold text-[var(--fs-text-1)] mb-2">Properties</h2>
+        <p className="text-xs text-[var(--fs-text-3)] leading-relaxed mb-4">
           Select a schematic component or an imported 3D CAD model to inspect parameters, kinematics, or live simulation telemetry.
         </p>
-        <div className="border-t border-[#2B313C] pt-3 space-y-2 text-xs text-slate-400">
-          <div className="font-medium text-slate-300">Quick Workflow</div>
-          <p>1. Press <span className="font-mono text-slate-200">F5</span> or click Start to run physics.</p>
-          <p>2. Use <span className="font-mono text-slate-200">Project Files</span> to manage FluidSIM <span className="font-mono text-slate-200">.ct</span> / <span className="font-mono text-slate-200">.prj</span> files &amp; CAD models.</p>
-          <p>3. Click <span className="font-mono text-slate-200">Import CAD</span> for FreeCAD, Fusion 360, SolidWorks, or STEP/STL assemblies.</p>
+        <div className="border-t border-[var(--fs-border)] pt-3 space-y-2 text-xs text-[var(--fs-text-3)]">
+          <div className="font-medium text-[var(--fs-text-2)]">Quick Workflow</div>
+          <p>1. Press <span className="font-mono text-[var(--fs-text-1)]">F5</span> or click Start to run physics.</p>
+          <p>2. Use <span className="font-mono text-[var(--fs-text-1)]">Project Files</span> to manage FluidSIM <span className="font-mono text-[var(--fs-text-1)]">.ct</span> / <span className="font-mono text-[var(--fs-text-1)]">.prj</span> files &amp; CAD models.</p>
+          <p>3. Click <span className="font-mono text-[var(--fs-text-1)]">Import CAD</span> for FreeCAD, Fusion 360, SolidWorks, or STEP/STL assemblies.</p>
         </div>
-      </aside>
+      </div>
     );
   }
 
@@ -345,15 +346,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   const is3Pos = THREE_POS_VALVE_TYPES.has(component.type);
 
   return (
-    <aside className="w-[272px] shrink-0 bg-[#1B1F26] border-l border-[#2B313C] flex flex-col h-full overflow-y-auto">
+    <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col overflow-y-auto">
       {/* Header */}
-      <div className="p-3.5 border-b border-[#2B313C]">
+      <div className="p-3.5 border-b border-[var(--fs-border)]">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-slate-100 truncate">
+            <h2 className="text-sm font-semibold text-[var(--fs-text-1)] truncate">
               {def?.name ?? component.type}
             </h2>
-            <div className="text-[11px] text-slate-500 mt-0.5 capitalize">
+            <div className="text-[11px] text-[var(--fs-text-4)] mt-0.5 capitalize">
               {def?.domain ?? 'fluid'} · {def?.category ?? 'component'}
             </div>
           </div>
@@ -362,7 +363,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               type="button"
               onClick={onRotate}
               title="Rotate 90° (R)"
-              className="p-1.5 rounded bg-[#232933] text-slate-300 hover:bg-[#2F3746] hover:text-white transition-colors cursor-pointer"
+              className="p-1.5 rounded bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated-hover)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
             >
               <RotateCw className="w-3.5 h-3.5" />
             </button>
@@ -370,7 +371,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               type="button"
               onClick={onDelete}
               title="Delete (Del)"
-              className="p-1.5 rounded bg-[#232933] text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer"
+              className="p-1.5 rounded bg-[var(--fs-elevated)] text-[var(--fs-err-text)] hover:bg-rose-500/20 transition-colors cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
             </button>
@@ -381,7 +382,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         {actuatable && (
           <div className="mt-3">
             {is3Pos ? (
-              <div className="grid grid-cols-3 gap-1 p-0.5 bg-[#13161C] rounded-md border border-[#2B313C]">
+              <div className="grid grid-cols-3 gap-1 p-0.5 bg-[var(--fs-input)] rounded-md border border-[var(--fs-border)]">
                 {[
                   { val: 1, label: 'Extend' },
                   { val: 0, label: 'Center' },
@@ -400,7 +401,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                         });
                       }}
                       className={`py-1.5 text-[11px] font-medium rounded transition-colors cursor-pointer ${
-                        active ? 'bg-amber-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                        active ? 'bg-amber-600 text-white' : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                       }`}
                     >
                       {opt.label}
@@ -415,9 +416,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 className={`w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
                   props.actuated
                     ? component.type === 'estop_nc'
-                      ? 'bg-rose-500/20 border-rose-500 text-rose-300'
-                      : 'bg-amber-500/20 border-amber-500 text-amber-300'
-                    : 'bg-[#232933] border-[#333C4A] text-slate-200 hover:border-sky-500'
+                      ? 'bg-rose-500/20 border-rose-500 text-[var(--fs-err-text)]'
+                      : 'bg-amber-500/20 border-amber-500 text-[var(--fs-warn-text)]'
+                    : 'bg-[var(--fs-elevated)] border-[var(--fs-border-strong)] text-[var(--fs-text-1)] hover:border-[var(--fs-accent)]'
                 }`}
               >
                 <Zap className="w-3.5 h-3.5" />
@@ -448,10 +449,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
       {/* Live Simulation Values */}
       {simState && (
-        <div className="p-3.5 border-b border-[#2B313C] bg-[#161A20]">
+        <div className="p-3.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)]">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-semibold text-sky-400">Live Simulation</span>
-            <span className="text-[11px] font-mono text-slate-500">
+            <span className="text-xs font-semibold text-[var(--fs-accent-text)]">Live Simulation</span>
+            <span className="text-[11px] font-mono text-[var(--fs-text-4)]">
               {simRunning ? 'Active' : 'Paused'}
             </span>
           </div>
@@ -583,7 +584,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <div className="space-y-1.5 pt-0.5">
                     <LiveRow label="Scan Cycles" value={String(simState.plcScanCount ?? 0)} />
                     <div>
-                      <div className="text-[10px] text-slate-500 mb-1">Inputs (I0.0–I0.7)</div>
+                      <div className="text-[10px] text-[var(--fs-text-4)] mb-1">Inputs (I0.0–I0.7)</div>
                       <div className="grid grid-cols-8 gap-1">
                         {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => {
                           const on = Boolean(simState.plcInputs?.[pin]);
@@ -593,8 +594,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                               title={`${pin}: ${on ? 'HIGH' : 'LOW'}`}
                               className={`text-center py-0.5 rounded text-[9px] font-mono ${
                                 on
-                                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/50'
-                                  : 'bg-[#101318] text-slate-600 border border-[#252B36]'
+                                  ? 'bg-emerald-500/25 text-[var(--fs-ok-text)] border border-emerald-500/50'
+                                  : 'bg-[var(--fs-input)] text-[var(--fs-text-4)] border border-[var(--fs-border)]'
                               }`}
                             >
                               {pin.slice(-1)}
@@ -604,7 +605,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-slate-500 mb-1">Outputs (Q0.0–Q0.7)</div>
+                      <div className="text-[10px] text-[var(--fs-text-4)] mb-1">Outputs (Q0.0–Q0.7)</div>
                       <div className="grid grid-cols-8 gap-1">
                         {['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7'].map((pin) => {
                           const on = Boolean(simState.plcOutputs?.[pin]);
@@ -614,8 +615,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                               title={`${pin}: ${on ? 'HIGH' : 'LOW'}`}
                               className={`text-center py-0.5 rounded text-[9px] font-mono ${
                                 on
-                                  ? 'bg-amber-500/25 text-amber-300 border border-amber-500/50'
-                                  : 'bg-[#101318] text-slate-600 border border-[#252B36]'
+                                  ? 'bg-amber-500/25 text-[var(--fs-warn-text)] border border-amber-500/50'
+                                  : 'bg-[var(--fs-input)] text-[var(--fs-text-4)] border border-[var(--fs-border)]'
                               }`}
                             >
                               {pin.slice(-1)}
@@ -633,12 +634,12 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <LiveRow label="Current" value={`${simState.currentA.toFixed(2)} A`} />
                 )}
                 {simState.shortCircuit && (
-                  <div className="text-[11px] font-mono font-semibold text-rose-400 bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
+                  <div className="text-[11px] font-mono font-semibold text-[var(--fs-err-text)] bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
                     SHORT CIRCUIT DETECTED
                   </div>
                 )}
                 {simState.blown && (
-                  <div className="text-[11px] font-mono font-semibold text-rose-400 bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
+                  <div className="text-[11px] font-mono font-semibold text-[var(--fs-err-text)] bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
                     FUSE BLOWN (Reset F7)
                   </div>
                 )}
@@ -655,14 +656,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       )}
 
       {/* Geometry & Identity */}
-      <div className="p-3.5 border-b border-[#2B313C] space-y-2.5">
-        <div className="text-xs font-semibold text-slate-300">Geometry</div>
+      <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2.5">
+        <div className="text-xs font-semibold text-[var(--fs-text-2)]">Geometry</div>
         <FieldRow label="Name">
           <input
             type="text"
             value={component.name}
             onChange={(e) => onUpdateField(component.id, 'name', e.target.value)}
-            className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+            className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
           />
         </FieldRow>
         <div className="grid grid-cols-2 gap-2">
@@ -694,8 +695,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   onClick={() => onUpdateField(component.id, 'rotation', deg)}
                   className={`py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer ${
                     normRot === deg
-                      ? 'bg-sky-600/20 border-sky-500 text-sky-300'
-                      : 'bg-[#13161C] border-[#2E3542] text-slate-400 hover:text-slate-200'
+                      ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] text-[var(--fs-accent-text)]'
+                      : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                   }`}
                 >
                   {deg}°
@@ -708,7 +709,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
       {/* Type-Specific Parameters */}
       <div className="p-3.5 space-y-2.5">
-        <div className="text-xs font-semibold text-slate-300">Parameters</div>
+        <div className="text-xs font-semibold text-[var(--fs-text-2)]">Parameters</div>
 
         {PRESSURE_SOURCE_TYPES.has(component.type) && (
           <>
@@ -739,6 +740,21 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               step={5}
               onChange={(v) => onUpdateProperty(component.id, 'flow_rate', v)}
             />
+            <FieldRow label="PLC Output Map">
+              <select
+                aria-label="PLC Output Map"
+                value={String(props.plc_output ?? '')}
+                onChange={(e) => onUpdateProperty(component.id, 'plc_output', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="">Unassigned</option>
+                {PLC_DO_CHANNELS.map((pin) => (
+                  <option key={pin} value={pin}>
+                    {pin}
+                  </option>
+                ))}
+              </select>
+            </FieldRow>
           </>
         )}
 
@@ -759,7 +775,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   value={String(props.tag ?? '')}
                   placeholder="e.g. 1A1"
                   onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 />
               </FieldRow>
               <FieldRow label="3D Body Material">
@@ -773,7 +789,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       aria-label="Cylinder 3D material"
                       value={activeMaterialId}
                       onChange={(e) => onUpdateProperty(component.id, 'material', e.target.value)}
-                      className="flex-1 bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500 cursor-pointer"
+                      className="flex-1 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
                     >
                       {CYLINDER_MATERIAL_OPTIONS.map((opt) => (
                         <option key={opt.id} value={opt.id}>
@@ -869,7 +885,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 value={String(props.solenoid_a ?? '')}
                 placeholder="e.g. Y1"
                 onChange={(e) => onUpdateProperty(component.id, 'solenoid_a', e.target.value)}
-                className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               />
             </FieldRow>
             {(THREE_POS_VALVE_TYPES.has(component.type) || BISTABLE_VALVE_TYPES.has(component.type)) && (
@@ -879,16 +895,50 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   value={String(props.solenoid_b ?? '')}
                   placeholder="e.g. Y2"
                   onChange={(e) => onUpdateProperty(component.id, 'solenoid_b', e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 />
               </FieldRow>
             )}
+            <div className="grid grid-cols-2 gap-2">
+              <FieldRow label="PLC Out A">
+                <select
+                  aria-label="PLC Out A"
+                  value={String(props.plc_output ?? '')}
+                  onChange={(e) => onUpdateProperty(component.id, 'plc_output', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="">Auto (Q0.0)</option>
+                  {PLC_DO_CHANNELS.map((pin) => (
+                    <option key={pin} value={pin}>
+                      {pin}
+                    </option>
+                  ))}
+                </select>
+              </FieldRow>
+              {(THREE_POS_VALVE_TYPES.has(component.type) || BISTABLE_VALVE_TYPES.has(component.type)) && (
+                <FieldRow label="PLC Out B">
+                  <select
+                    aria-label="PLC Out B"
+                    value={String(props.plc_output_b ?? '')}
+                    onChange={(e) => onUpdateProperty(component.id, 'plc_output_b', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  >
+                    <option value="">Auto (Q0.1)</option>
+                    {PLC_DO_CHANNELS.map((pin) => (
+                      <option key={pin} value={pin}>
+                        {pin}
+                      </option>
+                    ))}
+                  </select>
+                </FieldRow>
+              )}
+            </div>
             {THREE_POS_VALVE_TYPES.has(component.type) && (
               <FieldRow label="Center Configuration">
                 <select
                   value={String(props.center_type ?? 'closed')}
                   onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 >
                   <option value="closed">Closed Center (All Blocked)</option>
                   <option value="open">Open Center (P, A, B → T)</option>
@@ -935,14 +985,31 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               onChange={(v) => onUpdateProperty(component.id, 'set_pressure', v)}
             />
             {component.type === 'pressure_switch' && (
-              <NumberRow
-                label="Hysteresis (bar)"
-                value={Number(props.hysteresis ?? 5)}
-                min={0.5}
-                max={50}
-                step={0.5}
-                onChange={(v) => onUpdateProperty(component.id, 'hysteresis', v)}
-              />
+              <>
+                <NumberRow
+                  label="Hysteresis (bar)"
+                  value={Number(props.hysteresis ?? 5)}
+                  min={0.5}
+                  max={50}
+                  step={0.5}
+                  onChange={(v) => onUpdateProperty(component.id, 'hysteresis', v)}
+                />
+                <FieldRow label="PLC Input Map">
+                  <select
+                    aria-label="Pressure Switch PLC Input Map"
+                    value={String(props.plc_input ?? '')}
+                    onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  >
+                    <option value="">Unassigned</option>
+                    {PLC_DI_CHANNELS.map((pin) => (
+                      <option key={pin} value={pin}>
+                        {pin}
+                      </option>
+                    ))}
+                  </select>
+                </FieldRow>
+              </>
             )}
           </>
         )}
@@ -1003,21 +1070,21 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         )}
 
         {(component.type === 'throttle' || component.type === 'one_way_flow_control') && (
-          <div className="space-y-1">
-            <div className="flex justify-between text-xs">
-              <span className="text-slate-400">Throttle Opening</span>
-              <span className="font-mono tabular-nums text-slate-200">{Number(props.opening ?? 50)}%</span>
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-[var(--fs-text-3)]">Throttle Opening</span>
+                <span className="font-mono tabular-nums text-[var(--fs-text-1)]">{Number(props.opening ?? 50)}%</span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={100}
+                step={5}
+                value={Number(props.opening ?? 50)}
+                onChange={(e) => onUpdateProperty(component.id, 'opening', Number(e.target.value))}
+                className="w-full accent-sky-500 cursor-pointer"
+              />
             </div>
-            <input
-              type="range"
-              min={5}
-              max={100}
-              step={5}
-              value={Number(props.opening ?? 50)}
-              onChange={(e) => onUpdateProperty(component.id, 'opening', Number(e.target.value))}
-              className="w-full accent-sky-500 cursor-pointer"
-            />
-          </div>
         )}
 
         {(component.type === 'pressure_gauge' || component.type === 'bourdon_gauge') && (
@@ -1057,7 +1124,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   aria-label="Reed Contact Type"
                   value={component.type}
                   onChange={(e) => onChangeComponentType(component.id, e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 >
                   <option value="limit_switch_no">Normally Open (NO · a1)</option>
                   <option value="limit_switch_nc">Normally Closed (NC · a0)</option>
@@ -1071,7 +1138,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   value={String(props.tag ?? 'a0')}
                   placeholder="e.g. a0, a1"
                   onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 />
               </FieldRow>
               <FieldRow label="Linked Cylinder">
@@ -1080,14 +1147,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   value={String(props.cylinder_tag ?? '1A1')}
                   placeholder="e.g. 1A1"
                   onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 />
               </FieldRow>
             </div>
             <div className="space-y-1">
               <div className="flex justify-between text-xs">
-                <span className="text-slate-400">Trigger Position</span>
-                <span className="font-mono tabular-nums text-slate-200">
+                <span className="text-[var(--fs-text-3)]">Trigger Position</span>
+                <span className="font-mono tabular-nums text-[var(--fs-text-1)]">
                   {Math.round(Number(props.trigger_pos ?? 0) * 100)}%
                 </span>
               </div>
@@ -1114,7 +1181,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <select
                   value={String(props.plc_input ?? '')}
                   onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 >
                   <option value="">Auto (a0/a1)</option>
                   {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => (
@@ -1131,7 +1198,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 value={String(props.spec_note ?? def?.meta?.spec ?? '')}
                 placeholder="e.g. 2-Wire NO · Reed"
                 onChange={(e) => onUpdateProperty(component.id, 'spec_note', e.target.value)}
-                className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-2)] focus:outline-none focus:border-[var(--fs-accent)]"
               />
             </FieldRow>
           </>
@@ -1154,7 +1221,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     aria-label="Sensor Type"
                     value={component.type}
                     onChange={(e) => onChangeComponentType(component.id, e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   >
                     <option value="inductive_sensor">Inductive Proximity</option>
                     <option value="capacitive_sensor">Capacitive Proximity</option>
@@ -1169,7 +1236,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   value={String(props.tag ?? 'B1')}
                   placeholder="e.g. B1"
                   onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 />
               </FieldRow>
               <div className="grid grid-cols-2 gap-2">
@@ -1177,7 +1244,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <select
                     value={String(props.output_type ?? 'PNP')}
                     onChange={(e) => onUpdateProperty(component.id, 'output_type', e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   >
                     <option value="PNP">PNP (Source)</option>
                     <option value="NPN">NPN (Sink)</option>
@@ -1187,7 +1254,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <select
                     value={String(props.contact_mode ?? 'NO')}
                     onChange={(e) => onUpdateProperty(component.id, 'contact_mode', e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   >
                     <option value="NO">NO (Light-ON)</option>
                     <option value="NC">NC (Dark-ON)</option>
@@ -1214,8 +1281,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               </div>
               <div className="space-y-1">
                 <div className="flex justify-between text-[11px]">
-                  <span className="text-slate-400">Sweep Target Distance</span>
-                  <span className="font-mono tabular-nums text-sky-300">
+                  <span className="text-[var(--fs-text-3)]">Sweep Target Distance</span>
+                  <span className="font-mono tabular-nums text-[var(--fs-accent-text)]">
                     {Number(props.target_distance_mm ?? 20).toFixed(1)} mm
                   </span>
                 </div>
@@ -1243,7 +1310,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <select
                     value={String(props.target_material ?? 'steel')}
                     onChange={(e) => onUpdateProperty(component.id, 'target_material', e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   >
                     <option value="steel">Steel (Fe360 · 1.0x)</option>
                     <option value="aluminum">Aluminum (0.4x / Dielectric)</option>
@@ -1273,7 +1340,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <select
                     value={String(props.optical_mode ?? 'diffuse')}
                     onChange={(e) => onUpdateProperty(component.id, 'optical_mode', e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   >
                     <option value="diffuse">Diffuse Reflective</option>
                     <option value="retroreflective">Retroreflective (2x Range)</option>
@@ -1325,7 +1392,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <select
                     value={String(props.plc_input ?? '')}
                     onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   >
                     <option value="">Auto (I0.4–I0.7)</option>
                     {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => (
@@ -1341,7 +1408,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     value={String(props.cylinder_tag ?? '')}
                     placeholder="Optional (1A1)"
                     onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
-                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   />
                 </FieldRow>
               </div>
@@ -1371,7 +1438,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   value={String(props.spec_note ?? def?.meta?.spec ?? '')}
                   placeholder="Custom spec or sensor note"
                   onChange={(e) => onUpdateProperty(component.id, 'spec_note', e.target.value)}
-                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-2)] focus:outline-none focus:border-[var(--fs-accent)]"
                 />
               </FieldRow>
             </>
@@ -1394,7 +1461,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             <select
               value={String(props.logic ?? 'AND')}
               onChange={(e) => onUpdateProperty(component.id, 'logic', e.target.value)}
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
             >
               <option value="AND">AND (I1 &amp; I2)</option>
               <option value="OR">OR (I1 | I2)</option>
@@ -1409,15 +1476,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPlcEditor(component.id)}
-                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/50 text-sky-300 transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold bg-[var(--fs-accent-soft)] hover:opacity-90 border border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] transition-colors cursor-pointer"
               >
                 <Cpu className="w-3.5 h-3.5" />
                 <span>Open PLC Ladder / ST Editor</span>
               </button>
             )}
-            <p className="text-[11px] text-slate-400 leading-relaxed">
-              Wire inputs <span className="font-mono text-slate-200">I0.0–I0.7</span> and outputs{' '}
-              <span className="font-mono text-slate-200">Q0.0–Q0.7</span> to +24V/0V rails, reed sensors, and solenoids.
+            <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
+              Wire inputs <span className="font-mono text-[var(--fs-text-1)]">I0.0–I0.7</span> and outputs{' '}
+              <span className="font-mono text-[var(--fs-text-1)]">Q0.0–Q0.7</span> to +24V/0V rails, reed sensors, and solenoids.
             </p>
           </div>
         )}
@@ -1440,7 +1507,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               value={String(props.tag ?? (component.type === 'solenoid' ? 'Y1' : 'K1'))}
               placeholder={component.type === 'solenoid' ? 'Y1' : 'K1'}
               onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-              className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
             />
           </FieldRow>
         )}
@@ -1448,16 +1515,33 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         {(component.type === 'lamp' ||
           component.type === 'solenoid' ||
           component.type === 'relay') && (
-          <NumberRow
-            label="Load Resistance (Ω)"
-            value={Number(
-              props.resistance ?? (component.type === 'solenoid' ? 24 : component.type === 'relay' ? 120 : 48)
-            )}
-            min={1}
-            max={10000}
-            step={1}
-            onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
-          />
+          <>
+            <NumberRow
+              label="Load Resistance (Ω)"
+              value={Number(
+                props.resistance ?? (component.type === 'solenoid' ? 24 : component.type === 'relay' ? 120 : 48)
+              )}
+              min={1}
+              max={10000}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+            />
+            <FieldRow label="PLC Output Map">
+              <select
+                aria-label="Actuator PLC Output Map"
+                value={String(props.plc_output ?? '')}
+                onChange={(e) => onUpdateProperty(component.id, 'plc_output', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="">Unassigned</option>
+                {PLC_DO_CHANNELS.map((pin) => (
+                  <option key={pin} value={pin}>
+                    {pin}
+                  </option>
+                ))}
+              </select>
+            </FieldRow>
+          </>
         )}
 
         {component.type === 'fuse' && (
@@ -1472,13 +1556,30 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         )}
 
         {INTERACTIVE_SWITCH_TYPES.has(component.type) && (
-          <p className="text-[11px] text-slate-400 leading-relaxed">
-            {component.type === 'estop_nc'
-              ? 'Normally-closed latching emergency stop. Use the button above or double-click on the canvas to press or twist-reset.'
-              : component.type === 'switch_push_nc'
-                ? 'Normally-closed pushbutton contact. Opens the circuit while actuated.'
-                : 'Manual electrical contact. Click the toggle button above or double-click on the canvas to change state.'}
-          </p>
+          <>
+            <FieldRow label="PLC Input Map">
+              <select
+                aria-label="Switch PLC Input Map"
+                value={String(props.plc_input ?? '')}
+                onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="">Auto ({component.type === 'estop_nc' ? 'I0.1' : 'I0.0'})</option>
+                {PLC_DI_CHANNELS.map((pin) => (
+                  <option key={pin} value={pin}>
+                    {pin}
+                  </option>
+                ))}
+              </select>
+            </FieldRow>
+            <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
+              {component.type === 'estop_nc'
+                ? 'Normally-closed latching emergency stop. Use the button above or double-click on the canvas to press or twist-reset.'
+                : component.type === 'switch_push_nc'
+                  ? 'Normally-closed pushbutton contact. Opens the circuit while actuated.'
+                  : 'Manual electrical contact. Click the toggle button above or double-click on the canvas to change state.'}
+            </p>
+          </>
         )}
 
         {!PRESSURE_SOURCE_TYPES.has(component.type) &&
@@ -1510,16 +1611,16 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type !== 'timer' &&
           component.type !== 'plc' &&
           component.type !== 'plc_8i8o' && (
-            <p className="text-xs text-slate-500">No configurable parameters for this component.</p>
+            <p className="text-xs text-[var(--fs-text-4)]">No configurable parameters for this component.</p>
           )}
       </div>
-    </aside>
+    </div>
   );
 };
 
 const FieldRow: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <label className="block space-y-1">
-    <span className="text-[11px] text-slate-400">{label}</span>
+    <span className="text-[11px] text-[var(--fs-text-3)]">{label}</span>
     {children}
   </label>
 );
@@ -1577,9 +1678,9 @@ const NumberRow: React.FC<{
             onChange(parsed);
           }
         }}
-        className={`w-full bg-[#13161C] border border-[#2E3542] rounded ${
+        className={`w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded ${
           compact ? 'px-1.5' : 'px-2'
-        } py-1 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-sky-500`}
+        } py-1 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]`}
       />
     </FieldRow>
   );
@@ -1591,7 +1692,7 @@ const CheckboxRow: React.FC<{
   onChange: (v: boolean) => void;
 }> = ({ label, checked, onChange }) => (
   <label className="flex items-center justify-between py-1 cursor-pointer">
-    <span className="text-xs text-slate-300">{label}</span>
+    <span className="text-xs text-[var(--fs-text-2)]">{label}</span>
     <input
       type="checkbox"
       checked={checked}
@@ -1603,7 +1704,7 @@ const CheckboxRow: React.FC<{
 
 const LiveRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div className="flex items-center justify-between">
-    <span className="text-slate-400">{label}</span>
-    <span className="font-mono tabular-nums font-medium text-slate-100">{value}</span>
+    <span className="text-[var(--fs-text-3)]">{label}</span>
+    <span className="font-mono tabular-nums font-medium text-[var(--fs-text-1)]">{value}</span>
   </div>
 );

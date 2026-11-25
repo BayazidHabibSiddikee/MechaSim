@@ -1,0 +1,362 @@
+import { SimMode, SimulationSnapshot } from '../types/circuit';
+
+export type ConnectionSimState = SimulationSnapshot['connectionStates'][string];
+
+export type ConnectionVisualCategory =
+  | 'idle'
+  | 'fluid_pressurized'
+  | 'fluid_drain_flow'
+  | 'electrical_live'
+  | 'electrical_heavy'
+  | 'electrical_surge'
+  | 'digital_high';
+
+export interface ConnectionVisualProfile {
+  category: ConnectionVisualCategory;
+  /** Compact discrete state key used to detect visual transitions when state changes */
+  stateKey: string;
+  /** Normalized intensity [0..1] from pressure (fluid) or current/voltage (electrical/digital) */
+  intensity: number;
+  /** Normalized flow speed intensity [0..1] from flowLpm or currentA */
+  flowRatio: number;
+  /** Primary SVG stroke color interpolated by pressure or current intensity */
+  baseStroke: string;
+  /** Moving dash tracer color along the energized/flowing line */
+  pulseStroke: string;
+  /** Soft halo stroke color behind active wires */
+  haloStroke: string;
+  /** Base opacity of the halo pulse (scales with intensity) */
+  haloOpacity: number;
+  /** Core stroke width in scene px (scales with selection & intensity) */
+  strokeWidth: number;
+  /** True when moving flow/current dashes should animate along the wire */
+  shouldAnimateFlow: boolean;
+  /** True when an energized pressure/voltage aura pulse should animate */
+  shouldPulseAura: boolean;
+  /** Animation cycle period in seconds for dash flow (shorter = faster flow) */
+  flowDurationSec: number;
+  /** Animation cycle period in seconds for halo breathing pulse (shorter = higher intensity) */
+  pulseDurationSec: number;
+  /** SVG stroke-dasharray string tuned to the domain */
+  dashArray: string;
+  /** Compact human-readable live telemetry string when simulated */
+  telemetryText: string | null;
+}
+
+function clamp01(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(1, v));
+}
+
+function lerpChannel(a: number, b: number, t: number): number {
+  return Math.round(a + (b - a) * clamp01(t));
+}
+
+/** Smoothly linearly interpolates between two #RRGGBB hex colors. */
+export function interpolateHexColor(hexA: string, hexB: string, t: number): string {
+  const cleanA = hexA.replace('#', '');
+  const cleanB = hexB.replace('#', '');
+  if (cleanA.length !== 6 || cleanB.length !== 6) return hexA;
+  const rA = parseInt(cleanA.slice(0, 2), 16);
+  const gA = parseInt(cleanA.slice(2, 4), 16);
+  const bA = parseInt(cleanA.slice(4, 6), 16);
+  const rB = parseInt(cleanB.slice(0, 2), 16);
+  const gB = parseInt(cleanB.slice(2, 4), 16);
+  const bB = parseInt(cleanB.slice(4, 6), 16);
+  const toHex = (n: number) => n.toString(16).padStart(2, '0');
+  return `#${toHex(lerpChannel(rA, rB, t))}${toHex(lerpChannel(gA, gB, t))}${toHex(lerpChannel(bA, bB, t))}`;
+}
+
+/** Multi-stop gradient color interpolation across sorted stops `[t, hex]`. */
+function sampleGradient(stops: ReadonlyArray<readonly [number, string]>, t: number): string {
+  const clamped = clamp01(t);
+  if (clamped <= stops[0][0]) return stops[0][1];
+  for (let i = 1; i < stops.length; i++) {
+    const [t1, c1] = stops[i];
+    if (clamped <= t1) {
+      const [t0, c0] = stops[i - 1];
+      const localT = t1 === t0 ? 0 : (clamped - t0) / (t1 - t0);
+      return interpolateHexColor(c0, c1, localT);
+    }
+  }
+  return stops[stops.length - 1][1];
+}
+
+const FLUID_PRESSURE_STOPS: ReadonlyArray<readonly [number, string]> = [
+  [0.0, '#38BDF8'], // Low pressurized pilot / bleed
+  [0.38, '#0284C7'], // Nominal hydraulic/pneumatic supply
+  [0.78, '#1D4ED8'], // High working load pressure
+  [1.0, '#7C3AED'], // Peak / relief threshold pressure
+];
+
+const ELECTRICAL_CURRENT_STOPS: ReadonlyArray<readonly [number, string]> = [
+  [0.0, '#EAB308'], // Voltage present / micro-current standby
+  [0.35, '#F59E0B'], // Normal coil/lamp load current
+  [0.72, '#EA580C'], // Heavy inductive load current
+  [1.0, '#DC2626'], // High-current / near-fault surge
+];
+
+/**
+ * Derives dynamic color, stroke thickness, pulse cycle speed, and flow dash velocity
+ * from live fluid pressure/flow or electrical current/voltage telemetry.
+ */
+export function computeConnectionVisualProfile(
+  connState: ConnectionSimState | undefined,
+  options: { selected?: boolean; simMode?: SimMode } = {}
+): ConnectionVisualProfile {
+  const selected = Boolean(options.selected);
+  const simMode = options.simMode ?? 'hydraulic';
+
+  if (!connState) {
+    return {
+      category: 'idle',
+      stateKey: 'idle',
+      intensity: 0,
+      flowRatio: 0,
+      baseStroke: selected ? '#0284C7' : '#334155',
+      pulseStroke: '#7DD3FC',
+      haloStroke: '#0284C7',
+      haloOpacity: selected ? 0.2 : 0,
+      strokeWidth: selected ? 2.8 : 1.9,
+      shouldAnimateFlow: false,
+      shouldPulseAura: false,
+      flowDurationSec: 1.0,
+      pulseDurationSec: 2.0,
+      dashArray: '8 5',
+      telemetryText: null,
+    };
+  }
+
+  // 1. Fluid Domain (Hydraulic / Pneumatic lines)
+  if (connState.domain === 'fluid') {
+    const pressureBar = Math.max(0, connState.pressureBar ?? 0);
+    const flowLpm = Math.max(0, connState.flowLpm ?? 0);
+    const refMaxPressure = simMode === 'pneumatic' ? 8 : 160;
+    const refMaxFlow = simMode === 'pneumatic' ? 250 : 40;
+    const pressureNorm = clamp01(pressureBar / refMaxPressure);
+    const overpressure = pressureBar > refMaxPressure * 1.15;
+    const flowRatio = clamp01(flowLpm / refMaxFlow);
+    const isPressurized = connState.energized || pressureBar > 0.5;
+    const isDrainFlow = !isPressurized && connState.flowing;
+
+    if (isPressurized) {
+      const baseStroke = selected
+        ? '#0369A1'
+        : overpressure
+          ? '#DC2626'
+          : sampleGradient(FLUID_PRESSURE_STOPS, pressureNorm);
+      const pulseStroke = overpressure
+        ? '#FED7AA'
+        : interpolateHexColor('#BAE6FD', '#67E8F9', pressureNorm);
+      const haloStroke = overpressure ? '#EF4444' : baseStroke;
+      const intensity = Math.max(0.2, pressureNorm);
+      const flowDurationSec = Number((1.15 - flowRatio * 0.85).toFixed(2)); // 1.15s -> 0.30s
+      const pulseDurationSec = Number((2.0 - intensity * 1.15).toFixed(2)); // 2.0s -> 0.85s
+
+      return {
+        category: 'fluid_pressurized',
+        stateKey: overpressure
+          ? 'fluid_overpressure'
+          : pressureNorm >= 0.72
+            ? 'fluid_high'
+            : 'fluid_pressurized',
+        intensity,
+        flowRatio,
+        baseStroke,
+        pulseStroke,
+        haloStroke,
+        haloOpacity: Number((0.16 + intensity * 0.24).toFixed(2)),
+        strokeWidth: Number(((selected ? 3.1 : 2.5) + intensity * 0.85).toFixed(2)),
+        shouldAnimateFlow: Boolean(connState.flowing),
+        shouldPulseAura: true,
+        flowDurationSec,
+        pulseDurationSec,
+        dashArray: '10 6',
+        telemetryText: `${pressureBar.toFixed(1)} bar · ${flowLpm.toFixed(1)} L/min`,
+      };
+    }
+
+    if (isDrainFlow) {
+      const flowDurationSec = Number((1.2 - flowRatio * 0.85).toFixed(2));
+      return {
+        category: 'fluid_drain_flow',
+        stateKey: 'fluid_drain_flow',
+        intensity: Math.max(0.18, flowRatio * 0.6),
+        flowRatio,
+        baseStroke: selected ? '#0284C7' : '#0D9488',
+        pulseStroke: '#99F6E4',
+        haloStroke: '#14B8A6',
+        haloOpacity: Number((0.12 + flowRatio * 0.16).toFixed(2)),
+        strokeWidth: selected ? 2.8 : 2.35,
+        shouldAnimateFlow: true,
+        shouldPulseAura: false,
+        flowDurationSec,
+        pulseDurationSec: 1.7,
+        dashArray: '8 6',
+        telemetryText: `${pressureBar.toFixed(1)} bar · ${flowLpm.toFixed(1)} L/min`,
+      };
+    }
+
+    return {
+      category: 'idle',
+      stateKey: 'idle',
+      intensity: 0,
+      flowRatio: 0,
+      baseStroke: selected ? '#0284C7' : '#334155',
+      pulseStroke: '#7DD3FC',
+      haloStroke: '#0284C7',
+      haloOpacity: selected ? 0.18 : 0,
+      strokeWidth: selected ? 2.8 : 1.9,
+      shouldAnimateFlow: false,
+      shouldPulseAura: false,
+      flowDurationSec: 1.0,
+      pulseDurationSec: 2.0,
+      dashArray: '10 6',
+      telemetryText: `${pressureBar.toFixed(1)} bar · 0.0 L/min`,
+    };
+  }
+
+  // 2. Digital Logic Domain (PLC inputs / logic gates)
+  if (connState.domain === 'digital') {
+    if (connState.energized) {
+      return {
+        category: 'digital_high',
+        stateKey: 'digital_high',
+        intensity: 0.72,
+        flowRatio: 0.55,
+        baseStroke: selected ? '#047857' : '#059669',
+        pulseStroke: '#A7F3D0',
+        haloStroke: '#10B981',
+        haloOpacity: 0.26,
+        strokeWidth: selected ? 2.9 : 2.5,
+        shouldAnimateFlow: true,
+        shouldPulseAura: true,
+        flowDurationSec: 0.72,
+        pulseDurationSec: 1.25,
+        dashArray: '5 6',
+        telemetryText: 'LOGIC HIGH (24V)',
+      };
+    }
+
+    return {
+      category: 'idle',
+      stateKey: 'idle',
+      intensity: 0,
+      flowRatio: 0,
+      baseStroke: selected ? '#0284C7' : '#334155',
+      pulseStroke: '#A7F3D0',
+      haloStroke: '#10B981',
+      haloOpacity: selected ? 0.18 : 0,
+      strokeWidth: selected ? 2.8 : 1.9,
+      shouldAnimateFlow: false,
+      shouldPulseAura: false,
+      flowDurationSec: 1.0,
+      pulseDurationSec: 2.0,
+      dashArray: '5 6',
+      telemetryText: 'LOGIC LOW (0V)',
+    };
+  }
+
+  // 3. Electrical Power & Control Domain (24V DC rails, coils, relays, switches)
+  const currentA = Math.max(0, connState.currentA ?? 0);
+  const currentNorm = clamp01(currentA / 2.5);
+  const hasCurrent = currentA > 0.005;
+  const isSurge = currentA >= 3.5;
+
+  if (connState.energized || hasCurrent) {
+    const baseStroke = selected
+      ? '#B45309'
+      : isSurge
+        ? '#DC2626'
+        : sampleGradient(ELECTRICAL_CURRENT_STOPS, currentNorm);
+    const pulseStroke = isSurge
+      ? '#FECACA'
+      : interpolateHexColor('#FEF08A', '#FDBA74', currentNorm);
+    const intensity = isSurge ? 1 : Math.max(hasCurrent ? 0.28 : 0.16, currentNorm);
+    const flowRatio = isSurge ? 1 : clamp01(currentA / 2.0);
+    const flowDurationSec = Number((1.15 - flowRatio * 0.87).toFixed(2)); // 1.15s -> 0.28s
+    const pulseDurationSec = Number((2.1 - intensity * 1.35).toFixed(2)); // 2.1s -> 0.75s
+
+    return {
+      category: isSurge
+        ? 'electrical_surge'
+        : currentNorm >= 0.55
+          ? 'electrical_heavy'
+          : 'electrical_live',
+      stateKey: isSurge
+        ? 'electrical_surge'
+        : hasCurrent
+          ? currentNorm >= 0.55
+            ? 'electrical_heavy'
+            : 'electrical_flowing'
+          : 'electrical_energized',
+      intensity,
+      flowRatio,
+      baseStroke,
+      pulseStroke,
+      haloStroke: baseStroke,
+      haloOpacity: Number((0.15 + intensity * 0.28).toFixed(2)),
+      strokeWidth: Number(((selected ? 3.0 : 2.4) + intensity * 0.9).toFixed(2)),
+      shouldAnimateFlow: Boolean(connState.flowing || hasCurrent),
+      shouldPulseAura: true,
+      flowDurationSec,
+      pulseDurationSec,
+      dashArray: isSurge ? '10 5' : '6 7',
+      telemetryText: `${connState.energized ? '24V' : '0V'} · ${currentA.toFixed(2)} A`,
+    };
+  }
+
+  return {
+    category: 'idle',
+    stateKey: 'idle',
+    intensity: 0,
+    flowRatio: 0,
+    baseStroke: selected ? '#0284C7' : '#334155',
+    pulseStroke: '#FEF08A',
+    haloStroke: '#D97706',
+    haloOpacity: selected ? 0.18 : 0,
+    strokeWidth: selected ? 2.8 : 1.9,
+    shouldAnimateFlow: false,
+    shouldPulseAura: false,
+    flowDurationSec: 1.0,
+    pulseDurationSec: 2.0,
+    dashArray: '6 7',
+    telemetryText: '0V · 0.00 A',
+  };
+}
+
+/** Returns the geometric midpoint along a multi-segment polyline. */
+export function getPolylineMidpoint(points: ReadonlyArray<{ x: number; y: number }>): { x: number; y: number } | null {
+  if (points.length === 0) return null;
+  if (points.length === 1) return { x: points[0].x, y: points[0].y };
+
+  let totalLen = 0;
+  const segLens: number[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const len = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    segLens.push(len);
+    totalLen += len;
+  }
+
+  if (totalLen <= 1e-6) {
+    return { x: points[0].x, y: points[0].y };
+  }
+
+  const target = totalLen / 2;
+  let acc = 0;
+  for (let i = 0; i < segLens.length; i++) {
+    const segLen = segLens[i];
+    if (acc + segLen >= target && segLen > 0) {
+      const ratio = (target - acc) / segLen;
+      return {
+        x: points[i].x + (points[i + 1].x - points[i].x) * ratio,
+        y: points[i].y + (points[i + 1].y - points[i].y) * ratio,
+      };
+    }
+    acc += segLen;
+  }
+
+  const last = points[points.length - 1];
+  return { x: last.x, y: last.y };
+}
+
