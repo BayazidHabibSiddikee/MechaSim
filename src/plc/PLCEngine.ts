@@ -124,12 +124,21 @@ export class PLCEngine {
         // 5V..15V hysteresis deadband preserves previous logical state
       }
     }
-    // Also sample any extra dynamic input keys beyond initial count
+    // Also sample any extra dynamic input keys beyond initial count with forces & hysteresis
     for (const [key, v] of Object.entries(analogInputsV)) {
       if (key.startsWith('I') && !(key in this.memory.I)) {
-        if (v >= 15) this.memory.I[key] = true;
-        else if (v <= 5) this.memory.I[key] = false;
-        else this.memory.I[key] = false;
+        const forced = this.forces[key];
+        if (forced === 'FORCE_1') {
+          this.memory.I[key] = true;
+        } else if (forced === 'FORCE_0') {
+          this.memory.I[key] = false;
+        } else if (v >= 15) {
+          this.memory.I[key] = true;
+        } else if (v <= 5) {
+          this.memory.I[key] = false;
+        } else if (!(key in this.memory.I)) {
+          this.memory.I[key] = false;
+        }
       }
     }
     // Apply forces to internal markers M0.x
@@ -199,15 +208,16 @@ export class PLCEngine {
       }
 
       case 'TON': {
+        const presetMs = Math.max(10, node.presetMs);
         const existing = this.memory.T[node.address] ?? {
           elapsedMs: 0,
-          presetMs: node.presetMs,
+          presetMs,
           q: false,
         };
-        existing.presetMs = node.presetMs;
+        existing.presetMs = presetMs;
         if (powerIn) {
-          existing.elapsedMs = Math.min(node.presetMs, existing.elapsedMs + dtMs);
-          existing.q = existing.elapsedMs >= node.presetMs;
+          existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
+          existing.q = existing.elapsedMs >= presetMs;
         } else {
           existing.elapsedMs = 0;
           existing.q = false;
@@ -218,18 +228,19 @@ export class PLCEngine {
       }
 
       case 'TOF': {
+        const presetMs = Math.max(10, node.presetMs);
         const existing = this.memory.T[node.address] ?? {
           elapsedMs: 0,
-          presetMs: node.presetMs,
+          presetMs,
           q: false,
         };
-        existing.presetMs = node.presetMs;
+        existing.presetMs = presetMs;
         if (powerIn) {
           existing.elapsedMs = 0;
           existing.q = true;
         } else if (existing.q) {
-          existing.elapsedMs = Math.min(node.presetMs, existing.elapsedMs + dtMs);
-          if (existing.elapsedMs >= node.presetMs) {
+          existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
+          if (existing.elapsedMs >= presetMs) {
             existing.q = false;
           }
         }
@@ -239,18 +250,19 @@ export class PLCEngine {
       }
 
       case 'CTU': {
+        const preset = Math.max(1, Math.round(node.preset));
         const existing = this.memory.C[node.address] ?? {
           count: 0,
-          preset: node.preset,
+          preset,
           q: false,
           prevIn: false,
         };
-        existing.preset = node.preset;
+        existing.preset = preset;
         if (powerIn && !existing.prevIn) {
           existing.count += 1;
         }
         existing.prevIn = powerIn;
-        existing.q = existing.count >= node.preset;
+        existing.q = existing.count >= preset;
         this.memory.C[node.address] = existing;
         powerOut = existing.q;
         break;

@@ -1439,6 +1439,72 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     return { explodeLift: 0.6, selectionRadius: Math.max(0.55, dims.railW * 0.65) };
   }
 
+  // 3-Wire Industrial Proximity, Photoelectric & Laser Sensors
+  if (
+    comp.type === 'inductive_sensor' ||
+    comp.type === 'capacitive_sensor' ||
+    comp.type === 'optical_sensor' ||
+    comp.type === 'laser_sensor'
+  ) {
+    const isBarrel = comp.type === 'inductive_sensor' || comp.type === 'capacitive_sensor';
+    const baseY = 0.08 + dims.housingH * 0.34;
+    if (isBarrel) {
+      const barrel = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, dims.housingW * 0.8, 18),
+        mats.hardChrome
+      );
+      barrel.rotation.z = Math.PI / 2;
+      barrel.position.set(0, baseY, 0);
+      const faceMat = comp.type === 'inductive_sensor' ? mats.hydraulicBlue : mats.safetyAmber;
+      const cap = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.105, 0.105, 0.08, 18),
+        faceMat
+      );
+      cap.rotation.z = Math.PI / 2;
+      cap.position.set(dims.housingW * 0.42, baseY, 0);
+      root.add(barrel, cap);
+    } else {
+      const blockBody = new THREE.Mesh(
+        new THREE.BoxGeometry(dims.housingW * 0.72, dims.housingH * 0.68, dims.housingD * 0.68),
+        comp.type === 'laser_sensor' ? mats.castIron : mats.darkSteel
+      );
+      blockBody.position.set(0, 0.08 + (dims.housingH * 0.68) / 2, 0);
+      const lens = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.09, 0.05, 16),
+        comp.type === 'laser_sensor' ? mats.terminalRed : mats.hydraulicBlue
+      );
+      lens.rotation.z = Math.PI / 2;
+      lens.position.set(dims.housingW * 0.38, baseY, 0);
+      root.add(blockBody, lens);
+      if (comp.type === 'laser_sensor') {
+        const beamMat = new THREE.MeshStandardMaterial({
+          color: 0xef4444,
+          emissive: 0xdc2626,
+          emissiveIntensity: 1.2,
+          roughness: 0.2,
+        });
+        ownedMaterials.push(beamMat);
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.45, 8), beamMat);
+        beam.rotation.z = Math.PI / 2;
+        beam.position.set(dims.housingW * 0.38 + 0.24, baseY, 0);
+        root.add(beam);
+      }
+    }
+
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+    });
+    ownedMaterials.push(ledMat);
+    rig.statusLedMat = ledMat;
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 10), ledMat);
+    led.position.set(-dims.housingW * 0.22, 0.08 + dims.housingH * 0.68 + 0.02, 0);
+    root.add(led);
+    return { explodeLift: 0.6, selectionRadius: Math.max(0.55, dims.railW * 0.65) };
+  }
+
   // Standard DIN-Rail Electrical / Switch / Lamp / Solenoid / Logic Modules
   const housing = new THREE.Mesh(
     new THREE.BoxGeometry(dims.housingW, dims.housingH, dims.housingD),

@@ -53,12 +53,42 @@ export function usePlcController({
       'I0.3': cylExt >= 0.98 ? 24 : 0, // Extended reed switch a1
     };
 
-    // Map any active toggle/push switches in the schematic into I0.0 / I0.1
+    // Map E-Stop NC mushroom from schematic when present
+    const estop = comps.find((c) => c.type === 'estop_nc');
+    if (estop) {
+      analogInputsV['I0.1'] = estop.properties.actuated ? 0 : 24;
+    }
+
+    // Map toggle/push switches in the schematic into I0.0 (and I0.4+ for additional switches)
     const switches = comps.filter(
       (c) => c.type === 'switch_toggle' || c.type === 'switch_push' || c.type === 'switch_push_nc'
     );
     if (switches[0]) {
-      analogInputsV['I0.0'] = switches[0].properties.actuated ? 24 : 0;
+      const closed =
+        switches[0].type === 'switch_push_nc'
+          ? !Boolean(switches[0].properties.actuated)
+          : Boolean(switches[0].properties.actuated);
+      analogInputsV['I0.0'] = closed ? 24 : 0;
+    }
+
+    // Map explicitly addressed or energized industrial sensors into PLC inputs (I0.4..I0.7 by default or user plc_input)
+    let autoSensorIdx = 4;
+    for (const c of comps) {
+      const explicitPin = String(c.properties.plc_input ?? '').trim().toUpperCase();
+      const targetPin =
+        /^I\d+\.\d+$/.test(explicitPin)
+          ? explicitPin
+          : autoSensorIdx <= 7 &&
+              (c.type === 'inductive_sensor' ||
+                c.type === 'capacitive_sensor' ||
+                c.type === 'optical_sensor' ||
+                c.type === 'laser_sensor')
+            ? `I0.${autoSensorIdx++}`
+            : '';
+      if (!targetPin) continue;
+      const st = snap?.componentStates[c.id];
+      const active = st ? Boolean(st.actuated || st.open || st.energized) : Boolean(c.properties.actuated);
+      analogInputsV[targetPin] = active ? 24 : 0;
     }
 
     const outV = engine.scan(prog, analogInputsV, dtMs);
@@ -70,9 +100,17 @@ export function usePlcController({
       const y1 = (outV['Q0.0'] ?? 0) >= 15;
       const y2 = (outV['Q0.1'] ?? 0) >= 15;
       const valve = comps.find((c) => DIRECTIONAL_VALVE_TYPES.has(c.type));
-      if (valve && (y1 !== y2)) {
-        const desiredPos = y1 ? 1 : 0;
+      if (valve) {
         const curPos = Number(valve.properties.valve_pos ?? (valve.properties.actuated ? 1 : 0));
+        let desiredPos = curPos;
+        if (valve.type === 'valve_4_3' || valve.type === 'valve_5_3') {
+          desiredPos = y1 && !y2 ? 1 : y2 && !y1 ? -1 : 0;
+        } else if (valve.type === 'valve_5_2_bistable') {
+          if (y1 && !y2) desiredPos = 1;
+          else if (y2 && !y1) desiredPos = 0;
+        } else {
+          desiredPos = y1 && !y2 ? 1 : 0;
+        }
         if (curPos !== desiredPos) {
           drive(valve.id, desiredPos, desiredPos !== 0);
         }
@@ -80,7 +118,7 @@ export function usePlcController({
     }
   }, []);
 
-  // Periodic 20ms PLC scan loop when PLC is in RUN mode
+  // Periodic PLC scan loop when PLC is in RUN mode
   useEffect(() => {
     if (!plcRunning) return;
     const intervalMs = 50;
@@ -88,7 +126,7 @@ export function usePlcController({
       executeScan(intervalMs);
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [plcRunning, simRunning, executeScan]);
+  }, [plcRunning, executeScan]);
 
   const togglePlcRun = useCallback(() => {
     const engine = engineRef.current!;

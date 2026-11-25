@@ -14,6 +14,7 @@ import {
   DRAIN_TYPES,
   ELECTRICAL_TYPES,
   GAUGE_TYPES,
+  INDUSTRIAL_SENSOR_TYPES,
   INTERACTIVE_SWITCH_TYPES,
   LIMIT_SWITCH_TYPES,
   MOTOR_TYPES,
@@ -37,6 +38,7 @@ interface PropertiesPanelProps {
   onUpdateField: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
   onUpdateProperty: (compId: string, key: string, value: number | string | boolean) => void;
   onUpdateProperties: (compId: string, patch: Record<string, number | string | boolean>) => void;
+  onChangeComponentType?: (compId: string, nextType: string) => void;
   onToggleActuation: (compId: string) => void;
   onOpenPlcEditor?: (compId: string) => void;
   onRotate: () => void;
@@ -61,6 +63,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onUpdateField,
   onUpdateProperty,
   onUpdateProperties,
+  onChangeComponentType,
   onToggleActuation,
   onOpenPlcEditor,
   onRotate,
@@ -426,13 +429,17 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     ? props.actuated
                       ? 'Open — Click to Release'
                       : 'Closed (NC) — Click to Open'
-                    : component.type === 'switch_toggle' || component.type === 'switch_push'
+                    : INDUSTRIAL_SENSOR_TYPES.has(component.type)
                       ? props.actuated
-                        ? 'Closed — Click to Open'
-                        : 'Open — Click to Close'
-                      : props.actuated
-                        ? 'Actuated — Click to Release'
-                        : 'Neutral — Click to Actuate'}
+                        ? 'Target Present — Click to Clear'
+                        : 'No Target — Click to Simulate Target'
+                      : component.type === 'switch_toggle' || component.type === 'switch_push'
+                        ? props.actuated
+                          ? 'Closed — Click to Open'
+                          : 'Open — Click to Close'
+                        : props.actuated
+                          ? 'Actuated — Click to Release'
+                          : 'Neutral — Click to Actuate'}
               </button>
             )}
           </div>
@@ -551,6 +558,23 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 )}
                 {LIMIT_SWITCH_TYPES.has(component.type) && (
                   <LiveRow label="Reed Sensor" value={simState.actuated ? 'Triggered' : 'Idle'} />
+                )}
+                {INDUSTRIAL_SENSOR_TYPES.has(component.type) && (
+                  <>
+                    <LiveRow label="Target State" value={simState.open ? 'Detected' : 'Clear'} />
+                    <LiveRow
+                      label="Output Stage"
+                      value={
+                        simState.energized
+                          ? `${String(props.output_type ?? 'PNP')} Active`
+                          : 'Off'
+                      }
+                    />
+                    <LiveRow
+                      label="Target Distance"
+                      value={`${(simState.reading ?? Number(props.target_distance_mm ?? 0)).toFixed(1)} mm`}
+                    />
+                  </>
                 )}
                 {component.type === 'estop_nc' && (
                   <LiveRow label="E-Stop Latch" value={component.properties.actuated ? 'PRESSED (OPEN)' : 'Armed (NC)'} />
@@ -1027,24 +1051,39 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {LIMIT_SWITCH_TYPES.has(component.type) && (
           <>
-            <FieldRow label="Sensor Tag">
-              <input
-                type="text"
-                value={String(props.tag ?? 'a0')}
-                placeholder="e.g. a0, a1"
-                onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-                className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
-              />
-            </FieldRow>
-            <FieldRow label="Linked Cylinder Tag">
-              <input
-                type="text"
-                value={String(props.cylinder_tag ?? '1A1')}
-                placeholder="e.g. 1A1"
-                onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
-                className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
-              />
-            </FieldRow>
+            {onChangeComponentType && (
+              <FieldRow label="Reed Contact Type">
+                <select
+                  aria-label="Reed Contact Type"
+                  value={component.type}
+                  onChange={(e) => onChangeComponentType(component.id, e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                >
+                  <option value="limit_switch_no">Normally Open (NO · a1)</option>
+                  <option value="limit_switch_nc">Normally Closed (NC · a0)</option>
+                </select>
+              </FieldRow>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <FieldRow label="Sensor Tag">
+                <input
+                  type="text"
+                  value={String(props.tag ?? 'a0')}
+                  placeholder="e.g. a0, a1"
+                  onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </FieldRow>
+              <FieldRow label="Linked Cylinder">
+                <input
+                  type="text"
+                  value={String(props.cylinder_tag ?? '1A1')}
+                  placeholder="e.g. 1A1"
+                  onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </FieldRow>
+            </div>
             <div className="space-y-1">
               <div className="flex justify-between text-xs">
                 <span className="text-slate-400">Trigger Position</span>
@@ -1062,8 +1101,282 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 className="w-full accent-sky-500 cursor-pointer"
               />
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Tolerance (%)"
+                value={Math.round(Number(props.tolerance ?? 0.06) * 100)}
+                min={2}
+                max={25}
+                step={1}
+                onChange={(v) => onUpdateProperty(component.id, 'tolerance', Math.max(0.02, Math.min(0.25, v / 100)))}
+              />
+              <FieldRow label="PLC Input Map">
+                <select
+                  value={String(props.plc_input ?? '')}
+                  onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                >
+                  <option value="">Auto (a0/a1)</option>
+                  {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => (
+                    <option key={pin} value={pin}>
+                      {pin}
+                    </option>
+                  ))}
+                </select>
+              </FieldRow>
+            </div>
+            <FieldRow label="Datasheet Spec / Note">
+              <input
+                type="text"
+                value={String(props.spec_note ?? def?.meta?.spec ?? '')}
+                placeholder="e.g. 2-Wire NO · Reed"
+                onChange={(e) => onUpdateProperty(component.id, 'spec_note', e.target.value)}
+                className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+              />
+            </FieldRow>
           </>
         )}
+
+        {INDUSTRIAL_SENSOR_TYPES.has(component.type) && (() => {
+          const nomSn = Math.max(1, Number(props.sensing_range_mm ?? 8));
+          const distSliderMax = Math.max(
+            component.type === 'optical_sensor' || component.type === 'laser_sensor'
+              ? Math.max(1000, Math.round(nomSn * 2))
+              : Math.max(40, Math.round(nomSn * 2.5)),
+            Number(props.target_distance_mm ?? 0)
+          );
+          const distStep = component.type === 'optical_sensor' || component.type === 'laser_sensor' ? 10 : 0.5;
+          return (
+            <>
+              {onChangeComponentType && (
+                <FieldRow label="Sensor Type">
+                  <select
+                    aria-label="Sensor Type"
+                    value={component.type}
+                    onChange={(e) => onChangeComponentType(component.id, e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="inductive_sensor">Inductive Proximity</option>
+                    <option value="capacitive_sensor">Capacitive Proximity</option>
+                    <option value="optical_sensor">Optical Photoelectric</option>
+                    <option value="laser_sensor">Laser Precision Distance</option>
+                  </select>
+                </FieldRow>
+              )}
+              <FieldRow label="Sensor Tag">
+                <input
+                  type="text"
+                  value={String(props.tag ?? 'B1')}
+                  placeholder="e.g. B1"
+                  onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                />
+              </FieldRow>
+              <div className="grid grid-cols-2 gap-2">
+                <FieldRow label="Output Stage">
+                  <select
+                    value={String(props.output_type ?? 'PNP')}
+                    onChange={(e) => onUpdateProperty(component.id, 'output_type', e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="PNP">PNP (Source)</option>
+                    <option value="NPN">NPN (Sink)</option>
+                  </select>
+                </FieldRow>
+                <FieldRow label="Switching Logic">
+                  <select
+                    value={String(props.contact_mode ?? 'NO')}
+                    onChange={(e) => onUpdateProperty(component.id, 'contact_mode', e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="NO">NO (Light-ON)</option>
+                    <option value="NC">NC (Dark-ON)</option>
+                  </select>
+                </FieldRow>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <NumberRow
+                  label="Sensing Sn (mm)"
+                  value={nomSn}
+                  min={1}
+                  max={10000}
+                  step={component.type === 'optical_sensor' || component.type === 'laser_sensor' ? 25 : 1}
+                  onChange={(v) => onUpdateProperty(component.id, 'sensing_range_mm', v)}
+                />
+                <NumberRow
+                  label="Target Dist (mm)"
+                  value={Number(props.target_distance_mm ?? 20)}
+                  min={0}
+                  max={10000}
+                  step={distStep}
+                  onChange={(v) => onUpdateProperty(component.id, 'target_distance_mm', v)}
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-slate-400">Sweep Target Distance</span>
+                  <span className="font-mono tabular-nums text-sky-300">
+                    {Number(props.target_distance_mm ?? 20).toFixed(1)} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Sweep Target Distance"
+                  min={0}
+                  max={distSliderMax}
+                  step={distStep}
+                  value={Number(props.target_distance_mm ?? 20)}
+                  onChange={(e) => onUpdateProperty(component.id, 'target_distance_mm', Number(e.target.value))}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+              <NumberRow
+                label="Hysteresis (mm)"
+                value={Number(props.hysteresis_mm ?? 1)}
+                min={0.1}
+                max={500}
+                step={0.5}
+                onChange={(v) => onUpdateProperty(component.id, 'hysteresis_mm', v)}
+              />
+              {(component.type === 'inductive_sensor' || component.type === 'capacitive_sensor') && (
+                <FieldRow label="Target Material">
+                  <select
+                    value={String(props.target_material ?? 'steel')}
+                    onChange={(e) => onUpdateProperty(component.id, 'target_material', e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="steel">Steel (Fe360 · 1.0x)</option>
+                    <option value="aluminum">Aluminum (0.4x / Dielectric)</option>
+                    <option value="copper">Copper / Brass (0.35x)</option>
+                    {component.type === 'capacitive_sensor' && (
+                      <>
+                        <option value="water">Water / Liquid (1.0x)</option>
+                        <option value="wood">Wood / Paper (0.6x)</option>
+                      </>
+                    )}
+                    <option value="plastic">Plastic / PVC</option>
+                  </select>
+                </FieldRow>
+              )}
+              {component.type === 'capacitive_sensor' && (
+                <NumberRow
+                  label="Sensitivity (%)"
+                  value={Number(props.sensitivity ?? 100)}
+                  min={20}
+                  max={200}
+                  step={10}
+                  onChange={(v) => onUpdateProperty(component.id, 'sensitivity', v)}
+                />
+              )}
+              {component.type === 'optical_sensor' && (
+                <FieldRow label="Optical Mode">
+                  <select
+                    value={String(props.optical_mode ?? 'diffuse')}
+                    onChange={(e) => onUpdateProperty(component.id, 'optical_mode', e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="diffuse">Diffuse Reflective</option>
+                    <option value="retroreflective">Retroreflective (2x Range)</option>
+                    <option value="thru_beam">Thru-Beam Emitter/Rx (4x)</option>
+                  </select>
+                </FieldRow>
+              )}
+              {component.type === 'laser_sensor' && (
+                <NumberRow
+                  label="Window Setpoint (mm)"
+                  value={Number(props.setpoint_mm ?? 250)}
+                  min={5}
+                  max={10000}
+                  step={10}
+                  onChange={(v) => onUpdateProperty(component.id, 'setpoint_mm', v)}
+                />
+              )}
+              <div className="grid grid-cols-3 gap-1.5">
+                <NumberRow
+                  label="Min V"
+                  compact
+                  value={Number(props.supply_min_v ?? (component.type === 'laser_sensor' ? 12 : 10))}
+                  min={5}
+                  max={48}
+                  step={1}
+                  onChange={(v) => onUpdateProperty(component.id, 'supply_min_v', v)}
+                />
+                <NumberRow
+                  label="Max V"
+                  compact
+                  value={Number(props.supply_max_v ?? 30)}
+                  min={12}
+                  max={60}
+                  step={1}
+                  onChange={(v) => onUpdateProperty(component.id, 'supply_max_v', v)}
+                />
+                <NumberRow
+                  label="Load mA"
+                  compact
+                  value={Number(props.load_max_ma ?? 200)}
+                  min={20}
+                  max={1000}
+                  step={25}
+                  onChange={(v) => onUpdateProperty(component.id, 'load_max_ma', v)}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <FieldRow label="PLC Input Map">
+                  <select
+                    value={String(props.plc_input ?? '')}
+                    onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100 focus:outline-none focus:border-sky-500"
+                  >
+                    <option value="">Auto (I0.4–I0.7)</option>
+                    {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => (
+                      <option key={pin} value={pin}>
+                        {pin}
+                      </option>
+                    ))}
+                  </select>
+                </FieldRow>
+                <FieldRow label="Linked Cylinder">
+                  <input
+                    type="text"
+                    value={String(props.cylinder_tag ?? '')}
+                    placeholder="Optional (1A1)"
+                    onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
+                    className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                  />
+                </FieldRow>
+              </div>
+              {String(props.cylinder_tag ?? '').trim() !== '' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <NumberRow
+                    label="Trigger Stroke (%)"
+                    value={Math.round(Number(props.trigger_pos ?? 0.96) * 100)}
+                    min={0}
+                    max={100}
+                    step={5}
+                    onChange={(v) => onUpdateProperty(component.id, 'trigger_pos', v / 100)}
+                  />
+                  <NumberRow
+                    label="Tolerance (%)"
+                    value={Math.round(Number(props.tolerance ?? 0.06) * 100)}
+                    min={2}
+                    max={25}
+                    step={1}
+                    onChange={(v) => onUpdateProperty(component.id, 'tolerance', Math.max(0.02, Math.min(0.25, v / 100)))}
+                  />
+                </div>
+              )}
+              <FieldRow label="Datasheet Spec / Note">
+                <input
+                  type="text"
+                  value={String(props.spec_note ?? def?.meta?.spec ?? '')}
+                  placeholder="Custom spec or sensor note"
+                  onChange={(e) => onUpdateProperty(component.id, 'spec_note', e.target.value)}
+                  className="w-full bg-[#13161C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-200 focus:outline-none focus:border-sky-500"
+                />
+              </FieldRow>
+            </>
+          );
+        })()}
 
         {component.type === 'timer' && (
           <NumberRow
@@ -1174,6 +1487,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           !GAUGE_TYPES.has(component.type) &&
           !INTERACTIVE_SWITCH_TYPES.has(component.type) &&
           !LIMIT_SWITCH_TYPES.has(component.type) &&
+          !INDUSTRIAL_SENSOR_TYPES.has(component.type) &&
           !DIRECTIONAL_VALVE_TYPES.has(component.type) &&
           component.type !== 'relief_valve' &&
           component.type !== 'pressure_reducer' &&

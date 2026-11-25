@@ -3,6 +3,7 @@ import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
   DRAIN_TYPES,
+  INDUSTRIAL_SENSOR_TYPES,
   MOTOR_TYPES,
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
@@ -138,6 +139,23 @@ export function validateCircuit(
         results.push({
           level: 'warning',
           message: `${label} needs at least supply (P) and actuator (A/B) ports wired`,
+          compId: c.id,
+        });
+      }
+    }
+
+    // Check 3-wire industrial electrical sensors
+    if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
+      if (used.size > 0 && (!used.has('+') || !used.has('-'))) {
+        results.push({
+          level: 'warning',
+          message: `${label} requires both + (24V) and - (0V) supply wiring`,
+          compId: c.id,
+        });
+      } else if (used.has('+') && used.has('-') && !used.has('OUT')) {
+        results.push({
+          level: 'info',
+          message: `${label} output (OUT) is not connected to a load or PLC input`,
           compId: c.id,
         });
       }

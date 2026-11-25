@@ -1,0 +1,164 @@
+import {
+  CircuitComponent,
+  CircuitConnection,
+  ComponentSimState,
+} from '../types/circuit';
+import {
+  INDUSTRIAL_SENSOR_TYPES,
+  LIMIT_SWITCH_TYPES,
+  SENSOR_TYPES,
+  SYMBOL_MAP,
+} from '../symbols/catalog';
+
+export interface SensorConnectionStatus {
+  isSensor: boolean;
+  isIndustrial: boolean;
+  isConnected: boolean;
+  isPowered: boolean;
+  isDetecting: boolean;
+  isOutputActive: boolean;
+  shouldGlowPulse: boolean;
+  connectedPorts: Set<string>;
+}
+
+const SHARED_INDUSTRIAL_SENSOR_KEYS = [
+  'tag',
+  'output_type',
+  'contact_mode',
+  'plc_input',
+  'cylinder_tag',
+  'trigger_pos',
+  'tolerance',
+  'actuated',
+  'spec_note',
+] as const;
+
+const SHARED_LIMIT_SWITCH_KEYS = [
+  'tag',
+  'cylinder_tag',
+  'trigger_pos',
+  'tolerance',
+  'plc_input',
+  'spec_note',
+] as const;
+
+/**
+ * Evaluates whether a schematic sensor component is wired into the circuit,
+ * electrically energized (for active 3-wire sensors), and actively detecting a target/object.
+ */
+export function getSensorConnectionStatus(
+  comp: CircuitComponent,
+  connections: CircuitConnection[],
+  simState?: ComponentSimState
+): SensorConnectionStatus {
+  const connectedPorts = new Set<string>();
+  for (const conn of connections) {
+    if (conn.from_component === comp.id) connectedPorts.add(conn.from_port);
+    if (conn.to_component === comp.id) connectedPorts.add(conn.to_port);
+  }
+
+  const isIndustrial = INDUSTRIAL_SENSOR_TYPES.has(comp.type);
+  const isLimit = LIMIT_SWITCH_TYPES.has(comp.type);
+  const isSensor = SENSOR_TYPES.has(comp.type);
+
+  if (!isSensor) {
+    return {
+      isSensor: false,
+      isIndustrial: false,
+      isConnected: connectedPorts.size > 0,
+      isPowered: false,
+      isDetecting: false,
+      isOutputActive: false,
+      shouldGlowPulse: false,
+      connectedPorts,
+    };
+  }
+
+  const supplyMin = Number(
+    comp.properties.supply_min_v ?? (comp.type === 'laser_sensor' ? 12 : 10)
+  );
+  const isConnected = isIndustrial
+    ? (connectedPorts.has('+') && connectedPorts.has('-')) || connectedPorts.has('OUT')
+    : isLimit
+      ? connectedPorts.size >= 1
+      : false;
+
+  const isPowered = isIndustrial
+    ? connectedPorts.has('+') &&
+      connectedPorts.has('-') &&
+      Boolean(simState && (simState.voltage ?? 0) >= supplyMin)
+    : Boolean(simState);
+
+  const isDetecting = Boolean(simState?.open);
+  const isOutputActive = Boolean(simState?.energized || simState?.actuated);
+
+  // Highlight connected sensors when simulation detects an object or target:
+  // - 2-wire Reed / Limit switches highlight when wired and piston triggers them.
+  // - 3-wire Industrial sensors highlight when wired, powered within supply ratings, and target is detected.
+  const shouldGlowPulse = isConnected && isPowered && isDetecting;
+
+  return {
+    isSensor: true,
+    isIndustrial,
+    isConnected,
+    isPowered,
+    isDetecting,
+    isOutputActive,
+    shouldGlowPulse,
+    connectedPorts,
+  };
+}
+
+export function isCompatibleSensorSwap(currentType: string, nextType: string): boolean {
+  if (currentType === nextType) return false;
+  if (INDUSTRIAL_SENSOR_TYPES.has(currentType) && INDUSTRIAL_SENSOR_TYPES.has(nextType)) {
+    return true;
+  }
+  if (LIMIT_SWITCH_TYPES.has(currentType) && LIMIT_SWITCH_TYPES.has(nextType)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Produces an updated CircuitComponent when swapping a sensor model (e.g., Inductive <-> Optical)
+ * or reed contact polarity (NO <-> NC) while preserving existing wiring ports and shared user metadata.
+ */
+export function buildSensorTypeSwap(
+  comp: CircuitComponent,
+  nextType: string
+): CircuitComponent | null {
+  if (!isCompatibleSensorSwap(comp.type, nextType)) return null;
+  const prevDef = SYMBOL_MAP[comp.type];
+  const nextDef = SYMBOL_MAP[nextType];
+  if (!nextDef) return null;
+
+  const nextProps: Record<string, number | string | boolean> = { ...nextDef.defaults };
+  const sharedKeys = INDUSTRIAL_SENSOR_TYPES.has(nextType)
+    ? SHARED_INDUSTRIAL_SENSOR_KEYS
+    : SHARED_LIMIT_SWITCH_KEYS;
+
+  for (const key of sharedKeys) {
+    if (comp.properties[key] !== undefined) {
+      nextProps[key] = comp.properties[key];
+    }
+  }
+
+  // Keep user-customized name unless it matches the auto-generated "{shortName} N" pattern
+  let nextName = comp.name;
+  if (prevDef) {
+    const autoPrefix = `${prevDef.shortName} `;
+    if (comp.name === prevDef.shortName) {
+      nextName = nextDef.shortName;
+    } else if (comp.name.startsWith(autoPrefix)) {
+      nextName = `${nextDef.shortName} ${comp.name.slice(autoPrefix.length)}`;
+    }
+  }
+
+  return {
+    ...comp,
+    type: nextType,
+    name: nextName,
+    properties: nextProps,
+  };
+}

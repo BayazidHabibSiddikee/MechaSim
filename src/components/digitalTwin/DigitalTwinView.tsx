@@ -1088,6 +1088,10 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
               rig.compType === 'lamp' ||
               rig.compType === 'limit_switch_no' ||
               rig.compType === 'limit_switch_nc' ||
+              rig.compType === 'inductive_sensor' ||
+              rig.compType === 'capacitive_sensor' ||
+              rig.compType === 'optical_sensor' ||
+              rig.compType === 'laser_sensor' ||
               rig.compType === 'plc_8i8o'
                 ? 0x22c55e
                 : 0xf59e0b;

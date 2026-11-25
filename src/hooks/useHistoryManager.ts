@@ -14,6 +14,7 @@ import {
 } from '../symbols/catalog';
 import { FluidSimEngine } from '../engine/simulation';
 import { soundFX } from '../utils/sound';
+import { buildSensorTypeSwap } from '../utils/sensorHelpers';
 import { buildManualOrthogonalPath, snapCoord } from '../utils/wireRouter';
 
 export interface WireRouteOptions {
@@ -237,7 +238,13 @@ export function useHistoryManager({
   }, [applyNextState]);
 
   const placeSymbol = useCallback(
-    (symbolId: string, pt: Point, gridSize = 20, snapEnabled = true) => {
+    (
+      symbolId: string,
+      pt: Point,
+      gridSize = 20,
+      snapEnabled = true,
+      propertyOverrides?: Record<string, number | string | boolean>
+    ) => {
       const def = SYMBOL_MAP[symbolId];
       if (!def) return;
       const { components: curComps, connections: curConns } = presentRef.current;
@@ -252,7 +259,7 @@ export function useHistoryManager({
         width: w,
         height: h,
         rotation: 0,
-        properties: { ...def.defaults },
+        properties: { ...def.defaults, ...(propertyOverrides ?? {}) },
       };
       commit({ components: [...curComps, newComp], connections: curConns });
       callbacksRef.current.onSelectComp?.(newComp.id);
@@ -570,6 +577,29 @@ export function useHistoryManager({
     [commit]
   );
 
+  const changeComponentType = useCallback(
+    (compId: string, nextType: string) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      let changed = false;
+      let nextLabel = '';
+      const nextComps = curComps.map((c) => {
+        if (c.id !== compId) return c;
+        const swapped = buildSensorTypeSwap(c, nextType);
+        if (!swapped) return c;
+        changed = true;
+        nextLabel = swapped.name;
+        return swapped;
+      });
+      if (!changed) return;
+      const nextConns = rebuildConnections(nextComps, curConns);
+      commit({ components: nextComps, connections: nextConns });
+      soundFX.toggle();
+      callbacksRef.current.onStatus?.(`Changed sensor to ${nextLabel}`);
+      callbacksRef.current.onCircuitMutated?.(nextComps, nextConns);
+    },
+    [commit]
+  );
+
   return {
     components: history.present.components,
     connections: history.present.connections,
@@ -599,5 +629,6 @@ export function useHistoryManager({
     updateProperties,
     toggleActuation,
     duplicateComp,
+    changeComponentType,
   };
 }

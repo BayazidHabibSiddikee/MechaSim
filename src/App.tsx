@@ -53,7 +53,7 @@ import { useCircuitValidation } from './hooks/useCircuitValidation';
 import { useViewport } from './hooks/useViewport';
 import { useProjectFilesystem } from './hooks/useProjectFilesystem';
 import { usePlcController } from './hooks/usePlcController';
-import { SymbolLibraryPanel } from './components/SymbolLibraryPanel';
+import { SymbolLibraryPanel, SensorTemplateOverride } from './components/SymbolLibraryPanel';
 import { ProjectExplorerPanel } from './components/ProjectExplorerPanel';
 import { DocumentTabBar } from './components/DocumentTabBar';
 import { CadImportModal } from './components/CadImportModal';
@@ -110,6 +110,7 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
+  const [sensorTemplates, setSensorTemplates] = useState<Record<string, SensorTemplateOverride>>({});
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -235,14 +236,29 @@ export function App() {
     return () => window.removeEventListener('pointerdown', onPointerDown);
   }, [presetsOpen, validation]);
 
+  const handleUpdateSensorTemplate = useCallback(
+    (symbolId: string, override: SensorTemplateOverride | null) => {
+      setSensorTemplates((prev) => {
+        if (!override) {
+          const next = { ...prev };
+          delete next[symbolId];
+          return next;
+        }
+        return { ...prev, [symbolId]: override };
+      });
+    },
+    []
+  );
+
   const handlePlaceSymbol = useCallback(
     (symbolId: string, pt: Point, keepPlacing = false) => {
-      history.placeSymbol(symbolId, pt, gridSize, snapToGrid);
+      const tplOverride = sensorTemplates[symbolId]?.defaults;
+      history.placeSymbol(symbolId, pt, gridSize, snapToGrid, tplOverride);
       if (!keepPlacing) {
         setActiveTool('select');
       }
     },
-    [history, gridSize, snapToGrid]
+    [history, gridSize, snapToGrid, sensorTemplates]
   );
 
   const handleCreateWire = useCallback(
@@ -689,6 +705,8 @@ export function App() {
                   setActiveDomain(dom);
                   if (dom === 'hydraulic' || dom === 'pneumatic') setSimMode(dom);
                 }}
+                sensorTemplates={sensorTemplates}
+                onUpdateSensorTemplate={handleUpdateSensorTemplate}
               />
             </div>
           ) : (
@@ -823,7 +841,10 @@ export function App() {
                     onRotateComp={history.rotateComp}
                     onDuplicateComp={history.duplicateComp}
                     onToggleActuation={history.toggleActuation}
+                    onUpdateField={history.updateField}
+                    onUpdateProperty={history.updateProperty}
                     onUpdateProperties={history.updateProperties}
+                    onChangeComponentType={history.changeComponentType}
                     onLoadStarterPreset={handleLoadPreset}
                   />
                 </div>
@@ -889,6 +910,7 @@ export function App() {
           onUpdateField={history.updateField}
           onUpdateProperty={history.updateProperty}
           onUpdateProperties={history.updateProperties}
+          onChangeComponentType={history.changeComponentType}
           onToggleActuation={history.toggleActuation}
           onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
           onRotate={handleRotateSelected}

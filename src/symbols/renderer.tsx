@@ -1195,6 +1195,189 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
+  // ---------- 3-WIRE INDUSTRIAL SENSORS (INDUCTIVE / CAPACITIVE / OPTICAL / LASER) ----------
+  if (
+    type === 'inductive_sensor' ||
+    type === 'capacitive_sensor' ||
+    type === 'optical_sensor' ||
+    type === 'laser_sensor'
+  ) {
+    const bx = w * 0.18;
+    const bw = w * 0.62;
+    const by = h * 0.12;
+    const bh = h * 0.76;
+    const midX = bx + bw * 0.5;
+    const supplyMin = Number(properties?.supply_min_v ?? 10);
+    const powered = (simState?.voltage ?? 0) >= supplyMin;
+    const detected = Boolean(simState?.open);
+    const switchingOn = Boolean(simState?.energized || simState?.actuated);
+    const outputType = String(properties?.output_type ?? 'PNP').toUpperCase();
+    const contactMode = String(properties?.contact_mode ?? 'NO').toUpperCase();
+    const defaultTag =
+      type === 'inductive_sensor'
+        ? 'B1'
+        : type === 'capacitive_sensor'
+          ? 'B2'
+          : type === 'optical_sensor'
+            ? 'B3'
+            : 'B4';
+    const tag = String(properties?.tag ?? defaultTag);
+
+    return (
+      <g>
+        {/* 3-wire IEC stems: + (brown/red), - (blue), OUT (black/amber) */}
+        <line x1={0} y1={h * 0.25} x2={bx} y2={h * 0.25} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.75} x2={bx} y2={h * 0.75} stroke="#2563EB" strokeWidth={sw} />
+        <line
+          x1={bx + bw}
+          y1={cy}
+          x2={w}
+          y2={cy}
+          stroke={switchingOn ? STROKE_ACTUATED : stroke}
+          strokeWidth={sw}
+        />
+
+        {/* Sensor envelope body with IEC chamfer */}
+        <rect
+          x={bx}
+          y={by}
+          width={bw}
+          height={bh}
+          rx={3}
+          fill={switchingOn ? '#FEF3C7' : detected ? '#ECFDF5' : '#FFFFFF'}
+          stroke={switchingOn ? STROKE_ACTUATED : detected ? '#059669' : stroke}
+          strokeWidth={sw}
+        />
+
+        {/* Diamond sensing-head emblem (IEC 60617 proximity sensor motif) */}
+        <line
+          x1={bx + bw * 0.22}
+          y1={by}
+          x2={bx + bw * 0.22}
+          y2={by + bh}
+          stroke={stroke}
+          strokeWidth={1.1}
+          opacity={0.35}
+        />
+
+        {/* Domain-authentic internal symbol */}
+        {type === 'inductive_sensor' && (
+          <g>
+            {/* Inductive core & coil bars */}
+            <rect
+              x={midX - 6}
+              y={cy - 10}
+              width={18}
+              height={10}
+              rx={1.5}
+              fill={detected ? '#059669' : stroke}
+              opacity={0.88}
+            />
+            <line x1={midX - 6} y1={cy + 4} x2={midX + 12} y2={cy + 4} stroke={stroke} strokeWidth={1.5} />
+            <line x1={midX - 3} y1={cy + 8} x2={midX + 9} y2={cy + 8} stroke={stroke} strokeWidth={1.3} strokeDasharray="3 2" />
+          </g>
+        )}
+
+        {type === 'capacitive_sensor' && (
+          <g>
+            {/* Parallel dielectric capacitor plates */}
+            <line x1={midX - 2} y1={cy - 11} x2={midX - 2} y2={cy + 7} stroke={detected ? '#0284C7' : stroke} strokeWidth={2.2} />
+            <line x1={midX + 6} y1={cy - 11} x2={midX + 6} y2={cy + 7} stroke={detected ? '#0284C7' : stroke} strokeWidth={2.2} />
+            <line x1={midX - 10} y1={cy - 2} x2={midX - 2} y2={cy - 2} stroke={stroke} strokeWidth={1.4} />
+            <line x1={midX + 6} y1={cy - 2} x2={midX + 14} y2={cy - 2} stroke={stroke} strokeWidth={1.4} />
+          </g>
+        )}
+
+        {type === 'optical_sensor' && (
+          <g>
+            {/* Optical emitter lens & twin light arrows */}
+            <circle cx={midX - 5} cy={cy - 1} r={5.5} fill="#E0F2FE" stroke="#0284C7" strokeWidth={1.4} />
+            <line x1={midX + 2} y1={cy - 5} x2={midX + 14} y2={cy - 9} stroke="#D97706" strokeWidth={1.4} />
+            <polygon points={`${midX + 15},${cy - 9.5} ${midX + 10.5},${cy - 10} ${midX + 12},${cy - 6}`} fill="#D97706" />
+            <line x1={midX + 2} y1={cy + 3} x2={midX + 14} y2={cy - 1} stroke="#D97706" strokeWidth={1.4} />
+            <polygon points={`${midX + 15},${cy - 1.5} ${midX + 10.5},${cy - 2} ${midX + 12},${cy + 2}`} fill="#D97706" />
+          </g>
+        )}
+
+        {type === 'laser_sensor' && (
+          <g>
+            {/* Laser diode aperture + collimated red Class 2 beam */}
+            <rect x={midX - 8} y={cy - 7} width={10} height={11} rx={1.5} fill="#1E293B" />
+            <line
+              x1={midX + 2}
+              y1={cy - 1.5}
+              x2={bx + bw - 3}
+              y2={cy - 1.5}
+              stroke="#EF4444"
+              strokeWidth={detected ? 2.2 : 1.5}
+            />
+            <circle
+              cx={bx + bw - 5}
+              cy={cy - 1.5}
+              r={detected ? 3 : 2}
+              fill="#EF4444"
+            />
+          </g>
+        )}
+
+        {/* Power Green LED (left) & Output Amber LED (right) */}
+        <circle
+          cx={bx + bw * 0.11}
+          cy={by + 6}
+          r={thumbnail ? 2 : 2.5}
+          fill={powered ? '#10B981' : '#CBD5E1'}
+          stroke="#334155"
+          strokeWidth={0.7}
+        />
+        <circle
+          cx={bx + bw - 6}
+          cy={by + 6}
+          r={thumbnail ? 2 : 2.5}
+          fill={switchingOn ? '#F59E0B' : '#CBD5E1'}
+          stroke="#334155"
+          strokeWidth={0.7}
+        />
+
+        {!thumbnail && (
+          <>
+            <text
+              x={bx + 2}
+              y={h * 0.25 - 4}
+              fontSize={7.5}
+              fontFamily="IBM Plex Mono, monospace"
+              fontWeight={700}
+              fill="#DC2626"
+            >
+              +
+            </text>
+            <text
+              x={bx + 2}
+              y={h * 0.75 + 8}
+              fontSize={7.5}
+              fontFamily="IBM Plex Mono, monospace"
+              fontWeight={700}
+              fill="#2563EB"
+            >
+              −
+            </text>
+            <text
+              x={midX + 2}
+              y={by + bh - 4}
+              textAnchor="middle"
+              fontSize={7.5}
+              fontFamily="IBM Plex Mono, monospace"
+              fontWeight={700}
+              fill={switchingOn ? '#B45309' : '#475569'}
+            >
+              {tag} · {outputType}/{contactMode}
+            </text>
+          </>
+        )}
+      </g>
+    );
+  }
+
+
   // ---------- IEC +24V & 0V HORIZONTAL POWER RAILS ----------
   if (type === 'rail_24v' || type === 'rail_0v') {
     const is24 = type === 'rail_24v';

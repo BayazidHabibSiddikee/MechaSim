@@ -2,6 +2,12 @@ import { CircuitComponent, DomainMode, Point, PortDef, PortSide, WorldPort } fro
 import { DEFAULT_PLC_PROGRAM, PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
 import { routeOrthogonalWireAvoidObstacles } from '../utils/wireRouter';
 
+export interface SymbolElectricalMeta {
+  spec: string;
+  wiring: string;
+  sensing: string;
+}
+
 export interface SymbolDefinition {
   id: string;
   name: string;
@@ -11,6 +17,7 @@ export interface SymbolDefinition {
   ports: PortDef[];
   defaults: Record<string, number | string | boolean>;
   defaultSize?: [number, number];
+  meta?: SymbolElectricalMeta;
 }
 
 export const SYMBOL_LIST: SymbolDefinition[] = [
@@ -728,6 +735,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { tag: 'a1', cylinder_tag: '1A1', trigger_pos: 0.96, tolerance: 0.06 },
     defaultSize: [80, 48],
+    meta: { spec: '2-Wire NO · Reed', wiring: '24 VDC Contact', sensing: 'Magnetic Piston' },
   },
   {
     id: 'limit_switch_nc',
@@ -741,6 +749,132 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { tag: 'a0', cylinder_tag: '1A1', trigger_pos: 0.04, tolerance: 0.06 },
     defaultSize: [80, 48],
+    meta: { spec: '2-Wire NC · Reed', wiring: '24 VDC Contact', sensing: 'Magnetic Piston' },
+  },
+  {
+    id: 'inductive_sensor',
+    name: 'Inductive Proximity Sensor',
+    shortName: 'Inductive',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'B1',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      sensing_range_mm: 8,
+      target_distance_mm: 20,
+      target_material: 'steel',
+      hysteresis_mm: 0.8,
+      load_max_ma: 200,
+      supply_min_v: 10,
+      supply_max_v: 30,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: 'PNP/NPN · Sn 8mm', wiring: '3-Wire 10–30 VDC', sensing: 'Ferrous / Metals' },
+  },
+  {
+    id: 'capacitive_sensor',
+    name: 'Capacitive Proximity Sensor',
+    shortName: 'Capacitive',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'B2',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      sensing_range_mm: 15,
+      target_distance_mm: 25,
+      target_material: 'water',
+      sensitivity: 100,
+      hysteresis_mm: 1.5,
+      load_max_ma: 200,
+      supply_min_v: 10,
+      supply_max_v: 30,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: 'PNP/NPN · Sn 15mm', wiring: '3-Wire 10–30 VDC', sensing: 'Metals, Liquids & Solids' },
+  },
+  {
+    id: 'optical_sensor',
+    name: 'Optical Photoelectric Sensor',
+    shortName: 'Optical',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'B3',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      optical_mode: 'diffuse',
+      sensing_range_mm: 500,
+      target_distance_mm: 750,
+      hysteresis_mm: 15,
+      load_max_ma: 150,
+      supply_min_v: 10,
+      supply_max_v: 30,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: 'Diffuse/Retro · 500mm', wiring: '3-Wire 10–30 VDC', sensing: 'Light/Dark-ON Optical' },
+  },
+  {
+    id: 'laser_sensor',
+    name: 'Laser Precision Distance Sensor',
+    shortName: 'Laser',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'B4',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      sensing_range_mm: 2000,
+      setpoint_mm: 250,
+      target_distance_mm: 400,
+      hysteresis_mm: 5,
+      load_max_ma: 200,
+      supply_min_v: 12,
+      supply_max_v: 30,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: 'Class 2 Red · 2000mm', wiring: '3-Wire 12–30 VDC', sensing: 'Precision Setpoint' },
   },
   {
     id: 'relay_contact_no',
@@ -1000,6 +1134,22 @@ export const INTERACTIVE_SWITCH_TYPES = new Set([
 
 export const LIMIT_SWITCH_TYPES = new Set(['limit_switch_no', 'limit_switch_nc']);
 
+export const INDUSTRIAL_SENSOR_TYPES = new Set([
+  'inductive_sensor',
+  'capacitive_sensor',
+  'optical_sensor',
+  'laser_sensor',
+]);
+
+export const SENSOR_TYPES = new Set([
+  'limit_switch_no',
+  'limit_switch_nc',
+  'inductive_sensor',
+  'capacitive_sensor',
+  'optical_sensor',
+  'laser_sensor',
+]);
+
 export const POWER_RAIL_TYPES = new Set(['rail_24v', 'rail_0v']);
 
 export const PRESSURE_SOURCE_TYPES = new Set([
@@ -1041,6 +1191,10 @@ export const ELECTRICAL_TYPES = new Set([
   'estop_nc',
   'limit_switch_no',
   'limit_switch_nc',
+  'inductive_sensor',
+  'capacitive_sensor',
+  'optical_sensor',
+  'laser_sensor',
   'relay_contact_no',
   'relay_contact_nc',
   'lamp',
@@ -1063,7 +1217,11 @@ export const DIGITAL_TYPES = new Set([
 ]);
 
 export function isActuatable(type: string): boolean {
-  return DIRECTIONAL_VALVE_TYPES.has(type) || INTERACTIVE_SWITCH_TYPES.has(type);
+  return (
+    DIRECTIONAL_VALVE_TYPES.has(type) ||
+    INTERACTIVE_SWITCH_TYPES.has(type) ||
+    INDUSTRIAL_SENSOR_TYPES.has(type)
+  );
 }
 
 /**

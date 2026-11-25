@@ -9,6 +9,7 @@ import { FluidSimEngine } from '../engine/simulation';
 import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
+  INDUSTRIAL_SENSOR_TYPES,
   LIMIT_SWITCH_TYPES,
 } from '../symbols/catalog';
 import { DisplacementStepPoint, TelemetryPoint } from '../components/TelemetryGraph';
@@ -40,6 +41,8 @@ export function buildDisplacementStepPoint(
       stepPoint[`sol_${comp.id}`] = st.energized ? 1 : 0;
     } else if (LIMIT_SWITCH_TYPES.has(comp.type)) {
       stepPoint[`lim_${comp.id}`] = st.actuated ? 1 : 0;
+    } else if (INDUSTRIAL_SENSOR_TYPES.has(comp.type)) {
+      stepPoint[`sen_${comp.id}`] = st.energized || st.actuated ? 1 : 0;
     } else if (comp.type === 'plc_8i8o') {
       const ins = st.plcInputs ?? {};
       const outs = st.plcOutputs ?? {};

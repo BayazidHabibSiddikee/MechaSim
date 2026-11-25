@@ -6,7 +6,9 @@ import {
   Magnet,
   Maximize2,
   RotateCw,
+  SlidersHorizontal,
   Trash2,
+  X,
   Zap,
   ZoomIn,
   ZoomOut,
@@ -21,6 +23,9 @@ import {
   WorldPort,
 } from '../types/circuit';
 import {
+  INDUSTRIAL_SENSOR_TYPES,
+  LIMIT_SWITCH_TYPES,
+  SENSOR_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
   findPortOnComponent,
@@ -30,6 +35,7 @@ import {
 } from '../symbols/catalog';
 import { SymbolGraphic } from '../symbols/renderer';
 import { WireRouteOptions } from '../hooks/useHistoryManager';
+import { getSensorConnectionStatus } from '../utils/sensorHelpers';
 import {
   WireSnapTarget,
   buildManualOrthogonalPath,
@@ -83,7 +89,10 @@ interface CircuitCanvasProps {
   onRotateComp?: (id: string) => void;
   onDuplicateComp?: (id: string) => void;
   onToggleActuation: (id: string) => void;
+  onUpdateField?: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
+  onUpdateProperty?: (compId: string, key: string, value: number | string | boolean) => void;
   onUpdateProperties?: (compId: string, patch: Record<string, number | string | boolean>) => void;
+  onChangeComponentType?: (compId: string, nextType: string) => void;
   onLoadStarterPreset?: (presetId: string) => void;
 }
 
@@ -138,10 +147,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onRotateComp,
   onDuplicateComp,
   onToggleActuation,
+  onUpdateField,
+  onUpdateProperty,
   onUpdateProperties,
+  onChangeComponentType,
   onLoadStarterPreset,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [sensorEditorOpen, setSensorEditorOpen] = useState(false);
+
+  useEffect(() => {
+    setSensorEditorOpen(false);
+  }, [selectedCompId]);
 
   const selectMultiple = useCallback(
     (ids: string[]) => {
@@ -1017,6 +1034,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               strokeWidth={1}
             />
           </pattern>
+          <filter id="sensor-detect-glow-filter" x="-45%" y="-45%" width="190%" height="190%">
+            <feGaussianBlur in="SourceGraphic" stdDeviation="4" result="blurGlow" />
+            <feFlood floodColor="#10B981" floodOpacity="0.65" result="glowColor" />
+            <feComposite in="glowColor" in2="blurGlow" operator="in" result="coloredGlow" />
+            <feMerge>
+              <feMergeNode in="coloredGlow" />
+              <feMergeNode in="SourceGraphic" />
+            </feMerge>
+          </filter>
         </defs>
 
         {/* Infinite Drafting Paper Background Grid */}
@@ -1245,6 +1271,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const cy = comp.y + comp.height / 2;
             const rot = comp.rotation || 0;
             const clickableValve = isActuatable(comp.type);
+            const sensorStatus = getSensorConnectionStatus(comp, connections, simState);
 
             return (
               <g key={comp.id}>
@@ -1262,6 +1289,53 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           : ''
                   }
                 >
+                  {sensorStatus.shouldGlowPulse && (
+                    <g pointerEvents="none">
+                      <rect
+                        x={-7}
+                        y={-7}
+                        width={comp.width + 14}
+                        height={comp.height + 14}
+                        rx={8}
+                        fill="rgba(16, 185, 129, 0.14)"
+                        stroke="#10B981"
+                        strokeWidth={2.2}
+                        filter="url(#sensor-detect-glow-filter)"
+                        className="sensor-glow-aura"
+                      />
+                      <rect
+                        x={-4}
+                        y={-4}
+                        width={comp.width + 8}
+                        height={comp.height + 8}
+                        rx={6}
+                        fill="none"
+                        stroke="#34D399"
+                        strokeWidth={1.8}
+                        className="sensor-glow-ripple"
+                      />
+                      {sensorStatus.isIndustrial && (
+                        <>
+                          <path
+                            d={`M ${comp.width + 3} ${comp.height * 0.28} Q ${comp.width + 10} ${comp.height * 0.5} ${comp.width + 3} ${comp.height * 0.72}`}
+                            fill="none"
+                            stroke="#10B981"
+                            strokeWidth={1.8}
+                            strokeLinecap="round"
+                            className="sensor-beacon-pulse"
+                          />
+                          <path
+                            d={`M ${comp.width + 8} ${comp.height * 0.18} Q ${comp.width + 17} ${comp.height * 0.5} ${comp.width + 8} ${comp.height * 0.82}`}
+                            fill="none"
+                            stroke="#34D399"
+                            strokeWidth={1.4}
+                            strokeLinecap="round"
+                            className="sensor-beacon-pulse"
+                          />
+                        </>
+                      )}
+                    </g>
+                  )}
                   <rect
                     x={0}
                     y={0}
@@ -1279,6 +1353,46 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   />
                 </g>
 
+                {sensorStatus.shouldGlowPulse && (() => {
+                  const topY = cy - (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 - 22;
+                  const badgeText = sensorStatus.isIndustrial
+                    ? `TARGET · ${Number(comp.properties.target_distance_mm ?? 0).toFixed(0)}mm`
+                    : 'TARGET · TRIP';
+                  const badgeW = Math.max(82, badgeText.length * 5.6 + 18);
+                  return (
+                    <g pointerEvents="none">
+                      <rect
+                        x={cx - badgeW / 2}
+                        y={topY}
+                        width={badgeW}
+                        height={15}
+                        rx={2}
+                        fill="#064E3B"
+                        stroke="#10B981"
+                        strokeWidth={1.1}
+                        className="sensor-glow-aura"
+                      />
+                      <circle
+                        cx={cx - badgeW / 2 + 8}
+                        cy={topY + 7.5}
+                        r={3}
+                        fill="#34D399"
+                        className="sensor-beacon-pulse"
+                      />
+                      <text
+                        x={cx - badgeW / 2 + 15}
+                        y={topY + 10.5}
+                        fontSize={8.5}
+                        fontWeight={700}
+                        fontFamily="IBM Plex Mono, monospace"
+                        fill="#D1FAE5"
+                      >
+                        {badgeText}
+                      </text>
+                    </g>
+                  );
+                })()}
+
                 {/* World-space Ports with magnetic hover feedback */}
                 {ports.map((port) => {
                   const pBar = simState?.portPressures?.[port.label] ?? 0;
@@ -1291,8 +1405,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   const isValidTarget = Boolean(
                     wireSession && wireSession.startPort.compId !== port.compId
                   );
+                  const isDetectingSensorPort =
+                    sensorStatus.shouldGlowPulse && sensorStatus.connectedPorts.has(port.label);
                   const isPressurizedPort = pBar > 0.5;
-                  const dotFill = isHovered || isStart
+                  const dotFill = isHovered || isStart || isDetectingSensorPort
                     ? '#10B981'
                     : isPressurizedPort
                       ? '#0284C7'
@@ -1328,6 +1444,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       className="cursor-crosshair"
                     >
                       <circle cx={port.pos.x} cy={port.pos.y} r={12} fill="transparent" />
+                      {isDetectingSensorPort && (
+                        <circle
+                          cx={port.pos.x}
+                          cy={port.pos.y}
+                          r={8.4}
+                          fill="rgba(16, 185, 129, 0.25)"
+                          stroke="#10B981"
+                          strokeWidth={1.3}
+                          className="sensor-beacon-pulse"
+                          pointerEvents="none"
+                        />
+                      )}
                       {(isHovered || isStart) && (
                         <circle
                           cx={port.pos.x}
@@ -1342,7 +1470,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       <circle
                         cx={port.pos.x}
                         cy={port.pos.y}
-                        r={isHovered || isStart ? 5.2 : isValidTarget ? 4.4 : 3.8}
+                        r={isHovered || isStart ? 5.2 : isValidTarget || isDetectingSensorPort ? 4.4 : 3.8}
                         fill={dotFill}
                         stroke="#FFFFFF"
                         strokeWidth={1.3}
@@ -1354,7 +1482,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         fontSize={isPlcPin ? 8 : 9}
                         fontWeight={600}
                         fontFamily="IBM Plex Mono, monospace"
-                        fill={isHovered || isStart ? '#047857' : isPressurizedPort ? '#0369A1' : '#475569'}
+                        fill={
+                          isHovered || isStart || isDetectingSensorPort
+                            ? '#047857'
+                            : isPressurizedPort
+                              ? '#0369A1'
+                              : '#475569'
+                        }
                         stroke="#F8FAFC"
                         strokeWidth={2.5}
                         paintOrder="stroke"
@@ -1373,7 +1507,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   textAnchor="middle"
                   fontSize={10.5}
                   fontWeight={500}
-                  fill={isSel ? '#0369A1' : '#334155'}
+                  fill={sensorStatus.shouldGlowPulse ? '#047857' : isSel ? '#0369A1' : '#334155'}
                   stroke="#F8FAFC"
                   strokeWidth={3.5}
                   paintOrder="stroke"
@@ -1527,120 +1661,590 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       )}
 
       {/* Contextual Quick Action Bar for Selected Component or Wire */}
-      {selectedComp && selectedCompIds.length <= 1 && !wireSession && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1 px-2 py-1.5 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-xs text-slate-200 max-w-[94%]">
-          <span className="text-[11px] font-medium text-slate-300 px-1.5 truncate max-w-[140px]">
-            {selectedComp.name}
-          </span>
-          <div className="h-4 w-px bg-[#2E3542]" />
+      {selectedComp && selectedCompIds.length <= 1 && !wireSession && (() => {
+        const isSelectedSensor = SENSOR_TYPES.has(selectedComp.type);
+        const isSelectedIndustrial = INDUSTRIAL_SENSOR_TYPES.has(selectedComp.type);
+        const isSelectedLimit = LIMIT_SWITCH_TYPES.has(selectedComp.type);
+        const selectedSimState = simSnapshot?.componentStates[selectedComp.id];
+        const selectedSensorStatus = isSelectedSensor
+          ? getSensorConnectionStatus(selectedComp, connections, selectedSimState)
+          : null;
+        const maxDistSlider = Math.max(
+          20,
+          Math.round(Number(selectedComp.properties.sensing_range_mm ?? 8) * 2.5)
+        );
+        const curTargetDist = Number(selectedComp.properties.target_distance_mm ?? 25);
 
-          {isActuatable(selectedComp.type) &&
-            (THREE_POS_VALVE_TYPES.has(selectedComp.type) && onUpdateProperties ? (
-              <div className="flex items-center gap-0.5 bg-[#13161C] p-0.5 rounded border border-[#2B313C]">
-                {[
-                  { val: 1, label: 'Extend' },
-                  { val: 0, label: 'Center' },
-                  { val: -1, label: 'Retract' },
-                ].map((opt) => {
-                  const active = Number(selectedComp.properties.valve_pos ?? 0) === opt.val;
-                  return (
-                    <button
-                      key={opt.val}
-                      type="button"
-                      onClick={() =>
-                        onUpdateProperties(selectedComp.id, {
-                          valve_pos: opt.val,
-                          actuated: opt.val !== 0,
-                        })
-                      }
-                      className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                        active
-                          ? 'bg-amber-600 text-white'
-                          : 'text-slate-400 hover:text-slate-100'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
+        return (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[94%]"
+          >
+            <div className="flex items-center gap-1 px-2 py-1.5 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-xs text-slate-200">
+              <span className="text-[11px] font-medium text-slate-300 px-1.5 truncate max-w-[140px]">
+                {selectedComp.name}
+              </span>
+              <div className="h-4 w-px bg-[#2E3542]" />
+
+              {isActuatable(selectedComp.type) &&
+                (THREE_POS_VALVE_TYPES.has(selectedComp.type) && onUpdateProperties ? (
+                  <div className="flex items-center gap-0.5 bg-[#13161C] p-0.5 rounded border border-[#2B313C]">
+                    {[
+                      { val: 1, label: 'Extend' },
+                      { val: 0, label: 'Center' },
+                      { val: -1, label: 'Retract' },
+                    ].map((opt) => {
+                      const active = Number(selectedComp.properties.valve_pos ?? 0) === opt.val;
+                      return (
+                        <button
+                          key={opt.val}
+                          type="button"
+                          onClick={() =>
+                            onUpdateProperties(selectedComp.id, {
+                              valve_pos: opt.val,
+                              actuated: opt.val !== 0,
+                            })
+                          }
+                          className={`px-2 py-1 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                            active
+                              ? 'bg-amber-600 text-white'
+                              : 'text-slate-400 hover:text-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onToggleActuation(selectedComp.id)}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                      selectedComp.properties.actuated
+                        ? selectedComp.type === 'estop_nc'
+                          ? 'bg-rose-600 text-white hover:bg-rose-500'
+                          : 'bg-amber-600 text-white hover:bg-amber-500'
+                        : 'bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40'
+                    }`}
+                  >
+                    <Zap className="w-3 h-3" />
+                    <span>
+                      {selectedComp.type === 'estop_nc'
+                        ? selectedComp.properties.actuated
+                          ? 'Reset E-Stop'
+                          : 'Press E-Stop'
+                        : selectedComp.type === 'switch_push_nc'
+                          ? selectedComp.properties.actuated
+                            ? 'Release Switch'
+                            : 'Open Switch'
+                          : INDUSTRIAL_SENSOR_TYPES.has(selectedComp.type)
+                            ? selectedComp.properties.actuated
+                              ? 'Remove Target'
+                              : 'Simulate Target'
+                            : selectedComp.type === 'switch_toggle' || selectedComp.type === 'switch_push'
+                              ? selectedComp.properties.actuated
+                                ? 'Open Switch'
+                                : 'Close Switch'
+                              : selectedComp.properties.actuated
+                                ? 'Release'
+                                : 'Actuate'}
+                    </span>
+                  </button>
+                ))}
+
+              {isSelectedSensor && (
+                <button
+                  type="button"
+                  onClick={() => setSensorEditorOpen((o) => !o)}
+                  aria-expanded={sensorEditorOpen}
+                  title="Edit sensor type, wiring parameters, and live data"
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap border ${
+                    sensorEditorOpen
+                      ? 'bg-emerald-600 text-white border-emerald-500'
+                      : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border-emerald-500/40'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Sensor Data</span>
+                </button>
+              )}
+
+              {selectedComp.type === 'plc_8i8o' && onOpenPlcEditor && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPlcEditor(selectedComp.id)}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Cpu className="w-3.5 h-3.5" />
+                  <span>Edit PLC Logic</span>
+                </button>
+              )}
+
+              {onRotateComp && (
+                <button
+                  type="button"
+                  onClick={() => onRotateComp(selectedComp.id)}
+                  title="Rotate 90° (R)"
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-[#262D3A] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Rotate</span>
+                </button>
+              )}
+              {onDuplicateComp && (
+                <button
+                  type="button"
+                  onClick={() => onDuplicateComp(selectedComp.id)}
+                  title="Duplicate (Ctrl+D)"
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-[#262D3A] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Copy</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => onToggleActuation(selectedComp.id)}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  selectedComp.properties.actuated
-                    ? selectedComp.type === 'estop_nc'
-                      ? 'bg-rose-600 text-white hover:bg-rose-500'
-                      : 'bg-amber-600 text-white hover:bg-amber-500'
-                    : 'bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40'
-                }`}
+                onClick={() => onDeleteComp(selectedComp.id)}
+                title="Delete (Del)"
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Zap className="w-3 h-3" />
-                <span>
-                  {selectedComp.type === 'estop_nc'
-                    ? selectedComp.properties.actuated
-                      ? 'Reset E-Stop'
-                      : 'Press E-Stop'
-                    : selectedComp.type === 'switch_push_nc'
-                      ? selectedComp.properties.actuated
-                        ? 'Release Switch'
-                        : 'Open Switch'
-                      : selectedComp.type === 'switch_toggle' || selectedComp.type === 'switch_push'
-                        ? selectedComp.properties.actuated
-                          ? 'Open Switch'
-                          : 'Close Switch'
-                        : selectedComp.properties.actuated
-                          ? 'Release'
-                          : 'Actuate'}
-                </span>
+                <Trash2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Delete</span>
               </button>
-            ))}
+            </div>
 
-          {selectedComp.type === 'plc_8i8o' && onOpenPlcEditor && (
-            <button
-              type="button"
-              onClick={() => onOpenPlcEditor(selectedComp.id)}
-              className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-sky-600/20 text-sky-300 hover:bg-sky-600/30 border border-sky-500/40 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>Edit PLC Logic</span>
-            </button>
-          )}
+            {isSelectedSensor && sensorEditorOpen && (
+              <div className="w-[380px] max-w-[92vw] bg-[#1B1F26] border border-[#343D4D] rounded-lg shadow-2xl p-3 text-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#2B313C]">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                        Sensor &amp; Data Editor
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${
+                          selectedSensorStatus?.shouldGlowPulse
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            : selectedSensorStatus?.isConnected
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                              : 'bg-slate-800 text-slate-400 border-[#2E3542]'
+                        }`}
+                      >
+                        {selectedSensorStatus?.shouldGlowPulse
+                          ? 'CONNECTED · DETECTING'
+                          : selectedSensorStatus?.isConnected
+                            ? `WIRED (${Array.from(selectedSensorStatus.connectedPorts).join(',')})`
+                            : 'UNWIRED'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSensorEditorOpen(false)}
+                    title="Close Sensor Data Editor"
+                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-[#262D3A] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
 
-          {onRotateComp && (
-            <button
-              type="button"
-              onClick={() => onRotateComp(selectedComp.id)}
-              title="Rotate 90° (R)"
-              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-[#262D3A] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <RotateCw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Rotate</span>
-            </button>
-          )}
-          {onDuplicateComp && (
-            <button
-              type="button"
-              onClick={() => onDuplicateComp(selectedComp.id)}
-              title="Duplicate (Ctrl+D)"
-              className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-slate-300 hover:text-white hover:bg-[#262D3A] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Copy className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Copy</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onDeleteComp(selectedComp.id)}
-            title="Delete (Del)"
-            className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-rose-400 hover:bg-rose-500/20 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Delete</span>
-          </button>
-        </div>
-      )}
+                {onChangeComponentType && (
+                  <div>
+                    <span className="block text-[10px] font-medium text-slate-400 mb-1">
+                      {isSelectedIndustrial ? 'Sensor Model' : 'Switch Contact Polarity'}
+                    </span>
+                    {isSelectedIndustrial ? (
+                      <div className="grid grid-cols-4 gap-1 bg-[#14171D] p-1 rounded border border-[#2B313C]">
+                        {[
+                          { id: 'inductive_sensor', label: 'Inductive' },
+                          { id: 'capacitive_sensor', label: 'Capacitive' },
+                          { id: 'optical_sensor', label: 'Optical' },
+                          { id: 'laser_sensor', label: 'Laser' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onChangeComponentType(selectedComp.id, opt.id)}
+                            className={`py-1 px-1.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                              selectedComp.type === opt.id
+                                ? 'bg-sky-600 text-white'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-[#232934]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-1 bg-[#14171D] p-1 rounded border border-[#2B313C]">
+                        {[
+                          { id: 'limit_switch_no', label: 'Reed NO (Normally Open)' },
+                          { id: 'limit_switch_nc', label: 'Reed NC (Normally Closed)' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onChangeComponentType(selectedComp.id, opt.id)}
+                            className={`py-1 px-1.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                              selectedComp.type === opt.id
+                                ? 'bg-sky-600 text-white'
+                                : 'text-slate-400 hover:text-slate-200 hover:bg-[#232934]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="block col-span-1">
+                    <span className="block text-[10px] text-slate-400 mb-1">Sensor Tag</span>
+                    <input
+                      type="text"
+                      value={String(selectedComp.properties.tag ?? 'B1')}
+                      onChange={(e) => onUpdateProperty?.(selectedComp.id, 'tag', e.target.value)}
+                      className="w-full px-2 py-1 text-xs font-mono bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                    />
+                  </label>
+                  <label className="block col-span-1">
+                    <span className="block text-[10px] text-slate-400 mb-1">Label</span>
+                    <input
+                      type="text"
+                      value={selectedComp.name}
+                      onChange={(e) => onUpdateField?.(selectedComp.id, 'name', e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                    />
+                  </label>
+                  <label className="block col-span-1">
+                    <span className="block text-[10px] text-slate-400 mb-1">PLC Input</span>
+                    <select
+                      value={String(selectedComp.properties.plc_input ?? '')}
+                      onChange={(e) =>
+                        onUpdateProperty?.(selectedComp.id, 'plc_input', e.target.value)
+                      }
+                      className="w-full px-1.5 py-1 text-xs font-mono bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                    >
+                      <option value="">Auto</option>
+                      {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((addr) => (
+                        <option key={addr} value={addr}>
+                          {addr}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                {isSelectedIndustrial && (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="block text-[10px] text-slate-400 mb-1">Output Stage</span>
+                        <select
+                          value={String(selectedComp.properties.output_type ?? 'PNP')}
+                          onChange={(e) =>
+                            onUpdateProperty?.(selectedComp.id, 'output_type', e.target.value)
+                          }
+                          className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                        >
+                          <option value="PNP">PNP (Sourcing)</option>
+                          <option value="NPN">NPN (Sinking)</option>
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10px] text-slate-400 mb-1">Contact Logic</span>
+                        <select
+                          value={String(selectedComp.properties.contact_mode ?? 'NO')}
+                          onChange={(e) =>
+                            onUpdateProperty?.(selectedComp.id, 'contact_mode', e.target.value)
+                          }
+                          className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                        >
+                          <option value="NO">NO (Normally Open)</option>
+                          <option value="NC">NC (Normally Closed)</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="bg-[#14171D] border border-[#2B313C] rounded p-2 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400">Target Distance</span>
+                        <span className="font-mono tabular-nums text-sky-300 font-semibold">
+                          {curTargetDist.toFixed(1)} mm
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={maxDistSlider}
+                        step={0.5}
+                        value={Math.min(maxDistSlider, Math.max(0, curTargetDist))}
+                        onChange={(e) => {
+                          const dist = Number(e.target.value);
+                          const range = Number(selectedComp.properties.sensing_range_mm ?? 8);
+                          if (onUpdateProperties) {
+                            onUpdateProperties(selectedComp.id, {
+                              target_distance_mm: dist,
+                              actuated: dist <= range,
+                            });
+                          } else {
+                            onUpdateProperty?.(selectedComp.id, 'target_distance_mm', dist);
+                          }
+                        }}
+                        className="w-full accent-emerald-500 cursor-pointer"
+                      />
+                      <div className="grid grid-cols-3 gap-2 pt-1">
+                        <label className="block">
+                          <span className="block text-[10px] text-slate-400 mb-0.5">Sn (mm)</span>
+                          <input
+                            type="number"
+                            min={0.5}
+                            step={0.5}
+                            value={Number(selectedComp.properties.sensing_range_mm ?? 8)}
+                            onChange={(e) =>
+                              onUpdateProperty?.(
+                                selectedComp.id,
+                                'sensing_range_mm',
+                                Number(e.target.value)
+                              )
+                            }
+                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#1B1F26] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="block text-[10px] text-slate-400 mb-0.5">Dist (mm)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={0.5}
+                            value={curTargetDist}
+                            onChange={(e) =>
+                              onUpdateProperty?.(
+                                selectedComp.id,
+                                'target_distance_mm',
+                                Number(e.target.value)
+                              )
+                            }
+                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#1B1F26] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="block text-[10px] text-slate-400 mb-0.5">Hyst (mm)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={0.1}
+                            value={Number(selectedComp.properties.hysteresis_mm ?? 0.5)}
+                            onChange={(e) =>
+                              onUpdateProperty?.(
+                                selectedComp.id,
+                                'hysteresis_mm',
+                                Number(e.target.value)
+                              )
+                            }
+                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#1B1F26] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {(selectedComp.type === 'inductive_sensor' ||
+                        selectedComp.type === 'capacitive_sensor') && (
+                        <label className="block col-span-2">
+                          <span className="block text-[10px] text-slate-400 mb-1">Target Material</span>
+                          <select
+                            value={String(selectedComp.properties.target_material ?? 'steel')}
+                            onChange={(e) =>
+                              onUpdateProperty?.(selectedComp.id, 'target_material', e.target.value)
+                            }
+                            className="w-full px-1.5 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          >
+                            <option value="steel">Steel (Fe360)</option>
+                            <option value="aluminum">Aluminum</option>
+                            <option value="brass">Brass</option>
+                            <option value="plastic">Plastic / PVC</option>
+                            <option value="water">Water / Fluid</option>
+                            <option value="wood">Wood</option>
+                          </select>
+                        </label>
+                      )}
+                      {selectedComp.type === 'capacitive_sensor' && (
+                        <label className="block col-span-1">
+                          <span className="block text-[10px] text-slate-400 mb-1">Sens (%)</span>
+                          <input
+                            type="number"
+                            min={20}
+                            max={200}
+                            step={5}
+                            value={Number(selectedComp.properties.sensitivity ?? 100)}
+                            onChange={(e) =>
+                              onUpdateProperty?.(
+                                selectedComp.id,
+                                'sensitivity',
+                                Number(e.target.value)
+                              )
+                            }
+                            className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                        </label>
+                      )}
+                      {selectedComp.type === 'optical_sensor' && (
+                        <label className="block col-span-3">
+                          <span className="block text-[10px] text-slate-400 mb-1">Optical Mode</span>
+                          <select
+                            value={String(selectedComp.properties.optical_mode ?? 'diffuse')}
+                            onChange={(e) =>
+                              onUpdateProperty?.(selectedComp.id, 'optical_mode', e.target.value)
+                            }
+                            className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          >
+                            <option value="diffuse">Diffuse Energetic (1.0x)</option>
+                            <option value="retroreflective">Retro-Reflective (4.0x)</option>
+                            <option value="through_beam">Through-Beam (10.0x)</option>
+                          </select>
+                        </label>
+                      )}
+                      {selectedComp.type === 'laser_sensor' && (
+                        <label className="block col-span-3">
+                          <span className="block text-[10px] text-slate-400 mb-1">
+                            Switch Setpoint (mm)
+                          </span>
+                          <input
+                            type="number"
+                            min={10}
+                            step={10}
+                            value={Number(selectedComp.properties.setpoint_mm ?? 300)}
+                            onChange={(e) =>
+                              onUpdateProperty?.(
+                                selectedComp.id,
+                                'setpoint_mm',
+                                Number(e.target.value)
+                              )
+                            }
+                            className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      <label className="block">
+                        <span className="block text-[10px] text-slate-400 mb-0.5">Min V</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={48}
+                          value={Number(selectedComp.properties.supply_min_v ?? 10)}
+                          onChange={(e) =>
+                            onUpdateProperty?.(selectedComp.id, 'supply_min_v', Number(e.target.value))
+                          }
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10px] text-slate-400 mb-0.5">Max V</span>
+                        <input
+                          type="number"
+                          min={5}
+                          max={60}
+                          value={Number(selectedComp.properties.supply_max_v ?? 30)}
+                          onChange={(e) =>
+                            onUpdateProperty?.(selectedComp.id, 'supply_max_v', Number(e.target.value))
+                          }
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[10px] text-slate-400 mb-0.5">Load mA</span>
+                        <input
+                          type="number"
+                          min={10}
+                          max={1000}
+                          step={10}
+                          value={Number(selectedComp.properties.load_max_ma ?? 200)}
+                          onChange={(e) =>
+                            onUpdateProperty?.(selectedComp.id, 'load_max_ma', Number(e.target.value))
+                          }
+                          className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                        />
+                      </label>
+                    </div>
+                  </>
+                )}
+
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="block col-span-1">
+                    <span className="block text-[10px] text-slate-400 mb-0.5">Cylinder Link</span>
+                    <select
+                      value={String(selectedComp.properties.cylinder_tag ?? '')}
+                      onChange={(e) =>
+                        onUpdateProperty?.(selectedComp.id, 'cylinder_tag', e.target.value)
+                      }
+                      className="w-full px-1.5 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                    >
+                      <option value="">Manual</option>
+                      {components
+                        .filter((c) => c.type.startsWith('cylinder_'))
+                        .map((cyl) => (
+                          <option key={cyl.id} value={cyl.name}>
+                            {cyl.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <label className="block col-span-1">
+                    <span className="block text-[10px] text-slate-400 mb-0.5">Trigger %</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Number(
+                        selectedComp.properties.trigger_pos ?? (isSelectedLimit ? 100 : 95)
+                      )}
+                      onChange={(e) =>
+                        onUpdateProperty?.(selectedComp.id, 'trigger_pos', Number(e.target.value))
+                      }
+                      className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                    />
+                  </label>
+                  <label className="block col-span-1">
+                    <span className="block text-[10px] text-slate-400 mb-0.5">Tol %</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={25}
+                      step={1}
+                      value={Number(selectedComp.properties.tolerance ?? 6)}
+                      onChange={(e) =>
+                        onUpdateProperty?.(selectedComp.id, 'tolerance', Number(e.target.value))
+                      }
+                      className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                    />
+                  </label>
+                </div>
+
+                <label className="block">
+                  <span className="block text-[10px] text-slate-400 mb-0.5">Spec / Notes</span>
+                  <input
+                    type="text"
+                    placeholder="e.g. M12 shielded 24VDC 200mA"
+                    value={String(selectedComp.properties.spec_note ?? '')}
+                    onChange={(e) =>
+                      onUpdateProperty?.(selectedComp.id, 'spec_note', e.target.value)
+                    }
+                    className="w-full px-2 py-1 text-xs bg-[#14171D] border border-[#2B313C] rounded text-slate-100 focus:outline-none focus:border-sky-500"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {selectedConn && !selectedComp && !wireSession && (
         <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-2.5 py-1.5 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-lg text-xs text-slate-200">

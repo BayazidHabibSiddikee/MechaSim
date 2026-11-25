@@ -5,7 +5,9 @@ import {
   addParallelBranch,
   findNodeInTree,
   insertAfterNode,
+  insertBeforeNode,
   lintPLCProgram,
+  moveRung,
   removeNodeFromTree,
   updateNodeInTree,
 } from '../plc/editorUtils';
@@ -314,5 +316,115 @@ describe('IEC 61131-3 PLCEngine & Ladder Logic Suite', () => {
     expect(collapsed).not.toBeNull();
     expect(findNodeInTree(collapsed!, 'n_or')).toBeNull();
     expect(findNodeInTree(collapsed!, 'n_extra')).not.toBeNull();
+
+    // Insert before coil -> places contact upstream of coil in SERIES
+    const withPreContact = insertBeforeNode(PLC_TEMPLATES[0].program.rungs[1].root, 'n_y1', {
+      id: 'n_pre',
+      kind: 'R_TRIG',
+      address: 'I0.4',
+    });
+    expect(withPreContact.kind).toBe('SERIES');
+    if (withPreContact.kind === 'SERIES') {
+      const preIdx = withPreContact.children.findIndex((c) => c.id === 'n_pre');
+      const coilIdx = withPreContact.children.findIndex((c) => c.id === 'n_y1');
+      expect(preIdx).toBeGreaterThanOrEqual(0);
+      expect(preIdx).toBeLessThan(coilIdx);
+    }
+
+    // Reorder rungs cleanly
+    const reordered = moveRung(PLC_TEMPLATES[0].program.rungs, 'r_latch', 'down');
+    expect(reordered[0].id).toBe('r_ext');
+    expect(reordered[1].id).toBe('r_latch');
+  });
+
+  it('evaluates R_TRIG, F_TRIG, and TOF off-delay timers accurately and lints post-output / duplicate instances', () => {
+    const plc = new PLCEngine();
+    plc.start();
+    const prog: PLCProgram = {
+      name: 'Edge & TOF',
+      symbolTable: {},
+      rungs: [
+        {
+          id: 'r_edge',
+          comment: 'R_TRIG latches Q0.0, F_TRIG pulses Q0.2 via TOF',
+          root: {
+            id: 's1',
+            kind: 'SERIES',
+            children: [
+              { id: 'rt', kind: 'R_TRIG', address: 'I0.0' },
+              { id: 's_q0', kind: 'SET', address: 'Q0.0' },
+            ],
+          },
+        },
+        {
+          id: 'r_tof',
+          comment: 'TOF holds Q0.1 200ms after I0.1 falls',
+          root: {
+            id: 's2',
+            kind: 'SERIES',
+            children: [
+              { id: 'i1', kind: 'NO', address: 'I0.1' },
+              { id: 'tof1', kind: 'TOF', address: 'T1', presetMs: 200 },
+              { id: 'q1', kind: 'COIL', address: 'Q0.1' },
+            ],
+          },
+        },
+        {
+          id: 'r_ft',
+          comment: 'Falling edge pulse on M0.0',
+          root: {
+            id: 's3',
+            kind: 'SERIES',
+            children: [
+              { id: 'ft', kind: 'F_TRIG', address: 'I0.0' },
+              { id: 'm0', kind: 'COIL', address: 'M0.0' },
+            ],
+          },
+        },
+      ],
+    };
+
+    // Scan 1: I0.0 goes HIGH -> R_TRIG fires once (sets Q0.0), F_TRIG=0; I0.1 HIGH -> TOF Q0.1 ON
+    plc.scan(prog, { 'I0.0': 24, 'I0.1': 24 }, 50);
+    expect(plc.memory.Q['Q0.0']).toBe(true);
+    expect(plc.memory.M['M0.0']).toBe(false);
+    expect(plc.memory.Q['Q0.1']).toBe(true);
+
+    // Drop both inputs: F_TRIG fires for 1 scan, TOF holds Q0.1 for 200ms
+    plc.scan(prog, { 'I0.0': 0, 'I0.1': 0 }, 100);
+    expect(plc.memory.M['M0.0']).toBe(true);
+    expect(plc.memory.Q['Q0.1']).toBe(true); // 100ms < 200ms off-delay
+
+    plc.scan(prog, { 'I0.0': 0, 'I0.1': 0 }, 50);
+    expect(plc.memory.M['M0.0']).toBe(false); // 1-scan pulse cleared
+    expect(plc.memory.Q['Q0.1']).toBe(true); // 150ms < 200ms off-delay
+
+    plc.scan(prog, { 'I0.0': 0, 'I0.1': 0 }, 60);
+    expect(plc.memory.Q['Q0.1']).toBe(false); // 210ms >= 200ms elapsed -> TOF drops Q0.1
+
+    // Linter catches post-output contact placement and duplicate timer T1
+    const lintProg: PLCProgram = {
+      name: 'Bad Structure',
+      symbolTable: {},
+      rungs: [
+        ...prog.rungs,
+        {
+          id: 'r_bad',
+          comment: 'Contact after coil & duplicate T1',
+          root: {
+            id: 's_bad',
+            kind: 'SERIES',
+            children: [
+              { id: 'c_ok', kind: 'COIL', address: 'Q0.2' },
+              { id: 'c_after', kind: 'NO', address: 'I0.0' },
+              { id: 'dup_t1', kind: 'TON', address: 'T1', presetMs: 500 },
+            ],
+          },
+        },
+      ],
+    };
+    const lintWarnings = lintPLCProgram(lintProg);
+    expect(lintWarnings.some((w) => w.message.includes('placed after output instruction'))).toBe(true);
+    expect(lintWarnings.some((w) => w.message.includes('Duplicate timer address T1'))).toBe(true);
   });
 });

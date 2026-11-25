@@ -14,10 +14,27 @@ function makeShortId(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/** Detects duplicate standard COIL writes (the #1 PLC bug) and invalid writes to I0.x */
+const OUTPUT_KINDS = new Set<LadderNode['kind']>(['COIL', 'SET', 'RESET', 'CTU_RESET']);
+const VALID_BIT_ADDR_RE = /^(?:(?:I|Q|M)\d+\.\d+|(?:T|C)\d+(?:\.Q)?)$/i;
+const VALID_TIMER_ADDR_RE = /^T\d+$/i;
+const VALID_COUNTER_ADDR_RE = /^C\d+$/i;
+
+export function isOutputNodeKind(kind: LadderNode['kind']): boolean {
+  return OUTPUT_KINDS.has(kind);
+}
+
+/**
+ * Industry-grade IEC 61131-3 Ladder Linter:
+ * - Double-coil conflict detection on COIL instructions
+ * - Invalid writes to physical inputs (I0.x)
+ * - Post-output contact/function block placement in SERIES rungs
+ * - Malformed bit / timer / counter addresses & duplicate TON/TOF or CTU instances
+ */
 export function lintPLCProgram(program: PLCProgram): LintWarning[] {
   const warnings: LintWarning[] = [];
   const coilWrites = new Map<BitAddress, { rungId: string; nodeId: string }[]>();
+  const timerDefs = new Map<BitAddress, { rungId: string; nodeId: string }[]>();
+  const counterDefs = new Map<BitAddress, { rungId: string; nodeId: string }[]>();
 
   const walk = (node: LadderNode, rungId: string) => {
     if (node.kind === 'COIL' || node.kind === 'SET' || node.kind === 'RESET') {
@@ -29,13 +46,73 @@ export function lintPLCProgram(program: PLCProgram): LintWarning[] {
           message: `Cannot write to physical input ${node.address}.`,
         });
       }
+      if (!VALID_BIT_ADDR_RE.test(node.address.trim())) {
+        warnings.push({
+          rungId,
+          nodeId: node.id,
+          severity: 'error',
+          message: `Invalid output address "${node.address || '(empty)'}" — use Q0.x or M0.x.`,
+        });
+      }
       if (node.kind === 'COIL') {
         const list = coilWrites.get(node.address) ?? [];
         list.push({ rungId, nodeId: node.id });
         coilWrites.set(node.address, list);
       }
+    } else if (node.kind === 'NO' || node.kind === 'NC' || node.kind === 'R_TRIG' || node.kind === 'F_TRIG') {
+      if (!VALID_BIT_ADDR_RE.test(node.address.trim())) {
+        warnings.push({
+          rungId,
+          nodeId: node.id,
+          severity: 'error',
+          message: `Invalid contact address "${node.address || '(empty)'}" — use I0.x, Q0.x, M0.x, T1, or C1.`,
+        });
+      }
+    } else if (node.kind === 'TON' || node.kind === 'TOF') {
+      if (!VALID_TIMER_ADDR_RE.test(node.address.trim())) {
+        warnings.push({
+          rungId,
+          nodeId: node.id,
+          severity: 'error',
+          message: `Invalid timer address "${node.address || '(empty)'}" — use T1, T2, ...`,
+        });
+      } else {
+        const list = timerDefs.get(node.address) ?? [];
+        list.push({ rungId, nodeId: node.id });
+        timerDefs.set(node.address, list);
+      }
+    } else if (node.kind === 'CTU' || node.kind === 'CTU_RESET') {
+      if (!VALID_COUNTER_ADDR_RE.test(node.address.trim())) {
+        warnings.push({
+          rungId,
+          nodeId: node.id,
+          severity: 'error',
+          message: `Invalid counter address "${node.address || '(empty)'}" — use C1, C2, ...`,
+        });
+      } else if (node.kind === 'CTU') {
+        const list = counterDefs.get(node.address) ?? [];
+        list.push({ rungId, nodeId: node.id });
+        counterDefs.set(node.address, list);
+      }
     }
-    if (node.kind === 'SERIES') node.children.forEach((c) => walk(c, rungId));
+
+    if (node.kind === 'SERIES') {
+      let seenOutput = false;
+      for (const c of node.children) {
+        if (seenOutput && !OUTPUT_KINDS.has(c.kind)) {
+          warnings.push({
+            rungId,
+            nodeId: c.id,
+            severity: 'warning',
+            message: `${c.kind} placed after output instruction in SERIES — place contacts before coils.`,
+          });
+        }
+        if (OUTPUT_KINDS.has(c.kind)) {
+          seenOutput = true;
+        }
+        walk(c, rungId);
+      }
+    }
     if (node.kind === 'PARALLEL') node.branches.forEach((b) => walk(b, rungId));
   };
 
@@ -53,6 +130,33 @@ export function lintPLCProgram(program: PLCProgram): LintWarning[] {
       );
     }
   }
+
+  for (const [address, hits] of timerDefs.entries()) {
+    if (hits.length > 1) {
+      hits.forEach((h) =>
+        warnings.push({
+          rungId: h.rungId,
+          nodeId: h.nodeId,
+          severity: 'warning',
+          message: `Duplicate timer address ${address} across multiple blocks — assign distinct T1, T2, ...`,
+        })
+      );
+    }
+  }
+
+  for (const [address, hits] of counterDefs.entries()) {
+    if (hits.length > 1) {
+      hits.forEach((h) =>
+        warnings.push({
+          rungId: h.rungId,
+          nodeId: h.nodeId,
+          severity: 'warning',
+          message: `Duplicate counter CTU address ${address} — assign distinct C1, C2, ...`,
+        })
+      );
+    }
+  }
+
   return warnings;
 }
 
@@ -108,6 +212,39 @@ export function addParallelBranch(
   });
 }
 
+/** Inserts a new element immediately BEFORE targetId in a SERIES chain */
+export function insertBeforeNode(
+  root: LadderNode,
+  targetId: string,
+  newNode: LadderNode
+): LadderNode {
+  if (root.id === targetId) {
+    return { id: makeShortId('ser'), kind: 'SERIES', children: [newNode, root] };
+  }
+  if (root.kind === 'SERIES') {
+    const nextChildren: LadderNode[] = [];
+    for (const child of root.children) {
+      if (child.id === targetId) {
+        nextChildren.push(newNode, child);
+      } else {
+        nextChildren.push(insertBeforeNode(child, targetId, newNode));
+      }
+    }
+    return { ...root, children: nextChildren };
+  }
+  if (root.kind === 'PARALLEL') {
+    return {
+      ...root,
+      branches: root.branches.map((b) =>
+        b.id === targetId
+          ? { id: makeShortId('ser'), kind: 'SERIES', children: [newNode, b] }
+          : insertBeforeNode(b, targetId, newNode)
+      ),
+    };
+  }
+  return root;
+}
+
 /** Inserts a new element immediately after targetId in a SERIES chain */
 export function insertAfterNode(
   root: LadderNode,
@@ -139,6 +276,18 @@ export function insertAfterNode(
     };
   }
   return root;
+}
+
+/** Moves a rung up or down in the rung list immutably */
+export function moveRung(rungs: PLCRung[], rungId: string, direction: 'up' | 'down'): PLCRung[] {
+  const idx = rungs.findIndex((r) => r.id === rungId);
+  if (idx < 0) return rungs;
+  const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+  if (swapIdx < 0 || swapIdx >= rungs.length) return rungs;
+  const next = [...rungs];
+  const [picked] = next.splice(idx, 1);
+  next.splice(swapIdx, 0, picked);
+  return next;
 }
 
 /** Removes a node by ID cleanly, collapsing single-child SERIES/PARALLEL wrappers */

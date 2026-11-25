@@ -10,6 +10,7 @@ import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
   DRAIN_TYPES,
+  INDUSTRIAL_SENSOR_TYPES,
   INTERACTIVE_SWITCH_TYPES,
   LIMIT_SWITCH_TYPES,
   MOTOR_TYPES,
@@ -20,7 +21,7 @@ import {
   createFluidSolverContext,
   solveHydraulicSystem,
 } from './solver/hydraulicSolver';
-import { solveElectricalAndDigital } from './electricalSolver';
+import { evaluateIndustrialSensor, solveElectricalAndDigital } from './electricalSolver';
 
 /**
  * Evaluate which Magnetic Reed / Limit Switches are currently tripped by their coupled cylinder's stroke.
@@ -140,12 +141,19 @@ export class FluidSimEngine {
       const label = next === 1 ? 'ACTUATED (Extend)' : next === -1 ? 'REVERSE (Retract)' : 'NEUTRAL';
       return { nextProps, label };
     }
-    if (DIRECTIONAL_VALVE_TYPES.has(comp.type) || INTERACTIVE_SWITCH_TYPES.has(comp.type)) {
+    if (
+      DIRECTIONAL_VALVE_TYPES.has(comp.type) ||
+      INTERACTIVE_SWITCH_TYPES.has(comp.type) ||
+      INDUSTRIAL_SENSOR_TYPES.has(comp.type)
+    ) {
       const next = !Boolean(comp.properties.actuated);
       nextProps.actuated = next;
       nextProps.valve_pos = next ? 1 : 0;
-      const label =
-        comp.type === 'estop_nc'
+      const label = INDUSTRIAL_SENSOR_TYPES.has(comp.type)
+        ? next
+          ? 'TARGET PRESENT'
+          : 'NO TARGET'
+        : comp.type === 'estop_nc'
           ? next
             ? 'E-STOP ENGAGED (OPEN)'
             : 'E-STOP RELEASED (CLOSED)'
@@ -206,8 +214,17 @@ export class FluidSimEngine {
       }
     }
 
-    // 0. Sense cylinder position markers (a0, a1, custom reed switches) from current piston positions
+    // 0. Sense cylinder position markers (a0, a1, custom reed switches & coupled industrial sensors)
     const triggeredLimitIds = evaluateCylinderLimitSwitches(components, this.states);
+    const prevIndDetected = new Map<string, boolean>();
+    for (const c of components) {
+      if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
+        prevIndDetected.set(
+          c.id,
+          evaluateIndustrialSensor(c, components, this.states, Boolean(this.states[c.id]?.open)).detected
+        );
+      }
+    }
 
     // 1. Solve closed-loop electrical circuit, relay contacts, reed switches & PLC scan cycle first
     //    so energized solenoids actuate directional valves with zero frame lag.
@@ -302,6 +319,15 @@ export class FluidSimEngine {
     if (!sensorFlipped) {
       for (const [psId, wasOpen] of prevPressureSwitchOpen.entries()) {
         if (Boolean(this.states[psId]?.open) !== wasOpen) {
+          sensorFlipped = true;
+          break;
+        }
+      }
+    }
+    if (!sensorFlipped) {
+      for (const [senId, wasDet] of prevIndDetected.entries()) {
+        const sc = compMap.get(senId);
+        if (sc && evaluateIndustrialSensor(sc, components, this.states, wasDet).detected !== wasDet) {
           sensorFlipped = true;
           break;
         }

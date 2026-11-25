@@ -14,6 +14,7 @@ import { CircuitComponent } from '../types/circuit';
 import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
+  INDUSTRIAL_SENSOR_TYPES,
   LIMIT_SWITCH_TYPES,
 } from '../symbols/catalog';
 import { buildTelemetryCsvFilename, formatTelemetryCsv } from '../utils/telemetryCsv';
@@ -119,6 +120,13 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
         digs.push({
           key: `lim_${c.id}`,
           label: `Reed ${tag}`,
+          color: DIG_COLORS[digs.length % DIG_COLORS.length],
+        });
+      } else if (INDUSTRIAL_SENSOR_TYPES.has(c.type) && digs.length < 6) {
+        const tag = String(c.properties.tag ?? 'B1');
+        digs.push({
+          key: `sen_${c.id}`,
+          label: `Sens ${tag}`,
           color: DIG_COLORS[digs.length % DIG_COLORS.length],
         });
       }

@@ -5,8 +5,10 @@ import {
   SimulationSnapshot,
 } from '../types/circuit';
 import {
+  CYLINDER_TYPES,
   DIGITAL_TYPES,
   ELECTRICAL_TYPES,
+  INDUSTRIAL_SENSOR_TYPES,
   findPortOnComponent,
 } from '../symbols/catalog';
 import {
@@ -49,12 +51,123 @@ interface ResistiveElement {
 
 const DIGITAL_HIGH_THRESHOLD_V = 12;
 
+const INDUCTIVE_MATERIAL_FACTOR: Record<string, number> = {
+  steel: 1.0,
+  ferrous: 1.0,
+  aluminum: 0.4,
+  copper: 0.35,
+  brass: 0.45,
+  plastic: 0.0,
+};
+
+const CAPACITIVE_MATERIAL_FACTOR: Record<string, number> = {
+  water: 1.0,
+  liquid: 1.0,
+  steel: 1.0,
+  glass: 0.85,
+  wood: 0.65,
+  plastic: 0.55,
+};
+
+export interface IndustrialSensorEval {
+  detected: boolean;
+  outputActive: boolean;
+  effectiveRangeMm: number;
+  targetDistanceMm: number;
+  outputType: 'PNP' | 'NPN';
+  contactMode: 'NO' | 'NC';
+  supplyMinV: number;
+}
+
+/**
+ * Computes target detection for inductive, capacitive, optical, and laser sensors:
+ * - Supports manual target simulation (`properties.actuated`)
+ * - Supports coupled fluid cylinder stroke position (`cylinder_tag`, `trigger_pos`, `tolerance`)
+ * - Supports physical sensing distance with material/optical/setpoint & hysteresis curves
+ */
+export function evaluateIndustrialSensor(
+  comp: CircuitComponent,
+  allComponents: CircuitComponent[],
+  states: Record<string, ComponentSimState>,
+  wasDetected = false
+): IndustrialSensorEval {
+  const props = comp.properties;
+  const outputType = String(props.output_type ?? 'PNP').toUpperCase() === 'NPN' ? 'NPN' : 'PNP';
+  const contactMode = String(props.contact_mode ?? 'NO').toUpperCase() === 'NC' ? 'NC' : 'NO';
+  const supplyMinV = Math.max(5, Number(props.supply_min_v ?? (comp.type === 'laser_sensor' ? 12 : 10)));
+  const nomRange = Math.max(0.5, Number(props.sensing_range_mm ?? 8));
+  const hystMm = Math.max(0, Number(props.hysteresis_mm ?? 0.8));
+  const targetDistanceMm = Math.max(0, Number(props.target_distance_mm ?? nomRange * 2));
+
+  let effectiveRangeMm = nomRange;
+  if (comp.type === 'inductive_sensor') {
+    const mat = String(props.target_material ?? 'steel').toLowerCase();
+    const factor = INDUCTIVE_MATERIAL_FACTOR[mat] ?? 1.0;
+    effectiveRangeMm = nomRange * factor;
+  } else if (comp.type === 'capacitive_sensor') {
+    const mat = String(props.target_material ?? 'water').toLowerCase();
+    const matFactor = CAPACITIVE_MATERIAL_FACTOR[mat] ?? 0.7;
+    const sens = Math.max(0.1, Math.min(1.5, Number(props.sensitivity ?? 100) / 100));
+    effectiveRangeMm = nomRange * sens * matFactor;
+  } else if (comp.type === 'optical_sensor') {
+    const mode = String(props.optical_mode ?? 'diffuse').toLowerCase();
+    if (mode === 'thru_beam') effectiveRangeMm = Math.max(nomRange, 2000);
+    else if (mode === 'retroreflective') effectiveRangeMm = Math.max(nomRange, 1200);
+  } else if (comp.type === 'laser_sensor') {
+    const setpoint = Math.max(1, Number(props.setpoint_mm ?? 250));
+    effectiveRangeMm = Math.min(nomRange, setpoint);
+  }
+
+  let detected = Boolean(props.actuated);
+
+  // Linked cylinder proximity check when cylinder_tag matches a cylinder
+  if (!detected) {
+    const cylTag = String(props.cylinder_tag ?? '').trim().toUpperCase();
+    if (cylTag) {
+      const cylinders = allComponents.filter((c) => CYLINDER_TYPES.has(c.type));
+      const matched = cylinders.find(
+        (cyl) =>
+          String(cyl.properties.tag ?? '').trim().toUpperCase() === cylTag ||
+          cyl.name.trim().toUpperCase().includes(cylTag)
+      );
+      if (matched) {
+        const pos = Math.max(0, Math.min(1, states[matched.id]?.position ?? 0));
+        const triggerPos = Math.max(0, Math.min(1, Number(props.trigger_pos ?? 0.96)));
+        const tol = Math.max(0.02, Math.min(0.25, Number(props.tolerance ?? 0.06)));
+        if (Math.abs(pos - triggerPos) <= tol) {
+          detected = true;
+        }
+      }
+    }
+  }
+
+  // Distance + hysteresis threshold check
+  if (!detected && effectiveRangeMm > 0) {
+    const threshold = wasDetected ? effectiveRangeMm + hystMm : effectiveRangeMm;
+    if (targetDistanceMm <= threshold) {
+      detected = true;
+    }
+  }
+
+  const outputActive = contactMode === 'NC' ? !detected : detected;
+  return {
+    detected,
+    outputActive,
+    effectiveRangeMm,
+    targetDistanceMm,
+    outputType,
+    contactMode,
+    supplyMinV,
+  };
+}
+
 /**
  * Closed-loop DC electrical & digital logic solver:
  * - Enforces complete electrical circuit continuity (positive source -> switch -> load -> return `-` / `0V GND`)
  * - Computes nodal voltages and Ohm's law branch current I = ΔV / R across loads
  * - Detects open circuits (floating return terminal -> 0 A, load stays OFF)
  * - Detects short circuits (direct zero-resistance path from `+` to `-`/`GND`) and trips inline fuses
+ * - Evaluates 3-wire industrial sensors (Inductive, Capacitive, Optical, Laser) with PNP/NPN & supply gating
  * - Evaluates all digital logic gates (AND, OR, NOT, NAND, NOR, XOR, SR Latch, On-Delay Timer, PLC)
  */
 export function solveElectricalAndDigital(
@@ -95,16 +208,24 @@ export function solveElectricalAndDigital(
   const normalizeTag = (raw: unknown, fallback: string) =>
     String(raw ?? fallback).trim().toUpperCase();
 
-  // Seed energized relay tags from prior step so industrial seal-in/latching circuits hold cleanly
+  // Seed energized relay tags & prior industrial sensor power/detection states from previous pass/step
   let energizedRelayTags = new Set<string>();
+  const sensorEvalMap = new Map<string, IndustrialSensorEval>();
+  const sensorPoweredMap = new Map<string, boolean>();
   for (const c of elecComps) {
     if (c.type === 'relay' && states[c.id]?.energized) {
       energizedRelayTags.add(normalizeTag(c.properties.tag, 'K1'));
     }
+    if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
+      const ev = evaluateIndustrialSensor(c, components, states, Boolean(states[c.id]?.open));
+      sensorEvalMap.set(c.id, ev);
+      // Assume unpowered on pass 0 until 24V / 0V supply rails are verified
+      sensorPoweredMap.set(c.id, Boolean(states[c.id]?.voltage && (states[c.id]?.voltage ?? 0) >= ev.supplyMinV));
+    }
   }
 
-  // Helper to build conducting equipotential nets (wires + closed switches + relay contacts + intact fuses + common GND bus)
-  const buildNets = (activeRelayTags: Set<string>) => {
+  // Helper to build conducting equipotential nets (wires + closed switches + relay contacts + solid-state sensor outputs + intact fuses + common GND bus)
+  const buildNets = (activeRelayTags: Set<string>, poweredSensors: Map<string, boolean>) => {
     const uf = new UnionFind();
     const allPorts = new Set<string>();
 
@@ -165,6 +286,18 @@ export function solveElectricalAndDigital(
         if (!triggeredLimitIds?.has(c.id)) {
           uf.union(k('1'), k('2'));
         }
+      } else if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
+        register(k('+'));
+        register(k('-'));
+        register(k('OUT'));
+        const ev = sensorEvalMap.get(c.id);
+        if (ev && poweredSensors.get(c.id) && ev.outputActive) {
+          if (ev.outputType === 'PNP') {
+            uf.union(k('+'), k('OUT'));
+          } else {
+            uf.union(k('-'), k('OUT'));
+          }
+        }
       } else if (c.type === 'relay_contact_no') {
         register(k('1'));
         register(k('2'));
@@ -224,7 +357,10 @@ export function solveElectricalAndDigital(
   let shortDetectedOnSupply = new Set<string>();
 
   for (let pass = 0; pass < 5; pass++) {
-    const { uf, allPorts, GND_BUS, RAIL_24V_BUS, hasGround, hasRail24V } = buildNets(energizedRelayTags);
+    const { uf, allPorts, GND_BUS, RAIL_24V_BUS, hasGround, hasRail24V } = buildNets(
+      energizedRelayTags,
+      sensorPoweredMap
+    );
     shortDetectedOnSupply = new Set<string>();
 
     // Collect fixed voltage sources (netRoot -> voltage)
@@ -537,6 +673,11 @@ export function solveElectricalAndDigital(
         if (triggeredLimitIds?.has(c.id)) closedEdges.push([k('1'), k('2')]);
       } else if (c.type === 'limit_switch_nc') {
         if (!triggeredLimitIds?.has(c.id)) closedEdges.push([k('1'), k('2')]);
+      } else if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
+        const ev = sensorEvalMap.get(c.id);
+        if (ev && sensorPoweredMap.get(c.id) && ev.outputActive) {
+          closedEdges.push([ev.outputType === 'PNP' ? k('+') : k('-'), k('OUT')]);
+        }
       } else if (c.type === 'relay_contact_no') {
         if (energizedRelayTags.has(normalizeTag(c.properties.tag, 'K1'))) closedEdges.push([k('1'), k('2')]);
       } else if (c.type === 'relay_contact_nc') {
@@ -546,7 +687,18 @@ export function solveElectricalAndDigital(
       }
     }
 
-    // Re-evaluate energized relay coils so NO/NC contacts switch within the same simulation step
+    // Re-evaluate energized relay coils & 3-wire sensor power rails so contacts/outputs switch cleanly in the same step
+    for (const c of elecComps) {
+      if (!INDUSTRIAL_SENSOR_TYPES.has(c.type)) continue;
+      const ev = sensorEvalMap.get(c.id);
+      if (!ev) continue;
+      const vPlus = netV.get(uf.find(`${c.id}::+`)) ?? 0;
+      const vMinus = netV.get(uf.find(`${c.id}::-`)) ?? 0;
+      const minusConnectedToGnd = groundRoots.has(uf.find(`${c.id}::-`));
+      const vSupply = vPlus - vMinus;
+      sensorPoweredMap.set(c.id, minusConnectedToGnd && vSupply >= ev.supplyMinV);
+    }
+
     const nextRelayTags = new Set<string>();
     for (const c of elecComps) {
       if (c.type !== 'relay') continue;
@@ -782,6 +934,24 @@ export function solveElectricalAndDigital(
       st.open = triggered;
       st.voltage = Number(Math.max(v1, v2).toFixed(2));
       st.energized = closed && st.voltage >= 3.0;
+    } else if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
+      const ev = sensorEvalMap.get(c.id);
+      const vPlus = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
+      const vMinus = finalNodeVoltage.get(`${c.id}::-`) ?? 0;
+      const vOut = finalNodeVoltage.get(`${c.id}::OUT`) ?? 0;
+      const vSupply = Math.max(0, vPlus - vMinus);
+      const powered = Boolean(sensorPoweredMap.get(c.id));
+      const outputActive = Boolean(ev?.outputActive);
+      const switchingOn = powered && outputActive;
+      const outWireI = Math.abs(netOutflowA.get(finalUf.find(`${c.id}::OUT`)) ?? 0);
+      st.voltage = Number(vSupply.toFixed(2));
+      st.currentA = Number((switchingOn ? outWireI : 0).toFixed(3));
+      st.open = Boolean(ev?.detected);
+      st.actuated = switchingOn;
+      st.energized = switchingOn;
+      st.logicOut = switchingOn;
+      st.reading = ev?.targetDistanceMm ?? 0;
+      st.portVoltages = { '+': vPlus, '-': vMinus, OUT: vOut };
     } else if (c.type === 'relay_contact_no' || c.type === 'relay_contact_nc') {
       const tag = normalizeTag(c.properties.tag, 'K1');
       const coilOn = energizedRelayTags.has(tag);

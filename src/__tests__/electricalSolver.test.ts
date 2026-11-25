@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { FluidSimEngine } from '../engine/simulation';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
+import {
+  buildSensorTypeSwap,
+  getSensorConnectionStatus,
+} from '../utils/sensorHelpers';
 
 function comp(
   id: string,
@@ -172,5 +176,286 @@ describe('Closed-Loop Electrical & Digital Logic Solver', () => {
     expect(tSnap.componentStates.t1.logicOut).toBe(false); // 0.1s < 0.2s
     for (let i = 0; i < 6; i++) tSnap = tEngine.step([dcT, timer], connsT);
     expect(tSnap.componentStates.t1.logicOut).toBe(true); // 0.22s >= 0.2s
+  });
+
+  it('simulates 3-wire PNP/NPN inductive, capacitive, optical, and laser sensors with supply gating, material factors & hysteresis', () => {
+    // 1. Inductive PNP NO sensor: requires valid +24V & 0V supply and ferrous/metal reduction factor
+    const engine1 = new FluidSimEngine();
+    const dc = comp('dc1', 'dc_supply', { voltage: 24, running: true });
+    const indNoReturn = comp('s1', 'inductive_sensor', {
+      sensing_range_mm: 8,
+      target_distance_mm: 4,
+      target_material: 'steel',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      supply_min_v: 10,
+    });
+    const lamp = comp('l1', 'lamp', { resistance: 48 });
+
+    // Missing '-' ground return -> sensor unpowered, output stays OFF even though target is 4mm <= 8mm
+    const snapUnpowered = engine1.step(
+      [dc, indNoReturn, lamp],
+      [
+        wire('w1', 'dc1', '+', 's1', '+'),
+        wire('w2', 's1', 'OUT', 'l1', 'A'),
+        wire('w3', 'l1', 'K', 'dc1', '-'),
+      ]
+    );
+    expect(snapUnpowered.componentStates.s1.open).toBe(true); // target physically present
+    expect(snapUnpowered.componentStates.s1.energized).toBe(false);
+    expect(snapUnpowered.componentStates.l1.energized).toBe(false);
+
+    // Wire '-' to dc1 '-' -> powered, steel at 4mm triggers PNP OUT -> +24V drives lamp at 0.5A
+    const connsFull = [
+      wire('w1', 'dc1', '+', 's1', '+'),
+      wire('w_neg', 's1', '-', 'dc1', '-'),
+      wire('w2', 's1', 'OUT', 'l1', 'A'),
+      wire('w3', 'l1', 'K', 'dc1', '-'),
+    ];
+    const snapSteel = engine1.step([dc, indNoReturn, lamp], connsFull);
+    expect(snapSteel.componentStates.s1.energized).toBe(true);
+    expect(snapSteel.componentStates.l1.energized).toBe(true);
+    expect(snapSteel.componentStates.l1.currentA).toBeCloseTo(0.5, 2);
+
+    // Swap material to aluminum (0.4x * 8mm = 3.2mm effective range; 4mm target outside 3.2 + 0.8 hysteresis) or plastic (0x)
+    const engineMat = new FluidSimEngine();
+    const indPlastic = comp('s_pl', 'inductive_sensor', {
+      sensing_range_mm: 8,
+      target_distance_mm: 2,
+      target_material: 'plastic',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+    });
+    const snapPlastic = engineMat.step(
+      [dc, indPlastic, lamp],
+      [
+        wire('w1', 'dc1', '+', 's_pl', '+'),
+        wire('w_neg', 's_pl', '-', 'dc1', '-'),
+        wire('w2', 's_pl', 'OUT', 'l1', 'A'),
+        wire('w3', 'l1', 'K', 'dc1', '-'),
+      ]
+    );
+    expect(snapPlastic.componentStates.s_pl.open).toBe(false);
+    expect(snapPlastic.componentStates.l1.energized).toBe(false);
+
+    // 2. Capacitive sensor (water & sensitivity scaling) wired NPN NC: load tied from +24V to OUT
+    const engineCap = new FluidSimEngine();
+    const capNpnNc = comp('s_cap', 'capacitive_sensor', {
+      sensing_range_mm: 15,
+      target_distance_mm: 18,
+      target_material: 'water',
+      sensitivity: 100,
+      output_type: 'NPN',
+      contact_mode: 'NC',
+    });
+    const connsNpn = [
+      wire('w1', 'dc1', '+', 's_cap', '+'),
+      wire('w2', 's_cap', '-', 'dc1', '-'),
+      wire('w3', 'dc1', '+', 'l1', 'A'),
+      wire('w4', 'l1', 'K', 's_cap', 'OUT'),
+    ];
+    // Target at 18mm > 15mm -> undetected, so NC output is ACTIVE (sinks to 0V -> lamp ON)
+    const capClear = engineCap.step([dc, capNpnNc, lamp], connsNpn);
+    expect(capClear.componentStates.s_cap.open).toBe(false);
+    expect(capClear.componentStates.s_cap.energized).toBe(true);
+    expect(capClear.componentStates.l1.energized).toBe(true);
+
+    // Raise sensitivity to 130% -> 15 * 1.3 = 19.5mm >= 18mm -> target detected, NC opens -> lamp OFF
+    capNpnNc.properties.sensitivity = 130;
+    const capDet = engineCap.step([dc, capNpnNc, lamp], connsNpn);
+    expect(capDet.componentStates.s_cap.open).toBe(true);
+    expect(capDet.componentStates.s_cap.energized).toBe(false);
+    expect(capDet.componentStates.l1.energized).toBe(false);
+
+    // 3. Optical retroreflective range multiplier & Laser setpoint + hysteresis
+    const engineOpt = new FluidSimEngine();
+    const optRetro = comp('s_opt', 'optical_sensor', {
+      optical_mode: 'retroreflective',
+      sensing_range_mm: 500,
+      target_distance_mm: 1000,
+      output_type: 'PNP',
+      contact_mode: 'NO',
+    });
+    const snapOpt = engineOpt.step(
+      [dc, optRetro, lamp],
+      [
+        wire('w1', 'dc1', '+', 's_opt', '+'),
+        wire('w2', 's_opt', '-', 'dc1', '-'),
+        wire('w3', 's_opt', 'OUT', 'l1', 'A'),
+        wire('w4', 'l1', 'K', 'dc1', '-'),
+      ]
+    );
+    expect(snapOpt.componentStates.s_opt.open).toBe(true);
+    expect(snapOpt.componentStates.l1.energized).toBe(true);
+
+    const engineLaser = new FluidSimEngine();
+    const laser = comp('s_las', 'laser_sensor', {
+      sensing_range_mm: 2000,
+      setpoint_mm: 250,
+      target_distance_mm: 245,
+      hysteresis_mm: 10,
+      output_type: 'PNP',
+      contact_mode: 'NO',
+    });
+    const laserConns = [
+      wire('w1', 'dc1', '+', 's_las', '+'),
+      wire('w2', 's_las', '-', 'dc1', '-'),
+      wire('w3', 's_las', 'OUT', 'l1', 'A'),
+      wire('w4', 'l1', 'K', 'dc1', '-'),
+    ];
+    expect(engineLaser.step([dc, laser, lamp], laserConns).componentStates.s_las.open).toBe(true);
+    // Retract target to 256mm: inside 250 + 10mm hysteresis deadband -> holds HIGH
+    laser.properties.target_distance_mm = 256;
+    expect(engineLaser.step([dc, laser, lamp], laserConns).componentStates.s_las.open).toBe(true);
+    // Retract target to 265mm > 260mm -> releases
+    laser.properties.target_distance_mm = 265;
+    expect(engineLaser.step([dc, laser, lamp], laserConns).componentStates.s_las.open).toBe(false);
+  });
+
+  it('activates connected-sensor glow pulse only when wired, powered, and detecting a target', () => {
+    const engine = new FluidSimEngine();
+    const dc = comp('dc1', 'dc_supply', { voltage: 24, running: true });
+    const lamp = comp('l1', 'lamp', { resistance: 48 });
+
+    // Unwired 3-wire inductive sensor with target in range -> open=true physically, but NOT connected -> shouldGlowPulse=false
+    const sUnwired = comp('s_unwired', 'inductive_sensor', {
+      sensing_range_mm: 8,
+      target_distance_mm: 4,
+      target_material: 'steel',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+    });
+    // Wired but missing ground return ('-') -> unpowered -> shouldGlowPulse=false
+    const sUnpowered = comp('s_unpowered', 'inductive_sensor', {
+      sensing_range_mm: 8,
+      target_distance_mm: 4,
+      target_material: 'steel',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+    });
+    // Wired + powered + detecting -> shouldGlowPulse=true
+    const sActive = comp('s_active', 'inductive_sensor', {
+      sensing_range_mm: 8,
+      target_distance_mm: 4,
+      target_material: 'steel',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+    });
+    // Wired + powered + clear (NC outputs ON, but not detecting) -> shouldGlowPulse=false
+    const sClearNc = comp('s_clear_nc', 'optical_sensor', {
+      sensing_range_mm: 200,
+      target_distance_mm: 500,
+      output_type: 'PNP',
+      contact_mode: 'NC',
+    });
+
+    const conns = [
+      wire('w1', 'dc1', '+', 's_unpowered', '+'),
+      wire('w2', 's_unpowered', 'OUT', 'l1', 'A'),
+      wire('w3', 'dc1', '+', 's_active', '+'),
+      wire('w4', 's_active', '-', 'dc1', '-'),
+      wire('w5', 's_active', 'OUT', 'l1', 'A'),
+      wire('w6', 'dc1', '+', 's_clear_nc', '+'),
+      wire('w7', 's_clear_nc', '-', 'dc1', '-'),
+      wire('w8', 'l1', 'K', 'dc1', '-'),
+    ];
+
+    const snap = engine.step([dc, lamp, sUnwired, sUnpowered, sActive, sClearNc], conns);
+
+    expect(
+      getSensorConnectionStatus(sUnwired, conns, snap.componentStates.s_unwired).shouldGlowPulse
+    ).toBe(false);
+    expect(
+      getSensorConnectionStatus(sUnpowered, conns, snap.componentStates.s_unpowered).shouldGlowPulse
+    ).toBe(false);
+
+    const activeStatus = getSensorConnectionStatus(sActive, conns, snap.componentStates.s_active);
+    expect(activeStatus.isConnected).toBe(true);
+    expect(activeStatus.isPowered).toBe(true);
+    expect(activeStatus.isDetecting).toBe(true);
+    expect(activeStatus.shouldGlowPulse).toBe(true);
+
+    const clearNcStatus = getSensorConnectionStatus(sClearNc, conns, snap.componentStates.s_clear_nc);
+    expect(clearNcStatus.isConnected).toBe(true);
+    expect(clearNcStatus.isDetecting).toBe(false);
+    expect(clearNcStatus.isOutputActive).toBe(true);
+    expect(clearNcStatus.shouldGlowPulse).toBe(false);
+
+    // Reed switches coupled to cylinder at home position (0): wired triggered -> glow pulse, unwired triggered -> no glow pulse
+    const cyl = comp('cyl1', 'cylinder_double', { tag: 'CYL_A' });
+    const reedWired = comp('r_wired', 'limit_switch_no', { cylinder_tag: 'CYL_A', trigger_pos: 0 });
+    const reedUnwired = comp('r_unwired', 'limit_switch_no', { cylinder_tag: 'CYL_A', trigger_pos: 0 });
+    const reedFar = comp('r_far', 'limit_switch_no', { cylinder_tag: 'CYL_A', trigger_pos: 1 });
+    const reedConns = [
+      wire('rw1', 'dc1', '+', 'r_wired', '1'),
+      wire('rw2', 'dc1', '+', 'r_far', '1'),
+    ];
+    const reedSnap = engine.step([dc, cyl, reedWired, reedUnwired, reedFar], reedConns);
+
+    expect(
+      getSensorConnectionStatus(reedWired, reedConns, reedSnap.componentStates.r_wired).shouldGlowPulse
+    ).toBe(true);
+    expect(
+      getSensorConnectionStatus(reedUnwired, reedConns, reedSnap.componentStates.r_unwired).shouldGlowPulse
+    ).toBe(false);
+    expect(
+      getSensorConnectionStatus(reedFar, reedConns, reedSnap.componentStates.r_far).shouldGlowPulse
+    ).toBe(false);
+  });
+
+  it('swaps sensor model and reed switch polarity cleanly while preserving tag, wiring metadata, and notes', () => {
+    const inductive: CircuitComponent = {
+      id: 'sens_1',
+      type: 'inductive_sensor',
+      name: 'Inductive 1',
+      x: 100,
+      y: 120,
+      width: 60,
+      height: 44,
+      rotation: 0,
+      properties: {
+        tag: 'B4',
+        output_type: 'NPN',
+        contact_mode: 'NC',
+        plc_input: 'I0.3',
+        spec_note: 'Conveyor gate B4',
+        sensing_range_mm: 8,
+      },
+    };
+
+    const swapped = buildSensorTypeSwap(inductive, 'optical_sensor');
+    expect(swapped).not.toBeNull();
+    expect(swapped!.type).toBe('optical_sensor');
+    expect(swapped!.name).toBe('Optical 1');
+    expect(swapped!.properties.tag).toBe('B4');
+    expect(swapped!.properties.output_type).toBe('NPN');
+    expect(swapped!.properties.contact_mode).toBe('NC');
+    expect(swapped!.properties.plc_input).toBe('I0.3');
+    expect(swapped!.properties.spec_note).toBe('Conveyor gate B4');
+    expect(swapped!.properties.optical_mode).toBe('diffuse');
+
+    const reedNo: CircuitComponent = {
+      id: 'reed_1',
+      type: 'limit_switch_no',
+      name: 'Retracted Switch',
+      x: 20,
+      y: 20,
+      width: 48,
+      height: 40,
+      rotation: 0,
+      properties: {
+        tag: 'S1',
+        cylinder_tag: 'Cyl A',
+        trigger_pos: 5,
+        tolerance: 8,
+      },
+    };
+    const reedNc = buildSensorTypeSwap(reedNo, 'limit_switch_nc');
+    expect(reedNc).not.toBeNull();
+    expect(reedNc!.type).toBe('limit_switch_nc');
+    expect(reedNc!.name).toBe('Retracted Switch'); // preserves custom user name
+    expect(reedNc!.properties.cylinder_tag).toBe('Cyl A');
+    expect(reedNc!.properties.trigger_pos).toBe(5);
+    expect(reedNc!.properties.tolerance).toBe(8);
   });
 });
