@@ -8,6 +8,7 @@ import {
   ImportedCadModel,
 } from '../core/cad/types';
 import {
+  AC_SOURCE_TYPES,
   BISTABLE_VALVE_TYPES,
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
@@ -17,12 +18,16 @@ import {
   INDUSTRIAL_SENSOR_TYPES,
   INTERACTIVE_SWITCH_TYPES,
   LIMIT_SWITCH_TYPES,
+  MCU_TYPES,
+  METER_TYPES,
   MOTOR_TYPES,
+  PASSIVE_TYPES,
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
   isActuatable,
 } from '../symbols/catalog';
+import { getMcuBoardSpec } from '../engine/mcuEngine';
 import { PLC_DI_CHANNELS, PLC_DO_CHANNELS } from '../plc/ioMapping';
 import {
   CYLINDER_MATERIAL_OPTIONS,
@@ -422,25 +427,35 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 }`}
               >
                 <Zap className="w-3.5 h-3.5" />
-                {component.type === 'estop_nc'
-                  ? props.actuated
-                    ? 'Pressed (Open) — Click to Reset'
-                    : 'Armed (NC) — Click to Press E-Stop'
-                  : component.type === 'switch_push_nc'
-                    ? props.actuated
-                      ? 'Open — Click to Release'
-                      : 'Closed (NC) — Click to Open'
-                    : INDUSTRIAL_SENSOR_TYPES.has(component.type)
+                {component.type === 'circuit_breaker'
+                  ? simState?.tripped || props.actuated === false
+                    ? 'Tripped / Open — Click to Reset MCB'
+                    : 'Closed (Armed) — Click to Open'
+                  : component.type === 'ac_source' ||
+                      component.type === 'three_phase_source' ||
+                      component.type === 'current_source'
+                    ? props.running !== false
+                      ? 'Output Enabled — Click to Disable'
+                      : 'Output Off — Click to Enable'
+                    : component.type === 'estop_nc'
                       ? props.actuated
-                        ? 'Target Present — Click to Clear'
-                        : 'No Target — Click to Simulate Target'
-                      : component.type === 'switch_toggle' || component.type === 'switch_push'
+                        ? 'Pressed (Open) — Click to Reset'
+                        : 'Armed (NC) — Click to Press E-Stop'
+                      : component.type === 'switch_push_nc'
                         ? props.actuated
-                          ? 'Closed — Click to Open'
-                          : 'Open — Click to Close'
-                        : props.actuated
-                          ? 'Actuated — Click to Release'
-                          : 'Neutral — Click to Actuate'}
+                          ? 'Open — Click to Release'
+                          : 'Closed (NC) — Click to Open'
+                        : INDUSTRIAL_SENSOR_TYPES.has(component.type)
+                          ? props.actuated
+                            ? 'Target Present — Click to Clear'
+                            : 'No Target — Click to Simulate Target'
+                          : component.type === 'switch_toggle' || component.type === 'switch_push'
+                            ? props.actuated
+                              ? 'Closed — Click to Open'
+                              : 'Open — Click to Close'
+                            : props.actuated
+                              ? 'Actuated — Click to Release'
+                              : 'Neutral — Click to Actuate'}
               </button>
             )}
           </div>
@@ -627,11 +642,58 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     </div>
                   </div>
                 )}
+                {METER_TYPES.has(component.type) && (
+                  <div className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-2 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] uppercase tracking-wider text-sky-300 font-semibold">
+                        {component.type === 'multimeter'
+                          ? `DMM · ${String(props.meter_mode ?? 'VOLTS')}`
+                          : 'Meter Readout'}
+                      </span>
+                      <span className="text-sm font-mono tabular-nums font-bold text-sky-200">
+                        {(simState.measuredValue ?? 0).toFixed(2)} {simState.measuredUnit ?? ''}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {simState.instantVoltage !== undefined && (
+                  <LiveRow label="Instantaneous V" value={`${simState.instantVoltage.toFixed(2)} V`} />
+                )}
+                {simState.rmsVoltage !== undefined && (
+                  <LiveRow label="RMS Voltage" value={`${simState.rmsVoltage.toFixed(1)} Vrms`} />
+                )}
+                {simState.freqHz !== undefined && (
+                  <LiveRow label="Frequency" value={`${simState.freqHz.toFixed(1)} Hz`} />
+                )}
+                {simState.phaseVoltages && (
+                  <LiveRow
+                    label="Phases L1/L2/L3"
+                    value={`${simState.phaseVoltages.L1.toFixed(0)}/${simState.phaseVoltages.L2.toFixed(0)}/${simState.phaseVoltages.L3.toFixed(0)} V`}
+                  />
+                )}
+                {simState.capVoltage !== undefined && (
+                  <LiveRow label="Capacitor Vc" value={`${simState.capVoltage.toFixed(2)} V`} />
+                )}
+                {simState.indCurrentA !== undefined && (
+                  <LiveRow label="Inductor IL" value={`${simState.indCurrentA.toFixed(3)} A`} />
+                )}
                 {simState.voltage !== undefined && (
-                  <LiveRow label="Voltage" value={`${simState.voltage.toFixed(1)} V`} />
+                  <LiveRow label="Voltage" value={`${simState.voltage.toFixed(2)} V`} />
                 )}
                 {simState.currentA !== undefined && (
-                  <LiveRow label="Current" value={`${simState.currentA.toFixed(2)} A`} />
+                  <LiveRow label="Current" value={`${simState.currentA.toFixed(3)} A`} />
+                )}
+                {simState.inputPowerW !== undefined && (
+                  <LiveRow label="Input Power" value={`${simState.inputPowerW.toFixed(1)} W`} />
+                )}
+                {simState.outputPowerW !== undefined && (
+                  <LiveRow label="Useful Output" value={`${simState.outputPowerW.toFixed(1)} W`} />
+                )}
+                {simState.lossW !== undefined && simState.lossW > 0.01 && (
+                  <LiveRow label="Thermal / Eff Loss" value={`${simState.lossW.toFixed(1)} W`} />
+                )}
+                {simState.efficiencyPct !== undefined && (
+                  <LiveRow label="Effective Efficiency" value={`${simState.efficiencyPct.toFixed(0)}%`} />
                 )}
                 {simState.shortCircuit && (
                   <div className="text-[11px] font-mono font-semibold text-[var(--fs-err-text)] bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
@@ -641,6 +703,11 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 {simState.blown && (
                   <div className="text-[11px] font-mono font-semibold text-[var(--fs-err-text)] bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
                     FUSE BLOWN (Reset F7)
+                  </div>
+                )}
+                {simState.tripped && (
+                  <div className="text-[11px] font-mono font-semibold text-[var(--fs-err-text)] bg-rose-500/15 border border-rose-500/40 rounded px-2 py-1">
+                    MCB TRIPPED — OVERCURRENT
                   </div>
                 )}
                 {simState.energized !== undefined && (
@@ -1109,11 +1176,384 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               label="Voltage (V DC)"
               value={Number(props.voltage ?? 24)}
               min={0}
-              max={240}
+              max={600}
               step={1}
               onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
             />
           </>
+        )}
+
+        {(component.type === 'ac_source' || component.type === 'three_phase_source') && (
+          <>
+            <CheckboxRow
+              label="AC Output Enabled"
+              checked={props.running !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'running', v)}
+            />
+            <NumberRow
+              label="Voltage (V RMS)"
+              value={Number(props.voltage ?? (component.type === 'three_phase_source' ? 400 : 230))}
+              min={1}
+              max={1000}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
+            />
+            <NumberRow
+              label="Frequency (Hz)"
+              value={Number(props.freq_hz ?? 50)}
+              min={1}
+              max={400}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+            />
+            {component.type === 'ac_source' && (
+              <FieldRow label="Waveform Shape">
+                <select
+                  aria-label="Waveform Shape"
+                  value={String(props.waveform ?? 'sine')}
+                  onChange={(e) => onUpdateProperty(component.id, 'waveform', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="sine">Pure Sinewave</option>
+                  <option value="square">Square Wave</option>
+                  <option value="triangle">Triangle Wave</option>
+                </select>
+              </FieldRow>
+            )}
+          </>
+        )}
+
+        {component.type === 'current_source' && (
+          <>
+            <CheckboxRow
+              label="Loop Enabled"
+              checked={props.running !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'running', v)}
+            />
+            <NumberRow
+              label="Target Current (A)"
+              value={Number(props.current_a ?? 0.02)}
+              min={0.001}
+              max={20}
+              step={0.005}
+              onChange={(v) => onUpdateProperty(component.id, 'current_a', v)}
+            />
+            <NumberRow
+              label="Compliance Voltage (V)"
+              value={Number(props.compliance_v ?? 24)}
+              min={1}
+              max={120}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'compliance_v', v)}
+            />
+          </>
+        )}
+
+        {METER_TYPES.has(component.type) && (
+          <>
+            {component.type === 'multimeter' && (
+              <FieldRow label="Multimeter Selector Mode">
+                <select
+                  aria-label="Multimeter Mode"
+                  value={String(props.meter_mode ?? 'VOLTS')}
+                  onChange={(e) => onUpdateProperty(component.id, 'meter_mode', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="VOLTS">VOLTS (DC/RMS Voltage)</option>
+                  <option value="AMPS">AMPS (Series Current Shunt)</option>
+                  <option value="OHMS">OHMS (Loop Resistance)</option>
+                  <option value="POWER">POWER (Watts Active)</option>
+                </select>
+              </FieldRow>
+            )}
+            {component.type === 'voltmeter' && (
+              <NumberRow
+                label="Full-Scale Range (V)"
+                value={Number(props.range_v ?? 500)}
+                min={5}
+                max={2000}
+                step={10}
+                onChange={(v) => onUpdateProperty(component.id, 'range_v', v)}
+              />
+            )}
+            {component.type === 'ammeter' && (
+              <NumberRow
+                label="Full-Scale Range (A)"
+                value={Number(props.range_a ?? 20)}
+                min={0.1}
+                max={500}
+                step={1}
+                onChange={(v) => onUpdateProperty(component.id, 'range_a', v)}
+              />
+            )}
+          </>
+        )}
+
+        {component.type === 'resistor' && (
+          <>
+            <NumberRow
+              label="Resistance (Ω)"
+              value={Number(props.resistance ?? 100)}
+              min={0.1}
+              max={1000000}
+              step={10}
+              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+            />
+            <NumberRow
+              label="Power Rating (W)"
+              value={Number(props.power_rating_w ?? 5)}
+              min={0.1}
+              max={5000}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'power_rating_w', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'potentiometer' && (
+          <>
+            <NumberRow
+              label="Total Resistance (Ω)"
+              value={Number(props.resistance ?? 1000)}
+              min={10}
+              max={1000000}
+              step={50}
+              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+            />
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-[var(--fs-text-3)]">Wiper Position</span>
+                <span className="font-mono tabular-nums text-[var(--fs-text-1)]">
+                  {Math.round(Number(props.wiper_pct ?? 50))}%
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="Potentiometer Wiper Position"
+                min={0}
+                max={100}
+                step={2}
+                value={Number(props.wiper_pct ?? 50)}
+                onChange={(e) => onUpdateProperty(component.id, 'wiper_pct', Number(e.target.value))}
+                className="w-full accent-sky-500 cursor-pointer"
+              />
+            </div>
+          </>
+        )}
+
+        {component.type === 'capacitor' && (
+          <>
+            <NumberRow
+              label="Capacitance (µF)"
+              value={Number(props.capacitance_uf ?? 1000)}
+              min={0.1}
+              max={100000}
+              step={50}
+              onChange={(v) => onUpdateProperty(component.id, 'capacitance_uf', v)}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Rated Voltage (V)"
+                value={Number(props.rated_v ?? 50)}
+                min={5}
+                max={1000}
+                step={5}
+                onChange={(v) => onUpdateProperty(component.id, 'rated_v', v)}
+              />
+              <NumberRow
+                label="ESR (Ω)"
+                value={Number(props.esr_ohm ?? 0.2)}
+                min={0.01}
+                max={100}
+                step={0.1}
+                onChange={(v) => onUpdateProperty(component.id, 'esr_ohm', v)}
+              />
+            </div>
+          </>
+        )}
+
+        {component.type === 'inductor' && (
+          <div className="grid grid-cols-2 gap-2">
+            <NumberRow
+              label="Inductance (mH)"
+              value={Number(props.inductance_mh ?? 100)}
+              min={0.1}
+              max={10000}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'inductance_mh', v)}
+            />
+            <NumberRow
+              label="Coil DCR (Ω)"
+              value={Number(props.dcr_ohm ?? 2)}
+              min={0.05}
+              max={500}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'dcr_ohm', v)}
+            />
+          </div>
+        )}
+
+        {component.type === 'diode' && (
+          <div className="grid grid-cols-2 gap-2">
+            <NumberRow
+              label="Forward Drop Vf (V)"
+              value={Number(props.vf ?? 0.7)}
+              min={0.1}
+              max={5}
+              step={0.1}
+              onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
+            />
+            <NumberRow
+              label="Max Current (A)"
+              value={Number(props.max_current_a ?? 10)}
+              min={0.1}
+              max={200}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
+            />
+          </div>
+        )}
+
+        {component.type === 'bridge_rectifier' && (
+          <NumberRow
+            label="Bridge Drop Vf (V)"
+            value={Number(props.vf ?? 1.4)}
+            min={0.2}
+            max={5}
+            step={0.1}
+            onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
+          />
+        )}
+
+        {(component.type === 'lamp' || component.type === 'led_indicator') && (
+          <FieldRow label="Indicator Color">
+            <select
+              aria-label="Indicator Color"
+              value={String(props.color ?? (component.type === 'led_indicator' ? 'emerald' : '#f59e0b'))}
+              onChange={(e) => onUpdateProperty(component.id, 'color', e.target.value)}
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+            >
+              <option value="emerald">Emerald Green</option>
+              <option value="amber">Amber Gold</option>
+              <option value="rose">Safety Red</option>
+              <option value="sky">Pilot Blue</option>
+              <option value="white">Warm White</option>
+            </select>
+          </FieldRow>
+        )}
+
+        {component.type === 'buzzer' && (
+          <div className="grid grid-cols-2 gap-2">
+            <NumberRow
+              label="Impedance (Ω)"
+              value={Number(props.resistance ?? 120)}
+              min={8}
+              max={2000}
+              step={10}
+              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+            />
+            <NumberRow
+              label="Tone Freq (Hz)"
+              value={Number(props.freq_hz ?? 2400)}
+              min={200}
+              max={8000}
+              step={100}
+              onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+            />
+          </div>
+        )}
+
+        {component.type === 'circuit_breaker' && (
+          <>
+            <NumberRow
+              label="Trip Current Rating (A)"
+              value={Number(props.rating_a ?? 6)}
+              min={0.5}
+              max={200}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'rating_a', v)}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateProperties(component.id, {
+                  actuated: true,
+                  reset_token: Date.now(),
+                })
+              }
+              className="w-full py-1.5 px-2.5 rounded border border-emerald-500/40 bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-medium text-emerald-300 cursor-pointer"
+            >
+              Reset MCB Trip &amp; Close Contact
+            </button>
+          </>
+        )}
+
+        {component.type === 'vfd_drive' && (
+          <>
+            <CheckboxRow
+              label="Auto-Power Logic Stage"
+              checked={props.auto_power !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
+            />
+            <div className="space-y-1">
+              <div className="flex justify-between text-xs">
+                <span className="text-[var(--fs-text-3)]">Drive Output Frequency</span>
+                <span className="font-mono tabular-nums text-[var(--fs-text-1)]">
+                  {Number(props.freq_hz ?? 50).toFixed(1)} Hz
+                </span>
+              </div>
+              <input
+                type="range"
+                aria-label="VFD Frequency"
+                min={1}
+                max={120}
+                step={1}
+                value={Number(props.freq_hz ?? 50)}
+                onChange={(e) => onUpdateProperty(component.id, 'freq_hz', Number(e.target.value))}
+                className="w-full accent-emerald-500 cursor-pointer"
+              />
+            </div>
+            <NumberRow
+              label="Nominal V/f Output (V)"
+              value={Number(props.voltage ?? 230)}
+              min={12}
+              max={690}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'buck_converter' && (
+          <NumberRow
+            label="Regulated Output (V DC)"
+            value={Number(props.v_out ?? 12)}
+            min={1.2}
+            max={60}
+            step={0.5}
+            onChange={(v) => onUpdateProperty(component.id, 'v_out', v)}
+          />
+        )}
+
+        {component.type === 'ssr_module' && (
+          <div className="grid grid-cols-2 gap-2">
+            <NumberRow
+              label="Trigger Threshold (V)"
+              value={Number(props.trigger_v ?? 3.0)}
+              min={1.0}
+              max={24}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'trigger_v', v)}
+            />
+            <NumberRow
+              label="Input Impedance (Ω)"
+              value={Number(props.resistance ?? 240)}
+              min={50}
+              max={5000}
+              step={20}
+              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+            />
+          </div>
         )}
 
         {LIMIT_SWITCH_TYPES.has(component.type) && (
@@ -1489,6 +1929,174 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </div>
         )}
 
+        {MCU_TYPES.has(component.type) && (() => {
+          const spec = getMcuBoardSpec(component.type);
+          if (!spec) return null;
+          const mcuMode = String(props.mode ?? 'follow');
+          return (
+            <div className="space-y-2.5">
+              <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-elevated)] px-2 py-1.5 text-[11px] space-y-0.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[var(--fs-text-1)]">{spec.modelName}</span>
+                  <span className="font-mono text-[10px] text-[var(--fs-accent-text)]">{spec.logicVoltage}V Logic</span>
+                </div>
+                <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
+                  {spec.architecture} · {spec.clockMhz} MHz
+                </div>
+              </div>
+
+              <CheckboxRow
+                label="USB / Onboard Regulator Power"
+                checked={props.auto_power !== false}
+                onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
+              />
+
+              <FieldRow label="Firmware Behavior Mode">
+                <select
+                  aria-label="MCU Firmware Behavior Mode"
+                  value={mcuMode}
+                  onChange={(e) => onUpdateProperty(component.id, 'mode', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="follow">Direct Mirror (IN -&gt; OUT)</option>
+                  <option value="latch">Start / Stop Latch (IN0 Set · IN1 Reset)</option>
+                  <option value="toggle">Rising-Edge Toggle (Flip-Flop)</option>
+                  <option value="timer">On-Delay Timer (IN0 -&gt; OUT0)</option>
+                  <option value="blink">Square-Wave Blink / Clock</option>
+                  <option value="script">Custom Pin Rules Script</option>
+                </select>
+              </FieldRow>
+
+              {mcuMode === 'timer' && (
+                <NumberRow
+                  label="Timer Delay (s)"
+                  value={Number(props.delay_s ?? 1.5)}
+                  min={0.1}
+                  max={60}
+                  step={0.1}
+                  onChange={(v) => onUpdateProperty(component.id, 'delay_s', v)}
+                />
+              )}
+
+              {mcuMode === 'blink' && (
+                <NumberRow
+                  label="Blink Frequency (Hz)"
+                  value={Number(props.blink_hz ?? 1.0)}
+                  min={0.2}
+                  max={20}
+                  step={0.2}
+                  onChange={(v) => onUpdateProperty(component.id, 'blink_hz', v)}
+                />
+              )}
+
+              {mcuMode === 'script' && (
+                <FieldRow label="Pin Logic Rules (AND / OR / NOT / TON / BLINK)">
+                  <textarea
+                    rows={5}
+                    value={String(props.program ?? spec.defaultProgram)}
+                    onChange={(e) => onUpdateProperty(component.id, 'program', e.target.value)}
+                    spellCheck={false}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1.5 text-[11px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </FieldRow>
+              )}
+
+              {/* Live Input & Output GPIO Telemetry Grid */}
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)] font-semibold">
+                  Input Pins (HIGH &ge; {spec.logicHighThresholdV}V)
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {spec.inputPins.map((pin) => {
+                    const high = Boolean(simState?.plcInputs?.[pin]);
+                    return (
+                      <div
+                        key={pin}
+                        className={`flex items-center justify-between px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+                          high
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                            : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                        }`}
+                      >
+                        <span>{pin}</span>
+                        <span>{high ? 'HIGH' : 'LOW'}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)] font-semibold pt-1">
+                  Output GPIOs ({spec.logicVoltage}V Drive)
+                </div>
+                <div className="grid grid-cols-2 gap-1">
+                  {spec.outputPins.map((pin) => {
+                    const high = Boolean(simState?.plcOutputs?.[pin]);
+                    return (
+                      <div
+                        key={pin}
+                        className={`flex items-center justify-between px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+                          high
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                            : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                        }`}
+                      >
+                        <span>{pin}</span>
+                        <span>{high ? `${spec.logicVoltage}V` : '0V'}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {component.type === 'relay_module' && (
+          <div className="space-y-2">
+            <CheckboxRow
+              label="Auto-Power Logic Stage (VCC)"
+              checked={props.auto_power !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
+            />
+            <FieldRow label="Opto Trigger Polarity">
+              <select
+                aria-label="Relay Trigger Polarity"
+                value={String(props.trigger_level ?? 'HIGH')}
+                onChange={(e) => onUpdateProperty(component.id, 'trigger_level', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="HIGH">Active HIGH (&ge; 2.0V · MCU/PLC)</option>
+                <option value="LOW">Active LOW (&le; 1.0V Sink)</option>
+              </select>
+            </FieldRow>
+            <NumberRow
+              label="Opto Input Impedance (Ω)"
+              value={Number(props.resistance ?? 240)}
+              min={80}
+              max={2000}
+              step={20}
+              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+            />
+            <div className="grid grid-cols-2 gap-1.5 pt-1">
+              {(['K1', 'K2'] as const).map((ch) => {
+                const on = Boolean(simState?.plcOutputs?.[ch]);
+                return (
+                  <div
+                    key={ch}
+                    className={`flex items-center justify-between px-2 py-1 rounded border text-[11px] font-mono ${
+                      on
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                        : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                    }`}
+                  >
+                    <span>{ch}</span>
+                    <span>{on ? 'CLOSED' : 'OPEN'}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {(component.type === 'solenoid' ||
           component.type === 'relay' ||
           component.type === 'relay_contact_no' ||
@@ -1513,13 +2121,21 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         )}
 
         {(component.type === 'lamp' ||
+          component.type === 'led_indicator' ||
           component.type === 'solenoid' ||
           component.type === 'relay') && (
           <>
             <NumberRow
               label="Load Resistance (Ω)"
               value={Number(
-                props.resistance ?? (component.type === 'solenoid' ? 24 : component.type === 'relay' ? 120 : 48)
+                props.resistance ??
+                  (component.type === 'solenoid'
+                    ? 24
+                    : component.type === 'relay'
+                      ? 120
+                      : component.type === 'led_indicator'
+                        ? 220
+                        : 48)
               )}
               min={1}
               max={10000}
@@ -1582,14 +2198,128 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </>
         )}
 
+        {/* Universal Motor & Device Efficiency (%) Control */}
+        {(MOTOR_TYPES.has(component.type) ||
+          CYLINDER_TYPES.has(component.type) ||
+          PRESSURE_SOURCE_TYPES.has(component.type) ||
+          AC_SOURCE_TYPES.has(component.type) ||
+          component.type === 'dc_supply' ||
+          component.type === 'battery' ||
+          component.type === 'rail_24v' ||
+          component.type === 'current_source' ||
+          component.type === 'buck_converter' ||
+          component.type === 'ssr_module' ||
+          component.type === 'relay_module' ||
+          component.type === 'circuit_breaker' ||
+          component.type === 'lamp' ||
+          component.type === 'led_indicator' ||
+          component.type === 'buzzer' ||
+          component.type === 'solenoid' ||
+          component.type === 'relay' ||
+          component.type === 'resistor' ||
+          component.type === 'potentiometer' ||
+          component.type === 'capacitor' ||
+          component.type === 'inductor' ||
+          component.type === 'bridge_rectifier') && (() => {
+          const fallbackMotorEff =
+            props.vol_eff !== undefined || props.mech_eff !== undefined
+              ? Math.round(Number(props.vol_eff ?? 0.92) * Number(props.mech_eff ?? 0.9) * 100)
+              : 85;
+          const currentEff = Math.max(
+            10,
+            Math.min(
+              100,
+              Math.round(
+                Number(
+                  props.efficiency ??
+                    (MOTOR_TYPES.has(component.type) ? fallbackMotorEff : def?.defaults.efficiency ?? 90)
+                )
+              )
+            )
+          );
+          const applyEfficiency = (nextEff: number) => {
+            const clamped = Math.max(10, Math.min(100, Math.round(nextEff)));
+            if (MOTOR_TYPES.has(component.type)) {
+              const factor = Number(Math.sqrt(clamped / 100).toFixed(3));
+              onUpdateProperties(component.id, {
+                efficiency: clamped,
+                vol_eff: factor,
+                mech_eff: factor,
+              });
+            } else if (PRESSURE_SOURCE_TYPES.has(component.type)) {
+              onUpdateProperties(component.id, {
+                efficiency: clamped,
+                volumetric_efficiency: Number((clamped / 100).toFixed(3)),
+              });
+            } else {
+              onUpdateProperty(component.id, 'efficiency', clamped);
+            }
+          };
+          return (
+            <div className="pt-2 mt-2 border-t border-[var(--fs-border)] space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[var(--fs-accent-text)]">Device Efficiency (η)</span>
+                <span className="font-mono tabular-nums font-semibold text-[var(--fs-text-1)]">
+                  {currentEff}%
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  aria-label="Device Efficiency (%)"
+                  min={10}
+                  max={100}
+                  step={1}
+                  value={currentEff}
+                  onChange={(e) => applyEfficiency(Number(e.target.value))}
+                  className="flex-1 accent-emerald-500 cursor-pointer"
+                />
+                <input
+                  type="number"
+                  aria-label="Efficiency Percentage"
+                  min={10}
+                  max={100}
+                  step={1}
+                  value={currentEff}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    if (Number.isFinite(n) && n >= 10 && n <= 100) applyEfficiency(n);
+                  }}
+                  className="w-14 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                />
+              </div>
+              {simState && (simState.inputPowerW !== undefined || simState.outputPowerW !== undefined) && (
+                <div className="grid grid-cols-3 gap-1 text-[10px] font-mono tabular-nums bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded p-1.5">
+                  <div>
+                    <div className="text-[var(--fs-text-4)]">IN</div>
+                    <div className="text-[var(--fs-text-1)]">{(simState.inputPowerW ?? 0).toFixed(1)}W</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--fs-text-4)]">OUT</div>
+                    <div className="text-emerald-400">{(simState.outputPowerW ?? 0).toFixed(1)}W</div>
+                  </div>
+                  <div>
+                    <div className="text-[var(--fs-text-4)]">LOSS</div>
+                    <div className="text-amber-400">{(simState.lossW ?? 0).toFixed(1)}W</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
         {!PRESSURE_SOURCE_TYPES.has(component.type) &&
           !CYLINDER_TYPES.has(component.type) &&
           !MOTOR_TYPES.has(component.type) &&
           !GAUGE_TYPES.has(component.type) &&
+          !METER_TYPES.has(component.type) &&
+          !PASSIVE_TYPES.has(component.type) &&
+          !AC_SOURCE_TYPES.has(component.type) &&
           !INTERACTIVE_SWITCH_TYPES.has(component.type) &&
           !LIMIT_SWITCH_TYPES.has(component.type) &&
           !INDUSTRIAL_SENSOR_TYPES.has(component.type) &&
           !DIRECTIONAL_VALVE_TYPES.has(component.type) &&
+          !MCU_TYPES.has(component.type) &&
           component.type !== 'relief_valve' &&
           component.type !== 'pressure_reducer' &&
           component.type !== 'air_service_unit' &&
@@ -1602,12 +2332,19 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type !== 'dc_supply' &&
           component.type !== 'battery' &&
           component.type !== 'rail_24v' &&
+          component.type !== 'current_source' &&
           component.type !== 'lamp' &&
+          component.type !== 'led_indicator' &&
+          component.type !== 'buzzer' &&
           component.type !== 'solenoid' &&
           component.type !== 'relay' &&
+          component.type !== 'relay_module' &&
           component.type !== 'relay_contact_no' &&
           component.type !== 'relay_contact_nc' &&
           component.type !== 'fuse' &&
+          component.type !== 'circuit_breaker' &&
+          component.type !== 'buck_converter' &&
+          component.type !== 'ssr_module' &&
           component.type !== 'timer' &&
           component.type !== 'plc' &&
           component.type !== 'plc_8i8o' && (

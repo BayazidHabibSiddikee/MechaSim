@@ -8,6 +8,7 @@ export interface ImportedCadRig3D {
   contentPivot: THREE.Group;
   selectionRing: THREE.Mesh;
   basePos: THREE.Vector3;
+  baseScale: number;
   ownedMaterials: THREE.Material[];
 }
 
@@ -143,11 +144,12 @@ export function buildImportedCadAssembly3D(
   selectionRing.visible = false;
   root.add(selectionRing);
 
-  // Tag all descendants for 3D raycast picking
+  // Tag all descendants for 3D raycast picking, keeping selectionRing non-pickable
   root.userData.cadId = model.id;
   root.traverse((obj) => {
     obj.userData.cadId = model.id;
   });
+  selectionRing.userData.isHelperOverlay = true;
 
   root.visible = model.visible;
 
@@ -157,6 +159,7 @@ export function buildImportedCadAssembly3D(
     contentPivot,
     selectionRing,
     basePos,
+    baseScale: Math.max(0.05, t.scale),
     ownedMaterials,
   };
 }

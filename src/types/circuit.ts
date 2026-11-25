@@ -98,6 +98,20 @@ export interface ComponentSimState {
   /** Electrical / Digital states */
   voltage?: number;
   currentA?: number;
+  powerW?: number;
+  inputPowerW?: number;
+  outputPowerW?: number;
+  lossW?: number;
+  efficiencyPct?: number;
+  measuredValue?: number;
+  measuredUnit?: string;
+  tripped?: boolean;
+  capVoltage?: number;
+  indCurrentA?: number;
+  instantVoltage?: number;
+  rmsVoltage?: number;
+  freqHz?: number;
+  phaseVoltages?: { L1: number; L2: number; L3: number };
   shortCircuit?: boolean;
   blown?: boolean;
   energized?: boolean;
@@ -114,6 +128,12 @@ export interface ComponentSimState {
   plcTimers?: Record<string, { acc: number; done: boolean; preset: number }>;
   plcCounters?: Record<string, { acc: number; done: boolean; preset: number; prevClk: boolean }>;
   plcScanCount?: number;
+  /** Embedded microcontroller internal flip-flop, edge, and oscillator runtime state */
+  mcuMemory?: {
+    prevInputs: Record<string, boolean>;
+    toggleStates: Record<string, boolean>;
+    blinkAcc: number;
+  };
 }
 
 export interface SimulationSnapshot {

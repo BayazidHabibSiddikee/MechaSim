@@ -412,10 +412,13 @@ export function propagateNetworkSubstep(
       Number(c.properties.flow_rate ?? derivedFlow ?? (isPneu ? 500 : 30))
     );
     const etaProp = Number(c.properties.volumetric_efficiency);
+    const effProp = Number(c.properties.efficiency);
     const etaV =
       Number.isFinite(etaProp) && etaProp > 0 && etaProp <= 1
         ? etaProp
-        : defaultPumpVolumetricEfficiency(c.type);
+        : Number.isFinite(effProp) && effProp >= 10 && effProp <= 100
+          ? effProp / 100
+          : defaultPumpVolumetricEfficiency(c.type);
     const pCur = netP[netPOut];
 
     const qDeliver = pumpDeliveryFlowLpm(pCur, pMax, qRated, isPneu, etaV);
@@ -743,9 +746,27 @@ export function solveHydraulicSystem(
       const netT = topology.getNet(c.id, 'T');
       const running = c.properties.running !== false;
       const isPneu = c.type === 'compressor' || c.type === 'air_supply';
+      const etaPump = Math.max(
+        0.1,
+        Math.min(
+          1,
+          Number.isFinite(Number(c.properties.efficiency))
+            ? Number(c.properties.efficiency) / 100
+            : Number.isFinite(Number(c.properties.volumetric_efficiency))
+              ? Number(c.properties.volumetric_efficiency)
+              : defaultPumpVolumetricEfficiency(c.type)
+        )
+      );
+      const hydOutW = (Math.max(0, pOut) * Math.max(0, qOut) * 100) / 60;
+      const shaftInW = running && hydOutW > 0 ? hydOutW / etaPump : 0;
       st.reading = pOut;
       st.pressureA = pOut;
       st.flowRate = Number(qOut.toFixed(2));
+      st.outputPowerW = Number(hydOutW.toFixed(1));
+      st.inputPowerW = Number(shaftInW.toFixed(1));
+      st.lossW = Number(Math.max(0, shaftInW - hydOutW).toFixed(1));
+      st.efficiencyPct = Number((etaPump * 100).toFixed(1));
+      st.powerW = st.outputPowerW;
       st.cavitation =
         !isPneu &&
         running &&
@@ -757,6 +778,18 @@ export function solveHydraulicSystem(
       st.pressureA = nextPorts.A ?? 0;
       st.pressureB = nextPorts.B ?? 0;
       st.flowRate = Number(avgFlow.toFixed(2));
+      const etaCyl =
+        c.properties.efficiency !== undefined
+          ? Math.max(0.1, Math.min(1, Number(c.properties.efficiency) / 100))
+          : 0.92;
+      const dpAct = Math.abs((st.pressureA ?? 0) - (st.pressureB ?? 0));
+      const hydInW = (dpAct * avgFlow * 100) / 60;
+      const mechOutW = Math.min(hydInW, hydInW * etaCyl);
+      st.inputPowerW = Number(hydInW.toFixed(1));
+      st.outputPowerW = Number(mechOutW.toFixed(1));
+      st.lossW = Number(Math.max(0, hydInW - mechOutW).toFixed(1));
+      st.efficiencyPct = Number((etaCyl * 100).toFixed(1));
+      st.powerW = st.outputPowerW;
       st.cavitation =
         (nA >= 0 && accumulators.netStarved[nA] === 1) ||
         (nB >= 0 && accumulators.netStarved[nB] === 1);
@@ -823,6 +856,11 @@ export function solveHydraulicSystem(
       st.torque = res.torqueNm;
       st.angle = res.angleDeg;
       st.flowRate = res.flowLpm;
+      st.inputPowerW = res.inputPowerW;
+      st.outputPowerW = res.outputPowerW;
+      st.lossW = res.lossW;
+      st.efficiencyPct = res.efficiencyPct;
+      st.powerW = res.outputPowerW;
     } else {
       const vals = Object.values(nextPorts);
       st.pressureA = vals.length ? Math.max(...vals) : 0;

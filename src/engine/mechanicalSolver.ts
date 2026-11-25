@@ -27,6 +27,10 @@ export interface MotorStepResult {
   torqueNm: number;
   angleDeg: number;
   flowLpm: number;
+  inputPowerW: number;
+  outputPowerW: number;
+  lossW: number;
+  efficiencyPct: number;
 }
 
 /** Extract physical SI geometry and load parameters for a cylinder component. */
@@ -67,7 +71,7 @@ export function getCylinderGeometry(comp: CircuitComponent, mode: SimMode): Cyli
 
 /**
  * Pure Newton's Second Law cylinder integrator:
- *   a = (F_A - F_B - F_spring - F_load - F_coulomb - F_viscous) / m
+ *   a = (eta * (F_A - F_B) - F_spring - F_load - F_coulomb - F_viscous) / m
  * Uses semi-implicit Euler integration over substep `h` (seconds).
  * No artificial mass scaling hacks.
  */
@@ -83,9 +87,14 @@ export function stepCylinderDynamics(
   const pos = Math.max(0, Math.min(1, state.position ?? 0));
   let vel = state.velocity ?? 0;
 
+  const eta =
+    comp.properties.efficiency !== undefined
+      ? Math.max(0.1, Math.min(1, Number(comp.properties.efficiency) / 100))
+      : 1;
+
   // Hydraulic / pneumatic pressure forces (Newtons)
-  const fA = pABar * BAR_TO_PA * geom.boreArea;
-  const fB = geom.isSingle ? 0 : pBBar * BAR_TO_PA * geom.annulusArea;
+  const fA = pABar * BAR_TO_PA * geom.boreArea * eta;
+  const fB = geom.isSingle ? 0 : pBBar * BAR_TO_PA * geom.annulusArea * eta;
 
   // Return spring force for single-acting cylinders (N)
   let fSpring = 0;
@@ -160,8 +169,23 @@ export function computeMotorMechanics(
 ): MotorStepResult {
   const dispCc = Math.max(1, Number(comp.properties.displacement ?? 25));
   const rpmMax = Math.max(100, Number(comp.properties.rpm_max ?? 3000));
-  const etaV = Math.max(0.5, Math.min(1, Number(comp.properties.vol_eff ?? 0.92)));
-  const etaM = Math.max(0.5, Math.min(1, Number(comp.properties.mech_eff ?? 0.90)));
+  const hasExplicitEff = comp.properties.efficiency !== undefined;
+  const effFromProp = hasExplicitEff
+    ? Math.max(0.1, Math.min(1, Number(comp.properties.efficiency) / 100))
+    : undefined;
+  const etaV =
+    comp.properties.vol_eff !== undefined
+      ? Math.max(0.1, Math.min(1, Number(comp.properties.vol_eff)))
+      : effFromProp !== undefined
+        ? Math.sqrt(effFromProp)
+        : 0.92;
+  const etaM =
+    comp.properties.mech_eff !== undefined
+      ? Math.max(0.1, Math.min(1, Number(comp.properties.mech_eff)))
+      : effFromProp !== undefined
+        ? Math.sqrt(effFromProp)
+        : 0.90;
+  const overallEff = Math.max(0.1, Math.min(1, effFromProp ?? etaV * etaM));
 
   if (Math.abs(dpBar) < 0.2 || Math.abs(flowLpm) < 0.05) {
     return {
@@ -169,6 +193,10 @@ export function computeMotorMechanics(
       torqueNm: 0,
       angleDeg: prevAngleDeg,
       flowLpm: 0,
+      inputPowerW: 0,
+      outputPowerW: 0,
+      lossW: 0,
+      efficiencyPct: Number((overallEff * 100).toFixed(1)),
     };
   }
 
@@ -177,11 +205,23 @@ export function computeMotorMechanics(
   const torqueNm = ((Math.abs(dpBar) * dispCc) / (20 * Math.PI)) * etaM;
   const angleDeg = (prevAngleDeg + (speedRpm / 60) * 360 * dt) % 360;
 
+  // Hydraulic input power: P_hyd (W) = (ΔP_bar * 1e5 Pa) * (Q_Lpm / 60000 m³/s) = ΔP_bar * Q_Lpm * 100 / 60
+  const inputPowerW = (Math.abs(dpBar) * Math.abs(flowLpm) * 100) / 60;
+  const omega = (Math.abs(speedRpm) * 2 * Math.PI) / 60;
+  const rawMechW = torqueNm * omega;
+  const outputPowerW = Math.min(inputPowerW, rawMechW);
+  const lossW = Math.max(0, inputPowerW - outputPowerW);
+  const realEffPct = inputPowerW > 0.05 ? (outputPowerW / inputPowerW) * 100 : overallEff * 100;
+
   return {
     speedRpm: Math.round(speedRpm),
     torqueNm: Number(torqueNm.toFixed(2)),
     angleDeg,
     flowLpm: Number(Math.abs(flowLpm).toFixed(2)),
+    inputPowerW: Number(inputPowerW.toFixed(1)),
+    outputPowerW: Number(outputPowerW.toFixed(1)),
+    lossW: Number(lossW.toFixed(1)),
+    efficiencyPct: Number(realEffPct.toFixed(1)),
   };
 }
 

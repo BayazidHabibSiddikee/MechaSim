@@ -75,6 +75,7 @@ export class FluidSimEngine {
   public states: Record<string, ComponentSimState> = {};
   private fluidCtx: FluidSolverContext = createFluidSolverContext();
   private bistableValveLatch: Record<string, number> = {};
+  private protectionResetTokens: Record<string, number> = {};
 
   setMode(mode: SimMode) {
     this.mode = mode;
@@ -84,6 +85,7 @@ export class FluidSimEngine {
     this.time = 0;
     this.states = {};
     this.bistableValveLatch = {};
+    this.protectionResetTokens = {};
     this.fluidCtx = createFluidSolverContext();
   }
 
@@ -118,6 +120,13 @@ export class FluidSimEngine {
         defaults.logicOut = false;
       } else if (comp.type === 'fuse') {
         defaults.blown = false;
+      } else if (comp.type === 'circuit_breaker') {
+        defaults.tripped = false;
+        defaults.actuated = comp.properties.actuated !== false;
+      } else if (comp.type === 'capacitor') {
+        defaults.capVoltage = 0;
+      } else if (comp.type === 'inductor') {
+        defaults.indCurrentA = 0;
       }
       this.states[comp.id] = defaults;
     }
@@ -140,6 +149,20 @@ export class FluidSimEngine {
       nextProps.actuated = next !== 0;
       const label = next === 1 ? 'ACTUATED (Extend)' : next === -1 ? 'REVERSE (Retract)' : 'NEUTRAL';
       return { nextProps, label };
+    }
+    if (comp.type === 'circuit_breaker') {
+      const next = comp.properties.actuated === false;
+      nextProps.actuated = next;
+      return { nextProps, label: next ? 'BREAKER CLOSED (ON)' : 'BREAKER OPEN (OFF)' };
+    }
+    if (
+      comp.type === 'ac_source' ||
+      comp.type === 'three_phase_source' ||
+      comp.type === 'current_source'
+    ) {
+      const nextRun = comp.properties.running === false;
+      nextProps.running = nextRun;
+      return { nextProps, label: nextRun ? 'SOURCE ENABLED' : 'SOURCE STANDBY' };
     }
     if (
       DIRECTIONAL_VALVE_TYPES.has(comp.type) ||
@@ -209,6 +232,25 @@ export class FluidSimEngine {
       if (INTERACTIVE_SWITCH_TYPES.has(c.type)) {
         st.actuated = Boolean(c.properties.actuated);
       }
+      if (c.type === 'circuit_breaker') {
+        if (c.properties.actuated === false) {
+          st.tripped = false;
+        }
+        const tok = Number(c.properties.reset_token ?? 0);
+        if (tok && tok !== (this.protectionResetTokens[c.id] ?? 0)) {
+          this.protectionResetTokens[c.id] = tok;
+          st.tripped = false;
+          st.shortCircuit = false;
+        }
+      }
+      if (c.type === 'fuse') {
+        const tok = Number(c.properties.reset_token ?? 0);
+        if (tok && tok !== (this.protectionResetTokens[c.id] ?? 0)) {
+          this.protectionResetTokens[c.id] = tok;
+          st.blown = false;
+          st.shortCircuit = false;
+        }
+      }
       if (c.type === 'pressure_switch') {
         prevPressureSwitchOpen.set(c.id, Boolean(st.open));
       }
@@ -236,7 +278,8 @@ export class FluidSimEngine {
       this.states,
       elecConnStates,
       this.dt,
-      triggeredLimitIds
+      triggeredLimitIds,
+      this.time
     );
 
     // 2. Electro-hydraulic / electro-pneumatic solenoid-to-valve tag coupling (e.g. Y1, Y2)
@@ -341,7 +384,8 @@ export class FluidSimEngine {
         this.states,
         connStates,
         0,
-        nextTriggeredLimits
+        nextTriggeredLimits,
+        this.time
       );
     }
 
@@ -351,6 +395,8 @@ export class FluidSimEngine {
       snapshotStates[id] = {
         ...st,
         portPressures: { ...st.portPressures },
+        portVoltages: st.portVoltages ? { ...st.portVoltages } : undefined,
+        phaseVoltages: st.phaseVoltages ? { ...st.phaseVoltages } : undefined,
         plcInputs: st.plcInputs ? { ...st.plcInputs } : undefined,
         plcOutputs: st.plcOutputs ? { ...st.plcOutputs } : undefined,
         plcMarkers: st.plcMarkers ? { ...st.plcMarkers } : undefined,
@@ -359,6 +405,13 @@ export class FluidSimEngine {
           : undefined,
         plcCounters: st.plcCounters
           ? Object.fromEntries(Object.entries(st.plcCounters).map(([k, v]) => [k, { ...v }]))
+          : undefined,
+        mcuMemory: st.mcuMemory
+          ? {
+              prevInputs: { ...st.mcuMemory.prevInputs },
+              toggleStates: { ...st.mcuMemory.toggleStates },
+              blinkAcc: st.mcuMemory.blinkAcc,
+            }
           : undefined,
       };
     }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CircuitComponent, PortSide } from '../../types/circuit';
-import { SYMBOL_MAP, THREE_POS_VALVE_TYPES } from '../../symbols/catalog';
+import { MCU_TYPES, SYMBOL_MAP, THREE_POS_VALVE_TYPES } from '../../symbols/catalog';
 
 export type PortFittingKind =
   | 'hydraulic_hex'
@@ -459,7 +459,22 @@ export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModul
   const isGroundLug = comp.type === 'ground';
   const isPlc = comp.type === 'plc';
   const isCompactPlc = comp.type === 'plc_8i8o';
+  const isMcu = MCU_TYPES.has(comp.type);
+  const isRelayModule = comp.type === 'relay_module';
   const isPowerRail = comp.type === 'rail_24v' || comp.type === 'rail_0v';
+  const isWidePowerModule =
+    comp.type === 'vfd_drive' ||
+    comp.type === 'three_phase_source' ||
+    comp.type === 'bridge_rectifier';
+  const isMediumInstrument =
+    comp.type === 'voltmeter' ||
+    comp.type === 'ammeter' ||
+    comp.type === 'multimeter' ||
+    comp.type === 'wattmeter' ||
+    comp.type === 'buck_converter' ||
+    comp.type === 'ssr_module' ||
+    comp.type === 'ac_source' ||
+    comp.type === 'current_source';
   if (isGroundLug) {
     return {
       railW: 0.58,
@@ -480,6 +495,26 @@ export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModul
       isGroundLug: false,
     };
   }
+  if (isMcu) {
+    return {
+      railW: 2.15,
+      housingW: 1.96,
+      housingH: 0.22,
+      housingD: 1.24,
+      topY: 0.3,
+      isGroundLug: false,
+    };
+  }
+  if (isRelayModule) {
+    return {
+      railW: 1.64,
+      housingW: 1.48,
+      housingH: 0.34,
+      housingD: 1.16,
+      topY: 0.42,
+      isGroundLug: false,
+    };
+  }
   if (isCompactPlc) {
     return {
       railW: 2.38,
@@ -490,7 +525,17 @@ export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModul
       isGroundLug: false,
     };
   }
-  if (isPlc) {
+  if (isWidePowerModule) {
+    return {
+      railW: 1.44,
+      housingW: 1.26,
+      housingH: 0.72,
+      housingD: 0.74,
+      topY: 0.8,
+      isGroundLug: false,
+    };
+  }
+  if (isPlc || isMediumInstrument) {
     return {
       railW: 1.24,
       housingW: 1.06,
@@ -1003,9 +1048,25 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
     }
 
     const fittingKind: PortFittingKind =
-      pd.label === '+'
+      pd.label === '+' ||
+      pd.label === '5V' ||
+      pd.label === '3V3' ||
+      pd.label === 'VCC' ||
+      pd.label === 'L1' ||
+      pd.label === 'L2' ||
+      pd.label === 'L3' ||
+      pd.label === 'IN+' ||
+      pd.label === 'OUT+' ||
+      pd.label === 'U' ||
+      pd.label === 'AC1'
         ? 'terminal_pos'
-        : pd.label === '-' || pd.label === 'G'
+        : pd.label === '-' ||
+            pd.label === 'G' ||
+            pd.label === 'GND' ||
+            pd.label === 'N' ||
+            pd.label === '0V' ||
+            pd.label === 'IN-' ||
+            pd.label === 'AC2'
           ? 'terminal_neg'
           : 'terminal_signal';
 
@@ -1092,9 +1153,12 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   two_pressure_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
   quick_exhaust: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
 
-  // ---- ELECTRICAL COMPONENTS (17) ----
+  // ---- ELECTRICAL COMPONENTS ----
   dc_supply: buildDinModulePorts,
   battery: buildDinModulePorts,
+  ac_source: buildDinModulePorts,
+  three_phase_source: buildDinModulePorts,
+  current_source: buildDinModulePorts,
   ground: buildDinModulePorts,
   rail_24v: buildDinModulePorts,
   rail_0v: buildDinModulePorts,
@@ -1111,11 +1175,28 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   relay_contact_no: buildDinModulePorts,
   relay_contact_nc: buildDinModulePorts,
   lamp: buildDinModulePorts,
+  led_indicator: buildDinModulePorts,
+  buzzer: buildDinModulePorts,
   solenoid: buildDinModulePorts,
   relay: buildDinModulePorts,
+  relay_module: buildDinModulePorts,
+  resistor: buildDinModulePorts,
+  potentiometer: buildDinModulePorts,
+  capacitor: buildDinModulePorts,
+  inductor: buildDinModulePorts,
+  diode: buildDinModulePorts,
+  bridge_rectifier: buildDinModulePorts,
+  voltmeter: buildDinModulePorts,
+  ammeter: buildDinModulePorts,
+  multimeter: buildDinModulePorts,
+  wattmeter: buildDinModulePorts,
   fuse: buildDinModulePorts,
+  circuit_breaker: buildDinModulePorts,
+  vfd_drive: buildDinModulePorts,
+  buck_converter: buildDinModulePorts,
+  ssr_module: buildDinModulePorts,
 
-  // ---- DIGITAL & CONTROL MODULES (10) ----
+  // ---- DIGITAL & CONTROL MODULES (13) ----
   and_gate: buildDinModulePorts,
   or_gate: buildDinModulePorts,
   not_gate: buildDinModulePorts,
@@ -1126,6 +1207,9 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   sr_latch: buildDinModulePorts,
   plc: buildDinModulePorts,
   plc_8i8o: buildDinModulePorts,
+  esp32_devkit: buildDinModulePorts,
+  stm32_nucleo: buildDinModulePorts,
+  mcu_arduino: buildDinModulePorts,
 };
 
 /**

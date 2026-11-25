@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import { ComponentSimState } from '../types/circuit';
 import { PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
+import { MCU_BOARD_SPECS, isMcuBoardType } from '../engine/mcuEngine';
 
 interface SymbolRendererProps {
   type: string;
@@ -1479,6 +1480,672 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           ) : (
             <line x1={cx - bw / 2} y1={cy} x2={cx + bw / 2} y2={cy} stroke={stroke} strokeWidth={1.4} />
           ))}
+      </g>
+    );
+  }
+
+  // ---------- 2-CHANNEL OPTO-ISOLATED RELAY DRIVER MODULE ----------
+  if (type === 'relay_module') {
+    const ch1 = Boolean(simState?.plcOutputs?.K1);
+    const ch2 = Boolean(simState?.plcOutputs?.K2);
+    const bx = 12;
+    const by = 6;
+    const bw = w - 24;
+    const bh = h - 12;
+    const leftPorts = [
+      { lbl: 'VCC', y: h * 0.2, c: '#DC2626' },
+      { lbl: 'GND', y: h * 0.44, c: '#2563EB' },
+      { lbl: 'IN1', y: h * 0.68, c: ch1 ? '#10B981' : stroke },
+      { lbl: 'IN2', y: h * 0.88, c: ch2 ? '#10B981' : stroke },
+    ];
+    const rightPorts = [
+      { lbl: 'COM1', y: h * 0.2, on: ch1 },
+      { lbl: 'NO1', y: h * 0.44, on: ch1 },
+      { lbl: 'COM2', y: h * 0.68, on: ch2 },
+      { lbl: 'NO2', y: h * 0.88, on: ch2 },
+    ];
+
+    return (
+      <g>
+        {leftPorts.map((p) => (
+          <g key={p.lbl}>
+            <line x1={0} y1={p.y} x2={bx} y2={p.y} stroke={p.c} strokeWidth={1.6} />
+            {!thumbnail && (
+              <text x={bx + 4} y={p.y + 3} fontSize={7.5} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#CBD5E1">
+                {p.lbl}
+              </text>
+            )}
+          </g>
+        ))}
+        {rightPorts.map((p) => (
+          <g key={p.lbl}>
+            <line x1={bx + bw} y1={p.y} x2={w} y2={p.y} stroke={p.on ? '#F59E0B' : stroke} strokeWidth={1.6} />
+            {!thumbnail && (
+              <text x={bx + bw - 4} y={p.y + 3} textAnchor="end" fontSize={7.5} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#CBD5E1">
+                {p.lbl}
+              </text>
+            )}
+          </g>
+        ))}
+
+        {/* Dark green/slate PCB carrier */}
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill="#0F2937" stroke={ch1 || ch2 ? '#059669' : stroke} strokeWidth={sw} />
+
+        {/* Two blue cube relays K1 & K2 */}
+        <rect x={cx - 18} y={by + 10} width={36} height={bh * 0.34} rx={2.5} fill="#0284C7" stroke="#0369A1" strokeWidth={1.2} />
+        <rect x={cx - 18} y={by + bh * 0.54} width={36} height={bh * 0.34} rx={2.5} fill="#0284C7" stroke="#0369A1" strokeWidth={1.2} />
+
+        {/* Live K1 / K2 opto indicator LEDs */}
+        <circle cx={cx - 24} cy={by + 10 + bh * 0.17} r={thumbnail ? 2.5 : 3.2} fill={ch1 ? '#22C55E' : '#475569'} stroke="#0F172A" strokeWidth={0.8} />
+        <circle cx={cx - 24} cy={by + bh * 0.54 + bh * 0.17} r={thumbnail ? 2.5 : 3.2} fill={ch2 ? '#22C55E' : '#475569'} stroke="#0F172A" strokeWidth={0.8} />
+
+        {!thumbnail && (
+          <>
+            <text x={cx} y={by + 10 + bh * 0.22} textAnchor="middle" fontSize={8.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#FFFFFF">
+              K1
+            </text>
+            <text x={cx} y={by + bh * 0.54 + bh * 0.22} textAnchor="middle" fontSize={8.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#FFFFFF">
+              K2
+            </text>
+          </>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- AC, 3-PHASE & CONSTANT CURRENT SOURCES ----------
+  if (type === 'ac_source') {
+    const on = properties?.running !== false;
+    const v = Number(properties?.voltage ?? 24);
+    const f = Number(properties?.freq_hz ?? 50);
+    const r = Math.min(w, h) * 0.34;
+    return (
+      <g>
+        <line x1={cx} y1={0} x2={cx} y2={cy - r} stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <line x1={cx} y1={cy + r} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+        <circle cx={cx} cy={cy} r={r} fill={on ? '#FFFBEB' : '#FFFFFF'} stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <path
+          d={`M ${cx - r * 0.55} ${cy} Q ${cx - r * 0.25} ${cy - r * 0.45} ${cx} ${cy} T ${cx + r * 0.55} ${cy}`}
+          fill="none"
+          stroke={on ? '#B45309' : stroke}
+          strokeWidth={1.8}
+        />
+        {!thumbnail && (
+          <text x={w - 1} y={cy + 3} textAnchor="end" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#B45309">
+            {v}V {f}Hz
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'three_phase_source') {
+    const on = properties?.running !== false;
+    const v = Number(properties?.voltage ?? 400);
+    const f = Number(properties?.freq_hz ?? 50);
+    const bx = 10;
+    const bw = w - 20;
+    const by = 10;
+    const bh = h - 20;
+    return (
+      <g>
+        {[0.2, 0.5, 0.8].map((off, i) => (
+          <line key={i} x1={w * off} y1={0} x2={w * off} y2={by} stroke={on ? ['#DC2626', '#D97706', '#2563EB'][i] : stroke} strokeWidth={sw} />
+        ))}
+        <line x1={cx} y1={by + bh} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill={on ? '#FFFBEB' : '#FFFFFF'} stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <text x={cx} y={cy - 1} textAnchor="middle" fontSize={10.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#B45309">
+          3~ {v}V
+        </text>
+        {!thumbnail && (
+          <text x={cx} y={cy + 11} textAnchor="middle" fontSize={8} fontFamily="IBM Plex Mono, monospace" fill="#64748B">
+            120° · {f}Hz
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'current_source') {
+    const on = properties?.running !== false;
+    const iMa = Math.round(Number(properties?.current_a ?? 0.02) * 1000);
+    const r = Math.min(w, h) * 0.34;
+    return (
+      <g>
+        <line x1={cx} y1={0} x2={cx} y2={cy - r} stroke={on ? '#0284C7' : stroke} strokeWidth={sw} />
+        <line x1={cx} y1={cy + r} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+        <circle cx={cx} cy={cy} r={r} fill={on ? '#F0F9FF' : '#FFFFFF'} stroke={on ? '#0284C7' : stroke} strokeWidth={sw} />
+        <line x1={cx} y1={cy + r * 0.5} x2={cx} y2={cy - r * 0.45} stroke={on ? '#0369A1' : stroke} strokeWidth={1.8} />
+        <polygon points={`${cx},${cy - r * 0.6} ${cx - 4},${cy - r * 0.25} ${cx + 4},${cy - r * 0.25}`} fill={on ? '#0369A1' : stroke} />
+        {!thumbnail && (
+          <text x={w - 1} y={cy + 3} textAnchor="end" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#0369A1">
+            {iMa}mA
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- INSTRUMENTS: VOLTMETER, AMMETER, MULTIMETER, WATTMETER ----------
+  if (type === 'voltmeter' || type === 'ammeter' || type === 'multimeter') {
+    const isMulti = type === 'multimeter';
+    const isAmp = type === 'ammeter';
+    const mmMode = String(properties?.meter_mode ?? 'VOLTS').toUpperCase();
+    const badge = isMulti ? mmMode.slice(0, 1) : isAmp ? 'A' : 'V';
+    const unit = isMulti
+      ? (simState?.measuredUnit ?? (mmMode === 'AMPS' ? 'A' : mmMode === 'OHMS' ? 'Ω' : mmMode === 'POWER' ? 'W' : 'V'))
+      : isAmp
+        ? 'A'
+        : 'V';
+    const val = simState?.measuredValue ?? (isAmp ? simState?.currentA : simState?.voltage) ?? 0;
+    const active = Boolean(simState?.energized);
+    const valText = unit === 'OL' ? 'OL' : `${Math.abs(val) >= 100 ? val.toFixed(1) : val.toFixed(2)}${unit}`;
+    const bx = 10;
+    const bw = w - 20;
+    const by = 6;
+    const bh = h - 12;
+
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={bx} y2={cy} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={bx + bw} y1={cy} x2={w} y2={cy} stroke="#2563EB" strokeWidth={sw} />
+        <rect
+          x={bx}
+          y={by}
+          width={bw}
+          height={bh}
+          rx={5}
+          fill={isMulti ? '#1E293B' : '#FFFFFF'}
+          stroke={active ? '#0284C7' : stroke}
+          strokeWidth={sw}
+        />
+        <rect x={bx + 6} y={by + 6} width={bw - 12} height={bh * 0.5} rx={2.5} fill="#0F172A" stroke="#334155" strokeWidth={0.9} />
+        <text x={cx} y={by + 6 + bh * 0.34} textAnchor="middle" fontSize={10.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={active ? '#38BDF8' : '#64748B'}>
+          {thumbnail ? badge : valText}
+        </text>
+        {!thumbnail && (
+          <text x={cx} y={by + bh - 6} textAnchor="middle" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={isMulti ? '#FBBF24' : '#475569'}>
+            {isMulti ? `DMM · ${mmMode}` : isAmp ? 'AMMETER' : 'VOLTMETER'}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'wattmeter') {
+    const pVal = simState?.powerW ?? simState?.measuredValue ?? 0;
+    const active = Boolean(simState?.energized);
+    const bx = 10;
+    const bw = w - 20;
+    const by = 6;
+    const bh = h - 14;
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={bx} y2={cy} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={bx + bw} y1={cy} x2={w} y2={cy} stroke="#D97706" strokeWidth={sw} />
+        <line x1={cx} y1={by + bh} x2={cx} y2={h} stroke="#2563EB" strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={5} fill="#0F172A" stroke={active ? '#10B981' : stroke} strokeWidth={sw} />
+        <text x={cx} y={by + bh * 0.48} textAnchor="middle" fontSize={10.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={active ? '#34D399' : '#64748B'}>
+          {thumbnail ? 'W' : `${pVal.toFixed(1)}W`}
+        </text>
+        {!thumbnail && (
+          <text x={cx} y={by + bh - 6} textAnchor="middle" fontSize={7.5} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#94A3B8">
+            WATTMETER
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- PASSIVES & POWER SEMICONDUCTORS ----------
+  if (type === 'resistor') {
+    const rOhm = Number(properties?.resistance ?? 100);
+    const overload = Boolean(simState?.shortCircuit);
+    const active = Boolean(simState?.energized);
+    const rw = w * 0.56;
+    const rh = 16;
+    const rx = cx - rw / 2;
+    const ry = cy - rh / 2;
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={rx} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={rx + rw} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <rect
+          x={rx}
+          y={ry}
+          width={rw}
+          height={rh}
+          rx={2}
+          fill={overload ? '#FEE2E2' : active ? '#FEF3C7' : '#FFFFFF'}
+          stroke={overload ? '#DC2626' : stroke}
+          strokeWidth={sw}
+        />
+        <line x1={rx + 8} y1={ry + 1} x2={rx + 8} y2={ry + rh - 1} stroke="#B45309" strokeWidth={2.5} />
+        <line x1={rx + 14} y1={ry + 1} x2={rx + 14} y2={ry + rh - 1} stroke="#0F172A" strokeWidth={2.5} />
+        <line x1={rx + rw - 10} y1={ry + 1} x2={rx + rw - 10} y2={ry + rh - 1} stroke="#DC2626" strokeWidth={2.5} />
+        {!thumbnail && (
+          <text x={cx} y={ry - 4} textAnchor="middle" fontSize={8.2} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={overload ? '#DC2626' : '#475569'}>
+            {rOhm >= 1000 ? `${(rOhm / 1000).toFixed(1)}kΩ` : `${rOhm}Ω`}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'potentiometer') {
+    const rOhm = Number(properties?.resistance ?? 1000);
+    const pct = Math.max(0, Math.min(100, Number(properties?.wiper_pct ?? 50)));
+    const rw = w * 0.56;
+    const rh = 16;
+    const rx = cx - rw / 2;
+    const ry = cy - rh / 2 + 4;
+    const wx = rx + rw * (pct / 100);
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={rx} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={rx + rw} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={cx} y1={0} x2={cx} y2={ry - 6} stroke="#0284C7" strokeWidth={1.6} />
+        <line x1={cx} y1={ry - 6} x2={wx} y2={ry - 6} stroke="#0284C7" strokeWidth={1.3} strokeDasharray="2 2" />
+        <line x1={wx} y1={ry - 6} x2={wx} y2={ry} stroke="#0284C7" strokeWidth={1.6} />
+        <polygon points={`${wx},${ry} ${wx - 3.5},${ry - 5} ${wx + 3.5},${ry - 5}`} fill="#0284C7" />
+        <rect x={rx} y={ry} width={rw} height={rh} rx={2} fill="#FFFFFF" stroke={stroke} strokeWidth={sw} />
+        {!thumbnail && (
+          <text x={cx} y={ry + rh + 11} textAnchor="middle" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#475569">
+            {rOhm}Ω ({pct}%)
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'capacitor') {
+    const uf = Number(properties?.capacitance_uf ?? 1000);
+    const vCap = simState?.voltage ?? 0;
+    const charged = Math.abs(vCap) > 0.5;
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={cx - 5} y2={cy} stroke={charged ? '#0284C7' : stroke} strokeWidth={sw} />
+        <line x1={cx + 5} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={cx - 5} y1={cy - 13} x2={cx - 5} y2={cy + 13} stroke={charged ? '#0284C7' : stroke} strokeWidth={2.5} />
+        <path d={`M ${cx + 6} ${cy - 13} Q ${cx + 2} ${cy} ${cx + 6} ${cy + 13}`} fill="none" stroke={stroke} strokeWidth={2.2} />
+        <text x={cx - 12} y={cy - 7} fontSize={8.5} fontWeight={700} fill="#DC2626">+</text>
+        {!thumbnail && (
+          <text x={cx} y={h - 3} textAnchor="middle" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#475569">
+            {uf}µF {charged ? `(${vCap.toFixed(1)}V)` : ''}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'inductor') {
+    const mh = Number(properties?.inductance_mh ?? 100);
+    const active = Boolean(simState?.energized);
+    const x0 = w * 0.22;
+    const x1 = w * 0.78;
+    const cw = (x1 - x0) / 4;
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={x0} y2={cy} stroke={active ? '#059669' : stroke} strokeWidth={sw} />
+        <line x1={x1} y1={cy} x2={w} y2={cy} stroke={active ? '#059669' : stroke} strokeWidth={sw} />
+        {[0, 1, 2, 3].map((i) => (
+          <path
+            key={i}
+            d={`M ${x0 + i * cw} ${cy} A ${cw / 2} 9 0 0 1 ${x0 + (i + 1) * cw} ${cy}`}
+            fill="none"
+            stroke={active ? '#059669' : stroke}
+            strokeWidth={sw}
+          />
+        ))}
+        <line x1={x0} y1={cy - 12} x2={x1} y2={cy - 12} stroke={stroke} strokeWidth={1.3} />
+        {!thumbnail && (
+          <text x={cx} y={h - 3} textAnchor="middle" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#475569">
+            {mh}mH
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'diode') {
+    const cond = Boolean(simState?.energized);
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={cx - 10} y2={cy} stroke={cond ? STROKE_ACTUATED : stroke} strokeWidth={sw} />
+        <line x1={cx + 10} y1={cy} x2={w} y2={cy} stroke={cond ? STROKE_ACTUATED : stroke} strokeWidth={sw} />
+        <polygon
+          points={`${cx - 10},${cy - 11} ${cx + 9},${cy} ${cx - 10},${cy + 11}`}
+          fill={cond ? '#FEF3C7' : '#FFFFFF'}
+          stroke={cond ? STROKE_ACTUATED : stroke}
+          strokeWidth={sw}
+        />
+        <line x1={cx + 9} y1={cy - 11} x2={cx + 9} y2={cy + 11} stroke={cond ? STROKE_ACTUATED : stroke} strokeWidth={2.5} />
+      </g>
+    );
+  }
+
+  if (type === 'bridge_rectifier') {
+    const active = Boolean(simState?.energized);
+    const bx = 14;
+    const bw = w - 28;
+    const by = 8;
+    const bh = h - 16;
+    return (
+      <g>
+        <line x1={0} y1={h * 0.3} x2={bx} y2={h * 0.3} stroke={stroke} strokeWidth={sw} />
+        <line x1={0} y1={h * 0.7} x2={bx} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />
+        <line x1={bx + bw} y1={h * 0.3} x2={w} y2={h * 0.3} stroke={active ? '#DC2626' : stroke} strokeWidth={sw} />
+        <line x1={bx + bw} y1={h * 0.7} x2={w} y2={h * 0.7} stroke="#2563EB" strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill={active ? '#ECFDF5' : '#FFFFFF'} stroke={active ? '#059669' : stroke} strokeWidth={sw} />
+        <polygon points={`${cx},${by + 7} ${cx + 20},${cy} ${cx},${by + bh - 7} ${cx - 20},${cy}`} fill="none" stroke={stroke} strokeWidth={1.4} />
+        {!thumbnail && (
+          <>
+            <text x={bx + 4} y={h * 0.3 + 3} fontSize={7} fontWeight={700} fill="#475569">~</text>
+            <text x={bx + 4} y={h * 0.7 + 3} fontSize={7} fontWeight={700} fill="#475569">~</text>
+            <text x={bx + bw - 5} y={h * 0.3 + 3} textAnchor="end" fontSize={8} fontWeight={700} fill="#DC2626">+</text>
+            <text x={bx + bw - 5} y={h * 0.7 + 3} textAnchor="end" fontSize={8} fontWeight={700} fill="#2563EB">−</text>
+            <text x={cx} y={cy + 3} textAnchor="middle" fontSize={8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#0F172A">
+              {active ? `${(simState?.voltage ?? 0).toFixed(1)}V` : 'RECT'}
+            </text>
+          </>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- SIGNALING, PROTECTION & LEVEL-5 AUTOMATION MODULES ----------
+  if (type === 'led_indicator') {
+    const lit = Boolean(simState?.energized);
+    const colorMap: Record<string, string> = {
+      emerald: '#10B981',
+      amber: '#F59E0B',
+      red: '#EF4444',
+      sky: '#0EA5E9',
+    };
+    const rawC = String(properties?.color ?? 'emerald');
+    const cHex = colorMap[rawC] ?? (rawC.startsWith('#') ? rawC : '#10B981');
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={cx - 12} y2={cy} stroke={lit ? cHex : stroke} strokeWidth={sw} />
+        <line x1={cx + 12} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <circle cx={cx} cy={cy} r={12} fill={lit ? cHex : '#E2E8F0'} fillOpacity={lit ? 0.92 : 0.6} stroke={lit ? '#0F172A' : stroke} strokeWidth={sw} />
+        <line x1={cx + 9} y1={cy - 15} x2={cx + 16} y2={cy - 20} stroke={lit ? cHex : '#94A3B8'} strokeWidth={1.6} />
+        <line x1={cx + 13} y1={cy - 11} x2={cx + 20} y2={cy - 16} stroke={lit ? cHex : '#94A3B8'} strokeWidth={1.6} />
+      </g>
+    );
+  }
+
+  if (type === 'buzzer') {
+    const on = Boolean(simState?.energized);
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={cx - 12} y2={cy} stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <line x1={cx + 12} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <path
+          d={`M ${cx - 12} ${cy - 7} L ${cx + 10} ${cy - 14} L ${cx + 10} ${cy + 14} L ${cx - 12} ${cy + 7} Z`}
+          fill={on ? '#FEF3C7' : '#FFFFFF'}
+          stroke={on ? '#D97706' : stroke}
+          strokeWidth={sw}
+        />
+        {on && (
+          <>
+            <path d={`M ${cx + 14} ${cy - 8} A 8 8 0 0 1 ${cx + 14} ${cy + 8}`} fill="none" stroke="#D97706" strokeWidth={1.6} />
+            <path d={`M ${cx + 18} ${cy - 12} A 13 13 0 0 1 ${cx + 18} ${cy + 12}`} fill="none" stroke="#D97706" strokeWidth={1.4} />
+          </>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'circuit_breaker') {
+    const tripped = Boolean(simState?.tripped);
+    const closed = properties?.actuated !== false && !tripped;
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={w * 0.25} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.75} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <circle cx={w * 0.25} cy={cy} r={2.8} fill="#FFFFFF" stroke={stroke} strokeWidth={1.5} />
+        <circle cx={w * 0.75} cy={cy} r={2.8} fill="#FFFFFF" stroke={stroke} strokeWidth={1.5} />
+        <line
+          x1={w * 0.25}
+          y1={cy}
+          x2={w * 0.75}
+          y2={closed ? cy : cy - 13}
+          stroke={tripped ? '#DC2626' : closed ? '#059669' : stroke}
+          strokeWidth={2.4}
+        />
+        {!thumbnail && (
+          <text x={cx} y={cy + 14} textAnchor="middle" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={tripped ? '#DC2626' : '#475569'}>
+            {tripped ? 'TRIPPED' : `${Number(properties?.rating_a ?? 6)}A MCB`}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'vfd_drive') {
+    const on = Boolean(simState?.energized);
+    const freq = Number(properties?.freq_hz ?? 50);
+    const bx = 14;
+    const bw = w - 28;
+    const by = 8;
+    const bh = h - 16;
+    return (
+      <g>
+        <line x1={0} y1={h * 0.25} x2={bx} y2={h * 0.25} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.55} x2={bx} y2={h * 0.55} stroke="#2563EB" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.85} x2={bx} y2={h * 0.85} stroke="#10B981" strokeWidth={sw} />
+        <line x1={bx + bw} y1={h * 0.3} x2={w} y2={h * 0.3} stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <line x1={bx + bw} y1={h * 0.7} x2={w} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill="#1E293B" stroke={on ? '#0EA5E9' : stroke} strokeWidth={sw} />
+        <rect x={bx + 10} y={by + 10} width={bw - 20} height={26} rx={2.5} fill="#0F172A" stroke="#334155" strokeWidth={1} />
+        <text x={cx} y={by + 27} textAnchor="middle" fontSize={10} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={on ? '#38BDF8' : '#64748B'}>
+          {freq.toFixed(1)} Hz
+        </text>
+        {!thumbnail && (
+          <text x={cx} y={by + bh - 10} textAnchor="middle" fontSize={8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#CBD5E1">
+            VFD INVERTER
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'buck_converter') {
+    const on = Boolean(simState?.energized);
+    const vOut = Number(properties?.v_out ?? 12);
+    const bx = 12;
+    const bw = w - 24;
+    const by = 8;
+    const bh = h - 16;
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={bx} y2={cy} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={bx + bw} y1={cy} x2={w} y2={cy} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
+        <line x1={cx} y1={by + bh} x2={cx} y2={h} stroke="#2563EB" strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill={on ? '#ECFDF5' : '#FFFFFF'} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
+        <text x={cx} y={cy - 1} textAnchor="middle" fontSize={9} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#0F172A">
+          DC/DC
+        </text>
+        {!thumbnail && (
+          <text x={cx} y={cy + 11} textAnchor="middle" fontSize={8} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#059669">
+            {on ? `${(simState?.voltage ?? vOut).toFixed(1)}V` : `->${vOut}V`}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'ssr_module') {
+    const on = Boolean(simState?.energized);
+    const bx = 12;
+    const bw = w - 24;
+    const by = 8;
+    const bh = h - 16;
+    return (
+      <g>
+        <line x1={0} y1={h * 0.3} x2={bx} y2={h * 0.3} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.7} x2={bx} y2={h * 0.7} stroke="#2563EB" strokeWidth={sw} />
+        <line x1={bx + bw} y1={h * 0.3} x2={w} y2={h * 0.3} stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <line x1={bx + bw} y1={h * 0.7} x2={w} y2={h * 0.7} stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill="#F8FAFC" stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <circle cx={bx + 12} cy={by + 12} r={3} fill={on ? '#EF4444' : '#94A3B8'} />
+        <text x={cx + 3} y={cy + 4} textAnchor="middle" fontSize={9.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#0F172A">
+          SSR
+        </text>
+      </g>
+    );
+  }
+
+  // ---------- MICROCONTROLLER BOARDS (ESP32 / STM32 / ARDUINO) ----------
+  if (isMcuBoardType(type)) {
+    const spec = MCU_BOARD_SPECS[type];
+    const powered = simState?.energized !== false;
+    const padX = Math.max(10, w * 0.065);
+    const padY = Math.max(10, h * 0.11);
+    const bw = w - padX * 2;
+    const bh = h - padY * 2;
+    const bottomOutputs = spec.outputPins.filter((p) => p !== spec.ledPin);
+    const leftPins =
+      type === 'mcu_arduino'
+        ? [
+            { lbl: '5V', y: h * 0.34, c: '#DC2626' },
+            { lbl: 'GND', y: h * 0.72, c: '#2563EB' },
+          ]
+        : [
+            { lbl: '3V3', y: h * 0.22, c: '#F59E0B' },
+            { lbl: '5V', y: h * 0.5, c: '#DC2626' },
+            { lbl: 'GND', y: h * 0.78, c: '#2563EB' },
+          ];
+    const ledActive = Boolean(simState?.plcOutputs?.[spec.ledPin]);
+
+    return (
+      <g>
+        {/* Power supply stems */}
+        {leftPins.map((lp) => (
+          <g key={lp.lbl}>
+            <line x1={0} y1={lp.y} x2={padX} y2={lp.y} stroke={lp.c} strokeWidth={1.6} />
+            {!thumbnail && (
+              <text x={padX + 4} y={lp.y + 3} fontSize={7} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#E2E8F0">
+                {lp.lbl}
+              </text>
+            )}
+          </g>
+        ))}
+
+        {/* Top Input GPIO pins */}
+        {spec.inputPins.map((lbl, idx) => {
+          const px = w * (0.18 + idx * (0.64 / 3));
+          const active = Boolean(simState?.plcInputs?.[lbl]);
+          return (
+            <g key={lbl}>
+              <line x1={px} y1={0} x2={px} y2={padY} stroke={active ? '#10B981' : stroke} strokeWidth={1.6} />
+              <circle
+                cx={px}
+                cy={padY + 6}
+                r={thumbnail ? 2.2 : 2.9}
+                fill={active ? '#22C55E' : '#475569'}
+                stroke="#0F172A"
+                strokeWidth={0.7}
+              />
+              {!thumbnail && (
+                <text x={px} y={padY + 17} textAnchor="middle" fontSize={6.8} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#CBD5E1">
+                  {lbl}
+                </text>
+              )}
+            </g>
+          );
+        })}
+
+        {/* Bottom Output GPIO pins */}
+        {bottomOutputs.map((lbl, idx) => {
+          const px = w * (0.18 + idx * (0.64 / 3));
+          const active = Boolean(simState?.plcOutputs?.[lbl]);
+          return (
+            <g key={lbl}>
+              <line x1={px} y1={padY + bh} x2={px} y2={h} stroke={active ? '#D97706' : stroke} strokeWidth={1.6} />
+              <circle
+                cx={px}
+                cy={padY + bh - 6}
+                r={thumbnail ? 2.2 : 2.9}
+                fill={active ? '#F59E0B' : '#475569'}
+                stroke="#0F172A"
+                strokeWidth={0.7}
+              />
+              {!thumbnail && (
+                <text x={px} y={padY + bh - 12} textAnchor="middle" fontSize={6.8} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#FDE68A">
+                  {lbl}
+                </text>
+              )}
+            </g>
+          );
+        })}
+
+        {/* Right Onboard LED GPIO pin */}
+        <line x1={padX + bw} y1={cy} x2={w} y2={cy} stroke={ledActive ? '#22C55E' : stroke} strokeWidth={1.6} />
+
+        {/* PCB Substrate */}
+        <rect
+          x={padX}
+          y={padY}
+          width={bw}
+          height={bh}
+          rx={5}
+          fill={spec.pcbHex}
+          stroke={powered ? spec.accentHex : stroke}
+          strokeWidth={sw}
+        />
+
+        {/* RF Shield / MCU Package silhouette */}
+        {type === 'esp32_devkit' && (
+          <>
+            {/* Metal RF Can & PCB Antenna trace */}
+            <rect x={cx - 26} y={cy - 17} width={44} height={34} rx={2.5} fill="#CBD5E1" stroke="#64748B" strokeWidth={1} />
+            <path
+              d={`M ${padX + bw - 14} ${cy - 10} h 8 v 4 h -6 v 4 h 6 v 4 h -6 v 4 h 6`}
+              fill="none"
+              stroke="#F59E0B"
+              strokeWidth={1.3}
+            />
+          </>
+        )}
+        {type === 'stm32_nucleo' && (
+          <g>
+            {/* LQFP-64 ARM IC */}
+            <rect x={cx - 18} y={cy - 18} width={36} height={36} rx={2} fill="#0F172A" stroke="#94A3B8" strokeWidth={1} />
+            <circle cx={cx - 11} cy={cy - 11} r={2} fill="#94A3B8" />
+          </g>
+        )}
+        {type === 'mcu_arduino' && (
+          <g>
+            {/* ATmega328P DIP IC */}
+            <rect x={cx - 28} y={cy - 11} width={56} height={22} rx={2} fill="#0F172A" stroke="#94A3B8" strokeWidth={1} />
+            <circle cx={cx - 22} cy={cy} r={2.2} fill="#64748B" />
+          </g>
+        )}
+
+        {/* PWR & User LED indicators */}
+        <circle cx={padX + bw - 9} cy={cy - 8} r={thumbnail ? 2 : 2.6} fill={powered ? '#10B981' : '#64748B'} />
+        <circle cx={padX + bw - 9} cy={cy} r={thumbnail ? 2.4 : 3.2} fill={ledActive ? '#38BDF8' : '#334155'} />
+
+        {!thumbnail && (
+          <>
+            <text
+              x={cx - 4}
+              y={cy + 3}
+              textAnchor="middle"
+              fontSize={9}
+              fontWeight={700}
+              fontFamily="IBM Plex Mono, monospace"
+              fill={type === 'esp32_devkit' ? '#0F172A' : '#E2E8F0'}
+            >
+              {type === 'esp32_devkit' ? 'ESP32' : type === 'stm32_nucleo' ? 'STM32F4' : 'ATmega'}
+            </text>
+            <text x={padX + bw - 4} y={cy + 13} textAnchor="end" fontSize={6.8} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#7DD3FC">
+              {spec.ledPin}
+            </text>
+          </>
+        )}
       </g>
     );
   }

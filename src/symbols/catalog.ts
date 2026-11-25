@@ -1,5 +1,6 @@
 import { CircuitComponent, DomainMode, Point, PortDef, PortSide, WorldPort } from '../types/circuit';
 import { DEFAULT_PLC_PROGRAM, PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
+import { MCU_BOARD_SPECS } from '../engine/mcuEngine';
 import { routeOrthogonalWireAvoidObstacles } from '../utils/wireRouter';
 
 export interface SymbolElectricalMeta {
@@ -33,7 +34,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: 'P' },
       { side: 'bottom', label: 'T' },
     ],
-    defaults: { running: true, pressure_max: 150, flow_rate: 30, rpm: 1500 },
+    defaults: { running: true, pressure_max: 150, flow_rate: 30, rpm: 1500, efficiency: 94 },
   },
   {
     id: 'pump',
@@ -45,7 +46,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: 'P' },
       { side: 'bottom', label: 'T' },
     ],
-    defaults: { running: true, pressure_max: 200, flow_rate: 20, rpm: 1500 },
+    defaults: { running: true, pressure_max: 200, flow_rate: 20, rpm: 1500, efficiency: 94 },
   },
   {
     id: 'pump_vane',
@@ -57,7 +58,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: 'P' },
       { side: 'bottom', label: 'T' },
     ],
-    defaults: { running: true, pressure_max: 175, flow_rate: 15, rpm: 1500 },
+    defaults: { running: true, pressure_max: 175, flow_rate: 15, rpm: 1500, efficiency: 92 },
   },
   {
     id: 'piston_pump',
@@ -69,7 +70,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: 'P' },
       { side: 'bottom', label: 'T' },
     ],
-    defaults: { running: true, pressure_max: 350, flow_rate: 40, rpm: 1500 },
+    defaults: { running: true, pressure_max: 350, flow_rate: 40, rpm: 1500, efficiency: 96 },
   },
   {
     id: 'variable_pump',
@@ -81,7 +82,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: 'P' },
       { side: 'bottom', label: 'T' },
     ],
-    defaults: { running: true, pressure_max: 250, flow_rate: 60, rpm: 1500 },
+    defaults: { running: true, pressure_max: 250, flow_rate: 60, rpm: 1500, efficiency: 95 },
   },
   {
     id: 'hydraulic_power_unit',
@@ -93,7 +94,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: 'P' },
       { side: 'bottom', label: 'T' },
     ],
-    defaults: { running: true, pressure_max: 160, flow_rate: 25, rpm: 1500 },
+    defaults: { running: true, pressure_max: 160, flow_rate: 25, rpm: 1500, efficiency: 92 },
     defaultSize: [96, 64],
   },
 
@@ -108,7 +109,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'B', offset: 0.75 },
     ],
-    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 4, load_force: 0, friction: 40 },
+    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 4, load_force: 0, friction: 40, efficiency: 94 },
     defaultSize: [120, 60],
   },
   {
@@ -121,7 +122,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'T', offset: 0.75 },
     ],
-    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 3, spring_k: 45, load_force: 0, friction: 35 },
+    defaults: { bore: 50, stroke: 200, rod_diameter: 20, mass: 3, spring_k: 45, load_force: 0, friction: 35, efficiency: 94 },
     defaultSize: [120, 60],
   },
   {
@@ -134,7 +135,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'B', offset: 0.75 },
     ],
-    defaults: { bore: 63, stroke: 250, rod_diameter: 25, mass: 5, load_force: 0, friction: 45 },
+    defaults: { bore: 63, stroke: 250, rod_diameter: 25, mass: 5, load_force: 0, friction: 45, efficiency: 94 },
     defaultSize: [120, 60],
   },
   {
@@ -147,7 +148,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'B', offset: 0.75 },
     ],
-    defaults: { bore: 80, stroke: 400, stages: 3, mass: 8, load_force: 0, friction: 60 },
+    defaults: { bore: 80, stroke: 400, stages: 3, mass: 8, load_force: 0, friction: 60, efficiency: 92 },
     defaultSize: [120, 60],
   },
   {
@@ -157,7 +158,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     domain: 'hydraulic',
     category: 'Actuators',
     ports: [{ side: 'bottom', label: 'A' }],
-    defaults: { bore: 50, stroke: 200, mass: 5, spring_k: 35, load_force: 0, friction: 35 },
+    defaults: { bore: 50, stroke: 200, mass: 5, spring_k: 35, load_force: 0, friction: 35, efficiency: 94 },
     defaultSize: [110, 60],
   },
   {
@@ -170,7 +171,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: 'P' },
       { side: 'bottom', label: 'T' },
     ],
-    defaults: { displacement: 25, rpm_max: 3000 },
+    defaults: { displacement: 25, rpm_max: 3000, efficiency: 85 },
   },
   {
     id: 'motor_bi',
@@ -182,7 +183,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A' },
       { side: 'right', label: 'B' },
     ],
-    defaults: { displacement: 25, rpm_max: 3000 },
+    defaults: { displacement: 25, rpm_max: 3000, efficiency: 85 },
   },
 
   // Directional Valves
@@ -477,7 +478,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     domain: 'pneumatic',
     category: 'Sources',
     ports: [{ side: 'top', label: 'P' }],
-    defaults: { running: true, pressure_max: 6, flow_rate: 500 },
+    defaults: { running: true, pressure_max: 6, flow_rate: 500, efficiency: 88 },
   },
   {
     id: 'air_supply',
@@ -486,7 +487,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     domain: 'pneumatic',
     category: 'Sources',
     ports: [{ side: 'top', label: 'P' }],
-    defaults: { running: true, pressure: 6, flow_rate: 800 },
+    defaults: { running: true, pressure: 6, flow_rate: 800, efficiency: 95 },
     defaultSize: [64, 56],
   },
   {
@@ -519,7 +520,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     domain: 'pneumatic',
     category: 'Actuators',
     ports: [{ side: 'bottom', label: 'A', offset: 0.25 }],
-    defaults: { bore: 40, stroke: 150, mass: 1.2, spring_k: 12, load_force: 0, friction: 12 },
+    defaults: { bore: 40, stroke: 150, mass: 1.2, spring_k: 12, load_force: 0, friction: 12, efficiency: 92 },
     defaultSize: [120, 60],
   },
   {
@@ -532,7 +533,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'A', offset: 0.25 },
       { side: 'bottom', label: 'B', offset: 0.75 },
     ],
-    defaults: { bore: 40, stroke: 150, rod_diameter: 16, mass: 1.5, load_force: 0, friction: 15 },
+    defaults: { bore: 40, stroke: 150, rod_diameter: 16, mass: 1.5, load_force: 0, friction: 15, efficiency: 92 },
     defaultSize: [120, 60],
   },
   {
@@ -545,7 +546,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: 'P' },
       { side: 'bottom', label: 'T' },
     ],
-    defaults: { displacement: 30, rpm_max: 6000 },
+    defaults: { displacement: 30, rpm_max: 6000, efficiency: 82 },
   },
   {
     id: 'valve_3_2_unloaded',
@@ -615,7 +616,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: '+' },
       { side: 'bottom', label: '-' },
     ],
-    defaults: { voltage: 24, running: true },
+    defaults: { voltage: 24, running: true, efficiency: 92 },
     defaultSize: [68, 60],
   },
   {
@@ -628,8 +629,52 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'top', label: '+' },
       { side: 'bottom', label: '-' },
     ],
-    defaults: { voltage: 12, running: true },
+    defaults: { voltage: 12, running: true, efficiency: 95 },
     defaultSize: [68, 60],
+  },
+  {
+    id: 'ac_source',
+    name: 'AC Function / Mains Supply',
+    shortName: 'AC Supply',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [
+      { side: 'top', label: 'L' },
+      { side: 'bottom', label: 'N' },
+    ],
+    defaults: { voltage: 24, freq_hz: 50, waveform: 'sine', running: true, efficiency: 94 },
+    defaultSize: [76, 64],
+    meta: { spec: 'AC Sine/Square/Triangle', wiring: 'L Line · N Neutral', sensing: 'RMS Configurable' },
+  },
+  {
+    id: 'three_phase_source',
+    name: '3-Phase AC Supply (400V)',
+    shortName: '3-Phase AC',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [
+      { side: 'top', label: 'L1', offset: 0.2 },
+      { side: 'top', label: 'L2', offset: 0.5 },
+      { side: 'top', label: 'L3', offset: 0.8 },
+      { side: 'bottom', label: 'N', offset: 0.5 },
+    ],
+    defaults: { voltage: 400, freq_hz: 50, running: true, efficiency: 95 },
+    defaultSize: [120, 68],
+    meta: { spec: '120° Phase Balanced', wiring: 'L1 / L2 / L3 + N', sensing: 'IEC 3~ Mains' },
+  },
+  {
+    id: 'current_source',
+    name: 'DC Constant Current / 4–20mA Loop',
+    shortName: 'I Source',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [
+      { side: 'top', label: '+' },
+      { side: 'bottom', label: '-' },
+    ],
+    defaults: { current_a: 0.02, voltage: 24, running: true, efficiency: 90 },
+    defaultSize: [72, 62],
+    meta: { spec: 'Constant Current · 4-20mA', wiring: '+ Source -> Load -> -', sensing: 'Compliance Clamped' },
   },
   {
     id: 'ground',
@@ -653,7 +698,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'T3', offset: 0.62 },
       { side: 'bottom', label: 'T4', offset: 0.86 },
     ],
-    defaults: { voltage: 24, running: true },
+    defaults: { voltage: 24, running: true, efficiency: 95 },
     defaultSize: [280, 32],
   },
   {
@@ -912,8 +957,35 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A' },
       { side: 'right', label: 'K' },
     ],
-    defaults: { color: '#f59e0b', resistance: 48 },
+    defaults: { color: '#f59e0b', resistance: 48, efficiency: 85 },
     defaultSize: [64, 56],
+  },
+  {
+    id: 'led_indicator',
+    name: 'Panel LED Indicator',
+    shortName: 'LED',
+    domain: 'electrical',
+    category: 'Loads',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'K' },
+    ],
+    defaults: { color: 'emerald', vf: 2.0, resistance: 220, efficiency: 88 },
+    defaultSize: [64, 52],
+    meta: { spec: '2.0V Vf · 20mA Pilot', wiring: 'A Anode -> K Cathode', sensing: 'Polarity Sensitive' },
+  },
+  {
+    id: 'buzzer',
+    name: 'Audible Alarm Buzzer',
+    shortName: 'Buzzer',
+    domain: 'electrical',
+    category: 'Loads',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'K' },
+    ],
+    defaults: { resistance: 120, freq_hz: 2400, efficiency: 75 },
+    defaultSize: [68, 54],
   },
   {
     id: 'solenoid',
@@ -925,7 +997,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A' },
       { side: 'right', label: 'K' },
     ],
-    defaults: { tag: 'Y1', resistance: 24 },
+    defaults: { tag: 'Y1', resistance: 24, efficiency: 82 },
     defaultSize: [76, 52],
   },
   {
@@ -938,9 +1010,185 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A1' },
       { side: 'right', label: 'A2' },
     ],
-    defaults: { tag: 'K1', resistance: 120 },
+    defaults: { tag: 'K1', resistance: 120, efficiency: 86 },
     defaultSize: [76, 52],
   },
+  {
+    id: 'relay_module',
+    name: '2-Ch Opto-Relay Module',
+    shortName: '2-Ch Relay',
+    domain: 'electrical',
+    category: 'Loads',
+    ports: [
+      { side: 'left', label: 'VCC', offset: 0.2 },
+      { side: 'left', label: 'GND', offset: 0.44 },
+      { side: 'left', label: 'IN1', offset: 0.68 },
+      { side: 'left', label: 'IN2', offset: 0.88 },
+      { side: 'right', label: 'COM1', offset: 0.2 },
+      { side: 'right', label: 'NO1', offset: 0.44 },
+      { side: 'right', label: 'COM2', offset: 0.68 },
+      { side: 'right', label: 'NO2', offset: 0.88 },
+    ],
+    defaults: {
+      trigger_level: 'HIGH',
+      resistance: 240,
+      auto_power: true,
+      efficiency: 92,
+    },
+    defaultSize: [144, 108],
+    meta: {
+      spec: '3.3–24V Opto Input · 2× 10A NO',
+      wiring: 'IN1/IN2 -> MCU · COM/NO -> Load',
+      sensing: 'Galvanic Optocoupler Isolation',
+    },
+  },
+  // Passives & Power Electronics
+  {
+    id: 'resistor',
+    name: 'Industrial Power Resistor',
+    shortName: 'Resistor',
+    domain: 'electrical',
+    category: 'Passives',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { resistance: 100, power_rating_w: 5, efficiency: 100 },
+    defaultSize: [84, 44],
+    meta: { spec: 'IEC Wirewound · Ohm Law', wiring: 'Non-Polarized 1 <-> 2', sensing: 'I²R Thermal Check' },
+  },
+  {
+    id: 'potentiometer',
+    name: 'Rotary Potentiometer (3-Term)',
+    shortName: 'Potentiom.',
+    domain: 'electrical',
+    category: 'Passives',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'top', label: 'W' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { resistance: 1000, wiper_pct: 50, efficiency: 100 },
+    defaultSize: [88, 56],
+    meta: { spec: 'Precision Divider · 0–100%', wiring: '1-W-2 Divider', sensing: 'Analog Reference' },
+  },
+  {
+    id: 'capacitor',
+    name: 'Electrolytic Filter Capacitor',
+    shortName: 'Capacitor',
+    domain: 'electrical',
+    category: 'Passives',
+    ports: [
+      { side: 'left', label: '+' },
+      { side: 'right', label: '-' },
+    ],
+    defaults: { capacitance_uf: 1000, rated_v: 50, esr_ohm: 0.2, efficiency: 98 },
+    defaultSize: [80, 52],
+    meta: { spec: 'I = C·dV/dt · Ripple Filter', wiring: '+ Anode -> - Return', sensing: 'Transient Energy Storage' },
+  },
+  {
+    id: 'inductor',
+    name: 'Choke / Line Inductor',
+    shortName: 'Inductor',
+    domain: 'electrical',
+    category: 'Passives',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { inductance_mh: 100, dcr_ohm: 2, efficiency: 96 },
+    defaultSize: [84, 48],
+    meta: { spec: 'V = L·dI/dt · Choke', wiring: 'Series Line Filter', sensing: 'Current Smoothing' },
+  },
+  {
+    id: 'diode',
+    name: 'Power Rectifier Diode',
+    shortName: 'Diode',
+    domain: 'electrical',
+    category: 'Passives',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'K' },
+    ],
+    defaults: { vf: 0.7, max_current_a: 10 },
+    defaultSize: [76, 46],
+    meta: { spec: '0.7V Silicon · 10A', wiring: 'A Anode -> K Cathode', sensing: 'Half-Wave Rectifier' },
+  },
+  {
+    id: 'bridge_rectifier',
+    name: 'Full-Wave Bridge Rectifier',
+    shortName: 'Bridge Rect.',
+    domain: 'electrical',
+    category: 'Passives',
+    ports: [
+      { side: 'left', label: 'AC1', offset: 0.3 },
+      { side: 'left', label: 'AC2', offset: 0.7 },
+      { side: 'right', label: '+', offset: 0.3 },
+      { side: 'right', label: '-', offset: 0.7 },
+    ],
+    defaults: { vf: 1.4, efficiency: 94 },
+    defaultSize: [104, 76],
+    meta: { spec: '4-Diode Graetz Bridge', wiring: 'AC1/AC2 In · +/- DC Out', sensing: 'Full-Wave Rectification' },
+  },
+  // Measuring Instruments
+  {
+    id: 'voltmeter',
+    name: 'Digital Voltmeter (10 MΩ)',
+    shortName: 'Voltmeter',
+    domain: 'electrical',
+    category: 'Instruments',
+    ports: [
+      { side: 'left', label: '+' },
+      { side: 'right', label: '-' },
+    ],
+    defaults: { range_v: 500 },
+    defaultSize: [88, 60],
+    meta: { spec: '10 MΩ High-Z · True Readout', wiring: 'Parallel Across Nodes', sensing: 'ΔV = V+ - V-' },
+  },
+  {
+    id: 'ammeter',
+    name: 'Digital Ammeter (0.05 Ω Shunt)',
+    shortName: 'Ammeter',
+    domain: 'electrical',
+    category: 'Instruments',
+    ports: [
+      { side: 'left', label: '+' },
+      { side: 'right', label: '-' },
+    ],
+    defaults: { range_a: 20 },
+    defaultSize: [88, 60],
+    meta: { spec: '0.05 Ω Shunt · Series Loop', wiring: 'Wire in Series + -> -', sensing: 'Ohm Shunt Current' },
+  },
+  {
+    id: 'multimeter',
+    name: 'Industrial Digital Multimeter',
+    shortName: 'Multimeter',
+    domain: 'electrical',
+    category: 'Instruments',
+    ports: [
+      { side: 'left', label: '+' },
+      { side: 'right', label: '-' },
+    ],
+    defaults: { meter_mode: 'VOLTS' },
+    defaultSize: [96, 68],
+    meta: { spec: 'V / A / Ω / W Multi-Mode', wiring: '+ Red · - COM Black', sensing: 'Selectable Probe Mode' },
+  },
+  {
+    id: 'wattmeter',
+    name: 'Power & Efficiency Analyzer',
+    shortName: 'Wattmeter',
+    domain: 'electrical',
+    category: 'Instruments',
+    ports: [
+      { side: 'left', label: 'IN+' },
+      { side: 'right', label: 'OUT+' },
+      { side: 'bottom', label: 'GND' },
+    ],
+    defaults: {},
+    defaultSize: [104, 68],
+    meta: { spec: 'True Active Power (W)', wiring: 'IN+ -> OUT+ Series + GND', sensing: 'P = V · I Real-Time' },
+  },
+  // Protection & Level-5 Automation Modules
   {
     id: 'fuse',
     name: 'Fuse',
@@ -953,6 +1201,68 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { rating_a: 5 },
     defaultSize: [76, 44],
+  },
+  {
+    id: 'circuit_breaker',
+    name: 'Thermal-Magnetic MCB Breaker',
+    shortName: 'MCB Breaker',
+    domain: 'electrical',
+    category: 'Protection',
+    ports: [
+      { side: 'left', label: '1' },
+      { side: 'right', label: '2' },
+    ],
+    defaults: { rating_a: 6, efficiency: 99, actuated: true },
+    defaultSize: [84, 52],
+    meta: { spec: 'Resettable Overcurrent MCB', wiring: 'Series Line Protection', sensing: 'Click to Trip/Reset' },
+  },
+  {
+    id: 'vfd_drive',
+    name: 'VFD Variable Frequency Drive',
+    shortName: 'VFD Drive',
+    domain: 'electrical',
+    category: 'Automation L5',
+    ports: [
+      { side: 'left', label: 'L1', offset: 0.25 },
+      { side: 'left', label: 'N', offset: 0.55 },
+      { side: 'left', label: 'IN', offset: 0.85 },
+      { side: 'right', label: 'U', offset: 0.3 },
+      { side: 'right', label: 'V', offset: 0.7 },
+    ],
+    defaults: { freq_hz: 50, voltage: 230, auto_power: true, efficiency: 96 },
+    defaultSize: [128, 92],
+    meta: { spec: 'Level-5 Inverter · V/f Control', wiring: 'L1/N Mains · IN Run · U/V Out', sensing: 'Sine PWM Output' },
+  },
+  {
+    id: 'buck_converter',
+    name: 'DC-DC Buck Regulator',
+    shortName: 'DC-DC Buck',
+    domain: 'electrical',
+    category: 'Automation L5',
+    ports: [
+      { side: 'left', label: 'IN+' },
+      { side: 'bottom', label: 'GND' },
+      { side: 'right', label: 'OUT+' },
+    ],
+    defaults: { v_out: 12, efficiency: 92 },
+    defaultSize: [104, 64],
+    meta: { spec: 'Step-Down Switching Reg', wiring: 'IN+ -> Regulated OUT+ / GND', sensing: 'Efficiency Loss Modeled' },
+  },
+  {
+    id: 'ssr_module',
+    name: 'Opto-Isolated Solid State Relay',
+    shortName: 'SSR Module',
+    domain: 'electrical',
+    category: 'Automation L5',
+    ports: [
+      { side: 'left', label: 'IN+', offset: 0.3 },
+      { side: 'left', label: 'IN-', offset: 0.7 },
+      { side: 'right', label: 'L1', offset: 0.3 },
+      { side: 'right', label: 'T1', offset: 0.7 },
+    ],
+    defaults: { trigger_v: 3.0, resistance: 240, efficiency: 98 },
+    defaultSize: [104, 68],
+    meta: { spec: '3–32V DC Control · Zero-Cross', wiring: 'IN+/IN- Gate · L1/T1 Load', sensing: 'Silent Solid-State' },
   },
 
   // ==================== DIGITAL & CONTROL ====================
@@ -1104,6 +1414,119 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaults: { program: DEFAULT_PLC_PROGRAM, auto_power: true },
     defaultSize: [280, 100],
   },
+  {
+    id: 'esp32_devkit',
+    name: 'ESP32-WROOM DevKit (Wi-Fi/BLE MCU)',
+    shortName: 'ESP32 MCU',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '3V3', offset: 0.22 },
+      { side: 'left', label: '5V', offset: 0.5 },
+      { side: 'left', label: 'GND', offset: 0.78 },
+      ...MCU_BOARD_SPECS.esp32_devkit.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.esp32_devkit.outputPins
+        .filter((p) => p !== 'GPIO2')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'GPIO2', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.esp32_devkit.defaultProgram,
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [200, 120],
+    meta: {
+      spec: 'ESP32 LX6 · 3.3V Logic · 240MHz',
+      wiring: 'GPIO4–14 In · GPIO12–21 Out',
+      sensing: 'Wi-Fi/BLE Embedded MCU',
+    },
+  },
+  {
+    id: 'stm32_nucleo',
+    name: 'STM32F4 ARM Nucleo Controller',
+    shortName: 'STM32 MCU',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '3V3', offset: 0.22 },
+      { side: 'left', label: '5V', offset: 0.5 },
+      { side: 'left', label: 'GND', offset: 0.78 },
+      ...MCU_BOARD_SPECS.stm32_nucleo.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.stm32_nucleo.outputPins
+        .filter((p) => p !== 'PC13')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'PC13', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.stm32_nucleo.defaultProgram,
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [200, 120],
+    meta: {
+      spec: 'STM32F4 Cortex-M4 · 3.3V · 180MHz',
+      wiring: 'PA0–PA3 In · PB0–PB3 Out',
+      sensing: 'Industrial ARM Controller',
+    },
+  },
+  {
+    id: 'mcu_arduino',
+    name: 'Arduino Uno / ATmega328P MCU',
+    shortName: 'Arduino MCU',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '5V', offset: 0.34 },
+      { side: 'left', label: 'GND', offset: 0.72 },
+      ...MCU_BOARD_SPECS.mcu_arduino.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.mcu_arduino.outputPins
+        .filter((p) => p !== 'D13')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'D13', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.mcu_arduino.defaultProgram,
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [200, 120],
+    meta: {
+      spec: 'ATmega328P · 5V Logic · 16MHz',
+      wiring: 'D2–D5 In · D8–D11 Out · D13 LED',
+      sensing: '5V TTL Prototyping MCU',
+    },
+  },
 ];
 
 export const SYMBOL_MAP: Record<string, SymbolDefinition> = Object.fromEntries(
@@ -1179,9 +1602,32 @@ export const MOTOR_TYPES = new Set(['motor', 'motor_bi', 'air_motor']);
 
 export const GAUGE_TYPES = new Set(['pressure_gauge', 'bourdon_gauge', 'pressure_switch']);
 
+export const METER_TYPES = new Set(['voltmeter', 'ammeter', 'multimeter', 'wattmeter']);
+
+export const PASSIVE_TYPES = new Set([
+  'resistor',
+  'potentiometer',
+  'capacitor',
+  'inductor',
+  'diode',
+  'bridge_rectifier',
+]);
+
+export const AC_SOURCE_TYPES = new Set(['ac_source', 'three_phase_source', 'vfd_drive']);
+
+export const AUTOMATION_MODULE_TYPES = new Set([
+  'vfd_drive',
+  'buck_converter',
+  'ssr_module',
+  'relay_module',
+]);
+
 export const ELECTRICAL_TYPES = new Set([
   'dc_supply',
   'battery',
+  'ac_source',
+  'three_phase_source',
+  'current_source',
   'ground',
   'rail_24v',
   'rail_0v',
@@ -1198,9 +1644,32 @@ export const ELECTRICAL_TYPES = new Set([
   'relay_contact_no',
   'relay_contact_nc',
   'lamp',
+  'led_indicator',
+  'buzzer',
   'solenoid',
   'relay',
+  'relay_module',
+  'resistor',
+  'potentiometer',
+  'capacitor',
+  'inductor',
+  'diode',
+  'bridge_rectifier',
+  'voltmeter',
+  'ammeter',
+  'multimeter',
+  'wattmeter',
   'fuse',
+  'circuit_breaker',
+  'vfd_drive',
+  'buck_converter',
+  'ssr_module',
+]);
+
+export const MCU_TYPES = new Set([
+  'esp32_devkit',
+  'stm32_nucleo',
+  'mcu_arduino',
 ]);
 
 export const DIGITAL_TYPES = new Set([
@@ -1214,13 +1683,20 @@ export const DIGITAL_TYPES = new Set([
   'sr_latch',
   'plc',
   'plc_8i8o',
+  'esp32_devkit',
+  'stm32_nucleo',
+  'mcu_arduino',
 ]);
 
 export function isActuatable(type: string): boolean {
   return (
     DIRECTIONAL_VALVE_TYPES.has(type) ||
     INTERACTIVE_SWITCH_TYPES.has(type) ||
-    INDUSTRIAL_SENSOR_TYPES.has(type)
+    INDUSTRIAL_SENSOR_TYPES.has(type) ||
+    type === 'circuit_breaker' ||
+    type === 'ac_source' ||
+    type === 'three_phase_source' ||
+    type === 'current_source'
   );
 }
 

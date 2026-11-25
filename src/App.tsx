@@ -32,6 +32,7 @@ import {
   Puzzle,
   Settings,
   X,
+  AudioWaveform,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -95,6 +96,8 @@ import { HelpModal } from './components/HelpModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
 import { SettingsModal, SettingsModalTab } from './components/SettingsModal';
 import { AddonsManagerModal } from './components/AddonsManagerModal';
+import { SimulationScope } from './components/SimulationScope';
+import { AutomationRoadmapModal } from './components/AutomationRoadmapModal';
 
 function inferCircuitDomain(comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
   const domains = new Set<string>();
@@ -144,6 +147,8 @@ export function App() {
   const [leftTab, setLeftTab] = useState<'symbols' | 'files'>('symbols');
   const [viewMode, setViewMode] = useState<'2d' | 'split' | '3d' | 'plc'>('2d');
   const [graphOpen, setGraphOpen] = useState(true);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [roadmapOpen, setRoadmapOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
@@ -852,6 +857,21 @@ export function App() {
             <span>Graph</span>
           </button>
 
+          <button
+            type="button"
+            aria-pressed={scopeOpen}
+            onClick={() => setScopeOpen((o) => !o)}
+            title="Toggle Simulation Scope 4-channel oscilloscope overlay"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              scopeOpen
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-[var(--fs-elevated)] border-transparent text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
+            }`}
+          >
+            <AudioWaveform className="w-3.5 h-3.5" />
+            <span>Scope</span>
+          </button>
+
           <ToolbarIconBtn
             icon={soundEnabled ? Volume2 : VolumeX}
             title={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
@@ -923,6 +943,7 @@ export function App() {
                     }}
                     sensorTemplates={sensorTemplates}
                     onUpdateSensorTemplate={handleUpdateSensorTemplate}
+                    onOpenRoadmap={() => setRoadmapOpen(true)}
                   />
                 </div>
               ) : (
@@ -1002,7 +1023,8 @@ export function App() {
             onNewCircuitTab={handleNewCircuit}
           />
 
-          {viewMode === 'plc' ? (
+          <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden relative">
+            {viewMode === 'plc' ? (
             <LadderEditor
               program={plc.program}
               memory={plc.memory}
@@ -1134,11 +1156,33 @@ export function App() {
                     }}
                     onToggleActuation={history.toggleActuation}
                     onOpenCadImport={() => setCadModalOpen(true)}
+                    onMoveCompLive={history.moveCompLive}
+                    onCommitMove={history.commitMove}
+                    onRotateComp={history.rotateComp}
+                    onUpdateCadTransform={(cadId, transform) =>
+                      fs.updateCadModel(cadId, (m) => ({ ...m, transform }))
+                    }
                   />
                 </div>
               )}
-            </div>
-          )}
+              </div>
+            )}
+
+            {scopeOpen && (
+              <div className="absolute left-3 right-3 bottom-3 z-30 shadow-2xl rounded-lg overflow-hidden border border-[var(--fs-border-strong)]">
+                <SimulationScope
+                  open={scopeOpen}
+                  onClose={() => setScopeOpen(false)}
+                  components={components}
+                  simSnapshot={sim.simSnapshot}
+                  simRunning={sim.simRunning}
+                  getScopeFrames={sim.getScopeFrames}
+                  subscribeScope={sim.subscribeScope}
+                  onClearScope={sim.clearTelemetry}
+                />
+              </div>
+            )}
+          </div>
 
           <TelemetryGraph
             open={graphOpen}
@@ -1289,6 +1333,21 @@ export function App() {
               );
             })}
           </div>
+
+          <button
+            type="button"
+            aria-pressed={scopeOpen}
+            onClick={() => setScopeOpen((o) => !o)}
+            title="Toggle Simulation Scope Oscilloscope"
+            className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              scopeOpen
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <AudioWaveform className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden lg:inline">Scope</span>
+          </button>
 
           <button
             type="button"
@@ -1483,6 +1542,15 @@ export function App() {
         onOpenFileSettings={() => {
           setAddonsOpen(false);
           handleOpenSettings('files');
+        }}
+      />
+      <AutomationRoadmapModal
+        open={roadmapOpen}
+        onClose={() => setRoadmapOpen(false)}
+        onSelectSymbol={(symId) => {
+          setActiveSymbolId(symId);
+          setActiveTool('place');
+          setViewMode((m) => (m === 'plc' ? '2d' : m));
         }}
       />
     </div>

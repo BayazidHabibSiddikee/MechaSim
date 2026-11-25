@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AlertTriangle,
@@ -9,9 +10,14 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Crosshair,
   FileBox,
+  Grid3x3,
   Layers,
+  Move,
+  Orbit,
   RotateCcw,
+  RotateCw,
   ShieldAlert,
 } from 'lucide-react';
 import {
@@ -36,14 +42,18 @@ import {
   ComponentRig3D,
   ConnectionTube3D,
   PortAnchor3D,
+  WORLD_SCALE,
   applyCylinderMaterial3D,
   applyPistonRodExtension,
   buildComponentAssembly3D,
   buildConnectionTubeFromWorldAnchors,
   computeWorldPortEndpoint,
+  resolveIndicatorColorHex,
   resolveWorldPortAnchor,
   schematicToWorldXZ,
   updateConnectionTubeFromWorldAnchors,
+  updateRigLcdReadout,
+  worldXZToSchematicXY,
 } from './componentBuilders';
 import {
   ImportedCadRig3D,
@@ -66,6 +76,10 @@ export interface DigitalTwinViewProps {
   onSelectCad?: (id: string | null) => void;
   onToggleActuation: (id: string) => void;
   onOpenCadImport?: () => void;
+  onMoveCompLive?: (id: string, x: number, y: number) => void;
+  onCommitMove?: (id: string, oldX: number, oldY: number, newX: number, newY: number) => void;
+  onRotateComp?: (id: string) => void;
+  onUpdateCadTransform?: (cadId: string, transform: ImportedCadModel['transform']) => void;
 }
 
 /**
@@ -327,6 +341,7 @@ export function computeAssemblyStructureKey(
         p.flow_max ?? '',
         p.power_kw ?? '',
         p.actuation ?? '',
+        p.center_type ?? '',
       ].join(',');
     })
     .join(';');
@@ -336,6 +351,27 @@ export function computeAssemblyStructureKey(
     .join(';');
 
   return `${compSig}||${connSig}`;
+}
+
+/**
+ * Computes a structural fingerprint for imported CAD models excluding `transform`
+ * so position, rotation, and scale edits update existing 3D CAD rigs in-place without
+ * rebuilding GPU geometries.
+ */
+export function computeCadStructureKey(cadModels: ImportedCadModel[]): string {
+  return cadModels
+    .map((m) =>
+      [
+        m.id,
+        m.visible ? '1' : '0',
+        m.unitSystem,
+        m.materialFinish,
+        m.wireframeOverlay ? '1' : '0',
+        m.meshes.length,
+        m.meshes.reduce((acc, p) => acc + p.positions.length + (p.edgePositions?.length ?? 0), 0),
+      ].join(',')
+    )
+    .join(';');
 }
 
 /** Computes the 2D schematic bounding center for grounding components onto the 3D optical bench. */
@@ -524,6 +560,10 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   onSelectCad,
   onToggleActuation,
   onOpenCadImport,
+  onMoveCompLive,
+  onCommitMove,
+  onRotateComp,
+  onUpdateCadTransform,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
@@ -532,6 +572,8 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   const [collisionEnabled, setCollisionEnabled] = useState(true);
   const [collisionIssues, setCollisionIssues] = useState<CollisionSummaryItem[]>([]);
   const [issuesDrawerOpen, setIssuesDrawerOpen] = useState(false);
+  const [edit3dMode, setEdit3dMode] = useState<'inspect' | 'move'>('move');
+  const [snap3d, setSnap3d] = useState(true);
 
   // Mutable refs so React prop updates never recreate the WebGL context
   const componentsRef = useRef(components);
@@ -543,7 +585,18 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   const simRunningRef = useRef(simRunning);
   const explodeRef = useRef(explodeFactor);
   const collisionEnabledRef = useRef(collisionEnabled);
-  const callbacksRef = useRef({ onSelectComp, onSelectCad, onToggleActuation });
+  const edit3dModeRef = useRef(edit3dMode);
+  const snap3dRef = useRef(snap3d);
+  const benchCenterRef = useRef<{ centerX: number; centerY: number } | null>(null);
+  const callbacksRef = useRef({
+    onSelectComp,
+    onSelectCad,
+    onToggleActuation,
+    onMoveCompLive,
+    onCommitMove,
+    onRotateComp,
+    onUpdateCadTransform,
+  });
 
   componentsRef.current = components;
   connectionsRef.current = connections;
@@ -554,13 +607,30 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   simRunningRef.current = simRunning;
   explodeRef.current = explodeFactor;
   collisionEnabledRef.current = collisionEnabled;
-  callbacksRef.current = { onSelectComp, onSelectCad, onToggleActuation };
+  edit3dModeRef.current = edit3dMode;
+  snap3dRef.current = snap3d;
+  callbacksRef.current = {
+    onSelectComp,
+    onSelectCad,
+    onToggleActuation,
+    onMoveCompLive,
+    onCommitMove,
+    onRotateComp,
+    onUpdateCadTransform,
+  };
 
   // Imperative scene hooks exposed by the WebGL mount effect
   const syncAssemblyRef = useRef<(() => void) | null>(null);
-  const rebuildCadRef = useRef<(() => void) | null>(null);
+  const syncCadRef = useRef<(() => void) | null>(null);
+  const syncGizmoRef = useRef<(() => void) | null>(null);
+  const recenterBenchRef = useRef<(() => void) | null>(null);
   const requestRenderRef = useRef<(() => void) | null>(null);
   const evaluateCollisionsRef = useRef<(() => void) | null>(null);
+  const activeDragRef = useRef<
+    | { kind: 'comp'; compId: string; oldX: number; oldY: number }
+    | { kind: 'cad'; cadId: string }
+    | null
+  >(null);
   const cameraGoalRef = useRef<{
     active: boolean;
     pos: [number, number, number];
@@ -673,6 +743,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     let cadRigs: ImportedCadRig3D[] = [];
     const rigMap = new Map<string, ComponentRig3D>();
     let lastStructureKey = '';
+    let lastCadStructureKey = '';
     let collidingCompIds = new Set<string>();
     let invalidConnIds = new Set<string>();
     let lastIssueSignature = '';
@@ -685,6 +756,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         disposeObjectSubtree(cr.root, cr.ownedMaterials);
       }
       cadRigs = [];
+      lastCadStructureKey = '';
     };
 
     const rebuildCadModels = () => {
@@ -695,6 +767,41 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         cadGroup.add(rig.root);
         cadRigs.push(rig);
       }
+      lastCadStructureKey = computeCadStructureKey(cadModelsRef.current);
+      syncGizmoRef.current?.();
+    };
+
+    const syncCadModels = () => {
+      const models = cadModelsRef.current;
+      const nextKey = computeCadStructureKey(models);
+      if (nextKey !== lastCadStructureKey) {
+        if (activeDragRef.current?.kind === 'cad') return;
+        rebuildCadModels();
+        return;
+      }
+
+      const draggingCadId =
+        activeDragRef.current?.kind === 'cad' ? activeDragRef.current.cadId : null;
+      const cadMap = new Map(models.map((m) => [m.id, m]));
+      for (const cr of cadRigs) {
+        if (draggingCadId === cr.cadId) continue;
+        const model = cadMap.get(cr.cadId);
+        if (!model) continue;
+        const t = model.transform;
+        cr.basePos.set(t.x, t.y, t.z);
+        cr.root.position.set(t.x, t.y + currentExplode * 0.65, t.z);
+        const safeScale = Math.max(0.05, t.scale);
+        cr.contentPivot.scale.setScalar(safeScale);
+        cr.contentPivot.rotation.set(
+          THREE.MathUtils.degToRad(t.rx),
+          THREE.MathUtils.degToRad(t.ry),
+          THREE.MathUtils.degToRad(t.rz)
+        );
+        if (cr.baseScale > 0) {
+          cr.selectionRing.scale.setScalar(safeScale / cr.baseScale);
+        }
+      }
+      syncGizmoRef.current?.();
     };
 
     const clearCollisionMarkers = () => {
@@ -752,6 +859,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       for (const r of rigs) {
         assemblyGroup.remove(r.root);
         disposeObjectSubtree(r.root, r.ownedMaterials);
+        r.lcdTexture?.dispose();
       }
       for (const t of tubes) {
         assemblyGroup.remove(t.mesh);
@@ -764,16 +872,26 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       lastStructureKey = '';
     };
 
-    const rebuildAssembly = () => {
+    const getStableBenchCenter = (comps: CircuitComponent[], forceRecenter = false) => {
+      if (forceRecenter || !benchCenterRef.current) {
+        benchCenterRef.current = computeSchematicCenter(comps);
+      }
+      return benchCenterRef.current;
+    };
+
+    const rebuildAssembly = (forceRecenter = false) => {
+      const prevIds = new Set(rigs.map((r) => r.compId));
       clearAssembly();
       const comps = componentsRef.current;
       const conns = connectionsRef.current;
       if (comps.length === 0) {
+        benchCenterRef.current = null;
         evaluateCollisions(false);
         return;
       }
 
-      const { centerX, centerY } = computeSchematicCenter(comps);
+      const sharesAnyId = comps.some((c) => prevIds.has(c.id));
+      const { centerX, centerY } = getStableBenchCenter(comps, forceRecenter || !sharesAnyId);
       const compMap = new Map(comps.map((c) => [c.id, c]));
 
       for (const c of comps) {
@@ -818,6 +936,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
 
       lastStructureKey = computeAssemblyStructureKey(comps, conns);
       evaluateCollisions(true);
+      syncGizmoRef.current?.();
     };
 
     /**
@@ -837,10 +956,14 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         return;
       }
 
-      const { centerX, centerY } = computeSchematicCenter(comps);
+      const { centerX, centerY } = getStableBenchCenter(comps, false);
+      const draggingCompId =
+        activeDragRef.current?.kind === 'comp' ? activeDragRef.current.compId : null;
+
       for (const comp of comps) {
         const rig = rigMap.get(comp.id);
         if (!rig) continue;
+        if (draggingCompId === comp.id) continue;
         const nextBase = schematicToWorldXZ(comp, centerX, centerY);
         rig.basePos.copy(nextBase);
         rig.root.position.set(nextBase.x, currentExplode * rig.explodeLift, nextBase.z);
@@ -853,6 +976,20 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
             applyCylinderMaterial3D(rig, nextMatId, mats);
           }
         }
+
+        // Sync indicator lamp / LED colors immediately from Right Panel
+        if (rig.compType === 'lamp' || rig.compType === 'led_indicator') {
+          rig.lampColorHex = resolveIndicatorColorHex(
+            comp.properties.color,
+            rig.compType === 'led_indicator' ? 0x10b981 : 0xf59e0b
+          );
+        }
+
+        // Sync potentiometer dial angle immediately from Right Panel
+        if (rig.potDial) {
+          const pct = Math.max(0, Math.min(100, Number(comp.properties.wiper_pct ?? 50)));
+          rig.potDial.rotation.y = THREE.MathUtils.degToRad(135 - (pct / 100) * 270);
+        }
       }
 
       const dirtyCompIds = portAnchorTracker.syncAllRigs(rigs, false);
@@ -860,12 +997,13 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         portAnchorTracker.syncTubes(tubes, rigMap, dirtyCompIds);
         evaluateCollisions(true);
       }
+      syncGizmoRef.current?.();
     };
 
     syncAssembly();
-    rebuildCadModels();
+    syncCadModels();
     syncAssemblyRef.current = syncAssembly;
-    rebuildCadRef.current = rebuildCadModels;
+    syncCadRef.current = syncCadModels;
     evaluateCollisionsRef.current = () => evaluateCollisions(false);
 
     // OrbitControls (disable damping on software WebGL per skill directives)
@@ -883,21 +1021,255 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       setActivePreset(null);
     });
 
+    // TransformControls gizmo for moving 3D components across the optical bench & positioning CAD models
+    const transformControls = new TransformControls(camera, renderer.domElement);
+    transformControls.setMode('translate');
+    transformControls.setSize(0.85);
+    const boundedTransform = transformControls as unknown as {
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+      minZ: number;
+      maxZ: number;
+    };
+    boundedTransform.minX = -7.3;
+    boundedTransform.maxX = 7.3;
+    boundedTransform.minY = 0;
+    boundedTransform.maxY = 4.5;
+    boundedTransform.minZ = -4.8;
+    boundedTransform.maxZ = 4.8;
+
+    const gizmoHelper = transformControls.getHelper();
+    gizmoHelper.visible = false;
+    gizmoHelper.traverse((obj) => {
+      obj.userData.isGizmo = true;
+      obj.userData.isHelperOverlay = true;
+    });
+    scene.add(gizmoHelper);
+
+    let justDraggedUntilMs = 0;
+
+    const applyMovedRigCoords = (
+      rig: ComponentRig3D,
+      pushLive: boolean,
+      commitFinal: boolean,
+      alignToSchematicSnap = false
+    ) => {
+      rig.root.position.x = THREE.MathUtils.clamp(rig.root.position.x, -7.3, 7.3);
+      rig.root.position.z = THREE.MathUtils.clamp(rig.root.position.z, -4.8, 4.8);
+      rig.root.position.y = currentExplode * rig.explodeLift;
+
+      const comp = componentsRef.current.find((c) => c.id === rig.compId);
+      const bc = benchCenterRef.current;
+      if (comp && bc) {
+        const snapPx = snap3dRef.current ? 20 : 0;
+        const { x: nextX, y: nextY } = worldXZToSchematicXY(
+          rig.root.position.x,
+          rig.root.position.z,
+          comp.width,
+          comp.height,
+          bc.centerX,
+          bc.centerY,
+          snapPx
+        );
+        if (alignToSchematicSnap || (commitFinal && snap3dRef.current)) {
+          const snappedWorld = schematicToWorldXZ({ ...comp, x: nextX, y: nextY }, bc.centerX, bc.centerY);
+          rig.root.position.x = THREE.MathUtils.clamp(snappedWorld.x, -7.3, 7.3);
+          rig.root.position.z = THREE.MathUtils.clamp(snappedWorld.z, -4.8, 4.8);
+        }
+        rig.basePos.set(rig.root.position.x, 0, rig.root.position.z);
+
+        portAnchorTracker.syncRig(rig, false);
+        portAnchorTracker.syncTubes(tubes, rigMap, new Set([rig.compId]));
+
+        const nowMs = performance.now();
+        if (collisionEnabledRef.current && (commitFinal || nowMs - lastCollisionEvalMs > 120)) {
+          lastCollisionEvalMs = nowMs;
+          evaluateCollisions(commitFinal);
+        }
+
+        if (commitFinal && activeDragRef.current?.kind === 'comp') {
+          const { oldX, oldY } = activeDragRef.current;
+          callbacksRef.current.onCommitMove?.(rig.compId, oldX, oldY, nextX, nextY);
+        } else if (pushLive && (nextX !== comp.x || nextY !== comp.y)) {
+          callbacksRef.current.onMoveCompLive?.(rig.compId, nextX, nextY);
+        }
+      } else {
+        rig.basePos.set(rig.root.position.x, 0, rig.root.position.z);
+        portAnchorTracker.syncRig(rig, false);
+        portAnchorTracker.syncTubes(tubes, rigMap, new Set([rig.compId]));
+      }
+    };
+
+    const applyMovedCadCoords = (cr: ImportedCadRig3D, pushLive: boolean, commitFinal: boolean) => {
+      cr.root.position.x = THREE.MathUtils.clamp(cr.root.position.x, -7.3, 7.3);
+      cr.root.position.y = Math.max(0, Math.min(4.5, cr.root.position.y));
+      cr.root.position.z = THREE.MathUtils.clamp(cr.root.position.z, -4.8, 4.8);
+      const nextBaseY = Math.max(0, cr.root.position.y - currentExplode * 0.65);
+      cr.basePos.set(cr.root.position.x, nextBaseY, cr.root.position.z);
+
+      if (pushLive || commitFinal) {
+        const model = cadModelsRef.current.find((m) => m.id === cr.cadId);
+        if (model) {
+          const nextX = Number(cr.basePos.x.toFixed(3));
+          const nextY = Number(cr.basePos.y.toFixed(3));
+          const nextZ = Number(cr.basePos.z.toFixed(3));
+          if (
+            commitFinal ||
+            Math.abs(nextX - model.transform.x) >= 0.001 ||
+            Math.abs(nextY - model.transform.y) >= 0.001 ||
+            Math.abs(nextZ - model.transform.z) >= 0.001
+          ) {
+            callbacksRef.current.onUpdateCadTransform?.(cr.cadId, {
+              ...model.transform,
+              x: nextX,
+              y: nextY,
+              z: nextZ,
+            });
+          }
+        }
+      }
+    };
+
+    const syncGizmoAttachment = () => {
+      if (edit3dModeRef.current !== 'move') {
+        transformControls.detach();
+        gizmoHelper.visible = false;
+        return;
+      }
+      const snapStep = snap3dRef.current ? WORLD_SCALE * 20 : null;
+      transformControls.setTranslationSnap(snapStep);
+
+      const selCompId = selectedCompIdRef.current;
+      const selCadId = selectedCadIdRef.current;
+
+      if (selCompId) {
+        const rig = rigMap.get(selCompId);
+        if (rig) {
+          transformControls.showX = true;
+          transformControls.showZ = true;
+          transformControls.showXZ = true;
+          transformControls.showY = false;
+          transformControls.showXY = false;
+          transformControls.showYZ = false;
+          if (transformControls.object !== rig.root) {
+            transformControls.attach(rig.root);
+          }
+          gizmoHelper.visible = true;
+          return;
+        }
+      }
+
+      if (selCadId) {
+        const cr = cadRigs.find((r) => r.cadId === selCadId);
+        if (cr) {
+          transformControls.showX = true;
+          transformControls.showY = true;
+          transformControls.showZ = true;
+          transformControls.showXY = true;
+          transformControls.showYZ = true;
+          transformControls.showXZ = true;
+          if (transformControls.object !== cr.root) {
+            transformControls.attach(cr.root);
+          }
+          gizmoHelper.visible = true;
+          return;
+        }
+      }
+
+      transformControls.detach();
+      gizmoHelper.visible = false;
+    };
+
+    syncGizmoRef.current = syncGizmoAttachment;
+    recenterBenchRef.current = () => {
+      benchCenterRef.current = computeSchematicCenter(componentsRef.current);
+      syncAssembly();
+      requestRender();
+    };
+
+    transformControls.addEventListener('change', () => requestRender());
+    transformControls.addEventListener('dragging-changed', (ev) => {
+      const dragging = Boolean((ev as { value?: boolean }).value);
+      controls.enabled = !dragging;
+      renderer.domElement.style.cursor = dragging ? 'grabbing' : 'grab';
+      const obj = transformControls.object;
+
+      if (dragging && obj) {
+        if (typeof obj.userData?.compId === 'string') {
+          const comp = componentsRef.current.find((c) => c.id === obj.userData.compId);
+          if (comp) {
+            activeDragRef.current = {
+              kind: 'comp',
+              compId: comp.id,
+              oldX: comp.x,
+              oldY: comp.y,
+            };
+          }
+        } else if (typeof obj.userData?.cadId === 'string') {
+          activeDragRef.current = { kind: 'cad', cadId: obj.userData.cadId };
+        }
+      } else if (!dragging) {
+        justDraggedUntilMs = performance.now() + 180;
+        const dragState = activeDragRef.current;
+        if (dragState?.kind === 'comp') {
+          const rig = rigMap.get(dragState.compId);
+          if (rig) applyMovedRigCoords(rig, false, true);
+        } else if (dragState?.kind === 'cad') {
+          const cr = cadRigs.find((r) => r.cadId === dragState.cadId);
+          if (cr) applyMovedCadCoords(cr, false, true);
+        }
+        activeDragRef.current = null;
+        requestRender();
+      }
+    });
+
+    transformControls.addEventListener('objectChange', () => {
+      const obj = transformControls.object;
+      if (!obj) return;
+      if (typeof obj.userData?.compId === 'string') {
+        const rig = rigMap.get(obj.userData.compId);
+        if (rig) applyMovedRigCoords(rig, true, false);
+      } else if (typeof obj.userData?.cadId === 'string') {
+        const cr = cadRigs.find((r) => r.cadId === obj.userData.cadId);
+        if (cr) applyMovedCadCoords(cr, true, false);
+      }
+      requestRender();
+    });
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // Raycasting for 3D selection (circuit components + imported CAD) & double-click actuation
+    // Raycasting for 3D selection (circuit components + imported CAD), direct bench-plane drag & double-click actuation
     const raycaster = new THREE.Raycaster();
+    raycaster.params.Line.threshold = 0.04;
+    const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const dragHitPoint = new THREE.Vector3();
+    const dragOffset = new THREE.Vector3();
     let pointerDownPos = { x: 0, y: 0 };
+    let lastHoverCheckMs = 0;
+    let activePointerId: number | null = null;
+    let directDragSession: {
+      kind: 'comp' | 'cad';
+      id: string;
+      moved: boolean;
+    } | null = null;
+
+    const updateNdc = (clientX: number, clientY: number) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    };
 
     const pickTarget = (event: MouseEvent): { compId: string | null; cadId: string | null } => {
-      const rect = renderer.domElement.getBoundingClientRect();
-      _ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      _ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      updateNdc(event.clientX, event.clientY);
       raycaster.setFromCamera(_ndc, camera);
-      const hits = raycaster.intersectObjects([...assemblyGroup.children, ...cadGroup.children], true);
+      const hits = raycaster.intersectObjects([...cadGroup.children, ...assemblyGroup.children], true);
       for (const h of hits) {
+        if (h.object.userData?.isHelperOverlay || h.object.userData?.isGizmo) continue;
         if (typeof h.object.userData?.cadId === 'string') {
           return { compId: null, cadId: h.object.userData.cadId };
         }
@@ -908,11 +1280,185 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       return { compId: null, cadId: null };
     };
 
+    // Capture phase runs before OrbitControls._onPointerDown so dragging a 3D object never initiates camera orbit
     const onPointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
+      if (e.button !== 0) return;
+
+      if (edit3dModeRef.current === 'move' && transformControls.object) {
+        updateNdc(e.clientX, e.clientY);
+        (
+          transformControls as unknown as {
+            pointerHover?: (p: { x: number; y: number; button: number }) => void;
+          }
+        ).pointerHover?.({ x: _ndc.x, y: _ndc.y, button: e.button });
+      }
+
+      const gizmoAxis = (transformControls as unknown as { axis?: string | null }).axis;
+      if (gizmoAxis) {
+        // Prevent OrbitControls from starting a camera rotation when dragging a gizmo handle
+        controls.enabled = false;
+        renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
+
+      if (edit3dModeRef.current === 'move') {
+        const picked = pickTarget(e);
+        if (picked.compId) {
+          const rig = rigMap.get(picked.compId);
+          const comp = componentsRef.current.find((c) => c.id === picked.compId);
+          if (rig && comp) {
+            controls.enabled = false;
+            if (selectedCompIdRef.current !== picked.compId) {
+              callbacksRef.current.onSelectCad?.(null);
+              callbacksRef.current.onSelectComp(picked.compId);
+            }
+            dragPlane.constant = -rig.root.position.y;
+            updateNdc(e.clientX, e.clientY);
+            raycaster.setFromCamera(_ndc, camera);
+            if (raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
+              dragOffset.copy(rig.root.position).sub(dragHitPoint);
+              activeDragRef.current = {
+                kind: 'comp',
+                compId: comp.id,
+                oldX: comp.x,
+                oldY: comp.y,
+              };
+              directDragSession = { kind: 'comp', id: comp.id, moved: false };
+              activePointerId = e.pointerId;
+              renderer.domElement.style.cursor = 'grabbing';
+              try {
+                renderer.domElement.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore if pointer capture is unavailable
+              }
+            } else {
+              controls.enabled = true;
+            }
+          }
+        } else if (picked.cadId) {
+          const cr = cadRigs.find((r) => r.cadId === picked.cadId);
+          if (cr) {
+            controls.enabled = false;
+            if (selectedCadIdRef.current !== picked.cadId) {
+              callbacksRef.current.onSelectComp(null);
+              callbacksRef.current.onSelectCad?.(picked.cadId);
+            }
+            dragPlane.constant = -cr.root.position.y;
+            updateNdc(e.clientX, e.clientY);
+            raycaster.setFromCamera(_ndc, camera);
+            if (raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) {
+              dragOffset.copy(cr.root.position).sub(dragHitPoint);
+              activeDragRef.current = { kind: 'cad', cadId: cr.cadId };
+              directDragSession = { kind: 'cad', id: cr.cadId, moved: false };
+              activePointerId = e.pointerId;
+              renderer.domElement.style.cursor = 'grabbing';
+              try {
+                renderer.domElement.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore if pointer capture is unavailable
+              }
+            } else {
+              controls.enabled = true;
+            }
+          }
+        }
+      }
     };
 
+    const onPointerMove = (e: PointerEvent) => {
+      if (!directDragSession) {
+        const tcDragging = Boolean((transformControls as unknown as { dragging?: boolean }).dragging);
+        if (tcDragging) return;
+        if (edit3dModeRef.current !== 'move') {
+          renderer.domElement.style.cursor = 'grab';
+          return;
+        }
+        const nowMs = performance.now();
+        if (nowMs - lastHoverCheckMs < 32) return;
+        lastHoverCheckMs = nowMs;
+        const gizmoAxis = (transformControls as unknown as { axis?: string | null }).axis;
+        if (gizmoAxis) {
+          renderer.domElement.style.cursor = 'move';
+          return;
+        }
+        const hovered = pickTarget(e);
+        renderer.domElement.style.cursor = hovered.compId || hovered.cadId ? 'move' : 'grab';
+        return;
+      }
+
+      if (
+        !directDragSession.moved &&
+        Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y) < 3
+      ) {
+        return;
+      }
+
+      updateNdc(e.clientX, e.clientY);
+      raycaster.setFromCamera(_ndc, camera);
+      if (!raycaster.ray.intersectPlane(dragPlane, dragHitPoint)) return;
+
+      const rawX = dragHitPoint.x + dragOffset.x;
+      const rawZ = dragHitPoint.z + dragOffset.z;
+      const snapUnit = snap3dRef.current ? WORLD_SCALE * 20 : 0;
+
+      directDragSession.moved = true;
+      if (directDragSession.kind === 'comp') {
+        const rig = rigMap.get(directDragSession.id);
+        if (rig) {
+          rig.root.position.x = rawX;
+          rig.root.position.z = rawZ;
+          applyMovedRigCoords(rig, true, false, snap3dRef.current);
+        }
+      } else {
+        const cr = cadRigs.find((r) => r.cadId === directDragSession?.id);
+        if (cr) {
+          const targetX = snapUnit > 0 ? Math.round(rawX / snapUnit) * snapUnit : rawX;
+          const targetZ = snapUnit > 0 ? Math.round(rawZ / snapUnit) * snapUnit : rawZ;
+          cr.root.position.x = targetX;
+          cr.root.position.z = targetZ;
+          applyMovedCadCoords(cr, true, false);
+        }
+      }
+      requestRender();
+    };
+
+    const finishDirectDrag = (e?: PointerEvent) => {
+      if (!directDragSession) return;
+      const session = directDragSession;
+      directDragSession = null;
+      controls.enabled = true;
+      renderer.domElement.style.cursor = edit3dModeRef.current === 'move' ? 'move' : 'grab';
+      const pointerIdToRelease = e?.pointerId ?? activePointerId;
+      activePointerId = null;
+      if (pointerIdToRelease !== null) {
+        try {
+          if (renderer.domElement.hasPointerCapture?.(pointerIdToRelease)) {
+            renderer.domElement.releasePointerCapture(pointerIdToRelease);
+          }
+        } catch {
+          // Ignore if pointer capture is unavailable
+        }
+      }
+      if (session.moved) {
+        justDraggedUntilMs = performance.now() + 180;
+        if (session.kind === 'comp') {
+          const rig = rigMap.get(session.id);
+          if (rig) applyMovedRigCoords(rig, false, true);
+        } else {
+          const cr = cadRigs.find((r) => r.cadId === session.id);
+          if (cr) applyMovedCadCoords(cr, false, true);
+        }
+      }
+      activeDragRef.current = null;
+      requestRender();
+    };
+
+    const onPointerUp = (e: PointerEvent) => finishDirectDrag(e);
+    const onPointerCancel = (e: PointerEvent) => finishDirectDrag(e);
+
     const onClick = (e: MouseEvent) => {
+      if (performance.now() < justDraggedUntilMs) return;
       const dx = e.clientX - pointerDownPos.x;
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 5) return; // Ignore orbit drags
@@ -937,7 +1483,10 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       }
     };
 
-    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerdown', onPointerDown, { capture: true });
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('click', onClick);
     renderer.domElement.addEventListener('dblclick', onDblClick);
 
@@ -1063,11 +1612,19 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
           rig.oilMesh.position.y = rig.oilBaseY + (rig.oilMaxH * rig.oilMesh.scale.y) / 2;
         }
 
-        // 6. Toggle / pushbutton switch physical lever & E-Stop mushroom depression
+        // 6. Toggle / pushbutton / MCB circuit breaker lever & E-Stop mushroom depression
         if (rig.lever) {
-          const on = Boolean(comp?.properties.actuated);
+          const on =
+            rig.compType === 'circuit_breaker'
+              ? Boolean(comp?.properties.actuated !== false) && !st?.tripped
+              : Boolean(comp?.properties.actuated);
           const targetRotX = on ? -0.45 : 0.45;
           rig.lever.rotation.x = THREE.MathUtils.damp(rig.lever.rotation.x, targetRotX, 14, dt);
+        }
+        if (rig.potDial) {
+          const pct = Math.max(0, Math.min(100, Number(comp?.properties.wiper_pct ?? 50)));
+          const targetY = THREE.MathUtils.degToRad(135 - (pct / 100) * 270);
+          rig.potDial.rotation.y = THREE.MathUtils.damp(rig.potDial.rotation.y, targetY, 14, dt);
         }
         if (rig.estopCap) {
           const engaged = Boolean(comp?.properties.actuated);
@@ -1075,33 +1632,76 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
           rig.estopCap.position.y = THREE.MathUtils.damp(rig.estopCap.position.y, baseY, 16, dt);
         }
 
-        // 7. Electrical / relief / digital / reed-sensor / PLC status LEDs
+        // 7. Electrical / relief / digital / reed-sensor / PLC status LEDs & OLED faces
         if (rig.statusLedMat) {
           const active = Boolean(st?.energized || st?.open || st?.logicOut);
-          const fault = Boolean(st?.shortCircuit || st?.blown || st?.cavitation);
+          const fault = Boolean(st?.shortCircuit || st?.blown || st?.tripped || st?.cavitation);
           if (fault) {
             rig.statusLedMat.color.setHex(0xf43f5e);
             rig.statusLedMat.emissive.setHex(0xe11d48);
             rig.statusLedMat.emissiveIntensity = 1.4;
           } else if (active) {
             const hex =
-              rig.compType === 'lamp' ||
-              rig.compType === 'limit_switch_no' ||
-              rig.compType === 'limit_switch_nc' ||
-              rig.compType === 'inductive_sensor' ||
-              rig.compType === 'capacitive_sensor' ||
-              rig.compType === 'optical_sensor' ||
-              rig.compType === 'laser_sensor' ||
-              rig.compType === 'plc_8i8o'
-                ? 0x22c55e
-                : 0xf59e0b;
+              (rig.compType === 'lamp' || rig.compType === 'led_indicator') &&
+              rig.lampColorHex !== undefined
+                ? rig.lampColorHex
+                : rig.compType === 'lamp' ||
+                    rig.compType === 'led_indicator' ||
+                    rig.compType === 'limit_switch_no' ||
+                    rig.compType === 'limit_switch_nc' ||
+                    rig.compType === 'inductive_sensor' ||
+                    rig.compType === 'capacitive_sensor' ||
+                    rig.compType === 'optical_sensor' ||
+                    rig.compType === 'laser_sensor' ||
+                    rig.compType === 'plc_8i8o' ||
+                    rig.compType === 'circuit_breaker'
+                  ? 0x22c55e
+                  : 0xf59e0b;
             rig.statusLedMat.color.setHex(hex);
             rig.statusLedMat.emissive.setHex(hex);
-            rig.statusLedMat.emissiveIntensity = rig.compType === 'lamp' ? 1.8 : 1.15;
+            rig.statusLedMat.emissiveIntensity =
+              rig.compType === 'lamp' || rig.compType === 'led_indicator' ? 1.8 : 1.15;
           } else {
             rig.statusLedMat.color.setHex(0x475569);
             rig.statusLedMat.emissive.setHex(0x000000);
             rig.statusLedMat.emissiveIntensity = 0;
+          }
+        }
+
+        if (rig.lcdCanvas && comp) {
+          if (rig.compType === 'voltmeter') {
+            const v = st?.measuredValue ?? st?.voltage ?? 0;
+            updateRigLcdReadout(rig, 'VOLTMETER', `${v.toFixed(1)} V`, '#38bdf8');
+          } else if (rig.compType === 'ammeter') {
+            const a = st?.measuredValue ?? st?.currentA ?? 0;
+            updateRigLcdReadout(rig, 'AMMETER', `${a.toFixed(2)} A`, '#f59e0b');
+          } else if (rig.compType === 'multimeter') {
+            const mode = String(comp.properties.meter_mode ?? 'VOLTS');
+            const val = st?.measuredValue ?? 0;
+            const unit = st?.measuredUnit ?? (mode === 'AMPS' ? 'A' : mode === 'OHMS' ? 'Ω' : mode === 'POWER' ? 'W' : 'V');
+            updateRigLcdReadout(rig, `DMM · ${mode}`, `${val.toFixed(1)} ${unit}`, '#38bdf8');
+          } else if (rig.compType === 'wattmeter') {
+            const w = st?.measuredValue ?? st?.powerW ?? 0;
+            updateRigLcdReadout(rig, 'WATTMETER', `${w.toFixed(1)} W`, '#10b981');
+          } else if (rig.compType === 'ac_source') {
+            const v = st?.instantVoltage ?? Number(comp.properties.voltage ?? 230);
+            const hz = Number(comp.properties.freq_hz ?? 50);
+            updateRigLcdReadout(rig, `AC ${hz}Hz`, `${v.toFixed(0)} V`, '#f59e0b');
+          } else if (rig.compType === 'three_phase_source') {
+            const v = Number(comp.properties.voltage ?? 400);
+            const hz = Number(comp.properties.freq_hz ?? 50);
+            updateRigLcdReadout(rig, `3-PH ${hz}Hz`, `${v.toFixed(0)} V`, '#a855f7');
+          } else if (rig.compType === 'current_source') {
+            const ma = Number(comp.properties.current_a ?? 0.02) * 1000;
+            updateRigLcdReadout(rig, 'DC LOOP', `${ma.toFixed(0)} mA`, '#10b981');
+          } else if (rig.compType === 'vfd_drive') {
+            const hz = Number(comp.properties.freq_hz ?? 50);
+            const eff = Number(comp.properties.efficiency ?? 96);
+            updateRigLcdReadout(rig, `VFD η${eff}%`, `${hz.toFixed(1)} Hz`, '#22c55e');
+          } else if (rig.compType === 'buck_converter') {
+            const vo = st?.voltage ?? Number(comp.properties.v_out ?? 12);
+            const eff = Number(comp.properties.efficiency ?? 92);
+            updateRigLcdReadout(rig, `BUCK η${eff}%`, `${vo.toFixed(1)} V`, '#22c55e');
           }
         }
 
@@ -1180,10 +1780,13 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       if (cadRigs.length > 0) {
         const cadMap = new Map(cadModelsRef.current.map((m) => [m.id, m]));
         const activeCadId = selectedCadIdRef.current;
+        const draggingCadId =
+          activeDragRef.current?.kind === 'cad' ? activeDragRef.current.cadId : null;
         for (const cr of cadRigs) {
           const model = cadMap.get(cr.cadId);
           if (!model) continue;
           cr.selectionRing.visible = cr.cadId === activeCadId;
+          if (draggingCadId === cr.cadId) continue;
 
           const linkedSt = model.linkedComponentId
             ? snap?.componentStates[model.linkedComponentId]
@@ -1297,7 +1900,13 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       resizeObserver.disconnect();
       controls.removeEventListener('change', requestRender);
       controls.dispose();
-      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      transformControls.detach();
+      scene.remove(gizmoHelper);
+      transformControls.dispose();
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('click', onClick);
       renderer.domElement.removeEventListener('dblclick', onDblClick);
       clearAssembly();
@@ -1316,7 +1925,9 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         container.removeChild(renderer.domElement);
       }
       syncAssemblyRef.current = null;
-      rebuildCadRef.current = null;
+      syncCadRef.current = null;
+      syncGizmoRef.current = null;
+      recenterBenchRef.current = null;
       evaluateCollisionsRef.current = null;
       requestRenderRef.current = null;
     };
@@ -1328,11 +1939,49 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     requestRenderRef.current?.();
   }, [components, connections]);
 
-  // Rebuild imported CAD meshes when models or transforms/materials change
+  // Synchronize imported CAD transforms in-place, or rebuild when geometry/material/visibility changes
   useEffect(() => {
-    rebuildCadRef.current?.();
+    syncCadRef.current?.();
     requestRenderRef.current?.();
   }, [cadModels]);
+
+  // Attach/detach TransformControls gizmo & update snap settings on selection or mode changes
+  useEffect(() => {
+    syncGizmoRef.current?.();
+    requestRenderRef.current?.();
+  }, [selectedCompId, selectedCadId, edit3dMode, snap3d]);
+
+  // 3D Editor Keyboard Shortcuts: G/M toggles Move vs Orbit, R rotates selected 3D object 90°
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === 'g' || key === 'm') {
+        setEdit3dMode((cur) => (cur === 'move' ? 'inspect' : 'move'));
+      } else if (key === 'r') {
+        if (selectedCompIdRef.current) {
+          callbacksRef.current.onRotateComp?.(selectedCompIdRef.current);
+        } else if (selectedCadIdRef.current) {
+          const model = cadModelsRef.current.find((m) => m.id === selectedCadIdRef.current);
+          if (model) {
+            callbacksRef.current.onUpdateCadTransform?.(model.id, {
+              ...model.transform,
+              ry: (model.transform.ry + 90) % 360,
+            });
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Re-run collision evaluation when collision check toggle changes
   useEffect(() => {
@@ -1343,7 +1992,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   // Trigger render on simulation tick, selection, or explode slider change
   useEffect(() => {
     requestRenderRef.current?.();
-  }, [simSnapshot, simRunning, selectedCompId, selectedCadId, explodeFactor]);
+  }, [simSnapshot, simRunning, selectedCompId, selectedCadId, explodeFactor, edit3dMode]);
 
   const applyCameraPreset = (preset: CameraPresetId) => {
     setActivePreset(preset);
@@ -1355,10 +2004,24 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     requestRenderRef.current?.();
   };
 
+  const handleRotateSelected3D = () => {
+    if (selectedCompId) {
+      onRotateComp?.(selectedCompId);
+    } else if (selectedCadId) {
+      const model = cadModels.find((m) => m.id === selectedCadId);
+      if (model) {
+        onUpdateCadTransform?.(model.id, {
+          ...model.transform,
+          ry: (model.transform.ry + 90) % 360,
+        });
+      }
+    }
+  };
+
   return (
     <div className="relative flex-1 min-h-0 bg-[#11151C] overflow-hidden select-none">
       {/* Isolated WebGL mount container */}
-      <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+      <div ref={mountRef} className="w-full h-full cursor-grab" />
 
       {/* Minimal Top-Left Scene Spec Status */}
       <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-[#1B1F26]/95 border border-[#2E3542] text-[11px] text-slate-300">
@@ -1436,7 +2099,77 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         </button>
 
         {dockOpen && (
-          <div className="flex flex-wrap items-center gap-3 px-3.5 py-2 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-2xl text-xs">
+          <div className="flex flex-wrap items-center gap-2.5 px-3.5 py-2 bg-[#1B1F26] border border-[#313948] rounded-lg shadow-2xl text-xs">
+            {/* 3D Bench Editing Tools: Orbit vs Move 3D, Grid Snap, Rotate 90°, Recenter */}
+            <div className="flex items-center gap-1" role="group" aria-label="3D Bench Edit Tools">
+              <button
+                type="button"
+                title="Orbit Inspection Mode (G)"
+                aria-pressed={edit3dMode === 'inspect'}
+                onClick={() => setEdit3dMode('inspect')}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
+                  edit3dMode === 'inspect'
+                    ? 'bg-sky-600/25 text-sky-300 border-sky-500/50'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-[#262D3A] border-transparent'
+                }`}
+              >
+                <Orbit className="w-3.5 h-3.5" />
+                <span>Orbit</span>
+              </button>
+              <button
+                type="button"
+                title="Move 3D Objects Across Bench (G / M) — drag gizmo arrows or click-drag selected object"
+                aria-pressed={edit3dMode === 'move'}
+                onClick={() => setEdit3dMode('move')}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
+                  edit3dMode === 'move'
+                    ? 'bg-emerald-600/25 text-emerald-300 border-emerald-500/50'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-[#262D3A] border-transparent'
+                }`}
+              >
+                <Move className="w-3.5 h-3.5" />
+                <span>Move 3D</span>
+              </button>
+              <button
+                type="button"
+                title="Snap 3D moves to 0.30m (20px) schematic grid"
+                aria-pressed={snap3d}
+                onClick={() => setSnap3d((s) => !s)}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
+                  snap3d
+                    ? 'bg-sky-600/20 text-sky-200 border-sky-500/40'
+                    : 'text-slate-400 hover:text-slate-100 hover:bg-[#262D3A] border-transparent'
+                }`}
+              >
+                <Grid3x3 className="w-3.5 h-3.5" />
+                <span>Snap</span>
+              </button>
+              <button
+                type="button"
+                disabled={!selectedCompId && !selectedCadId}
+                title="Rotate selected component or CAD model 90° (R)"
+                onClick={handleRotateSelected3D}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
+                  selectedCompId || selectedCadId
+                    ? 'text-slate-200 hover:text-white hover:bg-[#262D3A] border-[#313948] cursor-pointer'
+                    : 'text-slate-600 border-transparent cursor-not-allowed'
+                }`}
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>Rotate</span>
+              </button>
+              <button
+                type="button"
+                title="Recenter assembly on optical bench"
+                onClick={() => recenterBenchRef.current?.()}
+                className="p-1 text-slate-400 hover:text-slate-100 hover:bg-[#262D3A] rounded cursor-pointer"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
+
             {/* Camera Presets (Front · Top · Isometric · Side) */}
             <div className="flex items-center gap-1" role="group" aria-label="Camera Presets">
               <Compass className="w-3.5 h-3.5 text-sky-400 mr-1" />
@@ -1483,7 +2216,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                 step={0.05}
                 value={explodeFactor}
                 onChange={(e) => setExplodeFactor(Number(e.target.value))}
-                className="w-24 accent-sky-500 cursor-pointer"
+                className="w-20 accent-sky-500 cursor-pointer"
               />
               <span className="font-mono tabular-nums text-slate-400 w-8">
                 {Math.round(explodeFactor * 100)}%

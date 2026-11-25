@@ -500,6 +500,7 @@ export function useHistoryManager({
         components: nextComps,
         connections: nextConns,
       });
+      callbacksRef.current.onCircuitMutated?.(nextComps, nextConns);
     },
     [commitCoalesced]
   );

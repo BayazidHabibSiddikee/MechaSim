@@ -15,6 +15,7 @@ import {
 import { DisplacementStepPoint, TelemetryPoint } from '../components/TelemetryGraph';
 import { PLCMemory } from '../plc/types';
 import { soundFX } from '../utils/sound';
+import { pushStepFrames, ScopeRingBuffer, ScopeSampleFrame } from '../engine/scopeStream';
 
 const LADDER_INPUT_PINS = ['I0.0', 'I0.1', 'I0.2', 'I0.3'] as const;
 const LADDER_OUTPUT_PINS = ['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3'] as const;
@@ -125,6 +126,9 @@ export function useSimulationLifecycle({
   const [displacementHistory, setDisplacementHistory] = useState<DisplacementStepPoint[]>([]);
 
   const engineRef = useRef<FluidSimEngine>(new FluidSimEngine());
+  const scopeBufferRef = useRef<ScopeRingBuffer>(new ScopeRingBuffer(2400));
+  const prevScopeSnapRef = useRef<SimulationSnapshot | null>(null);
+  const scopeSubscribersRef = useRef<Set<() => void>>(new Set());
   const compsRef = useRef(components);
   const connsRef = useRef(connections);
   const externalPlcRef = useRef<PLCMemory | null | undefined>(externalPlcMemory);
@@ -177,6 +181,27 @@ export function useSimulationLifecycle({
     });
   }, []);
 
+  const notifyScopeSubscribers = useCallback(() => {
+    for (const cb of scopeSubscribersRef.current) {
+      cb();
+    }
+  }, []);
+
+  const pushScopeSnapshot = useCallback(
+    (snap: SimulationSnapshot, activeComps: CircuitComponent[]) => {
+      pushStepFrames(
+        scopeBufferRef.current,
+        prevScopeSnapRef.current,
+        snap,
+        activeComps,
+        engineRef.current.dt,
+        8
+      );
+      prevScopeSnapRef.current = snap;
+    },
+    []
+  );
+
   useEffect(() => {
     if (!simRunning) return;
     let rafId = 0;
@@ -199,9 +224,11 @@ export function useSimulationLifecycle({
         let latestSnap: SimulationSnapshot | null = null;
         for (let i = 0; i < steps; i++) {
           latestSnap = engineRef.current.step(compsRef.current, connsRef.current);
+          pushScopeSnapshot(latestSnap, compsRef.current);
           recordTelemetrySample(latestSnap);
         }
         if (latestSnap) {
+          notifyScopeSubscribers();
           setSimSnapshot(latestSnap);
           soundFX.updateWorkingAudio(latestSnap, compsRef.current, true);
         }
@@ -215,7 +242,7 @@ export function useSimulationLifecycle({
       window.cancelAnimationFrame(rafId);
       soundFX.stopWorkingAudio();
     };
-  }, [simRunning, simSpeed, recordTelemetrySample]);
+  }, [simRunning, simSpeed, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers]);
 
   const toggleSim = useCallback(() => {
     if (simRunningRef.current) {
@@ -225,29 +252,35 @@ export function useSimulationLifecycle({
     } else {
       soundFX.simStart();
       const snap = engineRef.current.step(compsRef.current, connsRef.current);
+      pushScopeSnapshot(snap, compsRef.current);
+      notifyScopeSubscribers();
       setSimSnapshot(snap);
       recordTelemetrySample(snap, true);
       setSimRunning(true);
       onStatus('Simulation running — click valves/switches with Actuate (A) or double-click');
     }
-  }, [onStatus, recordTelemetrySample]);
+  }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers]);
 
   const stepSim = useCallback(() => {
     const snap = engineRef.current.step(compsRef.current, connsRef.current);
+    pushScopeSnapshot(snap, compsRef.current);
+    notifyScopeSubscribers();
     setSimSnapshot(snap);
     recordTelemetrySample(snap, true);
     onStatus(`Stepped to t = ${snap.time.toFixed(2)}s`);
-  }, [onStatus, recordTelemetrySample]);
+  }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers]);
 
   /** Step once with explicit next circuit snapshot (called purely outside React state updaters). */
   const stepIfActive = useCallback(
     (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => {
       if (!simRunningRef.current && !simSnapshotRef.current) return;
       const snap = engineRef.current.step(nextComps, nextConns);
+      pushScopeSnapshot(snap, nextComps);
+      notifyScopeSubscribers();
       setSimSnapshot(snap);
       recordTelemetrySample(snap);
     },
-    [recordTelemetrySample]
+    [recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers]
   );
 
   const resetSim = useCallback(
@@ -255,19 +288,36 @@ export function useSimulationLifecycle({
       setSimRunning(false);
       soundFX.stopWorkingAudio();
       engineRef.current.reset();
+      scopeBufferRef.current.clear();
+      prevScopeSnapRef.current = null;
+      notifyScopeSubscribers();
       lastSampleTimeRef.current = -1;
       setSimSnapshot(null);
       setTelemetryHistory({});
       setDisplacementHistory([]);
       if (!silent) onStatus('Simulation reset');
     },
-    [onStatus]
+    [onStatus, notifyScopeSubscribers]
   );
 
   const clearTelemetry = useCallback(() => {
     lastSampleTimeRef.current = -1;
+    scopeBufferRef.current.clear();
+    prevScopeSnapRef.current = null;
+    notifyScopeSubscribers();
     setTelemetryHistory({});
     setDisplacementHistory([]);
+  }, [notifyScopeSubscribers]);
+
+  const getScopeFrames = useCallback((): ScopeSampleFrame[] => {
+    return scopeBufferRef.current.getFrames();
+  }, []);
+
+  const subscribeScope = useCallback((cb: () => void) => {
+    scopeSubscribersRef.current.add(cb);
+    return () => {
+      scopeSubscribersRef.current.delete(cb);
+    };
   }, []);
 
   return {
@@ -282,5 +332,7 @@ export function useSimulationLifecycle({
     stepIfActive,
     resetSim,
     clearTelemetry,
+    getScopeFrames,
+    subscribeScope,
   };
 }

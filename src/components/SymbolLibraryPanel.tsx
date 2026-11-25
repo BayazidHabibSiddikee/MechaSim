@@ -11,6 +11,7 @@ import {
   Pencil,
   RotateCcw,
   Check,
+  Layers,
 } from 'lucide-react';
 import { DomainMode, ToolId } from '../types/circuit';
 import {
@@ -41,6 +42,7 @@ interface SymbolLibraryPanelProps {
   onSelectDomain: (domain: DomainMode) => void;
   sensorTemplates?: Record<string, SensorTemplateOverride>;
   onUpdateSensorTemplate?: (symbolId: string, override: SensorTemplateOverride | null) => void;
+  onOpenRoadmap?: () => void;
 }
 
 const TOOLS: Array<{
@@ -63,7 +65,7 @@ const DOMAINS: Array<{ id: DomainMode; label: string; categoryOverride?: string 
   { id: 'pneumatic', label: 'Pneu' },
   { id: 'electrical', label: 'Elec' },
   { id: 'electrical', label: 'Sensors', categoryOverride: 'Sensors' },
-  { id: 'digital', label: 'PLC' },
+  { id: 'digital', label: 'PLC / MCU' },
 ];
 
 export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
@@ -75,6 +77,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   onSelectDomain,
   sensorTemplates,
   onUpdateSensorTemplate,
+  onOpenRoadmap,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
@@ -274,11 +277,24 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
 
       {/* Symbol Library Header + Search */}
       <div className="p-3 border-b border-[var(--fs-border)] space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[var(--fs-text-2)]">Symbol Library</span>
-          <span className="text-[11px] text-[var(--fs-text-4)] font-mono tabular-nums">
-            {filteredSymbols.length} parts
-          </span>
+          <div className="flex items-center gap-1.5">
+            {onOpenRoadmap && (
+              <button
+                type="button"
+                onClick={onOpenRoadmap}
+                title="View Level-5 Automation integration list & roadmap"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10px] font-medium text-[var(--fs-accent-text)] transition-colors cursor-pointer"
+              >
+                <Layers className="w-2.5 h-2.5" />
+                <span>L5 List</span>
+              </button>
+            )}
+            <span className="text-[11px] text-[var(--fs-text-4)] font-mono tabular-nums">
+              {filteredSymbols.length} parts
+            </span>
+          </div>
         </div>
 
         {/* Search input */}
