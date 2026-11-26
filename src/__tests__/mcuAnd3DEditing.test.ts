@@ -1,14 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { executeMcuStep, MCU_BOARD_SPECS } from '../engine/mcuEngine';
+import { compileMcuFirmware, MCU_SKETCH_PRESETS } from '../engine/mcuFirmwareCompiler';
 import { FluidSimEngine } from '../engine/simulation';
 import { validateCircuit } from '../engine/validator';
+import { validateCircuitData } from '../core/validation/circuitSchema';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   schematicToWorldXZ,
   worldXZToSchematicXY,
   WORLD_SCALE,
 } from '../components/digitalTwin/componentBuilders';
-import { computeCadStructureKey } from '../components/digitalTwin/DigitalTwinView';
+import {
+  computeAssemblyStructureKey,
+  computeCadStructureKey,
+} from '../components/digitalTwin/DigitalTwinView';
 import { ImportedCadModel } from '../core/cad/types';
 import { SYMBOL_MAP } from '../symbols/catalog';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
@@ -299,3 +304,192 @@ describe('3D Bench Editing Coordinate Transforms', () => {
     expect(computeCadStructureKey([recoloredModel])).not.toBe(computeCadStructureKey([baseModel]));
   });
 });
+
+describe('Microcontroller C++/Arduino Compiler, VM & Firmware Upload', () => {
+  it('compiles built-in presets cleanly for ATmega328P, ESP32, and STM32 boards', () => {
+    for (const board of ['mcu_arduino', 'esp32_devkit', 'stm32_nucleo'] as const) {
+      for (const preset of MCU_SKETCH_PRESETS[board]) {
+        const res = compileMcuFirmware(preset.code, board);
+        expect(res.ok).toBe(true);
+        expect(res.errors).toHaveLength(0);
+        expect(res.programBytes).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('reports accurate line-numbered syntax diagnostics on invalid C++ firmware', () => {
+    const badCode = [
+      'void setup() {',
+      '  pinMode(D8, OUTPUT);',
+      '}',
+      'void loop() {',
+      '  digitalWrite(D8, HIGH)', // missing semicolon on line 5
+      '}',
+    ].join('\n');
+    const res = compileMcuFirmware(badCode, 'mcu_arduino');
+    expect(res.ok).toBe(false);
+    expect(res.errors.length).toBeGreaterThan(0);
+    expect(res.errors[0].line).toBeGreaterThanOrEqual(5);
+  });
+
+  it('executes non-blocking delay(), digitalRead(), digitalWrite(), analogWrite() PWM, and Serial.println()', () => {
+    const code = `
+#define BTN D2
+#define LED D8
+#define PWM_PIN D9
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BTN, INPUT);
+  pinMode(LED, OUTPUT);
+  pinMode(PWM_PIN, OUTPUT);
+  Serial.println("BOOT_OK");
+}
+
+void loop() {
+  if (digitalRead(BTN)) {
+    digitalWrite(LED, HIGH);
+    analogWrite(PWM_PIN, 128);
+    Serial.println("BTN_ACTIVE");
+  } else {
+    digitalWrite(LED, LOW);
+    analogWrite(PWM_PIN, 0);
+  }
+  delay(200);
+}
+`;
+    const mcu = makeComp('uno1', 'mcu_arduino', {
+      properties: {
+        mode: 'firmware',
+        auto_power: true,
+        uploaded_firmware: code,
+        firmware_revision: 2,
+      },
+    });
+    const sw = makeComp('sw1', 'switch_toggle', { properties: { actuated: true } });
+    const led = makeComp('led1', 'led_indicator', {
+      properties: { vf: 2.0, resistance: 220, max_current_ma: 25, color: 'emerald' },
+    });
+    const pwmLed = makeComp('led2', 'led_indicator', {
+      properties: { vf: 1.8, resistance: 100, max_current_ma: 25, color: 'amber' },
+    });
+
+    const conns = [
+      makeConn('c1', 'uno1', '5V', 'sw1', '1'),
+      makeConn('c2', 'sw1', '2', 'uno1', 'D2'),
+      makeConn('c3', 'uno1', 'D8', 'led1', 'A'),
+      makeConn('c4', 'led1', 'K', 'uno1', 'GND'),
+      makeConn('c5', 'uno1', 'D9', 'led2', 'A'),
+      makeConn('c6', 'led2', 'K', 'uno1', 'GND'),
+    ];
+
+    const engine = new FluidSimEngine();
+    const snap1 = engine.step([mcu, sw, led, pwmLed], conns);
+    expect(snap1.componentStates.uno1.mcuFirmwareErrors ?? []).toHaveLength(0);
+    expect(snap1.componentStates.uno1.plcOutputs?.D8).toBe(true);
+    expect(snap1.componentStates.uno1.mcuAnalogOutputs?.D9).toBeCloseTo((128 / 255) * 5, 2);
+    expect(snap1.componentStates.uno1.mcuConsole?.some((l) => l.includes('BOOT_OK'))).toBe(true);
+    expect(snap1.componentStates.uno1.mcuConsole?.some((l) => l.includes('BTN_ACTIVE'))).toBe(true);
+    expect(snap1.componentStates.led1.energized).toBe(true);
+    expect((snap1.componentStates.led1.ledBrightnessPct ?? 0)).toBeGreaterThan(40);
+    expect(snap1.componentStates.led2.energized).toBe(true);
+    expect(snap1.componentStates.led2.voltage).toBeCloseTo((128 / 255) * 5, 1);
+
+    // Wait past delay(200) (12 * 0.02s = 0.24s) with button turned OFF -> LED turns off cleanly
+    const swOff = { ...sw, properties: { ...sw.properties, actuated: false } };
+    let snap2 = snap1;
+    for (let i = 0; i < 12; i++) {
+      snap2 = engine.step([mcu, swOff, led, pwmLed], conns);
+    }
+    expect(snap2.componentStates.uno1.plcOutputs?.D8).toBe(false);
+    expect(snap2.componentStates.led1.energized).toBe(false);
+  });
+
+  it('validates electrical SimMode in circuitSchema and runs arduino_opto_relay_lab preset', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'arduino_opto_relay_lab');
+    expect(preset).toBeDefined();
+    expect(preset?.mode).toBe('electrical');
+    if (!preset) return;
+
+    const parsed = validateCircuitData(preset.data);
+    expect(parsed.valid).toBe(true);
+    expect(parsed.data?.mode).toBe('electrical');
+
+    const issues = validateCircuit(preset.data.components, preset.data.connections, preset.mode);
+    expect(issues.filter((i) => i.level === 'error')).toHaveLength(0);
+
+    const engine = new FluidSimEngine();
+    const comps = preset.data.components.map((c) =>
+      c.id === 'ard_sw1' ? { ...c, properties: { ...c.properties, actuated: true } } : c
+    );
+    let snap = engine.step(comps, preset.data.connections);
+    for (let i = 0; i < 6; i++) {
+      snap = engine.step(comps, preset.data.connections);
+    }
+    expect(snap.componentStates.ard_uno.plcOutputs?.D8).toBe(true);
+    expect(snap.componentStates.ard_rmod.plcOutputs?.K1).toBe(true);
+    expect(snap.componentStates.ard_led_run.energized).toBe(true);
+  });
+});
+
+describe('Editable LED Systems (Vf, Rated mA, Blink Mode & Overcurrent)', () => {
+  it('computes LED brightness %, detects overcurrent fault, and reflects led_style in 3D structure key', () => {
+    const sup = makeComp('ps1', 'dc_supply', { properties: { running: true, voltage: 12 } });
+    const led = makeComp('led_edit', 'led_indicator', {
+      properties: {
+        color: '#8b5cf6',
+        led_style: 'panel_22mm',
+        blink_mode: 'steady',
+        vf: 2.0,
+        resistance: 100, // (12 - 2)/100 = 100 mA > 20 mA max!
+        max_current_ma: 20,
+      },
+    });
+    const conns = [
+      makeConn('c1', 'ps1', '+', 'led_edit', 'A'),
+      makeConn('c2', 'led_edit', 'K', 'ps1', '-'),
+    ];
+
+    const engine = new FluidSimEngine();
+    const overSnap = engine.step([sup, led], conns);
+    expect(overSnap.componentStates.led_edit.energized).toBe(true);
+    expect(overSnap.componentStates.led_edit.shortCircuit).toBe(true);
+    expect(overSnap.componentStates.led_edit.ledBrightnessPct).toBe(100);
+
+    // Increase series resistance to limit current to ~10 mA (< 20 mA max -> safe 50% brightness)
+    const safeLed = {
+      ...led,
+      properties: { ...led.properties, resistance: 1000 },
+    };
+    const safeSnap = engine.step([sup, safeLed], conns);
+    expect(safeSnap.componentStates.led_edit.shortCircuit).toBe(false);
+    expect(safeSnap.componentStates.led_edit.ledBrightnessPct).toBeCloseTo(50, 0);
+
+    // Blink 1 Hz toggles ON in [0..0.5s] and OFF in (0.5..1.0s)
+    const blinkLed = {
+      ...safeLed,
+      properties: { ...safeLed.properties, blink_mode: 'blink_1hz' },
+    };
+    const engBlink = new FluidSimEngine();
+    let tEarly = engBlink.step([sup, blinkLed], conns); // t = 0.02s
+    for (let i = 0; i < 4; i++) {
+      tEarly = engBlink.step([sup, blinkLed], conns); // t = 0.10s
+    }
+    expect(tEarly.componentStates.led_edit.energized).toBe(true);
+    let tLate = tEarly;
+    for (let i = 0; i < 30; i++) {
+      tLate = engBlink.step([sup, blinkLed], conns); // t = 0.70s (negative half-cycle)
+    }
+    expect(tLate.componentStates.led_edit.energized).toBe(false);
+    expect(tLate.componentStates.led_edit.ledBrightnessPct).toBe(0);
+
+    // 3D assembly structure key responds to led_style and color changes
+    const k1 = computeAssemblyStructureKey([led], []);
+    const ledSmall = makeComp('led_edit', 'led_indicator', {
+      properties: { ...led.properties, led_style: '3mm' },
+    });
+    const k2 = computeAssemblyStructureKey([ledSmall], []);
+    expect(k1).not.toBe(k2);
+  });
+});
+

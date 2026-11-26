@@ -131,7 +131,12 @@ export function createCircuitNode(
     : `${fileName.trim() || 'untitled'}.ct`;
   const nodeId = makeNodeId('ct');
   const now = new Date().toISOString();
-  const mode: SimMode = circuitData.mode === 'pneumatic' ? 'pneumatic' : 'hydraulic';
+  const mode: SimMode =
+    circuitData.mode === 'pneumatic'
+      ? 'pneumatic'
+      : circuitData.mode === 'electrical'
+        ? 'electrical'
+        : 'hydraulic';
   const node: FsNode = {
     id: nodeId,
     parentId: safeParent,

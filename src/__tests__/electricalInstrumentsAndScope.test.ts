@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { FluidSimEngine } from '../engine/simulation';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
-import { SYMBOL_LIST } from '../symbols/catalog';
+import { DIODE_TYPES, SYMBOL_LIST, VOLTAGE_SOURCE_TYPES, isActuatable } from '../symbols/catalog';
+import {
+  computeInductiveImpedance,
+  computeTransformerScaling,
+  evaluateIdealDiodeConduction,
+} from '../engine/electricalSolver';
+import { buildSensorTypeSwap, remapSwappedComponentPorts } from '../utils/sensorHelpers';
 import { COMPONENT_PORT_MAP_BUILDERS } from '../components/digitalTwin/portMapping';
 import {
   ScopeRingBuffer,
@@ -267,12 +273,12 @@ describe('Industrial Instruments, Passives, AC/L5 Modules, Efficiency & Scope St
     const mkMotorLoop = (effPct: number) => ({
       comps: [
         comp('p1', 'gear_pump', { running: true, pressure_max: 150, flow_rate: 30, efficiency: 90 }),
-        comp('m1', 'hydraulic_motor', { displacement: 25, efficiency: effPct }),
+        comp('m1', 'motor', { displacement: 25, efficiency: effPct }),
         comp('t1', 'tank', { volume: 50 }),
       ],
       conns: [
-        wire('h1', 'p1', 'P', 'm1', 'A'),
-        wire('h2', 'm1', 'B', 't1', 'T'),
+        wire('h1', 'p1', 'P', 'm1', 'P'),
+        wire('h2', 'm1', 'T', 't1', 'T'),
       ],
     });
     const lowEff = mkMotorLoop(50);
@@ -281,6 +287,30 @@ describe('Industrial Instruments, Passives, AC/L5 Modules, Efficiency & Scope St
     const snapHigh = hydEngine2.step(highEff.comps, highEff.conns);
     expect(snapHigh.componentStates.m1.torque!).toBeGreaterThan(snapLow.componentStates.m1.torque!);
     expect(snapLow.componentStates.m1.efficiencyPct).toBeCloseTo(50, 0);
+  });
+
+  it('computes AC steady-state capacitive reactance (Xc) and inductive reactance (Xl)', () => {
+    const engine = new FluidSimEngine();
+    const ac = comp('ac_x', 'ac_source', { voltage: 24, freq_hz: 50, waveform: 'sine', running: true });
+    // At 50 Hz: 100 uF => Xc = 1 / (2*pi*50*100e-6) = 31.83 ohm => I ≈ 24 / 31.83 ≈ 0.754 A
+    const cap = comp('cap_ac', 'capacitor', { capacitance_uf: 100, esr_ohm: 0.2, rated_v: 50 });
+    // At 50 Hz: 100 mH => Xl = 2*pi*50*0.1 = 31.42 ohm => Z = hypot(2, 31.42) ≈ 31.48 => I ≈ 0.762 A
+    const ind = comp('ind_ac', 'inductor', { inductance_mh: 100, dcr_ohm: 2 });
+
+    const snap = engine.step(
+      [ac, cap, ind],
+      [
+        wire('xc1', 'ac_x', 'L', 'cap_ac', '+'),
+        wire('xc2', 'cap_ac', '-', 'ac_x', 'N'),
+        wire('xl1', 'ac_x', 'L', 'ind_ac', '1'),
+        wire('xl2', 'ind_ac', '2', 'ac_x', 'N'),
+      ]
+    );
+
+    expect(snap.componentStates.cap_ac.reactanceOhm).toBeCloseTo(31.83, 0);
+    expect(snap.componentStates.cap_ac.currentA).toBeCloseTo(0.754, 1);
+    expect(snap.componentStates.ind_ac.reactanceOhm).toBeCloseTo(31.42, 0);
+    expect(snap.componentStates.ind_ac.currentA).toBeCloseTo(0.762, 1);
   });
 
   it('captures high-frequency 50Hz AC waveforms in ScopeRingBuffer and extracts Vpp, RMS, Freq & Trigger', () => {
@@ -326,5 +356,394 @@ describe('Industrial Instruments, Passives, AC/L5 Modules, Efficiency & Scope St
       (s) => s.id
     );
     expect(missing).toEqual([]);
+  });
+
+  it('supports selectable DC/Battery/AC voltage source swapping with port remapping and AC frequency/voltage updates', () => {
+    expect(VOLTAGE_SOURCE_TYPES.has('dc_supply')).toBe(true);
+    expect(VOLTAGE_SOURCE_TYPES.has('battery')).toBe(true);
+    expect(VOLTAGE_SOURCE_TYPES.has('ac_source')).toBe(true);
+
+    const dc = comp('src1', 'dc_supply', { voltage: 48, running: true, efficiency: 95 });
+    const res = comp('r1', 'resistor', { resistance: 24 });
+    const gnd = comp('g1', 'ground', {});
+    const conns = [
+      wire('w1', 'src1', '+', 'r1', '1'),
+      wire('w2', 'r1', '2', 'g1', 'G'),
+      wire('w3', 'src1', '-', 'g1', 'G'),
+    ];
+
+    // Swap dc_supply -> ac_source while preserving voltage/running/efficiency and remapping +/- -> L/N
+    const swappedToAc = buildSensorTypeSwap(dc, 'ac_source');
+    expect(swappedToAc).not.toBeNull();
+    expect(swappedToAc!.type).toBe('ac_source');
+    expect(swappedToAc!.properties.voltage).toBe(48);
+    expect(swappedToAc!.properties.running).toBe(true);
+    expect(swappedToAc!.properties.efficiency).toBe(95);
+    expect(swappedToAc!.properties.freq_hz).toBe(50);
+
+    const acConns = remapSwappedComponentPorts(conns, 'src1', 'dc_supply', 'ac_source');
+    expect(acConns[0].from_port).toBe('L');
+    expect(acConns[2].from_port).toBe('N');
+
+    // Solve AC circuit with updated voltage and frequency, verify reactance scales with freq_hz
+    const cap = comp('c1', 'capacitor', { capacitance_uf: 100, esr_ohm: 0.2, rated_v: 100 });
+    const acOnlyConns = [
+      wire('wc1', 'src1', 'L', 'c1', '+'),
+      wire('wc2', 'c1', '-', 'src1', 'N'),
+    ];
+    const engine50 = new FluidSimEngine();
+    const snap50 = engine50.step([swappedToAc!, cap], acOnlyConns);
+
+    const ac100 = {
+      ...swappedToAc!,
+      properties: { ...swappedToAc!.properties, voltage: 120, freq_hz: 100 },
+    };
+    const engine100 = new FluidSimEngine();
+    const snap100 = engine100.step([ac100, cap], acOnlyConns);
+
+    expect(snap50.componentStates.src1.voltage).toBe(48);
+    expect(snap100.componentStates.src1.voltage).toBe(120);
+    // Doubling frequency halves capacitive reactance Xc
+    expect(snap100.componentStates.c1.reactanceOhm!).toBeCloseTo(
+      snap50.componentStates.c1.reactanceOhm! / 2,
+      1
+    );
+
+    // Swap back ac_source -> dc_supply and verify L/N remap back to +/-
+    const swappedBackDc = buildSensorTypeSwap(ac100, 'dc_supply');
+    expect(swappedBackDc).not.toBeNull();
+    expect(swappedBackDc!.type).toBe('dc_supply');
+    expect(swappedBackDc!.properties.voltage).toBe(120);
+    const backConns = remapSwappedComponentPorts(acConns, 'src1', 'ac_source', 'dc_supply');
+    expect(backConns[0].from_port).toBe('+');
+    expect(backConns[2].from_port).toBe('-');
+
+    // Solve back as DC circuit
+    const dcEngine = new FluidSimEngine();
+    const dcSnap = dcEngine.step([swappedBackDc!, res, gnd], backConns);
+    expect(dcSnap.componentStates.r1.energized).toBe(true);
+    expect(dcSnap.componentStates.r1.currentA).toBeCloseTo(5, 1);
+  });
+
+  it('updates inductive reactance (XL) and impedance (|Z|) model from component frequency property across inductor, solenoid, and relay', () => {
+    // Pure math helper verification: 100 mH, 2 ohm DCR
+    expect(computeInductiveImpedance(100, 2, 0)).toEqual({ xlOhm: 0, impedanceOhm: 2 });
+    const f60 = computeInductiveImpedance(100, 2, 60);
+    // XL = 2 * pi * 60 * 0.1 = 37.699 ohm, |Z| = sqrt(4 + 37.699^2) = 37.752 ohm
+    expect(f60.xlOhm).toBeCloseTo(37.7, 1);
+    expect(f60.impedanceOhm).toBeCloseTo(37.75, 1);
+
+    const src = comp('v1', 'dc_supply', { voltage: 24, running: true });
+    const ind = comp('l1', 'inductor', { inductance_mh: 100, dcr_ohm: 2, frequency: 60 });
+    const sol = comp('sol1', 'solenoid', { tag: 'Y1', resistance: 24, inductance_mh: 100, frequency: 0 });
+    const rel = comp('k1', 'relay', { tag: 'K1', resistance: 120, inductance_mh: 200, frequency: 0 });
+    const gnd = comp('g1', 'ground', {});
+
+    const conns = [
+      wire('w1', 'v1', '+', 'l1', '1'),
+      wire('w2', 'l1', '2', 'g1', 'G'),
+      wire('w3', 'v1', '+', 'sol1', 'A'),
+      wire('w4', 'sol1', 'K', 'g1', 'G'),
+      wire('w5', 'v1', '+', 'k1', 'A1'),
+      wire('w6', 'k1', 'A2', 'g1', 'G'),
+      wire('w7', 'v1', '-', 'g1', 'G'),
+    ];
+
+    const engine = new FluidSimEngine();
+    const s1 = engine.step([src, ind, sol, rel, gnd], conns);
+
+    // Inductor with explicit frequency = 60 Hz uses XL = 37.70 ohm, |Z| = 37.75 ohm -> I ≈ 24 / 37.75 ≈ 0.6357 A
+    expect(s1.componentStates.l1.reactanceOhm).toBeCloseTo(37.7, 1);
+    expect(s1.componentStates.l1.impedanceOhm).toBeCloseTo(37.75, 1);
+    expect(s1.componentStates.l1.freqHz).toBe(60);
+    expect(s1.componentStates.l1.currentA).toBeCloseTo(24 / 37.752, 2);
+
+    // Solenoid & Relay at frequency = 0 Hz behave as pure DC resistance (24 ohm -> 1A, 120 ohm -> 0.2A)
+    expect(s1.componentStates.sol1.reactanceOhm).toBeUndefined();
+    expect(s1.componentStates.sol1.impedanceOhm).toBe(24);
+    expect(s1.componentStates.sol1.currentA).toBeCloseTo(1.0, 2);
+    expect(s1.componentStates.k1.impedanceOhm).toBe(120);
+    expect(s1.componentStates.k1.currentA).toBeCloseTo(0.2, 2);
+
+    // Update frequency fields to 400 Hz on inductor, solenoid, and relay
+    ind.properties.frequency = 400;
+    sol.properties.frequency = 400;
+    rel.properties.frequency = 400;
+    const s2 = engine.step([src, ind, sol, rel, gnd], conns);
+
+    // Inductor @ 400 Hz: XL = 2 * pi * 400 * 0.1 = 251.33 ohm -> current drops substantially
+    expect(s2.componentStates.l1.reactanceOhm).toBeCloseTo(251.33, 0);
+    expect(s2.componentStates.l1.impedanceOhm).toBeCloseTo(Math.hypot(2, 251.33), 0);
+    expect(s2.componentStates.l1.currentA!).toBeLessThan(0.11);
+
+    // Solenoid @ 400 Hz: XL = 251.33 ohm, R = 24 ohm -> |Z| ≈ 252.47 ohm -> I ≈ 0.095 A
+    expect(s2.componentStates.sol1.reactanceOhm).toBeCloseTo(251.33, 0);
+    expect(s2.componentStates.sol1.impedanceOhm).toBeCloseTo(252.47, 0);
+    expect(s2.componentStates.sol1.currentA!).toBeLessThan(0.12);
+
+    // Relay @ 400 Hz: 200 mH -> XL = 502.65 ohm, R = 120 ohm -> |Z| ≈ 516.78 ohm
+    expect(s2.componentStates.k1.reactanceOhm).toBeCloseTo(502.65, 0);
+    expect(s2.componentStates.k1.impedanceOhm).toBeCloseTo(516.78, 0);
+    expect(s2.componentStates.k1.currentA!).toBeLessThan(0.06);
+  });
+
+  it('switches an isolated 230V 50Hz AC inductive load via low-voltage DC control on SSR and supports actuation interaction', () => {
+    expect(isActuatable('ssr_module')).toBe(true);
+
+    const dcCtrl = comp('dc_ctrl', 'dc_supply', { voltage: 5, running: true });
+    const ctrlSw = comp('sw_ctrl', 'switch_toggle', { actuated: false });
+    const ssr = comp('ssr_ac', 'ssr_module', {
+      trigger_v: 3.0,
+      resistance: 240,
+      zero_cross: true,
+      max_load_a: 25,
+      actuated: false,
+      efficiency: 98,
+    });
+    const acMains = comp('ac_mains', 'ac_source', { voltage: 230, freq_hz: 50, waveform: 'sine', running: true });
+    const acChoke = comp('l_load', 'inductor', { inductance_mh: 100, dcr_ohm: 2 });
+
+    const conns = [
+      // Low-voltage DC gate loop (isolated from AC side)
+      wire('g1', 'dc_ctrl', '+', 'sw_ctrl', '1'),
+      wire('g2', 'sw_ctrl', '2', 'ssr_ac', 'IN+'),
+      wire('g3', 'ssr_ac', 'IN-', 'dc_ctrl', '-'),
+      // 230V 50Hz AC load loop switched by SSR L1 -> T1
+      wire('a1', 'ac_mains', 'L', 'ssr_ac', 'L1'),
+      wire('a2', 'ssr_ac', 'T1', 'l_load', '1'),
+      wire('a3', 'l_load', '2', 'ac_mains', 'N'),
+    ];
+
+    const engine = new FluidSimEngine();
+
+    // 1. Control switch open (0V DC gate) -> SSR isolated, AC load receives 0V / 0A
+    const snapOff = engine.step([dcCtrl, ctrlSw, ssr, acMains, acChoke], conns);
+    expect(snapOff.componentStates.ssr_ac.energized).toBe(false);
+    expect(snapOff.componentStates.ssr_ac.rmsVoltage).toBe(0);
+    expect(snapOff.componentStates.l_load.currentA).toBeCloseTo(0, 3);
+
+    // 2. Close DC control switch (5V >= 3.0V) -> SSR conducts L1<->T1, passes 230V 50Hz to AC inductor!
+    ctrlSw.properties.actuated = true;
+    const snapOn = engine.step([dcCtrl, ctrlSw, ssr, acMains, acChoke], conns);
+    expect(snapOn.componentStates.ssr_ac.energized).toBe(true);
+    expect(snapOn.componentStates.ssr_ac.voltage).toBeCloseTo(5.0, 1);
+    expect(snapOn.componentStates.ssr_ac.rmsVoltage).toBeCloseTo(230, 0);
+    // Downstream inductor sees 50 Hz AC via conducting SSR -> XL ≈ 31.42 ohm, I ≈ 230 / 31.48 ≈ 7.31 A
+    expect(snapOn.componentStates.l_load.reactanceOhm).toBeCloseTo(31.42, 0);
+    expect(snapOn.componentStates.l_load.currentA).toBeCloseTo(230 / Math.hypot(2, 31.416), 1);
+    expect(snapOn.componentStates.ssr_ac.currentA).toBeCloseTo(snapOn.componentStates.l_load.currentA!, 1);
+
+    // 3. Open DC switch -> SSR turns OFF again; then use component interaction model to test gate manually
+    ctrlSw.properties.actuated = false;
+    engine.step([dcCtrl, ctrlSw, ssr, acMains, acChoke], conns);
+    const { nextProps, label } = FluidSimEngine.computeToggledProperties(ssr);
+    expect(nextProps.actuated).toBe(true);
+    expect(label).toContain('SSR');
+    ssr.properties = nextProps;
+
+    const snapTest = engine.step([dcCtrl, ctrlSw, ssr, acMains, acChoke], conns);
+    expect(snapTest.componentStates.ssr_ac.energized).toBe(true);
+    expect(snapTest.componentStates.l_load.energized).toBe(true);
+
+    // Toggle back to auto DC control -> turns OFF since ctrlSw is open
+    ssr.properties = FluidSimEngine.computeToggledProperties(ssr).nextProps;
+    const snapReleased = engine.step([dcCtrl, ctrlSw, ssr, acMains, acChoke], conns);
+    expect(snapReleased.componentStates.ssr_ac.energized).toBe(false);
+    expect(snapReleased.componentStates.l_load.currentA).toBeCloseTo(0, 3);
+  });
+
+  it('scales voltage and reflected current according to turns ratio on an Ideal Transformer with galvanic AC isolation', () => {
+    // 1. Pure helper validation
+    const helper = computeTransformerScaling(240, 100, 50, 2.0, 100);
+    expect(helper.voltageRatio).toBeCloseTo(0.5, 4);
+    expect(helper.currentRatio).toBeCloseTo(2.0, 4);
+    expect(helper.vSecondary).toBeCloseTo(120, 4);
+    expect(helper.iPrimary).toBeCloseTo(1.0, 4);
+
+    // 2. Step-down transformer (240V 50Hz -> 100:50 -> 120V across 60 ohm => Is = 2.0A, Ip = 1.0A)
+    const ac = comp('ac1', 'ac_source', { voltage: 240, freq_hz: 50, waveform: 'sine', running: true });
+    const ampPri = comp('a_pri', 'ammeter', { range_a: 20 });
+    const tx = comp('tx1', 'transformer', { primary_turns: 100, secondary_turns: 50, efficiency: 100 });
+    const ampSec = comp('a_sec', 'ammeter', { range_a: 20 });
+    const loadR = comp('r_sec', 'resistor', { resistance: 60, power_rating_w: 1000 });
+    const vmSec = comp('vm_sec', 'voltmeter', { range_v: 500 });
+
+    const connsStepDown = [
+      wire('p1', 'ac1', 'L', 'a_pri', '+'),
+      wire('p2', 'a_pri', '-', 'tx1', 'P1'),
+      wire('p3', 'tx1', 'P2', 'ac1', 'N'),
+      wire('s1', 'tx1', 'S1', 'a_sec', '+'),
+      wire('s2', 'a_sec', '-', 'r_sec', '1'),
+      wire('s3', 'r_sec', '2', 'tx1', 'S2'),
+      wire('v1', 'tx1', 'S1', 'vm_sec', '+'),
+      wire('v2', 'tx1', 'S2', 'vm_sec', '-'),
+    ];
+
+    const engineDown = new FluidSimEngine();
+    const snapDown = engineDown.step([ac, ampPri, tx, ampSec, loadR, vmSec], connsStepDown);
+    expect(snapDown.componentStates.tx1.energized).toBe(true);
+    expect(snapDown.componentStates.tx1.voltage).toBeCloseTo(240, 1);
+    expect(snapDown.componentStates.tx1.rmsVoltage).toBeCloseTo(120, 1);
+    expect(snapDown.componentStates.vm_sec.measuredValue).toBeCloseTo(120, 1);
+    expect(snapDown.componentStates.a_sec.measuredValue).toBeCloseTo(2.0, 2);
+    expect(snapDown.componentStates.a_pri.measuredValue).toBeCloseTo(1.0, 2);
+    expect(snapDown.componentStates.tx1.inputPowerW).toBeCloseTo(240, 1);
+    expect(snapDown.componentStates.tx1.outputPowerW).toBeCloseTo(240, 1);
+
+    // 3. Step-up transformer (120V 60Hz -> 100:200 -> 240V across 120 ohm => Is = 2.0A, Ip = 4.0A)
+    const acUp = comp('ac_up', 'ac_source', { voltage: 120, freq_hz: 60, waveform: 'sine', running: true });
+    const ampPriUp = comp('a_pri_up', 'ammeter', { range_a: 20 });
+    const txUp = comp('tx_up', 'transformer', { primary_turns: 100, secondary_turns: 200, efficiency: 100 });
+    const loadUp = comp('r_up', 'resistor', { resistance: 120, power_rating_w: 1000 });
+
+    const engineUp = new FluidSimEngine();
+    const snapUp = engineUp.step(
+      [acUp, ampPriUp, txUp, loadUp],
+      [
+        wire('u1', 'ac_up', 'L', 'a_pri_up', '+'),
+        wire('u2', 'a_pri_up', '-', 'tx_up', 'P1'),
+        wire('u3', 'tx_up', 'P2', 'ac_up', 'N'),
+        wire('u4', 'tx_up', 'S1', 'r_up', '1'),
+        wire('u5', 'r_up', '2', 'tx_up', 'S2'),
+      ]
+    );
+    expect(snapUp.componentStates.tx_up.rmsVoltage).toBeCloseTo(240, 1);
+    expect(snapUp.componentStates.r_up.currentA).toBeCloseTo(2.0, 2);
+    expect(snapUp.componentStates.a_pri_up.measuredValue).toBeCloseTo(4.0, 2);
+    expect(snapUp.componentStates.tx_up.inputPowerW).toBeCloseTo(480, 1);
+    expect(snapUp.componentStates.tx_up.outputPowerW).toBeCloseTo(480, 1);
+
+    // 4. Secondary inductive load inherits AC frequency through transformer
+    const txInd = comp('tx_l', 'transformer', { primary_turns: 100, secondary_turns: 50, efficiency: 100 });
+    const acInd = comp('ac_l', 'ac_source', { voltage: 100, freq_hz: 50, waveform: 'sine', running: true });
+    const secChoke = comp('l_sec', 'inductor', { inductance_mh: 100, dcr_ohm: 2 });
+    const engineInd = new FluidSimEngine();
+    const snapInd = engineInd.step(
+      [acInd, txInd, secChoke],
+      [
+        wire('il1', 'ac_l', 'L', 'tx_l', 'P1'),
+        wire('il2', 'tx_l', 'P2', 'ac_l', 'N'),
+        wire('il3', 'tx_l', 'S1', 'l_sec', '1'),
+        wire('il4', 'l_sec', '2', 'tx_l', 'S2'),
+      ]
+    );
+    expect(snapInd.componentStates.tx_l.rmsVoltage).toBeCloseTo(50, 1);
+    expect(snapInd.componentStates.l_sec.freqHz).toBe(50);
+    expect(snapInd.componentStates.l_sec.reactanceOhm).toBeCloseTo(31.42, 0);
+    expect(snapInd.componentStates.l_sec.currentA).toBeCloseTo(50 / Math.hypot(2, 31.416), 2);
+
+    // 5. DC excitation is galvanically isolated (0V output on steady DC)
+    const dcSrc = comp('dc_iso', 'dc_supply', { voltage: 24, running: true });
+    const txDc = comp('tx_dc', 'transformer', { primary_turns: 100, secondary_turns: 50, efficiency: 100 });
+    const loadDc = comp('r_dc', 'resistor', { resistance: 50 });
+    const engineDc = new FluidSimEngine();
+    const snapDc = engineDc.step(
+      [dcSrc, txDc, loadDc],
+      [
+        wire('d1', 'dc_iso', '+', 'tx_dc', 'P1'),
+        wire('d2', 'tx_dc', 'P2', 'dc_iso', '-'),
+        wire('d3', 'tx_dc', 'S1', 'r_dc', '1'),
+        wire('d4', 'r_dc', '2', 'tx_dc', 'S2'),
+      ]
+    );
+    expect(snapDc.componentStates.tx_dc.energized).toBe(false);
+    expect(snapDc.componentStates.tx_dc.rmsVoltage).toBe(0);
+    expect(snapDc.componentStates.r_dc.currentA).toBeCloseTo(0, 3);
+  });
+
+  it('models semiconductor diode symbols (ideal_diode, diode, schottky_diode, zener_diode) with ideal forward-bias conduction logic', () => {
+    // 1. Catalog Semiconductors verification
+    const semiIds = SYMBOL_LIST.filter((s) => s.category === 'Semiconductors').map((s) => s.id);
+    expect(semiIds).toContain('ideal_diode');
+    expect(semiIds).toContain('diode');
+    expect(semiIds).toContain('schottky_diode');
+    expect(semiIds).toContain('zener_diode');
+    expect(DIODE_TYPES.has('ideal_diode')).toBe(true);
+
+    // 2. Pure forward-bias evaluation helper
+    expect(evaluateIdealDiodeConduction(5, 0).forwardBiased).toBe(true);
+    expect(evaluateIdealDiodeConduction(0.05, 0).forwardBiased).toBe(true);
+    expect(evaluateIdealDiodeConduction(0, 0).forwardBiased).toBe(false);
+    expect(evaluateIdealDiodeConduction(-5, 0).forwardBiased).toBe(false);
+
+    // 3. Ideal Diode conducts with 0V forward drop even at 0.2V (where 0.7V Si & 0.3V Schottky block)
+    const lowSrc = comp('dc_low', 'dc_supply', { voltage: 0.2, running: true });
+    const dIdealLow = comp('d_id', 'ideal_diode', { vf: 0, max_current_a: 20 });
+    const dSiLow = comp('d_si', 'diode', { vf: 0.7, max_current_a: 10 });
+    const dSchLow = comp('d_sch', 'schottky_diode', { vf: 0.3, max_current_a: 15 });
+    const rId = comp('r_id', 'resistor', { resistance: 10 });
+    const rSi = comp('r_si', 'resistor', { resistance: 10 });
+    const rSch = comp('r_sch', 'resistor', { resistance: 10 });
+    const gnd = comp('g_semi', 'ground', {});
+
+    const lowSnap = new FluidSimEngine().step(
+      [lowSrc, dIdealLow, dSiLow, dSchLow, rId, rSi, rSch, gnd],
+      [
+        wire('l1', 'dc_low', '+', 'd_id', 'A'),
+        wire('l2', 'd_id', 'K', 'r_id', '1'),
+        wire('l3', 'r_id', '2', 'g_semi', 'G'),
+        wire('l4', 'dc_low', '+', 'd_si', 'A'),
+        wire('l5', 'd_si', 'K', 'r_si', '1'),
+        wire('l6', 'r_si', '2', 'g_semi', 'G'),
+        wire('l7', 'dc_low', '+', 'd_sch', 'A'),
+        wire('l8', 'd_sch', 'K', 'r_sch', '1'),
+        wire('l9', 'r_sch', '2', 'g_semi', 'G'),
+        wire('l10', 'dc_low', '-', 'g_semi', 'G'),
+      ]
+    );
+    expect(lowSnap.componentStates.d_id.energized).toBe(true);
+    expect(lowSnap.componentStates.r_id.voltage).toBeCloseTo(0.2, 2);
+    expect(lowSnap.componentStates.r_id.currentA).toBeCloseTo(0.02, 3);
+    expect(lowSnap.componentStates.d_si.energized).toBe(false);
+    expect(lowSnap.componentStates.r_si.currentA).toBeCloseTo(0, 3);
+    expect(lowSnap.componentStates.d_sch.energized).toBe(false);
+    expect(lowSnap.componentStates.r_sch.currentA).toBeCloseTo(0, 3);
+
+    // 4. Diode ORing gate (12V vs 5V into shared 100 ohm load): 12V diode conducts, 5V diode reverse-blocks
+    const v12 = comp('v12', 'dc_supply', { voltage: 12, running: true });
+    const v5 = comp('v5', 'dc_supply', { voltage: 5, running: true });
+    const dOr1 = comp('dor1', 'ideal_diode', {});
+    const dOr2 = comp('dor2', 'ideal_diode', {});
+    const rOr = comp('ror', 'resistor', { resistance: 100 });
+    const gOr = comp('gor', 'ground', {});
+
+    const orSnap = new FluidSimEngine().step(
+      [v12, v5, dOr1, dOr2, rOr, gOr],
+      [
+        wire('o1', 'v12', '+', 'dor1', 'A'),
+        wire('o2', 'dor1', 'K', 'ror', '1'),
+        wire('o3', 'v5', '+', 'dor2', 'A'),
+        wire('o4', 'dor2', 'K', 'ror', '1'),
+        wire('o5', 'ror', '2', 'gor', 'G'),
+        wire('o6', 'v12', '-', 'gor', 'G'),
+        wire('o7', 'v5', '-', 'gor', 'G'),
+      ]
+    );
+    expect(orSnap.componentStates.dor1.energized).toBe(true);
+    expect(orSnap.componentStates.dor2.energized).toBe(false);
+    expect(orSnap.componentStates.ror.voltage).toBeCloseTo(12, 1);
+    expect(orSnap.componentStates.ror.currentA).toBeCloseTo(0.12, 2);
+
+    // 5. Zener Diode reverse voltage clamp (24V -> 100 ohm -> Zener 5.1V K->A -> GND)
+    const vZin = comp('vzin', 'dc_supply', { voltage: 24, running: true });
+    const rSer = comp('rser', 'resistor', { resistance: 100 });
+    const zener = comp('dz', 'zener_diode', { vf: 0.7, vz: 5.1, max_current_a: 5 });
+    const vmZ = comp('vmz', 'voltmeter', { range_v: 50 });
+    const gZ = comp('gz', 'ground', {});
+
+    const zSnap = new FluidSimEngine().step(
+      [vZin, rSer, zener, vmZ, gZ],
+      [
+        wire('z1', 'vzin', '+', 'rser', '1'),
+        wire('z2', 'rser', '2', 'dz', 'K'),
+        wire('z3', 'dz', 'A', 'gz', 'G'),
+        wire('z4', 'vzin', '-', 'gz', 'G'),
+        wire('z5', 'dz', 'K', 'vmz', '+'),
+        wire('z6', 'dz', 'A', 'vmz', '-'),
+      ]
+    );
+    expect(zSnap.componentStates.dz.energized).toBe(true);
+    expect(zSnap.componentStates.vmz.measuredValue).toBeCloseTo(5.1, 0);
+    expect(zSnap.componentStates.dz.currentA).toBeCloseTo((24 - 5.1) / 100, 1);
   });
 });

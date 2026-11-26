@@ -129,7 +129,11 @@ export function parseCtFile(
       };
     }
     const lines = trimmed.split(/\r?\n/);
-    let mode: SimMode = /pneumatic/i.test(trimmed) ? 'pneumatic' : 'hydraulic';
+    let mode: SimMode = /pneumatic/i.test(trimmed)
+      ? 'pneumatic'
+      : /electrical/i.test(trimmed)
+        ? 'electrical'
+        : 'hydraulic';
     const components: CircuitComponent[] = [];
     const rawLinks: Array<{ from: string; fromPort: string; to: string; toPort: string }> = [];
 
@@ -188,8 +192,9 @@ export function parseCtFile(
       const v = line.slice(eq + 1).trim();
 
       if (section === 'fluidsim' || section === 'circuit') {
-        if (k === 'mode' && (v.toLowerCase() === 'pneumatic' || v.toLowerCase() === 'hydraulic')) {
-          mode = v.toLowerCase() as SimMode;
+        const lowerMode = v.toLowerCase();
+        if (k === 'mode' && (lowerMode === 'pneumatic' || lowerMode === 'hydraulic' || lowerMode === 'electrical')) {
+          mode = lowerMode as SimMode;
         }
       } else if (section.startsWith('component')) {
         if (k === 'id') curComp.id = v;

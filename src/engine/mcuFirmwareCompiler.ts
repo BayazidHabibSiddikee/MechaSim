@@ -1,0 +1,1534 @@
+import type { McuBoardType } from './mcuEngine';
+
+export interface McuFirmwareDiagnostic {
+  line: number;
+  message: string;
+}
+
+export interface McuSketchPreset {
+  id: string;
+  label: string;
+  description: string;
+  filename: string;
+  code: string;
+}
+
+export type McuPinModeSetting = 'INPUT' | 'INPUT_PULLUP' | 'OUTPUT';
+
+export interface McuVmState {
+  vars: Record<string, number | boolean | string>;
+  pinModes: Record<string, McuPinModeSetting>;
+  outputs: Record<string, boolean>;
+  analogOutputs: Record<string, number>;
+  pc: number;
+  setupDone: boolean;
+  waitUntilMs: number;
+  booted: boolean;
+  revision: number;
+  serialBuffer: string;
+  consoleLines: string[];
+}
+
+export interface CompiledMcuProgram {
+  boardType: McuBoardType;
+  setupInstrs: IrInstr[];
+  loopInstrs: IrInstr[];
+  defines: Record<string, number | boolean | string>;
+  programBytes: number;
+  sramBytes: number;
+}
+
+export interface McuCompileResult {
+  ok: boolean;
+  errors: McuFirmwareDiagnostic[];
+  warnings: string[];
+  programBytes: number;
+  sramBytes: number;
+  maxFlashBytes: number;
+  maxSramBytes: number;
+  program: CompiledMcuProgram | null;
+}
+
+interface BoardCompilerProfile {
+  maxFlashBytes: number;
+  maxSramBytes: number;
+  adcMax: number;
+  logicVoltage: number;
+  logicHighThresholdV: number;
+  ledPin: string;
+  inputPins: readonly string[];
+  outputPins: readonly string[];
+  pinAliases: Record<string, string>;
+}
+
+const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
+  mcu_arduino: {
+    maxFlashBytes: 32256,
+    maxSramBytes: 2048,
+    adcMax: 1023,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'D4', 'D5'],
+    outputPins: ['D8', 'D9', 'D10', 'D11', 'D13'],
+    pinAliases: {
+      D2: 'D2',
+      '2': 'D2',
+      A0: 'D2',
+      D3: 'D3',
+      '3': 'D3',
+      A1: 'D3',
+      D4: 'D4',
+      '4': 'D4',
+      A2: 'D4',
+      D5: 'D5',
+      '5': 'D5',
+      A3: 'D5',
+      D8: 'D8',
+      '8': 'D8',
+      D9: 'D9',
+      '9': 'D9',
+      D10: 'D10',
+      '10': 'D10',
+      D11: 'D11',
+      '11': 'D11',
+      D13: 'D13',
+      '13': 'D13',
+      LED_BUILTIN: 'D13',
+    },
+  },
+  esp32_devkit: {
+    maxFlashBytes: 1310720,
+    maxSramBytes: 327680,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'GPIO2',
+    inputPins: ['GPIO4', 'GPIO5', 'GPIO13', 'GPIO14'],
+    outputPins: ['GPIO12', 'GPIO18', 'GPIO19', 'GPIO21', 'GPIO2'],
+    pinAliases: {
+      GPIO4: 'GPIO4',
+      '4': 'GPIO4',
+      A0: 'GPIO4',
+      GPIO5: 'GPIO5',
+      '5': 'GPIO5',
+      A1: 'GPIO5',
+      GPIO13: 'GPIO13',
+      '13': 'GPIO13',
+      A2: 'GPIO13',
+      GPIO14: 'GPIO14',
+      '14': 'GPIO14',
+      A3: 'GPIO14',
+      GPIO12: 'GPIO12',
+      '12': 'GPIO12',
+      GPIO18: 'GPIO18',
+      '18': 'GPIO18',
+      GPIO19: 'GPIO19',
+      '19': 'GPIO19',
+      GPIO21: 'GPIO21',
+      '21': 'GPIO21',
+      GPIO2: 'GPIO2',
+      '2': 'GPIO2',
+      LED_BUILTIN: 'GPIO2',
+    },
+  },
+  stm32_nucleo: {
+    maxFlashBytes: 524288,
+    maxSramBytes: 131072,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'PC13',
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PB0', 'PB1', 'PB2', 'PB3', 'PC13'],
+    pinAliases: {
+      PA0: 'PA0',
+      A0: 'PA0',
+      '0': 'PA0',
+      PA1: 'PA1',
+      A1: 'PA1',
+      '1': 'PA1',
+      PA2: 'PA2',
+      A2: 'PA2',
+      '2': 'PA2',
+      PA3: 'PA3',
+      A3: 'PA3',
+      '3': 'PA3',
+      PB0: 'PB0',
+      D8: 'PB0',
+      '8': 'PB0',
+      PB1: 'PB1',
+      D9: 'PB1',
+      '9': 'PB1',
+      PB2: 'PB2',
+      D10: 'PB2',
+      '10': 'PB2',
+      PB3: 'PB3',
+      D11: 'PB3',
+      '11': 'PB3',
+      PC13: 'PC13',
+      D13: 'PC13',
+      '13': 'PC13',
+      LED_BUILTIN: 'PC13',
+      USER_LED: 'PC13',
+    },
+  },
+};
+
+export function resolveMcuPinAlias(rawPin: string | number, boardType: McuBoardType): string | null {
+  const profile = BOARD_PROFILES[boardType];
+  const key = String(rawPin).trim().toUpperCase();
+  return profile.pinAliases[key] ?? null;
+}
+
+export const MCU_SKETCH_PRESETS: Record<McuBoardType, McuSketchPreset[]> = {
+  mcu_arduino: [
+    {
+      id: 'blink_serial',
+      label: 'Blink & Serial Monitor (ATmega328P)',
+      description: 'Toggles D8 + onboard LED D13 every 500ms with Serial telemetry',
+      filename: 'arduino_blink.ino',
+      code: `// Arduino Uno (ATmega328P) — Blink + Serial Heartbeat
+#define RELAY_OUT D8
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(RELAY_OUT, OUTPUT);
+  pinMode(LED_BUILTIN, OUTPUT);
+  Serial.println("ATmega328P Boot OK");
+}
+
+void loop() {
+  digitalWrite(RELAY_OUT, HIGH);
+  digitalWrite(LED_BUILTIN, HIGH);
+  Serial.println("OUT D8 = HIGH (5.0V)");
+  delay(500);
+
+  digitalWrite(RELAY_OUT, LOW);
+  digitalWrite(LED_BUILTIN, LOW);
+  Serial.println("OUT D8 = LOW (0.0V)");
+  delay(500);
+}`,
+    },
+    {
+      id: 'button_latch',
+      label: 'Start/Stop Button Latch',
+      description: 'D2 starts & latches D8 + D13; D3 resets; D4 mirrors to D9',
+      filename: 'arduino_latch.ino',
+      code: `// Start / Stop Industrial Latch on ATmega328P
+bool latched = false;
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D4, INPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  if (digitalRead(D3) == HIGH) {
+    if (latched) Serial.println("STOP -> Latch Reset");
+    latched = false;
+  } else if (digitalRead(D2) == HIGH) {
+    if (!latched) Serial.println("START -> Latch Engaged");
+    latched = true;
+  }
+
+  digitalWrite(D8, latched);
+  digitalWrite(D13, latched);
+  digitalWrite(D9, digitalRead(D4));
+}`,
+    },
+    {
+      id: 'pwm_dimmer',
+      label: 'PWM LED Ramp & Sequencer',
+      description: 'Smoothly ramps D9 PWM duty cycle and drives D10 threshold',
+      filename: 'arduino_pwm_ramp.ino',
+      code: `// PWM Output Ramp on D9 + Status LED D13
+int duty = 0;
+int step = 15;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(D9, OUTPUT);
+  pinMode(D10, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  analogWrite(D9, duty);
+  digitalWrite(D10, duty > 128);
+  digitalWrite(D13, duty > 128);
+  Serial.print("PWM Duty = ");
+  Serial.println(duty);
+
+  duty += step;
+  if (duty >= 255 || duty <= 0) {
+    step = -step;
+  }
+  delay(100);
+}`,
+    },
+  ],
+  esp32_devkit: [
+    {
+      id: 'esp_blink_relay',
+      label: 'ESP32 Dual-Relay Sequencer',
+      description: 'Alternates GPIO12 & GPIO18 relays and flashes onboard GPIO2 LED',
+      filename: 'esp32_sequencer.ino',
+      code: `// ESP32-WROOM-32 — Dual Channel Relay Sequencer
+#include <Arduino.h>
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO4, INPUT);
+  pinMode(GPIO12, OUTPUT);
+  pinMode(GPIO18, OUTPUT);
+  pinMode(GPIO2, OUTPUT);
+  Serial.println("ESP32 LX6 Ready @ 240MHz");
+}
+
+void loop() {
+  if (digitalRead(GPIO4) == HIGH) {
+    digitalWrite(GPIO12, HIGH);
+    digitalWrite(GPIO18, LOW);
+    digitalWrite(GPIO2, HIGH);
+    Serial.println("GPIO4 Active -> CH1 ON");
+    delay(400);
+
+    digitalWrite(GPIO12, LOW);
+    digitalWrite(GPIO18, HIGH);
+    digitalWrite(GPIO2, LOW);
+    Serial.println("GPIO4 Active -> CH2 ON");
+    delay(400);
+  } else {
+    digitalWrite(GPIO12, HIGH);
+    digitalWrite(GPIO18, LOW);
+    digitalWrite(GPIO2, HIGH);
+    delay(500);
+    digitalWrite(GPIO12, LOW);
+    digitalWrite(GPIO2, LOW);
+    delay(500);
+  }
+}`,
+    },
+    {
+      id: 'esp_sensor_interlock',
+      label: 'ESP32 Sensor & Timeout Interlock',
+      description: 'Reads GPIO4/GPIO5 inputs and engages GPIO12 + GPIO19 alarm',
+      filename: 'esp32_interlock.ino',
+      code: `// ESP32 Industrial Sensor Interlock with millis()
+unsigned long lastLog = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO4, INPUT);
+  pinMode(GPIO5, INPUT);
+  pinMode(GPIO12, OUTPUT);
+  pinMode(GPIO18, OUTPUT);
+  pinMode(GPIO19, OUTPUT);
+  pinMode(GPIO2, OUTPUT);
+}
+
+void loop() {
+  int startIn = digitalRead(GPIO4);
+  int faultIn = digitalRead(GPIO5);
+
+  if (faultIn == HIGH) {
+    digitalWrite(GPIO12, LOW);
+    digitalWrite(GPIO18, LOW);
+    digitalWrite(GPIO19, HIGH);
+    digitalWrite(GPIO2, HIGH);
+  } else {
+    digitalWrite(GPIO19, LOW);
+    digitalWrite(GPIO12, startIn);
+    digitalWrite(GPIO18, startIn);
+    digitalWrite(GPIO2, startIn);
+  }
+
+  if (millis() - lastLog >= 1000) {
+    lastLog = millis();
+    Serial.print("Start=");
+    Serial.print(startIn);
+    Serial.print(" Fault=");
+    Serial.println(faultIn);
+  }
+}`,
+    },
+  ],
+  stm32_nucleo: [
+    {
+      id: 'stm32_blink_ctrl',
+      label: 'STM32F4 Nucleo Control Loop',
+      description: 'Monitors PA0–PA1 and sequences PB0/PB1 + PC13 USER LED',
+      filename: 'stm32_control.cpp',
+      code: `// STM32F4 Nucleo — Deterministic I/O & LED Sequence
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PC13, OUTPUT);
+  Serial.println("STM32F4 Cortex-M4F Initialized");
+}
+
+void loop() {
+  if (digitalRead(PA1) == HIGH) {
+    digitalWrite(PB0, LOW);
+    digitalWrite(PB1, HIGH);
+    digitalWrite(PC13, HIGH);
+    Serial.println("PA1 Override -> PB1 HIGH");
+    delay(250);
+  } else {
+    bool req = digitalRead(PA0);
+    digitalWrite(PB0, req);
+    digitalWrite(PB1, LOW);
+    digitalWrite(PC13, !digitalRead(PC13));
+    delay(400);
+  }
+}`,
+    },
+    {
+      id: 'stm32_adc_pwm',
+      label: 'STM32 12-bit ADC to PWM Drive',
+      description: 'Maps PA0 12-bit ADC reading (0..4095) onto PB0 PWM output',
+      filename: 'stm32_adc_pwm.cpp',
+      code: `// STM32F4 12-bit ADC -> 8-bit PWM Converter
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PC13, OUTPUT);
+}
+
+void loop() {
+  int rawAdc = analogRead(PA0);
+  int pwm = map(rawAdc, 0, 4095, 0, 255);
+  analogWrite(PB0, pwm);
+  digitalWrite(PC13, pwm > 120);
+  Serial.print("ADC=");
+  Serial.print(rawAdc);
+  Serial.print(" -> PWM=");
+  Serial.println(pwm);
+  delay(200);
+}`,
+    },
+  ],
+};
+
+// ---------------- TOKENIZER ----------------
+
+type TokenKind = 'ident' | 'number' | 'string' | 'op' | 'punct';
+
+interface Token {
+  kind: TokenKind;
+  value: string;
+  line: number;
+}
+
+const TWO_CHAR_OPS = new Set([
+  '==',
+  '!=',
+  '<=',
+  '>=',
+  '&&',
+  '||',
+  '++',
+  '--',
+  '+=',
+  '-=',
+  '*=',
+  '/=',
+  '<<',
+  '>>',
+]);
+
+function preprocessAndTokenize(
+  source: string
+): {
+  tokens: Token[];
+  defines: Record<string, number | boolean | string>;
+  errors: McuFirmwareDiagnostic[];
+} {
+  const errors: McuFirmwareDiagnostic[] = [];
+  const defines: Record<string, number | boolean | string> = {};
+
+  // Strip /* ... */ block comments while preserving newline count so line numbers remain exact
+  let cleaned = '';
+  let i = 0;
+  let line = 1;
+  while (i < source.length) {
+    if (source[i] === '/' && source[i + 1] === '*') {
+      i += 2;
+      while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) {
+        if (source[i] === '\n') {
+          cleaned += '\n';
+          line++;
+        }
+        i++;
+      }
+      if (i >= source.length) {
+        errors.push({ line, message: 'Unterminated /* block comment' });
+        break;
+      }
+      i += 2;
+      cleaned += ' ';
+    } else if (source[i] === '/' && source[i + 1] === '/') {
+      while (i < source.length && source[i] !== '\n') i++;
+    } else if (source[i] === '"') {
+      cleaned += source[i++];
+      while (i < source.length && source[i] !== '"' && source[i] !== '\n') {
+        if (source[i] === '\\' && i + 1 < source.length) {
+          cleaned += source[i++];
+        }
+        cleaned += source[i++];
+      }
+      if (i < source.length && source[i] === '"') {
+        cleaned += source[i++];
+      } else {
+        errors.push({ line, message: 'Unterminated string literal' });
+      }
+    } else {
+      if (source[i] === '\n') line++;
+      cleaned += source[i++];
+    }
+  }
+
+  // Handle #include and #define directives per line
+  const rawLines = cleaned.split(/\r?\n/);
+  const bodyLines: string[] = [];
+  rawLines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+    const ln = idx + 1;
+    if (trimmed.startsWith('#')) {
+      const defMatch = /^#define\s+([A-Za-z_]\w*)\s+(.+)$/.exec(trimmed);
+      if (defMatch) {
+        const [, name, valRaw] = defMatch;
+        const v = valRaw.trim();
+        if (/^-?\d+(\.\d+)?$/.test(v)) {
+          defines[name] = Number(v);
+        } else if (v === 'true' || v === 'HIGH') {
+          defines[name] = name === 'HIGH' ? 1 : true;
+        } else if (v === 'false' || v === 'LOW') {
+          defines[name] = 0;
+        } else if (/^".*"$/.test(v)) {
+          defines[name] = v.slice(1, -1);
+        } else {
+          defines[name] = v;
+        }
+      } else if (!/^#(include|pragma|ifdef|ifndef|endif)/.test(trimmed)) {
+        errors.push({ line: ln, message: `Unsupported preprocessor directive "${trimmed}"` });
+      }
+      bodyLines.push('');
+    } else {
+      bodyLines.push(rawLine);
+    }
+  });
+
+  const code = bodyLines.join('\n');
+  const tokens: Token[] = [];
+  let idx = 0;
+  line = 1;
+
+  while (idx < code.length) {
+    const ch = code[idx];
+    if (ch === '\n') {
+      line++;
+      idx++;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      idx++;
+      continue;
+    }
+    if (ch === '"') {
+      const startLine = line;
+      idx++;
+      let str = '';
+      while (idx < code.length && code[idx] !== '"' && code[idx] !== '\n') {
+        if (code[idx] === '\\' && idx + 1 < code.length) {
+          const esc = code[idx + 1];
+          str += esc === 'n' ? '\n' : esc === 't' ? '\t' : esc;
+          idx += 2;
+        } else {
+          str += code[idx++];
+        }
+      }
+      if (code[idx] === '"') idx++;
+      tokens.push({ kind: 'string', value: str, line: startLine });
+      continue;
+    }
+    if (ch === "'") {
+      const startLine = line;
+      idx++;
+      let c = '';
+      while (idx < code.length && code[idx] !== "'" && code[idx] !== '\n') {
+        c += code[idx++];
+      }
+      if (code[idx] === "'") idx++;
+      tokens.push({ kind: 'number', value: String(c.charCodeAt(0) || 0), line: startLine });
+      continue;
+    }
+    if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(code[idx + 1] ?? ''))) {
+      const start = idx;
+      if (ch === '0' && (code[idx + 1] === 'x' || code[idx + 1] === 'X')) {
+        idx += 2;
+        while (idx < code.length && /[0-9a-fA-F]/.test(code[idx])) idx++;
+        tokens.push({ kind: 'number', value: String(Number.parseInt(code.slice(start, idx), 16)), line });
+        continue;
+      }
+      while (idx < code.length && /[0-9.]/.test(code[idx])) idx++;
+      if (code[idx] === 'UL' || code[idx] === 'L' || code[idx] === 'f') idx++;
+      tokens.push({ kind: 'number', value: code.slice(start, idx), line });
+      continue;
+    }
+    if (/[A-Za-z_]/.test(ch)) {
+      const start = idx;
+      while (idx < code.length && /[A-Za-z0-9_]/.test(code[idx])) idx++;
+      const ident = code.slice(start, idx);
+      if (defines[ident] !== undefined) {
+        const defVal = defines[ident];
+        if (typeof defVal === 'number') {
+          tokens.push({ kind: 'number', value: String(defVal), line });
+        } else if (typeof defVal === 'boolean') {
+          tokens.push({ kind: 'ident', value: defVal ? 'true' : 'false', line });
+        } else {
+          tokens.push({ kind: 'ident', value: String(defVal), line });
+        }
+      } else {
+        tokens.push({ kind: 'ident', value: ident, line });
+      }
+      continue;
+    }
+    const two = code.slice(idx, idx + 2);
+    if (TWO_CHAR_OPS.has(two)) {
+      tokens.push({ kind: 'op', value: two, line });
+      idx += 2;
+      continue;
+    }
+    if ('+-*/%<>=!&|^~?:'.includes(ch)) {
+      tokens.push({ kind: 'op', value: ch, line });
+      idx++;
+      continue;
+    }
+    if ('(){}[];,.'.includes(ch)) {
+      tokens.push({ kind: 'punct', value: ch, line });
+      idx++;
+      continue;
+    }
+    errors.push({ line, message: `Unexpected character "${ch}"` });
+    idx++;
+  }
+
+  return { tokens, defines, errors };
+}
+
+// ---------------- AST & IR COMPILER ----------------
+
+type ExprNode =
+  | { kind: 'lit'; value: number | boolean | string }
+  | { kind: 'var'; name: string }
+  | { kind: 'unary'; op: string; expr: ExprNode }
+  | { kind: 'update'; op: '++' | '--'; name: string; prefix: boolean }
+  | { kind: 'binary'; op: string; left: ExprNode; right: ExprNode }
+  | { kind: 'ternary'; cond: ExprNode; whenTrue: ExprNode; whenFalse: ExprNode }
+  | { kind: 'call'; callee: string; args: ExprNode[]; line: number }
+  | { kind: 'assign'; name: string; op: string; expr: ExprNode };
+
+type IrInstr =
+  | { op: 'EXPR'; expr: ExprNode }
+  | { op: 'JUMP'; target: number }
+  | { op: 'JUMP_IF_FALSE'; cond: ExprNode; target: number }
+  | { op: 'DELAY'; msExpr: ExprNode };
+
+const C_TYPE_KEYWORDS = new Set([
+  'void',
+  'int',
+  'long',
+  'short',
+  'float',
+  'double',
+  'bool',
+  'boolean',
+  'byte',
+  'char',
+  'uint8_t',
+  'uint16_t',
+  'uint32_t',
+  'int8_t',
+  'int16_t',
+  'int32_t',
+  'unsigned',
+  'signed',
+  'const',
+  'static',
+  'String',
+]);
+
+class FirmwareParser {
+  private pos = 0;
+  public errors: McuFirmwareDiagnostic[] = [];
+  public warnings: string[] = [];
+
+  constructor(private tokens: Token[]) {}
+
+  private peek(offset = 0): Token | undefined {
+    return this.tokens[this.pos + offset];
+  }
+
+  private next(): Token | undefined {
+    return this.tokens[this.pos++];
+  }
+
+  private match(val: string): boolean {
+    if (this.peek()?.value === val) {
+      this.pos++;
+      return true;
+    }
+    return false;
+  }
+
+  private expect(val: string, msg?: string): Token | undefined {
+    const t = this.peek();
+    if (t?.value === val) {
+      this.pos++;
+      return t;
+    }
+    const line = t?.line ?? this.tokens[this.tokens.length - 1]?.line ?? 1;
+    this.errors.push({
+      line,
+      message: msg ?? `Expected "${val}"${t ? ` near "${t.value}"` : ' at end of file'}`,
+    });
+    return undefined;
+  }
+
+  private isTypeStart(): boolean {
+    const t = this.peek();
+    return Boolean(t && t.kind === 'ident' && C_TYPE_KEYWORDS.has(t.value));
+  }
+
+  private skipTypeSpecifiers(): string {
+    let last = '';
+    while (this.isTypeStart()) {
+      last = this.next()!.value;
+    }
+    return last;
+  }
+
+  parseProgram(): {
+    globalDecls: ExprNode[];
+    setupInstrs: IrInstr[];
+    loopInstrs: IrInstr[];
+  } {
+    const globalDecls: ExprNode[] = [];
+    const setupInstrs: IrInstr[] = [];
+    const loopInstrs: IrInstr[] = [];
+    let foundSetup = false;
+    let foundLoop = false;
+
+    while (this.pos < this.tokens.length) {
+      const startPos = this.pos;
+      if (this.isTypeStart()) {
+        const typeSaved = this.pos;
+        const typeTok = this.skipTypeSpecifiers();
+        const nameTok = this.peek();
+        if (!nameTok || nameTok.kind !== 'ident') {
+          this.errors.push({
+            line: nameTok?.line ?? this.peek(-1)?.line ?? 1,
+            message: `Expected identifier after type "${typeTok}"`,
+          });
+          this.pos++;
+          continue;
+        }
+
+        // Function definition: type name(...) { ... }
+        if (this.peek(1)?.value === '(') {
+          this.next(); // consume fn name
+          this.expect('(');
+          while (this.pos < this.tokens.length && this.peek()?.value !== ')') {
+            this.next();
+          }
+          this.expect(')', 'Unclosed parameter list "("');
+          if (this.peek()?.value === ';') {
+            this.next(); // forward declaration
+            continue;
+          }
+          const body = this.parseBlock();
+          if (nameTok.value === 'setup') {
+            foundSetup = true;
+            setupInstrs.push(...body);
+          } else if (nameTok.value === 'loop') {
+            foundLoop = true;
+            loopInstrs.push(...body);
+          } else {
+            this.warnings.push(`Helper function "${nameTok.value}()" parsed (inline setup/loop recommended).`);
+          }
+          continue;
+        }
+
+        // Global variable declaration
+        this.pos = typeSaved;
+        const decl = this.parseVarDecl();
+        if (decl) globalDecls.push(decl);
+        this.expect(';', 'Missing ";" after variable declaration');
+        continue;
+      }
+
+      // Unexpected top-level statement outside setup/loop
+      const t = this.peek()!;
+      this.errors.push({
+        line: t.line,
+        message: `Unexpected top-level token "${t.value}". Place executable statements inside setup() or loop().`,
+      });
+      this.pos++;
+      if (this.pos === startPos) this.pos++;
+    }
+
+    if (!foundSetup && !foundLoop && this.errors.length === 0) {
+      this.errors.push({
+        line: 1,
+        message: 'Sketch must define void setup() and/or void loop().',
+      });
+    } else if (!foundLoop && this.errors.length === 0) {
+      this.warnings.push('No void loop() defined — firmware will run setup() once.');
+    }
+
+    return { globalDecls, setupInstrs, loopInstrs };
+  }
+
+  private parseVarDecl(): ExprNode | null {
+    const typeName = this.skipTypeSpecifiers();
+    const idTok = this.peek();
+    if (!idTok || idTok.kind !== 'ident') {
+      this.errors.push({
+        line: idTok?.line ?? 1,
+        message: `Expected variable name after "${typeName}"`,
+      });
+      return null;
+    }
+    this.next();
+    // Optional array size suffix e.g. int pins[4]
+    if (this.match('[')) {
+      while (this.pos < this.tokens.length && this.peek()?.value !== ']') this.next();
+      this.match(']');
+    }
+    if (this.match('=')) {
+      const initExpr = this.parseExpression();
+      return { kind: 'assign', name: idTok.value, op: '=', expr: initExpr };
+    }
+    const defaultVal: number | boolean | string =
+      typeName === 'bool' || typeName === 'boolean'
+        ? false
+        : typeName === 'String'
+          ? ''
+          : 0;
+    return { kind: 'assign', name: idTok.value, op: '=', expr: { kind: 'lit', value: defaultVal } };
+  }
+
+  private parseBlock(): IrInstr[] {
+    if (!this.expect('{', 'Expected "{" to open block')) {
+      return [];
+    }
+    const instrs: IrInstr[] = [];
+    while (this.pos < this.tokens.length && this.peek()?.value !== '}') {
+      const before = this.pos;
+      instrs.push(...this.parseStatement());
+      if (this.pos === before) this.pos++;
+    }
+    this.expect('}', 'Expected "}" to close block');
+    return instrs;
+  }
+
+  private parseStatement(breakPatches?: number[], continuePatches?: number[]): IrInstr[] {
+    const t = this.peek();
+    if (!t) return [];
+
+    if (t.value === ';') {
+      this.next();
+      return [];
+    }
+    if (t.value === '{') {
+      return this.parseBlock();
+    }
+    if (t.kind === 'ident' && t.value === 'if') {
+      this.next();
+      this.expect('(');
+      const cond = this.parseExpression();
+      this.expect(')');
+      const thenBranch = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement(breakPatches, continuePatches);
+      const elseBranch =
+        this.peek()?.value === 'else'
+          ? (this.next(),
+            this.peek()?.value === '{'
+              ? this.parseBlock()
+              : this.parseStatement(breakPatches, continuePatches))
+          : [];
+
+      const out: IrInstr[] = [];
+      if (elseBranch.length === 0) {
+        const jFalseIdx = out.length;
+        out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
+        out.push(...thenBranch);
+        out[jFalseIdx] = { op: 'JUMP_IF_FALSE', cond, target: out.length };
+      } else {
+        const jFalseIdx = out.length;
+        out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
+        out.push(...thenBranch);
+        const jEndIdx = out.length;
+        out.push({ op: 'JUMP', target: 0 });
+        out[jFalseIdx] = { op: 'JUMP_IF_FALSE', cond, target: out.length };
+        out.push(...elseBranch);
+        out[jEndIdx] = { op: 'JUMP', target: out.length };
+      }
+      return out;
+    }
+
+    if (t.kind === 'ident' && t.value === 'while') {
+      this.next();
+      this.expect('(');
+      const cond = this.parseExpression();
+      this.expect(')');
+      const localBreaks: number[] = [];
+      const localContinues: number[] = [];
+      const body = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement(localBreaks, localContinues);
+      const out: IrInstr[] = [];
+      out.push({ op: 'JUMP_IF_FALSE', cond, target: 1 + body.length + 1 });
+      out.push(...body);
+      out.push({ op: 'JUMP', target: 0 });
+      return out;
+    }
+
+    if (t.kind === 'ident' && t.value === 'for') {
+      this.next();
+      this.expect('(');
+      const initInstrs: IrInstr[] = [];
+      if (this.peek()?.value !== ';') {
+        if (this.isTypeStart()) {
+          const decl = this.parseVarDecl();
+          if (decl) initInstrs.push({ op: 'EXPR', expr: decl });
+        } else {
+          initInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
+        }
+      }
+      this.expect(';');
+      const cond: ExprNode =
+        this.peek()?.value !== ';' ? this.parseExpression() : { kind: 'lit', value: true };
+      this.expect(';');
+      const stepInstrs: IrInstr[] = [];
+      if (this.peek()?.value !== ')') {
+        stepInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
+      }
+      this.expect(')');
+      const body = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement();
+
+      const out: IrInstr[] = [...initInstrs];
+      const condIdx = out.length;
+      const exitTarget = condIdx + 1 + body.length + stepInstrs.length + 1;
+      out.push({ op: 'JUMP_IF_FALSE', cond, target: exitTarget });
+      out.push(...body);
+      out.push(...stepInstrs);
+      out.push({ op: 'JUMP', target: condIdx });
+      return out;
+    }
+
+    if (t.kind === 'ident' && t.value === 'return') {
+      this.next();
+      if (this.peek()?.value !== ';') {
+        this.parseExpression();
+      }
+      this.expect(';');
+      return [{ op: 'JUMP', target: 999999 }];
+    }
+
+    if (this.isTypeStart()) {
+      const decl = this.parseVarDecl();
+      this.expect(';', 'Missing ";" after declaration');
+      return decl ? [{ op: 'EXPR', expr: decl }] : [];
+    }
+
+    const expr = this.parseExpression();
+    this.expect(';', `Missing ";" at line ${t.line}`);
+
+    if (
+      expr.kind === 'call' &&
+      (expr.callee === 'delay' || expr.callee === 'delayMicroseconds')
+    ) {
+      const msExpr: ExprNode =
+        expr.callee === 'delayMicroseconds'
+          ? {
+              kind: 'binary',
+              op: '/',
+              left: expr.args[0] ?? { kind: 'lit', value: 0 },
+              right: { kind: 'lit', value: 1000 },
+            }
+          : expr.args[0] ?? { kind: 'lit', value: 0 };
+      return [{ op: 'DELAY', msExpr }];
+    }
+
+    return [{ op: 'EXPR', expr }];
+  }
+
+  private parseExpression(): ExprNode {
+    return this.parseAssign();
+  }
+
+  private parseAssign(): ExprNode {
+    const left = this.parseTernary();
+    const t = this.peek();
+    if (
+      t &&
+      t.kind === 'op' &&
+      (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=')
+    ) {
+      if (left.kind !== 'var') {
+        this.errors.push({ line: t.line, message: 'Invalid left-hand side of assignment' });
+        this.next();
+        return left;
+      }
+      const op = this.next()!.value;
+      const right = this.parseAssign();
+      return { kind: 'assign', name: left.name, op, expr: right };
+    }
+    return left;
+  }
+
+  private parseTernary(): ExprNode {
+    const cond = this.parseLogicalOr();
+    if (this.match('?')) {
+      const whenTrue = this.parseExpression();
+      this.expect(':');
+      const whenFalse = this.parseTernary();
+      return { kind: 'ternary', cond, whenTrue, whenFalse };
+    }
+    return cond;
+  }
+
+  private parseLogicalOr(): ExprNode {
+    let left = this.parseLogicalAnd();
+    while (this.peek()?.value === '||') {
+      const op = this.next()!.value;
+      const right = this.parseLogicalAnd();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseLogicalAnd(): ExprNode {
+    let left = this.parseEquality();
+    while (this.peek()?.value === '&&') {
+      const op = this.next()!.value;
+      const right = this.parseEquality();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseEquality(): ExprNode {
+    let left = this.parseRelational();
+    while (this.peek()?.value === '==' || this.peek()?.value === '!=') {
+      const op = this.next()!.value;
+      const right = this.parseRelational();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseRelational(): ExprNode {
+    let left = this.parseAdditive();
+    while (
+      this.peek()?.value === '<' ||
+      this.peek()?.value === '<=' ||
+      this.peek()?.value === '>' ||
+      this.peek()?.value === '>='
+    ) {
+      const op = this.next()!.value;
+      const right = this.parseAdditive();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseAdditive(): ExprNode {
+    let left = this.parseMultiplicative();
+    while (this.peek()?.value === '+' || this.peek()?.value === '-') {
+      const op = this.next()!.value;
+      const right = this.parseMultiplicative();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseMultiplicative(): ExprNode {
+    let left = this.parseUnary();
+    while (
+      this.peek()?.value === '*' ||
+      this.peek()?.value === '/' ||
+      this.peek()?.value === '%'
+    ) {
+      const op = this.next()!.value;
+      const right = this.parseUnary();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseUnary(): ExprNode {
+    const t = this.peek();
+    if (t && (t.value === '!' || t.value === '-' || t.value === '+')) {
+      this.next();
+      return { kind: 'unary', op: t.value, expr: this.parseUnary() };
+    }
+    if (t && (t.value === '++' || t.value === '--')) {
+      this.next();
+      const target = this.peek();
+      if (target && target.kind === 'ident') {
+        this.next();
+        return { kind: 'update', op: t.value, name: target.value, prefix: true };
+      }
+    }
+    return this.parsePostfix();
+  }
+
+  private parsePostfix(): ExprNode {
+    const expr = this.parsePrimary();
+    const t = this.peek();
+    if (t && (t.value === '++' || t.value === '--') && expr.kind === 'var') {
+      this.next();
+      return { kind: 'update', op: t.value, name: expr.name, prefix: false };
+    }
+    return expr;
+  }
+
+  private parsePrimary(): ExprNode {
+    const t = this.peek();
+    if (!t) {
+      this.errors.push({ line: 1, message: 'Unexpected end of input in expression' });
+      return { kind: 'lit', value: 0 };
+    }
+
+    if (t.kind === 'number') {
+      this.next();
+      return { kind: 'lit', value: Number(t.value) };
+    }
+    if (t.kind === 'string') {
+      this.next();
+      return { kind: 'lit', value: t.value };
+    }
+    if (t.value === '(') {
+      this.next();
+      const inner = this.parseExpression();
+      this.expect(')', 'Missing closing ")"');
+      return inner;
+    }
+    if (t.kind === 'ident') {
+      this.next();
+      let calleeName = t.value;
+      while (this.peek()?.value === '.' && this.peek(1)?.kind === 'ident') {
+        this.next(); // .
+        calleeName += `.${this.next()!.value}`;
+      }
+      if (this.match('(')) {
+        const args: ExprNode[] = [];
+        if (this.peek()?.value !== ')') {
+          args.push(this.parseExpression());
+          while (this.match(',')) {
+            args.push(this.parseExpression());
+          }
+        }
+        this.expect(')', 'Missing closing ")" in function call');
+        return { kind: 'call', callee: calleeName, args, line: t.line };
+      }
+      if (calleeName === 'HIGH' || calleeName === 'true') return { kind: 'lit', value: 1 };
+      if (calleeName === 'LOW' || calleeName === 'false') return { kind: 'lit', value: 0 };
+      if (calleeName === 'INPUT' || calleeName === 'INPUT_PULLUP' || calleeName === 'OUTPUT') {
+        return { kind: 'lit', value: calleeName };
+      }
+      return { kind: 'var', name: calleeName };
+    }
+
+    this.errors.push({ line: t.line, message: `Unexpected token "${t.value}" in expression` });
+    this.next();
+    return { kind: 'lit', value: 0 };
+  }
+}
+
+/** Relocates jump targets in an IR array by an index offset. */
+function offsetIrJumps(instrs: IrInstr[], offset: number): IrInstr[] {
+  return instrs.map((ins) => {
+    if (ins.op === 'JUMP' || ins.op === 'JUMP_IF_FALSE') {
+      return { ...ins, target: ins.target + offset };
+    }
+    return ins;
+  });
+}
+
+export function compileMcuFirmware(source: string, boardType: McuBoardType): McuCompileResult {
+  const profile = BOARD_PROFILES[boardType];
+  const { tokens, defines, errors: lexErrors } = preprocessAndTokenize(source);
+  const parser = new FirmwareParser(tokens);
+  const parsed = parser.parseProgram();
+  const errors = [...lexErrors, ...parser.errors];
+
+  const setupInstrs: IrInstr[] = [
+    ...parsed.globalDecls.map((expr): IrInstr => ({ op: 'EXPR', expr })),
+    ...offsetIrJumps(parsed.setupInstrs, parsed.globalDecls.length),
+  ];
+
+  const ok = errors.length === 0;
+  const instrCount = setupInstrs.length + parsed.loopInstrs.length;
+  const baseRuntimeBytes = boardType === 'mcu_arduino' ? 1140 : boardType === 'stm32_nucleo' ? 4280 : 18640;
+  const programBytes = ok ? baseRuntimeBytes + instrCount * 28 : 0;
+  const sramBytes = ok ? (boardType === 'mcu_arduino' ? 184 : 1024) + parsed.globalDecls.length * 4 : 0;
+
+  return {
+    ok,
+    errors,
+    warnings: parser.warnings,
+    programBytes,
+    sramBytes,
+    maxFlashBytes: profile.maxFlashBytes,
+    maxSramBytes: profile.maxSramBytes,
+    program: ok
+      ? {
+          boardType,
+          setupInstrs,
+          loopInstrs: parsed.loopInstrs,
+          defines,
+          programBytes,
+          sramBytes,
+        }
+      : null,
+  };
+}
+
+// ---------------- NON-BLOCKING DETERMINISTIC VM ----------------
+
+export interface FirmwareStepInput {
+  program: CompiledMcuProgram;
+  boardType: McuBoardType;
+  revision: number;
+  inputVoltages: Record<string, number>;
+  simTimeSec: number;
+  powered: boolean;
+  advanceState: boolean;
+  prevVm?: McuVmState;
+}
+
+function toNum(v: number | boolean | string): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function toBool(v: number | boolean | string): boolean {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  return v.length > 0 && v !== '0' && v.toLowerCase() !== 'false' && v.toUpperCase() !== 'LOW';
+}
+
+export function createInitialVmState(revision: number): McuVmState {
+  return {
+    vars: {},
+    pinModes: {},
+    outputs: {},
+    analogOutputs: {},
+    pc: 0,
+    setupDone: false,
+    waitUntilMs: 0,
+    booted: false,
+    revision,
+    serialBuffer: '',
+    consoleLines: [],
+  };
+}
+
+export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
+  const profile = BOARD_PROFILES[params.boardType];
+  if (!params.powered) {
+    return createInitialVmState(params.revision);
+  }
+
+  const prev = params.prevVm;
+  const needsReboot = !prev || !prev.booted || prev.revision !== params.revision;
+  const state: McuVmState = needsReboot
+    ? {
+        ...createInitialVmState(params.revision),
+        booted: true,
+      }
+    : {
+        vars: { ...prev.vars },
+        pinModes: { ...prev.pinModes },
+        outputs: { ...prev.outputs },
+        analogOutputs: { ...prev.analogOutputs },
+        pc: prev.pc,
+        setupDone: prev.setupDone,
+        waitUntilMs: prev.waitUntilMs,
+        booted: true,
+        revision: params.revision,
+        serialBuffer: prev.serialBuffer,
+        consoleLines: [...prev.consoleLines],
+      };
+
+  for (const pin of profile.outputPins) {
+    if (state.outputs[pin] === undefined) state.outputs[pin] = false;
+  }
+
+  if (!params.advanceState) {
+    return state;
+  }
+
+  const simTimeMs = Math.round(params.simTimeSec * 1000);
+  if (simTimeMs < state.waitUntilMs - 0.5) {
+    return state;
+  }
+  state.waitUntilMs = 0;
+
+  const appendSerial = (text: string, newline: boolean) => {
+    state.serialBuffer += text;
+    if (newline || state.serialBuffer.includes('\n')) {
+      const combined = state.serialBuffer + (newline ? '\n' : '');
+      const parts = combined.split('\n');
+      state.serialBuffer = parts.pop() ?? '';
+      for (const line of parts) {
+        const ts = `[${(simTimeMs / 1000).toFixed(2)}s] ${line}`;
+        state.consoleLines.push(ts);
+      }
+      if (state.consoleLines.length > 60) {
+        state.consoleLines = state.consoleLines.slice(-60);
+      }
+    }
+  };
+
+  const evalPinArg = (node: ExprNode | undefined): string | null => {
+    if (!node) return null;
+    if (node.kind === 'var') {
+      const direct = resolveMcuPinAlias(node.name, params.boardType);
+      if (direct) return direct;
+      if (state.vars[node.name] !== undefined) {
+        return resolveMcuPinAlias(String(state.vars[node.name]), params.boardType);
+      }
+      return null;
+    }
+    const v = evalExpr(node);
+    return resolveMcuPinAlias(String(v), params.boardType);
+  };
+
+  const evalExpr = (node: ExprNode): number | boolean | string => {
+    switch (node.kind) {
+      case 'lit':
+        return node.value;
+      case 'var': {
+        const alias = resolveMcuPinAlias(node.name, params.boardType);
+        if (alias && state.vars[node.name] === undefined) return alias;
+        return state.vars[node.name] ?? 0;
+      }
+      case 'unary': {
+        const v = evalExpr(node.expr);
+        if (node.op === '!') return !toBool(v);
+        if (node.op === '-') return -toNum(v);
+        return +toNum(v);
+      }
+      case 'update': {
+        const cur = toNum(state.vars[node.name] ?? 0);
+        const next = node.op === '++' ? cur + 1 : cur - 1;
+        state.vars[node.name] = next;
+        return node.prefix ? next : cur;
+      }
+      case 'assign': {
+        const rhs = evalExpr(node.expr);
+        if (node.op === '=') {
+          state.vars[node.name] = rhs;
+          return rhs;
+        }
+        const cur = toNum(state.vars[node.name] ?? 0);
+        const rNum = toNum(rhs);
+        const updated =
+          node.op === '+='
+            ? cur + rNum
+            : node.op === '-='
+              ? cur - rNum
+              : node.op === '*='
+                ? cur * rNum
+                : rNum !== 0
+                  ? cur / rNum
+                  : cur;
+        state.vars[node.name] = updated;
+        return updated;
+      }
+      case 'ternary':
+        return toBool(evalExpr(node.cond)) ? evalExpr(node.whenTrue) : evalExpr(node.whenFalse);
+      case 'binary': {
+        if (node.op === '&&') return toBool(evalExpr(node.left)) && toBool(evalExpr(node.right));
+        if (node.op === '||') return toBool(evalExpr(node.left)) || toBool(evalExpr(node.right));
+        const l = evalExpr(node.left);
+        const r = evalExpr(node.right);
+        if (node.op === '+' && (typeof l === 'string' || typeof r === 'string')) {
+          return `${String(l)}${String(r)}`;
+        }
+        const ln = toNum(l);
+        const rn = toNum(r);
+        switch (node.op) {
+          case '+':
+            return ln + rn;
+          case '-':
+            return ln - rn;
+          case '*':
+            return ln * rn;
+          case '/':
+            return rn !== 0 ? ln / rn : 0;
+          case '%':
+            return rn !== 0 ? ln % rn : 0;
+          case '==':
+            return typeof l === 'string' && typeof r === 'string' ? l === r : ln === rn;
+          case '!=':
+            return typeof l === 'string' && typeof r === 'string' ? l !== r : ln !== rn;
+          case '<':
+            return ln < rn;
+          case '<=':
+            return ln <= rn;
+          case '>':
+            return ln > rn;
+          case '>=':
+            return ln >= rn;
+          default:
+            return 0;
+        }
+      }
+      case 'call': {
+        const fn = node.callee;
+        if (fn === 'millis') return simTimeMs;
+        if (fn === 'micros') return simTimeMs * 1000;
+        if (fn === 'pinMode') {
+          const pin = evalPinArg(node.args[0]);
+          const modeVal = String(node.args[1] ? evalExpr(node.args[1]) : 'OUTPUT').toUpperCase();
+          if (pin) {
+            state.pinModes[pin] =
+              modeVal === 'INPUT' || modeVal === 'INPUT_PULLUP' ? modeVal : 'OUTPUT';
+          }
+          return 0;
+        }
+        if (fn === 'digitalWrite') {
+          const pin = evalPinArg(node.args[0]);
+          const high = node.args[1] ? toBool(evalExpr(node.args[1])) : false;
+          if (pin) {
+            state.outputs[pin] = high;
+            delete state.analogOutputs[pin];
+          }
+          return 0;
+        }
+        if (fn === 'analogWrite' || fn === 'ledcWrite') {
+          const pin = evalPinArg(node.args[0]);
+          const duty = Math.max(0, Math.min(255, toNum(node.args[1] ? evalExpr(node.args[1]) : 0)));
+          if (pin) {
+            const vOut = Number(((duty / 255) * profile.logicVoltage).toFixed(3));
+            state.analogOutputs[pin] = vOut;
+            state.outputs[pin] = duty >= 16;
+          }
+          return 0;
+        }
+        if (fn === 'digitalRead') {
+          const pin = evalPinArg(node.args[0]);
+          if (!pin) return 0;
+          if (profile.inputPins.includes(pin)) {
+            const v = params.inputVoltages[pin] ?? 0;
+            if (state.pinModes[pin] === 'INPUT_PULLUP' && params.inputVoltages[pin] === undefined) {
+              return 1;
+            }
+            return v >= profile.logicHighThresholdV ? 1 : 0;
+          }
+          return state.outputs[pin] ? 1 : 0;
+        }
+        if (fn === 'analogRead') {
+          const pin = evalPinArg(node.args[0]);
+          if (!pin) return 0;
+          const v = Math.max(0, Math.min(profile.logicVoltage, params.inputVoltages[pin] ?? 0));
+          return Math.round((v / profile.logicVoltage) * profile.adcMax);
+        }
+        if (fn === 'Serial.begin') {
+          return 0;
+        }
+        if (fn === 'Serial.print' || fn === 'Serial.println') {
+          const val = node.args[0] ? evalExpr(node.args[0]) : '';
+          appendSerial(String(val), fn === 'Serial.println');
+          return 0;
+        }
+        if (fn === 'map' && node.args.length >= 5) {
+          const x = toNum(evalExpr(node.args[0]));
+          const inMin = toNum(evalExpr(node.args[1]));
+          const inMax = toNum(evalExpr(node.args[2]));
+          const outMin = toNum(evalExpr(node.args[3]));
+          const outMax = toNum(evalExpr(node.args[4]));
+          if (inMax === inMin) return outMin;
+          return ((x - inMin) * (outMax - outMin)) / (inMax - inMin) + outMin;
+        }
+        if (fn === 'constrain' && node.args.length >= 3) {
+          const x = toNum(evalExpr(node.args[0]));
+          const lo = toNum(evalExpr(node.args[1]));
+          const hi = toNum(evalExpr(node.args[2]));
+          return Math.max(lo, Math.min(hi, x));
+        }
+        if (fn === 'min' && node.args.length >= 2) {
+          return Math.min(toNum(evalExpr(node.args[0])), toNum(evalExpr(node.args[1])));
+        }
+        if (fn === 'max' && node.args.length >= 2) {
+          return Math.max(toNum(evalExpr(node.args[0])), toNum(evalExpr(node.args[1])));
+        }
+        if (fn === 'abs' && node.args.length >= 1) {
+          return Math.abs(toNum(evalExpr(node.args[0])));
+        }
+        return 0;
+      }
+    }
+  };
+
+  let budget = 400;
+  const runInstrs = (instrs: IrInstr[], isLoop: boolean) => {
+    while (budget-- > 0) {
+      if (state.pc >= instrs.length) {
+        if (!isLoop) {
+          state.setupDone = true;
+          state.pc = 0;
+          return 'SETUP_DONE';
+        }
+        state.pc = 0;
+        return 'LOOP_END';
+      }
+
+      const ins = instrs[state.pc];
+      if (ins.op === 'EXPR') {
+        evalExpr(ins.expr);
+        state.pc++;
+      } else if (ins.op === 'JUMP') {
+        state.pc = ins.target;
+      } else if (ins.op === 'JUMP_IF_FALSE') {
+        state.pc = toBool(evalExpr(ins.cond)) ? state.pc + 1 : ins.target;
+      } else if (ins.op === 'DELAY') {
+        const ms = Math.max(0, toNum(evalExpr(ins.msExpr)));
+        state.pc++;
+        if (ms > 0) {
+          state.waitUntilMs = simTimeMs + ms;
+          return 'YIELD_DELAY';
+        }
+      }
+    }
+    return 'BUDGET_EXHAUSTED';
+  };
+
+  if (!state.setupDone) {
+    const res = runInstrs(params.program.setupInstrs, false);
+    if (res === 'YIELD_DELAY' || res === 'BUDGET_EXHAUSTED') {
+      return state;
+    }
+  }
+
+  if (params.program.loopInstrs.length > 0) {
+    runInstrs(params.program.loopInstrs, true);
+  }
+
+  return state;
+}

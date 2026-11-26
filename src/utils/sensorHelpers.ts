@@ -109,6 +109,8 @@ export function getSensorConnectionStatus(
   };
 }
 
+export const VOLTAGE_SOURCE_SWAP_TYPES = new Set(['dc_supply', 'battery', 'ac_source']);
+
 export function isCompatibleSensorSwap(currentType: string, nextType: string): boolean {
   if (currentType === nextType) return false;
   if (INDUSTRIAL_SENSOR_TYPES.has(currentType) && INDUSTRIAL_SENSOR_TYPES.has(nextType)) {
@@ -117,12 +119,49 @@ export function isCompatibleSensorSwap(currentType: string, nextType: string): b
   if (LIMIT_SWITCH_TYPES.has(currentType) && LIMIT_SWITCH_TYPES.has(nextType)) {
     return true;
   }
+  if (VOLTAGE_SOURCE_SWAP_TYPES.has(currentType) && VOLTAGE_SOURCE_SWAP_TYPES.has(nextType)) {
+    return true;
+  }
   return false;
 }
 
+const SHARED_VOLTAGE_SOURCE_KEYS = ['voltage', 'running', 'efficiency', 'freq_hz', 'waveform'] as const;
+
+export function remapSwappedComponentPorts(
+  connections: CircuitConnection[],
+  compId: string,
+  prevType: string,
+  nextType: string
+): CircuitConnection[] {
+  const prevIsAc = prevType === 'ac_source';
+  const nextIsAc = nextType === 'ac_source';
+  if (prevIsAc === nextIsAc) return connections;
+
+  const mapPort = (port: string): string => {
+    if (nextIsAc) {
+      if (port === '+') return 'L';
+      if (port === '-') return 'N';
+    } else {
+      if (port === 'L') return '+';
+      if (port === 'N') return '-';
+    }
+    return port;
+  };
+
+  return connections.map((c) => {
+    if (c.from_component !== compId && c.to_component !== compId) return c;
+    return {
+      ...c,
+      from_port: c.from_component === compId ? mapPort(c.from_port) : c.from_port,
+      to_port: c.to_component === compId ? mapPort(c.to_port) : c.to_port,
+    };
+  });
+}
+
 /**
- * Produces an updated CircuitComponent when swapping a sensor model (e.g., Inductive <-> Optical)
- * or reed contact polarity (NO <-> NC) while preserving existing wiring ports and shared user metadata.
+ * Produces an updated CircuitComponent when swapping a sensor model (e.g., Inductive <-> Optical),
+ * reed contact polarity (NO <-> NC), or voltage source mode (DC Supply <-> Battery <-> AC Source)
+ * while preserving existing wiring ports and shared user metadata.
  */
 export function buildSensorTypeSwap(
   comp: CircuitComponent,
@@ -134,9 +173,11 @@ export function buildSensorTypeSwap(
   if (!nextDef) return null;
 
   const nextProps: Record<string, number | string | boolean> = { ...nextDef.defaults };
-  const sharedKeys = INDUSTRIAL_SENSOR_TYPES.has(nextType)
-    ? SHARED_INDUSTRIAL_SENSOR_KEYS
-    : SHARED_LIMIT_SWITCH_KEYS;
+  const sharedKeys = VOLTAGE_SOURCE_SWAP_TYPES.has(nextType)
+    ? SHARED_VOLTAGE_SOURCE_KEYS
+    : INDUSTRIAL_SENSOR_TYPES.has(nextType)
+      ? SHARED_INDUSTRIAL_SENSOR_KEYS
+      : SHARED_LIMIT_SWITCH_KEYS;
 
   for (const key of sharedKeys) {
     if (comp.properties[key] !== undefined) {

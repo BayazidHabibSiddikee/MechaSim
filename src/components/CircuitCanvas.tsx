@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Copy,
   Cpu,
+  FileCode2,
   Layers,
   Magnet,
   Maximize2,
@@ -26,6 +27,7 @@ import {
 import {
   INDUSTRIAL_SENSOR_TYPES,
   LIMIT_SWITCH_TYPES,
+  MCU_TYPES,
   SENSOR_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
@@ -73,6 +75,7 @@ interface CircuitCanvasProps {
   onGridSizeChange?: (size: GridSizePx) => void;
   onToggleSnapToGrid?: () => void;
   onOpenPlcEditor?: (compId: string) => void;
+  onOpenMcuIde?: (compId: string) => void;
   onPanChange: (pan: Point) => void;
   onCursorMove: (pt: Point) => void;
   onSelectComp: (id: string | null) => void;
@@ -136,6 +139,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onGridSizeChange,
   onToggleSnapToGrid,
   onOpenPlcEditor,
+  onOpenMcuIde,
   onPanChange,
   onCursorMove,
   onSelectComp,
@@ -960,7 +964,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleComponentDoubleClick = (e: React.MouseEvent, comp: CircuitComponent) => {
     e.stopPropagation();
-    if (isActuatable(comp.type)) {
+    if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
+      onOpenMcuIde(comp.id);
+    } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
+      onOpenPlcEditor(comp.id);
+    } else if (isActuatable(comp.type)) {
       onToggleActuation(comp.id);
     }
   };
@@ -1827,6 +1835,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 >
                   Load Pneumatic Starter
                 </button>
+                <button
+                  type="button"
+                  onClick={() => onLoadStarterPreset('arduino_opto_relay_lab')}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 transition-colors cursor-pointer"
+                >
+                  Load Electrical Starter
+                </button>
               </div>
             )}
           </div>
@@ -1915,6 +1930,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                             ? selectedComp.properties.actuated
                               ? 'Remove Target'
                               : 'Simulate Target'
+                          : selectedComp.type === 'ssr_module'
+                            ? selectedComp.properties.actuated
+                              ? 'Release Gate Test'
+                              : 'Test SSR Gate'
                             : selectedComp.type === 'switch_toggle' || selectedComp.type === 'switch_push'
                               ? selectedComp.properties.actuated
                                 ? 'Open Switch'
@@ -1951,6 +1970,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 >
                   <Cpu className="w-3.5 h-3.5" />
                   <span>Edit PLC Logic</span>
+                </button>
+              )}
+
+              {MCU_TYPES.has(selectedComp.type) && onOpenMcuIde && (
+                <button
+                  type="button"
+                  onClick={() => onOpenMcuIde(selectedComp.id)}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 border border-cyan-500/40 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <FileCode2 className="w-3.5 h-3.5" />
+                  <span>Upload Code</span>
                 </button>
               )}
 

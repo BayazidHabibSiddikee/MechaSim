@@ -1,3 +1,13 @@
+import {
+  CompiledMcuProgram,
+  MCU_SKETCH_PRESETS,
+  McuFirmwareDiagnostic,
+  McuPinModeSetting,
+  McuVmState,
+  compileMcuFirmware,
+  executeMcuFirmwareStep,
+} from './mcuFirmwareCompiler';
+
 export type McuBoardType = 'esp32_devkit' | 'stm32_nucleo' | 'mcu_arduino';
 
 export type McuOperatingMode =
@@ -6,7 +16,8 @@ export type McuOperatingMode =
   | 'toggle'
   | 'timer'
   | 'blink'
-  | 'script';
+  | 'script'
+  | 'firmware';
 
 export interface McuBoardSpec {
   type: McuBoardType;
@@ -22,6 +33,7 @@ export interface McuBoardSpec {
   pcbHex: string;
   accentHex: string;
   defaultProgram: string;
+  defaultFirmware: string;
 }
 
 export interface McuRuntimeMemory {
@@ -32,6 +44,17 @@ export interface McuRuntimeMemory {
   toggleStates: Record<string, boolean>;
   blinkAcc: number;
   scanCount: number;
+  analogOutputs?: Record<string, number>;
+  pinModes?: Record<string, McuPinModeSetting>;
+  vars?: Record<string, number | boolean | string>;
+  pc?: number;
+  setupDone?: boolean;
+  waitUntilMs?: number;
+  booted?: boolean;
+  revision?: number;
+  serialBuffer?: string;
+  consoleLines?: string[];
+  firmwareErrors?: McuFirmwareDiagnostic[];
 }
 
 export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
@@ -50,6 +73,7 @@ export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
     accentHex: '#38BDF8',
     defaultProgram:
       'GPIO12 = GPIO4\nGPIO18 = GPIO5\nGPIO19 = GPIO13 AND NOT GPIO14\nGPIO21 = TON(GPIO4, 1.5)\nGPIO2 = GPIO4 OR GPIO5 OR GPIO13',
+    defaultFirmware: MCU_SKETCH_PRESETS.esp32_devkit[0].code,
   },
   stm32_nucleo: {
     type: 'stm32_nucleo',
@@ -66,6 +90,7 @@ export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
     accentHex: '#22D3EE',
     defaultProgram:
       'PB0 = PA0\nPB1 = PA1\nPB2 = PA2 AND NOT PA3\nPB3 = TON(PA0, 1.5)\nPC13 = PA0 OR PA1 OR PA2',
+    defaultFirmware: MCU_SKETCH_PRESETS.stm32_nucleo[0].code,
   },
   mcu_arduino: {
     type: 'mcu_arduino',
@@ -82,6 +107,7 @@ export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
     accentHex: '#2DD4BF',
     defaultProgram:
       'D8 = D2\nD9 = D3\nD10 = D4 AND NOT D5\nD11 = TON(D2, 1.5)\nD13 = D2 OR D3 OR D4',
+    defaultFirmware: MCU_SKETCH_PRESETS.mcu_arduino[0].code,
   },
 };
 
@@ -223,10 +249,28 @@ function evaluatePinExpression(
   return parseOr();
 }
 
+const compiledCache = new Map<string, { program: CompiledMcuProgram | null; errors: McuFirmwareDiagnostic[] }>();
+
+function getCompiledFirmwareCached(boardType: McuBoardType, source: string) {
+  const key = `${boardType}::${source}`;
+  const existing = compiledCache.get(key);
+  if (existing) return existing;
+  const res = compileMcuFirmware(source, boardType);
+  const entry = { program: res.program, errors: res.errors };
+  if (compiledCache.size > 48) {
+    const firstKey = compiledCache.keys().next().value;
+    if (firstKey) compiledCache.delete(firstKey);
+  }
+  compiledCache.set(key, entry);
+  return entry;
+}
+
 export interface McuStepInput {
   boardType: McuBoardType;
   mode: McuOperatingMode;
   program: string;
+  uploadedFirmware?: string;
+  firmwareRevision?: number;
   delayS: number;
   blinkHz: number;
   inputVoltages: Record<string, number>;
@@ -336,6 +380,75 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
     const active = enable && gate && pulse;
     outputs[spec.outputPins[0]] = active;
     outputs[spec.ledPin] = active;
+  } else if (params.mode === 'firmware') {
+    const fwSource = params.uploadedFirmware ?? spec.defaultFirmware;
+    const rev = Number(params.firmwareRevision ?? 1);
+    const compiled = getCompiledFirmwareCached(params.boardType, fwSource);
+    if (!compiled.program) {
+      return {
+        inputs,
+        outputs,
+        timers: nextTimers,
+        prevInputs: inputs,
+        toggleStates: nextToggleStates,
+        blinkAcc: nextBlinkAcc,
+        scanCount: (params.prevMem?.scanCount ?? 0) + (params.advanceState ? 1 : 0),
+        firmwareErrors: compiled.errors,
+        consoleLines: params.prevMem?.consoleLines ?? [],
+      };
+    }
+
+    const prevVm: McuVmState | undefined = params.prevMem?.booted
+      ? {
+          vars: params.prevMem.vars ?? {},
+          pinModes: params.prevMem.pinModes ?? {},
+          outputs: prevOutputs,
+          analogOutputs: params.prevMem.analogOutputs ?? {},
+          pc: params.prevMem.pc ?? 0,
+          setupDone: Boolean(params.prevMem.setupDone),
+          waitUntilMs: params.prevMem.waitUntilMs ?? 0,
+          booted: Boolean(params.prevMem.booted),
+          revision: params.prevMem.revision ?? rev,
+          serialBuffer: params.prevMem.serialBuffer ?? '',
+          consoleLines: params.prevMem.consoleLines ?? [],
+        }
+      : undefined;
+
+    const vmNext = executeMcuFirmwareStep({
+      program: compiled.program,
+      boardType: params.boardType,
+      revision: rev,
+      inputVoltages: params.inputVoltages,
+      simTimeSec: params.simTimeSec,
+      powered: params.powered,
+      advanceState: params.advanceState,
+      prevVm,
+    });
+
+    for (const pin of spec.outputPins) {
+      outputs[pin] = Boolean(vmNext.outputs[pin]);
+    }
+
+    return {
+      inputs,
+      outputs,
+      timers: nextTimers,
+      prevInputs: inputs,
+      toggleStates: nextToggleStates,
+      blinkAcc: nextBlinkAcc,
+      scanCount: (params.prevMem?.scanCount ?? 0) + (params.advanceState ? 1 : 0),
+      analogOutputs: vmNext.analogOutputs,
+      pinModes: vmNext.pinModes,
+      vars: vmNext.vars,
+      pc: vmNext.pc,
+      setupDone: vmNext.setupDone,
+      waitUntilMs: vmNext.waitUntilMs,
+      booted: vmNext.booted,
+      revision: vmNext.revision,
+      serialBuffer: vmNext.serialBuffer,
+      consoleLines: vmNext.consoleLines,
+      firmwareErrors: [],
+    };
   } else {
     // Custom script mode: evaluate each line `OUT_PIN = EXPR`
     const pinScope: Record<string, boolean> = { ...inputs, ...outputs };

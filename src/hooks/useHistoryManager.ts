@@ -14,7 +14,7 @@ import {
 } from '../symbols/catalog';
 import { FluidSimEngine } from '../engine/simulation';
 import { soundFX } from '../utils/sound';
-import { buildSensorTypeSwap } from '../utils/sensorHelpers';
+import { buildSensorTypeSwap, remapSwappedComponentPorts } from '../utils/sensorHelpers';
 import { buildManualOrthogonalPath, snapCoord } from '../utils/wireRouter';
 
 export interface WireRouteOptions {
@@ -582,20 +582,23 @@ export function useHistoryManager({
     (compId: string, nextType: string) => {
       const { components: curComps, connections: curConns } = presentRef.current;
       let changed = false;
+      let prevType = '';
       let nextLabel = '';
       const nextComps = curComps.map((c) => {
         if (c.id !== compId) return c;
         const swapped = buildSensorTypeSwap(c, nextType);
         if (!swapped) return c;
         changed = true;
+        prevType = c.type;
         nextLabel = swapped.name;
         return swapped;
       });
       if (!changed) return;
-      const nextConns = rebuildConnections(nextComps, curConns);
+      const remappedConns = remapSwappedComponentPorts(curConns, compId, prevType, nextType);
+      const nextConns = rebuildConnections(nextComps, remappedConns);
       commit({ components: nextComps, connections: nextConns });
       soundFX.toggle();
-      callbacksRef.current.onStatus?.(`Changed sensor to ${nextLabel}`);
+      callbacksRef.current.onStatus?.(`Changed component to ${nextLabel}`);
       callbacksRef.current.onCircuitMutated?.(nextComps, nextConns);
     },
     [commit]

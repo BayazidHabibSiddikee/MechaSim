@@ -473,6 +473,7 @@ export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModul
     comp.type === 'wattmeter' ||
     comp.type === 'buck_converter' ||
     comp.type === 'ssr_module' ||
+    comp.type === 'transformer' ||
     comp.type === 'ac_source' ||
     comp.type === 'current_source';
   if (isGroundLug) {
@@ -1058,7 +1059,10 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
       pd.label === 'IN+' ||
       pd.label === 'OUT+' ||
       pd.label === 'U' ||
-      pd.label === 'AC1'
+      pd.label === 'AC1' ||
+      pd.label === 'P1' ||
+      pd.label === 'S1' ||
+      pd.label === 'A'
         ? 'terminal_pos'
         : pd.label === '-' ||
             pd.label === 'G' ||
@@ -1066,7 +1070,10 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
             pd.label === 'N' ||
             pd.label === '0V' ||
             pd.label === 'IN-' ||
-            pd.label === 'AC2'
+            pd.label === 'AC2' ||
+            pd.label === 'P2' ||
+            pd.label === 'S2' ||
+            pd.label === 'K'
           ? 'terminal_neg'
           : 'terminal_signal';
 
@@ -1091,7 +1098,7 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
 
 /**
  * Explicit, complete 3D internal port mapping registry for EVERY component type
- * in `SYMBOL_LIST` (all 65 hydraulic, pneumatic, electrical, and digital symbols).
+ * in `SYMBOL_LIST` (all hydraulic, pneumatic, electrical, and digital symbols).
  */
 export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   // ---- HYDRAULIC SOURCES (6) ----
@@ -1184,8 +1191,12 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   potentiometer: buildDinModulePorts,
   capacitor: buildDinModulePorts,
   inductor: buildDinModulePorts,
+  ideal_diode: buildDinModulePorts,
   diode: buildDinModulePorts,
+  schottky_diode: buildDinModulePorts,
+  zener_diode: buildDinModulePorts,
   bridge_rectifier: buildDinModulePorts,
+  transformer: buildDinModulePorts,
   voltmeter: buildDinModulePorts,
   ammeter: buildDinModulePorts,
   multimeter: buildDinModulePorts,

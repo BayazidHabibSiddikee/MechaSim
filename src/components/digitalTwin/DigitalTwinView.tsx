@@ -342,6 +342,8 @@ export function computeAssemblyStructureKey(
         p.power_kw ?? '',
         p.actuation ?? '',
         p.center_type ?? '',
+        p.led_style ?? '',
+        p.color ?? '',
       ].join(',');
     })
     .join(';');
@@ -860,6 +862,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         assemblyGroup.remove(r.root);
         disposeObjectSubtree(r.root, r.ownedMaterials);
         r.lcdTexture?.dispose();
+        r.ownedTextures?.forEach((t) => t.dispose());
       }
       for (const t of tubes) {
         assemblyGroup.remove(t.mesh);
@@ -1612,19 +1615,30 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
           rig.oilMesh.position.y = rig.oilBaseY + (rig.oilMaxH * rig.oilMesh.scale.y) / 2;
         }
 
-        // 6. Toggle / pushbutton / MCB circuit breaker lever & E-Stop mushroom depression
+        // 6. Toggle / pushbutton / MCB circuit breaker / relay armature & VFD / pot dial & E-Stop
         if (rig.lever) {
-          const on =
-            rig.compType === 'circuit_breaker'
-              ? Boolean(comp?.properties.actuated !== false) && !st?.tripped
-              : Boolean(comp?.properties.actuated);
-          const targetRotX = on ? -0.45 : 0.45;
-          rig.lever.rotation.x = THREE.MathUtils.damp(rig.lever.rotation.x, targetRotX, 14, dt);
+          if (rig.compType === 'relay') {
+            const targetRotZ = st?.energized ? 0.18 : -0.08;
+            rig.lever.rotation.z = THREE.MathUtils.damp(rig.lever.rotation.z, targetRotZ, 18, dt);
+          } else {
+            const on =
+              rig.compType === 'circuit_breaker'
+                ? Boolean(comp?.properties.actuated !== false) && !st?.tripped
+                : Boolean(comp?.properties.actuated);
+            const targetRotX = on ? -0.45 : 0.45;
+            rig.lever.rotation.x = THREE.MathUtils.damp(rig.lever.rotation.x, targetRotX, 14, dt);
+          }
         }
         if (rig.potDial) {
-          const pct = Math.max(0, Math.min(100, Number(comp?.properties.wiper_pct ?? 50)));
-          const targetY = THREE.MathUtils.degToRad(135 - (pct / 100) * 270);
-          rig.potDial.rotation.y = THREE.MathUtils.damp(rig.potDial.rotation.y, targetY, 14, dt);
+          if (rig.compType === 'vfd_drive') {
+            const hz = Math.max(1, Math.min(120, Number(comp?.properties.freq_hz ?? 50)));
+            const targetZ = THREE.MathUtils.degToRad(135 - ((hz - 1) / 119) * 270);
+            rig.potDial.rotation.z = THREE.MathUtils.damp(rig.potDial.rotation.z, targetZ, 12, dt);
+          } else {
+            const pct = Math.max(0, Math.min(100, Number(comp?.properties.wiper_pct ?? 50)));
+            const targetY = THREE.MathUtils.degToRad(135 - (pct / 100) * 270);
+            rig.potDial.rotation.y = THREE.MathUtils.damp(rig.potDial.rotation.y, targetY, 14, dt);
+          }
         }
         if (rig.estopCap) {
           const engaged = Boolean(comp?.properties.actuated);
@@ -1659,8 +1673,12 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                   : 0xf59e0b;
             rig.statusLedMat.color.setHex(hex);
             rig.statusLedMat.emissive.setHex(hex);
-            rig.statusLedMat.emissiveIntensity =
-              rig.compType === 'lamp' || rig.compType === 'led_indicator' ? 1.8 : 1.15;
+            if (rig.compType === 'led_indicator') {
+              const brightFrac = Math.max(0.25, Math.min(1, (st?.ledBrightnessPct ?? 100) / 100));
+              rig.statusLedMat.emissiveIntensity = brightFrac * 1.9;
+            } else {
+              rig.statusLedMat.emissiveIntensity = rig.compType === 'lamp' ? 1.8 : 1.15;
+            }
           } else {
             rig.statusLedMat.color.setHex(0x475569);
             rig.statusLedMat.emissive.setHex(0x000000);

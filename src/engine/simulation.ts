@@ -164,6 +164,11 @@ export class FluidSimEngine {
       nextProps.running = nextRun;
       return { nextProps, label: nextRun ? 'SOURCE ENABLED' : 'SOURCE STANDBY' };
     }
+    if (comp.type === 'ssr_module') {
+      const next = !Boolean(comp.properties.actuated);
+      nextProps.actuated = next;
+      return { nextProps, label: next ? 'SSR GATE TEST ON' : 'SSR AUTO (DC CTRL)' };
+    }
     if (
       DIRECTIONAL_VALVE_TYPES.has(comp.type) ||
       INTERACTIVE_SWITCH_TYPES.has(comp.type) ||
@@ -406,11 +411,24 @@ export class FluidSimEngine {
         plcCounters: st.plcCounters
           ? Object.fromEntries(Object.entries(st.plcCounters).map(([k, v]) => [k, { ...v }]))
           : undefined,
+        mcuAnalogOutputs: st.mcuAnalogOutputs ? { ...st.mcuAnalogOutputs } : undefined,
+        mcuConsole: st.mcuConsole ? [...st.mcuConsole] : undefined,
+        mcuFirmwareErrors: st.mcuFirmwareErrors ? [...st.mcuFirmwareErrors] : undefined,
         mcuMemory: st.mcuMemory
           ? {
               prevInputs: { ...st.mcuMemory.prevInputs },
               toggleStates: { ...st.mcuMemory.toggleStates },
               blinkAcc: st.mcuMemory.blinkAcc,
+              analogOutputs: st.mcuMemory.analogOutputs ? { ...st.mcuMemory.analogOutputs } : undefined,
+              pinModes: st.mcuMemory.pinModes ? { ...st.mcuMemory.pinModes } : undefined,
+              vars: st.mcuMemory.vars ? { ...st.mcuMemory.vars } : undefined,
+              pc: st.mcuMemory.pc,
+              setupDone: st.mcuMemory.setupDone,
+              waitUntilMs: st.mcuMemory.waitUntilMs,
+              booted: st.mcuMemory.booted,
+              revision: st.mcuMemory.revision,
+              serialBuffer: st.mcuMemory.serialBuffer,
+              consoleLines: st.mcuMemory.consoleLines ? [...st.mcuMemory.consoleLines] : undefined,
             }
           : undefined,
       };

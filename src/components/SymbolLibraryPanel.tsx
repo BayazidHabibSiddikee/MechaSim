@@ -130,6 +130,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     if (q) {
       return SYMBOL_LIST.filter(
         (s) =>
+          s.id.toLowerCase().includes(q) ||
           s.name.toLowerCase().includes(q) ||
           s.shortName.toLowerCase().includes(q) ||
           s.category.toLowerCase().includes(q) ||
@@ -304,7 +305,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search symbols, PNP/NPN, sensors..."
+            placeholder="Search AC/DC, diodes, SSR, R/L/C..."
             aria-label="Search symbols"
             className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
           />
@@ -585,7 +586,16 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
                   </div>
                 )}
                 <div className="grid grid-cols-2 gap-2">
-                  {otherSymbols.map((sym) => renderSymbolCard(sym, false))}
+                  {otherSymbols.map((sym) =>
+                    renderSymbolCard(
+                      sym,
+                      sym.category === 'Power' ||
+                        sym.category === 'Passives' ||
+                        sym.category === 'Semiconductors' ||
+                        sym.category === 'Instruments' ||
+                        sym.category === 'Automation L5'
+                    )
+                  )}
                 </div>
               </section>
             )}

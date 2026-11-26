@@ -967,11 +967,11 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
     id: 'ac_rectifier_scope_lab',
     title: 'AC Rectifier, Filter & Scope Lab',
     subtitle: '24V 50Hz AC -> MCB -> Bridge Rectifier -> Capacitor Filter + Meters & Load',
-    mode: 'hydraulic',
+    mode: 'electrical',
     recommendedDomain: 'electrical',
     data: buildWiredCircuit(
       'AC Rectifier, Filter & Scope Lab',
-      'hydraulic',
+      'electrical',
       [
         {
           id: 'ac_src',
@@ -1070,7 +1070,15 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           width: 64,
           height: 52,
           rotation: 0,
-          properties: { color: 'emerald', vf: 2.0, resistance: 220, efficiency: 88 },
+          properties: {
+            color: 'emerald',
+            vf: 2.0,
+            resistance: 220,
+            max_current_ma: 20,
+            led_style: 'panel_22mm',
+            blink_mode: 'steady',
+            efficiency: 88,
+          },
         },
         {
           id: 'gnd_1',
@@ -1100,6 +1108,159 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
         ['led_1', 'K', 'gnd_1', 'G'],
         ['amm_1', '-', 'volt_1', '+'],
         ['volt_1', '-', 'gnd_1', 'G'],
+      ]
+    ),
+  },
+  {
+    id: 'arduino_opto_relay_lab',
+    title: 'ATmega328P Arduino + Relay & LEDs',
+    subtitle: 'Programmable Arduino Uno C++ Firmware -> Opto-Relay & Panel LEDs',
+    mode: 'electrical',
+    recommendedDomain: 'electrical',
+    data: buildWiredCircuit(
+      'ATmega328P Arduino + Relay & LEDs',
+      'electrical',
+      [
+        {
+          id: 'ard_sw_start',
+          type: 'switch_toggle',
+          name: 'Cycle Enable (D2)',
+          x: 160,
+          y: 60,
+          width: 76,
+          height: 44,
+          rotation: 0,
+          properties: { actuated: true },
+        },
+        {
+          id: 'ard_uno',
+          type: 'mcu_arduino',
+          name: 'Arduino Uno ATmega328P',
+          x: 160,
+          y: 160,
+          width: 200,
+          height: 120,
+          rotation: 0,
+          properties: {
+            mode: 'firmware',
+            auto_power: true,
+            firmware_revision: 1,
+            firmware_filename: 'arduino_relay_blink.ino',
+            uploaded_firmware: `// ATmega328P Relay + Dual LED Blinker
+void setup() {
+  Serial.begin(115200);
+  pinMode(D2, INPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(LED_BUILTIN, OUTPUT);
+  Serial.println("ATmega328P Firmware Ready");
+}
+
+void loop() {
+  if (digitalRead(D2) == HIGH) {
+    digitalWrite(D8, HIGH);
+    digitalWrite(D9, LOW);
+    digitalWrite(LED_BUILTIN, HIGH);
+    Serial.println("D8=HIGH · Relay K1 ON");
+    delay(400);
+
+    digitalWrite(D8, LOW);
+    digitalWrite(D9, HIGH);
+    digitalWrite(LED_BUILTIN, LOW);
+    Serial.println("D9=HIGH · LED2 ON");
+    delay(400);
+  } else {
+    digitalWrite(D8, LOW);
+    digitalWrite(D9, LOW);
+    digitalWrite(LED_BUILTIN, LOW);
+    delay(100);
+  }
+}`,
+          },
+        },
+        {
+          id: 'ard_rmod',
+          type: 'relay_module',
+          name: '2-Ch Relay Module',
+          x: 180,
+          y: 340,
+          width: 144,
+          height: 108,
+          rotation: 0,
+          properties: { trigger_level: 'HIGH', resistance: 240, auto_power: true },
+        },
+        {
+          id: 'ard_24v',
+          type: 'dc_supply',
+          name: '24V Load Supply',
+          x: 420,
+          y: 140,
+          width: 72,
+          height: 68,
+          rotation: 0,
+          properties: { running: true, voltage: 24 },
+        },
+        {
+          id: 'ard_led1',
+          type: 'led_indicator',
+          name: 'Relay K1 Pilot LED',
+          x: 420,
+          y: 280,
+          width: 64,
+          height: 52,
+          rotation: 0,
+          properties: {
+            color: 'emerald',
+            vf: 2.0,
+            resistance: 1000,
+            max_current_ma: 25,
+            led_style: 'panel_22mm',
+            blink_mode: 'steady',
+          },
+        },
+        {
+          id: 'ard_led2',
+          type: 'led_indicator',
+          name: 'D9 Signal LED',
+          x: 420,
+          y: 380,
+          width: 64,
+          height: 52,
+          rotation: 0,
+          properties: {
+            color: 'amber',
+            vf: 2.0,
+            resistance: 150,
+            max_current_ma: 20,
+            led_style: '5mm',
+            blink_mode: 'steady',
+          },
+        },
+        {
+          id: 'ard_gnd',
+          type: 'ground',
+          name: 'GND',
+          x: 540,
+          y: 340,
+          width: 48,
+          height: 48,
+          rotation: 0,
+          properties: {},
+        },
+      ],
+      [
+        ['ard_uno', '5V', 'ard_sw_start', '1'],
+        ['ard_sw_start', '2', 'ard_uno', 'D2'],
+        ['ard_uno', '5V', 'ard_rmod', 'VCC'],
+        ['ard_uno', 'GND', 'ard_rmod', 'GND'],
+        ['ard_uno', 'D8', 'ard_rmod', 'IN1'],
+        ['ard_24v', '+', 'ard_rmod', 'COM1'],
+        ['ard_rmod', 'NO1', 'ard_led1', 'A'],
+        ['ard_led1', 'K', 'ard_gnd', 'G'],
+        ['ard_uno', 'D9', 'ard_led2', 'A'],
+        ['ard_led2', 'K', 'ard_gnd', 'G'],
+        ['ard_24v', '-', 'ard_gnd', 'G'],
+        ['ard_uno', 'GND', 'ard_gnd', 'G'],
       ]
     ),
   },

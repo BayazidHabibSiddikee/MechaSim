@@ -43,11 +43,11 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
   const rawConnections = raw.connections as unknown[];
 
   const mode: SimMode | undefined =
-    raw.mode === 'hydraulic' || raw.mode === 'pneumatic'
+    raw.mode === 'hydraulic' || raw.mode === 'pneumatic' || raw.mode === 'electrical'
       ? raw.mode
       : raw.mode === undefined
         ? undefined
-        : (errors.push(`Invalid mode "${String(raw.mode)}" (expected "hydraulic" or "pneumatic")`), undefined);
+        : (errors.push(`Invalid mode "${String(raw.mode)}" (expected "hydraulic", "pneumatic", or "electrical")`), undefined);
 
   const name =
     typeof raw.name === 'string' && raw.name.trim().length > 0

@@ -220,6 +220,27 @@ export function discoverScopeChannels(
         minRange: 0,
         maxRange: 5,
       });
+    } else if (comp.type === 'transformer') {
+      channels.push({
+        id: `${comp.id}::rmsVoltage`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'rmsVoltage',
+        label: `${labelName} · Sec Vs (V)`,
+        unit: 'V',
+        minRange: 0,
+        maxRange: 260,
+      });
+      channels.push({
+        id: `${comp.id}::currentA`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'currentA',
+        label: `${labelName} · Sec Is (A)`,
+        unit: 'A',
+        minRange: 0,
+        maxRange: 10,
+      });
     } else if (METER_TYPES.has(comp.type)) {
       const unit =
         st?.measuredUnit ??
@@ -238,7 +259,10 @@ export function discoverScopeChannels(
     } else if (
       comp.type === 'resistor' ||
       comp.type === 'potentiometer' ||
+      comp.type === 'ideal_diode' ||
       comp.type === 'diode' ||
+      comp.type === 'schottky_diode' ||
+      comp.type === 'zener_diode' ||
       comp.type === 'lamp' ||
       comp.type === 'led_indicator' ||
       comp.type === 'buzzer' ||
@@ -385,12 +409,18 @@ export function extractScopeValues(
     } else if (comp.type === 'bridge_rectifier') {
       out[`${comp.id}::rectVoltage`] = st.voltage ?? 0;
       out[`${comp.id}::currentA`] = st.currentA ?? 0;
+    } else if (comp.type === 'transformer') {
+      out[`${comp.id}::rmsVoltage`] = st.rmsVoltage ?? 0;
+      out[`${comp.id}::currentA`] = st.currentA ?? 0;
     } else if (METER_TYPES.has(comp.type)) {
       out[`${comp.id}::measuredValue`] = st.measuredValue ?? st.voltage ?? st.currentA ?? 0;
     } else if (
       comp.type === 'resistor' ||
       comp.type === 'potentiometer' ||
+      comp.type === 'ideal_diode' ||
       comp.type === 'diode' ||
+      comp.type === 'schottky_diode' ||
+      comp.type === 'zener_diode' ||
       comp.type === 'lamp' ||
       comp.type === 'led_indicator' ||
       comp.type === 'buzzer' ||

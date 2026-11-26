@@ -92,6 +92,7 @@ import { DigitalTwinView } from './components/DigitalTwinView';
 import { LadderEditor } from './components/LadderEditor';
 import { PropertiesPanel } from './components/PropertiesPanel';
 import { PlcEditorDrawer } from './components/PlcEditorDrawer';
+import { McuIdeDrawer } from './components/McuIdeDrawer';
 import { HelpModal } from './components/HelpModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
 import { SettingsModal, SettingsModalTab } from './components/SettingsModal';
@@ -140,6 +141,7 @@ export function App() {
   const [gridSize, setGridSize] = useState<GridSizePx>(settings.defaultGridSize);
   const [snapToGrid, setSnapToGrid] = useState<boolean>(settings.defaultSnapToGrid);
   const [plcEditorCompId, setPlcEditorCompId] = useState<string | null>(null);
+  const [mcuEditorCompId, setMcuEditorCompId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState(
     'Ready — Press F5 to run simulation, switch to Project Files for .ct/.prj files, or click Import CAD.'
   );
@@ -363,8 +365,9 @@ export function App() {
       setSelectedCompIds((prev) => prev.filter((item) => item !== id));
       if (selectedCompId === id) setSelectedCompId(null);
       if (plcEditorCompId === id) setPlcEditorCompId(null);
+      if (mcuEditorCompId === id) setMcuEditorCompId(null);
     },
-    [history, selectedCompId, plcEditorCompId]
+    [history, selectedCompId, plcEditorCompId, mcuEditorCompId]
   );
 
   const handleDeleteConn = useCallback(
@@ -380,6 +383,7 @@ export function App() {
       history.deleteComps(selectedCompIds);
       selectSingleComp(null);
       setPlcEditorCompId(null);
+      setMcuEditorCompId(null);
     } else if (selectedCompId) {
       handleDeleteComp(selectedCompId);
     } else if (selectedConnId) {
@@ -643,6 +647,7 @@ export function App() {
           selectSingleComp(null);
           setSelectedConnId(null);
           setPlcEditorCompId(null);
+          setMcuEditorCompId(null);
           setPresetsOpen(false);
           validation.closeValidation();
         }
@@ -666,6 +671,7 @@ export function App() {
   const selectedConn = connections.find((c) => c.id === selectedConnId) ?? null;
   const selectedCadModel = fs.cadModels.find((m) => m.id === fs.selectedCadId) ?? null;
   const plcEditorComp = components.find((c) => c.id === plcEditorCompId) ?? null;
+  const mcuEditorComp = components.find((c) => c.id === mcuEditorCompId) ?? null;
   const fileAcceptString = buildAcceptStringFromAddons(settings.enabledAddons);
   const enabledAddonsCount = FILE_SYSTEM_ADDONS.filter((a) => settings.enabledAddons[a.id]).length;
 
@@ -809,6 +815,7 @@ export function App() {
           >
             <option value="hydraulic">Hydraulic</option>
             <option value="pneumatic">Pneumatic</option>
+            <option value="electrical">Electrical</option>
           </select>
 
           <select
@@ -939,7 +946,7 @@ export function App() {
                     activeDomain={activeDomain}
                     onSelectDomain={(dom) => {
                       setActiveDomain(dom);
-                      if (dom === 'hydraulic' || dom === 'pneumatic') setSimMode(dom);
+                      if (dom === 'hydraulic' || dom === 'pneumatic' || dom === 'electrical') setSimMode(dom);
                     }}
                     sensorTemplates={sensorTemplates}
                     onUpdateSensorTemplate={handleUpdateSensorTemplate}
@@ -1085,6 +1092,7 @@ export function App() {
                     onGridSizeChange={setGridSize}
                     onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
                     onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
+                    onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
                     onPanChange={viewport.setPan}
                     onCursorMove={viewport.setCursorPos}
                     onSelectComp={(id) => {
@@ -1267,6 +1275,7 @@ export function App() {
                 onChangeComponentType={history.changeComponentType}
                 onToggleActuation={history.toggleActuation}
                 onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
+                onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
                 onRotate={handleRotateSelected}
                 onDelete={handleDeleteSelected}
                 onUpdateCadModel={fs.updateCadModel}
@@ -1494,6 +1503,16 @@ export function App() {
         simRunning={sim.simRunning}
         onUpdateProgram={(compId, code) => history.updateProperty(compId, 'program', code)}
         onClose={() => setPlcEditorCompId(null)}
+      />
+      <McuIdeDrawer
+        component={mcuEditorComp}
+        simState={mcuEditorComp ? sim.simSnapshot?.componentStates[mcuEditorComp.id] : undefined}
+        simRunning={sim.simRunning}
+        onUploadFirmware={(compId, patch) => {
+          history.updateProperties(compId, patch);
+          setStatusMsg('Flashed C++ firmware to microcontroller');
+        }}
+        onClose={() => setMcuEditorCompId(null)}
       />
       <SettingsModal
         open={settingsOpen}

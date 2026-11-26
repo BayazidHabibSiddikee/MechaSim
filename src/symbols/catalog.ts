@@ -608,8 +608,8 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   // ==================== ELECTRICAL ====================
   {
     id: 'dc_supply',
-    name: '24V DC Power Supply',
-    shortName: '24V DC',
+    name: 'DC Voltage Source (0–600V)',
+    shortName: 'DC Source',
     domain: 'electrical',
     category: 'Power',
     ports: [
@@ -618,6 +618,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { voltage: 24, running: true, efficiency: 92 },
     defaultSize: [68, 60],
+    meta: { spec: 'Regulated 0–600 VDC', wiring: '+ Output · - Return', sensing: 'Selectable Voltage' },
   },
   {
     id: 'battery',
@@ -631,11 +632,12 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { voltage: 12, running: true, efficiency: 95 },
     defaultSize: [68, 60],
+    meta: { spec: 'DC Cell · 1.5–48 VDC', wiring: '+ Anode · - Cathode', sensing: 'Stored DC Supply' },
   },
   {
     id: 'ac_source',
-    name: 'AC Function / Mains Supply',
-    shortName: 'AC Supply',
+    name: 'AC Voltage Source (RMS / Hz)',
+    shortName: 'AC Source',
     domain: 'electrical',
     category: 'Power',
     ports: [
@@ -644,7 +646,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { voltage: 24, freq_hz: 50, waveform: 'sine', running: true, efficiency: 94 },
     defaultSize: [76, 64],
-    meta: { spec: 'AC Sine/Square/Triangle', wiring: 'L Line · N Neutral', sensing: 'RMS Configurable' },
+    meta: { spec: '1–1000V RMS · 1–400 Hz', wiring: 'L Line · N Neutral', sensing: 'Sine / Square / Tri' },
   },
   {
     id: 'three_phase_source',
@@ -660,7 +662,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { voltage: 400, freq_hz: 50, running: true, efficiency: 95 },
     defaultSize: [120, 68],
-    meta: { spec: '120° Phase Balanced', wiring: 'L1 / L2 / L3 + N', sensing: 'IEC 3~ Mains' },
+    meta: { spec: '400V 3~ · 1–400 Hz', wiring: 'L1 / L2 / L3 + N', sensing: '120° Phase Balanced' },
   },
   {
     id: 'current_source',
@@ -700,6 +702,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { voltage: 24, running: true, efficiency: 95 },
     defaultSize: [280, 32],
+    meta: { spec: '+24V IEC Control Bus', wiring: 'T1–T4 Bus Terminals', sensing: 'Configurable VDC' },
   },
   {
     id: 'rail_0v',
@@ -970,9 +973,17 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A' },
       { side: 'right', label: 'K' },
     ],
-    defaults: { color: 'emerald', vf: 2.0, resistance: 220, efficiency: 88 },
+    defaults: {
+      color: 'emerald',
+      vf: 2.0,
+      resistance: 220,
+      max_current_ma: 20,
+      led_style: '5mm',
+      blink_mode: 'steady',
+      efficiency: 88,
+    },
     defaultSize: [64, 52],
-    meta: { spec: '2.0V Vf · 20mA Pilot', wiring: 'A Anode -> K Cathode', sensing: 'Polarity Sensitive' },
+    meta: { spec: '2.0V Vf · 20mA Pilot · Editable', wiring: 'A Anode -> K Cathode', sensing: 'Polarity Sensitive' },
   },
   {
     id: 'buzzer',
@@ -997,7 +1008,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A' },
       { side: 'right', label: 'K' },
     ],
-    defaults: { tag: 'Y1', resistance: 24, efficiency: 82 },
+    defaults: { tag: 'Y1', resistance: 24, inductance_mh: 40, frequency: 0, efficiency: 82 },
     defaultSize: [76, 52],
   },
   {
@@ -1010,7 +1021,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: 'A1' },
       { side: 'right', label: 'A2' },
     ],
-    defaults: { tag: 'K1', resistance: 120, efficiency: 86 },
+    defaults: { tag: 'K1', resistance: 120, inductance_mh: 80, frequency: 0, efficiency: 86 },
     defaultSize: [76, 52],
   },
   {
@@ -1055,7 +1066,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { resistance: 100, power_rating_w: 5, efficiency: 100 },
     defaultSize: [84, 44],
-    meta: { spec: 'IEC Wirewound · Ohm Law', wiring: 'Non-Polarized 1 <-> 2', sensing: 'I²R Thermal Check' },
+    meta: { spec: 'V = I·R · Ohmic Load', wiring: 'Non-Polarized 1 <-> 2', sensing: 'I²R Thermal Check' },
   },
   {
     id: 'potentiometer',
@@ -1082,9 +1093,9 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: '+' },
       { side: 'right', label: '-' },
     ],
-    defaults: { capacitance_uf: 1000, rated_v: 50, esr_ohm: 0.2, efficiency: 98 },
+    defaults: { capacitance_uf: 1000, rated_v: 50, esr_ohm: 0.2, frequency: 0, efficiency: 98 },
     defaultSize: [80, 52],
-    meta: { spec: 'I = C·dV/dt · Ripple Filter', wiring: '+ Anode -> - Return', sensing: 'Transient Energy Storage' },
+    meta: { spec: 'Xc = 1/(2πfC) · I = C·dV/dt', wiring: '+ Anode -> - Return', sensing: 'DC Storage & AC Reactance' },
   },
   {
     id: 'inductor',
@@ -1096,30 +1107,76 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'left', label: '1' },
       { side: 'right', label: '2' },
     ],
-    defaults: { inductance_mh: 100, dcr_ohm: 2, efficiency: 96 },
+    defaults: { inductance_mh: 100, dcr_ohm: 2, frequency: 0, efficiency: 96 },
     defaultSize: [84, 48],
-    meta: { spec: 'V = L·dI/dt · Choke', wiring: 'Series Line Filter', sensing: 'Current Smoothing' },
+    meta: { spec: 'Xl = 2πfL · Z = √(R² + Xl²)', wiring: 'Series Line Choke', sensing: 'Inductive Reactance & Impedance' },
   },
   {
-    id: 'diode',
-    name: 'Power Rectifier Diode',
-    shortName: 'Diode',
+    id: 'ideal_diode',
+    name: 'Ideal Diode (0V Forward Bias)',
+    shortName: 'Ideal Diode',
     domain: 'electrical',
-    category: 'Passives',
+    category: 'Semiconductors',
     ports: [
       { side: 'left', label: 'A' },
       { side: 'right', label: 'K' },
     ],
-    defaults: { vf: 0.7, max_current_a: 10 },
+    defaults: { vf: 0, max_current_a: 20, efficiency: 100 },
     defaultSize: [76, 46],
-    meta: { spec: '0.7V Silicon · 10A', wiring: 'A Anode -> K Cathode', sensing: 'Half-Wave Rectifier' },
+    meta: {
+      spec: 'Vf = 0V · Ideal Forward-Bias',
+      wiring: 'A Anode -> K Cathode',
+      sensing: 'Va > Vk Conducts · Reverse Blocks',
+    },
+  },
+  {
+    id: 'diode',
+    name: 'Power Rectifier Diode',
+    shortName: 'PN Diode',
+    domain: 'electrical',
+    category: 'Semiconductors',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'K' },
+    ],
+    defaults: { vf: 0.7, max_current_a: 10, efficiency: 95 },
+    defaultSize: [76, 46],
+    meta: { spec: '0.7V Silicon · 10A', wiring: 'A Anode -> K Cathode', sensing: 'PN Junction Rectifier' },
+  },
+  {
+    id: 'schottky_diode',
+    name: 'Schottky Barrier Diode',
+    shortName: 'Schottky',
+    domain: 'electrical',
+    category: 'Semiconductors',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'K' },
+    ],
+    defaults: { vf: 0.3, max_current_a: 15, efficiency: 97 },
+    defaultSize: [76, 46],
+    meta: { spec: '0.3V Low-Vf · 15A', wiring: 'A Anode -> K Cathode', sensing: 'Fast Schottky Barrier' },
+  },
+  {
+    id: 'zener_diode',
+    name: 'Zener Voltage Regulator Diode',
+    shortName: 'Zener Diode',
+    domain: 'electrical',
+    category: 'Semiconductors',
+    ports: [
+      { side: 'left', label: 'A' },
+      { side: 'right', label: 'K' },
+    ],
+    defaults: { vf: 0.7, vz: 5.1, max_current_a: 5, efficiency: 92 },
+    defaultSize: [76, 46],
+    meta: { spec: 'Vz = 5.1V Clamp · Vf = 0.7V', wiring: 'A Anode · K Reverse Clamp', sensing: 'Zener Voltage Clamp' },
   },
   {
     id: 'bridge_rectifier',
     name: 'Full-Wave Bridge Rectifier',
     shortName: 'Bridge Rect.',
     domain: 'electrical',
-    category: 'Passives',
+    category: 'Semiconductors',
     ports: [
       { side: 'left', label: 'AC1', offset: 0.3 },
       { side: 'left', label: 'AC2', offset: 0.7 },
@@ -1129,6 +1186,26 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaults: { vf: 1.4, efficiency: 94 },
     defaultSize: [104, 76],
     meta: { spec: '4-Diode Graetz Bridge', wiring: 'AC1/AC2 In · +/- DC Out', sensing: 'Full-Wave Rectification' },
+  },
+  {
+    id: 'transformer',
+    name: 'Ideal Transformer (Step-Up / Step-Down)',
+    shortName: 'Transformer',
+    domain: 'electrical',
+    category: 'Passives',
+    ports: [
+      { side: 'left', label: 'P1', offset: 0.3 },
+      { side: 'left', label: 'P2', offset: 0.7 },
+      { side: 'right', label: 'S1', offset: 0.3 },
+      { side: 'right', label: 'S2', offset: 0.7 },
+    ],
+    defaults: { primary_turns: 100, secondary_turns: 50, efficiency: 100 },
+    defaultSize: [96, 68],
+    meta: {
+      spec: 'Vs = Vp·(Ns/Np) · Ip = Is·(Ns/Np)',
+      wiring: 'P1/P2 Primary · S1/S2 Secondary',
+      sensing: 'Galvanic AC Transformer',
+    },
   },
   // Measuring Instruments
   {
@@ -1250,8 +1327,8 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'ssr_module',
-    name: 'Opto-Isolated Solid State Relay',
-    shortName: 'SSR Module',
+    name: 'Solid State Relay (SSR)',
+    shortName: 'SSR',
     domain: 'electrical',
     category: 'Automation L5',
     ports: [
@@ -1260,9 +1337,9 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'right', label: 'L1', offset: 0.3 },
       { side: 'right', label: 'T1', offset: 0.7 },
     ],
-    defaults: { trigger_v: 3.0, resistance: 240, efficiency: 98 },
-    defaultSize: [104, 68],
-    meta: { spec: '3–32V DC Control · Zero-Cross', wiring: 'IN+/IN- Gate · L1/T1 Load', sensing: 'Silent Solid-State' },
+    defaults: { trigger_v: 3.0, resistance: 240, zero_cross: true, max_load_a: 25, actuated: false, efficiency: 98 },
+    defaultSize: [108, 72],
+    meta: { spec: '3–32V DC Control · 24–480V AC Load', wiring: 'IN+/IN- DC Gate · L1/T1 AC Switch', sensing: 'Opto-TRIAC · Zero-Cross' },
   },
 
   // ==================== DIGITAL & CONTROL ====================
@@ -1441,6 +1518,9 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.esp32_devkit.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.esp32_devkit.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'esp32_sequencer.ino',
       delay_s: 1.5,
       blink_hz: 1.0,
       auto_power: true,
@@ -1479,6 +1559,9 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.stm32_nucleo.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.stm32_nucleo.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'stm32_control.cpp',
       delay_s: 1.5,
       blink_hz: 1.0,
       auto_power: true,
@@ -1516,6 +1599,9 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.mcu_arduino.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.mcu_arduino.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'arduino_blink.ino',
       delay_s: 1.5,
       blink_hz: 1.0,
       auto_power: true,
@@ -1604,16 +1690,30 @@ export const GAUGE_TYPES = new Set(['pressure_gauge', 'bourdon_gauge', 'pressure
 
 export const METER_TYPES = new Set(['voltmeter', 'ammeter', 'multimeter', 'wattmeter']);
 
+export const DIODE_TYPES = new Set([
+  'ideal_diode',
+  'diode',
+  'schottky_diode',
+  'zener_diode',
+]);
+
 export const PASSIVE_TYPES = new Set([
   'resistor',
   'potentiometer',
   'capacitor',
   'inductor',
+  'ideal_diode',
   'diode',
+  'schottky_diode',
+  'zener_diode',
   'bridge_rectifier',
+  'transformer',
 ]);
+export const INDUCTIVE_COMPONENT_TYPES = new Set(['inductor', 'solenoid', 'relay']);
 
 export const AC_SOURCE_TYPES = new Set(['ac_source', 'three_phase_source', 'vfd_drive']);
+
+export const VOLTAGE_SOURCE_TYPES = new Set(['dc_supply', 'battery', 'ac_source']);
 
 export const AUTOMATION_MODULE_TYPES = new Set([
   'vfd_drive',
@@ -1653,8 +1753,12 @@ export const ELECTRICAL_TYPES = new Set([
   'potentiometer',
   'capacitor',
   'inductor',
+  'ideal_diode',
   'diode',
+  'schottky_diode',
+  'zener_diode',
   'bridge_rectifier',
+  'transformer',
   'voltmeter',
   'ammeter',
   'multimeter',
@@ -1693,6 +1797,7 @@ export function isActuatable(type: string): boolean {
     DIRECTIONAL_VALVE_TYPES.has(type) ||
     INTERACTIVE_SWITCH_TYPES.has(type) ||
     INDUSTRIAL_SENSOR_TYPES.has(type) ||
+    type === 'ssr_module' ||
     type === 'circuit_breaker' ||
     type === 'ac_source' ||
     type === 'three_phase_source' ||

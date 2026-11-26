@@ -1,5 +1,5 @@
 export type DomainMode = 'all' | 'hydraulic' | 'pneumatic' | 'electrical' | 'digital';
-export type SimMode = 'hydraulic' | 'pneumatic';
+export type SimMode = 'hydraulic' | 'pneumatic' | 'electrical';
 export type ToolId = 'select' | 'wire' | 'place' | 'delete' | 'toggle';
 export type PortSide = 'top' | 'right' | 'bottom' | 'left';
 export type GridSizePx = 10 | 20 | 40;
@@ -111,6 +111,8 @@ export interface ComponentSimState {
   instantVoltage?: number;
   rmsVoltage?: number;
   freqHz?: number;
+  reactanceOhm?: number;
+  impedanceOhm?: number;
   phaseVoltages?: { L1: number; L2: number; L3: number };
   shortCircuit?: boolean;
   blown?: boolean;
@@ -128,11 +130,26 @@ export interface ComponentSimState {
   plcTimers?: Record<string, { acc: number; done: boolean; preset: number }>;
   plcCounters?: Record<string, { acc: number; done: boolean; preset: number; prevClk: boolean }>;
   plcScanCount?: number;
-  /** Embedded microcontroller internal flip-flop, edge, and oscillator runtime state */
+  /** LED normalized luminous intensity percentage 0..100 */
+  ledBrightnessPct?: number;
+  /** Embedded microcontroller internal flip-flop, edge, oscillator, and firmware VM runtime state */
+  mcuAnalogOutputs?: Record<string, number>;
+  mcuConsole?: string[];
+  mcuFirmwareErrors?: Array<{ line: number; message: string }>;
   mcuMemory?: {
     prevInputs: Record<string, boolean>;
     toggleStates: Record<string, boolean>;
     blinkAcc: number;
+    analogOutputs?: Record<string, number>;
+    pinModes?: Record<string, 'INPUT' | 'INPUT_PULLUP' | 'OUTPUT'>;
+    vars?: Record<string, number | boolean | string>;
+    pc?: number;
+    setupDone?: boolean;
+    waitUntilMs?: number;
+    booted?: boolean;
+    revision?: number;
+    serialBuffer?: string;
+    consoleLines?: string[];
   };
 }
 
