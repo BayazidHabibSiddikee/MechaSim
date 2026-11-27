@@ -1,0 +1,412 @@
+# FluidSim Studio — Remaining Work Guide
+# ========================================
+# Branch: prod/release-readiness
+# Last completed commit: 6172f47
+# Written: 2026-11-27
+#
+# HOW TO USE THIS FILE:
+#   Work top-to-bottom. Each section is one milestone.
+#   Each task has the exact file(s) to edit and what to do.
+#   Run `npm run lint && npm test && npm run build` after each section.
+# =========================================================
+
+
+# =================================================================
+# MILESTONE M4 — User Experience & Accessibility
+# =================================================================
+
+## TASK M4-1: Fix 1280px header toolbar overflow (CRITICAL BUG)
+# File: src/App.tsx
+# Problem: At viewport width 1280px, toolbar buttons in the header
+#          overflow and overlap each other.
+# Fix:
+#   1. Find the top <header> element in App.tsx.
+#   2. Add `overflow-x-auto` to the header className.
+#   3. Wrap the right-side button group in:
+#        <div className="flex items-center gap-1 shrink-0 min-w-0 overflow-x-auto">
+#   4. For each toolbar button that has a text label visible on medium
+#      screens, add `hidden lg:inline` to the <span> inside it so the
+#      label hides on small screens and only the icon shows.
+#   5. Run: npm run test:e2e   — the viewport smoke test covers 1280px.
+
+
+## TASK M4-2: Add tooltips to all toolbar icon buttons
+# File: src/App.tsx
+# Problem: Icon-only buttons have no title/aria-label for screen
+#          readers or hover tooltips.
+# Fix:
+#   Every <button> that shows only an icon and no visible text must have:
+#     title="Descriptive action name"
+#     aria-label="Descriptive action name"
+#   Go through App.tsx and add these to every icon button that is missing them.
+#   Examples: Run Simulation, Stop, Import CAD, Export, Undo, Redo, etc.
+
+
+## TASK M4-3: Keyboard navigation — focus-visible ring
+# File: src/index.css  (or wherever Tailwind global styles live)
+# Problem: When using Tab key to navigate, focused elements do not
+#          show a visible focus ring in all themes.
+# Fix:
+#   Add to global CSS:
+#     *:focus-visible {
+#       outline: 2px solid var(--fs-accent);
+#       outline-offset: 2px;
+#     }
+#   Make sure this is NOT overridden by `outline-none` on interactive elements.
+#   Search App.tsx and all component files for `focus:outline-none` and
+#   replace with `focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--fs-accent)]`.
+
+
+## TASK M4-4: First-run onboarding splash
+# File: src/components/OnboardingModal.tsx  (create this new file)
+# Problem: New users open the app and see an empty canvas with no guidance.
+# Fix:
+#   1. Create a simple modal component OnboardingModal.tsx that shows on
+#      first load (use localStorage key "fluidsim_onboarded" to track).
+#   2. The modal should show:
+#      - App name and one-line description
+#      - 3 quick steps: "1. Drag a component from the left panel"
+#                       "2. Connect ports with wires"
+#                       "3. Press F5 to run simulation"
+#      - A "Load Sample Circuit" button that loads the first preset
+#      - A "Get Started" button that closes the modal and sets the localStorage key
+#   3. Import and render it in App.tsx near the top of the JSX return.
+
+
+## TASK M4-5: Error messages for simulation failures
+# File: src/engine/simulation.ts  and  src/App.tsx
+# Problem: When simulation fails (e.g. disconnected circuit, invalid
+#          component parameters), the user sees nothing or a generic error.
+# Fix:
+#   1. In simulation.ts, make sure thrown errors have descriptive messages,
+#      e.g. "Pump has no connected pressure source" or "Cylinder bore
+#      diameter must be greater than rod diameter".
+#   2. In App.tsx, find the simulation error handler (look for catch blocks
+#      near sim.start or sim.simError) and display the error.message in a
+#      visible toast or status bar message (not just console.error).
+
+
+## TASK M4-6: Add pre-simulation circuit validation dialog
+# File: src/engine/validator.ts  and  src/App.tsx
+# Problem: Users can click Run without fixing obvious circuit problems.
+#          The validator exists but results are not shown prominently.
+# Fix:
+#   1. In App.tsx, before starting simulation (handleRunSim or equivalent),
+#      call the circuit validator.
+#   2. If there are ERROR-level validation results, show a modal or panel
+#      listing the problems with their component names.
+#   3. Give users two buttons: "Fix Issues" (closes modal, selects first
+#      problematic component) and "Run Anyway" (proceeds despite warnings).
+#   Note: WARNING-level issues should not block simulation, only ERROR-level.
+
+
+# =================================================================
+# MILESTONE M5 — Documentation & Release Readiness
+# =================================================================
+
+## TASK M5-1: Update README.md with all current features
+# File: README.md
+# The current README is minimal. Replace it with a full one covering:
+#
+#   # FluidSim Studio
+#   > Open-source mechatronics simulation and engineering workspace for Linux.
+#
+#   ## Features
+#   - Hydraulic circuit design (pumps, cylinders, valves, accumulators,
+#     sensors, hose/pipe sizing with Darcy-Weisbach pressure drop)
+#   - Pneumatic circuit design
+#   - Electrical & digital logic simulation
+#   - PLC Ladder Logic editor and I/O mapping
+#   - MCU IDE with firmware compiler
+#   - 3D Digital Twin workspace (Three.js, 2D/Split/3D modes)
+#   - CAD import: FreeCAD, Fusion 360, SolidWorks, STEP, STL, OBJ, GLB
+#   - Simulation scope and telemetry graphs
+#   - Parts list and BOM export
+#   - Learning modules and guided experiments
+#   - Fault injection and diagnostic mode
+#
+#   ## Quick Start
+#   ```bash
+#   git clone https://github.com/BayazidHabibSiddikee/Fluidsim-Linux.git
+#   cd Fluidsim-Linux
+#   chmod +x install.sh && ./install.sh
+#   ./run.sh
+#   ```
+#
+#   ## Requirements
+#   - Node.js 22 or 24
+#   - npm
+#   - Linux (Ubuntu 22.04+, Fedora 38+, Arch) — browser edition works on Windows/macOS too
+#
+#   ## Development
+#   ```bash
+#   npm run dev        # development server
+#   npm run lint       # TypeScript type check
+#   npm test           # unit tests (Vitest)
+#   npm run build      # production build
+#   npm run test:e2e   # Playwright end-to-end tests
+#   ```
+#
+#   ## License
+#   MIT — see LICENSE file.
+#
+#   ## Known Limitations
+#   - Native desktop packaging (Tauri/AppImage/.deb) is in progress
+#   - STEP curved-surface B-Rep tessellation falls back to bounding envelope
+#     for files with NURBS-only faces (see CAD import notes in docs/)
+#   - SolidWorks .SLDPRT and Fusion 360 .f3d require export to STEP/STL
+#     for exact curved geometry
+
+
+## TASK M5-2: Add THIRD_PARTY_LICENSES.md
+# File: THIRD_PARTY_LICENSES.md  (create this new file)
+# A public release must document all dependency licenses.
+# Steps:
+#   1. Run:  npx license-checker --production --csv > /tmp/licenses.csv
+#   2. Review the output.
+#   3. Create THIRD_PARTY_LICENSES.md listing each production dependency,
+#      its version, license type, and URL.
+#   Template for each entry:
+#     ## react@19.0.0
+#     License: MIT
+#     URL: https://github.com/facebook/react
+#
+#   Key packages to list: react, react-dom, three, recharts,
+#   lucide-react, fflate, @types/three.
+
+
+## TASK M5-3: Add CHANGELOG.md
+# File: CHANGELOG.md  (create this new file)
+# Format (Keep a Changelog / Semantic Versioning):
+#
+#   # Changelog
+#
+#   ## [Unreleased] — prod/release-readiness
+#   ### Added
+#   - Hose/pipe inner diameter and length editing in Properties Panel
+#   - Physical pipe dimensions now affect Darcy-Weisbach pressure-drop solver
+#   - Independent physics benchmarks (22 analytical tests)
+#   - MIT LICENSE file
+#   - STEP CAD import now correctly reports parametric_envelope fidelity
+#     when geometry is synthesised from CARTESIAN_POINT cloud
+#   - CI: fixed bun.lock / npm lockfile mismatch in GitHub Actions
+#   - CI: Playwright E2E tests integrated (3 smoke tests passing)
+#   - Expanded regression tests for parametric-cylinder, port-anchor,
+#     electrical-current and phantom-leakage fixes (153 → 175 tests)
+#
+#   ## [1.0.0-dev] — 813bb68 (baseline, main branch)
+#   ### Added
+#   - Parametric 3D geometry and per-port hose routing
+#   - 2D, Split and 3D workspace modes
+#   - CAD import and assembly management
+#   - Hydraulic pipe resistance and fluid properties
+#   - Industrial sensors, PLC ladder logic and MCU IDE
+#   - Simulation scope, learning modules and parts lists
+#   - Collision detection
+#   - GitHub Actions CI
+
+
+## TASK M5-4: Remove obsolete files and misleading claims
+# Check and clean up:
+#   1. If there is a legacy Python installer or any .py file in the root,
+#      delete it. The install.sh already replaced it.
+#   2. Check PLAN.md, BACKLOG.md, MISSION.md — remove any claims that say
+#      "beats FluidSIM / Automation Studio" unless backed by documented benchmarks.
+#   3. Keep SESSIONS.md and AGENTS.md only if they describe actual development
+#      sessions — otherwise delete or move to docs/archive/.
+
+
+# =================================================================
+# MILESTONE M6 — Native Linux Packaging (Tauri)
+# =================================================================
+# NOTE: This milestone requires Rust to be installed.
+#   Install Rust: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+#   Then: rustup target add x86_64-unknown-linux-gnu
+
+## TASK M6-1: Add Tauri to the project
+# Run these commands in the project directory:
+#   npm install --save-dev @tauri-apps/cli @tauri-apps/api
+#   npx tauri init
+#
+# When tauri init asks questions, answer:
+#   App name: FluidSim Studio
+#   Window title: FluidSim Studio
+#   Web assets location: ../dist
+#   Dev server URL: http://localhost:3000
+#   Dev command: npm run dev
+#   Build command: npm run build
+
+
+## TASK M6-2: Configure Tauri for Linux desktop
+# File: src-tauri/tauri.conf.json  (created by tauri init)
+# Edit it to set:
+#   {
+#     "bundle": {
+#       "identifier": "io.fluidsim.studio",
+#       "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"],
+#       "targets": ["appimage", "deb"],
+#       "linux": {
+#         "deb": {
+#           "depends": []
+#         }
+#       }
+#     }
+#   }
+#
+# Copy existing icons from the icons/ directory into src-tauri/icons/.
+
+
+## TASK M6-3: Add desktop entry and app icon
+# File: src-tauri/icons/  — make sure 32x32.png, 128x128.png exist
+# File: src-tauri/tauri.conf.json — icon paths already set above
+# Tauri will automatically generate the .desktop entry for AppImage and .deb.
+
+
+## TASK M6-4: Build and test the packages
+# Commands:
+#   npm run build              # build the web assets first
+#   npx tauri build            # build AppImage and .deb
+#
+# Output files will be in: src-tauri/target/release/bundle/
+#   - appimage/FluidSim Studio_*.AppImage
+#   - deb/fluidsim-studio_*.deb
+#
+# Install test (.deb):
+#   sudo dpkg -i src-tauri/target/release/bundle/deb/fluidsim-studio_*.deb
+#   fluidsim-studio   # should launch the app
+#
+# Install test (AppImage):
+#   chmod +x "src-tauri/target/release/bundle/appimage/FluidSim Studio_*.AppImage"
+#   ./"src-tauri/target/release/bundle/appimage/FluidSim Studio_*.AppImage"
+
+
+## TASK M6-5: Add packaging scripts to package.json
+# File: package.json
+# Add these scripts:
+#   "tauri": "tauri",
+#   "tauri:dev": "tauri dev",
+#   "tauri:build": "tauri build",
+#   "package:appimage": "npm run build && npx tauri build --target appimage",
+#   "package:deb": "npm run build && npx tauri build --target deb"
+
+
+# =================================================================
+# MILESTONE E2E — Expand Playwright End-to-End Tests
+# =================================================================
+
+## TASK E2E-1: Add more coverage to e2e/smoke.spec.ts
+# File: e2e/smoke.spec.ts
+# Current tests: 3 (app loads, workspace switch, simulation start)
+# Add these test cases:
+
+# TEST: Place a component and connect a wire
+#   await page.click('[data-testid="symbol-pump"]');  // drag or click to place
+#   await page.click('[data-testid="canvas"]');        // drop on canvas
+#   // verify component appears in canvas
+
+# TEST: Save and reload a project
+#   // Click File > Save, check localStorage or download triggered
+#   // Reload page, check project is restored
+
+# TEST: Import a sample CAD file
+#   await page.click('[data-testid="import-cad-button"]');
+#   await page.setInputFiles('input[type="file"]', 'path/to/sample.stl');
+#   await page.waitForSelector('[data-testid="cad-preview"]');
+
+# TEST: PLC editor opens and closes
+#   // Place a PLC component, click Open PLC Editor
+#   // Verify PlcEditorDrawer is visible
+#   // Press Escape or close button
+#   // Verify it closes
+
+# TEST: Accessibility check (axe)
+#   import { checkA11y } from '@axe-core/playwright';
+#   await checkA11y(page, undefined, {
+#     runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] }
+#   });
+#   // This will catch missing labels, contrast issues, etc.
+
+
+## TASK E2E-2: Add data-testid attributes to key UI elements
+# Several tests above need data-testid anchors.
+# Add data-testid to these elements in App.tsx and component files:
+#   - Main canvas:                data-testid="circuit-canvas"
+#   - Simulation run button:      data-testid="btn-run-simulation"
+#   - Simulation stop button:     data-testid="btn-stop-simulation"
+#   - Import CAD button:          data-testid="btn-import-cad"
+#   - 2D/Split/3D mode selector:  data-testid="workspace-mode-{mode}"
+#   - Symbol library panel:       data-testid="symbol-library"
+#   - Properties panel:           data-testid="properties-panel"
+
+
+# =================================================================
+# VERIFICATION CHECKLIST
+# Run this after completing all milestones:
+# =================================================================
+
+# 1. SOFTWARE CORRECTNESS:
+#    npm run lint               → 0 errors
+#    npm test                   → all tests pass
+#    npm run build              → clean build, no errors
+#    npm run test:e2e           → all Playwright tests pass
+
+# 2. ENGINEERING CORRECTNESS:
+#    npm test -- physicsBenchmarks
+#    → All 22 physics benchmark tests pass
+#    → Check the console output — Reynolds numbers and pressure drops
+#      should match the hand-calculated values in the test comments.
+
+# 3. REAL-WORLD USABILITY TEST (manual):
+#    ./run.sh
+#    → Open http://localhost:3000 in a browser
+#    → Place a hydraulic pump from the symbol library
+#    → Place a cylinder and connect them with a wire
+#    → Select the wire and verify Inner Diameter / Length fields appear
+#      in the Properties Panel on the right
+#    → Change diameter to 25mm — pressure drop in simulation should decrease
+#    → Press F5 — simulation should run, cylinder should extend
+#    → Import a sample STEP file via Import CAD
+#    → Verify the fidelity label shows "step_brep_tessellated" for clean
+#      STEP files and "parametric_envelope" for curved-only STEP files
+#    → Open 3D view — digital twin should show components
+
+# 4. PACKAGING TEST (after M6):
+#    sudo dpkg -i *.deb
+#    fluidsim-studio
+#    → App should launch as a native window
+#    → Open a sample project, run simulation, check results
+#    → Close and uninstall: sudo dpkg -r fluidsim-studio
+
+# =================================================================
+# BRANCH STRATEGY (do NOT merge to main until all checks pass)
+# =================================================================
+#
+#   main                  ← original baseline (commit 813bb68)
+#   backup/main-baseline  ← backup of original main (commit 813bb68)
+#   prod/release-readiness ← YOUR WORKING BRANCH (current HEAD: 6172f47)
+#
+#   When everything is done and all checks pass:
+#     git checkout main
+#     git merge prod/release-readiness
+#     git push origin main
+#
+#   Then create a GitHub Release:
+#     git tag v1.0.0
+#     git push origin v1.0.0
+#     → Upload the AppImage and .deb as release assets
+
+# =================================================================
+# WHAT IS ALREADY DONE (DO NOT REDO)
+# =================================================================
+#
+#   ✅ M1: CI fixed (bun.lock / npm lockfile aligned)
+#   ✅ M1: Playwright integrated (@playwright/test, test:e2e script, CI)
+#   ✅ M1: 4 prior fix regressions expanded (153 → 175 tests)
+#   ✅ M1: docs/STAGED_DELIVERY_RECORD.md created
+#   ✅ M2: 22 independent physics benchmarks (Darcy-Weisbach, orifice, accumulator)
+#   ✅ M3: Hose inner diameter + length editor in Properties Panel (wire selected)
+#   ✅ M3: STEP fidelity label fixed (parametric_envelope when synthesised)
+#   ✅ M3: updateConnection() added to history hook with undo/redo support
+#   ✅ M5: MIT LICENSE file added
+#
+# =================================================================
