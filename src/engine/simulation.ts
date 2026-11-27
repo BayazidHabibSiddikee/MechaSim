@@ -15,6 +15,7 @@ import {
   LIMIT_SWITCH_TYPES,
   MOTOR_TYPES,
   THREE_POS_VALVE_TYPES,
+  findPortOnComponent,
 } from '../symbols/catalog';
 import {
   FluidSolverContext,
@@ -22,6 +23,8 @@ import {
   solveHydraulicSystem,
 } from './solver/hydraulicSolver';
 import { evaluateIndustrialSensor, solveElectricalAndDigital } from './electricalSolver';
+import { ConnectionFaultInfo, detectConnectionFault } from './validator';
+import { getComponentFaultMode } from './faultSimulation';
 
 /**
  * Evaluate which Magnetic Reed / Limit Switches are currently tripped by their coupled cylinder's stroke.
@@ -216,26 +219,37 @@ export class FluidSimEngine {
     for (const c of components) {
       compMap.set(c.id, c);
       const st = this.ensureState(c);
+      const fault = getComponentFaultMode(c);
+      st.faultMode = fault;
       if (DIRECTIONAL_VALVE_TYPES.has(c.type)) {
-        const vpos = THREE_POS_VALVE_TYPES.has(c.type)
-          ? Number(c.properties.valve_pos ?? (c.properties.actuated ? 1 : 0))
-          : c.properties.actuated
-            ? 1
-            : 0;
-        manualValvePos.set(c.id, vpos);
-        if (BISTABLE_VALVE_TYPES.has(c.type)) {
-          if (this.bistableValveLatch[c.id] === undefined) {
-            this.bistableValveLatch[c.id] = vpos;
-          }
-          st.valvePos = this.bistableValveLatch[c.id];
-          st.actuated = st.valvePos !== 0;
+        if (fault === 'stuck') {
+          const lockedPos = st.valvePos ?? Number(c.properties.valve_pos ?? (c.properties.actuated ? 1 : 0));
+          manualValvePos.set(c.id, lockedPos);
+          st.valvePos = lockedPos;
+          st.actuated = lockedPos !== 0;
         } else {
-          st.valvePos = vpos;
-          st.actuated = vpos !== 0;
+          const vpos = THREE_POS_VALVE_TYPES.has(c.type)
+            ? Number(c.properties.valve_pos ?? (c.properties.actuated ? 1 : 0))
+            : c.properties.actuated
+              ? 1
+              : 0;
+          manualValvePos.set(c.id, vpos);
+          if (BISTABLE_VALVE_TYPES.has(c.type)) {
+            if (this.bistableValveLatch[c.id] === undefined) {
+              this.bistableValveLatch[c.id] = vpos;
+            }
+            st.valvePos = this.bistableValveLatch[c.id];
+            st.actuated = st.valvePos !== 0;
+          } else {
+            st.valvePos = vpos;
+            st.actuated = vpos !== 0;
+          }
         }
       }
       if (INTERACTIVE_SWITCH_TYPES.has(c.type)) {
-        st.actuated = Boolean(c.properties.actuated);
+        if (fault !== 'stuck') {
+          st.actuated = Boolean(c.properties.actuated);
+        }
       }
       if (c.type === 'circuit_breaker') {
         if (c.properties.actuated === false) {
@@ -273,12 +287,36 @@ export class FluidSimEngine {
       }
     }
 
+    // Detect cross-domain / medium mismatch faults so faulty wires never pass pressure or electricity
+    const connFaults = new Map<string, ConnectionFaultInfo>();
+    const healthyConnections: CircuitConnection[] = [];
+    for (const conn of connections) {
+      const compA = compMap.get(conn.from_component);
+      const compB = compMap.get(conn.to_component);
+      if (!compA || !compB) {
+        healthyConnections.push(conn);
+        continue;
+      }
+      const portA = findPortOnComponent(compA, conn.from_port);
+      const portB = findPortOnComponent(compB, conn.to_port);
+      if (!portA || !portB) {
+        healthyConnections.push(conn);
+        continue;
+      }
+      const fault = detectConnectionFault(compA, portA.label, compB, portB.label);
+      if (fault) {
+        connFaults.set(conn.id, fault);
+      } else {
+        healthyConnections.push(conn);
+      }
+    }
+
     // 1. Solve closed-loop electrical circuit, relay contacts, reed switches & PLC scan cycle first
     //    so energized solenoids actuate directional valves with zero frame lag.
     const elecConnStates: SimulationSnapshot['connectionStates'] = {};
     solveElectricalAndDigital(
       components,
-      connections,
+      healthyConnections,
       compMap,
       this.states,
       elecConnStates,
@@ -303,6 +341,7 @@ export class FluidSimEngine {
     if (presentSolenoidTags.size > 0) {
       for (const c of components) {
         if (!DIRECTIONAL_VALVE_TYPES.has(c.type)) continue;
+        if (getComponentFaultMode(c) === 'stuck') continue;
         const st = this.states[c.id];
         if (!st) continue;
         const tagA = String(c.properties.solenoid_a ?? '').trim().toUpperCase();
@@ -341,7 +380,7 @@ export class FluidSimEngine {
     const fluidConnStates = solveHydraulicSystem(
       this.fluidCtx,
       components,
-      connections,
+      healthyConnections,
       compMap,
       this.states,
       this.dt,
@@ -352,6 +391,20 @@ export class FluidSimEngine {
       ...fluidConnStates,
       ...elecConnStates,
     };
+
+    for (const [faultConnId, fault] of connFaults.entries()) {
+      connStates[faultConnId] = {
+        pressureBar: 0,
+        flowLpm: 0,
+        currentA: 0,
+        voltage: 0,
+        fault: fault.message,
+        faultType: fault.faultType,
+        energized: false,
+        flowing: false,
+        domain: 'fluid',
+      };
+    }
 
     // 4. Re-evaluate cylinder reed switches & pressure switches after kinematics update
     const nextTriggeredLimits = evaluateCylinderLimitSwitches(components, this.states);
@@ -384,7 +437,7 @@ export class FluidSimEngine {
     if (sensorFlipped) {
       solveElectricalAndDigital(
         components,
-        connections,
+        healthyConnections,
         compMap,
         this.states,
         connStates,

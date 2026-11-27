@@ -1667,6 +1667,12 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                     rig.compType === 'capacitive_sensor' ||
                     rig.compType === 'optical_sensor' ||
                     rig.compType === 'laser_sensor' ||
+                    rig.compType === 'ir_sensor' ||
+                    rig.compType === 'ultrasonic_sensor' ||
+                    rig.compType === 'pir_sensor' ||
+                    rig.compType === 'ldr_sensor' ||
+                    rig.compType === 'temp_sensor' ||
+                    rig.compType === 'hall_sensor' ||
                     rig.compType === 'plc_8i8o' ||
                     rig.compType === 'circuit_breaker'
                   ? 0x22c55e

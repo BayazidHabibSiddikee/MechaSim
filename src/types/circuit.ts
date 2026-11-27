@@ -1,8 +1,15 @@
 export type DomainMode = 'all' | 'hydraulic' | 'pneumatic' | 'electrical' | 'digital';
-export type SimMode = 'hydraulic' | 'pneumatic' | 'electrical';
+export type SimMode = 'hydraulic' | 'pneumatic' | 'electrical' | 'master';
 export type ToolId = 'select' | 'wire' | 'place' | 'delete' | 'toggle';
 export type PortSide = 'top' | 'right' | 'bottom' | 'left';
 export type GridSizePx = 10 | 20 | 40;
+export type ComponentFaultMode =
+  | 'none'
+  | 'open_circuit'
+  | 'short_circuit'
+  | 'stuck'
+  | 'blocked'
+  | 'leak';
 
 export interface Point {
   x: number;
@@ -116,6 +123,7 @@ export interface ComponentSimState {
   phaseVoltages?: { L1: number; L2: number; L3: number };
   shortCircuit?: boolean;
   blown?: boolean;
+  faultMode?: ComponentFaultMode;
   energized?: boolean;
   logicOut?: boolean;
   portVoltages?: Record<string, number>;
@@ -166,11 +174,40 @@ export interface SimulationSnapshot {
       pressureDropBar?: number;
       /** Exact per-branch electrical current in Amperes */
       currentA?: number;
+      /** Exact solved nodal potential on electrical/digital wires in Volts */
+      voltage?: number;
+      /** Active RMS voltage when carrying >10 Hz AC */
+      rmsVoltage?: number;
+      /** Active AC frequency in Hz when driven by AC/3-phase/VFD/transformer */
+      freqHz?: number;
+      /** Active AC waveform shape ('sine' | 'square' | 'triangle') */
+      waveform?: string;
+      /** Phase offset in degrees (e.g. 0, -120, -240 for 3-phase wires) */
+      phaseDeg?: number;
+      /** Non-empty diagnostic fault when connection crosses incompatible domains or media */
+      fault?: string;
+      faultType?: 'cross_domain' | 'medium_mismatch';
       energized: boolean;
       flowing: boolean;
       domain: 'fluid' | 'electrical' | 'digital';
     }
   >;
+}
+
+export type ScopeProbeMetric = 'voltage' | 'current' | 'pressure' | 'flow';
+
+export interface ScopeProbeMarker {
+  id: string;
+  /** Oscilloscope trace slot 0..3 -> CH1..CH4 */
+  channelSlot: 0 | 1 | 2 | 3;
+  label: string;
+  /** Snapped connection ID (null while unclipped on canvas) */
+  connId: string | null;
+  /** Canvas scene coordinates */
+  x: number;
+  y: number;
+  /** Signal isolated from the snapped wire */
+  metric: ScopeProbeMetric;
 }
 
 export type ValidationLevel = 'error' | 'warning' | 'info';
@@ -179,4 +216,5 @@ export interface ValidationResult {
   level: ValidationLevel;
   message: string;
   compId?: string;
+  connId?: string;
 }

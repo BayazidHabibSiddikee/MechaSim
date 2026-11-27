@@ -925,6 +925,197 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     meta: { spec: 'Class 2 Red · 2000mm', wiring: '3-Wire 12–30 VDC', sensing: 'Precision Setpoint' },
   },
   {
+    id: 'ir_sensor',
+    name: 'IR Obstacle / Proximity Sensor',
+    shortName: 'IR Sensor',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'IR1',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      sensing_range_mm: 150,
+      target_distance_mm: 240,
+      hysteresis_mm: 10,
+      ir_wavelength_nm: 940,
+      load_max_ma: 100,
+      supply_min_v: 3.3,
+      supply_max_v: 24,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: '940nm IR · 20–300mm', wiring: '3-Wire 3.3–24 VDC', sensing: 'IR Obstacle / Line Reflect' },
+  },
+  {
+    id: 'ultrasonic_sensor',
+    name: 'Ultrasonic Distance Sensor (HC-SR04)',
+    shortName: 'Ultrasonic',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'US1',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      sensing_range_mm: 4000,
+      setpoint_mm: 300,
+      target_distance_mm: 500,
+      hysteresis_mm: 15,
+      beam_angle_deg: 15,
+      load_max_ma: 150,
+      supply_min_v: 4.5,
+      supply_max_v: 24,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: '40kHz · 2cm–4m', wiring: '3-Wire 4.5–24 VDC', sensing: 'Ultrasonic Echo Threshold' },
+  },
+  {
+    id: 'pir_sensor',
+    name: 'PIR Motion Sensor (HC-SR501)',
+    shortName: 'PIR Motion',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'PIR1',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      sensing_range_mm: 7000,
+      target_distance_mm: 9000,
+      hysteresis_mm: 200,
+      motion_detected: false,
+      load_max_ma: 100,
+      supply_min_v: 4.5,
+      supply_max_v: 24,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: 'Pyroelectric · 7m 120°', wiring: '3-Wire 4.5–24 VDC', sensing: 'Warm-Body Motion Detect' },
+  },
+  {
+    id: 'ldr_sensor',
+    name: 'LDR Photoresistor Light Sensor',
+    shortName: 'LDR Light',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'LDR1',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      light_lux: 150,
+      lux_threshold: 400,
+      hysteresis_lux: 25,
+      sensing_range_mm: 400,
+      target_distance_mm: 600,
+      hysteresis_mm: 25,
+      load_max_ma: 100,
+      supply_min_v: 3.3,
+      supply_max_v: 24,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: 'CdS · 0–2000 Lux', wiring: '3-Wire 3.3–24 VDC', sensing: 'Ambient Light Comparator' },
+  },
+  {
+    id: 'temp_sensor',
+    name: 'LM35 / NTC Temperature Sensor',
+    shortName: 'Temp LM35',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'TH1',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      ambient_temp_c: 25,
+      temp_threshold_c: 60,
+      hysteresis_c: 2,
+      sensing_range_mm: 60,
+      target_distance_mm: 25,
+      hysteresis_mm: 2,
+      load_max_ma: 100,
+      supply_min_v: 3.3,
+      supply_max_v: 24,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: '-40..150°C · LM35', wiring: '3-Wire 3.3–24 VDC', sensing: 'Thermal Setpoint Switch' },
+  },
+  {
+    id: 'hall_sensor',
+    name: 'Hall-Effect Magnetic Sensor',
+    shortName: 'Hall Magnet',
+    domain: 'electrical',
+    category: 'Sensors',
+    ports: [
+      { side: 'left', label: '+', offset: 0.25 },
+      { side: 'left', label: '-', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.5 },
+    ],
+    defaults: {
+      tag: 'HAL1',
+      output_type: 'PNP',
+      contact_mode: 'NO',
+      sensing_range_mm: 20,
+      target_distance_mm: 35,
+      hysteresis_mm: 2,
+      flux_mt: 12,
+      load_max_ma: 150,
+      supply_min_v: 3.3,
+      supply_max_v: 24,
+      cylinder_tag: '',
+      trigger_pos: 0.96,
+      tolerance: 0.06,
+      plc_input: '',
+      actuated: false,
+    },
+    defaultSize: [96, 60],
+    meta: { spec: 'A3144 · Sn 20mm', wiring: '3-Wire 3.3–24 VDC', sensing: 'Magnetic Field / Pole' },
+  },
+  {
     id: 'relay_contact_no',
     name: 'Relay Contact (NO)',
     shortName: 'Contact NO',
@@ -1648,6 +1839,21 @@ export const INDUSTRIAL_SENSOR_TYPES = new Set([
   'capacitive_sensor',
   'optical_sensor',
   'laser_sensor',
+  'ir_sensor',
+  'ultrasonic_sensor',
+  'pir_sensor',
+  'ldr_sensor',
+  'temp_sensor',
+  'hall_sensor',
+]);
+
+export const PROTEUS_ELECTRONIC_SENSOR_TYPES = new Set([
+  'ir_sensor',
+  'ultrasonic_sensor',
+  'pir_sensor',
+  'ldr_sensor',
+  'temp_sensor',
+  'hall_sensor',
 ]);
 
 export const SENSOR_TYPES = new Set([
@@ -1657,6 +1863,12 @@ export const SENSOR_TYPES = new Set([
   'capacitive_sensor',
   'optical_sensor',
   'laser_sensor',
+  'ir_sensor',
+  'ultrasonic_sensor',
+  'pir_sensor',
+  'ldr_sensor',
+  'temp_sensor',
+  'hall_sensor',
 ]);
 
 export const POWER_RAIL_TYPES = new Set(['rail_24v', 'rail_0v']);
@@ -1741,6 +1953,12 @@ export const ELECTRICAL_TYPES = new Set([
   'capacitive_sensor',
   'optical_sensor',
   'laser_sensor',
+  'ir_sensor',
+  'ultrasonic_sensor',
+  'pir_sensor',
+  'ldr_sensor',
+  'temp_sensor',
+  'hall_sensor',
   'relay_contact_no',
   'relay_contact_nc',
   'lamp',
@@ -1791,6 +2009,118 @@ export const DIGITAL_TYPES = new Set([
   'stm32_nucleo',
   'mcu_arduino',
 ]);
+
+export const PNEUMATIC_ONLY_TYPES = new Set([
+  'compressor',
+  'air_supply',
+  'air_service_unit',
+  'silencer',
+  'pneu_cylinder_single',
+  'pneu_cylinder_double',
+  'air_motor',
+  'valve_3_2_unloaded',
+  'shuttle_valve',
+  'two_pressure_valve',
+  'quick_exhaust',
+  'valve_5_2_bistable',
+]);
+
+export const HYDRAULIC_ONLY_TYPES = new Set([
+  'gear_pump',
+  'pump',
+  'pump_vane',
+  'piston_pump',
+  'variable_pump',
+  'hydraulic_power_unit',
+  'cylinder_double',
+  'cylinder_single',
+  'cylinder_cushioned',
+  'cylinder_telescopic',
+  'plunger_cylinder',
+  'motor',
+  'motor_bi',
+  'tank',
+  'filter',
+  'accumulator',
+  'heat_exchanger',
+  'relief_valve',
+]);
+
+export const SHARED_PNEUMATIC_FLUID_TYPES = new Set([
+  'valve_2_2',
+  'valve_3_2',
+  'valve_4_2',
+  'valve_4_3',
+  'valve_5_2',
+  'valve_5_3',
+  'check_valve',
+  'pilot_check_valve',
+  'pressure_reducer',
+  'throttle',
+  'one_way_flow_control',
+  'pressure_gauge',
+  'bourdon_gauge',
+  'flow_meter',
+  'pressure_switch',
+]);
+
+/**
+ * Matches a symbol against the active domain selector:
+ * - `'all'` (Master): shows every component across Hydraulic, Pneumatic, Electrical, Sensors, and Digital.
+ * - `'electrical'`: shows all Electrical components + Proteus Sensors + Digital/PLC/MCU logic & controllers.
+ * - `'pneumatic'`: shows all Pneumatic components + shared valves, throttles, check valves, and pressure gauges.
+ * - `'hydraulic'`: shows all Hydraulic components.
+ * - `'digital'`: shows Logic gates, Timers, SR Latch, PLCs, and Microcontrollers.
+ */
+export function matchesSymbolDomain(sym: SymbolDefinition, activeDomain: DomainMode): boolean {
+  if (activeDomain === 'all') return true;
+  if (activeDomain === 'electrical') {
+    return sym.domain === 'electrical' || sym.domain === 'digital';
+  }
+  if (activeDomain === 'pneumatic') {
+    return sym.domain === 'pneumatic' || SHARED_PNEUMATIC_FLUID_TYPES.has(sym.id);
+  }
+  return sym.domain === activeDomain;
+}
+
+export type PortMedium = 'fluid' | 'electrical' | 'digital';
+export type FluidMediumKind = 'hydraulic' | 'pneumatic' | 'shared';
+
+export interface PortDomainClassification {
+  medium: PortMedium;
+  fluidKind?: FluidMediumKind;
+}
+
+/**
+ * Classifies a specific port on a component as fluid (hydraulic / pneumatic / shared piping),
+ * electrical wire, or digital signal wire. Handles multi-domain parts like `pressure_switch`
+ * (fluid port `P` vs. electrical contact port `S`).
+ */
+export function getPortDomainClassification(
+  comp: CircuitComponent,
+  portLabel: string
+): PortDomainClassification {
+  if (comp.type === 'pressure_switch') {
+    const clean = portLabel.trim().toUpperCase();
+    if (clean === 'S' || clean === 'TOP') {
+      return { medium: 'electrical' };
+    }
+    return { medium: 'fluid', fluidKind: 'shared' };
+  }
+  if (ELECTRICAL_TYPES.has(comp.type)) {
+    return { medium: 'electrical' };
+  }
+  if (DIGITAL_TYPES.has(comp.type)) {
+    return { medium: 'digital' };
+  }
+  if (PNEUMATIC_ONLY_TYPES.has(comp.type)) {
+    return { medium: 'fluid', fluidKind: 'pneumatic' };
+  }
+  if (HYDRAULIC_ONLY_TYPES.has(comp.type)) {
+    return { medium: 'fluid', fluidKind: 'hydraulic' };
+  }
+  return { medium: 'fluid', fluidKind: 'shared' };
+}
 
 export function isActuatable(type: string): boolean {
   return (

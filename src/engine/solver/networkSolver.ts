@@ -18,6 +18,7 @@ import {
   getFluidProperties,
   valveKvFromNominal,
 } from './fluidProperties';
+import { getComponentFaultMode } from '../faultSimulation';
 
 export interface FluidBranch {
   compId: string;
@@ -332,15 +333,20 @@ export function buildHydraulicTopology(
       }
     }
 
-    // Explicit opt-in internal leakage model (L/min @ 100 bar)
+    // Explicit opt-in internal leakage model (L/min @ 100 bar) or injected 'leak' diagnostic fault
+    const fault = getComponentFaultMode(c);
     const explicitLeak = Number(c.properties.internal_leakage);
-    if (Number.isFinite(explicitLeak) && explicitLeak > 0) {
+    const effectiveLeak =
+      fault === 'leak'
+        ? Math.max(Number.isFinite(explicitLeak) ? explicitLeak : 0, 12)
+        : explicitLeak;
+    if (Number.isFinite(effectiveLeak) && effectiveLeak > 0) {
       const def = SYMBOL_MAP[c.type];
       if (def) {
-        const leakPerBar = explicitLeak / 100;
-        const primaryPort = def.ports[0]?.label;
-        if (primaryPort) {
-          const nid = getNet(c.id, primaryPort);
+        const leakPerBar = effectiveLeak / 100;
+        const portsToBleed = fault === 'leak' ? def.ports : def.ports.slice(0, 1);
+        for (const pt of portsToBleed) {
+          const nid = getNet(c.id, pt.label);
           if (nid >= 0 && !isDrainNet[nid]) {
             netLeakageLpmPerBar[nid] += leakPerBar;
           }
@@ -388,6 +394,7 @@ export function buildHydraulicTopology(
 
   for (const c of components) {
     if (ELECTRICAL_TYPES.has(c.type) || DIGITAL_TYPES.has(c.type)) continue;
+    if (getComponentFaultMode(c) === 'blocked') continue;
     const st = states[c.id];
     const vpos = st?.valvePos ?? Number(c.properties.valve_pos ?? (c.properties.actuated ? 1 : 0));
     const valveKv = resolveValveKv(c, mode);

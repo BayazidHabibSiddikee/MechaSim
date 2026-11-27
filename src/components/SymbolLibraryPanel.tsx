@@ -12,6 +12,8 @@ import {
   RotateCcw,
   Check,
   Layers,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { DomainMode, ToolId } from '../types/circuit';
 import {
@@ -20,6 +22,7 @@ import {
   SYMBOL_LIST,
   SYMBOL_MAP,
   SymbolDefinition,
+  matchesSymbolDomain,
 } from '../symbols/catalog';
 import { SymbolGraphic } from '../symbols/renderer';
 
@@ -39,11 +42,13 @@ interface SymbolLibraryPanelProps {
   activeSymbolId: string | null;
   onSelectSymbol: (symbolId: string) => void;
   activeDomain: DomainMode;
-  onSelectDomain: (domain: DomainMode) => void;
+  onSelectDomain?: (domain: DomainMode) => void;
   sensorTemplates?: Record<string, SensorTemplateOverride>;
   onUpdateSensorTemplate?: (symbolId: string, override: SensorTemplateOverride | null) => void;
   onOpenRoadmap?: () => void;
 }
+
+type MasterSubsystem = 'all' | 'electrical' | 'sensors' | 'digital' | 'pneumatic' | 'hydraulic';
 
 const TOOLS: Array<{
   id: ToolId;
@@ -59,13 +64,53 @@ const TOOLS: Array<{
   { id: 'toggle', label: 'Actuate', shortcut: 'A', tip: 'Click a directional valve, switch, or sensor to toggle', Icon: Zap },
 ];
 
-const DOMAINS: Array<{ id: DomainMode; label: string; categoryOverride?: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'hydraulic', label: 'Hydro' },
-  { id: 'pneumatic', label: 'Pneu' },
+const MASTER_SUBSYSTEM_TABS: Array<{ id: MasterSubsystem; label: string }> = [
+  { id: 'all', label: 'Grouped' },
   { id: 'electrical', label: 'Elec' },
-  { id: 'electrical', label: 'Sensors', categoryOverride: 'Sensors' },
+  { id: 'sensors', label: 'Sensors' },
   { id: 'digital', label: 'PLC / MCU' },
+  { id: 'pneumatic', label: 'Pneu' },
+  { id: 'hydraulic', label: 'Hydro' },
+];
+
+const DOMAIN_TITLES: Record<DomainMode, string> = {
+  hydraulic: 'Hydraulic System',
+  pneumatic: 'Pneumatic System',
+  electrical: 'Electrical & Electronics',
+  digital: 'PLC, MCU & Digital Logic',
+  all: 'Master · All Systems',
+};
+
+const MASTER_GROUPS: Array<{
+  id: Exclude<MasterSubsystem, 'all'>;
+  title: string;
+  match: (s: SymbolDefinition) => boolean;
+}> = [
+  {
+    id: 'electrical',
+    title: 'Electrical & Power',
+    match: (s) => s.domain === 'electrical' && s.category !== 'Sensors',
+  },
+  {
+    id: 'sensors',
+    title: 'Sensors (3.3–30 VDC)',
+    match: (s) => s.category === 'Sensors',
+  },
+  {
+    id: 'digital',
+    title: 'PLC, MCU & Logic',
+    match: (s) => s.domain === 'digital',
+  },
+  {
+    id: 'pneumatic',
+    title: 'Pneumatic System',
+    match: (s) => matchesSymbolDomain(s, 'pneumatic') && s.category !== 'Sensors',
+  },
+  {
+    id: 'hydraulic',
+    title: 'Hydraulic System',
+    match: (s) => s.domain === 'hydraulic' && s.category !== 'Sensors',
+  },
 ];
 
 export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
@@ -74,16 +119,25 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   activeSymbolId,
   onSelectSymbol,
   activeDomain,
-  onSelectDomain,
   sensorTemplates,
   onUpdateSensorTemplate,
   onOpenRoadmap,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [masterSubsystem, setMasterSubsystem] = useState<MasterSubsystem>('all');
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
+    electrical: true,
+    sensors: false,
+    digital: false,
+    pneumatic: false,
+    hydraulic: false,
+  });
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [localTemplates, setLocalTemplates] = useState<Record<string, SensorTemplateOverride>>({});
   const [editingSensorId, setEditingSensorId] = useState<string | null>(null);
 
+  const isMasterMode = activeDomain === 'all';
   const effectiveTemplates = sensorTemplates ?? localTemplates;
 
   const setTemplateOverride = (symbolId: string, next: SensorTemplateOverride | null) => {
@@ -110,25 +164,33 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     };
   };
 
-  const domainSymbols = useMemo(
-    () =>
-      activeDomain === 'all'
-        ? SYMBOL_LIST
-        : SYMBOL_LIST.filter((s) => s.domain === activeDomain),
-    [activeDomain]
-  );
+  // Strictly scope symbol library to the active system mode (and optional local subsystem filter inside Master mode)
+  const scopedSymbols = useMemo(() => {
+    const base = SYMBOL_LIST.filter((s) => matchesSymbolDomain(s, activeDomain));
+    if (!isMasterMode || masterSubsystem === 'all') return base;
+    const grp = MASTER_GROUPS.find((g) => g.id === masterSubsystem);
+    if (!grp) return base;
+    if (masterSubsystem === 'pneumatic') {
+      return SYMBOL_LIST.filter((s) => matchesSymbolDomain(s, 'pneumatic'));
+    }
+    if (masterSubsystem === 'hydraulic') {
+      return SYMBOL_LIST.filter((s) => matchesSymbolDomain(s, 'hydraulic'));
+    }
+    return base.filter(grp.match);
+  }, [activeDomain, isMasterMode, masterSubsystem]);
 
   const categories = useMemo(() => {
-    const cats = Array.from(new Set(domainSymbols.map((s) => s.category)));
+    const cats = Array.from(new Set(scopedSymbols.map((s) => s.category)));
     return ['All', ...cats];
-  }, [domainSymbols]);
+  }, [scopedSymbols]);
 
   const effectiveCategory = categories.includes(selectedCategory) ? selectedCategory : 'All';
 
+  // Search strictly inside the active mode's scoped symbols — never leak symbols from unrelated domains
   const filteredSymbols = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (q) {
-      return SYMBOL_LIST.filter(
+      return scopedSymbols.filter(
         (s) =>
           s.id.toLowerCase().includes(q) ||
           s.name.toLowerCase().includes(q) ||
@@ -140,28 +202,209 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           (s.meta?.sensing?.toLowerCase().includes(q) ?? false)
       );
     }
-    if (effectiveCategory === 'All') return domainSymbols;
-    return domainSymbols.filter((s) => s.category === effectiveCategory);
-  }, [search, domainSymbols, effectiveCategory]);
+    if (effectiveCategory === 'All') return scopedSymbols;
+    return scopedSymbols.filter((s) => s.category === effectiveCategory);
+  }, [search, scopedSymbols, effectiveCategory]);
 
-  const { sensorSymbols, otherSymbols } = useMemo(() => {
-    const sensors: SymbolDefinition[] = [];
-    const others: SymbolDefinition[] = [];
+  // Group filtered symbols cleanly by Category (for single-domain or subsystem view)
+  const categoryGroups = useMemo(() => {
+    const byCat = new Map<string, SymbolDefinition[]>();
     for (const sym of filteredSymbols) {
-      if (SENSOR_TYPES.has(sym.id) || sym.category === 'Sensors') {
-        sensors.push(sym);
-      } else {
-        others.push(sym);
-      }
+      const list = byCat.get(sym.category) ?? [];
+      list.push(sym);
+      byCat.set(sym.category, list);
     }
-    return { sensorSymbols: sensors, otherSymbols: others };
+    return Array.from(byCat.entries()).map(([category, items]) => ({ category, items }));
   }, [filteredSymbols]);
+
+  // Group symbols by Domain Drawer when viewing Master ("Grouped")
+  const masterDrawers = useMemo(() => {
+    if (!isMasterMode || masterSubsystem !== 'all') return [];
+    const seen = new Set<string>();
+    return MASTER_GROUPS.map((grp) => {
+      const items = filteredSymbols.filter((sym) => {
+        if (!grp.match(sym)) return false;
+        if (seen.has(sym.id)) return false;
+        seen.add(sym.id);
+        return true;
+      });
+      return { id: grp.id, title: grp.title, items };
+    }).filter((d) => d.items.length > 0);
+  }, [isMasterMode, masterSubsystem, filteredSymbols]);
 
   const handleDragStart = (e: React.DragEvent, sym: SymbolDefinition) => {
     e.dataTransfer.setData('application/x-fluidsim-symbol', sym.id);
     e.dataTransfer.setData('text/plain', sym.id);
     e.dataTransfer.effectAllowed = 'copy';
     onSelectSymbol(sym.id);
+  };
+
+  const renderSensorEditor = () => {
+    if (!editingSensorId || !SYMBOL_MAP[editingSensorId] || !SENSOR_TYPES.has(editingSensorId)) {
+      return null;
+    }
+    const baseSym = SYMBOL_MAP[editingSensorId];
+    const effSym = getEffectiveSymbol(baseSym);
+    const isInd = INDUSTRIAL_SENSOR_TYPES.has(editingSensorId);
+    const patchTemplate = (patch: Partial<SensorTemplateOverride>) => {
+      const prev = effectiveTemplates[editingSensorId] ?? {};
+      setTemplateOverride(editingSensorId, {
+        shortName: patch.shortName ?? prev.shortName ?? effSym.shortName,
+        meta: patch.meta
+          ? { ...patch.meta }
+          : prev.meta ?? (effSym.meta ? { ...effSym.meta } : undefined),
+        defaults: patch.defaults
+          ? { ...(prev.defaults ?? {}), ...patch.defaults }
+          : prev.defaults,
+      });
+    };
+
+    return (
+      <div className="mb-2.5 p-2 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-accent-border)] space-y-2 text-[11px]">
+        <div className="flex items-center justify-between gap-1">
+          <span className="font-semibold truncate" style={{ color: 'var(--fs-accent-text)' }}>
+            Edit {effSym.shortName} Data
+          </span>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              title="Reset template to factory defaults"
+              onClick={() => setTemplateOverride(editingSensorId, null)}
+              className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              title="Close editor"
+              onClick={() => setEditingSensorId(null)}
+              className="p-1 rounded hover:bg-emerald-500/15 cursor-pointer"
+              style={{ color: 'var(--fs-ok-text)' }}
+            >
+              <Check className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <label className="space-y-0.5">
+            <span className="text-[10px] text-[var(--fs-text-3)]">Label</span>
+            <input
+              type="text"
+              value={effSym.shortName}
+              onChange={(e) => patchTemplate({ shortName: e.target.value })}
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+            />
+          </label>
+          <label className="space-y-0.5">
+            <span className="text-[10px] text-[var(--fs-text-3)]">Tag</span>
+            <input
+              type="text"
+              value={String(effSym.defaults.tag ?? '')}
+              onChange={(e) => patchTemplate({ defaults: { tag: e.target.value } })}
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+            />
+          </label>
+        </div>
+        {effSym.meta && (
+          <div className="grid grid-cols-2 gap-1.5">
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[var(--fs-text-3)]">Spec</span>
+              <input
+                type="text"
+                value={effSym.meta.spec}
+                onChange={(e) =>
+                  patchTemplate({
+                    meta: { ...effSym.meta!, spec: e.target.value },
+                    defaults: { spec_note: e.target.value },
+                  })
+                }
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[10.5px] font-mono text-[var(--fs-accent-text)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[var(--fs-text-3)]">Wiring</span>
+              <input
+                type="text"
+                value={effSym.meta.wiring}
+                onChange={(e) =>
+                  patchTemplate({
+                    meta: { ...effSym.meta!, wiring: e.target.value },
+                  })
+                }
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </label>
+          </div>
+        )}
+        {isInd ? (
+          <div className="grid grid-cols-3 gap-1.5">
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[var(--fs-text-3)]">Output</span>
+              <select
+                value={String(effSym.defaults.output_type ?? 'PNP')}
+                onChange={(e) => patchTemplate({ defaults: { output_type: e.target.value } })}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="PNP">PNP</option>
+                <option value="NPN">NPN</option>
+              </select>
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[var(--fs-text-3)]">Logic</span>
+              <select
+                value={String(effSym.defaults.contact_mode ?? 'NO')}
+                onChange={(e) => patchTemplate({ defaults: { contact_mode: e.target.value } })}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="NO">NO</option>
+                <option value="NC">NC</option>
+              </select>
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[var(--fs-text-3)]">Sn (mm)</span>
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                value={Number(effSym.defaults.sensing_range_mm ?? 8)}
+                onChange={(e) => {
+                  const v = Math.max(0.5, Number(e.target.value) || 1);
+                  patchTemplate({ defaults: { sensing_range_mm: v } });
+                }}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </label>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[var(--fs-text-3)]">Cylinder Tag</span>
+              <input
+                type="text"
+                value={String(effSym.defaults.cylinder_tag ?? '1A1')}
+                onChange={(e) => patchTemplate({ defaults: { cylinder_tag: e.target.value } })}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[10.5px] font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </label>
+            <label className="space-y-0.5">
+              <span className="text-[10px] text-[var(--fs-text-3)]">Trigger (%)</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(Number(effSym.defaults.trigger_pos ?? 0.96) * 100)}
+                onChange={(e) => {
+                  const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+                  patchTemplate({ defaults: { trigger_pos: pct / 100 } });
+                }}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </label>
+          </div>
+        )}
+      </div>
+    );
   };
 
   const renderSymbolCard = (rawSym: SymbolDefinition, detailedMeta = false) => {
@@ -243,6 +486,14 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     );
   };
 
+  const hasDetailedMeta = (sym: SymbolDefinition) =>
+    SENSOR_TYPES.has(sym.id) ||
+    sym.category === 'Power' ||
+    sym.category === 'Passives' ||
+    sym.category === 'Semiconductors' ||
+    sym.category === 'Instruments' ||
+    sym.category === 'Automation L5';
+
   return (
     <aside className="w-full bg-[var(--fs-surface)] flex flex-col h-full select-none">
       {/* Tool Palette — mutually exclusive */}
@@ -276,36 +527,46 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
         </div>
       </div>
 
-      {/* Symbol Library Header + Search */}
+      {/* Mode-Scoped Symbol Library Header + Search */}
       <div className="p-3 border-b border-[var(--fs-border)] space-y-2.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-[var(--fs-text-2)]">Symbol Library</span>
-          <div className="flex items-center gap-1.5">
-            {onOpenRoadmap && (
-              <button
-                type="button"
-                onClick={onOpenRoadmap}
-                title="View Level-5 Automation integration list & roadmap"
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10px] font-medium text-[var(--fs-accent-text)] transition-colors cursor-pointer"
-              >
-                <Layers className="w-2.5 h-2.5" />
-                <span>L5 List</span>
-              </button>
-            )}
-            <span className="text-[11px] text-[var(--fs-text-4)] font-mono tabular-nums">
-              {filteredSymbols.length} parts
-            </span>
+          <div className="min-w-0">
+            <div className="text-xs font-semibold text-[var(--fs-text-1)] truncate">
+              {DOMAIN_TITLES[activeDomain]}
+            </div>
+            <div className="text-[10.5px] text-[var(--fs-text-4)] font-mono tabular-nums">
+              {filteredSymbols.length} {filteredSymbols.length === 1 ? 'part' : 'parts'}
+            </div>
           </div>
+          {onOpenRoadmap && (
+            <button
+              type="button"
+              onClick={onOpenRoadmap}
+              title="View Level-5 Automation integration list & roadmap"
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10px] font-medium text-[var(--fs-accent-text)] transition-colors cursor-pointer shrink-0"
+            >
+              <Layers className="w-2.5 h-2.5" />
+              <span>L5 List</span>
+            </button>
+          )}
         </div>
 
-        {/* Search input */}
+        {/* Search input — strictly scoped to active simulation mode */}
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search AC/DC, diodes, SSR, R/L/C..."
+            placeholder={
+              activeDomain === 'hydraulic'
+                ? 'Search pumps, valves, cylinders...'
+                : activeDomain === 'pneumatic'
+                  ? 'Search air supply, 5/2, cylinders...'
+                  : activeDomain === 'electrical'
+                    ? 'Search power, IR/PIR, MCU, PLC...'
+                    : 'Search inside all systems...'
+            }
             aria-label="Search symbols"
             className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
           />
@@ -314,47 +575,46 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
               type="button"
               onClick={() => setSearch('')}
               aria-label="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)]"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        {/* Domain & Dedicated Sensors Switcher (All / Hydro / Pneu / Elec / Sensors / PLC) */}
-        <div className="grid grid-cols-3 gap-1 p-0.5 bg-[var(--fs-input)] rounded-md border border-[var(--fs-border)]">
-          {DOMAINS.map((d) => {
-            const isSensorsTab = d.categoryOverride === 'Sensors';
-            const active =
-              !search &&
-              activeDomain === d.id &&
-              (isSensorsTab
-                ? effectiveCategory === 'Sensors'
-                : d.id !== 'electrical' || effectiveCategory !== 'Sensors');
+        {/* Subsystem Filter Bar — ONLY shown in Master (All Systems) mode so single-domain modes stay clean */}
+        {isMasterMode && (
+          <div
+            role="group"
+            aria-label="Master subsystem filter"
+            className="grid grid-cols-3 gap-1 p-0.5 bg-[var(--fs-input)] rounded-md border border-[var(--fs-border)]"
+          >
+            {MASTER_SUBSYSTEM_TABS.map((tab) => {
+              const active = masterSubsystem === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => {
+                    setMasterSubsystem(tab.id);
+                    setSelectedCategory('All');
+                  }}
+                  className={`py-1 px-1.5 text-[11px] font-medium rounded transition-colors truncate cursor-pointer ${
+                    active
+                      ? 'bg-[var(--fs-accent)] text-white'
+                      : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-            return (
-              <button
-                key={d.label}
-                type="button"
-                onClick={() => {
-                  setSearch('');
-                  onSelectDomain(d.id);
-                  setSelectedCategory(d.categoryOverride ?? 'All');
-                }}
-                className={`py-1 px-1.5 text-[11px] font-medium rounded transition-colors truncate cursor-pointer ${
-                  active
-                    ? 'bg-[var(--fs-accent)] text-white'
-                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                }`}
-              >
-                {d.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Category filter row */}
-        {!search && (
+        {/* Category Filter Row — shown in single-domain modes OR when inspecting a specific subsystem in Master */}
+        {!search && (!isMasterMode || masterSubsystem !== 'all') && categories.length > 2 && (
           <div className="flex flex-wrap gap-1">
             {categories.map((cat) => {
               const active = effectiveCategory === cat;
@@ -377,229 +637,106 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
         )}
       </div>
 
-      {/* Scrollable Symbol Sections & Dedicated Industrial Sensors Section */}
-      <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
+      {/* Scrollable Category-Grouped Symbol Catalog */}
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
         {filteredSymbols.length === 0 ? (
           <div className="text-center py-8 text-xs text-[var(--fs-text-4)]">
-            No matching symbols found.
+            No matching parts in {DOMAIN_TITLES[activeDomain]}.
+          </div>
+        ) : isMasterMode && masterSubsystem === 'all' ? (
+          /* Master Mode "Grouped" View: 5 Clean Collapsible System Drawers */
+          <div className="space-y-2">
+            {masterDrawers.map((drawer) => {
+              const isOpen = Boolean(search.trim()) || Boolean(expandedSections[drawer.id]);
+              return (
+                <section
+                  key={drawer.id}
+                  aria-label={drawer.title}
+                  className="rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface-alt)]/55 overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() =>
+                      setExpandedSections((prev) => ({
+                        ...prev,
+                        [drawer.id]: !isOpen,
+                      }))
+                    }
+                    className="w-full px-2.5 py-2 flex items-center justify-between text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isOpen ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
+                      )}
+                      <span className="text-[11px] font-semibold text-[var(--fs-text-1)] truncate">
+                        {drawer.title}
+                      </span>
+                    </div>
+                    <span className="text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] shrink-0">
+                      {drawer.items.length}
+                    </span>
+                  </button>
+
+                  {isOpen && (
+                    <div className="p-2 pt-1.5 border-t border-[var(--fs-border)] space-y-2">
+                      {drawer.id === 'sensors' && renderSensorEditor()}
+                      <div className="grid grid-cols-2 gap-2">
+                        {drawer.items.map((sym) => renderSymbolCard(sym, hasDetailedMeta(sym)))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              );
+            })}
           </div>
         ) : (
-          <>
-            {sensorSymbols.length > 0 && (
-              <section aria-label="Sensors">
-                <div className="flex items-center justify-between px-1 mb-1.5">
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--fs-accent-text)' }}>
-                    <Radio className="w-3 h-3" />
-                    <span>Sensors</span>
-                  </div>
-                  <span className="text-[10px] font-mono tabular-nums text-[var(--fs-text-4)]">
-                    10–30 VDC
-                  </span>
-                </div>
-                {editingSensorId && SYMBOL_MAP[editingSensorId] && SENSOR_TYPES.has(editingSensorId) && (() => {
-                  const baseSym = SYMBOL_MAP[editingSensorId];
-                  const effSym = getEffectiveSymbol(baseSym);
-                  const isInd = INDUSTRIAL_SENSOR_TYPES.has(editingSensorId);
-                  const patchTemplate = (patch: Partial<SensorTemplateOverride>) => {
-                    const prev = effectiveTemplates[editingSensorId] ?? {};
-                    setTemplateOverride(editingSensorId, {
-                      shortName: patch.shortName ?? prev.shortName ?? effSym.shortName,
-                      meta: patch.meta
-                        ? { ...patch.meta }
-                        : prev.meta ?? (effSym.meta ? { ...effSym.meta } : undefined),
-                      defaults: patch.defaults
-                        ? { ...(prev.defaults ?? {}), ...patch.defaults }
-                        : prev.defaults,
-                    });
-                  };
-                  return (
-                    <div className="mb-2.5 p-2 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-accent-border)] space-y-2 text-[11px]">
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-semibold truncate" style={{ color: 'var(--fs-accent-text)' }}>
-                          Edit {effSym.shortName} Data
-                        </span>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            title="Reset template to factory defaults"
-                            onClick={() => setTemplateOverride(editingSensorId, null)}
-                            className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Close editor"
-                            onClick={() => setEditingSensorId(null)}
-                            className="p-1 rounded hover:bg-emerald-500/15 cursor-pointer"
-                            style={{ color: 'var(--fs-ok-text)' }}
-                          >
-                            <Check className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <label className="space-y-0.5">
-                          <span className="text-[10px] text-[var(--fs-text-3)]">Label</span>
-                          <input
-                            type="text"
-                            value={effSym.shortName}
-                            onChange={(e) => patchTemplate({ shortName: e.target.value })}
-                            className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                          />
-                        </label>
-                        <label className="space-y-0.5">
-                          <span className="text-[10px] text-[var(--fs-text-3)]">Tag</span>
-                          <input
-                            type="text"
-                            value={String(effSym.defaults.tag ?? '')}
-                            onChange={(e) =>
-                              patchTemplate({ defaults: { tag: e.target.value } })
-                            }
-                            className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                          />
-                        </label>
-                      </div>
-                      {effSym.meta && (
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <label className="space-y-0.5">
-                            <span className="text-[10px] text-[var(--fs-text-3)]">Spec</span>
-                            <input
-                              type="text"
-                              value={effSym.meta.spec}
-                              onChange={(e) =>
-                                patchTemplate({
-                                  meta: { ...effSym.meta!, spec: e.target.value },
-                                  defaults: { spec_note: e.target.value },
-                                })
-                              }
-                              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[10.5px] font-mono text-[var(--fs-accent-text)] focus:outline-none focus:border-[var(--fs-accent)]"
-                            />
-                          </label>
-                          <label className="space-y-0.5">
-                            <span className="text-[10px] text-[var(--fs-text-3)]">Wiring</span>
-                            <input
-                              type="text"
-                              value={effSym.meta.wiring}
-                              onChange={(e) =>
-                                patchTemplate({
-                                  meta: { ...effSym.meta!, wiring: e.target.value },
-                                })
-                              }
-                              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                            />
-                          </label>
-                        </div>
+          /* Single-Domain Mode (Hydraulic / Pneumatic / Electrical) OR Focused Master Subsystem: Clean Category Sections */
+          <div className="space-y-3">
+            {categoryGroups.map(({ category, items }) => {
+              const isSensorGroup = category === 'Sensors';
+              const isCollapsed = !search.trim() && effectiveCategory === 'All' && Boolean(collapsedCategories[category]);
+              return (
+                <section key={category} aria-label={category}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (effectiveCategory !== 'All' || search.trim()) return;
+                      setCollapsedCategories((prev) => ({ ...prev, [category]: !prev[category] }));
+                    }}
+                    className={`w-full flex items-center justify-between px-1 mb-1.5 text-left ${
+                      effectiveCategory === 'All' && !search.trim() ? 'cursor-pointer hover:opacity-90' : 'cursor-default'
+                    }`}
+                  >
+                    <div
+                      className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
+                      style={{ color: isSensorGroup ? 'var(--fs-accent-text)' : 'var(--fs-text-3)' }}
+                    >
+                      {effectiveCategory === 'All' && !search.trim() && (
+                        isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />
                       )}
-                      {isInd ? (
-                        <div className="grid grid-cols-3 gap-1.5">
-                          <label className="space-y-0.5">
-                            <span className="text-[10px] text-[var(--fs-text-3)]">Output</span>
-                            <select
-                              value={String(effSym.defaults.output_type ?? 'PNP')}
-                              onChange={(e) =>
-                                patchTemplate({ defaults: { output_type: e.target.value } })
-                              }
-                              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                            >
-                              <option value="PNP">PNP</option>
-                              <option value="NPN">NPN</option>
-                            </select>
-                          </label>
-                          <label className="space-y-0.5">
-                            <span className="text-[10px] text-[var(--fs-text-3)]">Logic</span>
-                            <select
-                              value={String(effSym.defaults.contact_mode ?? 'NO')}
-                              onChange={(e) =>
-                                patchTemplate({ defaults: { contact_mode: e.target.value } })
-                              }
-                              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                            >
-                              <option value="NO">NO</option>
-                              <option value="NC">NC</option>
-                            </select>
-                          </label>
-                          <label className="space-y-0.5">
-                            <span className="text-[10px] text-[var(--fs-text-3)]">Sn (mm)</span>
-                            <input
-                              type="number"
-                              min={1}
-                              max={10000}
-                              value={Number(effSym.defaults.sensing_range_mm ?? 8)}
-                              onChange={(e) => {
-                                const v = Math.max(0.5, Number(e.target.value) || 1);
-                                patchTemplate({ defaults: { sensing_range_mm: v } });
-                              }}
-                              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                            />
-                          </label>
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <label className="space-y-0.5">
-                            <span className="text-[10px] text-[var(--fs-text-3)]">Cylinder Tag</span>
-                            <input
-                              type="text"
-                              value={String(effSym.defaults.cylinder_tag ?? '1A1')}
-                              onChange={(e) =>
-                                patchTemplate({ defaults: { cylinder_tag: e.target.value } })
-                              }
-                              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[10.5px] font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                            />
-                          </label>
-                          <label className="space-y-0.5">
-                            <span className="text-[10px] text-[var(--fs-text-3)]">Trigger (%)</span>
-                            <input
-                              type="number"
-                              min={0}
-                              max={100}
-                              step={5}
-                              value={Math.round(Number(effSym.defaults.trigger_pos ?? 0.96) * 100)}
-                              onChange={(e) => {
-                                const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
-                                patchTemplate({ defaults: { trigger_pos: pct / 100 } });
-                              }}
-                              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[10.5px] font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                            />
-                          </label>
-                        </div>
-                      )}
+                      {isSensorGroup && <Radio className="w-3 h-3" />}
+                      <span>{category}</span>
                     </div>
-                  );
-                })()}
-                <div className="grid grid-cols-2 gap-2">
-                  {sensorSymbols.map((sym) => renderSymbolCard(sym, true))}
-                </div>
-              </section>
-            )}
-
-            {otherSymbols.length > 0 && (
-              <section aria-label="Components">
-                {sensorSymbols.length > 0 && (
-                  <div className="flex items-center justify-between px-1 mb-1.5 pt-1 border-t border-[var(--fs-border)]">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fs-text-3)]">
-                      Components
-                    </span>
                     <span className="text-[10px] font-mono tabular-nums text-[var(--fs-text-4)]">
-                      {otherSymbols.length}
+                      {isSensorGroup ? `3.3–30 VDC · ${items.length}` : items.length}
                     </span>
-                  </div>
-                )}
-                <div className="grid grid-cols-2 gap-2">
-                  {otherSymbols.map((sym) =>
-                    renderSymbolCard(
-                      sym,
-                      sym.category === 'Power' ||
-                        sym.category === 'Passives' ||
-                        sym.category === 'Semiconductors' ||
-                        sym.category === 'Instruments' ||
-                        sym.category === 'Automation L5'
-                    )
+                  </button>
+
+                  {!isCollapsed && (
+                    <>
+                      {isSensorGroup && renderSensorEditor()}
+                      <div className="grid grid-cols-2 gap-2">
+                        {items.map((sym) => renderSymbolCard(sym, hasDetailedMeta(sym)))}
+                      </div>
+                    </>
                   )}
-                </div>
-              </section>
-            )}
-          </>
+                </section>
+              );
+            })}
+          </div>
         )}
       </div>
     </aside>

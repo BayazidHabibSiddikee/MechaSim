@@ -193,7 +193,13 @@ export function parseCtFile(
 
       if (section === 'fluidsim' || section === 'circuit') {
         const lowerMode = v.toLowerCase();
-        if (k === 'mode' && (lowerMode === 'pneumatic' || lowerMode === 'hydraulic' || lowerMode === 'electrical')) {
+        if (
+          k === 'mode' &&
+          (lowerMode === 'pneumatic' ||
+            lowerMode === 'hydraulic' ||
+            lowerMode === 'electrical' ||
+            lowerMode === 'master')
+        ) {
           mode = lowerMode as SimMode;
         }
       } else if (section.startsWith('component')) {

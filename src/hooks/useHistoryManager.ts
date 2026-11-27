@@ -13,6 +13,7 @@ import {
   routeOrthogonalWire,
 } from '../symbols/catalog';
 import { FluidSimEngine } from '../engine/simulation';
+import { detectConnectionFault } from '../engine/validator';
 import { soundFX } from '../utils/sound';
 import { buildSensorTypeSwap, remapSwappedComponentPorts } from '../utils/sensorHelpers';
 import { buildManualOrthogonalPath, snapCoord } from '../utils/wireRouter';
@@ -416,6 +417,10 @@ export function useHistoryManager({
       };
       const fromComp = curComps.find((c) => c.id === from.compId);
       const toComp = curComps.find((c) => c.id === to.compId);
+      const fault =
+        fromComp && toComp
+          ? detectConnectionFault(fromComp, from.label, toComp, to.label)
+          : null;
       const wireDomain: 'fluid' | 'electrical' | 'digital' =
         (fromComp && DIGITAL_TYPES.has(fromComp.type)) || (toComp && DIGITAL_TYPES.has(toComp.type))
           ? 'digital'
@@ -427,7 +432,9 @@ export function useHistoryManager({
       soundFX.wire(wireDomain);
       const junctionNote = fromJunction || toJunction ? ' (T-junction)' : '';
       callbacksRef.current.onStatus?.(
-        `Connected port ${from.label} → ${to.label}${junctionNote}`
+        fault
+          ? fault.message
+          : `Connected port ${from.label} → ${to.label}${junctionNote}`
       );
     },
     [commit]

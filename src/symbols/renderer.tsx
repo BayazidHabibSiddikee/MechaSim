@@ -1196,19 +1196,36 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
-  // ---------- 3-WIRE INDUSTRIAL SENSORS (INDUCTIVE / CAPACITIVE / OPTICAL / LASER) ----------
+  // ---------- 3-WIRE INDUSTRIAL & PROTEUS SENSORS ----------
   if (
     type === 'inductive_sensor' ||
     type === 'capacitive_sensor' ||
     type === 'optical_sensor' ||
-    type === 'laser_sensor'
+    type === 'laser_sensor' ||
+    type === 'ir_sensor' ||
+    type === 'ultrasonic_sensor' ||
+    type === 'pir_sensor' ||
+    type === 'ldr_sensor' ||
+    type === 'temp_sensor' ||
+    type === 'hall_sensor'
   ) {
     const bx = w * 0.18;
     const bw = w * 0.62;
     const by = h * 0.12;
     const bh = h * 0.76;
     const midX = bx + bw * 0.5;
-    const supplyMin = Number(properties?.supply_min_v ?? 10);
+    const defaultMinV =
+      type === 'laser_sensor'
+        ? 12
+        : type === 'ultrasonic_sensor' || type === 'pir_sensor'
+          ? 4.5
+          : type === 'ir_sensor' ||
+              type === 'ldr_sensor' ||
+              type === 'temp_sensor' ||
+              type === 'hall_sensor'
+            ? 3.3
+            : 10;
+    const supplyMin = Number(properties?.supply_min_v ?? defaultMinV);
     const powered = (simState?.voltage ?? 0) >= supplyMin;
     const detected = Boolean(simState?.open);
     const switchingOn = Boolean(simState?.energized || simState?.actuated);
@@ -1221,7 +1238,19 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           ? 'B2'
           : type === 'optical_sensor'
             ? 'B3'
-            : 'B4';
+            : type === 'laser_sensor'
+              ? 'B4'
+              : type === 'ir_sensor'
+                ? 'IR1'
+                : type === 'ultrasonic_sensor'
+                  ? 'US1'
+                  : type === 'pir_sensor'
+                    ? 'PIR1'
+                    : type === 'ldr_sensor'
+                      ? 'LDR1'
+                      : type === 'temp_sensor'
+                        ? 'TH1'
+                        : 'HAL1';
     const tag = String(properties?.tag ?? defaultTag);
 
     return (
@@ -1318,6 +1347,103 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               r={detected ? 3 : 2}
               fill="#EF4444"
             />
+          </g>
+        )}
+
+        {type === 'ir_sensor' && (
+          <g>
+            {/* Proteus-style FC-51 Dual IR Emitter (blue) & Photodiode (dark) + IR waves */}
+            <circle cx={midX - 2} cy={cy - 7} r={4.2} fill="#EFF6FF" stroke="#2563EB" strokeWidth={1.3} />
+            <circle cx={midX - 2} cy={cy + 4} r={4.2} fill="#1E293B" stroke="#0F172A" strokeWidth={1.2} />
+            <path
+              d={`M ${midX + 5} ${cy - 9} Q ${midX + 11} ${cy - 4} ${midX + 5} ${cy + 2}`}
+              fill="none"
+              stroke={detected ? '#EF4444' : '#F43F5E'}
+              strokeWidth={1.4}
+            />
+            <path
+              d={`M ${midX + 10} ${cy - 11} Q ${midX + 17} ${cy - 4} ${midX + 10} ${cy + 4}`}
+              fill="none"
+              stroke={detected ? '#EF4444' : '#F43F5E'}
+              strokeWidth={1.2}
+              strokeDasharray="2 1.5"
+            />
+          </g>
+        )}
+
+        {type === 'ultrasonic_sensor' && (
+          <g>
+            {/* HC-SR04 Twin Ultrasonic Transducers (T / R mesh cans) + acoustic arc */}
+            <circle cx={midX - 4} cy={cy - 7} r={5.2} fill="#E2E8F0" stroke="#334155" strokeWidth={1.3} />
+            <circle cx={midX - 4} cy={cy - 7} r={2.2} fill="#64748B" />
+            <circle cx={midX - 4} cy={cy + 6} r={5.2} fill="#E2E8F0" stroke="#334155" strokeWidth={1.3} />
+            <circle cx={midX - 4} cy={cy + 6} r={2.2} fill="#64748B" />
+            <path
+              d={`M ${midX + 4} ${cy - 8} A 8 8 0 0 1 ${midX + 4} ${cy + 7}`}
+              fill="none"
+              stroke="#0284C7"
+              strokeWidth={1.4}
+            />
+            <path
+              d={`M ${midX + 8} ${cy - 11} A 12 12 0 0 1 ${midX + 8} ${cy + 10}`}
+              fill="none"
+              stroke="#0284C7"
+              strokeWidth={1.2}
+              opacity={detected ? 1 : 0.65}
+            />
+          </g>
+        )}
+
+        {type === 'pir_sensor' && (
+          <g>
+            {/* Fresnel pyroelectric dome polygon + motion arcs */}
+            <circle cx={midX + 1} cy={cy - 2} r={8.5} fill="#F8FAFC" stroke="#475569" strokeWidth={1.3} />
+            <polygon
+              points={`${midX + 1},${cy - 8.5} ${midX + 7},${cy - 4.5} ${midX + 7},${cy + 1.5} ${midX + 1},${cy + 5} ${midX - 5},${cy + 1.5} ${midX - 5},${cy - 4.5}`}
+              fill={detected ? '#FDE68A' : '#E2E8F0'}
+              stroke="#64748B"
+              strokeWidth={0.9}
+            />
+            <line x1={midX - 5} y1={cy - 2} x2={midX + 7} y2={cy - 2} stroke="#94A3B8" strokeWidth={0.8} />
+            <line x1={midX + 1} y1={cy - 8.5} x2={midX + 1} y2={cy + 5} stroke="#94A3B8" strokeWidth={0.8} />
+          </g>
+        )}
+
+        {type === 'ldr_sensor' && (
+          <g>
+            {/* Proteus LDR serpentine CdS photoresistor cell + incoming light rays */}
+            <circle cx={midX + 3} cy={cy - 1} r={8} fill="#FEF9C3" stroke="#B45309" strokeWidth={1.3} />
+            <polyline
+              points={`${midX - 2},${cy - 1} ${midX},${cy - 4.5} ${midX + 2.5},${cy + 2.5} ${midX + 5},${cy - 4.5} ${midX + 7.5},${cy + 2.5} ${midX + 9},${cy - 1}`}
+              fill="none"
+              stroke="#92400E"
+              strokeWidth={1.3}
+              strokeLinejoin="round"
+            />
+            <line x1={midX - 10} y1={cy - 11} x2={midX - 4} y2={cy - 6} stroke="#D97706" strokeWidth={1.3} />
+            <polygon points={`${midX - 3},${cy - 5} ${midX - 6.5},${cy - 5.5} ${midX - 5},${cy - 8.2}`} fill="#D97706" />
+          </g>
+        )}
+
+        {type === 'temp_sensor' && (
+          <g>
+            {/* LM35 / Thermometer bulb + temperature scale ticks */}
+            <rect x={midX - 3} y={cy - 12} width={5.5} height={14} rx={2.75} fill="#FEE2E2" stroke="#334155" strokeWidth={1.2} />
+            <circle cx={midX - 0.25} cy={cy + 4} r={4.2} fill="#EF4444" stroke="#334155" strokeWidth={1.2} />
+            <rect x={midX - 1.3} y={cy - 7} width={2.2} height={10} fill="#EF4444" />
+            <line x1={midX + 5} y1={cy - 9} x2={midX + 9} y2={cy - 9} stroke="#475569" strokeWidth={1.1} />
+            <line x1={midX + 5} y1={cy - 5} x2={midX + 10.5} y2={cy - 5} stroke="#475569" strokeWidth={1.1} />
+            <line x1={midX + 5} y1={cy - 1} x2={midX + 9} y2={cy - 1} stroke="#475569" strokeWidth={1.1} />
+          </g>
+        )}
+
+        {type === 'hall_sensor' && (
+          <g>
+            {/* Hall cross element + Magnet N/S field */}
+            <rect x={midX - 7} y={cy - 9} width={8} height={14} rx={1.5} fill="#EF4444" stroke="#1E293B" strokeWidth={1.1} />
+            <rect x={midX + 1} y={cy - 9} width={8} height={14} rx={1.5} fill="#2563EB" stroke="#1E293B" strokeWidth={1.1} />
+            <text x={midX - 3} y={cy} textAnchor="middle" fontSize={7.5} fontWeight={800} fill="#FFFFFF">N</text>
+            <text x={midX + 5} y={cy} textAnchor="middle" fontSize={7.5} fontWeight={800} fill="#FFFFFF">S</text>
           </g>
         )}
 
@@ -2350,10 +2476,11 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const ledActive = Boolean(simState?.plcOutputs?.[spec.ledPin]);
     const isFirmware = String(properties?.mode ?? '') === 'firmware';
 
-    const pcbFill =
-      type === 'esp32_devkit' ? '#17202E' : type === 'stm32_nucleo' ? '#F1F5F9' : '#007980';
     const labelColor = type === 'stm32_nucleo' ? '#0F172A' : '#E2E8F0';
     const outLabelColor = type === 'stm32_nucleo' ? '#B45309' : '#FDE68A';
+
+    // Real-life stepped Uno PCB silhouette vs Nucleo ST-LINK breakaway vs ESP32 DevKit
+    const unoPath = `M ${padX} ${padY + 3} Q ${padX} ${padY} ${padX + 3} ${padY} L ${padX + bw - 10} ${padY} L ${padX + bw - 6} ${padY + 4} L ${padX + bw} ${padY + 4} L ${padX + bw} ${padY + bh - 8} L ${padX + bw - 6} ${padY + bh - 8} L ${padX + bw - 10} ${padY + bh} L ${padX + 3} ${padY + bh} Q ${padX} ${padY + bh} ${padX} ${padY + bh - 3} Z`;
 
     return (
       <g>
@@ -2382,31 +2509,284 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         <line x1={padX + bw} y1={cy} x2={w} y2={cy} stroke={ledActive ? '#22C55E' : stroke} strokeWidth={1.6} />
 
         {/* Board PCB Substrate */}
-        <rect
-          x={padX}
-          y={padY}
-          width={bw}
-          height={bh}
-          rx={4}
-          fill={pcbFill}
-          stroke={powered ? spec.accentHex : stroke}
-          strokeWidth={sw}
-        />
+        {type === 'mcu_arduino' ? (
+          <path
+            d={unoPath}
+            fill="#008184"
+            stroke={powered ? '#0EA5E9' : stroke}
+            strokeWidth={sw}
+          />
+        ) : type === 'stm32_nucleo' ? (
+          <g>
+            {/* White Nucleo-64 PCB with left ST-LINK/V2-1 break-away groove cutouts */}
+            <rect
+              x={padX}
+              y={padY}
+              width={bw}
+              height={bh}
+              rx={3.5}
+              fill="#F8FAFC"
+              stroke={powered ? '#0284C7' : stroke}
+              strokeWidth={sw}
+            />
+            {/* ST-LINK Break-away Slots & Perforation Holes */}
+            <rect x={padX + 33} y={padY + 12} width={3.2} height={18} rx={1.5} fill="#0F172A" opacity={0.8} />
+            <rect x={padX + 33} y={padY + bh - 30} width={3.2} height={18} rx={1.5} fill="#0F172A" opacity={0.8} />
+            {[-6, 0, 6].map((dy) => (
+              <circle key={`perf-${dy}`} cx={padX + 34.6} cy={cy + dy} r={1.1} fill="#334155" />
+            ))}
+          </g>
+        ) : (
+          <rect
+            x={padX}
+            y={padY}
+            width={bw}
+            height={bh}
+            rx={3.5}
+            fill="#111827"
+            stroke={powered ? '#38BDF8' : stroke}
+            strokeWidth={sw}
+          />
+        )}
 
-        {/* Brass Mounting Holes in PCB corners */}
-        {[
-          [padX + 6, padY + 6],
-          [padX + bw - 6, padY + 6],
-          [padX + 6, padY + bh - 6],
-          [padX + bw - 6, padY + bh - 6],
-        ].map(([mx, my], idx) => (
-          <circle key={`mh-${idx}`} cx={mx} cy={my} r={2.3} fill="#0F172A" stroke="#F59E0B" strokeWidth={0.9} />
+        {/* Copper / Gold Mounting Holes */}
+        {(type === 'mcu_arduino'
+          ? [
+              [padX + 20, padY + 6],
+              [padX + bw - 14, padY + 9],
+              [padX + 21, padY + bh - 6],
+              [padX + bw - 14, padY + bh - 10],
+            ]
+          : [
+              [padX + 5.5, padY + 5.5],
+              [padX + bw - 5.5, padY + 5.5],
+              [padX + 5.5, padY + bh - 5.5],
+              [padX + bw - 5.5, padY + bh - 5.5],
+            ]
+        ).map(([mx, my], idx) => (
+          <circle key={`mh-${idx}`} cx={mx} cy={my} r={2.2} fill="#0F172A" stroke="#FBBF24" strokeWidth={0.95} />
         ))}
+
+        {/* ========== ARDUINO UNO R3 AUTHENTIC HARDWARE DETAILS ========== */}
+        {type === 'mcu_arduino' && (
+          <g>
+            {/* Top & Bottom Black Female Pin Header Strips */}
+            <rect x={padX + 28} y={padY + 1.5} width={bw * 0.42} height={7.5} rx={1} fill="#0F172A" stroke="#334155" strokeWidth={0.6} />
+            <rect x={padX + 28 + bw * 0.44} y={padY + 1.5} width={bw * 0.36} height={7.5} rx={1} fill="#0F172A" stroke="#334155" strokeWidth={0.6} />
+            <rect x={padX + 34} y={padY + bh - 9} width={bw * 0.36} height={7.5} rx={1} fill="#0F172A" stroke="#334155" strokeWidth={0.6} />
+            <rect x={padX + 34 + bw * 0.38} y={padY + bh - 9} width={bw * 0.34} height={7.5} rx={1} fill="#0F172A" stroke="#334155" strokeWidth={0.6} />
+
+            {/* White Silkscreen Header Strip Legends */}
+            {!thumbnail && (
+              <>
+                <text x={padX + bw * 0.56} y={padY + 13} textAnchor="middle" fontSize={4.3} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#E0F2FE">
+                  DIGITAL (PWM~)
+                </text>
+                <text x={padX + bw * 0.36} y={padY + bh - 11.5} textAnchor="middle" fontSize={4.2} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#E0F2FE">
+                  POWER
+                </text>
+                <text x={padX + bw * 0.67} y={padY + bh - 11.5} textAnchor="middle" fontSize={4.2} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#E0F2FE">
+                  ANALOG IN
+                </text>
+              </>
+            )}
+
+            {/* Iconic Silver Type-B Square USB Jack (Overhanging Top-Left) */}
+            <rect x={padX - 4} y={padY + 9} width={22} height={21} rx={1.5} fill="#CBD5E1" stroke="#475569" strokeWidth={1} />
+            <rect x={padX - 3} y={padY + 12} width={6} height={15} rx={1} fill="#334155" />
+            <rect x={padX + 5} y={padY + 11.5} width={11} height={16} rx={1} fill="#E2E8F0" stroke="#94A3B8" strokeWidth={0.6} />
+
+            {/* White-Cap RESET Button beside USB */}
+            <rect x={padX + 19} y={padY + 10} width={8} height={8} rx={1.2} fill="#E2E8F0" stroke="#64748B" strokeWidth={0.8} />
+            <circle cx={padX + 23} cy={padY + 14} r={2.3} fill="#F8FAFC" stroke="#B45309" strokeWidth={0.7} />
+
+            {/* ATmega16U2 USB-Serial QFP IC + Gold TX/RX/16U2 Resonator */}
+            <rect x={padX + 23} y={padY + 21} width={9.5} height={9.5} rx={1} fill="#0F172A" stroke="#94A3B8" strokeWidth={0.7} />
+            <rect x={padX + 12} y={padY + 34} width={7} height={4} rx={1} fill="#D97706" stroke="#78350F" strokeWidth={0.5} />
+
+            {/* Twin Silver Electrolytic Capacitors + AMS1117 5V Regulator */}
+            <circle cx={padX + 25} cy={padY + bh - 23} r={4.5} fill="#E2E8F0" stroke="#475569" strokeWidth={0.8} />
+            <path d={`M ${padX + 20.8} ${padY + bh - 23} A 4.2 4.2 0 0 1 ${padX + 25} ${padY + bh - 27.2}`} fill="#0F172A" />
+            <circle cx={padX + 25} cy={padY + bh - 13} r={4.2} fill="#CBD5E1" stroke="#475569" strokeWidth={0.8} />
+            <rect x={padX + 12} y={padY + bh - 34} width={7} height={10} rx={0.8} fill="#0F172A" stroke="#94A3B8" strokeWidth={0.7} />
+
+            {/* Black Cylindrical 2.1mm DC Barrel Power Jack (Bottom-Left) */}
+            <rect x={padX - 2.5} y={padY + bh - 27} width={19} height={16} rx={1.5} fill="#0F172A" stroke="#334155" strokeWidth={1} />
+            <circle cx={padX + 3} cy={padY + bh - 19} r={3.4} fill="#334155" stroke="#64748B" strokeWidth={0.7} />
+            <circle cx={padX + 3} cy={padY + bh - 19} r={1.2} fill="#FBBF24" />
+
+            {/* 16.000MHz HC-49S Oval Metal Crystal */}
+            <rect x={padX + 34} y={cy - 10} width={14} height={6} rx={3} fill="#E2E8F0" stroke="#64748B" strokeWidth={0.8} />
+
+            {/* 28-Pin DIP ATmega328P-PU inside Socket with Silver Pins & U-Notch */}
+            <g>
+              <rect x={cx - 24} y={cy - 11} width={62} height={24} rx={1.5} fill="#1E293B" stroke="#0F172A" strokeWidth={0.7} />
+              {Array.from({ length: 14 }).map((_, pinIdx) => {
+                const lx = cx - 21 + pinIdx * 4.25;
+                return (
+                  <g key={`dip-${pinIdx}`}>
+                    <rect x={lx} y={cy - 13.5} width={2.1} height={3.2} fill="#E2E8F0" />
+                    <rect x={lx} y={cy + 12.3} width={2.1} height={3.2} fill="#E2E8F0" />
+                  </g>
+                );
+              })}
+              <rect x={cx - 22.5} y={cy - 8.5} width={59} height={19} rx={1.2} fill="#0F172A" stroke="#475569" strokeWidth={0.8} />
+              <path d={`M ${cx - 22.5} ${cy - 3} A 3 3 0 0 1 ${cx - 22.5} ${cy + 3}`} fill="#334155" />
+            </g>
+
+            {/* 2x3 Gold ICSP Header */}
+            {[0, 1, 2].map((col) =>
+              [0, 1].map((row) => (
+                <circle
+                  key={`icsp-${col}-${row}`}
+                  cx={padX + bw - 20 + col * 4.5}
+                  cy={cy + 15 + row * 4.5}
+                  r={1.3}
+                  fill="#FBBF24"
+                  stroke="#78350F"
+                  strokeWidth={0.4}
+                />
+              ))
+            )}
+
+            {/* Arduino UNO Silkscreen + RX / TX / ON / L SMD LEDs */}
+            {!thumbnail && (
+              <>
+                <rect x={padX + 37} y={padY + 18} width={28} height={10} rx={2} fill="#FFFFFF" />
+                <text x={padX + 51} y={padY + 25.5} textAnchor="middle" fontSize={6.5} fontWeight={800} fontFamily="IBM Plex Mono, monospace" fill="#008184">
+                  UNO
+                </text>
+              </>
+            )}
+            <rect x={padX + 38} y={cy - 1.5} width={4} height={2.5} fill={powered ? '#F59E0B' : '#475569'} />
+            <rect x={padX + 38} y={cy + 3} width={4} height={2.5} fill={powered && ledActive ? '#F59E0B' : '#475569'} />
+          </g>
+        )}
+
+        {/* ========== ESP32-WROOM-32 DEVKIT V1 HARDWARE DETAILS ========== */}
+        {type === 'esp32_devkit' && (
+          <g>
+            {/* Dual 15-Pin Male Gold Header Strips with Solder Rings */}
+            <rect x={padX + 14} y={padY + 2} width={bw - 26} height={7} rx={1} fill="#0F172A" stroke="#334155" strokeWidth={0.6} />
+            <rect x={padX + 14} y={padY + bh - 9} width={bw - 26} height={7} rx={1} fill="#0F172A" stroke="#334155" strokeWidth={0.6} />
+            {Array.from({ length: 14 }).map((_, pIdx) => {
+              const hx = padX + 20 + pIdx * ((bw - 38) / 13);
+              return (
+                <g key={`esp-pin-${pIdx}`}>
+                  <circle cx={hx} cy={padY + 5.5} r={1.8} fill="#D97706" />
+                  <circle cx={hx} cy={padY + 5.5} r={0.8} fill="#FEF08A" />
+                  <circle cx={hx} cy={padY + bh - 5.5} r={1.8} fill="#D97706" />
+                  <circle cx={hx} cy={padY + bh - 5.5} r={0.8} fill="#FEF08A" />
+                </g>
+              );
+            })}
+
+            {/* Micro-USB Receptacle on Left Edge */}
+            <rect x={padX - 3} y={cy - 9} width={13} height={18} rx={1.5} fill="#CBD5E1" stroke="#475569" strokeWidth={1} />
+            <rect x={padX - 1} y={cy - 6} width={4} height={12} rx={0.8} fill="#334155" />
+
+            {/* Twin EN & BOOT Tactile Switches Flanking Micro-USB */}
+            <g>
+              <rect x={padX + 10} y={padY + 15} width={9} height={7} rx={1} fill="#CBD5E1" stroke="#475569" strokeWidth={0.7} />
+              <circle cx={padX + 14.5} cy={padY + 18.5} r={2} fill="#0F172A" />
+              <rect x={padX + 10} y={padY + bh - 22} width={9} height={7} rx={1} fill="#CBD5E1" stroke="#475569" strokeWidth={0.7} />
+              <circle cx={padX + 14.5} cy={padY + bh - 18.5} r={2} fill="#0F172A" />
+            </g>
+
+            {/* CP2102 USB-UART QFN-28 IC & AMS1117-3.3 Regulator */}
+            <rect x={padX + 22} y={cy - 7} width={12} height={12} rx={1} fill="#090D16" stroke="#94A3B8" strokeWidth={0.7} />
+            <rect x={padX + 23} y={padY + 15} width={11} height={7} rx={0.8} fill="#090D16" stroke="#94A3B8" strokeWidth={0.7} />
+            <rect x={padX + 26} y={padY + 12.5} width={5} height={2.5} fill="#CBD5E1" />
+
+            {/* ESP-WROOM-32 Sub-PCB + Brushed Tin RF Shield Can */}
+            <rect x={cx - 19} y={cy - 22} width={72} height={44} rx={1.5} fill="#1E293B" stroke="#475569" strokeWidth={0.8} />
+            <rect x={cx - 17} y={cy - 19} width={46} height={38} rx={2.5} fill="#CBD5E1" stroke="#64748B" strokeWidth={1.1} />
+            <rect x={cx - 13} y={cy - 15} width={38} height={30} rx={1.5} fill="#E2E8F0" stroke="#94A3B8" strokeWidth={0.7} />
+            {!thumbnail && (
+              <>
+                <text x={cx + 6} y={cy - 5} textAnchor="middle" fontSize={5.4} fontWeight={800} fontFamily="IBM Plex Mono, monospace" fill="#0F172A">
+                  ESP-WROOM-32
+                </text>
+                <text x={cx + 6} y={cy + 10} textAnchor="middle" fontSize={4.6} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#475569">
+                  Wi-Fi · BLE
+                </text>
+              </>
+            )}
+
+            {/* Exposed Copper Inverted-F Meander PCB Antenna */}
+            <path
+              d={`M ${cx + 31} ${cy - 12} h 14 v 5 h -9 v 5 h 9 v 5 h -9 v 5 h 14`}
+              fill="none"
+              stroke="#F59E0B"
+              strokeWidth={1.8}
+              strokeLinecap="square"
+            />
+          </g>
+        )}
+
+        {/* ========== STM32 NUCLEO-64 HARDWARE DETAILS ========== */}
+        {type === 'stm32_nucleo' && (
+          <g>
+            {/* ST-LINK/V2-1 Left Section: Mini-USB, Programmer MCU & CN2 Jumpers */}
+            <rect x={padX - 3} y={cy - 10} width={14} height={20} rx={1.5} fill="#CBD5E1" stroke="#475569" strokeWidth={1} />
+            <rect x={padX - 1.5} y={cy - 7} width={5} height={14} rx={0.8} fill="#334155" />
+            <rect x={padX + 15} y={cy - 6} width={12} height={12} rx={1} fill="#0F172A" stroke="#64748B" strokeWidth={0.7} />
+            <rect x={padX + 16} y={padY + 13} width={9} height={6} rx={1} fill="#0F172A" stroke="#475569" strokeWidth={0.6} />
+            <circle cx={padX + 11} cy={padY + 16} r={2.2} fill={powered ? '#EF4444' : '#94A3B8'} />
+
+            {/* Outer ST Morpho Dual-Row Male Headers + Inner Arduino V3 Female Headers */}
+            <rect x={padX + 42} y={padY + 1.5} width={bw - 54} height={5} rx={0.8} fill="#1E293B" />
+            <rect x={padX + 42} y={padY + bh - 6.5} width={bw - 54} height={5} rx={0.8} fill="#1E293B" />
+            <rect x={padX + 52} y={padY + 8} width={bw - 72} height={4.5} rx={0.8} fill="#0F172A" />
+            <rect x={padX + 52} y={padY + bh - 12.5} width={bw - 72} height={4.5} rx={0.8} fill="#0F172A" />
+
+            {/* Signature Cobalt-Blue B1 USER Button & Black B2 RESET Button */}
+            <g>
+              <rect x={padX + 42} y={padY + 18} width={10} height={10} rx={1.5} fill="#E2E8F0" stroke="#475569" strokeWidth={0.7} />
+              <circle cx={padX + 47} cy={padY + 23} r={3.2} fill="#2563EB" stroke="#1E40AF" strokeWidth={0.7} />
+              <rect x={padX + 42} y={padY + bh - 28} width={10} height={10} rx={1.5} fill="#E2E8F0" stroke="#475569" strokeWidth={0.7} />
+              <circle cx={padX + 47} cy={padY + bh - 23} r={3.2} fill="#0F172A" stroke="#334155" strokeWidth={0.7} />
+            </g>
+
+            {/* 45°-Rotated STM32F4xx LQFP-64 IC with Gull-Wing Pin Arrays */}
+            <g transform={`translate(${cx + 12}, ${cy}) rotate(45)`}>
+              {Array.from({ length: 9 }).map((_, idx) => {
+                const offset = -12 + idx * 3;
+                return (
+                  <g key={`lqfp-pins-${idx}`}>
+                    <rect x={offset - 0.7} y={-18} width={1.4} height={36} fill="#94A3B8" />
+                    <rect x={-18} y={offset - 0.7} width={36} height={1.4} fill="#94A3B8" />
+                  </g>
+                );
+              })}
+              <rect x={-14} y={-14} width={28} height={28} rx={1.5} fill="#0F172A" stroke="#334155" strokeWidth={0.8} />
+              <circle cx={-9} cy={-9} r={1.8} fill="#CBD5E1" />
+            </g>
+
+            {/* 8MHz Rectangular Crystal + 32.768kHz Watch Crystal */}
+            <rect x={cx - 16} y={cy + 12} width={11} height={5} rx={2.5} fill="#CBD5E1" stroke="#475569" strokeWidth={0.7} />
+            <rect x={cx - 16} y={cy - 17} width={9} height={3.5} rx={1.5} fill="#E2E8F0" stroke="#64748B" strokeWidth={0.6} />
+
+            {!thumbnail && (
+              <text x={padX + 18} y={padY + bh - 12} textAnchor="middle" fontSize={4.8} fontWeight={800} fontFamily="IBM Plex Mono, monospace" fill="#0284C7">
+                ST-LINK
+              </text>
+            )}
+          </g>
+        )}
 
         {/* Left Power Pin Labels inside PCB */}
         {!thumbnail &&
           leftPins.map((lp) => (
-            <text key={`lbl-${lp.lbl}`} x={padX + 14} y={lp.y + 2.5} fontSize={6.2} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={labelColor}>
+            <text
+              key={`lbl-${lp.lbl}`}
+              x={type === 'mcu_arduino' ? padX + 20 : padX + 12}
+              y={lp.y + 2.5}
+              fontSize={5.8}
+              fontWeight={700}
+              fontFamily="IBM Plex Mono, monospace"
+              fill={labelColor}
+            >
               {lp.lbl}
             </text>
           ))}
@@ -2417,10 +2797,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           const active = Boolean(simState?.plcInputs?.[lbl]);
           return (
             <g key={lbl}>
-              <rect x={px - 4} y={padY + 2} width={8} height={6} rx={1} fill="#1E293B" />
-              <circle cx={px} cy={padY + 5} r={thumbnail ? 1.8 : 2.3} fill={active ? '#22C55E' : '#FBBF24'} />
+              <circle cx={px} cy={padY + 5} r={thumbnail ? 1.8 : 2.2} fill={active ? '#22C55E' : '#FBBF24'} stroke="#0F172A" strokeWidth={0.6} />
               {!thumbnail && (
-                <text x={px} y={padY + 16} textAnchor="middle" fontSize={6.4} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={labelColor}>
+                <text x={px} y={padY + 17} textAnchor="middle" fontSize={5.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={labelColor}>
                   {lbl}
                 </text>
               )}
@@ -2434,10 +2813,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           const active = Boolean(simState?.plcOutputs?.[lbl]);
           return (
             <g key={lbl}>
-              <rect x={px - 4} y={padY + bh - 8} width={8} height={6} rx={1} fill="#1E293B" />
-              <circle cx={px} cy={padY + bh - 5} r={thumbnail ? 1.8 : 2.3} fill={active ? '#F59E0B' : '#FBBF24'} />
+              <circle cx={px} cy={padY + bh - 5} r={thumbnail ? 1.8 : 2.2} fill={active ? '#F59E0B' : '#FBBF24'} stroke="#0F172A" strokeWidth={0.6} />
               {!thumbnail && (
-                <text x={px} y={padY + bh - 11} textAnchor="middle" fontSize={6.4} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={outLabelColor}>
+                <text x={px} y={padY + bh - 15} textAnchor="middle" fontSize={5.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={outLabelColor}>
                   {lbl}
                 </text>
               )}
@@ -2445,114 +2823,38 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           );
         })}
 
-        {/* Board-Authentic Hardware Details */}
-        {type === 'esp32_devkit' && (
-          <g>
-            {/* Micro-USB Port on Left Edge */}
-            <rect x={padX - 2} y={cy - 8} width={11} height={16} rx={1.5} fill="#CBD5E1" stroke="#475569" strokeWidth={1} />
-            {/* CP2102 USB-UART IC */}
-            <rect x={padX + 20} y={cy - 6} width={11} height={12} rx={1} fill="#0F172A" stroke="#64748B" strokeWidth={0.7} />
-            {/* EN & BOOT Tactile Buttons */}
-            <rect x={padX + 12} y={padY + 17} width={8} height={6} rx={1} fill="#E2E8F0" stroke="#475569" strokeWidth={0.7} />
-            <rect x={padX + 12} y={padY + bh - 23} width={8} height={6} rx={1} fill="#E2E8F0" stroke="#475569" strokeWidth={0.7} />
-            {/* ESP-WROOM-32 Brushed Metallic RF Shield Can */}
-            <rect x={cx - 18} y={cy - 18} width={44} height={36} rx={2.5} fill="#CBD5E1" stroke="#64748B" strokeWidth={1.1} />
-            <rect x={cx - 14} y={cy - 14} width={36} height={28} rx={1.5} fill="#E2E8F0" stroke="#94A3B8" strokeWidth={0.6} />
-            {/* Meandering Gold PCB Wi-Fi Antenna */}
-            <path
-              d={`M ${padX + bw - 19} ${cy - 11} h 10 v 4.5 h -7 v 4.5 h 7 v 4.5 h -7 v 4.5 h 10`}
-              fill="none"
-              stroke="#F59E0B"
-              strokeWidth={1.5}
-              strokeLinecap="square"
-            />
-          </g>
-        )}
-
-        {type === 'stm32_nucleo' && (
-          <g>
-            {/* ST-LINK/V2-1 Snap-Off Programmer Divider + Mini-USB */}
-            <line x1={padX + 34} y1={padY + 2} x2={padX + 34} y2={padY + bh - 2} stroke="#94A3B8" strokeWidth={1} strokeDasharray="2.5 2.5" />
-            <rect x={padX - 2} y={cy - 9} width={12} height={18} rx={1.5} fill="#CBD5E1" stroke="#475569" strokeWidth={1} />
-            {/* B1 Blue User Button & B2 Black Reset Button */}
-            <rect x={padX + 41} y={padY + 19} width={8} height={8} rx={1.5} fill="#2563EB" stroke="#1E40AF" strokeWidth={0.8} />
-            <rect x={padX + 41} y={padY + bh - 27} width={8} height={8} rx={1.5} fill="#0F172A" stroke="#475569" strokeWidth={0.8} />
-            {/* 45°-Rotated LQFP-64 ARM Cortex-M4 IC with Silver Gull-Wing Pins */}
-            <g transform={`translate(${cx + 8}, ${cy}) rotate(45)`}>
-              <rect x={-16} y={-16} width={32} height={32} rx={1.5} fill="#94A3B8" />
-              <rect x={-13.5} y={-13.5} width={27} height={27} rx={1.5} fill="#0F172A" stroke="#334155" strokeWidth={0.8} />
-              <circle cx={-8} cy={-8} r={1.8} fill="#CBD5E1" />
-            </g>
-            {/* 8MHz Silver Crystal */}
-            <rect x={cx - 22} y={cy + 9} width={11} height={5} rx={2.5} fill="#CBD5E1" stroke="#475569" strokeWidth={0.7} />
-          </g>
-        )}
-
-        {type === 'mcu_arduino' && (
-          <g>
-            {/* Signature Silver USB Type-B Connector (Top-Left) */}
-            <rect x={padX - 3} y={padY + 10} width={18} height={20} rx={1.5} fill="#CBD5E1" stroke="#475569" strokeWidth={1} />
-            {/* Cylindrical Black DC Barrel Jack (Bottom-Left) */}
-            <rect x={padX - 2} y={padY + bh - 27} width={19} height={16} rx={1.5} fill="#0F172A" stroke="#334155" strokeWidth={1} />
-            {/* Copper Reset Button */}
-            <rect x={padX + 18} y={padY + 14} width={7} height={7} rx={1.5} fill="#F8FAFC" stroke="#B45309" strokeWidth={0.9} />
-            <circle cx={padX + 21.5} cy={padY + 17.5} r={2} fill="#D97706" />
-            {/* 16MHz Oval Silver Crystal */}
-            <rect x={padX + 22} y={cy + 2} width={13} height={5.5} rx={2.7} fill="#E2E8F0" stroke="#64748B" strokeWidth={0.7} />
-            {/* ATmega328P-PU 28-Pin DIP IC with Silver Legs & U-Notch */}
-            <g>
-              {Array.from({ length: 10 }).map((_, pinIdx) => {
-                const lx = cx - 22 + pinIdx * 5.2;
-                return (
-                  <g key={`dip-${pinIdx}`}>
-                    <rect x={lx} y={cy - 13} width={2.4} height={4} fill="#E2E8F0" />
-                    <rect x={lx} y={cy + 9} width={2.4} height={4} fill="#E2E8F0" />
-                  </g>
-                );
-              })}
-              <rect x={cx - 25} y={cy - 10} width={54} height={20} rx={1.5} fill="#0F172A" stroke="#475569" strokeWidth={0.9} />
-              <path d={`M ${cx - 25} ${cy - 3.5} A 3.5 3.5 0 0 1 ${cx - 25} ${cy + 3.5}`} fill="#334155" />
-            </g>
-            {/* 2x3 Gold ICSP Header */}
-            {[0, 1, 2].map((col) =>
-              [0, 1].map((row) => (
-                <circle
-                  key={`icsp-${col}-${row}`}
-                  cx={padX + bw - 19 + col * 4}
-                  cy={cy + 14 + row * 4}
-                  r={1.1}
-                  fill="#FBBF24"
-                />
-              ))
-            )}
-          </g>
-        )}
-
         {/* PWR & Onboard User LED Indicators */}
-        <circle cx={padX + bw - 9} cy={cy - 8} r={thumbnail ? 2 : 2.6} fill={powered ? '#10B981' : '#64748B'} />
-        <circle cx={padX + bw - 9} cy={cy} r={thumbnail ? 2.4 : 3.2} fill={ledActive ? '#F59E0B' : '#334155'} />
+        <circle cx={padX + bw - 9} cy={cy - 8} r={thumbnail ? 2 : 2.5} fill={powered ? '#10B981' : '#64748B'} stroke="#0F172A" strokeWidth={0.5} />
+        <circle
+          cx={padX + bw - 9}
+          cy={cy}
+          r={thumbnail ? 2.4 : 3.1}
+          fill={ledActive ? (type === 'esp32_devkit' ? '#38BDF8' : type === 'stm32_nucleo' ? '#22C55E' : '#F59E0B') : '#334155'}
+          stroke="#0F172A"
+          strokeWidth={0.5}
+        />
 
         {!thumbnail && (
           <>
             <text
-              x={type === 'esp32_devkit' ? cx + 4 : type === 'stm32_nucleo' ? cx + 8 : cx + 2}
+              x={type === 'esp32_devkit' ? cx + 6 : type === 'stm32_nucleo' ? cx + 12 : cx + 6}
               y={cy + 3}
               textAnchor="middle"
-              fontSize={8.2}
+              fontSize={7.2}
               fontWeight={700}
               fontFamily="IBM Plex Mono, monospace"
               fill={type === 'esp32_devkit' ? '#0F172A' : '#E2E8F0'}
             >
-              {type === 'esp32_devkit' ? 'ESP32' : type === 'stm32_nucleo' ? 'STM32F4' : 'ATmega328'}
+              {type === 'esp32_devkit' ? 'ESP32' : type === 'stm32_nucleo' ? 'STM32F4' : 'ATmega328P'}
             </text>
-            <text x={padX + bw - 4} y={cy + 13} textAnchor="end" fontSize={6.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={type === 'stm32_nucleo' ? '#0284C7' : '#7DD3FC'}>
+            <text x={padX + bw - 4} y={cy + 12} textAnchor="end" fontSize={6} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={type === 'stm32_nucleo' ? '#0284C7' : '#7DD3FC'}>
               {spec.ledPin}
             </text>
             {isFirmware && (
-              <rect x={padX + bw - 26} y={padY + 4} width={16} height={8} rx={1.5} fill="#059669" />
+              <rect x={padX + bw - 26} y={padY + 3.5} width={16} height={7.5} rx={1.5} fill="#059669" />
             )}
             {isFirmware && (
-              <text x={padX + bw - 18} y={padY + 10} textAnchor="middle" fontSize={5.4} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#FFFFFF">
+              <text x={padX + bw - 18} y={padY + 9} textAnchor="middle" fontSize={5.2} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#FFFFFF">
                 C++
               </text>
             )}

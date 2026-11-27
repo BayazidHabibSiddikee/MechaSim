@@ -136,7 +136,9 @@ export function createCircuitNode(
       ? 'pneumatic'
       : circuitData.mode === 'electrical'
         ? 'electrical'
-        : 'hydraulic';
+        : circuitData.mode === 'master'
+          ? 'master'
+          : 'hydraulic';
   const node: FsNode = {
     id: nodeId,
     parentId: safeParent,

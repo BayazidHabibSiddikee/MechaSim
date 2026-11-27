@@ -30,6 +30,7 @@ import {
   defaultPumpVolumetricEfficiency,
   getFluidProperties,
 } from './fluidProperties';
+import { getComponentFaultMode } from '../faultSimulation';
 
 export type { FluidSolverContext, HydraulicNetworkTopology, NetworkFlowAccumulators };
 export { createFluidSolverContext };
@@ -394,7 +395,8 @@ export function propagateNetworkSubstep(
   // 1. Pressure Sources (Pumps, Compressors, Air Supply)
   for (const c of components) {
     if (!PRESSURE_SOURCE_TYPES.has(c.type)) continue;
-    const running = c.properties.running !== false;
+    const fault = getComponentFaultMode(c);
+    const running = c.properties.running !== false && fault !== 'blocked';
     const netPOut = getNet(c.id, 'P');
     if (!running || netPOut < 0) continue;
 
@@ -407,18 +409,20 @@ export function propagateNetworkSubstep(
       Number.isFinite(dispCc) && dispCc > 0 && Number.isFinite(rpm) && rpm > 0
         ? (dispCc * rpm) / 1000
         : undefined;
-    const qRated = Math.max(
+    const rawQRated = Math.max(
       1,
       Number(c.properties.flow_rate ?? derivedFlow ?? (isPneu ? 500 : 30))
     );
+    const qRated = fault === 'leak' ? rawQRated * 0.45 : rawQRated;
     const etaProp = Number(c.properties.volumetric_efficiency);
     const effProp = Number(c.properties.efficiency);
-    const etaV =
+    const baseEtaV =
       Number.isFinite(etaProp) && etaProp > 0 && etaProp <= 1
         ? etaProp
         : Number.isFinite(effProp) && effProp >= 10 && effProp <= 100
           ? effProp / 100
           : defaultPumpVolumetricEfficiency(c.type);
+    const etaV = fault === 'leak' ? baseEtaV * 0.55 : baseEtaV;
     const pCur = netP[netPOut];
 
     const qDeliver = pumpDeliveryFlowLpm(pCur, pMax, qRated, isPneu, etaV);
@@ -655,7 +659,31 @@ export function solveHydraulicSystem(
   dt: number,
   mode: SimMode
 ): SimulationSnapshot['connectionStates'] {
-  const topology = buildHydraulicTopology(components, connections, compMap, states, mode);
+  const effectiveFluidMode: SimMode =
+    mode === 'master'
+      ? components.some(
+          (c) =>
+            c.type === 'compressor' ||
+            c.type === 'air_supply' ||
+            c.type === 'pneu_cylinder_single' ||
+            c.type === 'pneu_cylinder_double' ||
+            c.type === 'air_motor'
+        ) &&
+        !components.some(
+          (c) =>
+            c.type === 'gear_pump' ||
+            c.type === 'pump' ||
+            c.type === 'pump_vane' ||
+            c.type === 'piston_pump' ||
+            c.type === 'variable_pump' ||
+            c.type === 'hydraulic_power_unit' ||
+            c.type === 'cylinder_double' ||
+            c.type === 'cylinder_single'
+        )
+        ? 'pneumatic'
+        : 'hydraulic'
+      : mode;
+  const topology = buildHydraulicTopology(components, connections, compMap, states, effectiveFluidMode);
   const netP = initializeNetPressures(ctx, topology);
   const accumulators = createNetworkFlowAccumulators(topology.numNets);
   const h = dt / SUBSTEPS;

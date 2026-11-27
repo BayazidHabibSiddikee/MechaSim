@@ -1,5 +1,6 @@
 import { CircuitComponent, ComponentSimState, SimMode } from '../types/circuit';
 import { CYLINDER_TYPES, MOTOR_TYPES } from '../symbols/catalog';
+import { getComponentFaultMode } from './faultSimulation';
 
 export const BAR_TO_PA = 1e5;
 
@@ -85,12 +86,23 @@ export function stepCylinderDynamics(
 ): CylinderStepResult {
   const geom = getCylinderGeometry(comp, mode);
   const pos = Math.max(0, Math.min(1, state.position ?? 0));
+  const fault = getComponentFaultMode(comp);
+  if (fault === 'stuck') {
+    return {
+      position: pos,
+      velocity: 0,
+      forceNetN: 0,
+      flowALpm: 0,
+      flowBLpm: 0,
+    };
+  }
   let vel = state.velocity ?? 0;
 
-  const eta =
+  const baseEta =
     comp.properties.efficiency !== undefined
       ? Math.max(0.1, Math.min(1, Number(comp.properties.efficiency) / 100))
       : 1;
+  const eta = fault === 'leak' ? baseEta * 0.45 : baseEta;
 
   // Hydraulic / pneumatic pressure forces (Newtons)
   const fA = pABar * BAR_TO_PA * geom.boreArea * eta;

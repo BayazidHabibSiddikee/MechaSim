@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FluidSimEngine } from '../engine/simulation';
-import { CircuitComponent, CircuitConnection } from '../types/circuit';
-import { DIODE_TYPES, SYMBOL_LIST, VOLTAGE_SOURCE_TYPES, isActuatable } from '../symbols/catalog';
+import { CircuitComponent, CircuitConnection, ScopeProbeMarker } from '../types/circuit';
+import { DIODE_TYPES, SYMBOL_LIST, VOLTAGE_SOURCE_TYPES, isActuatable, matchesSymbolDomain } from '../symbols/catalog';
 import {
   computeInductiveImpedance,
   computeTransformerScaling,
@@ -9,13 +9,32 @@ import {
 } from '../engine/electricalSolver';
 import { buildSensorTypeSwap, remapSwappedComponentPorts } from '../utils/sensorHelpers';
 import { COMPONENT_PORT_MAP_BUILDERS } from '../components/digitalTwin/portMapping';
+import { validateCircuitData } from '../core/validation/circuitSchema';
 import {
+  ChannelStats,
+  MATH_CHANNEL_KEY,
+  ScopeChannelOption,
   ScopeRingBuffer,
+  ScopeSampleFrame,
+  buildMathAugmentedFrames,
+  buildScopeChannelCsv,
   computeChannelStats,
+  computeMathSampleValue,
+  computeScopeFft,
+  computeScopePlotLanes,
   discoverScopeChannels,
   findTriggerIndex,
   pushStepFrames,
+  resolveScopeMathUnit,
+  resolveScopeSlotYRanges,
+  resolveStabilizedTriggerWindow,
+  updateChannelPeakHold,
+  updateFftPeakHold,
+  valueToScopeLaneY,
 } from '../engine/scopeStream';
+import { detectConnectionFault, validateCircuit } from '../engine/validator';
+import { computeConnectionVisualProfile } from '../utils/wireVisuals';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
 
 function comp(
   id: string,
@@ -745,5 +764,640 @@ describe('Industrial Instruments, Passives, AC/L5 Modules, Efficiency & Scope St
     expect(zSnap.componentStates.dz.energized).toBe(true);
     expect(zSnap.componentStates.vmz.measuredValue).toBeCloseTo(5.1, 0);
     expect(zSnap.componentStates.dz.currentA).toBeCloseTo((24 - 5.1) / 100, 1);
+  });
+
+  it('isolates wire probe signals across resistive divider nodes, AC wires, and fluid lines, and exports channel data to CSV', () => {
+    const dc = comp('dc_probe', 'dc_supply', { voltage: 24, running: true });
+    const rTop = comp('r_top', 'resistor', { resistance: 100 });
+    const rBot = comp('r_bot', 'resistor', { resistance: 100 });
+    const gnd = comp('g_probe', 'ground', {});
+
+    const wTop = wire('w_top', 'dc_probe', '+', 'r_top', '1');
+    const wMid = wire('w_mid', 'r_top', '2', 'r_bot', '1');
+    const wGnd = wire('w_gnd', 'r_bot', '2', 'g_probe', 'G');
+    const wRet = wire('w_ret', 'dc_probe', '-', 'g_probe', 'G');
+    const comps = [dc, rTop, rBot, gnd];
+    const conns = [wTop, wMid, wGnd, wRet];
+
+    const probeTop: ScopeProbeMarker = {
+      id: 'probe_ch1',
+      channelSlot: 0,
+      label: 'CH1',
+      connId: 'w_top',
+      x: 10,
+      y: 10,
+      metric: 'voltage',
+    };
+    const probeMid: ScopeProbeMarker = {
+      id: 'probe_ch2',
+      channelSlot: 1,
+      label: 'CH2',
+      connId: 'w_mid',
+      x: 50,
+      y: 10,
+      metric: 'voltage',
+    };
+    const probeMidCurr: ScopeProbeMarker = {
+      id: 'probe_ch3',
+      channelSlot: 2,
+      label: 'CH3',
+      connId: 'w_mid',
+      x: 55,
+      y: 10,
+      metric: 'current',
+    };
+
+    const probes = [probeTop, probeMid, probeMidCurr];
+    const engine = new FluidSimEngine();
+    const buf = new ScopeRingBuffer(240);
+
+    let prev = null;
+    for (let i = 0; i < 4; i++) {
+      const snap = engine.step(comps, conns);
+      pushStepFrames(buf, prev, snap, comps, engine.dt, 4, conns, probes);
+      prev = snap;
+    }
+
+    const channels = discoverScopeChannels(comps, prev, conns, probes);
+    const ch1Meta = channels.find((c) => c.id === 'probe::probe_ch1');
+    const ch2Meta = channels.find((c) => c.id === 'probe::probe_ch2');
+    const ch3Meta = channels.find((c) => c.id === 'probe::probe_ch3');
+    expect(ch1Meta).toBeDefined();
+    expect(ch2Meta).toBeDefined();
+    expect(ch3Meta).toBeDefined();
+    expect(ch2Meta!.unit).toBe('V');
+    expect(ch3Meta!.unit).toBe('A');
+
+    const frames = buf.getFrames();
+    const latestFrame = frames[frames.length - 1];
+    // Top wire = 24V, midpoint between two equal 100 ohm resistors = 12V, branch current = 24 / 200 = 0.12A
+    expect(latestFrame.values['probe::probe_ch1']).toBeCloseTo(24, 1);
+    expect(latestFrame.values['probe::probe_ch2']).toBeCloseTo(12, 1);
+    expect(latestFrame.values['probe::probe_ch3']).toBeCloseTo(0.12, 2);
+
+    // Export CH2 time-series CSV and validate header + numerical rows
+    const csv = buildScopeChannelCsv(frames, ch2Meta!.id, ch2Meta!.label, ch2Meta!.unit);
+    const lines = csv.trim().split('\n');
+    expect(lines[0]).toContain('time_s,');
+    expect(lines[0]).toContain('CH2');
+    expect(lines.length).toBe(frames.length + 1);
+    const firstDataCols = lines[1].split(',');
+    expect(Number(firstDataCols[0])).toBeGreaterThan(0);
+    expect(Number(firstDataCols[1])).toBeCloseTo(12, 1);
+
+    // AC wire probe sub-cycle 50 Hz waveform isolation
+    const ac = comp('ac_w', 'ac_source', { voltage: 24, freq_hz: 50, waveform: 'sine', running: true });
+    const acLoad = comp('r_ac', 'resistor', { resistance: 24 });
+    const wAcHot = wire('w_ac_hot', 'ac_w', 'L', 'r_ac', '1');
+    const wAcNeu = wire('w_ac_neu', 'r_ac', '2', 'ac_w', 'N');
+    const acProbe: ScopeProbeMarker = {
+      id: 'probe_ac1',
+      channelSlot: 0,
+      label: 'CH1',
+      connId: 'w_ac_hot',
+      x: 20,
+      y: 20,
+      metric: 'voltage',
+    };
+    const acEngine = new FluidSimEngine();
+    const acBuf = new ScopeRingBuffer(240);
+    let acPrev = null;
+    for (let i = 0; i < 6; i++) {
+      const s = acEngine.step([ac, acLoad], [wAcHot, wAcNeu]);
+      pushStepFrames(acBuf, acPrev, s, [ac, acLoad], acEngine.dt, 8, [wAcHot, wAcNeu], [acProbe]);
+      acPrev = s;
+    }
+    const acStats = computeChannelStats(acBuf.getFrames(), 'probe::probe_ac1');
+    expect(acStats).not.toBeNull();
+    expect(acStats!.freqHz).toBeCloseTo(50, 0);
+    expect(acStats!.rms).toBeCloseTo(24, 0);
+  });
+
+  it('locks rising and falling edge triggers with sub-sample interpolation in resolveStabilizedTriggerWindow', () => {
+    // 50 Hz sine wave (period = 0.02s, 10V amplitude) sampled at dt = 0.0005s
+    const freqHz = 50;
+    const frames: ScopeSampleFrame[] = [];
+    for (let i = 0; i <= 200; i++) {
+      const t = i * 0.0005;
+      frames.push({
+        t,
+        values: { 'sig::v': 10 * Math.sin(2 * Math.PI * freqHz * t) },
+      });
+    }
+
+    const windowSec = 0.04; // 2 cycles, preTrigger = 0.012s, postTrigger = 0.028s
+    const rising = resolveStabilizedTriggerWindow(frames, 'sig::v', 5.0, 'rising', windowSec, 'normal');
+    expect(rising.triggered).toBe(true);
+    expect(rising.trigT).not.toBeNull();
+    expect(rising.tMax - rising.tMin).toBeCloseTo(windowSec, 6);
+    expect(rising.trigT! - rising.tMin).toBeCloseTo(windowSec * 0.3, 6);
+
+    // At 50 Hz, sin(2*pi*50*t) = 0.5 rising occurs at k*0.02 + 1/600 ≈ k*0.02 + 0.001667s
+    const phaseModRising = ((rising.trigT! % 0.02) + 0.02) % 0.02;
+    expect(phaseModRising).toBeCloseTo(1 / 600, 3);
+
+    const falling = resolveStabilizedTriggerWindow(frames, 'sig::v', -5.0, 'falling', windowSec, 'normal');
+    expect(falling.triggered).toBe(true);
+    expect(falling.trigT).not.toBeNull();
+    // At 50 Hz, sin(2*pi*50*t) = -0.5 falling occurs at k*0.02 + 7/600 ≈ k*0.02 + 0.011667s
+    const phaseModFalling = ((falling.trigT! % 0.02) + 0.02) % 0.02;
+    expect(phaseModFalling).toBeCloseTo(7 / 600, 3);
+
+    // Unreachable threshold falls back cleanly to latest window without trigger lock
+    const untriggered = resolveStabilizedTriggerWindow(frames, 'sig::v', 25, 'rising', windowSec, 'auto');
+    expect(untriggered.triggered).toBe(false);
+    expect(untriggered.trigT).toBeNull();
+    expect(untriggered.tMax).toBeCloseTo(frames[frames.length - 1].t, 6);
+    expect(untriggered.tMin).toBeCloseTo(frames[frames.length - 1].t - windowSec, 6);
+  });
+
+  it('detects cross-domain and fluid-medium connection faults, isolates physics solvers, and validates presets cleanly', () => {
+    const air = comp('air1', 'air_supply', { pressure: 6, running: true });
+    const pneuCyl = comp('p_cyl', 'pneu_cylinder_double', {});
+    const hydPump = comp('pump1', 'gear_pump', { pressure_max: 150, flow_rate: 30, running: true });
+    const dc = comp('dc1', 'dc_supply', { voltage: 24, running: true });
+    const lamp = comp('lamp1', 'lamp', { resistance: 24 });
+    const mcu = comp('mcu1', 'mcu_arduino', {});
+    const gnd = comp('gnd1', 'ground', {});
+
+    // 1. Pneumatic port wired to electrical/digital terminals -> cross_domain fault
+    const crossFaultElec = detectConnectionFault(air, 'P', dc, '+');
+    expect(crossFaultElec).not.toBeNull();
+    expect(crossFaultElec!.faultType).toBe('cross_domain');
+
+    const crossFaultMcu = detectConnectionFault(pneuCyl, 'A', mcu, 'D2');
+    expect(crossFaultMcu).not.toBeNull();
+    expect(crossFaultMcu!.faultType).toBe('cross_domain');
+
+    // 2. Hydraulic pump piped directly to pneumatic cylinder -> medium_mismatch fault
+    const mediumFault = detectConnectionFault(hydPump, 'P', pneuCyl, 'A');
+    expect(mediumFault).not.toBeNull();
+    expect(mediumFault!.faultType).toBe('medium_mismatch');
+
+    // 3. Multi-domain pressure_switch P (fluid) and S (electrical) are valid in their respective domains
+    const pSwitch = comp('ps1', 'pressure_switch', { threshold_bar: 4 });
+    expect(detectConnectionFault(air, 'P', pSwitch, 'P')).toBeNull();
+    expect(detectConnectionFault(pSwitch, 'S', mcu, 'D2')).toBeNull();
+    expect(detectConnectionFault(air, 'P', pSwitch, 'S')).not.toBeNull();
+
+    // 4. validateCircuit reports error diagnostics with connId & solver isolates faulty links
+    const badWire = wire('w_bad_cross', 'air1', 'P', 'lamp1', 'A');
+    const badMedium = wire('w_bad_med', 'pump1', 'P', 'p_cyl', 'A');
+    const returnWire = wire('w_ret', 'lamp1', 'K', 'gnd1', 'G');
+    const dcToGnd = wire('w_dc_g', 'dc1', '-', 'gnd1', 'G');
+
+    const allComps = [air, pneuCyl, hydPump, dc, lamp, mcu, gnd];
+    const allConns = [badWire, badMedium, returnWire, dcToGnd];
+
+    const diagnostics = validateCircuit(allComps, allConns, 'pneumatic');
+    const crossDiag = diagnostics.find((d) => d.connId === 'w_bad_cross');
+    const medDiag = diagnostics.find((d) => d.connId === 'w_bad_med');
+    expect(crossDiag?.level).toBe('error');
+    expect(medDiag?.level).toBe('error');
+
+    const engine = new FluidSimEngine();
+    const snap = engine.step(allComps, allConns);
+    expect(snap.connectionStates.w_bad_cross.faultType).toBe('cross_domain');
+    expect(snap.connectionStates.w_bad_cross.fault).toBeTruthy();
+    expect(snap.connectionStates.w_bad_cross.energized).toBe(false);
+    expect(snap.connectionStates.w_bad_cross.flowing).toBe(false);
+    expect(snap.connectionStates.w_bad_med.faultType).toBe('medium_mismatch');
+    expect(snap.componentStates.lamp1.energized).toBe(false);
+    expect(snap.componentStates.p_cyl.pressureA ?? 0).toBe(0);
+
+    // Visual profile switches to crimson dashed fault banner
+    const crossVisual = computeConnectionVisualProfile(snap.connectionStates.w_bad_cross);
+    const medVisual = computeConnectionVisualProfile(snap.connectionStates.w_bad_med);
+    expect(crossVisual.category).toBe('fault');
+    expect(crossVisual.baseStroke).toBe('#EF4444');
+    expect(crossVisual.telemetryText).toBe('FAULT: PIPE/WIRE MISMATCH');
+    expect(medVisual.category).toBe('fault');
+    expect(medVisual.telemetryText).toBe('FAULT: FLUID MISMATCH');
+
+    // 5. All built-in presets pass validation with zero error diagnostics
+    for (const preset of CIRCUIT_PRESETS) {
+      const presetErrors = validateCircuit(
+        preset.data.components,
+        preset.data.connections,
+        preset.mode
+      ).filter((r) => r.level === 'error');
+      expect(presetErrors, `Preset ${preset.id} had errors`).toEqual([]);
+    }
+  });
+
+  it('computes stacked swimlanes vs unified overlay geometry and unifies compatible same-unit ranges in overlay mode', () => {
+    const h = 240;
+    const enabled = [0, 2, 3]; // CH1, CH3, CH4 active
+
+    // 1. Stacked mode splits height evenly into 3 non-overlapping vertical swimlanes
+    const stackedLanes = computeScopePlotLanes(enabled, h, 'stacked');
+    expect(stackedLanes).toHaveLength(3);
+    expect(stackedLanes[0]).toMatchObject({ slotIdx: 0, laneIndex: 0, top: 0, height: 80, centerY: 40 });
+    expect(stackedLanes[1]).toMatchObject({ slotIdx: 2, laneIndex: 1, top: 80, height: 80, centerY: 120 });
+    expect(stackedLanes[2]).toMatchObject({ slotIdx: 3, laneIndex: 2, top: 160, height: 80, centerY: 200 });
+
+    // Value mapping stays centered within each lane
+    expect(valueToScopeLaneY(0, 0, 10, 0, stackedLanes[0])).toBeCloseTo(40, 4);
+    expect(valueToScopeLaneY(0, 0, 10, 0, stackedLanes[1])).toBeCloseTo(120, 4);
+    expect(valueToScopeLaneY(10, 0, 10, 0, stackedLanes[1])).toBeCloseTo(110, 4); // +1 div -> 80/8 = 10px up
+
+    // 2. Overlay mode maps all active channels onto the single shared plot (0..h)
+    const overlayLanes = computeScopePlotLanes(enabled, h, 'overlay');
+    expect(overlayLanes).toHaveLength(3);
+    for (const lane of overlayLanes) {
+      expect(lane.top).toBe(0);
+      expect(lane.height).toBe(h);
+      expect(lane.centerY).toBe(120);
+      expect(lane.divisionsY).toBe(8);
+    }
+
+    // 3. Same-unit voltage channels unify Y scale in overlay mode for direct visual comparison,
+    // while stacked mode scales each lane independently
+    const channelMap = new Map<string, ScopeChannelOption>([
+      [
+        'v_in',
+        {
+          id: 'v_in',
+          compId: 's1',
+          compName: 'Supply',
+          field: 'voltage',
+          label: 'Supply (V)',
+          unit: 'V',
+          minRange: 0,
+          maxRange: 30,
+        },
+      ],
+      [
+        'v_out',
+        {
+          id: 'v_out',
+          compId: 'b1',
+          compName: 'Buck',
+          field: 'voltage',
+          label: 'Buck (V)',
+          unit: 'V',
+          minRange: 0,
+          maxRange: 30,
+        },
+      ],
+      [
+        'i_out',
+        {
+          id: 'i_out',
+          compId: 'b1',
+          compName: 'Buck',
+          field: 'currentA',
+          label: 'Current (A)',
+          unit: 'A',
+          minRange: 0,
+          maxRange: 5,
+        },
+      ],
+    ]);
+
+    const slots = [
+      { enabled: true, channelId: 'v_in', autoScale: true, scalePerDiv: 10 },
+      { enabled: true, channelId: 'v_out', autoScale: true, scalePerDiv: 10 },
+      { enabled: true, channelId: 'i_out', autoScale: true, scalePerDiv: 1 },
+      { enabled: false, channelId: '', autoScale: true, scalePerDiv: 10 },
+    ];
+    const stats: Array<ChannelStats | null> = [
+      { min: 0, max: 24, vpp: 24, avg: 12, rms: 17, freqHz: 50, latest: 24, count: 50 },
+      { min: 0, max: 12, vpp: 12, avg: 6, rms: 8.5, freqHz: 50, latest: 12, count: 50 },
+      { min: 0, max: 2, vpp: 2, avg: 1, rms: 1.4, freqHz: 50, latest: 2, count: 50 },
+      null,
+    ];
+
+    const overlayRanges = resolveScopeSlotYRanges(slots, stats, channelMap, 'overlay');
+    // CH1 (24V) and CH2 (12V) share the same scale & center in overlay mode -> 24V plots visibly higher than 12V!
+    expect(overlayRanges[0].sharedGroup).toBe(true);
+    expect(overlayRanges[1].sharedGroup).toBe(true);
+    expect(overlayRanges[0].scalePerDiv).toBe(overlayRanges[1].scalePerDiv);
+    expect(overlayRanges[0].centerVal).toBe(overlayRanges[1].centerVal);
+    expect(overlayRanges[2].sharedGroup).toBe(false); // Amps keeps its own independent range
+
+    const y24 = valueToScopeLaneY(24, overlayRanges[0].centerVal, overlayRanges[0].scalePerDiv, 0, overlayLanes[0]);
+    const y12 = valueToScopeLaneY(12, overlayRanges[1].centerVal, overlayRanges[1].scalePerDiv, 0, overlayLanes[1]);
+    expect(y24).toBeLessThan(y12); // Lower Y pixel = higher on CRT canvas
+
+    // Stacked mode gives each lane its own optimized independent scale
+    const stackedRanges = resolveScopeSlotYRanges(slots, stats, channelMap, 'stacked');
+    expect(stackedRanges[0].sharedGroup).toBe(false);
+    expect(stackedRanges[1].sharedGroup).toBe(false);
+    expect(stackedRanges[0].scalePerDiv).toBeGreaterThan(stackedRanges[1].scalePerDiv);
+  });
+
+  it('computes frequency-domain FFT spectrum identifying fundamental, square harmonics, THD, DC, and noise spurs', () => {
+    const dt = 0.0025; // 400 Hz sampling rate (Nyquist = 200 Hz)
+    const sineFrames: ScopeSampleFrame[] = [];
+    const squareFrames: ScopeSampleFrame[] = [];
+    const noisyFrames: ScopeSampleFrame[] = [];
+
+    for (let i = 0; i < 512; i++) {
+      const t = i * dt;
+      // 1. Clean 50 Hz sine at 24 Vrms (~33.94 Vpeak)
+      sineFrames.push({
+        t,
+        values: { 'ac1::instantV': 24 * Math.SQRT2 * Math.sin(2 * Math.PI * 50 * t) },
+      });
+      // 2. 25 Hz +/-10 V square wave -> fundamental ~12.73V, H3 @ 75Hz ~4.24V, H5 @ 125Hz ~2.55V
+      const sq = Math.sin(2 * Math.PI * 25 * t) >= 0 ? 10 : -10;
+      squareFrames.push({
+        t,
+        values: { 'sq::v': sq },
+      });
+      // 3. 12V DC + 50Hz 10V sine + 135Hz 2.5V non-harmonic noise tone
+      noisyFrames.push({
+        t,
+        values: {
+          'n::v':
+            12 +
+            10 * Math.sin(2 * Math.PI * 50 * t) +
+            2.5 * Math.sin(2 * Math.PI * 135 * t),
+        },
+      });
+    }
+
+    const sineFft = computeScopeFft(sineFrames, 'ac1::instantV');
+    expect(sineFft).not.toBeNull();
+    expect(sineFft!.sampleRateHz).toBeCloseTo(400, 0);
+    expect(sineFft!.nyquistHz).toBeCloseTo(200, 0);
+    expect(sineFft!.fundamentalHz).toBeCloseTo(50, 0);
+    expect(sineFft!.fundamentalMag).toBeCloseTo(24 * Math.SQRT2, 0);
+    expect(sineFft!.thdPct).toBeLessThan(3);
+    expect(sineFft!.noiseFloorDb).toBeLessThan(-45);
+
+    const sqFft = computeScopeFft(squareFrames, 'sq::v');
+    expect(sqFft).not.toBeNull();
+    expect(sqFft!.fundamentalHz).toBeCloseTo(25, 0);
+    expect(sqFft!.fundamentalMag).toBeCloseTo((4 / Math.PI) * 10, 0);
+    const h3 = sqFft!.peaks.find((p) => p.harmonicOrder === 3);
+    const h5 = sqFft!.peaks.find((p) => p.harmonicOrder === 5);
+    expect(h3).toBeDefined();
+    expect(h3!.freqHz).toBeCloseTo(75, 0);
+    expect(h5).toBeDefined();
+    expect(h5!.freqHz).toBeCloseTo(125, 0);
+    expect(sqFft!.thdPct).toBeGreaterThan(35);
+
+    const noisyFft = computeScopeFft(noisyFrames, 'n::v');
+    expect(noisyFft).not.toBeNull();
+    expect(noisyFft!.dcSigned).toBeCloseTo(12, 0);
+    expect(noisyFft!.fundamentalHz).toBeCloseTo(50, 0);
+    const noiseSpur = noisyFft!.peaks.find(
+      (p) => p.harmonicOrder === null && Math.abs(p.freqHz - 135) < 3
+    );
+    expect(noiseSpur).toBeDefined();
+    expect(noiseSpur!.magnitude).toBeCloseTo(2.5, 0);
+  });
+
+  it('latches historical signal min/max and FFT spectral envelope via Peak Hold helpers', () => {
+    const batch1: ScopeSampleFrame[] = [
+      { t: 0.0, values: { 'sig::v': -12.5, 'other::v': 1 } },
+      { t: 0.1, values: { 'sig::v': 28.4, 'other::v': 2 } },
+      { t: 0.2, values: { 'sig::v': 5.0, 'other::v': 3 } },
+    ];
+    const batch2: ScopeSampleFrame[] = [
+      { t: 0.3, values: { 'sig::v': 2.0 } },
+      { t: 0.4, values: { 'sig::v': 6.0 } },
+    ];
+
+    const hold1 = updateChannelPeakHold(null, batch1, 'sig::v');
+    expect(hold1).toEqual({ min: -12.5, max: 28.4, count: 3 });
+
+    // Even when subsequent frames stay inside [2, 6], latched bounds [-12.5, 28.4] remain preserved
+    const hold2 = updateChannelPeakHold(hold1, batch2, 'sig::v');
+    expect(hold2).toEqual({ min: -12.5, max: 28.4, count: 5 });
+
+    // An even higher spike or lower dip updates the corresponding latched extreme
+    const hold3 = updateChannelPeakHold(hold2, [{ t: 0.5, values: { 'sig::v': 31.2 } }], 'sig::v');
+    expect(hold3).toEqual({ min: -12.5, max: 31.2, count: 6 });
+
+    // FFT peak hold retains the maximum per-bin magnitude across sweeps
+    const dt = 0.0025;
+    const sweep50: ScopeSampleFrame[] = [];
+    const sweep120: ScopeSampleFrame[] = [];
+    for (let i = 0; i < 256; i++) {
+      const t = i * dt;
+      sweep50.push({ t, values: { 's::v': 10 * Math.sin(2 * Math.PI * 50 * t) } });
+      sweep120.push({ t, values: { 's::v': 6 * Math.sin(2 * Math.PI * 120 * t) } });
+    }
+    const fft50 = computeScopeFft(sweep50, 's::v')!;
+    const fft120 = computeScopeFft(sweep120, 's::v')!;
+
+    const env1 = updateFftPeakHold(null, fft50);
+    const env2 = updateFftPeakHold(env1, fft120);
+    const bin50 = env2.reduce((best, b) =>
+      Math.abs(b.freqHz - 50) < Math.abs(best.freqHz - 50) ? b : best
+    );
+    const bin120 = env2.reduce((best, b) =>
+      Math.abs(b.freqHz - 120) < Math.abs(best.freqHz - 120) ? b : best
+    );
+    expect(bin50.maxMagnitude).toBeGreaterThan(8.5);
+    expect(bin120.maxMagnitude).toBeGreaterThan(4.5);
+  });
+
+  it('simulates Proteus-style electrical sensors (IR, Ultrasonic, PIR, LDR, Temp, Hall) across 5V/3.3V/24V rails', () => {
+    const engine = new FluidSimEngine();
+    const vcc = comp('vcc', 'dc_supply', { voltage: 5, running: true });
+    const gnd = comp('gnd', 'ground', {});
+
+    const ir = comp('ir1', 'ir_sensor', {
+      sensing_range_mm: 50,
+      target_distance_mm: 20,
+      output_mode: 'PNP',
+    });
+    const us = comp('us1', 'ultrasonic_sensor', {
+      sensing_range_mm: 4000,
+      setpoint_mm: 500,
+      target_distance_mm: 250,
+      output_mode: 'PNP',
+    });
+    const pir = comp('pir1', 'pir_sensor', {
+      sensing_range_mm: 7000,
+      target_distance_mm: 1500,
+      motion_detected: true,
+      output_mode: 'PNP',
+    });
+    const ldr = comp('ldr1', 'ldr_sensor', {
+      light_lux: 850,
+      lux_threshold: 400,
+      hysteresis_lux: 30,
+      output_mode: 'PNP',
+    });
+    const temp = comp('th1', 'temp_sensor', {
+      ambient_temp_c: 62,
+      temp_threshold_c: 45,
+      hysteresis_c: 3,
+      output_mode: 'PNP',
+    });
+    const hall = comp('hal1', 'hall_sensor', {
+      sensing_range_mm: 15,
+      target_distance_mm: 6,
+      output_mode: 'PNP',
+    });
+
+    const leds = [
+      comp('d_ir', 'led_indicator', {}),
+      comp('d_us', 'led_indicator', {}),
+      comp('d_pir', 'led_indicator', {}),
+      comp('d_ldr', 'led_indicator', {}),
+      comp('d_th', 'led_indicator', {}),
+      comp('d_hal', 'led_indicator', {}),
+    ];
+
+    const sensors = [ir, us, pir, ldr, temp, hall];
+    const conns: CircuitConnection[] = [];
+    sensors.forEach((s, idx) => {
+      const led = leds[idx];
+      conns.push(wire(`w_vcc_${s.id}`, 'vcc', '+', s.id, '+'));
+      conns.push(wire(`w_gnd_${s.id}`, s.id, '-', 'gnd', 'G'));
+      conns.push(wire(`w_out_${s.id}`, s.id, 'OUT', led.id, 'A'));
+      conns.push(wire(`w_led_${s.id}`, led.id, 'K', 'gnd', 'G'));
+    });
+
+    const comps = [vcc, gnd, ...sensors, ...leds];
+    const snap1 = engine.step(comps, conns);
+    for (let i = 0; i < sensors.length; i++) {
+      const s = sensors[i];
+      const led = leds[i];
+      expect(snap1.componentStates[s.id].energized, `${s.type} should energize at 5V`).toBe(true);
+      expect(snap1.componentStates[led.id].energized, `${s.type} should drive load`).toBe(true);
+    }
+
+    // Verify 3.3V operation for IR, LDR, Temp, Hall
+    vcc.properties.voltage = 3.3;
+    const snap3v3 = engine.step(comps, conns);
+    expect(snap3v3.componentStates.ir1.energized).toBe(true);
+    expect(snap3v3.componentStates.ldr1.energized).toBe(true);
+    expect(snap3v3.componentStates.th1.energized).toBe(true);
+    expect(snap3v3.componentStates.hal1.energized).toBe(true);
+
+    // Move conditions past trip thresholds and confirm sensors release cleanly
+    vcc.properties.voltage = 5;
+    ir.properties.target_distance_mm = 120;
+    us.properties.target_distance_mm = 900;
+    pir.properties.motion_detected = false;
+    ldr.properties.light_lux = 120;
+    temp.properties.ambient_temp_c = 24;
+    hall.properties.target_distance_mm = 40;
+
+    const snap2 = engine.step(comps, conns);
+    for (const s of sensors) {
+      expect(snap2.componentStates[s.id].energized, `${s.type} should release when outside threshold`).toBe(false);
+    }
+  });
+
+  it('supports Master mode in schema validation and complete domain symbol filtering', () => {
+    const masterPayload = {
+      name: 'Master Electropneumatic Bench',
+      mode: 'master',
+      components: [
+        comp('air1', 'air_supply', { pressure: 6, running: true }),
+        comp('vcc', 'dc_supply', { voltage: 24, running: true }),
+        comp('ir1', 'ir_sensor', {}),
+      ],
+      connections: [],
+    };
+    const parsed = validateCircuitData(masterPayload);
+    expect(parsed.valid).toBe(true);
+    expect(parsed.data?.mode).toBe('master');
+
+    // Electrical mode shows electrical, Proteus/industrial sensors, and digital/PLC/MCU parts (zero fluid parts)
+    const elecSymbols = SYMBOL_LIST.filter((s) => matchesSymbolDomain(s, 'electrical'));
+    expect(elecSymbols.some((s) => s.id === 'dc_supply')).toBe(true);
+    expect(elecSymbols.some((s) => s.id === 'mcu_arduino')).toBe(true);
+    expect(elecSymbols.some((s) => s.id === 'plc_8i8o')).toBe(true);
+    expect(elecSymbols.some((s) => s.id === 'ultrasonic_sensor')).toBe(true);
+    expect(elecSymbols.some((s) => s.id === 'air_supply')).toBe(false);
+    expect(elecSymbols.some((s) => s.id === 'pressure_switch')).toBe(false);
+
+    // Hydraulic mode shows strictly hydraulic components
+    const hydSymbols = SYMBOL_LIST.filter((s) => matchesSymbolDomain(s, 'hydraulic'));
+    expect(hydSymbols.some((s) => s.id === 'gear_pump')).toBe(true);
+    expect(hydSymbols.some((s) => s.id === 'cylinder_double')).toBe(true);
+    expect(hydSymbols.some((s) => s.id === 'dc_supply')).toBe(false);
+    expect(hydSymbols.some((s) => s.id === 'air_supply')).toBe(false);
+
+    // Pneumatic mode shows pneumatic actuators/sources plus shared fluid valves & gauges
+    const pneuSymbols = SYMBOL_LIST.filter((s) => matchesSymbolDomain(s, 'pneumatic'));
+    expect(pneuSymbols.some((s) => s.id === 'air_supply')).toBe(true);
+    expect(pneuSymbols.some((s) => s.id === 'pneu_cylinder_double')).toBe(true);
+    expect(pneuSymbols.some((s) => s.id === 'valve_5_2')).toBe(true);
+    expect(pneuSymbols.some((s) => s.id === 'valve_4_2')).toBe(true);
+    expect(pneuSymbols.some((s) => s.id === 'pressure_gauge')).toBe(true);
+    expect(pneuSymbols.some((s) => s.id === 'gear_pump')).toBe(false);
+    expect(pneuSymbols.some((s) => s.id === 'dc_supply')).toBe(false);
+
+    // Master ('all') shows every symbol across all domains
+    const masterSymbols = SYMBOL_LIST.filter((s) => matchesSymbolDomain(s, 'all'));
+    expect(masterSymbols.length).toBe(SYMBOL_LIST.length);
+  });
+
+  it('computes Mathematical Operations (+, -, ×) between active scope channels including instantaneous AC power P = V*I', () => {
+    expect(resolveScopeMathUnit('add', 'V', 'V')).toBe('V');
+    expect(resolveScopeMathUnit('sub', 'V', 'V')).toBe('V');
+    expect(resolveScopeMathUnit('mul', 'V', 'A')).toBe('W');
+    expect(resolveScopeMathUnit('mul', 'bar', 'L/min')).toBe('bar·L/m');
+    expect(resolveScopeMathUnit('mul', 'V', 'V')).toBe('V²');
+
+    expect(computeMathSampleValue(12.5, 3.5, 'add')).toBeCloseTo(16.0, 6);
+    expect(computeMathSampleValue(12.5, 3.5, 'sub')).toBeCloseTo(9.0, 6);
+    expect(computeMathSampleValue(12.0, 4.0, 'mul')).toBeCloseTo(48.0, 6);
+    expect(computeMathSampleValue(12.0, undefined, 'sub')).toBeUndefined();
+
+    // 1. Differential voltage (CH1 - CH2) and sum (CH1 + CH2) across two channels
+    const dt = 0.0025; // 400 Hz -> 400 samples = 1.0 s = 50 exact 50 Hz cycles
+    const acFrames: ScopeSampleFrame[] = [];
+    for (let i = 0; i < 400; i++) {
+      const t = i * dt;
+      // 24 Vrms 50 Hz across 12 Ohm -> Ipeak = 2*sqrt(2) A, Pavg = 48 W, Ppeak = 96 W, f_power = 100 Hz
+      const v = 24 * Math.SQRT2 * Math.sin(2 * Math.PI * 50 * t);
+      const current = v / 12;
+      const vDrop = v * 0.75; // secondary node at 75% divider ratio
+      acFrames.push({
+        t,
+        values: {
+          'ac1::instantV': v,
+          'ac1::currentA': current,
+          'node2::voltage': vDrop,
+        },
+      });
+    }
+
+    const diffFrames = buildMathAugmentedFrames(acFrames, 'ac1::instantV', 'node2::voltage', 'sub');
+    const diffStats = computeChannelStats(diffFrames, MATH_CHANNEL_KEY)!;
+    // v - 0.75*v = 0.25*v -> Vpeak = 6*sqrt(2) -> Vpp = 12*sqrt(2) ≈ 16.97 V
+    expect(diffStats.vpp).toBeCloseTo(12 * Math.SQRT2, 1);
+    expect(diffStats.freqHz).toBeCloseTo(50, 1);
+
+    const sumFrames = buildMathAugmentedFrames(acFrames, 'ac1::instantV', 'node2::voltage', 'add');
+    const sumStats = computeChannelStats(sumFrames, MATH_CHANNEL_KEY)!;
+    // v + 0.75*v = 1.75*v -> RMS = 1.75 * 24 = 42 V
+    expect(sumStats.rms).toBeCloseTo(42, 1);
+
+    // 2. Instantaneous power P(t) = V(t) * I(t)
+    const pwrFrames = buildMathAugmentedFrames(acFrames, 'ac1::instantV', 'ac1::currentA', 'mul');
+    const pwrStats = computeChannelStats(pwrFrames, MATH_CHANNEL_KEY)!;
+    expect(pwrStats.min).toBeCloseTo(0, 1);
+    expect(pwrStats.max).toBeCloseTo(96, 1);
+    expect(pwrStats.avg).toBeCloseTo(48, 1); // True average real power Vrms * Irms = 48 W!
+    expect(pwrStats.freqHz).toBeCloseTo(100, 1); // Instantaneous power oscillates at 2*f = 100 Hz
+
+    // 3. Peak Hold, FFT, CSV export, and Stacked lane geometry all accept MATH_CHANNEL_KEY seamlessly
+    const pk = updateChannelPeakHold(null, pwrFrames, MATH_CHANNEL_KEY)!;
+    expect(pk.max).toBeCloseTo(96, 1);
+    expect(pk.min).toBeCloseTo(0, 1);
+
+    const fftPwr = computeScopeFft(pwrFrames, MATH_CHANNEL_KEY)!;
+    expect(fftPwr.dcSigned).toBeCloseTo(48, 0);
+    expect(fftPwr.fundamentalHz).toBeCloseTo(100, 0);
+
+    const csv = buildScopeChannelCsv(pwrFrames.slice(0, 10), MATH_CHANNEL_KEY, 'MATH · CH1 × CH2', 'W');
+    expect(csv).toContain('MATH · CH1 × CH2 (W)');
+
+    // Stacked mode allocates 3 non-overlapping lanes for [CH1, CH2, MATH]
+    const stackedWithMath = computeScopePlotLanes([0, 1, 4], 240, 'stacked');
+    expect(stackedWithMath).toHaveLength(3);
+    expect(stackedWithMath[2]).toMatchObject({ slotIdx: 4, laneIndex: 2, top: 160, height: 80 });
   });
 });

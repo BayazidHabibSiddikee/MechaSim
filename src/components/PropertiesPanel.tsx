@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Cpu, Eye, EyeOff, FileBox, FileCode2, Link2, RotateCw, Trash2, Zap } from 'lucide-react';
-import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
+import { CircuitComponent, CircuitConnection, ComponentFaultMode, ComponentSimState } from '../types/circuit';
+import {
+  getAvailableFaultsForComponent,
+  getComponentFaultMode,
+} from '../engine/faultSimulation';
 import {
   CadKinematicLink,
   CadMaterialFinish,
@@ -600,8 +604,20 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       }
                     />
                     <LiveRow
-                      label="Target Distance"
-                      value={`${(simState.reading ?? Number(props.target_distance_mm ?? 0)).toFixed(1)} mm`}
+                      label={
+                        component.type === 'ldr_sensor'
+                          ? 'Illuminance'
+                          : component.type === 'temp_sensor'
+                            ? 'Temperature'
+                            : 'Target Distance'
+                      }
+                      value={
+                        component.type === 'ldr_sensor'
+                          ? `${(simState.reading ?? Number(props.light_lux ?? 150)).toFixed(0)} lx`
+                          : component.type === 'temp_sensor'
+                            ? `${(simState.reading ?? Number(props.ambient_temp_c ?? 25)).toFixed(1)} °C`
+                            : `${(simState.reading ?? Number(props.target_distance_mm ?? 0)).toFixed(1)} mm`
+                      }
                     />
                   </>
                 )}
@@ -2228,12 +2244,35 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         {INDUSTRIAL_SENSOR_TYPES.has(component.type) && (() => {
           const nomSn = Math.max(1, Number(props.sensing_range_mm ?? 8));
           const distSliderMax = Math.max(
-            component.type === 'optical_sensor' || component.type === 'laser_sensor'
-              ? Math.max(1000, Math.round(nomSn * 2))
-              : Math.max(40, Math.round(nomSn * 2.5)),
+            component.type === 'optical_sensor' ||
+              component.type === 'laser_sensor' ||
+              component.type === 'ultrasonic_sensor' ||
+              component.type === 'pir_sensor'
+              ? Math.max(1000, Math.round(nomSn * 1.5))
+              : component.type === 'ir_sensor'
+                ? Math.max(300, Math.round(nomSn * 2))
+                : Math.max(40, Math.round(nomSn * 2.5)),
             Number(props.target_distance_mm ?? 0)
           );
-          const distStep = component.type === 'optical_sensor' || component.type === 'laser_sensor' ? 10 : 0.5;
+          const distStep =
+            component.type === 'optical_sensor' ||
+            component.type === 'laser_sensor' ||
+            component.type === 'ultrasonic_sensor' ||
+            component.type === 'pir_sensor'
+              ? 10
+              : 1;
+          const isEnvSensor = component.type === 'ldr_sensor' || component.type === 'temp_sensor';
+          const defaultMinV =
+            component.type === 'laser_sensor'
+              ? 12
+              : component.type === 'ultrasonic_sensor' || component.type === 'pir_sensor'
+                ? 4.5
+                : component.type === 'ir_sensor' ||
+                    component.type === 'ldr_sensor' ||
+                    component.type === 'temp_sensor' ||
+                    component.type === 'hall_sensor'
+                  ? 3.3
+                  : 10;
           return (
             <>
               {onChangeComponentType && (
@@ -2248,6 +2287,12 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     <option value="capacitive_sensor">Capacitive Proximity</option>
                     <option value="optical_sensor">Optical Photoelectric</option>
                     <option value="laser_sensor">Laser Precision Distance</option>
+                    <option value="ir_sensor">IR Obstacle Sensor (FC-51)</option>
+                    <option value="ultrasonic_sensor">Ultrasonic Distance (HC-SR04)</option>
+                    <option value="pir_sensor">PIR Motion Sensor (HC-SR501)</option>
+                    <option value="ldr_sensor">LDR Photoresistor (Light)</option>
+                    <option value="temp_sensor">LM35 / NTC Temperature</option>
+                    <option value="hall_sensor">Hall-Effect Magnetic Sensor</option>
                   </select>
                 </FieldRow>
               )}
@@ -2282,50 +2327,159 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   </select>
                 </FieldRow>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <NumberRow
-                  label="Sensing Sn (mm)"
-                  value={nomSn}
-                  min={1}
-                  max={10000}
-                  step={component.type === 'optical_sensor' || component.type === 'laser_sensor' ? 25 : 1}
-                  onChange={(v) => onUpdateProperty(component.id, 'sensing_range_mm', v)}
-                />
-                <NumberRow
-                  label="Target Dist (mm)"
-                  value={Number(props.target_distance_mm ?? 20)}
-                  min={0}
-                  max={10000}
-                  step={distStep}
-                  onChange={(v) => onUpdateProperty(component.id, 'target_distance_mm', v)}
-                />
-              </div>
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px]">
-                  <span className="text-[var(--fs-text-3)]">Sweep Target Distance</span>
-                  <span className="font-mono tabular-nums text-[var(--fs-accent-text)]">
-                    {Number(props.target_distance_mm ?? 20).toFixed(1)} mm
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Sweep Target Distance"
-                  min={0}
-                  max={distSliderMax}
-                  step={distStep}
-                  value={Number(props.target_distance_mm ?? 20)}
-                  onChange={(e) => onUpdateProperty(component.id, 'target_distance_mm', Number(e.target.value))}
-                  className="w-full accent-emerald-500 cursor-pointer"
-                />
-              </div>
-              <NumberRow
-                label="Hysteresis (mm)"
-                value={Number(props.hysteresis_mm ?? 1)}
-                min={0.1}
-                max={500}
-                step={0.5}
-                onChange={(v) => onUpdateProperty(component.id, 'hysteresis_mm', v)}
-              />
+              {component.type === 'ldr_sensor' ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <NumberRow
+                      label="Light (Lux)"
+                      value={Number(props.light_lux ?? 150)}
+                      min={0}
+                      max={5000}
+                      step={10}
+                      onChange={(v) => onUpdateProperty(component.id, 'light_lux', v)}
+                    />
+                    <NumberRow
+                      label="Trip (Lux)"
+                      value={Number(props.lux_threshold ?? 400)}
+                      min={1}
+                      max={5000}
+                      step={10}
+                      onChange={(v) => onUpdateProperty(component.id, 'lux_threshold', v)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--fs-text-3)]">Sweep Ambient Light</span>
+                      <span className="font-mono tabular-nums text-[var(--fs-accent-text)]">
+                        {Number(props.light_lux ?? 150).toFixed(0)} lx
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Sweep Ambient Light"
+                      min={0}
+                      max={2000}
+                      step={10}
+                      value={Math.min(2000, Math.max(0, Number(props.light_lux ?? 150)))}
+                      onChange={(e) => onUpdateProperty(component.id, 'light_lux', Number(e.target.value))}
+                      className="w-full accent-amber-400 cursor-pointer"
+                    />
+                  </div>
+                  <NumberRow
+                    label="Hysteresis (Lux)"
+                    value={Number(props.hysteresis_lux ?? 25)}
+                    min={0}
+                    max={500}
+                    step={5}
+                    onChange={(v) => onUpdateProperty(component.id, 'hysteresis_lux', v)}
+                  />
+                </>
+              ) : component.type === 'temp_sensor' ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <NumberRow
+                      label="Temp (°C)"
+                      value={Number(props.ambient_temp_c ?? 25)}
+                      min={-40}
+                      max={150}
+                      step={1}
+                      onChange={(v) => onUpdateProperty(component.id, 'ambient_temp_c', v)}
+                    />
+                    <NumberRow
+                      label="Trip (°C)"
+                      value={Number(props.temp_threshold_c ?? 60)}
+                      min={-40}
+                      max={150}
+                      step={1}
+                      onChange={(v) => onUpdateProperty(component.id, 'temp_threshold_c', v)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--fs-text-3)]">Sweep Temperature</span>
+                      <span className="font-mono tabular-nums text-[var(--fs-accent-text)]">
+                        {Number(props.ambient_temp_c ?? 25).toFixed(1)} °C
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Sweep Temperature"
+                      min={-20}
+                      max={150}
+                      step={1}
+                      value={Math.min(150, Math.max(-20, Number(props.ambient_temp_c ?? 25)))}
+                      onChange={(e) => onUpdateProperty(component.id, 'ambient_temp_c', Number(e.target.value))}
+                      className="w-full accent-rose-500 cursor-pointer"
+                    />
+                  </div>
+                  <NumberRow
+                    label="Hysteresis (°C)"
+                    value={Number(props.hysteresis_c ?? 2)}
+                    min={0}
+                    max={25}
+                    step={0.5}
+                    onChange={(v) => onUpdateProperty(component.id, 'hysteresis_c', v)}
+                  />
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <NumberRow
+                      label="Sensing Sn (mm)"
+                      value={nomSn}
+                      min={1}
+                      max={10000}
+                      step={component.type === 'optical_sensor' || component.type === 'laser_sensor' || component.type === 'ultrasonic_sensor' || component.type === 'pir_sensor' ? 25 : 1}
+                      onChange={(v) => onUpdateProperty(component.id, 'sensing_range_mm', v)}
+                    />
+                    <NumberRow
+                      label="Target Dist (mm)"
+                      value={Number(props.target_distance_mm ?? 20)}
+                      min={0}
+                      max={15000}
+                      step={distStep}
+                      onChange={(v) => onUpdateProperty(component.id, 'target_distance_mm', v)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="text-[var(--fs-text-3)]">Sweep Target Distance</span>
+                      <span className="font-mono tabular-nums text-[var(--fs-accent-text)]">
+                        {Number(props.target_distance_mm ?? 20).toFixed(1)} mm
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Sweep Target Distance"
+                      min={0}
+                      max={distSliderMax}
+                      step={distStep}
+                      value={Number(props.target_distance_mm ?? 20)}
+                      onChange={(e) => onUpdateProperty(component.id, 'target_distance_mm', Number(e.target.value))}
+                      className="w-full accent-emerald-500 cursor-pointer"
+                    />
+                  </div>
+                  <NumberRow
+                    label="Hysteresis (mm)"
+                    value={Number(props.hysteresis_mm ?? 1)}
+                    min={0.1}
+                    max={500}
+                    step={0.5}
+                    onChange={(v) => onUpdateProperty(component.id, 'hysteresis_mm', v)}
+                  />
+                </>
+              )}
+              {component.type === 'pir_sensor' && (
+                <label className="flex items-center justify-between px-2 py-1.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] text-xs cursor-pointer">
+                  <span className="text-[var(--fs-text-2)]">Warm-Body Motion Active</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(props.motion_detected)}
+                    onChange={(e) => onUpdateProperty(component.id, 'motion_detected', e.target.checked)}
+                    className="accent-emerald-500"
+                  />
+                </label>
+              )}
               {(component.type === 'inductive_sensor' || component.type === 'capacitive_sensor') && (
                 <FieldRow label="Target Material">
                   <select
@@ -2369,10 +2523,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   </select>
                 </FieldRow>
               )}
-              {component.type === 'laser_sensor' && (
+              {(component.type === 'laser_sensor' || component.type === 'ultrasonic_sensor') && (
                 <NumberRow
                   label="Window Setpoint (mm)"
-                  value={Number(props.setpoint_mm ?? 250)}
+                  value={Number(props.setpoint_mm ?? (component.type === 'ultrasonic_sensor' ? 300 : 250))}
                   min={5}
                   max={10000}
                   step={10}
@@ -2383,17 +2537,17 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <NumberRow
                   label="Min V"
                   compact
-                  value={Number(props.supply_min_v ?? (component.type === 'laser_sensor' ? 12 : 10))}
-                  min={5}
+                  value={Number(props.supply_min_v ?? defaultMinV)}
+                  min={2.5}
                   max={48}
-                  step={1}
+                  step={0.5}
                   onChange={(v) => onUpdateProperty(component.id, 'supply_min_v', v)}
                 />
                 <NumberRow
                   label="Max V"
                   compact
-                  value={Number(props.supply_max_v ?? 30)}
-                  min={12}
+                  value={Number(props.supply_max_v ?? (isEnvSensor ? 24 : 30))}
+                  min={5}
                   max={60}
                   step={1}
                   onChange={(v) => onUpdateProperty(component.id, 'supply_max_v', v)}
@@ -2984,48 +3138,104 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           );
         })()}
 
-        {!PRESSURE_SOURCE_TYPES.has(component.type) &&
-          !CYLINDER_TYPES.has(component.type) &&
-          !MOTOR_TYPES.has(component.type) &&
-          !GAUGE_TYPES.has(component.type) &&
-          !METER_TYPES.has(component.type) &&
-          !PASSIVE_TYPES.has(component.type) &&
-          !AC_SOURCE_TYPES.has(component.type) &&
-          !INTERACTIVE_SWITCH_TYPES.has(component.type) &&
-          !LIMIT_SWITCH_TYPES.has(component.type) &&
-          !INDUSTRIAL_SENSOR_TYPES.has(component.type) &&
-          !DIRECTIONAL_VALVE_TYPES.has(component.type) &&
-          !MCU_TYPES.has(component.type) &&
-          component.type !== 'relief_valve' &&
-          component.type !== 'pressure_reducer' &&
-          component.type !== 'air_service_unit' &&
-          component.type !== 'check_valve' &&
-          component.type !== 'pilot_check_valve' &&
-          component.type !== 'tank' &&
-          component.type !== 'throttle' &&
-          component.type !== 'one_way_flow_control' &&
-          component.type !== 'accumulator' &&
-          component.type !== 'dc_supply' &&
-          component.type !== 'battery' &&
-          component.type !== 'rail_24v' &&
-          component.type !== 'current_source' &&
-          component.type !== 'lamp' &&
-          component.type !== 'led_indicator' &&
-          component.type !== 'buzzer' &&
-          component.type !== 'solenoid' &&
-          component.type !== 'relay' &&
-          component.type !== 'relay_module' &&
-          component.type !== 'relay_contact_no' &&
-          component.type !== 'relay_contact_nc' &&
-          component.type !== 'fuse' &&
-          component.type !== 'circuit_breaker' &&
-          component.type !== 'buck_converter' &&
-          component.type !== 'ssr_module' &&
-          component.type !== 'timer' &&
-          component.type !== 'plc' &&
-          component.type !== 'plc_8i8o' && (
-            <p className="text-xs text-[var(--fs-text-4)]">No configurable parameters for this component.</p>
-          )}
+        {(() => {
+          const faultOptions = getAvailableFaultsForComponent(component.type);
+          if (faultOptions.length === 0) {
+            const hasParams =
+              PRESSURE_SOURCE_TYPES.has(component.type) ||
+              CYLINDER_TYPES.has(component.type) ||
+              MOTOR_TYPES.has(component.type) ||
+              GAUGE_TYPES.has(component.type) ||
+              METER_TYPES.has(component.type) ||
+              PASSIVE_TYPES.has(component.type) ||
+              AC_SOURCE_TYPES.has(component.type) ||
+              INTERACTIVE_SWITCH_TYPES.has(component.type) ||
+              LIMIT_SWITCH_TYPES.has(component.type) ||
+              INDUSTRIAL_SENSOR_TYPES.has(component.type) ||
+              DIRECTIONAL_VALVE_TYPES.has(component.type) ||
+              MCU_TYPES.has(component.type) ||
+              component.type === 'relief_valve' ||
+              component.type === 'pressure_reducer' ||
+              component.type === 'air_service_unit' ||
+              component.type === 'check_valve' ||
+              component.type === 'pilot_check_valve' ||
+              component.type === 'tank' ||
+              component.type === 'throttle' ||
+              component.type === 'one_way_flow_control' ||
+              component.type === 'accumulator' ||
+              component.type === 'dc_supply' ||
+              component.type === 'battery' ||
+              component.type === 'rail_24v' ||
+              component.type === 'current_source' ||
+              component.type === 'lamp' ||
+              component.type === 'led_indicator' ||
+              component.type === 'buzzer' ||
+              component.type === 'solenoid' ||
+              component.type === 'relay' ||
+              component.type === 'relay_module' ||
+              component.type === 'relay_contact_no' ||
+              component.type === 'relay_contact_nc' ||
+              component.type === 'fuse' ||
+              component.type === 'circuit_breaker' ||
+              component.type === 'buck_converter' ||
+              component.type === 'ssr_module' ||
+              component.type === 'timer' ||
+              component.type === 'plc' ||
+              component.type === 'plc_8i8o';
+            if (!hasParams) {
+              return (
+                <p className="text-xs text-[var(--fs-text-4)]">
+                  No configurable parameters for this component.
+                </p>
+              );
+            }
+            return null;
+          }
+
+          const activeFault: ComponentFaultMode = getComponentFaultMode(component);
+          const activeMeta = faultOptions.find((o) => o.id === activeFault) ?? faultOptions[0];
+          return (
+            <div className="pt-2.5 mt-2.5 border-t border-[var(--fs-border)] space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[var(--fs-text-1)]">
+                  Diagnostic Fault Simulation
+                </span>
+                {activeFault !== 'none' && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateProperty(component.id, 'fault_mode', 'none')}
+                    className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/15 text-red-300 hover:bg-red-500/25 cursor-pointer"
+                  >
+                    Clear Fault
+                  </button>
+                )}
+              </div>
+              <select
+                aria-label="Diagnostic Fault Simulation"
+                value={activeFault}
+                onChange={(e) => onUpdateProperty(component.id, 'fault_mode', e.target.value)}
+                className={`w-full bg-[var(--fs-input)] border rounded px-2 py-1.5 text-xs focus:outline-none ${
+                  activeFault !== 'none'
+                    ? 'border-red-500/70 text-red-200 focus:border-red-400'
+                    : 'border-[var(--fs-border-strong)] text-[var(--fs-text-1)] focus:border-[var(--fs-accent)]'
+                }`}
+              >
+                {faultOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <p
+                className={`text-[11px] leading-snug ${
+                  activeFault !== 'none' ? 'text-amber-300' : 'text-[var(--fs-text-4)]'
+                }`}
+              >
+                {activeMeta.description}
+              </p>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

@@ -8,13 +8,74 @@ import {
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
   findPortOnComponent,
+  getPortDomainClassification,
 } from '../symbols/catalog';
+import { getComponentFaultMode, getFaultLabel } from './faultSimulation';
+
+export interface ConnectionFaultInfo {
+  faultType: 'cross_domain' | 'medium_mismatch';
+  message: string;
+}
+
+/**
+ * Pure cross-domain wiring & fluid-medium fault detector:
+ * - Flags fluid (pneumatic/hydraulic) ports wired directly to electrical or digital terminals
+ *   (e.g. connecting pneumatic ports with electrical wires instead of piping).
+ * - Flags direct hydraulic-to-pneumatic piping mismatches.
+ */
+export function detectConnectionFault(
+  compA: CircuitComponent,
+  portALabel: string,
+  compB: CircuitComponent,
+  portBLabel: string
+): ConnectionFaultInfo | null {
+  const clsA = getPortDomainClassification(compA, portALabel);
+  const clsB = getPortDomainClassification(compB, portBLabel);
+
+  const aIsFluid = clsA.medium === 'fluid';
+  const bIsFluid = clsB.medium === 'fluid';
+
+  if (aIsFluid !== bIsFluid) {
+    const fluidComp = aIsFluid ? compA : compB;
+    const fluidPort = aIsFluid ? portALabel : portBLabel;
+    const fluidCls = aIsFluid ? clsA : clsB;
+    const elecComp = aIsFluid ? compB : compA;
+    const elecPort = aIsFluid ? portBLabel : portALabel;
+    const fluidDesc =
+      fluidCls.fluidKind === 'pneumatic'
+        ? 'pneumatic air'
+        : fluidCls.fluidKind === 'hydraulic'
+          ? 'hydraulic fluid'
+          : 'fluid';
+    return {
+      faultType: 'cross_domain',
+      message: `Fault: Cannot connect ${fluidDesc} port ${fluidComp.name}.${fluidPort} to electrical wire/terminal ${elecComp.name}.${elecPort} — use piping for ${fluidDesc} ports and wires only for electrical/signal ports`,
+    };
+  }
+
+  if (aIsFluid && bIsFluid) {
+    const kindA = clsA.fluidKind ?? 'shared';
+    const kindB = clsB.fluidKind ?? 'shared';
+    if (
+      (kindA === 'hydraulic' && kindB === 'pneumatic') ||
+      (kindA === 'pneumatic' && kindB === 'hydraulic')
+    ) {
+      return {
+        faultType: 'medium_mismatch',
+        message: `Fault: Fluid medium mismatch between ${kindA} ${compA.name}.${portALabel} and ${kindB} ${compB.name}.${portBLabel}`,
+      };
+    }
+  }
+
+  return null;
+}
 
 /**
  * Fixed Circuit Validator:
  * - Bidirectional edge checks (no false warnings when wires are drawn into a pump)
  * - Safe, O(V + E) cycle/connectivity analysis (no exponential backtracking)
  * - Strict port resolution checks (catches invalid port labels with zero silent fallbacks)
+ * - Cross-domain pipe vs. wire & hydraulic/pneumatic medium fault detection
  * - Accurate port usage checks across fluid, electrical, and digital domains
  */
 export function validateCircuit(
@@ -45,6 +106,7 @@ export function validateCircuit(
       results.push({
         level: 'error',
         message: `Connection references unknown component "${a}"`,
+        connId: conn.id,
       });
       continue;
     }
@@ -52,6 +114,7 @@ export function validateCircuit(
       results.push({
         level: 'error',
         message: `Connection references unknown component "${b}"`,
+        connId: conn.id,
       });
       continue;
     }
@@ -62,6 +125,7 @@ export function validateCircuit(
         level: 'error',
         message: `Connection "${conn.id}" references invalid port "${conn.from_port}" on ${compA.name}`,
         compId: compA.id,
+        connId: conn.id,
       });
       continue;
     }
@@ -70,9 +134,21 @@ export function validateCircuit(
         level: 'error',
         message: `Connection "${conn.id}" references invalid port "${conn.to_port}" on ${compB.name}`,
         compId: compB.id,
+        connId: conn.id,
       });
       continue;
     }
+
+    const fault = detectConnectionFault(compA, portA.label, compB, portB.label);
+    if (fault) {
+      results.push({
+        level: 'error',
+        message: fault.message,
+        compId: compA.id,
+        connId: conn.id,
+      });
+    }
+
     neighbors.get(a)!.add(b);
     neighbors.get(b)!.add(a);
     portUsage.get(a)!.add(portA.label);
@@ -84,6 +160,14 @@ export function validateCircuit(
     const used = portUsage.get(c.id)!;
     const nbrs = neighbors.get(c.id)!;
     const label = c.name || SYMBOL_MAP[c.type]?.name || c.type;
+    const activeFault = getComponentFaultMode(c);
+    if (activeFault !== 'none') {
+      results.push({
+        level: 'warning',
+        message: `Diagnostic Fault active on ${label}: ${getFaultLabel(activeFault)}`,
+        compId: c.id,
+      });
+    }
 
     if (PRESSURE_SOURCE_TYPES.has(c.type)) {
       if (used.size === 0) {

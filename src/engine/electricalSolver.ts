@@ -27,6 +27,7 @@ import {
   executeMcuStep,
   getMcuBoardSpec,
 } from './mcuEngine';
+import { getComponentFaultMode } from './faultSimulation';
 
 class UnionFind {
   private parent = new Map<string, string>();
@@ -96,7 +97,18 @@ export function evaluateIndustrialSensor(
   const props = comp.properties;
   const outputType = String(props.output_type ?? 'PNP').toUpperCase() === 'NPN' ? 'NPN' : 'PNP';
   const contactMode = String(props.contact_mode ?? 'NO').toUpperCase() === 'NC' ? 'NC' : 'NO';
-  const supplyMinV = Math.max(5, Number(props.supply_min_v ?? (comp.type === 'laser_sensor' ? 12 : 10)));
+  const defaultMinV =
+    comp.type === 'laser_sensor'
+      ? 12
+      : comp.type === 'ultrasonic_sensor' || comp.type === 'pir_sensor'
+        ? 4.5
+        : comp.type === 'ir_sensor' ||
+            comp.type === 'ldr_sensor' ||
+            comp.type === 'temp_sensor' ||
+            comp.type === 'hall_sensor'
+          ? 3.3
+          : 10;
+  const supplyMinV = Math.max(2.5, Number(props.supply_min_v ?? defaultMinV));
   const nomRange = Math.max(0.5, Number(props.sensing_range_mm ?? 8));
   const hystMm = Math.max(0, Number(props.hysteresis_mm ?? 0.8));
   const targetDistanceMm = Math.max(0, Number(props.target_distance_mm ?? nomRange * 2));
@@ -115,12 +127,15 @@ export function evaluateIndustrialSensor(
     const mode = String(props.optical_mode ?? 'diffuse').toLowerCase();
     if (mode === 'thru_beam') effectiveRangeMm = Math.max(nomRange, 2000);
     else if (mode === 'retroreflective') effectiveRangeMm = Math.max(nomRange, 1200);
-  } else if (comp.type === 'laser_sensor') {
-    const setpoint = Math.max(1, Number(props.setpoint_mm ?? 250));
+  } else if (comp.type === 'laser_sensor' || comp.type === 'ultrasonic_sensor') {
+    const setpoint = Math.max(1, Number(props.setpoint_mm ?? (comp.type === 'ultrasonic_sensor' ? 300 : 250)));
     effectiveRangeMm = Math.min(nomRange, setpoint);
   }
 
   let detected = Boolean(props.actuated);
+  if (comp.type === 'pir_sensor' && Boolean(props.motion_detected)) {
+    detected = true;
+  }
 
   // Linked cylinder proximity check when cylinder_tag matches a cylinder
   if (!detected) {
@@ -143,8 +158,25 @@ export function evaluateIndustrialSensor(
     }
   }
 
-  // Distance + hysteresis threshold check
-  if (!detected && effectiveRangeMm > 0) {
+  // Environmental setpoint evaluation for LDR light & LM35/NTC temperature modules
+  if (!detected && comp.type === 'ldr_sensor') {
+    const lux = Math.max(0, Number(props.light_lux ?? 150));
+    const thresh = Math.max(1, Number(props.lux_threshold ?? 400));
+    const hystLux = Math.max(0, Number(props.hysteresis_lux ?? 25));
+    const effThresh = wasDetected ? Math.max(0, thresh - hystLux) : thresh;
+    if (lux >= effThresh) {
+      detected = true;
+    }
+  } else if (!detected && comp.type === 'temp_sensor') {
+    const tempC = Number(props.ambient_temp_c ?? 25);
+    const threshC = Number(props.temp_threshold_c ?? 60);
+    const hystC = Math.max(0, Number(props.hysteresis_c ?? 2));
+    const effThresh = wasDetected ? threshC - hystC : threshC;
+    if (tempC >= effThresh) {
+      detected = true;
+    }
+  } else if (!detected && comp.type !== 'pir_sensor' && effectiveRangeMm > 0) {
+    // Distance + hysteresis threshold check (Inductive, Capacitive, Optical, Laser, IR, Ultrasonic, Hall)
     const threshold = wasDetected ? effectiveRangeMm + hystMm : effectiveRangeMm;
     if (targetDistanceMm <= threshold) {
       detected = true;
@@ -383,6 +415,9 @@ export function solveElectricalAndDigital(
 
     for (const c of elecComps) {
       const k = (lbl: string) => `${c.id}::${lbl}`;
+      const fault = getComponentFaultMode(c);
+      const isOpenFault = fault === 'open_circuit';
+      const isStuckFault = fault === 'stuck';
       if (c.type === 'dc_supply' || c.type === 'battery' || c.type === 'current_source') {
         register(k('+'));
         register(k('-'));
@@ -413,25 +448,29 @@ export function solveElectricalAndDigital(
       } else if (c.type === 'switch_toggle' || c.type === 'switch_push') {
         register(k('1'));
         register(k('2'));
-        if (Boolean(c.properties.actuated)) {
+        const closed = isStuckFault ? Boolean(states[c.id]?.actuated) : Boolean(c.properties.actuated);
+        if (!isOpenFault && closed) {
           uf.union(k('1'), k('2'));
         }
       } else if (c.type === 'switch_push_nc' || c.type === 'estop_nc') {
         register(k('1'));
         register(k('2'));
-        if (!Boolean(c.properties.actuated)) {
+        const closed = isStuckFault ? !Boolean(states[c.id]?.actuated) : !Boolean(c.properties.actuated);
+        if (!isOpenFault && closed) {
           uf.union(k('1'), k('2'));
         }
       } else if (c.type === 'limit_switch_no') {
         register(k('1'));
         register(k('2'));
-        if (triggeredLimitIds?.has(c.id)) {
+        const closed = isStuckFault ? Boolean(states[c.id]?.actuated) : Boolean(triggeredLimitIds?.has(c.id));
+        if (!isOpenFault && closed) {
           uf.union(k('1'), k('2'));
         }
       } else if (c.type === 'limit_switch_nc') {
         register(k('1'));
         register(k('2'));
-        if (!triggeredLimitIds?.has(c.id)) {
+        const closed = isStuckFault ? !Boolean(states[c.id]?.actuated) : !triggeredLimitIds?.has(c.id);
+        if (!isOpenFault && closed) {
           uf.union(k('1'), k('2'));
         }
       } else if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
@@ -439,31 +478,41 @@ export function solveElectricalAndDigital(
         register(k('-'));
         register(k('OUT'));
         const ev = sensorEvalMap.get(c.id);
-        if (ev && poweredSensors.get(c.id) && ev.outputActive) {
+        if (!isOpenFault && ev && poweredSensors.get(c.id) && ev.outputActive) {
           uf.union(ev.outputType === 'PNP' ? k('+') : k('-'), k('OUT'));
         }
       } else if (c.type === 'relay_contact_no') {
         register(k('1'));
         register(k('2'));
-        if (activeRelayTags.has(normalizeTag(c.properties.tag, 'K1'))) {
+        const closed = isStuckFault
+          ? Boolean(states[c.id]?.actuated)
+          : activeRelayTags.has(normalizeTag(c.properties.tag, 'K1'));
+        if (!isOpenFault && closed) {
           uf.union(k('1'), k('2'));
         }
       } else if (c.type === 'relay_contact_nc') {
         register(k('1'));
         register(k('2'));
-        if (!activeRelayTags.has(normalizeTag(c.properties.tag, 'K1'))) {
+        const closed = isStuckFault
+          ? Boolean(states[c.id]?.actuated)
+          : !activeRelayTags.has(normalizeTag(c.properties.tag, 'K1'));
+        if (!isOpenFault && closed) {
           uf.union(k('1'), k('2'));
         }
       } else if (c.type === 'fuse') {
         register(k('1'));
         register(k('2'));
-        if (!states[c.id]?.blown) {
+        if (!isOpenFault && !states[c.id]?.blown) {
           uf.union(k('1'), k('2'));
         }
       } else if (c.type === 'circuit_breaker') {
         register(k('1'));
         register(k('2'));
-        const closed = c.properties.actuated !== false && !states[c.id]?.tripped;
+        const closed =
+          !isOpenFault &&
+          (isStuckFault
+            ? Boolean(states[c.id]?.actuated ?? true)
+            : c.properties.actuated !== false && !states[c.id]?.tripped);
         if (closed) {
           uf.union(k('1'), k('2'));
         }
@@ -695,22 +744,24 @@ export function solveElectricalAndDigital(
 
     // Apply fixed DC, AC, 3-phase & controlled voltage sources
     for (const c of elecComps) {
+      const fault = getComponentFaultMode(c);
+      const sourceFaultOpen = fault === 'open_circuit';
       if (c.type === 'dc_supply' || c.type === 'battery') {
-        const on = c.properties.running !== false;
+        const on = c.properties.running !== false && !sourceFaultOpen;
         const vSupply = on ? Math.max(0, Number(c.properties.voltage ?? (c.type === 'battery' ? 12 : 24))) : 0;
         const posRoot = uf.find(`${c.id}::+`);
         if (on && vSupply > 0 && !shortDetectedOnSupply.has(c.id)) {
           fixedVoltage.set(posRoot, Math.max(fixedVoltage.get(posRoot) ?? 0, vSupply));
         }
       } else if (c.type === 'rail_24v') {
-        const on = c.properties.running !== false;
+        const on = c.properties.running !== false && !sourceFaultOpen;
         const vSupply = on ? Math.max(0, Number(c.properties.voltage ?? 24)) : 0;
         const posRoot = uf.find(RAIL_24V_BUS);
         if (hasRail24V && on && vSupply > 0 && !shortDetectedOnSupply.has(c.id)) {
           fixedVoltage.set(posRoot, Math.max(fixedVoltage.get(posRoot) ?? 0, vSupply));
         }
       } else if (c.type === 'ac_source') {
-        const on = c.properties.running !== false;
+        const on = c.properties.running !== false && !sourceFaultOpen;
         const vRms = on ? Math.max(0, Number(c.properties.voltage ?? 24)) : 0;
         const freqHz = Math.max(0.1, Number(c.properties.freq_hz ?? 50));
         const waveform = String(c.properties.waveform ?? 'sine');
@@ -974,13 +1025,19 @@ export function solveElectricalAndDigital(
     };
 
     for (const c of elecComps) {
+      const fault = getComponentFaultMode(c);
       if (c.type === 'lamp') {
         branches.push({
           compId: c.id,
           kind: 'load',
           portA: `${c.id}::A`,
           portB: `${c.id}::K`,
-          resistanceOhm: Math.max(0.5, Number(c.properties.resistance ?? 48)),
+          resistanceOhm:
+            fault === 'open_circuit'
+              ? 1e8
+              : fault === 'short_circuit'
+                ? 0.05
+                : Math.max(0.5, Number(c.properties.resistance ?? 48)),
         });
       } else if (c.type === 'buzzer') {
         branches.push({
@@ -988,7 +1045,12 @@ export function solveElectricalAndDigital(
           kind: 'load',
           portA: `${c.id}::A`,
           portB: `${c.id}::K`,
-          resistanceOhm: Math.max(1, Number(c.properties.resistance ?? 120)),
+          resistanceOhm:
+            fault === 'open_circuit'
+              ? 1e8
+              : fault === 'short_circuit'
+                ? 0.05
+                : Math.max(1, Number(c.properties.resistance ?? 120)),
         });
       } else if (c.type === 'solenoid') {
         const rCoil = Math.max(0.5, Number(c.properties.resistance ?? 24));
@@ -1000,8 +1062,9 @@ export function solveElectricalAndDigital(
           kind: 'solenoid',
           portA: `${c.id}::A`,
           portB: `${c.id}::K`,
-          resistanceOhm: impedanceOhm,
-          reactanceOhm: xlOhm,
+          resistanceOhm:
+            fault === 'open_circuit' ? 1e8 : fault === 'short_circuit' ? 0.05 : impedanceOhm,
+          reactanceOhm: fault === 'none' ? xlOhm : 0,
           freqHz: effFreq,
         });
       } else if (c.type === 'relay') {
@@ -1014,8 +1077,9 @@ export function solveElectricalAndDigital(
           kind: 'relay',
           portA: `${c.id}::A1`,
           portB: `${c.id}::A2`,
-          resistanceOhm: impedanceOhm,
-          reactanceOhm: xlOhm,
+          resistanceOhm:
+            fault === 'open_circuit' ? 1e8 : fault === 'short_circuit' ? 0.05 : impedanceOhm,
+          reactanceOhm: fault === 'none' ? xlOhm : 0,
           freqHz: effFreq,
         });
       } else if (c.type === 'resistor') {
@@ -1024,7 +1088,12 @@ export function solveElectricalAndDigital(
           kind: 'resistor',
           portA: `${c.id}::1`,
           portB: `${c.id}::2`,
-          resistanceOhm: Math.max(0.1, Number(c.properties.resistance ?? 100)),
+          resistanceOhm:
+            fault === 'open_circuit'
+              ? 1e8
+              : fault === 'short_circuit'
+                ? 0.05
+                : Math.max(0.1, Number(c.properties.resistance ?? 100)),
         });
       } else if (c.type === 'potentiometer') {
         const rTotal = Math.max(1, Number(c.properties.resistance ?? 1000));
@@ -1181,35 +1250,53 @@ export function solveElectricalAndDigital(
           });
         }
       } else if (c.type === 'led_indicator') {
-        const vf = Math.max(0.5, Number(c.properties.vf ?? 2.0));
-        const rLed = Math.max(1, Number(c.properties.resistance ?? 220));
-        const blinkMode = String(c.properties.blink_mode ?? 'steady');
-        const blinkOn =
-          blinkMode === 'blink_1hz'
-            ? Math.sin(2 * Math.PI * 1 * simTimeSec) >= 0
-            : blinkMode === 'blink_2hz'
-              ? Math.sin(2 * Math.PI * 2 * simTimeSec) >= 0
-              : true;
-        const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
-        const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
-        const cond = blinkOn && (pass === 0 ? Boolean(states[c.id]?.energized) : vA - vK >= vf);
-        if (cond) {
-          branches.push({
-            compId: c.id,
-            kind: 'led_on',
-            portA: `${c.id}::A`,
-            portB: `${c.id}::K`,
-            resistanceOhm: rLed,
-            iNorton: vf / rLed,
-          });
-        } else {
+        if (fault === 'open_circuit') {
           branches.push({
             compId: c.id,
             kind: 'led_off',
             portA: `${c.id}::A`,
             portB: `${c.id}::K`,
-            resistanceOhm: 1e7,
+            resistanceOhm: 1e8,
           });
+        } else if (fault === 'short_circuit') {
+          branches.push({
+            compId: c.id,
+            kind: 'led_on',
+            portA: `${c.id}::A`,
+            portB: `${c.id}::K`,
+            resistanceOhm: 0.05,
+          });
+        } else {
+          const vf = Math.max(0.5, Number(c.properties.vf ?? 2.0));
+          const rLed = Math.max(1, Number(c.properties.resistance ?? 220));
+          const blinkMode = String(c.properties.blink_mode ?? 'steady');
+          const blinkOn =
+            blinkMode === 'blink_1hz'
+              ? Math.sin(2 * Math.PI * 1 * simTimeSec) >= 0
+              : blinkMode === 'blink_2hz'
+                ? Math.sin(2 * Math.PI * 2 * simTimeSec) >= 0
+                : true;
+          const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
+          const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
+          const cond = blinkOn && (pass === 0 ? Boolean(states[c.id]?.energized) : vA - vK >= vf);
+          if (cond) {
+            branches.push({
+              compId: c.id,
+              kind: 'led_on',
+              portA: `${c.id}::A`,
+              portB: `${c.id}::K`,
+              resistanceOhm: rLed,
+              iNorton: vf / rLed,
+            });
+          } else {
+            branches.push({
+              compId: c.id,
+              kind: 'led_off',
+              portA: `${c.id}::A`,
+              portB: `${c.id}::K`,
+              resistanceOhm: 1e7,
+            });
+          }
         }
       } else if (c.type === 'bridge_rectifier') {
         const vf = Math.max(0.2, Number(c.properties.vf ?? 1.4));
@@ -1808,7 +1895,9 @@ export function solveElectricalAndDigital(
     const nextRelayModules = new Map<string, { ch1: boolean; ch2: boolean }>();
     const nextSsr = new Map<string, boolean>();
     for (const c of elecComps) {
+      const cFault = getComponentFaultMode(c);
       if (c.type === 'relay') {
+        if (cFault === 'open_circuit' || cFault === 'short_circuit') continue;
         const v1 = netV.get(uf.find(`${c.id}::A1`)) ?? 0;
         const v2 = netV.get(uf.find(`${c.id}::A2`)) ?? 0;
         const rOhm = Math.max(0.5, Number(c.properties.resistance ?? 120));
@@ -2139,21 +2228,25 @@ export function solveElectricalAndDigital(
     const st = states[c.id];
     if (!st) continue;
     const effProp = Number(c.properties.efficiency ?? 100);
+    const fault = getComponentFaultMode(c);
+    st.faultMode = fault;
 
     if (c.type === 'lamp' || c.type === 'buzzer') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
       const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
       const vDrop = Math.abs(vA - vK);
-      const rOhm = Math.max(
-        0.5,
-        Number(c.properties.resistance ?? (c.type === 'buzzer' ? 120 : 48))
-      );
-      const currentA = vDrop / rOhm;
+      const rOhm =
+        fault === 'open_circuit'
+          ? 1e8
+          : fault === 'short_circuit'
+            ? 0.05
+            : Math.max(0.5, Number(c.properties.resistance ?? (c.type === 'buzzer' ? 120 : 48)));
+      const currentA = fault === 'open_circuit' ? 0 : vDrop / rOhm;
       st.voltage = Number(vDrop.toFixed(2));
       st.currentA = Number(currentA.toFixed(3));
       st.impedanceOhm = Number(rOhm.toFixed(2));
-      st.energized = vDrop >= 3.0 && currentA > 0.005;
-      st.shortCircuit = false;
+      st.energized = fault === 'none' && vDrop >= 3.0 && currentA > 0.005;
+      st.shortCircuit = fault === 'short_circuit';
       setEfficiencyPower(st, vDrop * currentA, Number(c.properties.efficiency ?? (c.type === 'buzzer' ? 75 : 85)));
     } else if (c.type === 'solenoid') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
@@ -2161,16 +2254,21 @@ export function solveElectricalAndDigital(
       const vDrop = Math.abs(vA - vK);
       const rOhm = Math.max(0.5, Number(c.properties.resistance ?? 24));
       const matchedBranch = finalBranches.find((b) => b.compId === c.id && b.kind === 'solenoid');
-      const zTotal = matchedBranch?.resistanceOhm ?? rOhm;
-      const currentA = vDrop / zTotal;
+      const zTotal =
+        fault === 'open_circuit'
+          ? 1e8
+          : fault === 'short_circuit'
+            ? 0.05
+            : matchedBranch?.resistanceOhm ?? rOhm;
+      const currentA = fault === 'open_circuit' ? 0 : vDrop / zTotal;
       const effFreq = matchedBranch?.freqHz ?? 0;
       st.voltage = Number(vDrop.toFixed(2));
       st.currentA = Number(currentA.toFixed(3));
       st.impedanceOhm = Number(zTotal.toFixed(2));
       st.reactanceOhm = effFreq > 0 ? Number((matchedBranch?.reactanceOhm ?? 0).toFixed(2)) : undefined;
       st.freqHz = effFreq > 0 ? effFreq : undefined;
-      st.energized = vDrop >= 3.0 && currentA > 0.005;
-      st.shortCircuit = false;
+      st.energized = fault === 'none' && vDrop >= 3.0 && currentA > 0.005;
+      st.shortCircuit = fault === 'short_circuit';
       setEfficiencyPower(st, currentA * currentA * rOhm, Number(c.properties.efficiency ?? 82));
     } else if (c.type === 'led_indicator') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
@@ -2192,14 +2290,21 @@ export function solveElectricalAndDigital(
               ? 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(2 * Math.PI * 1.5 * simTimeSec))
               : 1;
       const vDiff = vA - vK;
-      const iLed = vDiff > vf && blinkMod > 0 ? (vDiff - vf) / rOhm : 0;
+      const iLed =
+        fault === 'open_circuit'
+          ? 0
+          : fault === 'short_circuit'
+            ? Math.abs(vDiff) / 0.05
+            : vDiff > vf && blinkMod > 0
+              ? (vDiff - vf) / rOhm
+              : 0;
       const brightnessPct =
-        iLed >= 0.0005 ? Math.min(100, (iLed / maxCurrA) * 100 * blinkMod) : 0;
+        fault === 'none' && iLed >= 0.0005 ? Math.min(100, (iLed / maxCurrA) * 100 * blinkMod) : 0;
       st.voltage = Number(Math.max(0, vDiff).toFixed(2));
       st.currentA = Number(iLed.toFixed(4));
-      st.energized = iLed >= 0.0005 && blinkMod > 0.1;
+      st.energized = fault === 'none' && iLed >= 0.0005 && blinkMod > 0.1;
       st.ledBrightnessPct = Number(brightnessPct.toFixed(1));
-      st.shortCircuit = iLed > maxCurrA * 1.5;
+      st.shortCircuit = fault === 'short_circuit' || iLed > maxCurrA * 1.5;
       setEfficiencyPower(st, Math.max(0, vDiff) * iLed, Number(c.properties.efficiency ?? 88));
     } else if (c.type === 'relay') {
       const v1 = finalNodeVoltage.get(`${c.id}::A1`) ?? 0;
@@ -2207,29 +2312,39 @@ export function solveElectricalAndDigital(
       const vDrop = Math.abs(v1 - v2);
       const rOhm = Math.max(0.5, Number(c.properties.resistance ?? 120));
       const matchedBranch = finalBranches.find((b) => b.compId === c.id && b.kind === 'relay');
-      const zTotal = matchedBranch?.resistanceOhm ?? rOhm;
-      const currentA = vDrop / zTotal;
+      const zTotal =
+        fault === 'open_circuit'
+          ? 1e8
+          : fault === 'short_circuit'
+            ? 0.05
+            : matchedBranch?.resistanceOhm ?? rOhm;
+      const currentA = fault === 'open_circuit' ? 0 : vDrop / zTotal;
       const effFreq = matchedBranch?.freqHz ?? 0;
       st.voltage = Number(vDrop.toFixed(2));
       st.currentA = Number(currentA.toFixed(3));
       st.impedanceOhm = Number(zTotal.toFixed(2));
       st.reactanceOhm = effFreq > 0 ? Number((matchedBranch?.reactanceOhm ?? 0).toFixed(2)) : undefined;
       st.freqHz = effFreq > 0 ? effFreq : undefined;
-      st.energized = vDrop >= 3.0 && currentA > 0.005;
-      st.shortCircuit = false;
+      st.energized = fault === 'none' && vDrop >= 3.0 && currentA > 0.005;
+      st.shortCircuit = fault === 'short_circuit';
       setEfficiencyPower(st, currentA * currentA * rOhm, Number(c.properties.efficiency ?? 86));
     } else if (c.type === 'resistor') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;
       const vDrop = Math.abs(v1 - v2);
-      const rOhm = Math.max(0.1, Number(c.properties.resistance ?? 100));
-      const currentA = vDrop / rOhm;
+      const rOhm =
+        fault === 'open_circuit'
+          ? 1e8
+          : fault === 'short_circuit'
+            ? 0.05
+            : Math.max(0.1, Number(c.properties.resistance ?? 100));
+      const currentA = fault === 'open_circuit' ? 0 : vDrop / rOhm;
       const pDiss = vDrop * currentA;
       st.voltage = Number(vDrop.toFixed(3));
       st.currentA = Number(currentA.toFixed(4));
       st.impedanceOhm = Number(rOhm.toFixed(2));
       st.energized = currentA > 0.001;
-      st.shortCircuit = pDiss > Number(c.properties.power_rating_w ?? 5);
+      st.shortCircuit = fault === 'short_circuit' || pDiss > Number(c.properties.power_rating_w ?? 5);
       setEfficiencyPower(st, pDiss, effProp);
     } else if (c.type === 'potentiometer') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
@@ -2573,7 +2688,12 @@ export function solveElectricalAndDigital(
       st.actuated = switchingOn;
       st.energized = switchingOn;
       st.logicOut = switchingOn;
-      st.reading = ev?.targetDistanceMm ?? 0;
+      st.reading =
+        c.type === 'ldr_sensor'
+          ? Number(c.properties.light_lux ?? 150)
+          : c.type === 'temp_sensor'
+            ? Number(c.properties.ambient_temp_c ?? 25)
+            : ev?.targetDistanceMm ?? 0;
       st.portVoltages = { '+': vPlus, '-': vMinus, OUT: vOut };
     } else if (c.type === 'relay_contact_no' || c.type === 'relay_contact_nc') {
       const tag = normalizeTag(c.properties.tag, 'K1');
@@ -2744,18 +2864,79 @@ export function solveElectricalAndDigital(
     }
   }
 
-  // Populate connection visual states using exact per-wire branch current
+  // Build active AC carrier lookup per equipotential net root so wire probes render exact sub-cycle AC waves
+  const netAcCarrier = new Map<
+    string,
+    { rmsV: number; freqHz: number; waveform: string; phaseDeg: number }
+  >();
+  for (const c of elecComps) {
+    if (c.type === 'ac_source' && c.properties.running !== false && !shortDetectedOnSupply.has(c.id)) {
+      const freqHz = Math.max(0.1, Number(c.properties.freq_hz ?? 50));
+      const rmsV = Math.max(0, Number(c.properties.voltage ?? 24));
+      const waveform = String(c.properties.waveform ?? 'sine');
+      if (rmsV > 0) {
+        netAcCarrier.set(finalUf.find(`${c.id}::L`), { rmsV, freqHz, waveform, phaseDeg: 0 });
+      }
+    } else if (
+      c.type === 'three_phase_source' &&
+      c.properties.running !== false &&
+      !shortDetectedOnSupply.has(c.id)
+    ) {
+      const freqHz = Math.max(0.1, Number(c.properties.freq_hz ?? 50));
+      const vLL = Math.max(0, Number(c.properties.voltage ?? 400));
+      const rmsV = vLL / Math.sqrt(3);
+      if (rmsV > 0) {
+        netAcCarrier.set(finalUf.find(`${c.id}::L1`), { rmsV, freqHz, waveform: 'sine', phaseDeg: 0 });
+        netAcCarrier.set(finalUf.find(`${c.id}::L2`), { rmsV, freqHz, waveform: 'sine', phaseDeg: -120 });
+        netAcCarrier.set(finalUf.find(`${c.id}::L3`), { rmsV, freqHz, waveform: 'sine', phaseDeg: -240 });
+      }
+    } else if (c.type === 'vfd_drive' && states[c.id]?.energized) {
+      const info = acInfoMap.get(c.id);
+      const rmsV = info?.rmsV ?? 0;
+      const freqHz = info?.freqHz ?? Number(c.properties.freq_hz ?? 50);
+      if (rmsV > 0) {
+        netAcCarrier.set(finalUf.find(`${c.id}::U`), { rmsV, freqHz, waveform: 'sine', phaseDeg: 0 });
+      }
+    } else if (c.type === 'transformer') {
+      const txFreq = finalTxAcFreqMap.get(c.id) ?? 0;
+      const vS1 = finalNodeVoltage.get(`${c.id}::S1`) ?? 0;
+      const vS2 = finalNodeVoltage.get(`${c.id}::S2`) ?? 0;
+      const vSec = txFreq > 0 && !shortDetectedOnSupply.has(c.id) ? Math.abs(vS1 - vS2) : 0;
+      if (txFreq > 0 && vSec > 0.05) {
+        const hotPort = Math.abs(vS1) >= Math.abs(vS2) ? 'S1' : 'S2';
+        netAcCarrier.set(finalUf.find(`${c.id}::${hotPort}`), {
+          rmsV: vSec,
+          freqHz: txFreq,
+          waveform: 'sine',
+          phaseDeg: 0,
+        });
+      }
+    }
+  }
+
+  // Populate connection visual states using exact per-wire nodal voltage & branch current
   for (const ec of elecConns) {
     const vu = finalNodeVoltage.get(ec.u) ?? 0;
     const vv = finalNodeVoltage.get(ec.v) ?? 0;
+    const wireV = Math.abs(vu) >= Math.abs(vv) ? vu : vv;
     const maxV = Math.max(Math.abs(vu), Math.abs(vv));
     const energized = maxV >= 2.0;
     const branchI = connCurrentA.get(ec.conn.id) ?? 0;
     const isFlowing = ec.domain === 'digital' ? energized : branchI > 0.0005;
+    const carrier = netAcCarrier.get(finalUf.find(ec.u));
 
     connStates[ec.conn.id] = {
       pressureBar: 0,
       currentA: Number(branchI.toFixed(4)),
+      voltage: Number(wireV.toFixed(3)),
+      ...(carrier
+        ? {
+            rmsVoltage: Number(carrier.rmsV.toFixed(3)),
+            freqHz: carrier.freqHz,
+            waveform: carrier.waveform,
+            phaseDeg: carrier.phaseDeg,
+          }
+        : {}),
       energized,
       flowing: isFlowing,
       domain: ec.domain,

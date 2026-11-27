@@ -4,6 +4,7 @@ import {
   Cpu,
   FileCode2,
   Layers,
+  LocateFixed,
   Magnet,
   Maximize2,
   RotateCw,
@@ -19,9 +20,12 @@ import {
   CircuitConnection,
   GridSizePx,
   Point,
+  ScopeProbeMarker,
+  ScopeProbeMetric,
   SimMode,
   SimulationSnapshot,
   ToolId,
+  ValidationResult,
   WorldPort,
 } from '../types/circuit';
 import {
@@ -38,6 +42,8 @@ import {
 } from '../symbols/catalog';
 import { SymbolGraphic } from '../symbols/renderer';
 import { WireRouteOptions } from '../hooks/useHistoryManager';
+import { detectConnectionFault } from '../engine/validator';
+import { getComponentFaultMode, getFaultShortBadge } from '../engine/faultSimulation';
 import { getSensorConnectionStatus } from '../utils/sensorHelpers';
 import {
   WireSnapTarget,
@@ -103,6 +109,18 @@ interface CircuitCanvasProps {
   onUpdateProperties?: (compId: string, patch: Record<string, number | string | boolean>) => void;
   onChangeComponentType?: (compId: string, nextType: string) => void;
   onLoadStarterPreset?: (presetId: string) => void;
+  scopeProbes?: ScopeProbeMarker[];
+  onMoveProbeLive?: (
+    probeId: string,
+    x: number,
+    y: number,
+    snapConnId: string | null,
+    suggestedMetric?: ScopeProbeMetric
+  ) => void;
+  onRemoveProbe?: (probeId: string) => void;
+  onAddProbeOnConn?: (connId: string, pos: Point) => void;
+  onCycleProbeMetric?: (probeId: string) => void;
+  validationResults?: ValidationResult[];
 }
 
 type HandleDir = 'nw' | 'ne' | 'sw' | 'se';
@@ -163,6 +181,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onUpdateProperties,
   onChangeComponentType,
   onLoadStarterPreset,
+  scopeProbes = [],
+  onMoveProbeLive,
+  onRemoveProbe,
+  onAddProbeOnConn,
+  onCycleProbeMetric,
+  validationResults = [],
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [sensorEditorOpen, setSensorEditorOpen] = useState(false);
@@ -313,6 +337,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     startScene: Point;
     orig: { x: number; y: number; w: number; h: number };
     last: { x: number; y: number; w: number; h: number };
+  } | null>(null);
+
+  // Scope wire probe drag & snap state
+  const probeDragRef = useRef<{ active: boolean; probeId: string } | null>(null);
+  const [probeSnapPreview, setProbeSnapPreview] = useState<{
+    probeId: string;
+    target: WireSnapTarget;
   } | null>(null);
 
   const cancelWire = useCallback(() => {
@@ -647,6 +678,36 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
+    if (probeDragRef.current?.active) {
+      const { probeId } = probeDragRef.current;
+      const target = findNearestPointOnConnections(
+        scenePt,
+        connections,
+        28 / zoom,
+        gridSize,
+        false
+      );
+      setProbeSnapPreview(target ? { probeId, target } : null);
+
+      let suggestedMetric: ScopeProbeMetric | undefined;
+      if (target) {
+        const cState = simSnapshot?.connectionStates[target.conn.id];
+        if (cState?.domain === 'fluid') {
+          suggestedMetric = 'pressure';
+        } else if (cState?.domain === 'electrical' || cState?.domain === 'digital') {
+          suggestedMetric = 'voltage';
+        } else {
+          const fc = components.find((c) => c.id === target.conn.from_component);
+          const dom = fc ? SYMBOL_MAP[fc.type]?.domain : undefined;
+          suggestedMetric = dom === 'electrical' || dom === 'digital' ? 'voltage' : 'pressure';
+        }
+      }
+
+      const pos = target ? target.pos : scenePt;
+      onMoveProbeLive?.(probeId, pos.x, pos.y, target ? target.conn.id : null, suggestedMetric);
+      return;
+    }
+
     if (marqueeRef.current?.active) {
       marqueeRef.current.current = scenePt;
       const x = Math.min(marqueeRef.current.start.x, scenePt.x);
@@ -865,6 +926,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         }
       }
     }
+    if (probeDragRef.current?.active) {
+      probeDragRef.current = null;
+      setProbeSnapPreview(null);
+      return;
+    }
     if (resizeStateRef.current?.active) {
       const rs = resizeStateRef.current;
       resizeStateRef.current = null;
@@ -1072,12 +1138,39 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         ? 'cursor-pointer'
         : 'cursor-default';
 
+  const faultByConnId = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const res of validationResults) {
+      if (res.level === 'error' && res.connId && !map[res.connId]) {
+        map[res.connId] = res.message;
+      }
+    }
+    if (simSnapshot) {
+      for (const [id, cs] of Object.entries(simSnapshot.connectionStates)) {
+        if (cs.fault && !map[id]) {
+          map[id] = cs.fault;
+        }
+      }
+    }
+    return map;
+  }, [validationResults, simSnapshot]);
+
+  const wirePreviewFault = useMemo(() => {
+    if (!wireSession || !hoverPort || hoverPort.compId === wireSession.startPort.compId) return null;
+    const fc = components.find((c) => c.id === wireSession.startPort.compId);
+    const tc = components.find((c) => c.id === hoverPort.compId);
+    if (!fc || !tc) return null;
+    return detectConnectionFault(fc, wireSession.startPort.label, tc, hoverPort.label);
+  }, [wireSession, hoverPort, components]);
+
   const selectedComp = components.find((c) => c.id === selectedCompId) ?? null;
   const selectedConn = connections.find((c) => c.id === selectedConnId) ?? null;
+  const selectedConnFault = selectedConn ? faultByConnId[selectedConn.id] : undefined;
   const selectedConnVisual = selectedConn
     ? computeConnectionVisualProfile(simSnapshot?.connectionStates[selectedConn.id], {
         selected: true,
         simMode,
+        faultMessage: selectedConnFault,
       })
     : null;
   const ghostDef = activeTool === 'place' && activeSymbolId ? SYMBOL_MAP[activeSymbolId] : null;
@@ -1185,18 +1278,39 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const isSel = conn.id === selectedConnId;
             const isHovered = hoveredConnId === conn.id;
             const cState = simSnapshot?.connectionStates[conn.id];
+            const faultMsg = faultByConnId[conn.id];
             const visual = computeConnectionVisualProfile(cState, {
               selected: isSel,
               simMode,
+              faultMessage: faultMsg,
             });
+            const isFault = visual.category === 'fault';
             const surgeToken = activeWireSurges[conn.id] ?? 0;
             const showHalo = visual.shouldPulseAura || isSel || isHovered;
             const haloWidth =
               visual.strokeWidth + 4 + visual.intensity * 3 + (isHovered ? 1.2 : 0);
             const midpoint =
-              isHovered && !wireSession && visual.telemetryText
+              (isFault || (isHovered && !wireSession && visual.telemetryText))
                 ? getPolylineMidpoint(conn.points)
                 : null;
+            const flowChevron = (() => {
+              if (!simRunning || !visual.shouldAnimateFlow || conn.points.length < 2) return null;
+              let bestLen = 0;
+              let bestMid = conn.points[0];
+              let bestAngle = 0;
+              for (let i = 1; i < conn.points.length; i++) {
+                const a = conn.points[i - 1];
+                const b = conn.points[i];
+                const len = Math.hypot(b.x - a.x, b.y - a.y);
+                if (len > bestLen) {
+                  bestLen = len;
+                  bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+                  bestAngle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+                }
+              }
+              if (bestLen < 24) return null;
+              return { x: bestMid.x, y: bestMid.y, angle: bestAngle };
+            })();
 
             return (
               <g key={conn.id}>
@@ -1297,6 +1411,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   fill="none"
                   stroke={visual.baseStroke}
                   strokeWidth={isHovered ? visual.strokeWidth + 0.55 : visual.strokeWidth}
+                  strokeDasharray={isFault ? visual.dashArray : undefined}
                   strokeLinejoin="round"
                   strokeLinecap="round"
                   className="wire-core-transition"
@@ -1320,30 +1435,40 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     pointerEvents="none"
                   />
                 )}
+                {flowChevron && (
+                  <polygon
+                    points="-4.2,-3.2 5,0 -4.2,3.2"
+                    transform={`translate(${flowChevron.x}, ${flowChevron.y}) rotate(${flowChevron.angle})`}
+                    fill={visual.pulseStroke}
+                    stroke="#0F172A"
+                    strokeWidth={0.9}
+                    pointerEvents="none"
+                  />
+                )}
                 {midpoint && visual.telemetryText && (
                   <g
                     transform={`translate(${midpoint.x}, ${midpoint.y - 14})`}
                     pointerEvents="none"
                   >
                     <rect
-                      x={-54}
+                      x={isFault ? -68 : -54}
                       y={-11}
-                      width={108}
+                      width={isFault ? 136 : 108}
                       height={18}
                       rx={4}
-                      fill="#0F172A"
-                      fillOpacity={0.9}
+                      fill={isFault ? '#7F1D1D' : '#0F172A'}
+                      fillOpacity={0.94}
                       stroke={visual.baseStroke}
-                      strokeWidth={1}
+                      strokeWidth={isFault ? 1.3 : 1}
                     />
                     <text
                       x={0}
                       y={1}
                       textAnchor="middle"
-                      fontSize={9}
+                      fontSize={8.5}
                       fontFamily="IBM Plex Mono, monospace"
-                      fontWeight={600}
-                      fill="#F8FAFC"
+                      fontWeight={700}
+                      fill={isFault ? '#FECACA' : '#F8FAFC'}
                     >
                       {visual.telemetryText}
                     </text>
@@ -1414,8 +1539,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
                 .join(' ')}
               fill="none"
-              stroke={hoverPort || hoverWireTarget ? '#10B981' : '#0284C7'}
-              strokeWidth={2.2}
+              stroke={wirePreviewFault ? '#EF4444' : hoverPort || hoverWireTarget ? '#10B981' : '#0284C7'}
+              strokeWidth={wirePreviewFault ? 2.8 : 2.2}
               strokeDasharray="6 4"
               strokeLinejoin="round"
               pointerEvents="none"
@@ -1569,6 +1694,42 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         fill="#D1FAE5"
                       >
                         {badgeText}
+                      </text>
+                    </g>
+                  );
+                })()}
+
+                {(() => {
+                  const faultMode = getComponentFaultMode(comp);
+                  if (faultMode === 'none') return null;
+                  const faultBadge = getFaultShortBadge(faultMode);
+                  const topY =
+                    cy -
+                    (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 -
+                    (sensorStatus.shouldGlowPulse ? 39 : 21);
+                  const badgeW = Math.max(78, faultBadge.length * 5.6 + 14);
+                  return (
+                    <g pointerEvents="none">
+                      <rect
+                        x={cx - badgeW / 2}
+                        y={topY}
+                        width={badgeW}
+                        height={15}
+                        rx={2}
+                        fill="#7F1D1D"
+                        stroke="#EF4444"
+                        strokeWidth={1.1}
+                      />
+                      <text
+                        x={cx}
+                        y={topY + 10.5}
+                        textAnchor="middle"
+                        fontSize={8.5}
+                        fontWeight={700}
+                        fontFamily="IBM Plex Mono, monospace"
+                        fill="#FECACA"
+                      >
+                        {faultBadge}
                       </text>
                     </g>
                   );
@@ -1807,6 +1968,137 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               pointerEvents="none"
             />
           )}
+
+          {/* 7. Wire Probe Snap Ring + Draggable Scope Probe Markers (CH1..CH4) */}
+          {probeSnapPreview && (
+            <g pointerEvents="none">
+              <circle
+                cx={probeSnapPreview.target.pos.x}
+                cy={probeSnapPreview.target.pos.y}
+                r={11}
+                fill="rgba(34, 197, 94, 0.18)"
+                stroke="#22c55e"
+                strokeWidth={1.6}
+              />
+            </g>
+          )}
+
+          {scopeProbes.map((probe) => {
+            const PROBE_COLORS = ['#22c55e', '#38bdf8', '#f59e0b', '#f43f5e'] as const;
+            const color = PROBE_COLORS[probe.channelSlot] ?? PROBE_COLORS[0];
+            const snappedConn = probe.connId
+              ? connections.find((c) => c.id === probe.connId)
+              : undefined;
+            const projected = snappedConn
+              ? findNearestPointOnConnections(
+                  { x: probe.x, y: probe.y },
+                  [snappedConn],
+                  1e6,
+                  gridSize,
+                  false
+                )
+              : null;
+            const ax = projected ? projected.pos.x : probe.x;
+            const ay = projected ? projected.pos.y : probe.y;
+
+            const cState = snappedConn ? simSnapshot?.connectionStates[snappedConn.id] : undefined;
+            let valText = snappedConn ? 'Clipped' : 'Drag to wire';
+            if (snappedConn && cState) {
+              if (probe.metric === 'voltage') {
+                valText = `${(cState.voltage ?? 0).toFixed(1)}V`;
+              } else if (probe.metric === 'current') {
+                valText = `${(cState.currentA ?? 0).toFixed(2)}A`;
+              } else if (probe.metric === 'pressure') {
+                valText = `${(cState.pressureBar ?? 0).toFixed(1)}bar`;
+              } else if (probe.metric === 'flow') {
+                valText = `${(cState.flowLpm ?? 0).toFixed(1)}L/m`;
+              }
+            }
+            const tagText = `CH${probe.channelSlot + 1} · ${valText}`;
+            const tagW = Math.max(68, tagText.length * 5.8 + 20);
+
+            return (
+              <g
+                key={probe.id}
+                onPointerDown={(e) => {
+                  if (e.button !== 0 || spaceHeldRef.current) return;
+                  e.stopPropagation();
+                  probeDragRef.current = { active: true, probeId: probe.id };
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onCycleProbeMetric?.(probe.id);
+                }}
+                className="cursor-grab active:cursor-grabbing"
+              >
+                <title>{`Drag CH${probe.channelSlot + 1} probe onto any wire · Double-click to switch metric (V/A/bar)`}</title>
+                <circle cx={ax} cy={ay} r={14} fill="transparent" />
+                <circle
+                  cx={ax}
+                  cy={ay}
+                  r={snappedConn ? 5.5 : 4.5}
+                  fill={color}
+                  stroke="#0f172a"
+                  strokeWidth={1.6}
+                />
+                <circle cx={ax} cy={ay} r={1.8} fill="#ffffff" pointerEvents="none" />
+                <line
+                  x1={ax}
+                  y1={ay}
+                  x2={ax + 10}
+                  y2={ay - 15}
+                  stroke={color}
+                  strokeWidth={1.8}
+                  strokeLinecap="round"
+                />
+                <g transform={`translate(${ax + 10}, ${ay - 28})`}>
+                  <rect
+                    x={0}
+                    y={0}
+                    width={tagW}
+                    height={19}
+                    rx={4}
+                    fill="#0b111a"
+                    fillOpacity={0.94}
+                    stroke={color}
+                    strokeWidth={1.4}
+                  />
+                  <text
+                    x={7}
+                    y={12.5}
+                    fontSize={9}
+                    fontFamily="IBM Plex Mono, monospace"
+                    fontWeight={700}
+                    fill="#f8fafc"
+                    pointerEvents="none"
+                  >
+                    {tagText}
+                  </text>
+                  {onRemoveProbe && (
+                    <g
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        onRemoveProbe(probe.id);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      <rect x={tagW - 15} y={2} width={13} height={15} fill="transparent" />
+                      <text
+                        x={tagW - 9}
+                        y={12.5}
+                        fontSize={10}
+                        fontFamily="IBM Plex Mono, monospace"
+                        fontWeight={700}
+                        fill="#94a3b8"
+                      >
+                        ×
+                      </text>
+                    </g>
+                  )}
+                </g>
+              </g>
+            );
+          })}
         </g>
       </svg>
 
@@ -2058,18 +2350,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       {isSelectedIndustrial ? 'Sensor Model' : 'Switch Contact Polarity'}
                     </span>
                     {isSelectedIndustrial ? (
-                      <div className="grid grid-cols-4 gap-1 bg-[var(--fs-input)] p-1 rounded border border-[var(--fs-border)]">
+                      <div className="grid grid-cols-5 gap-1 bg-[var(--fs-input)] p-1 rounded border border-[var(--fs-border)]">
                         {[
-                          { id: 'inductive_sensor', label: 'Inductive' },
-                          { id: 'capacitive_sensor', label: 'Capacitive' },
+                          { id: 'inductive_sensor', label: 'Induct' },
+                          { id: 'capacitive_sensor', label: 'Capac' },
                           { id: 'optical_sensor', label: 'Optical' },
                           { id: 'laser_sensor', label: 'Laser' },
+                          { id: 'ir_sensor', label: 'IR' },
+                          { id: 'ultrasonic_sensor', label: 'Sonar' },
+                          { id: 'pir_sensor', label: 'PIR' },
+                          { id: 'ldr_sensor', label: 'LDR' },
+                          { id: 'temp_sensor', label: 'LM35' },
+                          { id: 'hall_sensor', label: 'Hall' },
                         ].map((opt) => (
                           <button
                             key={opt.id}
                             type="button"
                             onClick={() => onChangeComponentType(selectedComp.id, opt.id)}
-                            className={`py-1 px-1.5 rounded text-[10px] font-medium transition-colors cursor-pointer ${
+                            className={`py-1 px-1 rounded text-[10px] font-medium transition-colors cursor-pointer ${
                               selectedComp.type === opt.id
                                 ? 'bg-[var(--fs-accent)] text-white'
                                 : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
@@ -2311,7 +2609,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           </select>
                         </label>
                       )}
-                      {selectedComp.type === 'laser_sensor' && (
+                      {(selectedComp.type === 'laser_sensor' || selectedComp.type === 'ultrasonic_sensor') && (
                         <label className="block col-span-3">
                           <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">
                             Switch Setpoint (mm)
@@ -2332,6 +2630,70 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           />
                         </label>
                       )}
+                      {selectedComp.type === 'ldr_sensor' && (
+                        <>
+                          <label className="block col-span-2">
+                            <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Ambient Light (Lux)</span>
+                            <input
+                              type="number"
+                              min={0}
+                              max={5000}
+                              step={10}
+                              value={Number(selectedComp.properties.light_lux ?? 150)}
+                              onChange={(e) =>
+                                onUpdateProperty?.(selectedComp.id, 'light_lux', Number(e.target.value))
+                              }
+                              className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)]"
+                            />
+                          </label>
+                          <label className="block col-span-1">
+                            <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Trip (Lux)</span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={5000}
+                              step={10}
+                              value={Number(selectedComp.properties.lux_threshold ?? 400)}
+                              onChange={(e) =>
+                                onUpdateProperty?.(selectedComp.id, 'lux_threshold', Number(e.target.value))
+                              }
+                              className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)]"
+                            />
+                          </label>
+                        </>
+                      )}
+                      {selectedComp.type === 'temp_sensor' && (
+                        <>
+                          <label className="block col-span-2">
+                            <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Ambient Temp (°C)</span>
+                            <input
+                              type="number"
+                              min={-40}
+                              max={150}
+                              step={1}
+                              value={Number(selectedComp.properties.ambient_temp_c ?? 25)}
+                              onChange={(e) =>
+                                onUpdateProperty?.(selectedComp.id, 'ambient_temp_c', Number(e.target.value))
+                              }
+                              className="w-full px-2 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)]"
+                            />
+                          </label>
+                          <label className="block col-span-1">
+                            <span className="block text-[10px] text-[var(--fs-text-3)] mb-1">Trip (°C)</span>
+                            <input
+                              type="number"
+                              min={-40}
+                              max={150}
+                              step={1}
+                              value={Number(selectedComp.properties.temp_threshold_c ?? 60)}
+                              onChange={(e) =>
+                                onUpdateProperty?.(selectedComp.id, 'temp_threshold_c', Number(e.target.value))
+                              }
+                              className="w-full px-1.5 py-1 text-xs font-mono tabular-nums bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-[var(--fs-text-1)]"
+                            />
+                          </label>
+                        </>
+                      )}
                     </div>
 
                     <div className="grid grid-cols-3 gap-2">
@@ -2339,9 +2701,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         <span className="block text-[10px] text-[var(--fs-text-3)] mb-0.5">Min V</span>
                         <input
                           type="number"
-                          min={0}
+                          min={2.5}
                           max={48}
-                          value={Number(selectedComp.properties.supply_min_v ?? 10)}
+                          step={0.5}
+                          value={Number(selectedComp.properties.supply_min_v ?? 3.3)}
                           onChange={(e) =>
                             onUpdateProperty?.(selectedComp.id, 'supply_min_v', Number(e.target.value))
                           }
@@ -2466,6 +2829,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               </span>
             </>
           )}
+          {onAddProbeOnConn && (
+            <>
+              <div className="h-4 w-px bg-[var(--fs-border)]" />
+              <button
+                type="button"
+                onClick={() =>
+                  onAddProbeOnConn(
+                    selectedConn.id,
+                    getPolylineMidpoint(selectedConn.points) ?? { x: 200, y: 200 }
+                  )
+                }
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <LocateFixed className="w-3.5 h-3.5" />
+                Probe Wire
+              </button>
+            </>
+          )}
           <div className="h-4 w-px bg-[var(--fs-border)]" />
           <button
             type="button"
@@ -2480,8 +2861,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
       {/* Contextual Action Hint (bottom-left) */}
       {(wireSession || activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle') && (
-        <div className="absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate bg-[var(--fs-surface)] text-[var(--fs-text-1)] text-xs px-3 py-1.5 rounded-md border border-[var(--fs-border-strong)] shadow-md pointer-events-none">
+        <div
+          className={`absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate text-xs px-3 py-1.5 rounded-md border shadow-md pointer-events-none ${
+            wirePreviewFault
+              ? 'bg-rose-950/95 text-rose-100 border-rose-500/70'
+              : 'bg-[var(--fs-surface)] text-[var(--fs-text-1)] border-[var(--fs-border-strong)]'
+          }`}
+        >
+          {wireSession && wirePreviewFault && `⚠ ${wirePreviewFault.message}`}
           {wireSession &&
+            !wirePreviewFault &&
             `Routing from ${wireSession.fromJunction ? 'wire junction' : `port ${wireSession.startPort.label}`}${
               wireSession.waypoints.length > 0
                 ? ` (${wireSession.waypoints.length} bend${wireSession.waypoints.length === 1 ? '' : 's'})`

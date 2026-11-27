@@ -428,7 +428,7 @@ void loop() {
     }
     expect(snap.componentStates.ard_uno.plcOutputs?.D8).toBe(true);
     expect(snap.componentStates.ard_rmod.plcOutputs?.K1).toBe(true);
-    expect(snap.componentStates.ard_led_run.energized).toBe(true);
+    expect(snap.componentStates.ard_led1.energized).toBe(true);
   });
 });
 

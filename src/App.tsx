@@ -33,6 +33,8 @@ import {
   Settings,
   X,
   AudioWaveform,
+  BookOpen,
+  ClipboardList,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -41,10 +43,14 @@ import {
   DomainMode,
   GridSizePx,
   Point,
+  ScopeProbeMarker,
+  ScopeProbeMetric,
   SimMode,
   ToolId,
   WorldPort,
 } from './types/circuit';
+import { getPolylineMidpoint } from './utils/wireVisuals';
+import { findNearestPointOnConnections } from './utils/wireRouter';
 import { PLCMemory } from './plc/types';
 import { ImportedCadModel } from './core/cad/types';
 import { CIRCUIT_PRESETS } from './presets/circuits';
@@ -99,19 +105,12 @@ import { SettingsModal, SettingsModalTab } from './components/SettingsModal';
 import { AddonsManagerModal } from './components/AddonsManagerModal';
 import { SimulationScope } from './components/SimulationScope';
 import { AutomationRoadmapModal } from './components/AutomationRoadmapModal';
+import { LearnBookModal } from './components/LearnBookModal';
+import { PartsListModal } from './components/PartsListModal';
 
-function inferCircuitDomain(comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
-  const domains = new Set<string>();
-  for (const c of comps) {
-    const dom = SYMBOL_MAP[c.type]?.domain;
-    if (dom && dom !== 'all') domains.add(dom);
-  }
-  if (domains.size === 0) return fallbackMode;
-  if (domains.size === 1) {
-    const [only] = Array.from(domains);
-    return only as DomainMode;
-  }
-  return 'all';
+function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
+  if (fallbackMode === 'master') return 'all';
+  return fallbackMode;
 }
 
 export function App() {
@@ -150,9 +149,20 @@ export function App() {
   const [viewMode, setViewMode] = useState<'2d' | 'split' | '3d' | 'plc'>('2d');
   const [graphOpen, setGraphOpen] = useState(true);
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [scopeProbes, setScopeProbes] = useState<ScopeProbeMarker[]>([]);
+  const [lastSnappedProbeEvent, setLastSnappedProbeEvent] = useState<{
+    probeId: string;
+    channelSlot: number;
+    token: number;
+  } | null>(null);
+  const scopeProbesRef = useRef<ScopeProbeMarker[]>(scopeProbes);
+  scopeProbesRef.current = scopeProbes;
+  const probeEventTokenRef = useRef(0);
   const [roadmapOpen, setRoadmapOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [learnOpen, setLearnOpen] = useState(false);
+  const [partsListOpen, setPartsListOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [sensorTemplates, setSensorTemplates] = useState<Record<string, SensorTemplateOverride>>({});
@@ -244,6 +254,7 @@ export function App() {
     components,
     connections,
     simMode,
+    scopeProbes,
     externalPlcMemoryRef: plcMemoryRef,
     onStatus: setStatusMsg,
   });
@@ -274,6 +285,7 @@ export function App() {
     selectSingleComp(data.components[0]?.id ?? null);
     setSelectedConnId(null);
     setPlcEditorCompId(null);
+    setScopeProbes([]);
     fs.setSelectedCadId(null);
     window.setTimeout(viewport.fitView, 30);
   };
@@ -374,9 +386,177 @@ export function App() {
     (id: string) => {
       history.deleteConn(id);
       if (selectedConnId === id) setSelectedConnId(null);
+      setScopeProbes((prev) =>
+        prev.map((p) => (p.connId === id ? { ...p, connId: null } : p))
+      );
     },
     [history, selectedConnId]
   );
+
+  const resolveConnDefaultMetric = useCallback(
+    (conn: CircuitConnection | undefined): ScopeProbeMetric => {
+      if (!conn) return simMode === 'electrical' ? 'voltage' : 'pressure';
+      const cs = sim.simSnapshot?.connectionStates[conn.id];
+      if (cs?.domain === 'fluid') return 'pressure';
+      if (cs?.domain === 'electrical' || cs?.domain === 'digital') return 'voltage';
+      const fc = presentRef.current.components.find((c) => c.id === conn.from_component);
+      const dom = fc ? SYMBOL_MAP[fc.type]?.domain : undefined;
+      return dom === 'electrical' || dom === 'digital' ? 'voltage' : 'pressure';
+    },
+    [simMode, sim.simSnapshot, presentRef]
+  );
+
+  const handlePlaceWireProbe = useCallback(
+    (slotIdx: 0 | 1 | 2 | 3) => {
+      const existing = scopeProbesRef.current.find((p) => p.channelSlot === slotIdx);
+      if (existing) {
+        probeEventTokenRef.current += 1;
+        setLastSnappedProbeEvent({
+          probeId: existing.id,
+          channelSlot: slotIdx,
+          token: probeEventTokenRef.current,
+        });
+        setStatusMsg(`CH${slotIdx + 1} probe active — drag its pin onto any circuit wire to isolate signal`);
+        return;
+      }
+
+      const activeConns = presentRef.current.connections;
+      const selConn = selectedConnId ? activeConns.find((c) => c.id === selectedConnId) : undefined;
+      const centerPt = {
+        x: Math.round((-viewport.pan.x + 360) / viewport.zoom),
+        y: Math.round((-viewport.pan.y + 220) / viewport.zoom),
+      };
+      const nearSnap = !selConn
+        ? findNearestPointOnConnections(centerPt, activeConns, 120 / viewport.zoom, gridSize, false)
+        : null;
+
+      const targetConn = selConn ?? nearSnap?.conn;
+      const pos = selConn
+        ? getPolylineMidpoint(selConn.points) ?? centerPt
+        : nearSnap
+          ? nearSnap.pos
+          : centerPt;
+
+      const probeId = `probe_ch${slotIdx + 1}`;
+      const newProbe: ScopeProbeMarker = {
+        id: probeId,
+        channelSlot: slotIdx,
+        label: `CH${slotIdx + 1}`,
+        connId: targetConn ? targetConn.id : null,
+        x: pos.x,
+        y: pos.y,
+        metric: resolveConnDefaultMetric(targetConn),
+      };
+
+      setScopeProbes((prev) => [...prev.filter((p) => p.channelSlot !== slotIdx), newProbe]);
+      probeEventTokenRef.current += 1;
+      setLastSnappedProbeEvent({
+        probeId,
+        channelSlot: slotIdx,
+        token: probeEventTokenRef.current,
+      });
+      setViewMode((m) => (m === 'plc' || m === '3d' ? 'split' : m));
+      setStatusMsg(
+        targetConn
+          ? `Clipped CH${slotIdx + 1} probe onto wire — drag pin anywhere on schematic to isolate other wires`
+          : `Placed CH${slotIdx + 1} probe on canvas — drag pin onto any wire to snap & isolate signal`
+      );
+    },
+    [selectedConnId, presentRef, viewport.pan.x, viewport.pan.y, viewport.zoom, gridSize, resolveConnDefaultMetric]
+  );
+
+  const handleMoveProbeLive = useCallback(
+    (
+      probeId: string,
+      x: number,
+      y: number,
+      snapConnId: string | null,
+      suggestedMetric?: ScopeProbeMetric
+    ) => {
+      const prevProbe = scopeProbesRef.current.find((p) => p.id === probeId);
+      setScopeProbes((prev) =>
+        prev.map((p) => {
+          if (p.id !== probeId) return p;
+          let nextMetric = p.metric;
+          if (suggestedMetric && snapConnId && p.connId !== snapConnId) {
+            const isElecMetric = p.metric === 'voltage' || p.metric === 'current';
+            const wantsElecMetric = suggestedMetric === 'voltage' || suggestedMetric === 'current';
+            if (isElecMetric !== wantsElecMetric) {
+              nextMetric = suggestedMetric;
+            }
+          }
+          return { ...p, x, y, connId: snapConnId, metric: nextMetric };
+        })
+      );
+      if (prevProbe && snapConnId && prevProbe.connId !== snapConnId) {
+        probeEventTokenRef.current += 1;
+        setLastSnappedProbeEvent({
+          probeId,
+          channelSlot: prevProbe.channelSlot,
+          token: probeEventTokenRef.current,
+        });
+      }
+    },
+    []
+  );
+
+  const handleAddProbeOnConn = useCallback(
+    (connId: string, pos: Point) => {
+      const cur = scopeProbesRef.current;
+      const usedSlots = new Set(cur.map((p) => p.channelSlot));
+      const freeSlot = ([0, 1, 2, 3] as const).find((s) => !usedSlots.has(s)) ?? 0;
+      const conn = presentRef.current.connections.find((c) => c.id === connId);
+      const probeId = `probe_ch${freeSlot + 1}`;
+      const newProbe: ScopeProbeMarker = {
+        id: probeId,
+        channelSlot: freeSlot,
+        label: `CH${freeSlot + 1}`,
+        connId,
+        x: pos.x,
+        y: pos.y,
+        metric: resolveConnDefaultMetric(conn),
+      };
+      setScopeProbes((prev) => [...prev.filter((p) => p.channelSlot !== freeSlot), newProbe]);
+      probeEventTokenRef.current += 1;
+      setLastSnappedProbeEvent({
+        probeId,
+        channelSlot: freeSlot,
+        token: probeEventTokenRef.current,
+      });
+      setScopeOpen(true);
+      setStatusMsg(`CH${freeSlot + 1} oscilloscope probe clipped to wire`);
+    },
+    [presentRef, resolveConnDefaultMetric]
+  );
+
+  const handleChangeProbeMetric = useCallback((probeId: string, metric: ScopeProbeMetric) => {
+    setScopeProbes((prev) => prev.map((p) => (p.id === probeId ? { ...p, metric } : p)));
+  }, []);
+
+  const handleCycleProbeMetric = useCallback(
+    (probeId: string) => {
+      setScopeProbes((prev) =>
+        prev.map((p) => {
+          if (p.id !== probeId) return p;
+          const dom = p.connId ? sim.simSnapshot?.connectionStates[p.connId]?.domain : undefined;
+          const nextMetric: ScopeProbeMetric =
+            dom === 'fluid'
+              ? p.metric === 'pressure'
+                ? 'flow'
+                : 'pressure'
+              : p.metric === 'voltage'
+                ? 'current'
+                : 'voltage';
+          return { ...p, metric: nextMetric };
+        })
+      );
+    },
+    [sim.simSnapshot]
+  );
+
+  const handleRemoveProbe = useCallback((probeId: string) => {
+    setScopeProbes((prev) => prev.filter((p) => p.id !== probeId));
+  }, []);
 
   const handleDeleteSelected = useCallback(() => {
     if (selectedCompIds.length > 1) {
@@ -410,6 +590,9 @@ export function App() {
     }
     if (preset.recommendedDomain) {
       setActiveDomain(preset.recommendedDomain);
+      if (preset.recommendedDomain === 'all') {
+        setSimMode('master');
+      }
     }
     setPresetsOpen(false);
     setStatusMsg(`Loaded example: ${preset.title}`);
@@ -641,6 +824,8 @@ export function App() {
         else if (e.key === 'Delete' || e.key === 'Backspace') handleDeleteSelected();
         else if (e.key === 'Escape') {
           setHelpOpen(false);
+          setLearnOpen(false);
+          setPartsListOpen(false);
           setCadModalOpen(false);
           setSettingsOpen(false);
           setAddonsOpen(false);
@@ -809,13 +994,14 @@ export function App() {
             onChange={(e) => {
               const m = e.target.value as SimMode;
               setSimMode(m);
-              setActiveDomain(m);
+              setActiveDomain(m === 'master' ? 'all' : m);
             }}
             className="bg-[var(--fs-input)] border border-[var(--fs-border)] text-[var(--fs-text-1)] text-xs rounded-md px-2 py-1 focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
           >
             <option value="hydraulic">Hydraulic</option>
             <option value="pneumatic">Pneumatic</option>
             <option value="electrical">Electrical</option>
+            <option value="master">Master (All Systems)</option>
           </select>
 
           <select
@@ -946,7 +1132,11 @@ export function App() {
                     activeDomain={activeDomain}
                     onSelectDomain={(dom) => {
                       setActiveDomain(dom);
-                      if (dom === 'hydraulic' || dom === 'pneumatic' || dom === 'electrical') setSimMode(dom);
+                      if (dom === 'hydraulic' || dom === 'pneumatic' || dom === 'electrical') {
+                        setSimMode(dom);
+                      } else if (dom === 'all') {
+                        setSimMode('master');
+                      }
                     }}
                     sensorTemplates={sensorTemplates}
                     onUpdateSensorTemplate={handleUpdateSensorTemplate}
@@ -1134,6 +1324,12 @@ export function App() {
                     onUpdateProperties={history.updateProperties}
                     onChangeComponentType={history.changeComponentType}
                     onLoadStarterPreset={handleLoadPreset}
+                    scopeProbes={scopeProbes}
+                    onMoveProbeLive={handleMoveProbeLive}
+                    onRemoveProbe={handleRemoveProbe}
+                    onAddProbeOnConn={handleAddProbeOnConn}
+                    onCycleProbeMetric={handleCycleProbeMetric}
+                    validationResults={validation.validationResults}
                   />
                 </div>
               )}
@@ -1182,11 +1378,17 @@ export function App() {
                   open={scopeOpen}
                   onClose={() => setScopeOpen(false)}
                   components={components}
+                  connections={connections}
+                  scopeProbes={scopeProbes}
+                  lastSnappedProbeEvent={lastSnappedProbeEvent}
                   simSnapshot={sim.simSnapshot}
                   simRunning={sim.simRunning}
                   getScopeFrames={sim.getScopeFrames}
                   subscribeScope={sim.subscribeScope}
                   onClearScope={sim.clearTelemetry}
+                  onPlaceWireProbe={handlePlaceWireProbe}
+                  onChangeProbeMetric={handleChangeProbeMetric}
+                  onRemoveProbe={handleRemoveProbe}
                 />
               </div>
             )}
@@ -1345,6 +1547,36 @@ export function App() {
 
           <button
             type="button"
+            aria-pressed={learnOpen}
+            onClick={() => setLearnOpen((o) => !o)}
+            title="Open FluidSim Studio Engineering Handbook"
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              learnOpen
+                ? 'bg-[var(--fs-accent)] border-[var(--fs-accent)] text-white'
+                : 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] hover:brightness-110'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5 shrink-0" />
+            <span>Learn</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={partsListOpen}
+            onClick={() => setPartsListOpen((o) => !o)}
+            title="Open Parts List & Bill of Materials (BOM)"
+            className={`flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              partsListOpen
+                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <ClipboardList className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden lg:inline">Parts List</span>
+          </button>
+
+          <button
+            type="button"
             aria-pressed={scopeOpen}
             onClick={() => setScopeOpen((o) => !o)}
             title="Toggle Simulation Scope Oscilloscope"
@@ -1465,8 +1697,13 @@ export function App() {
                         key={idx}
                         type="button"
                         onClick={() => {
-                          if (res.compId) {
+                          if (res.connId) {
+                            setSelectedConnId(res.connId);
+                            selectSingleComp(null);
+                            validation.closeValidation();
+                          } else if (res.compId) {
                             selectSingleComp(res.compId);
+                            setSelectedConnId(null);
                             validation.closeValidation();
                           }
                         }}
@@ -1569,6 +1806,22 @@ export function App() {
         onSelectSymbol={(symId) => {
           setActiveSymbolId(symId);
           setActiveTool('place');
+          setViewMode((m) => (m === 'plc' ? '2d' : m));
+        }}
+      />
+      <LearnBookModal
+        open={learnOpen}
+        onClose={() => setLearnOpen(false)}
+        onLoadPreset={handleLoadPreset}
+      />
+      <PartsListModal
+        open={partsListOpen}
+        onClose={() => setPartsListOpen(false)}
+        components={components}
+        circuitName={circuitName}
+        onSelectComp={(id) => {
+          selectSingleComp(id);
+          setSelectedConnId(null);
           setViewMode((m) => (m === 'plc' ? '2d' : m));
         }}
       />

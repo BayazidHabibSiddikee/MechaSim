@@ -2,6 +2,7 @@ import { RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import {
   CircuitComponent,
   CircuitConnection,
+  ScopeProbeMarker,
   SimMode,
   SimulationSnapshot,
 } from '../types/circuit';
@@ -99,6 +100,7 @@ export interface UseSimulationLifecycleArgs {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   simMode: SimMode;
+  scopeProbes?: ScopeProbeMarker[];
   externalPlcMemory?: PLCMemory | null;
   externalPlcMemoryRef?: RefObject<PLCMemory | null>;
   onStatus: (msg: string) => void;
@@ -115,6 +117,7 @@ export function useSimulationLifecycle({
   components,
   connections,
   simMode,
+  scopeProbes = [],
   externalPlcMemory,
   externalPlcMemoryRef,
   onStatus,
@@ -131,6 +134,7 @@ export function useSimulationLifecycle({
   const scopeSubscribersRef = useRef<Set<() => void>>(new Set());
   const compsRef = useRef(components);
   const connsRef = useRef(connections);
+  const probesRef = useRef<ScopeProbeMarker[]>(scopeProbes);
   const externalPlcRef = useRef<PLCMemory | null | undefined>(externalPlcMemory);
   const externalPlcSourceRef = useRef<RefObject<PLCMemory | null> | undefined>(externalPlcMemoryRef);
   const lastSampleTimeRef = useRef<number>(-1);
@@ -139,6 +143,7 @@ export function useSimulationLifecycle({
 
   compsRef.current = components;
   connsRef.current = connections;
+  probesRef.current = scopeProbes;
   externalPlcRef.current = externalPlcMemory;
   externalPlcSourceRef.current = externalPlcMemoryRef;
   simRunningRef.current = simRunning;
@@ -188,14 +193,20 @@ export function useSimulationLifecycle({
   }, []);
 
   const pushScopeSnapshot = useCallback(
-    (snap: SimulationSnapshot, activeComps: CircuitComponent[]) => {
+    (
+      snap: SimulationSnapshot,
+      activeComps: CircuitComponent[],
+      activeConns: CircuitConnection[] = connsRef.current
+    ) => {
       pushStepFrames(
         scopeBufferRef.current,
         prevScopeSnapRef.current,
         snap,
         activeComps,
         engineRef.current.dt,
-        8
+        8,
+        activeConns,
+        probesRef.current
       );
       prevScopeSnapRef.current = snap;
     },
@@ -275,7 +286,7 @@ export function useSimulationLifecycle({
     (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => {
       if (!simRunningRef.current && !simSnapshotRef.current) return;
       const snap = engineRef.current.step(nextComps, nextConns);
-      pushScopeSnapshot(snap, nextComps);
+      pushScopeSnapshot(snap, nextComps, nextConns);
       notifyScopeSubscribers();
       setSimSnapshot(snap);
       recordTelemetrySample(snap);

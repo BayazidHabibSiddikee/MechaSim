@@ -4,6 +4,7 @@ export type ConnectionSimState = SimulationSnapshot['connectionStates'][string];
 
 export type ConnectionVisualCategory =
   | 'idle'
+  | 'fault'
   | 'fluid_pressurized'
   | 'fluid_drain_flow'
   | 'electrical_live'
@@ -102,10 +103,34 @@ const ELECTRICAL_CURRENT_STOPS: ReadonlyArray<readonly [number, string]> = [
  */
 export function computeConnectionVisualProfile(
   connState: ConnectionSimState | undefined,
-  options: { selected?: boolean; simMode?: SimMode } = {}
+  options: { selected?: boolean; simMode?: SimMode; faultMessage?: string } = {}
 ): ConnectionVisualProfile {
   const selected = Boolean(options.selected);
   const simMode = options.simMode ?? 'hydraulic';
+  const activeFault = connState?.fault || options.faultMessage;
+
+  if (activeFault) {
+    const isMedium =
+      connState?.faultType === 'medium_mismatch' ||
+      activeFault.toLowerCase().includes('medium mismatch');
+    return {
+      category: 'fault',
+      stateKey: 'fault',
+      intensity: 1,
+      flowRatio: 0,
+      baseStroke: '#EF4444',
+      pulseStroke: '#FECACA',
+      haloStroke: '#DC2626',
+      haloOpacity: selected ? 0.45 : 0.34,
+      strokeWidth: selected ? 3.4 : 2.8,
+      shouldAnimateFlow: false,
+      shouldPulseAura: true,
+      flowDurationSec: 0.8,
+      pulseDurationSec: 0.9,
+      dashArray: '7 5',
+      telemetryText: isMedium ? 'FAULT: FLUID MISMATCH' : 'FAULT: PIPE/WIRE MISMATCH',
+    };
+  }
 
   if (!connState) {
     return {

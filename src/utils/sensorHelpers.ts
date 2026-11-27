@@ -74,9 +74,18 @@ export function getSensorConnectionStatus(
     };
   }
 
-  const supplyMin = Number(
-    comp.properties.supply_min_v ?? (comp.type === 'laser_sensor' ? 12 : 10)
-  );
+  const defaultSupplyMin =
+    comp.type === 'laser_sensor'
+      ? 12
+      : comp.type === 'ultrasonic_sensor' || comp.type === 'pir_sensor'
+        ? 4.5
+        : comp.type === 'ir_sensor' ||
+            comp.type === 'ldr_sensor' ||
+            comp.type === 'temp_sensor' ||
+            comp.type === 'hall_sensor'
+          ? 3.3
+          : 10;
+  const supplyMin = Number(comp.properties.supply_min_v ?? defaultSupplyMin);
   const isConnected = isIndustrial
     ? (connectedPorts.has('+') && connectedPorts.has('-')) || connectedPorts.has('OUT')
     : isLimit
