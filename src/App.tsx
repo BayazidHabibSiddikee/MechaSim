@@ -102,6 +102,7 @@ import { McuIdeDrawer } from './components/McuIdeDrawer';
 import { HelpModal } from './components/HelpModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
 import { SettingsModal, SettingsModalTab } from './components/SettingsModal';
+import { OnboardingModal } from './components/OnboardingModal';
 import { AddonsManagerModal } from './components/AddonsManagerModal';
 import { SimulationScope } from './components/SimulationScope';
 import { AutomationRoadmapModal } from './components/AutomationRoadmapModal';
@@ -862,6 +863,9 @@ export function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden">
+      {/* First-run onboarding */}
+      <OnboardingModal onLoadPreset={handleLoadPreset} />
+
       <input
         ref={fileInputRef}
         type="file"
@@ -872,7 +876,7 @@ export function App() {
       />
 
       {/* Top Application Header & Engineering Toolbar */}
-      <header className="h-12 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-4 flex items-center justify-between gap-3 select-none">
+      <header className="h-12 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-4 flex items-center justify-between gap-3 select-none overflow-x-auto">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] whitespace-nowrap shrink-0">
             FluidSim Studio
@@ -1022,6 +1026,8 @@ export function App() {
           <button
             type="button"
             onClick={sim.toggleSim}
+            aria-label={sim.simRunning ? 'Pause simulation' : 'Start simulation (F5)'}
+            title={sim.simRunning ? 'Pause simulation' : 'Start simulation (F5)'}
             className={`flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               sim.simRunning
                 ? 'bg-amber-600 hover:bg-amber-500 text-white'
