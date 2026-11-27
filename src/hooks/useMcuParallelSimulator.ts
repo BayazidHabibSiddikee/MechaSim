@@ -195,6 +195,27 @@ export function useMcuParallelSimulator({
     [postCmd]
   );
 
+  const clearMcuSerial = useCallback(
+    (mcuId: string) => {
+      const existing = snapshotsRef.current[mcuId];
+      if (existing) {
+        snapshotsRef.current = {
+          ...snapshotsRef.current,
+          [mcuId]: {
+            ...existing,
+            serialBuffer: '',
+            consoleLines: [],
+          },
+        };
+      }
+      postCmd({
+        type: 'CLEAR_SERIAL',
+        mcuId,
+      });
+    },
+    [postCmd]
+  );
+
   const resetWorker = useCallback(() => {
     snapshotsRef.current = {};
     postCmd({ type: 'RESET' });
@@ -207,6 +228,7 @@ export function useMcuParallelSimulator({
     applyFirmwarePatch,
     stepMcuInstruction,
     setMcuHalted,
+    clearMcuSerial,
     resetWorker,
   };
 }

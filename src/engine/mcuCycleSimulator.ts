@@ -1,4 +1,5 @@
 import type { McuBoardType } from './mcuEngine';
+import type { CpuStatusFlags } from '../types/circuit';
 import {
   BOARD_PROFILES,
   CompiledMcuProgram,
@@ -11,6 +12,137 @@ import {
   compileMcuFirmware,
   resolveMcuPinAlias,
 } from './mcuFirmwareCompiler';
+
+export type { CpuStatusFlags };
+
+export interface CpuArchMemorySpec {
+  arch: 'avr' | 'arm-cortex-m' | 'xtensa';
+  regWidthBits: 8 | 32;
+  flashBase: number;
+  instrStrideBytes: number;
+  sramBase: number;
+  sramEnd: number;
+  eepromSizeBytes: number;
+}
+
+export const MCU_CPU_MEMORY_SPEC: Record<McuBoardType, CpuArchMemorySpec> = {
+  mcu_arduino: {
+    arch: 'avr',
+    regWidthBits: 8,
+    flashBase: 0x00000000,
+    instrStrideBytes: 2,
+    sramBase: 0x00000100,
+    sramEnd: 0x000008ff,
+    eepromSizeBytes: 1024,
+  },
+  arduino_nano: {
+    arch: 'avr',
+    regWidthBits: 8,
+    flashBase: 0x00000000,
+    instrStrideBytes: 2,
+    sramBase: 0x00000100,
+    sramEnd: 0x000008ff,
+    eepromSizeBytes: 1024,
+  },
+  arduino_mega: {
+    arch: 'avr',
+    regWidthBits: 8,
+    flashBase: 0x00000000,
+    instrStrideBytes: 4,
+    sramBase: 0x00000200,
+    sramEnd: 0x000021ff,
+    eepromSizeBytes: 4096,
+  },
+  atmega8: {
+    arch: 'avr',
+    regWidthBits: 8,
+    flashBase: 0x00000000,
+    instrStrideBytes: 2,
+    sramBase: 0x00000060,
+    sramEnd: 0x0000045f,
+    eepromSizeBytes: 512,
+  },
+  atmega32: {
+    arch: 'avr',
+    regWidthBits: 8,
+    flashBase: 0x00000000,
+    instrStrideBytes: 2,
+    sramBase: 0x00000060,
+    sramEnd: 0x0000085f,
+    eepromSizeBytes: 1024,
+  },
+  stm32_nucleo: {
+    arch: 'arm-cortex-m',
+    regWidthBits: 32,
+    flashBase: 0x08000000,
+    instrStrideBytes: 4,
+    sramBase: 0x20000000,
+    sramEnd: 0x20020000,
+    eepromSizeBytes: 4096,
+  },
+  stm32_bluepill: {
+    arch: 'arm-cortex-m',
+    regWidthBits: 32,
+    flashBase: 0x08000000,
+    instrStrideBytes: 4,
+    sramBase: 0x20000000,
+    sramEnd: 0x20005000,
+    eepromSizeBytes: 2048,
+  },
+  rpi_pico: {
+    arch: 'arm-cortex-m',
+    regWidthBits: 32,
+    flashBase: 0x10000000,
+    instrStrideBytes: 4,
+    sramBase: 0x20000000,
+    sramEnd: 0x20042000,
+    eepromSizeBytes: 4096,
+  },
+  esp32_devkit: {
+    arch: 'xtensa',
+    regWidthBits: 32,
+    flashBase: 0x400d0000,
+    instrStrideBytes: 4,
+    sramBase: 0x3ffb0000,
+    sramEnd: 0x40000000,
+    eepromSizeBytes: 4096,
+  },
+  esp32_s3: {
+    arch: 'xtensa',
+    regWidthBits: 32,
+    flashBase: 0x42000000,
+    instrStrideBytes: 4,
+    sramBase: 0x3fc88000,
+    sramEnd: 0x3fce0000,
+    eepromSizeBytes: 4096,
+  },
+  esp8266_nodemcu: {
+    arch: 'xtensa',
+    regWidthBits: 32,
+    flashBase: 0x40200000,
+    instrStrideBytes: 4,
+    sramBase: 0x3ffe8000,
+    sramEnd: 0x3fffc000,
+    eepromSizeBytes: 4096,
+  },
+};
+
+export function createDefaultCpuStatusFlags(interruptsEnabled = false): CpuStatusFlags {
+  return {
+    I: interruptsEnabled,
+    T: false,
+    H: false,
+    S: false,
+    V: false,
+    N: false,
+    Z: false,
+    C: false,
+  };
+}
+
+export function createEmptyRegisterBank(): number[] {
+  return Array.from({ length: 32 }, () => 0);
+}
 
 export type McuPatchMode = 'reboot' | 'hot';
 
@@ -193,6 +325,12 @@ export function getExprCycleCost(node: ExprNode, timing: McuArchTimingProfile): 
       if (fn === 'analogRead') return timing.adcCycles + argCost;
       if (fn === 'analogWrite' || fn === 'ledcWrite') return timing.pwmCycles + argCost;
       if (fn.startsWith('Serial.')) return timing.serialCycles + argCost;
+      if (fn.startsWith('EEPROM.')) {
+        if (fn === 'EEPROM.read' || fn === 'EEPROM.length') {
+          return timing.aluCycles * 4 + argCost;
+        }
+        return timing.serialCycles + 8 + argCost;
+      }
       return timing.aluCycles * 2 + argCost;
     }
   }
@@ -309,6 +447,15 @@ export function applyFirmwarePatch(
 }
 
 export interface McuCycleVmState extends McuVmState {
+  pcAddress: number;
+  sp: number;
+  sramEnd: number;
+  registerWidthBits: 8 | 32;
+  registers: number[];
+  statusFlags: CpuStatusFlags;
+  changedRegisters: number[];
+  eepromWrites: Record<number, number>;
+  changedEepromAddrs: number[];
   cycleCount: number;
   instructionCount: number;
   lastStepCycles: number;
@@ -351,17 +498,32 @@ function toBool(v: number | boolean | string): boolean {
   return v.length > 0 && v !== '0' && v.toLowerCase() !== 'false' && v.toUpperCase() !== 'LOW';
 }
 
-export function createInitialCycleVmState(revision: number, patchMode: McuPatchMode = 'reboot'): McuCycleVmState {
+export function createInitialCycleVmState(
+  revision: number,
+  patchMode: McuPatchMode = 'reboot',
+  boardType: McuBoardType = 'mcu_arduino'
+): McuCycleVmState {
+  const memSpec = MCU_CPU_MEMORY_SPEC[boardType];
   return {
     vars: {},
     pinModes: {},
     outputs: {},
     analogOutputs: {},
     pc: 0,
+    pcAddress: memSpec.flashBase,
+    sp: 0,
+    sramEnd: memSpec.sramEnd,
+    registerWidthBits: memSpec.regWidthBits,
+    registers: createEmptyRegisterBank(),
+    statusFlags: createDefaultCpuStatusFlags(false),
+    changedRegisters: [],
+    eepromWrites: {},
+    changedEepromAddrs: [],
     setupDone: false,
     waitUntilMs: 0,
     booted: false,
     revision,
+    serialBaud: 0,
     serialBuffer: '',
     consoleLines: [],
     cycleCount: 0,
@@ -379,16 +541,21 @@ export function createInitialCycleVmState(revision: number, patchMode: McuPatchM
 
 /**
  * Deterministic Fetch -> Decode -> Execute instruction cycle simulator for a single MCU.
- * Tracks CPU cycle costs, PC, active segment (SETUP/LOOP), registers/variables,
- * live hot-patching vs cold flash reboots, and single-instruction stepping.
+ * Tracks CPU cycle costs, PC, Stack Pointer (SP), R0-R31 register bank, hardware status flags,
+ * non-volatile EEPROM writes, active segment (SETUP/LOOP), live hot-patching, and single-stepping.
  */
 export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmState {
   const profile = BOARD_PROFILES[params.boardType];
   const timing = MCU_ARCH_TIMING[params.boardType];
+  const memSpec = MCU_CPU_MEMORY_SPEC[params.boardType];
   const patchMode: McuPatchMode = params.patchMode ?? 'reboot';
 
   if (!params.powered) {
-    return createInitialCycleVmState(params.revision, patchMode);
+    const unpowered = createInitialCycleVmState(params.revision, patchMode, params.boardType);
+    if (params.prevVm?.eepromWrites) {
+      unpowered.eepromWrites = { ...params.prevVm.eepromWrites };
+    }
+    return unpowered;
   }
 
   const prev = params.prevVm;
@@ -398,8 +565,11 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
 
   const state: McuCycleVmState = needsReboot
     ? {
-        ...createInitialCycleVmState(params.revision, patchMode),
+        ...createInitialCycleVmState(params.revision, patchMode, params.boardType),
         booted: true,
+        sp: memSpec.sramEnd,
+        statusFlags: createDefaultCpuStatusFlags(true),
+        eepromWrites: prev?.eepromWrites ? { ...prev.eepromWrites } : {},
         phase: params.program.setupInstrs.length > 0 ? 'SETUP' : 'FETCH_EXEC',
         segment: params.program.setupInstrs.length > 0 ? 'SETUP' : 'LOOP',
         halted: Boolean(params.halted),
@@ -412,10 +582,25 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
         pc: canHotPatch
           ? Math.min(prev!.pc, Math.max(0, params.program.loopInstrs.length - 1))
           : prev!.pc,
+        pcAddress: prev!.pcAddress ?? memSpec.flashBase,
+        sp: prev!.sp && prev!.sp > 0 ? prev!.sp : memSpec.sramEnd,
+        sramEnd: memSpec.sramEnd,
+        registerWidthBits: memSpec.regWidthBits,
+        registers:
+          prev!.registers && prev!.registers.length === 32
+            ? [...prev!.registers]
+            : createEmptyRegisterBank(),
+        statusFlags: prev!.statusFlags
+          ? { ...prev!.statusFlags, I: true }
+          : createDefaultCpuStatusFlags(true),
+        changedRegisters: [],
+        eepromWrites: prev!.eepromWrites ? { ...prev!.eepromWrites } : {},
+        changedEepromAddrs: [],
         setupDone: canHotPatch ? true : prev!.setupDone,
         waitUntilMs: canHotPatch ? 0 : prev!.waitUntilMs,
         booted: true,
         revision: params.revision,
+        serialBaud: prev!.serialBaud ?? 0,
         serialBuffer: prev!.serialBuffer,
         consoleLines: [...prev!.consoleLines],
         cycleCount: prev!.cycleCount ?? 0,
@@ -435,18 +620,95 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
   }
 
   const simTimeMs = Math.round(params.simTimeSec * 1000);
+  const frameStep = memSpec.regWidthBits === 8 ? 2 : 4;
+  const regMask = memSpec.regWidthBits === 8 ? 0xff : 0xffffffff;
+  const msbMask = memSpec.regWidthBits === 8 ? 0x80 : 0x80000000;
+  const changedRegs = new Set<number>();
+  const changedEeprom = new Set<number>();
+
+  const clampSp = (nextSp: number) =>
+    Math.max(memSpec.sramBase, Math.min(memSpec.sramEnd, nextSp));
+
+  const writeReg = (idx: number, rawVal: number) => {
+    const regIdx = Math.max(0, Math.min(31, idx));
+    const masked =
+      memSpec.regWidthBits === 8
+        ? Math.trunc(rawVal) & 0xff
+        : (Math.trunc(rawVal) >>> 0);
+    if (state.registers[regIdx] !== masked) {
+      changedRegs.add(regIdx);
+    } else {
+      changedRegs.add(regIdx);
+    }
+    state.registers[regIdx] = masked;
+    return masked;
+  };
+
+  const updateAluFlags = (lhsRaw: number, rhsRaw: number, resultRaw: number, isSub: boolean) => {
+    const a = Math.trunc(lhsRaw) & regMask;
+    const b = Math.trunc(rhsRaw) & regMask;
+    const r = Math.trunc(resultRaw) & regMask;
+    const zero = r === 0;
+    const negative = (r & msbMask) !== 0;
+    let carry = false;
+    let overflow = false;
+    let halfCarry = false;
+
+    if (isSub) {
+      carry = (a >>> 0) < (b >>> 0);
+      overflow = (((a ^ b) & (a ^ r)) & msbMask) !== 0;
+      halfCarry = (a & 0x0f) < (b & 0x0f);
+    } else {
+      const fullSum = (a >>> 0) + (b >>> 0);
+      carry = memSpec.regWidthBits === 8 ? fullSum > 0xff : fullSum > 0xffffffff;
+      overflow = (((~(a ^ b)) & (a ^ r)) & msbMask) !== 0;
+      halfCarry = ((a & 0x0f) + (b & 0x0f)) > 0x0f;
+    }
+
+    state.statusFlags.Z = zero;
+    state.statusFlags.N = negative;
+    state.statusFlags.C = carry;
+    state.statusFlags.V = overflow;
+    state.statusFlags.H = halfCarry;
+    state.statusFlags.S = negative !== overflow;
+  };
+
+  const syncLogicFlags = (val: number) => {
+    const masked = Math.trunc(val) & regMask;
+    state.statusFlags.Z = masked === 0;
+    state.statusFlags.N = (masked & msbMask) !== 0;
+    state.statusFlags.V = false;
+    state.statusFlags.S = state.statusFlags.N;
+  };
+
+  const varRegisterSlot = (name: string): number => {
+    const existingKeys = Object.keys(state.vars);
+    const idx = existingKeys.indexOf(name);
+    if (idx >= 0) return 16 + (idx % 12);
+    return 16 + (existingKeys.length % 12);
+  };
+
+  const computePcAddress = (isLoop: boolean, pcIdx: number) => {
+    const linearIdx = (isLoop ? params.program.setupInstrs.length : 0) + Math.max(0, pcIdx);
+    return memSpec.flashBase + linearIdx * memSpec.instrStrideBytes;
+  };
+
   if (revChanged) {
     const notice = canHotPatch
       ? `[${(simTimeMs / 1000).toFixed(2)}s] [HOT-PATCH rev #${params.revision}] Live patched ${params.program.programBytes}B without reset`
       : `[${(simTimeMs / 1000).toFixed(2)}s] [FLASH rev #${params.revision}] Uploaded ${params.program.programBytes}B Flash · rebooted`;
     state.consoleLines.push(notice);
-    if (state.consoleLines.length > 60) {
-      state.consoleLines = state.consoleLines.slice(-60);
+    if (state.consoleLines.length > 250) {
+      state.consoleLines = state.consoleLines.slice(-250);
     }
   }
 
+  state.pcAddress = computePcAddress(state.segment === 'LOOP', state.pc);
+
   if (!params.advanceState && !params.singleStep) {
     if (state.halted) state.phase = 'HALTED';
+    state.changedRegisters = prev?.changedRegisters ? [...prev.changedRegisters] : [];
+    state.changedEepromAddrs = prev?.changedEepromAddrs ? [...prev.changedEepromAddrs] : [];
     return state;
   }
 
@@ -463,12 +725,17 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
     state.lastInstrText = `WAIT delay (${state.waitRemainingMs} ms rem)`;
     state.lastStepCycles = 1;
     state.cycleCount += 1;
+    state.sp = clampSp(memSpec.sramEnd - frameStep * 3);
+    writeReg(10, simTimeMs);
+    writeReg(11, simTimeMs >> 8);
     const dt = Math.max(0.001, params.dtSec ?? 0.02);
     state.cyclesPerSec = Math.round(1 / dt);
+    state.changedRegisters = Array.from(changedRegs).sort((a, b) => a - b);
     return state;
   }
   state.waitUntilMs = 0;
   state.waitRemainingMs = 0;
+  state.sp = clampSp(memSpec.sramEnd - (state.setupDone ? frameStep : frameStep * 2));
 
   const appendSerial = (text: string, newline: boolean) => {
     state.serialBuffer += text;
@@ -480,8 +747,8 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
         const ts = `[${(simTimeMs / 1000).toFixed(2)}s] ${line}`;
         state.consoleLines.push(ts);
       }
-      if (state.consoleLines.length > 60) {
-        state.consoleLines = state.consoleLines.slice(-60);
+      if (state.consoleLines.length > 250) {
+        state.consoleLines = state.consoleLines.slice(-250);
       }
     }
   };
@@ -519,12 +786,21 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
         const cur = toNum(state.vars[node.name] ?? 0);
         const next = node.op === '++' ? cur + 1 : cur - 1;
         state.vars[node.name] = next;
+        const regSlot = varRegisterSlot(node.name);
+        writeReg(regSlot, next);
+        writeReg(24, next);
+        updateAluFlags(cur, 1, next, node.op === '--');
         return node.prefix ? next : cur;
       }
       case 'assign': {
         const rhs = evalExpr(node.expr);
         if (node.op === '=') {
           state.vars[node.name] = rhs;
+          const rNum = toNum(rhs);
+          const regSlot = varRegisterSlot(node.name);
+          writeReg(regSlot, rNum);
+          writeReg(24, rNum);
+          syncLogicFlags(rNum);
           return rhs;
         }
         const cur = toNum(state.vars[node.name] ?? 0);
@@ -540,13 +816,28 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
                   ? cur / rNum
                   : cur;
         state.vars[node.name] = updated;
+        const regSlot = varRegisterSlot(node.name);
+        writeReg(1, rNum);
+        writeReg(regSlot, updated);
+        writeReg(24, updated);
+        updateAluFlags(cur, rNum, updated, node.op === '-=');
         return updated;
       }
       case 'ternary':
         return toBool(evalExpr(node.cond)) ? evalExpr(node.whenTrue) : evalExpr(node.whenFalse);
       case 'binary': {
-        if (node.op === '&&') return toBool(evalExpr(node.left)) && toBool(evalExpr(node.right));
-        if (node.op === '||') return toBool(evalExpr(node.left)) || toBool(evalExpr(node.right));
+        if (node.op === '&&') {
+          const res = toBool(evalExpr(node.left)) && toBool(evalExpr(node.right));
+          writeReg(0, res ? 1 : 0);
+          syncLogicFlags(res ? 1 : 0);
+          return res;
+        }
+        if (node.op === '||') {
+          const res = toBool(evalExpr(node.left)) || toBool(evalExpr(node.right));
+          writeReg(0, res ? 1 : 0);
+          syncLogicFlags(res ? 1 : 0);
+          return res;
+        }
         const l = evalExpr(node.left);
         const r = evalExpr(node.right);
         if (node.op === '+' && (typeof l === 'string' || typeof r === 'string')) {
@@ -554,28 +845,62 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
         }
         const ln = toNum(l);
         const rn = toNum(r);
+        writeReg(0, ln);
+        writeReg(1, rn);
         switch (node.op) {
-          case '+':
-            return ln + rn;
-          case '-':
-            return ln - rn;
-          case '*':
-            return ln * rn;
-          case '/':
-            return rn !== 0 ? ln / rn : 0;
-          case '%':
-            return rn !== 0 ? ln % rn : 0;
-          case '==':
-            return typeof l === 'string' && typeof r === 'string' ? l === r : ln === rn;
-          case '!=':
-            return typeof l === 'string' && typeof r === 'string' ? l !== r : ln !== rn;
+          case '+': {
+            const res = ln + rn;
+            writeReg(24, res);
+            updateAluFlags(ln, rn, res, false);
+            return res;
+          }
+          case '-': {
+            const res = ln - rn;
+            writeReg(24, res);
+            updateAluFlags(ln, rn, res, true);
+            return res;
+          }
+          case '*': {
+            const res = ln * rn;
+            writeReg(24, res);
+            updateAluFlags(ln, rn, res, false);
+            return res;
+          }
+          case '/': {
+            const res = rn !== 0 ? ln / rn : 0;
+            writeReg(24, res);
+            syncLogicFlags(res);
+            return res;
+          }
+          case '%': {
+            const res = rn !== 0 ? ln % rn : 0;
+            writeReg(24, res);
+            syncLogicFlags(res);
+            return res;
+          }
+          case '==': {
+            const eq = typeof l === 'string' && typeof r === 'string' ? l === r : ln === rn;
+            updateAluFlags(ln, rn, ln - rn, true);
+            state.statusFlags.Z = eq;
+            return eq;
+          }
+          case '!=': {
+            const neq = typeof l === 'string' && typeof r === 'string' ? l !== r : ln !== rn;
+            updateAluFlags(ln, rn, ln - rn, true);
+            state.statusFlags.Z = !neq;
+            return neq;
+          }
           case '<':
+            updateAluFlags(ln, rn, ln - rn, true);
             return ln < rn;
           case '<=':
+            updateAluFlags(ln, rn, ln - rn, true);
             return ln <= rn;
           case '>':
+            updateAluFlags(ln, rn, ln - rn, true);
             return ln > rn;
           case '>=':
+            updateAluFlags(ln, rn, ln - rn, true);
             return ln >= rn;
           default:
             return 0;
@@ -583,14 +908,31 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
       }
       case 'call': {
         const fn = node.callee;
-        if (fn === 'millis') return simTimeMs;
-        if (fn === 'micros') return simTimeMs * 1000;
+        state.sp = clampSp(memSpec.sramEnd - frameStep * 2);
+        if (fn === 'millis') {
+          writeReg(10, simTimeMs);
+          writeReg(11, simTimeMs >> 8);
+          writeReg(24, simTimeMs);
+          return simTimeMs;
+        }
+        if (fn === 'micros') {
+          const us = simTimeMs * 1000;
+          writeReg(12, us);
+          writeReg(13, us >> 8);
+          writeReg(24, us);
+          return us;
+        }
         if (fn === 'pinMode') {
           const pin = evalPinArg(node.args[0]);
           const modeVal = String(node.args[1] ? evalExpr(node.args[1]) : 'OUTPUT').toUpperCase();
           if (pin) {
             state.pinModes[pin] =
               modeVal === 'INPUT' || modeVal === 'INPUT_PULLUP' ? modeVal : 'OUTPUT';
+            const modeBits = Object.values(state.pinModes).reduce(
+              (acc, m, idx) => (m === 'OUTPUT' ? acc | (1 << (idx % 8)) : acc),
+              0
+            );
+            writeReg(2, modeBits);
           }
           return 0;
         }
@@ -600,6 +942,14 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           if (pin) {
             state.outputs[pin] = high;
             delete state.analogOutputs[pin];
+            const outMask = profile.outputPins.reduce(
+              (acc, p, idx) => (state.outputs[p] ? acc | (1 << (idx % 8)) : acc),
+              0
+            );
+            writeReg(4, outMask);
+            writeReg(5, high ? 1 : 0);
+            state.statusFlags.T = high;
+            state.statusFlags.Z = !high;
           }
           return 0;
         }
@@ -610,33 +960,62 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
             const vOut = Number(((duty / 255) * profile.logicVoltage).toFixed(3));
             state.analogOutputs[pin] = vOut;
             state.outputs[pin] = duty >= 16;
+            writeReg(8, Math.round(duty));
+            writeReg(9, Math.round((duty / 255) * 100));
+            syncLogicFlags(Math.round(duty));
           }
           return 0;
         }
         if (fn === 'digitalRead') {
           const pin = evalPinArg(node.args[0]);
           if (!pin) return 0;
+          let bit = 0;
           if (profile.inputPins.includes(pin)) {
             const v = params.inputVoltages[pin] ?? 0;
             if (state.pinModes[pin] === 'INPUT_PULLUP' && params.inputVoltages[pin] === undefined) {
-              return 1;
+              bit = 1;
+            } else {
+              bit = v >= profile.logicHighThresholdV ? 1 : 0;
             }
-            return v >= profile.logicHighThresholdV ? 1 : 0;
+          } else {
+            bit = state.outputs[pin] ? 1 : 0;
           }
-          return state.outputs[pin] ? 1 : 0;
+          const inMask = profile.inputPins.reduce(
+            (acc, p, idx) =>
+              (params.inputVoltages[p] ?? 0) >= profile.logicHighThresholdV ? acc | (1 << (idx % 8)) : acc,
+            0
+          );
+          writeReg(3, inMask);
+          writeReg(24, bit);
+          state.statusFlags.T = bit === 1;
+          state.statusFlags.Z = bit === 0;
+          return bit;
         }
         if (fn === 'analogRead') {
           const pin = evalPinArg(node.args[0]);
           if (!pin) return 0;
           const v = Math.max(0, Math.min(profile.logicVoltage, params.inputVoltages[pin] ?? 0));
-          return Math.round((v / profile.logicVoltage) * profile.adcMax);
+          const adcVal = Math.round((v / profile.logicVoltage) * profile.adcMax);
+          writeReg(6, adcVal);
+          writeReg(7, adcVal >> 8);
+          writeReg(24, adcVal);
+          syncLogicFlags(adcVal);
+          return adcVal;
         }
         if (fn === 'Serial.begin') {
+          const baud = node.args[0] ? Math.round(toNum(evalExpr(node.args[0]))) : 115200;
+          state.serialBaud = baud > 0 ? baud : 115200;
+          writeReg(14, state.serialBaud & 0xff);
+          writeReg(15, (state.serialBaud >> 8) & 0xff);
           return 0;
         }
         if (fn === 'Serial.print' || fn === 'Serial.println') {
-          const val = node.args[0] ? evalExpr(node.args[0]) : '';
-          appendSerial(String(val), fn === 'Serial.println');
+          const text = String(node.args[0] ? evalExpr(node.args[0]) : '');
+          appendSerial(text, fn === 'Serial.println');
+          const lastByte = text.length > 0 ? text.charCodeAt(text.length - 1) : 0x0a;
+          writeReg(14, lastByte);
+          writeReg(15, (state.registers[15] + text.length + (fn === 'Serial.println' ? 1 : 0)) | 0);
+          state.statusFlags.T = true;
           return 0;
         }
         if (fn === 'map' && node.args.length >= 5) {
@@ -645,23 +1024,63 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           const inMax = toNum(evalExpr(node.args[2]));
           const outMin = toNum(evalExpr(node.args[3]));
           const outMax = toNum(evalExpr(node.args[4]));
-          if (inMax === inMin) return outMin;
-          return ((x - inMin) * (outMax - outMin)) / (inMax - inMin) + outMin;
+          const mapped = inMax === inMin ? outMin : ((x - inMin) * (outMax - outMin)) / (inMax - inMin) + outMin;
+          writeReg(24, mapped);
+          syncLogicFlags(mapped);
+          return mapped;
         }
         if (fn === 'constrain' && node.args.length >= 3) {
           const x = toNum(evalExpr(node.args[0]));
           const lo = toNum(evalExpr(node.args[1]));
           const hi = toNum(evalExpr(node.args[2]));
-          return Math.max(lo, Math.min(hi, x));
+          const clamped = Math.max(lo, Math.min(hi, x));
+          writeReg(24, clamped);
+          return clamped;
         }
         if (fn === 'min' && node.args.length >= 2) {
-          return Math.min(toNum(evalExpr(node.args[0])), toNum(evalExpr(node.args[1])));
+          const res = Math.min(toNum(evalExpr(node.args[0])), toNum(evalExpr(node.args[1])));
+          writeReg(24, res);
+          return res;
         }
         if (fn === 'max' && node.args.length >= 2) {
-          return Math.max(toNum(evalExpr(node.args[0])), toNum(evalExpr(node.args[1])));
+          const res = Math.max(toNum(evalExpr(node.args[0])), toNum(evalExpr(node.args[1])));
+          writeReg(24, res);
+          return res;
         }
         if (fn === 'abs' && node.args.length >= 1) {
-          return Math.abs(toNum(evalExpr(node.args[0])));
+          const res = Math.abs(toNum(evalExpr(node.args[0])));
+          writeReg(24, res);
+          syncLogicFlags(res);
+          return res;
+        }
+        if (fn === 'EEPROM.begin' || fn === 'EEPROM.commit') {
+          writeReg(24, 1);
+          return 1;
+        }
+        if (fn === 'EEPROM.length') {
+          writeReg(24, memSpec.eepromSizeBytes);
+          return memSpec.eepromSizeBytes;
+        }
+        if (fn === 'EEPROM.read' && node.args.length >= 1) {
+          const addr = Math.max(0, Math.floor(toNum(evalExpr(node.args[0])))) % memSpec.eepromSizeBytes;
+          const val = state.eepromWrites[addr] ?? 0xff;
+          writeReg(6, val);
+          writeReg(24, val);
+          syncLogicFlags(val);
+          return val;
+        }
+        if ((fn === 'EEPROM.write' || fn === 'EEPROM.update') && node.args.length >= 2) {
+          const addr = Math.max(0, Math.floor(toNum(evalExpr(node.args[0])))) % memSpec.eepromSizeBytes;
+          const byteVal = Math.trunc(toNum(evalExpr(node.args[1]))) & 0xff;
+          const prevByte = state.eepromWrites[addr] ?? 0xff;
+          if (fn === 'EEPROM.write' || prevByte !== byteVal) {
+            state.eepromWrites[addr] = byteVal;
+            changedEeprom.add(addr);
+          }
+          writeReg(6, byteVal);
+          writeReg(24, byteVal);
+          state.statusFlags.T = true;
+          return 0;
         }
         return 0;
       }
@@ -679,10 +1098,15 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           state.setupDone = true;
           state.pc = 0;
           state.segment = 'LOOP';
+          state.sp = clampSp(memSpec.sramEnd - frameStep);
+          state.pcAddress = computePcAddress(true, 0);
           return 'SETUP_DONE';
         }
         state.pc = 0;
         state.segment = 'LOOP';
+        state.sp = clampSp(memSpec.sramEnd - frameStep);
+        state.pcAddress = computePcAddress(true, 0);
+        writeReg(28, (state.registers[28] ?? 0) + 1);
         return 'LOOP_END';
       }
 
@@ -692,6 +1116,10 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
       const formatted = formatIrInstruction(ins, pcNow, isLoop ? 'LOOP' : 'SETUP', params.boardType);
       state.lastInstrText = `${formatted.segment}[${pcNow}] ${formatted.text}`;
       state.segment = isLoop ? 'LOOP' : 'SETUP';
+      state.pcAddress = computePcAddress(isLoop, pcNow);
+      state.sp = clampSp(memSpec.sramEnd - (isLoop ? frameStep * 2 : frameStep));
+      writeReg(30, state.pcAddress);
+      writeReg(31, state.pcAddress >> 8);
 
       instrBudget--;
       cycleBudget -= cost;
@@ -704,8 +1132,11 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
         state.pc++;
       } else if (ins.op === 'JUMP') {
         state.pc = ins.target;
+        state.sp = clampSp(memSpec.sramEnd - frameStep);
       } else if (ins.op === 'JUMP_IF_FALSE') {
-        state.pc = toBool(evalExpr(ins.cond)) ? state.pc + 1 : ins.target;
+        const cond = toBool(evalExpr(ins.cond));
+        state.statusFlags.Z = !cond;
+        state.pc = cond ? state.pc + 1 : ins.target;
       } else if (ins.op === 'DELAY') {
         const ms = Math.max(0, toNum(evalExpr(ins.msExpr)));
         state.pc++;
@@ -713,9 +1144,13 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           state.waitUntilMs = simTimeMs + ms;
           state.waitRemainingMs = Math.round(ms);
           state.phase = 'DELAY_WAIT';
+          state.sp = clampSp(memSpec.sramEnd - frameStep * 3);
+          writeReg(29, Math.round(ms));
+          state.pcAddress = computePcAddress(isLoop, state.pc);
           return 'YIELD_DELAY';
         }
       }
+      state.pcAddress = computePcAddress(isLoop, state.pc);
     }
     return 'BUDGET_EXHAUSTED';
   };
@@ -728,6 +1163,8 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
       state.lastStepCycles = stepCycles;
       const dt = Math.max(0.001, params.dtSec ?? 0.02);
       state.cyclesPerSec = Math.round(stepCycles / dt);
+      state.changedRegisters = Array.from(changedRegs).sort((a, b) => a - b);
+      state.changedEepromAddrs = Array.from(changedEeprom).sort((a, b) => a - b);
       if (state.halted) state.phase = 'HALTED';
       return state;
     }
@@ -745,6 +1182,8 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
   state.lastStepCycles = stepCycles;
   const dt = Math.max(0.001, params.dtSec ?? 0.02);
   state.cyclesPerSec = Math.round(stepCycles / dt);
+  state.changedRegisters = Array.from(changedRegs).sort((a, b) => a - b);
+  state.changedEepromAddrs = Array.from(changedEeprom).sort((a, b) => a - b);
   return state;
 }
 
@@ -768,12 +1207,22 @@ export interface McuCycleInstanceSnapshot {
   pinModes: Record<string, McuPinModeSetting>;
   vars: Record<string, number | boolean | string>;
   pc: number;
+  pcAddress: number;
+  sp: number;
+  sramEnd: number;
+  registerWidthBits: 8 | 32;
+  registers: number[];
+  statusFlags: CpuStatusFlags;
+  changedRegisters: number[];
+  eepromWrites: Record<number, number>;
+  changedEepromAddrs: number[];
   setupDone: boolean;
   waitUntilMs: number;
   waitRemainingMs: number;
   booted: boolean;
   revision: number;
   patchMode: McuPatchMode;
+  serialBaud: number;
   serialBuffer: string;
   consoleLines: string[];
   firmwareErrors: McuFirmwareDiagnostic[];
@@ -834,7 +1283,7 @@ export class McuCycleCoordinator {
     const patchMode = config.patchMode ?? 'reboot';
 
     if (!existing) {
-      const vm = createInitialCycleVmState(config.revision, patchMode);
+      const vm = createInitialCycleVmState(config.revision, patchMode, config.boardType);
       vm.halted = Boolean(config.halted);
       if (!compiled.ok) vm.phase = 'FAULT';
       const entry: McuCoordinatorEntry = {
@@ -851,10 +1300,13 @@ export class McuCycleCoordinator {
     }
 
     // Firmware or revision changed on existing board
+    const memSpec = MCU_CPU_MEMORY_SPEC[config.boardType];
     const canHot = patchMode === 'hot' && existing.vm.booted && existing.vm.setupDone && compiled.ok;
     if (!canHot && compiled.ok) {
       existing.vm.setupDone = false;
       existing.vm.pc = 0;
+      existing.vm.pcAddress = memSpec.flashBase;
+      existing.vm.sp = memSpec.sramEnd;
       existing.vm.waitUntilMs = 0;
       existing.vm.segment = 'SETUP';
       existing.vm.phase = 'SETUP';
@@ -862,6 +1314,9 @@ export class McuCycleCoordinator {
       existing.vm.phase = 'FAULT';
     } else if (compiled.program) {
       existing.vm.pc = Math.min(existing.vm.pc, Math.max(0, compiled.program.loopInstrs.length - 1));
+      existing.vm.pcAddress =
+        memSpec.flashBase +
+        (compiled.program.setupInstrs.length + existing.vm.pc) * memSpec.instrStrideBytes;
     }
     existing.vm.patchMode = patchMode;
     if (config.halted !== undefined) {
@@ -908,9 +1363,12 @@ export class McuCycleCoordinator {
       ? buildProgramDisassembly(patchResult.compileResult.program)
       : [];
 
+    const memSpec = MCU_CPU_MEMORY_SPEC[entry.config.boardType];
     if (patchMode === 'reboot') {
       entry.vm.setupDone = false;
       entry.vm.pc = 0;
+      entry.vm.pcAddress = memSpec.flashBase;
+      entry.vm.sp = memSpec.sramEnd;
       entry.vm.waitUntilMs = 0;
       entry.vm.segment = 'SETUP';
       entry.vm.phase = 'SETUP';
@@ -919,12 +1377,15 @@ export class McuCycleCoordinator {
         entry.vm.pc,
         Math.max(0, patchResult.compileResult.program.loopInstrs.length - 1)
       );
+      entry.vm.pcAddress =
+        memSpec.flashBase +
+        (patchResult.compileResult.program.setupInstrs.length + entry.vm.pc) * memSpec.instrStrideBytes;
     }
     entry.vm.revision = revision;
     entry.vm.patchMode = patchMode;
     const progB = patchResult.compileResult.programBytes;
     entry.vm.consoleLines = [
-      ...entry.vm.consoleLines.slice(-58),
+      ...entry.vm.consoleLines.slice(-248),
       patchMode === 'hot'
         ? `[HOT-PATCH rev #${revision}] Live patched ${progB}B without reset`
         : `[FLASH rev #${revision}] Uploaded ${progB}B Flash · rebooted`,
@@ -1022,6 +1483,14 @@ export class McuCycleCoordinator {
     return this.toSnapshot(entry);
   }
 
+  clearSerial(mcuId: string): McuCycleInstanceSnapshot | null {
+    const entry = this.entries.get(mcuId);
+    if (!entry) return null;
+    entry.vm.serialBuffer = '';
+    entry.vm.consoleLines = [];
+    return this.toSnapshot(entry);
+  }
+
   getSnapshot(mcuId: string): McuCycleInstanceSnapshot | null {
     const entry = this.entries.get(mcuId);
     return entry ? this.toSnapshot(entry) : null;
@@ -1037,7 +1506,11 @@ export class McuCycleCoordinator {
 
   reset() {
     for (const entry of this.entries.values()) {
-      entry.vm = createInitialCycleVmState(entry.config.revision, entry.config.patchMode ?? 'reboot');
+      entry.vm = createInitialCycleVmState(
+        entry.config.revision,
+        entry.config.patchMode ?? 'reboot',
+        entry.config.boardType
+      );
       entry.vm.halted = Boolean(entry.config.halted);
     }
   }
@@ -1054,12 +1527,22 @@ export class McuCycleCoordinator {
       pinModes: { ...entry.vm.pinModes },
       vars: { ...entry.vm.vars },
       pc: entry.vm.pc,
+      pcAddress: entry.vm.pcAddress,
+      sp: entry.vm.sp,
+      sramEnd: entry.vm.sramEnd,
+      registerWidthBits: entry.vm.registerWidthBits,
+      registers: [...entry.vm.registers],
+      statusFlags: { ...entry.vm.statusFlags },
+      changedRegisters: [...entry.vm.changedRegisters],
+      eepromWrites: { ...entry.vm.eepromWrites },
+      changedEepromAddrs: [...entry.vm.changedEepromAddrs],
       setupDone: entry.vm.setupDone,
       waitUntilMs: entry.vm.waitUntilMs,
       waitRemainingMs: entry.vm.waitRemainingMs,
       booted: entry.vm.booted,
       revision: entry.vm.revision,
       patchMode: entry.vm.patchMode,
+      serialBaud: entry.vm.serialBaud ?? 0,
       serialBuffer: entry.vm.serialBuffer,
       consoleLines: [...entry.vm.consoleLines],
       firmwareErrors: [...entry.compileResult.errors],

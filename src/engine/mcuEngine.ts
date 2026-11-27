@@ -6,11 +6,15 @@ import {
   compileMcuFirmware,
 } from './mcuFirmwareCompiler';
 import {
+  CpuStatusFlags,
+  MCU_CPU_MEMORY_SPEC,
   McuCyclePhase,
   McuCycleVmState,
   McuDisasmLine,
   McuPatchMode,
   buildProgramDisassembly,
+  createDefaultCpuStatusFlags,
+  createEmptyRegisterBank,
   executeMcuCycleSlice,
 } from './mcuCycleSimulator';
 
@@ -65,11 +69,21 @@ export interface McuRuntimeMemory {
   pinModes?: Record<string, McuPinModeSetting>;
   vars?: Record<string, number | boolean | string>;
   pc?: number;
+  pcAddress?: number;
+  sp?: number;
+  sramEnd?: number;
+  registerWidthBits?: 8 | 32;
+  registers?: number[];
+  statusFlags?: CpuStatusFlags;
+  changedRegisters?: number[];
+  eepromWrites?: Record<number, number>;
+  changedEepromAddrs?: number[];
   setupDone?: boolean;
   waitUntilMs?: number;
   waitRemainingMs?: number;
   booted?: boolean;
   revision?: number;
+  serialBaud?: number;
   serialBuffer?: string;
   consoleLines?: string[];
   firmwareErrors?: McuFirmwareDiagnostic[];
@@ -476,6 +490,8 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
     outputs[pin] = false;
   }
 
+  const memSpec = MCU_CPU_MEMORY_SPEC[params.boardType];
+
   if (!params.powered) {
     return {
       inputs,
@@ -485,6 +501,17 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
       toggleStates: {},
       blinkAcc: 0,
       scanCount: (params.prevMem?.scanCount ?? 0) + (params.advanceState ? 1 : 0),
+      pc: 0,
+      pcAddress: memSpec.flashBase,
+      sp: 0,
+      sramEnd: memSpec.sramEnd,
+      registerWidthBits: memSpec.regWidthBits,
+      registers: createEmptyRegisterBank(),
+      statusFlags: createDefaultCpuStatusFlags(false),
+      changedRegisters: [],
+      eepromWrites: params.prevMem?.eepromWrites ? { ...params.prevMem.eepromWrites } : {},
+      changedEepromAddrs: [],
+      phase: 'UNPOWERED',
     };
   }
 
@@ -568,6 +595,16 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
         firmwareErrors: compiled.errors,
         consoleLines: params.prevMem?.consoleLines ?? [],
         phase: 'FAULT',
+        pc: params.prevMem?.pc ?? 0,
+        pcAddress: params.prevMem?.pcAddress ?? memSpec.flashBase,
+        sp: params.prevMem?.sp ?? memSpec.sramEnd,
+        sramEnd: memSpec.sramEnd,
+        registerWidthBits: memSpec.regWidthBits,
+        registers: params.prevMem?.registers ?? createEmptyRegisterBank(),
+        statusFlags: params.prevMem?.statusFlags ?? createDefaultCpuStatusFlags(true),
+        changedRegisters: [],
+        eepromWrites: params.prevMem?.eepromWrites ? { ...params.prevMem.eepromWrites } : {},
+        changedEepromAddrs: [],
         cycleCount: params.prevMem?.cycleCount ?? 0,
         instructionCount: params.prevMem?.instructionCount ?? 0,
         disassembly: compiled.disassembly,
@@ -581,11 +618,26 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
           outputs: prevOutputs,
           analogOutputs: params.prevMem.analogOutputs ?? {},
           pc: params.prevMem.pc ?? 0,
+          pcAddress: params.prevMem.pcAddress ?? memSpec.flashBase,
+          sp: params.prevMem.sp ?? memSpec.sramEnd,
+          sramEnd: memSpec.sramEnd,
+          registerWidthBits: memSpec.regWidthBits,
+          registers:
+            params.prevMem.registers && params.prevMem.registers.length === 32
+              ? [...params.prevMem.registers]
+              : createEmptyRegisterBank(),
+          statusFlags: params.prevMem.statusFlags
+            ? { ...params.prevMem.statusFlags }
+            : createDefaultCpuStatusFlags(true),
+          changedRegisters: params.prevMem.changedRegisters ?? [],
+          eepromWrites: params.prevMem.eepromWrites ? { ...params.prevMem.eepromWrites } : {},
+          changedEepromAddrs: params.prevMem.changedEepromAddrs ?? [],
           setupDone: Boolean(params.prevMem.setupDone),
           waitUntilMs: params.prevMem.waitUntilMs ?? 0,
           waitRemainingMs: params.prevMem.waitRemainingMs ?? 0,
           booted: Boolean(params.prevMem.booted),
           revision: params.prevMem.revision ?? rev,
+          serialBaud: params.prevMem.serialBaud ?? 0,
           serialBuffer: params.prevMem.serialBuffer ?? '',
           consoleLines: params.prevMem.consoleLines ?? [],
           cycleCount: params.prevMem.cycleCount ?? 0,
@@ -631,11 +683,21 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
       pinModes: vmNext.pinModes,
       vars: vmNext.vars,
       pc: vmNext.pc,
+      pcAddress: vmNext.pcAddress,
+      sp: vmNext.sp,
+      sramEnd: vmNext.sramEnd,
+      registerWidthBits: vmNext.registerWidthBits,
+      registers: vmNext.registers,
+      statusFlags: vmNext.statusFlags,
+      changedRegisters: vmNext.changedRegisters,
+      eepromWrites: vmNext.eepromWrites,
+      changedEepromAddrs: vmNext.changedEepromAddrs,
       setupDone: vmNext.setupDone,
       waitUntilMs: vmNext.waitUntilMs,
       waitRemainingMs: vmNext.waitRemainingMs,
       booted: vmNext.booted,
       revision: vmNext.revision,
+      serialBaud: vmNext.serialBaud,
       serialBuffer: vmNext.serialBuffer,
       consoleLines: vmNext.consoleLines,
       firmwareErrors: [],
@@ -680,6 +742,15 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
     }
   }
 
+  const nextScanCount = (params.prevMem?.scanCount ?? 0) + (params.advanceState ? 1 : 0);
+  const inMask = spec.inputPins.reduce((acc, p, i) => (inputs[p] ? acc | (1 << i) : acc), 0);
+  const outMask = spec.outputPins.reduce((acc, p, i) => (outputs[p] ? acc | (1 << i) : acc), 0);
+  const regs = createEmptyRegisterBank();
+  regs[3] = inMask;
+  regs[4] = outMask;
+  regs[28] = memSpec.regWidthBits === 8 ? nextScanCount & 0xff : nextScanCount >>> 0;
+  const anyOut = outMask !== 0;
+
   return {
     inputs,
     outputs,
@@ -687,6 +758,18 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
     prevInputs: inputs,
     toggleStates: nextToggleStates,
     blinkAcc: nextBlinkAcc,
-    scanCount: (params.prevMem?.scanCount ?? 0) + (params.advanceState ? 1 : 0),
+    scanCount: nextScanCount,
+    pc: 0,
+    pcAddress: memSpec.flashBase,
+    sp: memSpec.sramEnd,
+    sramEnd: memSpec.sramEnd,
+    registerWidthBits: memSpec.regWidthBits,
+    registers: regs,
+    statusFlags: {
+      ...createDefaultCpuStatusFlags(true),
+      T: anyOut,
+      Z: !anyOut,
+    },
+    changedRegisters: params.advanceState ? [3, 4, 28] : [],
   };
 }

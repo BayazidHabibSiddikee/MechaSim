@@ -3,11 +3,22 @@ import { describe, expect, it } from 'vitest';
 import { executeMcuStep, isMcuBoardType, MCU_BOARD_SPECS, McuBoardType } from '../engine/mcuEngine';
 import { compileMcuFirmware, MCU_SKETCH_PRESETS } from '../engine/mcuFirmwareCompiler';
 import {
+  MCU_CPU_MEMORY_SPEC,
   McuCycleCoordinator,
   McuCycleInstanceSnapshot,
   applyFirmwarePatch,
 } from '../engine/mcuCycleSimulator';
 import { McuWorkerEvent, createMcuWorkerRuntime } from '../engine/mcuCycleWorker';
+import {
+  compileFirmwareArtifacts,
+  parseElf32Header,
+} from '../engine/firmwareArtifacts';
+import { buildMcuMemoryWindow } from '../engine/mcuMemoryInspector';
+import {
+  WebSerialPortLike,
+  flashArtifactsOverWebSerial,
+} from '../core/mcu/webSerialFlasher';
+import { parseSerialConsoleLine } from '../components/SerialMonitorTerminal';
 import { FluidSimEngine } from '../engine/simulation';
 import { validateCircuit } from '../engine/validator';
 import { validateCircuitData } from '../core/validation/circuitSchema';
@@ -983,7 +994,489 @@ void loop() {
     expect(events.some((e) => e.type === 'PATCH_APPLIED' && e.compileOk)).toBe(true);
     worker.dispose();
   });
+
+  it('captures Serial.begin(baud), streams partial serialBuffer, retains >60 lines, and handles CLEAR_SERIAL cleanly', () => {
+    const code = `
+int seq = 0;
+void setup() {
+  Serial.begin(9600);
+  Serial.print("BOOT_");
+  Serial.println("READY");
+}
+void loop() {
+  seq++;
+  Serial.print("SEQ=");
+  if (seq < 71) {
+    Serial.println(seq);
+  }
+}
+`;
+    const events: McuWorkerEvent[] = [];
+    let latestSnapshots: Record<string, McuCycleInstanceSnapshot> = {};
+    const worker = createMcuWorkerRuntime((ev) => {
+      events.push(ev);
+      if (ev.type === 'CYCLE_SNAPSHOT') {
+        latestSnapshots = ev.snapshots;
+      }
+    });
+
+    worker.handleCommand({
+      type: 'SYNC_SYSTEM',
+      boards: [
+        {
+          id: 'uno_uart',
+          boardType: 'mcu_arduino',
+          firmware: code,
+          revision: 1,
+          autoPower: true,
+        },
+      ],
+    });
+
+    // Advance enough ticks to log > 60 lines (each tick completes one loop() pass)
+    for (let t = 1; t <= 72; t++) {
+      worker.handleCommand({
+        type: 'STEP_TICK',
+        dtSec: 0.02,
+        simTimeMs: t * 20,
+        inputsByMcu: { uno_uart: { inputVoltages: {}, powered: true } },
+      });
+    }
+
+    const snap = latestSnapshots.uno_uart;
+    expect(snap).toBeDefined();
+    expect(snap.serialBaud).toBe(9600);
+    expect(snap.consoleLines.length).toBeGreaterThan(60);
+    expect(snap.consoleLines[0]).toContain('BOOT_READY');
+    expect(snap.consoleLines.some((l) => l.includes('SEQ=70'))).toBe(true);
+
+    // Partial Serial.print without println stays buffered in serialBuffer for live terminal cursor
+    expect(snap.serialBuffer).toContain('SEQ=');
+
+    // Parse timestamp and payload cleanly
+    const parsed = parseSerialConsoleLine(snap.consoleLines[0], 0);
+    expect(parsed.timestamp).toMatch(/^\d+\.\d+s$/);
+    expect(parsed.message).toBe('BOOT_READY');
+    expect(parsed.kind).toBe('uart');
+
+    // CLEAR_SERIAL clears consoleLines and serialBuffer without halting CPU or resetting vars
+    const cyclesBeforeClear = snap.cycleCount;
+    worker.handleCommand({ type: 'CLEAR_SERIAL', mcuId: 'uno_uart' });
+    const cleared = latestSnapshots.uno_uart;
+    expect(cleared.consoleLines).toHaveLength(0);
+    expect(cleared.serialBuffer).toBe('');
+    expect(cleared.cycleCount).toBe(cyclesBeforeClear);
+    expect(cleared.serialBaud).toBe(9600);
+    worker.dispose();
+  });
 });
+
+describe('Real Embedded Binary Artifacts (ELF32, Intel HEX, BIN, UF2) & Bootloader Protocols', () => {
+  it('compiles valid ELF32, Intel HEX with verified checksums, ESP 0xE9 image, and RP2040 UF2 across architectures', () => {
+    const sampleCode = `
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED_BUILTIN, OUTPUT);
+  Serial.println("READY");
+}
+void loop() {
+  digitalWrite(LED_BUILTIN, HIGH);
+  delay(100);
+  digitalWrite(LED_BUILTIN, LOW);
+  delay(100);
+}
+`;
+    const avrSketch = sampleCode.replace(/LED_BUILTIN/g, 'D13');
+    const avrRes = compileFirmwareArtifacts(avrSketch, 'mcu_arduino');
+    expect(avrRes.compileResult.ok).toBe(true);
+    expect(avrRes.artifacts).not.toBeNull();
+    const avrArt = avrRes.artifacts!;
+    expect(avrArt.elfSummary.machine).toBe(83); // EM_AVR
+    expect(avrArt.elfSummary.sections.map((s) => s.name)).toEqual(['(null)', '.text', '.rodata', '.shstrtab']);
+    expect(parseElf32Header(avrArt.elfBytes)?.machine).toBe(83);
+
+    // Verify Intel HEX record structure and checksum math
+    const hexLines = avrArt.intelHex.split('\n');
+    expect(hexLines[hexLines.length - 1]).toBe(':00000001FF');
+    for (const line of hexLines) {
+      expect(line.startsWith(':')).toBe(true);
+      const rawBytes: number[] = [];
+      for (let i = 1; i < line.length; i += 2) {
+        rawBytes.push(parseInt(line.slice(i, i + 2), 16));
+      }
+      const sum = rawBytes.reduce((acc, b) => acc + b, 0) & 0xff;
+      expect(sum).toBe(0);
+    }
+
+    // STM32 ARM Cortex-M4F emits Extended Linear Address (0x0800xxxx) and EM_ARM (40)
+    const stmRes = compileFirmwareArtifacts(sampleCode.replace(/LED_BUILTIN/g, 'PC13'), 'stm32_nucleo');
+    expect(stmRes.compileResult.ok).toBe(true);
+    const stmArt = stmRes.artifacts!;
+    expect(stmArt.elfSummary.machine).toBe(40);
+    expect(stmArt.intelHex.startsWith(':020000040800')).toBe(true);
+
+    // ESP32 Xtensa LX6 emits Espressif 0xE9 ROM header & EM_XTENSA (94)
+    const espRes = compileFirmwareArtifacts(sampleCode.replace(/LED_BUILTIN/g, 'GPIO2'), 'esp32_devkit');
+    expect(espRes.compileResult.ok).toBe(true);
+    const espArt = espRes.artifacts!;
+    expect(espArt.elfSummary.machine).toBe(94);
+    expect(espArt.textBytes[0]).toBe(0xe9);
+
+    // Raspberry Pi Pico RP2040 emits valid 512B UF2 blocks with RP2040 family ID
+    const picoRes = compileFirmwareArtifacts(sampleCode.replace(/LED_BUILTIN/g, 'GP25'), 'rpi_pico');
+    expect(picoRes.compileResult.ok).toBe(true);
+    const picoArt = picoRes.artifacts!;
+    expect(picoArt.uf2Bytes).not.toBeNull();
+    expect(picoArt.uf2Bytes!.length % 512).toBe(0);
+    const uf2View = new DataView(picoArt.uf2Bytes!.buffer);
+    expect(uf2View.getUint32(0, true)).toBe(0x0a324655); // "UF2\n"
+    expect(uf2View.getUint32(4, true)).toBe(0x9e5d5157);
+    expect(uf2View.getUint32(28, true)).toBe(0xe48bff56); // RP2040 family ID
+    expect(uf2View.getUint32(508, true)).toBe(0x0ab16f30);
+  });
+
+  it('executes real STK500v1 bootloader sync, device signature verification, and paged flash write over Web Serial port', async () => {
+    const code = `
+void setup() { pinMode(D8, OUTPUT); }
+void loop() { digitalWrite(D8, HIGH); }
+`;
+    const built = compileFirmwareArtifacts(code, 'mcu_arduino');
+    expect(built.artifacts).not.toBeNull();
+    const artifacts = built.artifacts!;
+
+    const rxQueue: number[] = [];
+    let rxWaiter: ((chunk: Uint8Array) => void) | null = null;
+    const writtenCommands: number[][] = [];
+    let flashedBytesCount = 0;
+
+    const pushResponse = (bytes: number[]) => {
+      const chunk = new Uint8Array(bytes);
+      if (rxWaiter) {
+        const cb = rxWaiter;
+        rxWaiter = null;
+        cb(chunk);
+      } else {
+        rxQueue.push(...bytes);
+      }
+    };
+
+    const mockPort: WebSerialPortLike = {
+      readable: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (rxQueue.length > 0) {
+            const out = new Uint8Array(rxQueue.splice(0, rxQueue.length));
+            controller.enqueue(out);
+            return;
+          }
+          return new Promise<void>((resolve) => {
+            rxWaiter = (chunk) => {
+              controller.enqueue(chunk);
+              resolve();
+            };
+          });
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write(chunk) {
+          const arr = Array.from(chunk);
+          writtenCommands.push(arr);
+          const cmd = arr[0];
+          if (cmd === 0x30 || cmd === 0x50 || cmd === 0x55 || cmd === 0x51) {
+            pushResponse([0x14, 0x10]); // STK_INSYNC, STK_OK
+          } else if (cmd === 0x75) {
+            // ATmega328P signature 1E 95 0F
+            pushResponse([0x14, 0x1e, 0x95, 0x0f, 0x10]);
+          } else if (cmd === 0x64) {
+            const pageLen = (arr[1] << 8) | arr[2];
+            flashedBytesCount += pageLen;
+            pushResponse([0x14, 0x10]);
+          }
+        },
+      }),
+      async open() {},
+      async close() {},
+      async setSignals() {},
+      getInfo() {
+        return { usbVendorId: 0x2341, usbProductId: 0x0043 };
+      },
+    };
+
+    const stages: string[] = [];
+    await flashArtifactsOverWebSerial(mockPort, artifacts, 115200, (ev) => {
+      stages.push(ev.stage);
+    });
+
+    expect(stages).toContain('SIGNATURE');
+    expect(stages[stages.length - 1]).toBe('DONE');
+    expect(writtenCommands.some((c) => c[0] === 0x75)).toBe(true);
+    expect(flashedBytesCount).toBeGreaterThanOrEqual(artifacts.flashImage.length);
+  });
+});
+
+describe('Real-Time CPU State Tracker (Register Bank PC, SP, R0-R31 & Status Flags)', () => {
+  it('tracks PC, SP stack frames, R0-R31 registers, changedRegisters, and SREG ALU flags in real time', () => {
+    const avrCode = `
+int acc = 250;
+void setup() {
+  pinMode(13, OUTPUT);
+}
+void loop() {
+  acc += 10;
+  digitalWrite(13, HIGH);
+  delay(100);
+}
+`;
+    const coord = new McuCycleCoordinator();
+    const initial = coord.syncBoard({
+      id: 'uno_cpu',
+      boardType: 'mcu_arduino',
+      firmware: avrCode,
+      revision: 1,
+      autoPower: true,
+    });
+    expect(initial.registers).toHaveLength(32);
+    expect(initial.registerWidthBits).toBe(8);
+    expect(initial.pcAddress).toBe(MCU_CPU_MEMORY_SPEC.mcu_arduino.flashBase);
+
+    // Single-step instructions and verify live register, flag, SP, and PC tracking
+    const s1 = coord.stepSingleInstruction('uno_cpu', 20)!;
+    expect(s1.statusFlags.I).toBe(true);
+    expect(s1.sp).toBeLessThanOrEqual(MCU_CPU_MEMORY_SPEC.mcu_arduino.sramEnd);
+    expect(s1.changedRegisters.length).toBeGreaterThan(0);
+
+    // Step through setup + loop arithmetic (250 + 10 = 260 -> wraps 8-bit 0x04 with Carry C=true, Half-Carry H=true)
+    let afterArith: McuCycleInstanceSnapshot | null = null;
+    for (let i = 0; i < 6; i++) {
+      afterArith = coord.stepSingleInstruction('uno_cpu', 20 + i * 2);
+      if (afterArith && afterArith.lastInstrText.includes('acc += 10')) break;
+    }
+    expect(afterArith).not.toBeNull();
+    expect(afterArith!.vars.acc).toBe(260);
+    expect(afterArith!.registers[24]).toBe(4); // 260 & 0xFF = 4
+    expect(afterArith!.statusFlags.C).toBe(true);
+    expect(afterArith!.statusFlags.H).toBe(true);
+    expect(afterArith!.changedRegisters).toContain(24);
+
+    // Next step executes digitalWrite(13, HIGH) -> sets Transfer flag T=true & output port register R4
+    const afterGpio = coord.stepSingleInstruction('uno_cpu', 40)!;
+    expect(afterGpio.statusFlags.T).toBe(true);
+    expect(afterGpio.registers[4]).toBeGreaterThan(0);
+
+    // Next step hits delay(100) -> enters DELAY_WAIT and pushes stack frame deeper
+    const afterDelay = coord.stepSingleInstruction('uno_cpu', 60)!;
+    expect(afterDelay.phase).toBe('DELAY_WAIT');
+    expect(afterDelay.sp).toBeLessThan(MCU_CPU_MEMORY_SPEC.mcu_arduino.sramEnd);
+    expect(afterDelay.pcAddress).toBeGreaterThan(MCU_CPU_MEMORY_SPEC.mcu_arduino.flashBase);
+  });
+
+  it('uses 32-bit register width & ARM SRAM stack pointer for STM32 and propagates to FluidSimEngine snapshots', () => {
+    const stmCode = `
+int counter = 0;
+void setup() {
+  pinMode(PC13, OUTPUT);
+}
+void loop() {
+  counter += 1000;
+  digitalWrite(PC13, HIGH);
+}
+`;
+    const mcu = makeComp('u1', 'stm32_nucleo', {
+      properties: {
+        mode: 'firmware',
+        auto_power: true,
+        firmware_revision: 1,
+        uploaded_firmware: stmCode,
+      },
+    });
+    const engine = new FluidSimEngine();
+    const snap = engine.step([mcu], []);
+    const mem = snap.componentStates.u1?.mcuMemory;
+    expect(mem).toBeDefined();
+    expect(mem!.registerWidthBits).toBe(32);
+    expect(mem!.registers).toHaveLength(32);
+    expect(mem!.sp).toBeGreaterThan(0x20000000);
+    expect(mem!.sp).toBeLessThanOrEqual(MCU_CPU_MEMORY_SPEC.stm32_nucleo.sramEnd);
+    expect(mem!.pcAddress).toBeGreaterThanOrEqual(MCU_CPU_MEMORY_SPEC.stm32_nucleo.flashBase);
+    expect(mem!.statusFlags?.I).toBe(true);
+    expect(mem!.statusFlags?.T).toBe(true);
+    expect(mem!.registers![24]).toBe(1000);
+    expect(mem!.changedRegisters?.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Real-Time Memory Viewer (SRAM, Flash, EEPROM Address Spaces)', () => {
+  it('supports EEPROM.write/update/read/length and persists EEPROM across power cycles', () => {
+    const code = `
+#include <EEPROM.h>
+int count = 0x1234;
+int readBack = 0;
+int eeLen = 0;
+void setup() {
+  Serial.begin(115200);
+  eeLen = EEPROM.length();
+  EEPROM.write(4, 0xAB);
+  EEPROM.update(5, 0xCD);
+  EEPROM.update(5, 0xCD);
+  readBack = EEPROM.read(4);
+  Serial.println("EE_OK");
+}
+void loop() {
+  digitalWrite(D13, HIGH);
+}
+`;
+    const coord = new McuCycleCoordinator();
+    coord.syncBoard({
+      id: 'uno_ee',
+      boardType: 'mcu_arduino',
+      firmware: code,
+      revision: 1,
+      autoPower: true,
+    });
+
+    const run1 = coord.stepAll(
+      { uno_ee: { inputVoltages: {}, powered: true } },
+      0.02,
+      20
+    );
+    const snap1 = run1.uno_ee;
+    expect(snap1.vars.eeLen).toBe(1024);
+    expect(snap1.vars.readBack).toBe(0xab);
+    expect(snap1.eepromWrites[4]).toBe(0xab);
+    expect(snap1.eepromWrites[5]).toBe(0xcd);
+    expect(snap1.changedEepromAddrs).toContain(4);
+    expect(snap1.changedEepromAddrs).toContain(5);
+
+    // Power off clears volatile SRAM vars but retains non-volatile EEPROM contents
+    const offSnap = coord.stepAll(
+      { uno_ee: { inputVoltages: {}, powered: false } },
+      0.02,
+      40
+    ).uno_ee;
+    expect(Object.keys(offSnap.vars)).toHaveLength(0);
+    expect(offSnap.eepromWrites[4]).toBe(0xab);
+    expect(offSnap.eepromWrites[5]).toBe(0xcd);
+
+    // Boot a new sketch reading address 4 after power-on -> reads persisted 0xAB
+    const readerSketch = `
+#include <EEPROM.h>
+int restored = 0;
+void setup() {
+  restored = EEPROM.read(4);
+}
+void loop() {}
+`;
+    coord.syncBoard({
+      id: 'uno_ee',
+      boardType: 'mcu_arduino',
+      firmware: readerSketch,
+      revision: 2,
+      patchMode: 'reboot',
+      autoPower: true,
+    });
+    const rebooted = coord.stepAll(
+      { uno_ee: { inputVoltages: {}, powered: true } },
+      0.02,
+      60
+    ).uno_ee;
+    expect(rebooted.vars.restored).toBe(0xab);
+  });
+
+  it('builds accurate SRAM (.data, UART MMIO, SP Stack), Flash (.text, .rodata, PC, 0xFF), and EEPROM windows', () => {
+    const code = `
+int magic = 305419896;
+void setup() {
+  Serial.begin(9600);
+  EEPROM.write(16, 0x5A);
+  Serial.println("MEMTEST");
+}
+void loop() {
+  digitalWrite(PC13, HIGH);
+  delay(50);
+}
+`;
+    const compiled = compileFirmwareArtifacts(code, 'stm32_nucleo');
+    expect(compiled.compileResult.ok).toBe(true);
+    expect(compiled.artifacts).not.toBeNull();
+
+    const mcu = makeComp('stm_mem', 'stm32_nucleo', {
+      properties: {
+        mode: 'firmware',
+        auto_power: true,
+        firmware_revision: 1,
+        uploaded_firmware: code,
+      },
+    });
+    const engine = new FluidSimEngine();
+    const snap = engine.step([mcu], []);
+    const mem = snap.componentStates.stm_mem?.mcuMemory;
+    expect(mem).toBeDefined();
+
+    // 1. Inspect SRAM .data (0x12345678 LE = [0x78, 0x56, 0x34, 0x12] at 0x20000000)
+    const sramDataWin = buildMcuMemoryWindow({
+      boardType: 'stm32_nucleo',
+      region: 'sram',
+      windowStart: MCU_CPU_MEMORY_SPEC.stm32_nucleo.sramBase,
+      windowSize: 256,
+      mcuMemory: mem,
+      artifacts: compiled.artifacts,
+      powered: true,
+    });
+    expect(sramDataWin.addressDigits).toBe(8);
+    expect(sramDataWin.bytes.slice(0, 4)).toEqual([0x78, 0x56, 0x34, 0x12]);
+    expect(sramDataWin.tags.slice(0, 4)).toEqual(['data', 'data', 'data', 'data']);
+    expect(sramDataWin.symbols.some((s) => s.name === 'magic' && s.address === 0x20000000)).toBe(true);
+    expect(sramDataWin.symbols.some((s) => s.name === 'STACK_SP')).toBe(true);
+
+    // Jump to hardware stack top SP
+    const sramStackWin = buildMcuMemoryWindow({
+      boardType: 'stm32_nucleo',
+      region: 'sram',
+      windowStart: sramDataWin.anchors.spAddr,
+      windowSize: 256,
+      mcuMemory: mem,
+      artifacts: compiled.artifacts,
+      powered: true,
+    });
+    const spRelOffset = sramDataWin.anchors.spAddr - sramStackWin.windowStart;
+    expect(sramStackWin.tags[spRelOffset]).toBe('stack');
+
+    // 2. Inspect Flash (.text + PC tag + 0xFF erased unprogrammed cells)
+    const flashWin = buildMcuMemoryWindow({
+      boardType: 'stm32_nucleo',
+      region: 'flash',
+      windowStart: MCU_CPU_MEMORY_SPEC.stm32_nucleo.flashBase,
+      windowSize: 256,
+      mcuMemory: mem,
+      artifacts: compiled.artifacts,
+      powered: true,
+    });
+    expect(flashWin.usedBytes).toBe(compiled.artifacts!.flashImage.length);
+    const pcOffset = flashWin.anchors.pcAddr - flashWin.windowStart;
+    expect(pcOffset).toBeGreaterThanOrEqual(0);
+    expect(flashWin.tags[pcOffset]).toBe('pc');
+    expect(flashWin.bytes[255]).toBe(0xff);
+    expect(flashWin.tags[255]).toBe('empty');
+
+    // 3. Inspect EEPROM (0xFF erased default + 0x5A at 0x0010)
+    const eepromWin = buildMcuMemoryWindow({
+      boardType: 'stm32_nucleo',
+      region: 'eeprom',
+      windowStart: 0x0000,
+      windowSize: 256,
+      mcuMemory: mem,
+      artifacts: compiled.artifacts,
+      powered: true,
+    });
+    expect(eepromWin.regionSizeBytes).toBe(MCU_CPU_MEMORY_SPEC.stm32_nucleo.eepromSizeBytes);
+    expect(eepromWin.bytes[0]).toBe(0xff);
+    expect(eepromWin.tags[0]).toBe('empty');
+    expect(eepromWin.bytes[16]).toBe(0x5a);
+    expect(eepromWin.tags[16]).toBe('eeprom_written');
+    expect(eepromWin.symbols.some((s) => s.address === 16)).toBe(true);
+  });
+});
+
+
 
 
 

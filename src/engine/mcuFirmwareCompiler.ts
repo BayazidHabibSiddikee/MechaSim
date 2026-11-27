@@ -25,8 +25,10 @@ export interface McuVmState {
   waitUntilMs: number;
   booted: boolean;
   revision: number;
+  serialBaud?: number;
   serialBuffer: string;
   consoleLines: string[];
+  eepromWrites?: Record<number, number>;
 }
 
 export interface CompiledMcuProgram {
@@ -1960,15 +1962,21 @@ export function createInitialVmState(revision: number): McuVmState {
     waitUntilMs: 0,
     booted: false,
     revision,
+    serialBaud: 0,
     serialBuffer: '',
     consoleLines: [],
+    eepromWrites: {},
   };
 }
 
 export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
   const profile = BOARD_PROFILES[params.boardType];
   if (!params.powered) {
-    return createInitialVmState(params.revision);
+    const next = createInitialVmState(params.revision);
+    if (params.prevVm?.eepromWrites) {
+      next.eepromWrites = { ...params.prevVm.eepromWrites };
+    }
+    return next;
   }
 
   const prev = params.prevVm;
@@ -1977,6 +1985,7 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
     ? {
         ...createInitialVmState(params.revision),
         booted: true,
+        eepromWrites: prev?.eepromWrites ? { ...prev.eepromWrites } : {},
       }
     : {
         vars: { ...prev.vars },
@@ -1988,8 +1997,10 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         waitUntilMs: prev.waitUntilMs,
         booted: true,
         revision: params.revision,
+        serialBaud: prev.serialBaud ?? 0,
         serialBuffer: prev.serialBuffer,
         consoleLines: [...prev.consoleLines],
+        eepromWrites: prev.eepromWrites ? { ...prev.eepromWrites } : {},
       };
 
   for (const pin of profile.outputPins) {
@@ -2016,8 +2027,8 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         const ts = `[${(simTimeMs / 1000).toFixed(2)}s] ${line}`;
         state.consoleLines.push(ts);
       }
-      if (state.consoleLines.length > 60) {
-        state.consoleLines = state.consoleLines.slice(-60);
+      if (state.consoleLines.length > 250) {
+        state.consoleLines = state.consoleLines.slice(-250);
       }
     }
   };
@@ -2168,6 +2179,8 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
           return Math.round((v / profile.logicVoltage) * profile.adcMax);
         }
         if (fn === 'Serial.begin') {
+          const baud = node.args[0] ? Math.round(toNum(evalExpr(node.args[0]))) : 115200;
+          state.serialBaud = baud > 0 ? baud : 115200;
           return 0;
         }
         if (fn === 'Serial.print' || fn === 'Serial.println') {
@@ -2198,6 +2211,23 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         }
         if (fn === 'abs' && node.args.length >= 1) {
           return Math.abs(toNum(evalExpr(node.args[0])));
+        }
+        if (fn === 'EEPROM.begin' || fn === 'EEPROM.commit') {
+          return 1;
+        }
+        if (fn === 'EEPROM.length') {
+          return 1024;
+        }
+        if (fn === 'EEPROM.read' && node.args.length >= 1) {
+          const addr = Math.max(0, Math.floor(toNum(evalExpr(node.args[0])))) & 0x0fff;
+          return state.eepromWrites?.[addr] ?? 0xff;
+        }
+        if ((fn === 'EEPROM.write' || fn === 'EEPROM.update') && node.args.length >= 2) {
+          const addr = Math.max(0, Math.floor(toNum(evalExpr(node.args[0])))) & 0x0fff;
+          const byteVal = Math.trunc(toNum(evalExpr(node.args[1]))) & 0xff;
+          if (!state.eepromWrites) state.eepromWrites = {};
+          state.eepromWrites[addr] = byteVal;
+          return 0;
         }
         return 0;
       }

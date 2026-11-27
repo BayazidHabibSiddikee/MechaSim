@@ -49,6 +49,10 @@ export type McuWorkerCommand =
       halted: boolean;
     }
   | {
+      type: 'CLEAR_SERIAL';
+      mcuId: string;
+    }
+  | {
       type: 'RESET';
     };
 
@@ -205,6 +209,15 @@ export function createMcuWorkerRuntime(emit: (ev: McuWorkerEvent) => void) {
       }
       case 'SET_HALTED': {
         coordinator.setHalted(cmd.mcuId, cmd.halted);
+        emit({
+          type: 'CYCLE_SNAPSHOT',
+          snapshots: coordinator.getAllSnapshots(),
+          simTimeMs,
+        });
+        break;
+      }
+      case 'CLEAR_SERIAL': {
+        coordinator.clearSerial(cmd.mcuId);
         emit({
           type: 'CYCLE_SNAPSHOT',
           snapshots: coordinator.getAllSnapshots(),

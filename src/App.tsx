@@ -1767,6 +1767,7 @@ export function App() {
           history.updateProperty(compId, 'cpu_halted', halted);
           sim.setMcuHalted(compId, halted);
         }}
+        onClearSerial={(compId) => sim.clearMcuSerial(compId)}
         onClose={() => setMcuEditorCompId(null)}
       />
       <SettingsModal

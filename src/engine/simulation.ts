@@ -503,6 +503,16 @@ export class FluidSimEngine {
     return this.buildSnapshot(connStates);
   }
 
+  clearMcuSerial(mcuId: string): void {
+    const st = this.states[mcuId];
+    if (!st) return;
+    st.mcuConsole = [];
+    if (st.mcuMemory) {
+      st.mcuMemory.consoleLines = [];
+      st.mcuMemory.serialBuffer = '';
+    }
+  }
+
   private buildSnapshot(connStates: SimulationSnapshot['connectionStates']): SimulationSnapshot {
     // Shallow-clone state objects so React consumers always get immutable snapshots
     const snapshotStates: Record<string, ComponentSimState> = {};
@@ -534,11 +544,21 @@ export class FluidSimEngine {
               pinModes: st.mcuMemory.pinModes ? { ...st.mcuMemory.pinModes } : undefined,
               vars: st.mcuMemory.vars ? { ...st.mcuMemory.vars } : undefined,
               pc: st.mcuMemory.pc,
+              pcAddress: st.mcuMemory.pcAddress,
+              sp: st.mcuMemory.sp,
+              sramEnd: st.mcuMemory.sramEnd,
+              registerWidthBits: st.mcuMemory.registerWidthBits,
+              registers: st.mcuMemory.registers ? [...st.mcuMemory.registers] : undefined,
+              statusFlags: st.mcuMemory.statusFlags ? { ...st.mcuMemory.statusFlags } : undefined,
+              changedRegisters: st.mcuMemory.changedRegisters ? [...st.mcuMemory.changedRegisters] : undefined,
+              eepromWrites: st.mcuMemory.eepromWrites ? { ...st.mcuMemory.eepromWrites } : undefined,
+              changedEepromAddrs: st.mcuMemory.changedEepromAddrs ? [...st.mcuMemory.changedEepromAddrs] : undefined,
               setupDone: st.mcuMemory.setupDone,
               waitUntilMs: st.mcuMemory.waitUntilMs,
               waitRemainingMs: st.mcuMemory.waitRemainingMs,
               booted: st.mcuMemory.booted,
               revision: st.mcuMemory.revision,
+              serialBaud: st.mcuMemory.serialBaud,
               serialBuffer: st.mcuMemory.serialBuffer,
               consoleLines: st.mcuMemory.consoleLines ? [...st.mcuMemory.consoleLines] : undefined,
               cycleCount: st.mcuMemory.cycleCount,

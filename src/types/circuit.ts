@@ -69,6 +69,17 @@ export interface CircuitData {
   connections: CircuitConnection[];
 }
 
+export interface CpuStatusFlags {
+  I: boolean; // Global Interrupt Enable
+  T: boolean; // Transfer / Bit Copy
+  H: boolean; // Half Carry
+  S: boolean; // Sign (N ^ V)
+  V: boolean; // Two's Complement Overflow
+  N: boolean; // Negative
+  Z: boolean; // Zero
+  C: boolean; // Carry
+}
+
 export interface ComponentSimState {
   /** Normalized cylinder extension 0..1 */
   position?: number;
@@ -158,11 +169,21 @@ export interface ComponentSimState {
     pinModes?: Record<string, 'INPUT' | 'INPUT_PULLUP' | 'OUTPUT'>;
     vars?: Record<string, number | boolean | string>;
     pc?: number;
+    pcAddress?: number;
+    sp?: number;
+    sramEnd?: number;
+    registerWidthBits?: 8 | 32;
+    registers?: number[];
+    statusFlags?: CpuStatusFlags;
+    changedRegisters?: number[];
+    eepromWrites?: Record<number, number>;
+    changedEepromAddrs?: number[];
     setupDone?: boolean;
     waitUntilMs?: number;
     waitRemainingMs?: number;
     booted?: boolean;
     revision?: number;
+    serialBaud?: number;
     serialBuffer?: string;
     consoleLines?: string[];
     cycleCount?: number;
