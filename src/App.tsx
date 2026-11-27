@@ -1482,6 +1482,7 @@ export function App() {
                 onDelete={handleDeleteSelected}
                 onUpdateCadModel={fs.updateCadModel}
                 onDeleteCadModel={fs.deleteNode}
+                onUpdateConnection={history.updateConnection}
               />
             </aside>
           </>

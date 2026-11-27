@@ -641,5 +641,12 @@ export function useHistoryManager({
     toggleActuation,
     duplicateComp,
     changeComponentType,
+    updateConnection,
   };
+
+  function updateConnection(connId: string, patch: Partial<Pick<CircuitConnection, 'diameter_mm' | 'length_m'>>) {
+    const { components: curComps, connections: curConns } = presentRef.current;
+    const nextConns = curConns.map((c) => (c.id === connId ? { ...c, ...patch } : c));
+    commit({ components: curComps, connections: nextConns });
+  }
 }
