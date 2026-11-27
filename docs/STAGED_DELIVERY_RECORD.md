@@ -52,7 +52,7 @@
 - `package-lock.json` (generated & tracked authoritative npm lockfile)
 - `.gitignore` (Playwright report/cache output directories ignored)
 - `playwright.config.ts` (`forbidOnly`, `workers`, `screenshot: 'only-on-failure'`, `webServer.timeout: 60_000`, `--enable-unsafe-swiftshader`, explicit `viewport: { width: 1440, height: 900 }` placed after `...devices['Desktop Chrome']` so Desktop Chrome's `1280x720` default does not override it)
-- `.github/workflows/ci.yml` (`npm ci`, `npm run lint`, `npm test`, `npm run build`, `npx playwright install --with-deps chromium`, `npm run test:e2e`, matrix-unique failure artifacts)
+- `.github/workflows/ci.yml` (`matrix.node-version: ['22.x', '24.x']`, `npm ci`, `npm run lint`, `npm test`, `npm run build`, `npx playwright install --with-deps chromium`, `npm run test:e2e`, matrix-unique failure artifacts)
 - `src/__tests__/parametricGeometry3D.test.ts` (expanded)
 - `src/__tests__/portMapping3D.test.ts` (expanded)
 - `src/__tests__/electricalSolver.test.ts` (expanded)
@@ -62,7 +62,7 @@
 ### Engineering Decisions
 1. **Branch-Only Backup (`backup/main-baseline`):** Created `backup/main-baseline` as a Git branch at `main` (`813bb681043f08613fd85796bd920f97db24cdde`) rather than creating both a branch and tag of the same name, avoiding ambiguous refname warnings.
 2. **Authoritative Lockfile (`package-lock.json` vs `bun.lock`):** Committed `package-lock.json` because both `install.sh` and `.github/workflows/ci.yml` run `npm` (`npm ci` / `cache: npm`) and `bun` is not part of the active runtime/CI toolchain. `bun.lock` remains tracked in the repo as a legacy artifact superseded by `package-lock.json`.
-3. **Node 20.x Matrix Compatibility (`@axe-core/playwright@~4.13.0`):** `@axe-core/playwright@4.14.x` requires `node >= 22.12.0`, which would break the `node-version: [20.x, 22.x]` matrix in `.github/workflows/ci.yml`. Pinning `~4.13.0` avoids `EBADENGINE` failures across both CI legs while providing full Playwright accessibility auditing.
+3. **CI Node Matrix Alignment (`['22.x', '24.x']` for `vitest@5.1.2`):** Initial M1 configured `node-version: [20.x, 22.x]` and pinned `@axe-core/playwright@~4.13.0` (`engines: undefined`), overlooking that `main`'s `package.json` already specifies `"vitest": "^5.1.1"` (resolved to `vitest@5.1.2` in `package-lock.json`), whose `engines.node` is `^22.12.0 || ^24.0.0 || >=26.0.0` and whose compiled bundles invoke Node 21+/22+ APIs (`Object.groupBy`, `Promise.withResolvers`, `module.findPackageJSON`). Additionally, `@tailwindcss/oxide-wasm32-wasi@4.3.5` requires `^20.19.0 || ^22.13.0 || >=23.5.0`. Updating `.github/workflows/ci.yml` `matrix.node-version` from `[20.x, 22.x]` to `['22.x', '24.x']` satisfies all `122/122` `engines.node` declarations in `package-lock.json` (on Node `22.14+`/`22.21+` and `24.x`, including `vitest@5.1.2`, `vite@6.4.6`, `@playwright/test@1.65.1`, `@axe-core/playwright@4.13.0`, and `@tailwindcss/oxide-wasm32-wasi@4.3.5`) while preserving `main`'s `vitest@^5.1.1` stack intact per R4.
 4. **Executable Mode Bits (`install.sh`, `run.sh`):** Preserved `100755` without modifying script contents, reversing the accidental permission strip in commit `e9e11eb`.
 5. **No Production Source Edits in M1:** Left `src/engine/**`, `src/core/**`, `src/components/**`, `src/symbols/**`, `src/App.tsx`, and `e2e/smoke.spec.ts` untouched; documented discovered solver/component/UI edge cases (`portMapping.ts` NaN guards, `componentBuilders.ts:2292` OLED `document.createElement('canvas')`, `electricalSolver.ts` chord/`current_source`/`GND_BUS`, `networkSolver.ts:347` single-port bleed, `src/App.tsx:875-1075` `1280x720` header toolbar overflow) for M2/M4.
 6. **Playwright `Desktop Chrome` Viewport Override (`playwright.config.ts`):** Initial `npm run test:e2e` failed at `e2e/smoke.spec.ts:32` because `...devices['Desktop Chrome']` silently overrode top-level `use.viewport` (`1440x900`) to `1280x720`, exposing the `src/App.tsx:875-1075` header toolbar overlap at `1280px`. Overriding `viewport: { width: 1440, height: 900 }` inside `projects[0].use` after `...devices['Desktop Chrome']` restores the intended `1440x900` desktop viewport cleanly while logging the `1280px` responsive overflow defect for M4.
@@ -86,18 +86,24 @@
   - `treats internal_leakage 0, negative, and NaN as zero bleed while decaying on positive internal_leakage and fault_mode leak`.
 
 ### Commands Executed & Actual Results
-All 5 verification commands executed sequentially after final M1 edits on branch `prod/release-readiness`:
-1. `npm ci` -> **exit 0** (`added 149 packages, and audited 156 packages in 2s`, `found 0 vulnerabilities`)
-2. `npm run lint` (`tsc --noEmit`) -> **exit 0**
-3. `npm test` (`vitest run`) -> **exit 0** (`Test Files 18 passed (18)`, `Tests 153 passed (153)`, `Duration 1.91s`)
+Verification commands executed sequentially on branch `prod/release-readiness` after updating `.github/workflows/ci.yml` (and re-verified clean after the final `docs/STAGED_DELIVERY_RECORD.md` edit):
+1. `.github/workflows/ci.yml` YAML validation (`python3 -c "import yaml; ..."`): **exit 0** (`YAML valid; matrix: {'node-version': ['22.x', '24.x']}`)
+2. `package-lock.json` `engines.node` audit across all 227 package entries (122 with `engines.node`): **exit 0**
+   - Node `20.19.0`: `121/122` compatible; `1` incompatible (`node_modules/vitest@5.1.2 (^22.12.0 || ^24.0.0 || >=26.0.0)`)
+   - Node `22.14.0`: `122/122` compatible; `0` incompatible
+   - Node `22.21.0`: `122/122` compatible; `0` incompatible
+   - Node `24.0.0`: `122/122` compatible; `0` incompatible
+3. `npm run lint` (`tsc --noEmit`) -> **exit 0**
+4. `npm test` (`vitest run`) -> **exit 0** (`Test Files 18 passed (18)`, `Tests 153 passed (153)`, `Duration 1.34s`)
    - `src/__tests__/parametricGeometry3D.test.ts`: `9 passed (9)`
    - `src/__tests__/portMapping3D.test.ts`: `9 passed (9)` (including all 109 `SYMBOL_LIST` symbols)
    - `src/__tests__/electricalSolver.test.ts`: `11 passed (11)`
    - `src/__tests__/auditFixesAnd3D.test.ts`: `13 passed (13)`
-4. `npm run build` (`vite build`) -> **exit 0** (`2282 modules transformed`, `built in 3.52s`; `dist/index.html 1.29 kB`, `dist/assets/index-B6ruVWk5.css 68.94 kB`, `dist/assets/index-fkMw57mh.js 2,444.59 kB`)
-5. `npm run test:e2e` (`playwright test`) -> **exit 0** (`3 passed (11.5s)` in headless Chromium with SwiftShader WebGL)
+5. `npm run build` (`vite build`) -> **exit 0** (`2282 modules transformed`, `built in 3.58s`; `dist/index.html 1.29 kB`, `dist/assets/index-B6ruVWk5.css 68.94 kB`, `dist/assets/index-fkMw57mh.js 2,444.59 kB`)
+6. `npm run test:e2e` (`playwright test`) -> **exit 0** (`3 passed (11.4s)` in headless Chromium with SwiftShader WebGL)
 
 ### Remaining Risks & Limitations
+- `install.sh` enforces a Node `>=20` runtime/build floor (`NODE_MAJOR -lt 20`), which suffices for `npm run lint` and `vite build` (`vite@6.4.6` accepts `^20.0.0`, `@tailwindcss/oxide-wasm32-wasi` accepts `^20.19.0`), whereas running the test suite (`npm test` / `vitest@5.1.2`) requires Node `^22.12.0 || ^24.0.0 || >=26.0.0` (`22.14+` for `module.findPackageJSON` automocking). This gap between `install.sh` (`>=20`) and `vitest@5.1.2` (`22.x`/`24.x`/`>=26.0.0`) is documented for M5 installer alignment.
 - `src/App.tsx:875-1075` header toolbar overflows horizontally at `1280x720` (`hidden md:flex` controls overlap `Split`/`3D Twin`/`PLC`), requiring responsive layout fixes in M4 before supporting `1280px` desktop/laptop viewports.
 - `tsconfig.json` includes `["src"]` only, so `npm run lint` (`tsc --noEmit`) does not typecheck `playwright.config.ts` or `e2e/*.ts` (queued for `E2E_TRACK` / `tsconfig.e2e.json`).
 - `bun.lock` is superseded by `package-lock.json` and no longer synced to `package.json`.
