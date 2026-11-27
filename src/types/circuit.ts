@@ -102,6 +102,10 @@ export interface ComponentSimState {
   /** Directional valve state: 0 = neutral, 1 = actuated (+1), -1 = reverse (-1 for 4/3, 5/3) */
   valvePos?: number;
   actuated?: boolean;
+  /** Built-in valve on-delay/off-delay or time-delay valve accumulator telemetry (seconds) */
+  valveTimerAcc?: number;
+  valveTimerPreset?: number;
+  valveTimerActive?: boolean;
   /** Relief / check valve open state */
   open?: boolean;
   /** Motor rotation state */
@@ -190,7 +194,7 @@ export interface ComponentSimState {
     instructionCount?: number;
     lastStepCycles?: number;
     cyclesPerSec?: number;
-    phase?: 'UNPOWERED' | 'SETUP' | 'FETCH_EXEC' | 'DELAY_WAIT' | 'HALTED' | 'FAULT';
+    phase?: 'UNPOWERED' | 'RESET' | 'SETUP' | 'FETCH_EXEC' | 'DELAY_WAIT' | 'HALTED' | 'FAULT';
     segment?: 'SETUP' | 'LOOP';
     lastInstrText?: string;
     halted?: boolean;

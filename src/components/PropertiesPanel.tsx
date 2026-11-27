@@ -5,6 +5,7 @@ import {
   getAvailableFaultsForComponent,
   getComponentFaultMode,
 } from '../engine/faultSimulation';
+import { parseComponentTags } from '../utils/componentTags';
 import {
   CadKinematicLink,
   CadMaterialFinish,
@@ -30,8 +31,10 @@ import {
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
+  TIME_DELAY_VALVE_TYPES,
   VOLTAGE_SOURCE_TYPES,
   isActuatable,
+  resolveValveOperators,
 } from '../symbols/catalog';
 import { getMcuBoardSpec } from '../engine/mcuEngine';
 import {
@@ -519,11 +522,41 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                         : 'Neutral'
                   }
                 />
+                {simState.valveTimerPreset !== undefined && (
+                  <LiveRow
+                    label="Timer Progress"
+                    value={`${(simState.valveTimerAcc ?? 0).toFixed(2)} / ${simState.valveTimerPreset.toFixed(2)} s${simState.valveTimerActive ? ' (Counting)' : ''}`}
+                  />
+                )}
                 <LiveRow label="Port P" value={`${(simState.portPressures.P ?? 0).toFixed(1)} bar`} />
                 <LiveRow label="Port A" value={`${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
                 {simState.portPressures.B !== undefined && (
                   <LiveRow label="Port B" value={`${(simState.portPressures.B ?? 0).toFixed(1)} bar`} />
                 )}
+                <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
+              </>
+            )}
+            {TIME_DELAY_VALVE_TYPES.has(component.type) && (
+              <>
+                <LiveRow
+                  label="Valve State"
+                  value={simState.valvePos === 1 ? 'Actuated (Z Shifted)' : 'Resting (Spring)'}
+                />
+                <LiveRow
+                  label="Timer Chamber"
+                  value={`${(simState.valveTimerAcc ?? 0).toFixed(2)} / ${(simState.valveTimerPreset ?? Number(props.delay_s ?? 2.0)).toFixed(2)} s${simState.valveTimerActive ? ' (Charging)' : ''}`}
+                />
+                <LiveRow label="Pilot Z" value={`${(simState.portPressures.Z ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Port P" value={`${(simState.portPressures.P ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Port A" value={`${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
+              </>
+            )}
+            {component.type === 'sequence_valve' && (
+              <>
+                <LiveRow label="Inlet P" value={`${(simState.portPressures.P ?? simState.pressureA ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Outlet A" value={`${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Sequence State" value={simState.open ? 'Open (Above Set)' : 'Closed (Holding)'} />
                 <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
               </>
             )}
@@ -834,6 +867,25 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
           />
         </FieldRow>
+        <FieldRow label="Custom Tags">
+          <input
+            type="text"
+            value={String(props.custom_tags ?? '')}
+            placeholder="e.g. safety, clamp, line-a"
+            aria-label="Custom Tags"
+            onChange={(e) => onUpdateProperty(component.id, 'custom_tags', e.target.value)}
+            className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+          />
+          {(() => {
+            const customTagList = parseComponentTags(props.custom_tags);
+            if (customTagList.length === 0) return null;
+            return (
+              <div className="text-[10.5px] font-mono text-[var(--fs-text-3)] truncate pt-0.5">
+                {customTagList.join(' · ')}
+              </div>
+            );
+          })()}
+        </FieldRow>
         <div className="grid grid-cols-2 gap-2">
           <NumberRow
             label="X"
@@ -1045,53 +1097,162 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           );
         })()}
 
-        {DIRECTIONAL_VALVE_TYPES.has(component.type) && (
-          <>
-            <FieldRow label="Solenoid A Tag (Extend)">
-              <input
-                type="text"
-                value={String(props.solenoid_a ?? '')}
-                placeholder="e.g. Y1"
-                onChange={(e) => onUpdateProperty(component.id, 'solenoid_a', e.target.value)}
-                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-              />
-            </FieldRow>
-            {(THREE_POS_VALVE_TYPES.has(component.type) || BISTABLE_VALVE_TYPES.has(component.type)) && (
-              <FieldRow label="Solenoid B Tag (Retract)">
-                <input
-                  type="text"
-                  value={String(props.solenoid_b ?? '')}
-                  placeholder="e.g. Y2"
-                  onChange={(e) => onUpdateProperty(component.id, 'solenoid_b', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                />
-              </FieldRow>
-            )}
-            <div className="grid grid-cols-2 gap-2">
-              <FieldRow label="PLC Out A">
-                <select
-                  aria-label="PLC Out A"
-                  value={String(props.plc_output ?? '')}
-                  onChange={(e) => onUpdateProperty(component.id, 'plc_output', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                >
-                  <option value="">Auto (Q0.0)</option>
-                  {PLC_DO_CHANNELS.map((pin) => (
-                    <option key={pin} value={pin}>
-                      {pin}
-                    </option>
-                  ))}
-                </select>
-              </FieldRow>
-              {(THREE_POS_VALVE_TYPES.has(component.type) || BISTABLE_VALVE_TYPES.has(component.type)) && (
-                <FieldRow label="PLC Out B">
+        {DIRECTIONAL_VALVE_TYPES.has(component.type) && (() => {
+          const ops = resolveValveOperators(component);
+          const showSolenoidA =
+            ops.leftOp === 'solenoid' || ops.leftOp === 'solenoid_pilot' || ops.leftOp === 'pilot_fluid';
+          const showSolenoidB = ops.is3Pos || ops.hasRightActuator || BISTABLE_VALVE_TYPES.has(component.type);
+          const usesLeftRoller = ops.leftOp === 'roller' || ops.leftOp === 'idle_roller';
+          const usesRightRoller = ops.rightOp === 'roller' || ops.rightOp === 'idle_roller';
+          return (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <FieldRow label="Left Operator">
                   <select
-                    aria-label="PLC Out B"
-                    value={String(props.plc_output_b ?? '')}
-                    onChange={(e) => onUpdateProperty(component.id, 'plc_output_b', e.target.value)}
+                    aria-label="Left Operator"
+                    value={ops.leftOp}
+                    onChange={(e) => onUpdateProperty(component.id, 'left_operator', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  >
+                    <option value="solenoid">Solenoid Coil</option>
+                    <option value="solenoid_pilot">Solenoid + Pilot</option>
+                    <option value="pushbutton">Pushbutton (Momentary)</option>
+                    <option value="lever">Hand Lever</option>
+                    <option value="detent">Lever w/ Detent</option>
+                    <option value="pedal">Foot Pedal</option>
+                    <option value="roller">Roller Lever Cam</option>
+                    <option value="idle_roller">Idle-Return Roller</option>
+                    <option value="pilot_fluid">Pneumatic / Fluid Pilot</option>
+                    <option value="none">None</option>
+                  </select>
+                </FieldRow>
+
+                <FieldRow label="Right Operator / Return">
+                  <select
+                    aria-label="Right Operator / Return"
+                    value={ops.rightOp}
+                    onChange={(e) => onUpdateProperty(component.id, 'right_operator', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  >
+                    <option value="spring">Spring Return</option>
+                    <option value="spring_center">Spring Centered</option>
+                    <option value="detent">Detent Latch</option>
+                    <option value="solenoid">Solenoid Coil</option>
+                    <option value="solenoid_pilot">Solenoid + Pilot</option>
+                    <option value="pilot_fluid">Pneumatic / Fluid Pilot</option>
+                    <option value="pushbutton">Pushbutton</option>
+                    <option value="lever">Hand Lever</option>
+                    <option value="roller">Roller Lever Cam</option>
+                    <option value="idle_roller">Idle-Return Roller</option>
+                    <option value="none">None (Bistable Hold)</option>
+                  </select>
+                </FieldRow>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <FieldRow label="Valve Timer Mode">
+                  <select
+                    aria-label="Valve Timer Mode"
+                    value={ops.timerMode}
+                    onChange={(e) => onUpdateProperty(component.id, 'timer_mode', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  >
+                    <option value="none">None (Instant)</option>
+                    <option value="on_delay">On-Delay (TON)</option>
+                    <option value="off_delay">Off-Delay (TOF)</option>
+                  </select>
+                </FieldRow>
+
+                {ops.timerMode !== 'none' && (
+                  <NumberRow
+                    label="Timer Delay (s)"
+                    value={ops.timerDelayS}
+                    min={0.1}
+                    max={60}
+                    step={0.1}
+                    onChange={(v) => onUpdateProperty(component.id, 'timer_delay_s', v)}
+                  />
+                )}
+              </div>
+
+              {(usesLeftRoller || usesRightRoller) && (
+                <div className="p-2 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] space-y-2">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Mechanical Roller / Cam Target
+                  </div>
+                  <FieldRow label="Coupled Cylinder Name">
+                    <input
+                      type="text"
+                      value={String(props.cylinder_tag ?? '')}
+                      placeholder="Auto / e.g. Double Cyl"
+                      onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
+                      className="w-full bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                    />
+                  </FieldRow>
+                  <div className="grid grid-cols-2 gap-2">
+                    {usesLeftRoller && (
+                      <NumberRow
+                        label="Left Trigger (mm)"
+                        value={Number(props.trigger_pos ?? 180)}
+                        min={0}
+                        max={2000}
+                        step={5}
+                        onChange={(v) => onUpdateProperty(component.id, 'trigger_pos', v)}
+                      />
+                    )}
+                    {usesRightRoller && (
+                      <NumberRow
+                        label="Right Trigger (mm)"
+                        value={Number(props.trigger_pos_b ?? 5)}
+                        min={0}
+                        max={2000}
+                        step={5}
+                        onChange={(v) => onUpdateProperty(component.id, 'trigger_pos_b', v)}
+                      />
+                    )}
+                    <NumberRow
+                      label="Cam Tol (±mm)"
+                      value={Number(props.tolerance ?? 12)}
+                      min={1}
+                      max={100}
+                      step={1}
+                      onChange={(v) => onUpdateProperty(component.id, 'tolerance', v)}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {showSolenoidA && (
+                <FieldRow label="Solenoid A Tag (Extend)">
+                  <input
+                    type="text"
+                    value={String(props.solenoid_a ?? '')}
+                    placeholder="e.g. Y1"
+                    onChange={(e) => onUpdateProperty(component.id, 'solenoid_a', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </FieldRow>
+              )}
+              {showSolenoidB && (
+                <FieldRow label="Solenoid B Tag (Retract)">
+                  <input
+                    type="text"
+                    value={String(props.solenoid_b ?? '')}
+                    placeholder="e.g. Y2"
+                    onChange={(e) => onUpdateProperty(component.id, 'solenoid_b', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </FieldRow>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <FieldRow label="PLC Out A">
+                  <select
+                    aria-label="PLC Out A"
+                    value={String(props.plc_output ?? '')}
+                    onChange={(e) => onUpdateProperty(component.id, 'plc_output', e.target.value)}
                     className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   >
-                    <option value="">Auto (Q0.1)</option>
+                    <option value="">Auto (Q0.0)</option>
                     {PLC_DO_CHANNELS.map((pin) => (
                       <option key={pin} value={pin}>
                         {pin}
@@ -1099,22 +1260,68 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     ))}
                   </select>
                 </FieldRow>
+                {showSolenoidB && (
+                  <FieldRow label="PLC Out B">
+                    <select
+                      aria-label="PLC Out B"
+                      value={String(props.plc_output_b ?? '')}
+                      onChange={(e) => onUpdateProperty(component.id, 'plc_output_b', e.target.value)}
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                    >
+                      <option value="">Auto (Q0.1)</option>
+                      {PLC_DO_CHANNELS.map((pin) => (
+                        <option key={pin} value={pin}>
+                          {pin}
+                        </option>
+                      ))}
+                    </select>
+                  </FieldRow>
+                )}
+              </div>
+              <NumberRow
+                label="Rated Flow Capacity (L/min)"
+                value={Number(props.flow_max ?? 60)}
+                min={5}
+                max={600}
+                step={5}
+                onChange={(v) => onUpdateProperty(component.id, 'flow_max', v)}
+              />
+              {THREE_POS_VALVE_TYPES.has(component.type) && (
+                <FieldRow label="Center Configuration">
+                  <select
+                    value={String(props.center_type ?? 'closed')}
+                    onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  >
+                    <option value="closed">Closed Center (All Blocked)</option>
+                    <option value="open">Open Center (P, A, B → T)</option>
+                    <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
+                    <option value="float">Float Center (P Blocked, A/B → T)</option>
+                  </select>
+                </FieldRow>
               )}
-            </div>
-            {THREE_POS_VALVE_TYPES.has(component.type) && (
-              <FieldRow label="Center Configuration">
-                <select
-                  value={String(props.center_type ?? 'closed')}
-                  onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                >
-                  <option value="closed">Closed Center (All Blocked)</option>
-                  <option value="open">Open Center (P, A, B → T)</option>
-                  <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
-                  <option value="float">Float Center (P Blocked, A/B → T)</option>
-                </select>
-              </FieldRow>
-            )}
+            </>
+          );
+        })()}
+
+        {TIME_DELAY_VALVE_TYPES.has(component.type) && (
+          <>
+            <NumberRow
+              label="Delay Time (s)"
+              value={Number(props.delay_s ?? 2.0)}
+              min={0.1}
+              max={60}
+              step={0.1}
+              onChange={(v) => onUpdateProperty(component.id, 'delay_s', v)}
+            />
+            <NumberRow
+              label="Pilot Threshold Z (bar)"
+              value={Number(props.pilot_pressure ?? 1.5)}
+              min={0.2}
+              max={20}
+              step={0.2}
+              onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
+            />
           </>
         )}
 
@@ -1140,6 +1347,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         )}
 
         {(component.type === 'relief_valve' ||
+          component.type === 'sequence_valve' ||
           component.type === 'pressure_reducer' ||
           component.type === 'air_service_unit' ||
           component.type === 'pressure_switch') && (
@@ -3159,8 +3367,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               LIMIT_SWITCH_TYPES.has(component.type) ||
               INDUSTRIAL_SENSOR_TYPES.has(component.type) ||
               DIRECTIONAL_VALVE_TYPES.has(component.type) ||
+              TIME_DELAY_VALVE_TYPES.has(component.type) ||
               MCU_TYPES.has(component.type) ||
               component.type === 'relief_valve' ||
+              component.type === 'sequence_valve' ||
               component.type === 'pressure_reducer' ||
               component.type === 'air_service_unit' ||
               component.type === 'check_valve' ||

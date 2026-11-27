@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   FILE_SYSTEM_ADDONS,
+  HEAT_MAP_ELEC_CURRENT_MAX,
+  HEAT_MAP_ELEC_CURRENT_MIN,
+  HEAT_MAP_HYD_PRESSURE_MAX,
+  HEAT_MAP_HYD_PRESSURE_MIN,
+  HEAT_MAP_PNEU_PRESSURE_MAX,
+  HEAT_MAP_PNEU_PRESSURE_MIN,
   LEFT_PANEL_DEFAULT,
   LEFT_PANEL_MAX,
   LEFT_PANEL_MIN,
@@ -11,6 +17,7 @@ import {
   buildAcceptStringFromAddons,
   clampPanelWidth,
   createDefaultEnabledAddons,
+  createDefaultHeatMapConfig,
   createDefaultWorkspaceSettings,
   createProjectSnapshot,
   deleteProjectSnapshot,
@@ -179,5 +186,61 @@ Name=P1
     const afterDelete = deleteProjectSnapshot(snaps[0].id);
     expect(afterDelete).toHaveLength(4);
     expect(afterDelete[0].label).toBe('Snap 6');
+  });
+
+  it('sanitizes, clamps, and persists Heat Map sensitivity and custom thresholds', () => {
+    installMockWindowStorage();
+
+    const hmDefaults = createDefaultHeatMapConfig();
+    expect(hmDefaults).toEqual({
+      sensitivity: 'medium',
+      hydraulicPressureRefBar: 60,
+      pneumaticPressureRefBar: 3.5,
+      electricalCurrentRefA: 4.0,
+    });
+
+    const sanitized = sanitizeWorkspaceSettings({
+      heatMap: {
+        sensitivity: 'ultra_invalid' as unknown as 'medium',
+        hydraulicPressureRefBar: 9999,
+        pneumaticPressureRefBar: 0.01,
+        electricalCurrentRefA: Number.NaN,
+      },
+    });
+    expect(sanitized.heatMap.sensitivity).toBe('medium');
+    expect(sanitized.heatMap.hydraulicPressureRefBar).toBe(HEAT_MAP_HYD_PRESSURE_MAX);
+    expect(sanitized.heatMap.pneumaticPressureRefBar).toBe(HEAT_MAP_PNEU_PRESSURE_MIN);
+    expect(sanitized.heatMap.electricalCurrentRefA).toBe(4.0);
+
+    const tooLowHyd = sanitizeWorkspaceSettings({
+      heatMap: {
+        sensitivity: 'high',
+        hydraulicPressureRefBar: 1,
+        pneumaticPressureRefBar: 999,
+        electricalCurrentRefA: 999,
+      },
+    });
+    expect(tooLowHyd.heatMap.sensitivity).toBe('high');
+    expect(tooLowHyd.heatMap.hydraulicPressureRefBar).toBe(HEAT_MAP_HYD_PRESSURE_MIN);
+    expect(tooLowHyd.heatMap.pneumaticPressureRefBar).toBe(HEAT_MAP_PNEU_PRESSURE_MAX);
+    expect(tooLowHyd.heatMap.electricalCurrentRefA).toBe(HEAT_MAP_ELEC_CURRENT_MAX);
+
+    const base = createDefaultWorkspaceSettings();
+    saveWorkspaceSettings({
+      ...base,
+      heatMap: {
+        sensitivity: 'low',
+        hydraulicPressureRefBar: 90,
+        pneumaticPressureRefBar: 5.0,
+        electricalCurrentRefA: 8.5,
+      },
+    });
+    const loaded = loadWorkspaceSettings();
+    expect(loaded.heatMap).toEqual({
+      sensitivity: 'low',
+      hydraulicPressureRefBar: 90,
+      pneumaticPressureRefBar: 5.0,
+      electricalCurrentRefA: 8.5,
+    });
   });
 });

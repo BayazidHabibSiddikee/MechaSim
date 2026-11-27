@@ -140,7 +140,7 @@ export function useMcuParallelSimulator({
         const st = snap.componentStates[c.id];
         if (!spec || !st) continue;
         const inputVoltages: Record<string, number> = {};
-        for (const pin of spec.inputPins) {
+        for (const pin of spec.gpioPins) {
           inputVoltages[pin] = st.portVoltages?.[pin] ?? (st.plcInputs?.[pin] ? spec.logicVoltage : 0);
         }
         inputsByMcu[c.id] = {

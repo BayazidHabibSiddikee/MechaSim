@@ -35,6 +35,7 @@ import {
   AudioWaveform,
   BookOpen,
   ClipboardList,
+  Flame,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -107,6 +108,7 @@ import { SimulationScope } from './components/SimulationScope';
 import { AutomationRoadmapModal } from './components/AutomationRoadmapModal';
 import { LearnBookModal } from './components/LearnBookModal';
 import { PartsListModal } from './components/PartsListModal';
+import { HeatMapFocus } from './utils/heatMap';
 
 function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
   if (fallbackMode === 'master') return 'all';
@@ -149,6 +151,8 @@ export function App() {
   const [viewMode, setViewMode] = useState<'2d' | 'split' | '3d' | 'plc'>('2d');
   const [graphOpen, setGraphOpen] = useState(true);
   const [scopeOpen, setScopeOpen] = useState(false);
+  const [heatMapEnabled, setHeatMapEnabled] = useState(false);
+  const [heatMapFocus, setHeatMapFocus] = useState<HeatMapFocus>('all');
   const [scopeProbes, setScopeProbes] = useState<ScopeProbeMarker[]>([]);
   const [lastSnappedProbeEvent, setLastSnappedProbeEvent] = useState<{
     probeId: string;
@@ -820,6 +824,7 @@ export function App() {
         else if (k === 'x') setActiveTool('delete');
         else if (k === 'a') setActiveTool('toggle');
         else if (k === 'g') setSnapToGrid((s) => !s);
+        else if (k === 'h') setHeatMapEnabled((v) => !v);
         else if (k === 'r') handleRotateSelected();
         else if (e.key === 'Delete' || e.key === 'Backspace') handleDeleteSelected();
         else if (e.key === 'Escape') {
@@ -1065,6 +1070,21 @@ export function App() {
             <span>Scope</span>
           </button>
 
+          <button
+            type="button"
+            aria-pressed={heatMapEnabled}
+            onClick={() => setHeatMapEnabled((v) => !v)}
+            title="Toggle 2D Heat Map bottleneck overlay (H)"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              heatMapEnabled
+                ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                : 'bg-[var(--fs-elevated)] border-transparent text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>Heat Map</span>
+          </button>
+
           <ToolbarIconBtn
             icon={soundEnabled ? Volume2 : VolumeX}
             title={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
@@ -1141,6 +1161,14 @@ export function App() {
                     sensorTemplates={sensorTemplates}
                     onUpdateSensorTemplate={handleUpdateSensorTemplate}
                     onOpenRoadmap={() => setRoadmapOpen(true)}
+                    circuitComponents={components}
+                    selectedComponentId={selectedCompId}
+                    onSelectComponent={(compId) => {
+                      selectSingleComp(compId);
+                      setSelectedConnId(null);
+                      fs.setSelectedCadId(null);
+                      setActiveTool('select');
+                    }}
                   />
                 </div>
               ) : (
@@ -1329,6 +1357,11 @@ export function App() {
                     onRemoveProbe={handleRemoveProbe}
                     onAddProbeOnConn={handleAddProbeOnConn}
                     onCycleProbeMetric={handleCycleProbeMetric}
+                    heatMapEnabled={heatMapEnabled}
+                    heatMapFocus={heatMapFocus}
+                    heatMapConfig={settings.heatMap}
+                    onToggleHeatMap={() => setHeatMapEnabled((v) => !v)}
+                    onChangeHeatMapFocus={setHeatMapFocus}
                     validationResults={validation.validationResults}
                   />
                 </div>

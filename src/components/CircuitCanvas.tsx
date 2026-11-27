@@ -3,6 +3,7 @@ import {
   Copy,
   Cpu,
   FileCode2,
+  Flame,
   Layers,
   LocateFixed,
   Magnet,
@@ -57,6 +58,20 @@ import {
   computeConnectionVisualProfile,
   getPolylineMidpoint,
 } from '../utils/wireVisuals';
+import {
+  ComponentHeatStress,
+  ConnectionHeatStress,
+  HeatMapFocus,
+  HeatMapConfig,
+  HeatSeverity,
+  TopStressComponentEntry,
+  collectHeatBottlenecks,
+  collectTopStressComponents,
+  countComponentsBySeverity,
+  evaluateComponentHeatStress,
+  evaluateConnectionHeatStress,
+} from '../utils/heatMap';
+import { HeatMapLegendOverlay } from './HeatMapLegendOverlay';
 
 interface CircuitCanvasProps {
   components: CircuitComponent[];
@@ -120,6 +135,11 @@ interface CircuitCanvasProps {
   onRemoveProbe?: (probeId: string) => void;
   onAddProbeOnConn?: (connId: string, pos: Point) => void;
   onCycleProbeMetric?: (probeId: string) => void;
+  heatMapEnabled?: boolean;
+  heatMapFocus?: HeatMapFocus;
+  heatMapConfig?: HeatMapConfig;
+  onToggleHeatMap?: () => void;
+  onChangeHeatMapFocus?: (focus: HeatMapFocus) => void;
   validationResults?: ValidationResult[];
 }
 
@@ -186,15 +206,87 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onRemoveProbe,
   onAddProbeOnConn,
   onCycleProbeMetric,
+  heatMapEnabled = false,
+  heatMapFocus = 'all',
+  heatMapConfig,
+  onToggleHeatMap,
+  onChangeHeatMapFocus,
   validationResults = [],
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [sensorEditorOpen, setSensorEditorOpen] = useState(false);
+  const [heatLegendCollapsed, setHeatLegendCollapsed] = useState(false);
+  const [heatTierFilter, setHeatTierFilter] = useState<HeatSeverity | null>(null);
+  const [hoveredHeatCompId, setHoveredHeatCompId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<string | null>(null);
   const [activeWireSurges, setActiveWireSurges] = useState<Record<string, number>>({});
   const prevWireStateKeysRef = useRef<Record<string, string>>({});
   const wireSurgeCounterRef = useRef(0);
   const surgeTimersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!heatMapEnabled) {
+      setHeatTierFilter(null);
+      setHoveredHeatCompId(null);
+    }
+  }, [heatMapEnabled]);
+
+  const heatAnalysis = useMemo(() => {
+    if (!heatMapEnabled) {
+      return {
+        compMap: {} as Record<string, ComponentHeatStress>,
+        connMap: {} as Record<string, ConnectionHeatStress>,
+        bottlenecks: [] as ReturnType<typeof collectHeatBottlenecks>,
+        topComponents: [] as TopStressComponentEntry[],
+        severityCounts: {
+          nominal: 0,
+          moderate: 0,
+          elevated: 0,
+          critical: 0,
+        } as Record<HeatSeverity, number>,
+      };
+    }
+    const compMap: Record<string, ComponentHeatStress> = {};
+    for (const c of components) {
+      compMap[c.id] = evaluateComponentHeatStress(
+        c,
+        simSnapshot?.componentStates[c.id],
+        simMode,
+        heatMapFocus,
+        heatMapConfig
+      );
+    }
+    const connMap: Record<string, ConnectionHeatStress> = {};
+    for (const conn of connections) {
+      connMap[conn.id] = evaluateConnectionHeatStress(
+        conn,
+        simSnapshot?.connectionStates[conn.id],
+        simMode,
+        heatMapFocus,
+        heatMapConfig
+      );
+    }
+    const bottlenecks = collectHeatBottlenecks(
+      components,
+      connections,
+      simSnapshot,
+      simMode,
+      heatMapFocus,
+      0.22,
+      heatMapConfig
+    );
+    const topComponents = collectTopStressComponents(
+      components,
+      simSnapshot,
+      simMode,
+      heatMapFocus,
+      3,
+      heatTierFilter,
+      heatMapConfig
+    );
+    const severityCounts = countComponentsBySeverity(components, compMap);
+    return { compMap, connMap, bottlenecks, topComponents, severityCounts };
+  }, [heatMapEnabled, components, connections, simSnapshot, simMode, heatMapFocus, heatMapConfig, heatTierFilter]);
 
   useEffect(() => {
     setSensorEditorOpen(false);
@@ -1285,12 +1377,26 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               faultMessage: faultMsg,
             });
             const isFault = visual.category === 'fault';
+            const heatConn = heatMapEnabled ? heatAnalysis.connMap[conn.id] : undefined;
+            const tierMatchesConn = !heatTierFilter || heatConn?.severity === heatTierFilter;
+            const useHeatStroke = Boolean(
+              heatConn && heatConn.score >= 0.18 && tierMatchesConn && !isFault && !isSel
+            );
+            const activeStrokeColor = useHeatStroke ? heatConn!.color : visual.baseStroke;
+            const activeHaloColor = useHeatStroke ? heatConn!.color : visual.haloStroke;
             const surgeToken = activeWireSurges[conn.id] ?? 0;
-            const showHalo = visual.shouldPulseAura || isSel || isHovered;
+            const showHalo =
+              visual.shouldPulseAura ||
+              isSel ||
+              isHovered ||
+              Boolean(heatConn && heatConn.score >= 0.25 && tierMatchesConn);
             const haloWidth =
-              visual.strokeWidth + 4 + visual.intensity * 3 + (isHovered ? 1.2 : 0);
+              visual.strokeWidth +
+              4 +
+              Math.max(visual.intensity, heatConn ? heatConn.score * 1.15 : 0) * 3 +
+              (isHovered ? 1.2 : 0);
             const midpoint =
-              (isFault || (isHovered && !wireSession && visual.telemetryText))
+              isFault || (isHovered && !wireSession && (visual.telemetryText || heatConn?.badgeText))
                 ? getPolylineMidpoint(conn.points)
                 : null;
             const flowChevron = (() => {
@@ -1369,19 +1475,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   <path
                     d={d}
                     fill="none"
-                    stroke={visual.haloStroke}
+                    stroke={activeHaloColor}
                     strokeWidth={haloWidth}
                     strokeLinejoin="round"
                     strokeLinecap="round"
                     opacity={
-                      simRunning && visual.shouldPulseAura
+                      simRunning && (visual.shouldPulseAura || (heatConn && heatConn.severity === 'critical'))
                         ? undefined
-                        : isHovered
-                          ? Math.max(0.24, visual.haloOpacity)
-                          : Math.max(0.16, visual.haloOpacity * 0.78)
+                        : heatConn && heatConn.score >= 0.25
+                          ? 0.22 + heatConn.score * 0.28
+                          : isHovered
+                            ? Math.max(0.24, visual.haloOpacity)
+                            : Math.max(0.16, visual.haloOpacity * 0.78)
                     }
                     className={
-                      simRunning && visual.shouldPulseAura ? 'wire-intensity-pulse' : undefined
+                      heatConn && heatConn.severity === 'critical'
+                        ? 'heatmap-critical-pulse'
+                        : simRunning && visual.shouldPulseAura
+                          ? 'wire-intensity-pulse'
+                          : undefined
                     }
                     style={
                       simRunning && visual.shouldPulseAura
@@ -1409,8 +1521,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 <path
                   d={d}
                   fill="none"
-                  stroke={visual.baseStroke}
-                  strokeWidth={isHovered ? visual.strokeWidth + 0.55 : visual.strokeWidth}
+                  stroke={activeStrokeColor}
+                  strokeWidth={
+                    (isHovered ? visual.strokeWidth + 0.55 : visual.strokeWidth) +
+                    (useHeatStroke ? heatConn!.score * 1.1 : 0)
+                  }
                   strokeDasharray={isFault ? visual.dashArray : undefined}
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -1578,6 +1693,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const rot = comp.rotation || 0;
             const clickableValve = isActuatable(comp.type);
             const sensorStatus = getSensorConnectionStatus(comp, connections, simState);
+            const heatComp = heatMapEnabled ? heatAnalysis.compMap[comp.id] : undefined;
 
             return (
               <g key={comp.id}>
@@ -1595,6 +1711,43 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           : ''
                   }
                 >
+                  {heatComp &&
+                    (heatComp.score >= 0.16 ||
+                      heatTierFilter === heatComp.severity ||
+                      hoveredHeatCompId === comp.id) && (() => {
+                      const matchesTier = !heatTierFilter || heatComp.severity === heatTierFilter;
+                      const isLegendHovered = hoveredHeatCompId === comp.id;
+                      return (
+                        <g pointerEvents="none" opacity={matchesTier || isLegendHovered ? 1 : 0.2}>
+                          <rect
+                            x={-9}
+                            y={-9}
+                            width={comp.width + 18}
+                            height={comp.height + 18}
+                            rx={8}
+                            fill={heatComp.haloColor}
+                            stroke={heatComp.color}
+                            strokeWidth={isLegendHovered ? 2.8 : 1.6 + heatComp.score * 1.4}
+                            className={
+                              heatComp.severity === 'critical' ? 'heatmap-critical-pulse' : undefined
+                            }
+                          />
+                          {isLegendHovered && (
+                            <rect
+                              x={-14}
+                              y={-14}
+                              width={comp.width + 28}
+                              height={comp.height + 28}
+                              rx={10}
+                              fill="none"
+                              stroke="#F8FAFC"
+                              strokeWidth={1.6}
+                              strokeDasharray="4 3"
+                            />
+                          )}
+                        </g>
+                      );
+                    })()}
                   {sensorStatus.shouldGlowPulse && (
                     <g pointerEvents="none">
                       <rect
@@ -1658,6 +1811,44 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     selected={isSel}
                   />
                 </g>
+
+                {heatComp && heatComp.badgeText && (() => {
+                  const glyph =
+                    heatComp.severity === 'critical'
+                      ? '✖ '
+                      : heatComp.severity === 'elevated'
+                        ? '▲ '
+                        : '';
+                  const label = `${glyph}${heatComp.badgeText}`;
+                  const badgeY = cy - (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 - 22;
+                  const badgeW = Math.max(66, label.length * 5.7 + 12);
+                  return (
+                    <g pointerEvents="none">
+                      <rect
+                        x={cx - badgeW / 2}
+                        y={badgeY}
+                        width={badgeW}
+                        height={15}
+                        rx={3}
+                        fill="#0F172A"
+                        fillOpacity={0.94}
+                        stroke={heatComp.color}
+                        strokeWidth={1.2}
+                      />
+                      <text
+                        x={cx}
+                        y={badgeY + 10.5}
+                        textAnchor="middle"
+                        fontSize={8.5}
+                        fontWeight={700}
+                        fontFamily="IBM Plex Mono, monospace"
+                        fill={heatComp.color}
+                      >
+                        {label}
+                      </text>
+                    </g>
+                  );
+                })()}
 
                 {sensorStatus.shouldGlowPulse && (() => {
                   const topY = cy - (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 - 22;
@@ -1760,20 +1951,23 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   const sideIdx = sideOrder.indexOf(port.side);
                   const rotSteps = ((Math.round(rot / 90) % 4) + 4) % 4;
                   const worldSide = sideIdx >= 0 ? sideOrder[(sideIdx + rotSteps) % 4] : port.side;
+                  const isMcuBoard = MCU_TYPES.has(comp.type);
                   const isPlcPin = comp.type === 'plc_8i8o' && (worldSide === 'top' || worldSide === 'bottom');
-                  const labelX = isPlcPin
+                  const isDenseTopBotPin = (isPlcPin || isMcuBoard) && (worldSide === 'top' || worldSide === 'bottom');
+                  const showPortLabel = !isMcuBoard || isHovered || isStart || isDetectingSensorPort;
+                  const labelX = isDenseTopBotPin
                     ? port.pos.x
                     : worldSide === 'left'
                       ? port.pos.x - 7
                       : port.pos.x + 7;
-                  const labelY = isPlcPin
+                  const labelY = isDenseTopBotPin
                     ? worldSide === 'top'
                       ? port.pos.y - 8
                       : port.pos.y + 13
                     : worldSide === 'bottom'
                       ? port.pos.y + 12
                       : port.pos.y - 5;
-                  const labelAnchor: 'start' | 'middle' | 'end' = isPlcPin
+                  const labelAnchor: 'start' | 'middle' | 'end' = isDenseTopBotPin
                     ? 'middle'
                     : worldSide === 'left'
                       ? 'end'
@@ -1785,7 +1979,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       onPointerDown={(e) => handlePortPointerDown(e, port)}
                       className="cursor-crosshair"
                     >
-                      <circle cx={port.pos.x} cy={port.pos.y} r={12} fill="transparent" />
+                      <circle cx={port.pos.x} cy={port.pos.y} r={isMcuBoard ? 8.5 : 12} fill="transparent" />
                       {isDetectingSensorPort && (
                         <circle
                           cx={port.pos.x}
@@ -1812,32 +2006,42 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       <circle
                         cx={port.pos.x}
                         cy={port.pos.y}
-                        r={isHovered || isStart ? 5.2 : isValidTarget || isDetectingSensorPort ? 4.4 : 3.8}
+                        r={
+                          isHovered || isStart
+                            ? 4.8
+                            : isValidTarget || isDetectingSensorPort
+                              ? 4.0
+                              : isMcuBoard
+                                ? 2.7
+                                : 3.8
+                        }
                         fill={dotFill}
                         stroke="#FFFFFF"
-                        strokeWidth={1.3}
+                        strokeWidth={isMcuBoard ? 1.0 : 1.3}
                       />
-                      <text
-                        x={labelX}
-                        y={labelY}
-                        textAnchor={labelAnchor}
-                        fontSize={isPlcPin ? 8 : 9}
-                        fontWeight={600}
-                        fontFamily="IBM Plex Mono, monospace"
-                        fill={
-                          isHovered || isStart || isDetectingSensorPort
-                            ? '#047857'
-                            : isPressurizedPort
-                              ? '#0369A1'
-                              : '#475569'
-                        }
-                        stroke="#F8FAFC"
-                        strokeWidth={2.5}
-                        paintOrder="stroke"
-                        pointerEvents="none"
-                      >
-                        {port.label}
-                      </text>
+                      {showPortLabel && (
+                        <text
+                          x={labelX}
+                          y={labelY}
+                          textAnchor={labelAnchor}
+                          fontSize={isMcuBoard ? 8.5 : isPlcPin ? 8 : 9}
+                          fontWeight={600}
+                          fontFamily="IBM Plex Mono, monospace"
+                          fill={
+                            isHovered || isStart || isDetectingSensorPort
+                              ? '#047857'
+                              : isPressurizedPort
+                                ? '#0369A1'
+                                : '#475569'
+                          }
+                          stroke="#F8FAFC"
+                          strokeWidth={2.5}
+                          paintOrder="stroke"
+                          pointerEvents="none"
+                        >
+                          {port.label}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
@@ -1845,7 +2049,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 {/* Component Label positioned cleanly below rotated visual bounds */}
                 <text
                   x={cx}
-                  y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : 16)}
+                  y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16)}
                   textAnchor="middle"
                   fontSize={10.5}
                   fontWeight={500}
@@ -2890,8 +3094,46 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         </div>
       )}
 
-      {/* Floating Canvas Grid-Snap + Zoom & Fit Controls (bottom-right) */}
+      {/* Interactive Heat Map Legend & Top 3 High-Stress Components Overlay */}
+      {heatMapEnabled && (
+        <HeatMapLegendOverlay
+          simMode={simMode}
+          simTime={simSnapshot ? simSnapshot.time : null}
+          heatMapFocus={heatMapFocus}
+          heatMapConfig={heatMapConfig}
+          activeTierFilter={heatTierFilter}
+          severityCounts={heatAnalysis.severityCounts}
+          topComponents={heatAnalysis.topComponents}
+          collapsed={heatLegendCollapsed}
+          onToggleCollapse={() => setHeatLegendCollapsed((v) => !v)}
+          onClose={onToggleHeatMap}
+          onChangeFocus={onChangeHeatMapFocus}
+          onToggleTierFilter={(sev) =>
+            setHeatTierFilter((cur) => (cur === sev ? null : sev))
+          }
+          onSelectComponent={(compId) => onSelectComp(compId)}
+          onHoverComponent={setHoveredHeatCompId}
+        />
+      )}
+
+      {/* Floating Canvas Grid-Snap + Heat + Zoom & Fit Controls (bottom-right) */}
       <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5">
+        {onToggleHeatMap && (
+          <button
+            type="button"
+            onClick={onToggleHeatMap}
+            aria-pressed={heatMapEnabled}
+            title="Toggle 2D Heat Map bottleneck overlay (H)"
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium shadow-lg transition-colors whitespace-nowrap cursor-pointer ${
+              heatMapEnabled
+                ? 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                : 'bg-[var(--fs-surface)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5" />
+            <span>Heat</span>
+          </button>
+        )}
         {(onToggleSnapToGrid || onGridSizeChange) && (
           <div className="flex items-center gap-0.5 p-1 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-[var(--fs-text-2)]">
             {onToggleSnapToGrid && (

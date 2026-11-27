@@ -25,7 +25,7 @@ export interface FluidBranch {
   compType: string;
   netU: number;
   netV: number;
-  kind: 'orifice' | 'check' | 'relief' | 'reducer' | 'motor' | 'pipe';
+  kind: 'orifice' | 'check' | 'relief' | 'reducer' | 'sequence' | 'motor' | 'pipe';
   /** Flow coefficient Kv in L/min / sqrt(bar) */
   kv: number;
   /** Cracking pressure (bar) for check valves or set pressure (bar) for relief/reducer */
@@ -407,6 +407,18 @@ export function buildHydraulicTopology(
       } else {
         addOrifice(c.id, c.type, 'A', 'T', valveKv);
       }
+    } else if (c.type === 'time_delay_valve_nc') {
+      if (vpos === 1) {
+        addOrifice(c.id, c.type, 'P', 'A', valveKv);
+      } else {
+        addOrifice(c.id, c.type, 'A', 'T', valveKv);
+      }
+    } else if (c.type === 'time_delay_valve_no') {
+      if (vpos === 1) {
+        addOrifice(c.id, c.type, 'A', 'T', valveKv);
+      } else {
+        addOrifice(c.id, c.type, 'P', 'A', valveKv);
+      }
     } else if (c.type === 'valve_4_2') {
       if (vpos === 1) {
         addOrifice(c.id, c.type, 'P', 'A', valveKv);
@@ -508,6 +520,21 @@ export function buildHydraulicTopology(
           kv: valveKv,
           setBar: Math.max(0.5, Number(c.properties.set_pressure ?? (c.type === 'air_service_unit' ? 6 : 80))),
           flowMax: Math.max(5, Number(c.properties.flow_max ?? 60)),
+        });
+      }
+    } else if (c.type === 'sequence_valve') {
+      const netU = getNet(c.id, 'P');
+      const netV = getNet(c.id, 'A');
+      if (netU >= 0 && netV >= 0 && netU !== netV) {
+        branches.push({
+          compId: c.id,
+          compType: c.type,
+          netU,
+          netV,
+          kind: 'sequence',
+          kv: valveKv,
+          setBar: Math.max(0.5, Number(c.properties.set_pressure ?? 60)),
+          flowMax: Math.max(2, Number(c.properties.flow_max ?? 40)),
         });
       }
     } else if (c.type === 'throttle') {

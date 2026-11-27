@@ -14,8 +14,9 @@ import {
   Layers,
   ChevronDown,
   ChevronRight,
+  Tag,
 } from 'lucide-react';
-import { DomainMode, ToolId } from '../types/circuit';
+import { CircuitComponent, DomainMode, ToolId } from '../types/circuit';
 import {
   INDUSTRIAL_SENSOR_TYPES,
   SENSOR_TYPES,
@@ -25,6 +26,12 @@ import {
   matchesSymbolDomain,
 } from '../symbols/catalog';
 import { SymbolGraphic } from '../symbols/renderer';
+import {
+  collectAllCustomTags,
+  collectMatchingSymbolTypesByTag,
+  findComponentsByTag,
+  getComponentCustomTags,
+} from '../utils/componentTags';
 
 export interface SensorTemplateOverride {
   shortName?: string;
@@ -46,6 +53,9 @@ interface SymbolLibraryPanelProps {
   sensorTemplates?: Record<string, SensorTemplateOverride>;
   onUpdateSensorTemplate?: (symbolId: string, override: SensorTemplateOverride | null) => void;
   onOpenRoadmap?: () => void;
+  circuitComponents?: CircuitComponent[];
+  selectedComponentId?: string | null;
+  onSelectComponent?: (compId: string) => void;
 }
 
 type MasterSubsystem = 'all' | 'electrical' | 'sensors' | 'digital' | 'pneumatic' | 'hydraulic';
@@ -122,8 +132,12 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   sensorTemplates,
   onUpdateSensorTemplate,
   onOpenRoadmap,
+  circuitComponents = [],
+  selectedComponentId = null,
+  onSelectComponent,
 }) => {
   const [search, setSearch] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [masterSubsystem, setMasterSubsystem] = useState<MasterSubsystem>('all');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
@@ -186,12 +200,55 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
 
   const effectiveCategory = categories.includes(selectedCategory) ? selectedCategory : 'All';
 
-  // Search strictly inside the active mode's scoped symbols — never leak symbols from unrelated domains
+  const availableCustomTags = useMemo(
+    () => collectAllCustomTags(circuitComponents),
+    [circuitComponents]
+  );
+
+  const activeTagQuery = tagFilter.trim();
+  const hasTagFilter = activeTagQuery.length > 0;
+
+  const matchingTaggedComponents = useMemo(
+    () => findComponentsByTag(circuitComponents, activeTagQuery),
+    [circuitComponents, activeTagQuery]
+  );
+
+  const taggedSymbolTypes = useMemo(
+    () => collectMatchingSymbolTypesByTag(circuitComponents, activeTagQuery),
+    [circuitComponents, activeTagQuery]
+  );
+
+  const tagsBySymbolType = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const comp of circuitComponents) {
+      const tags = getComponentCustomTags(comp);
+      if (tags.length === 0) continue;
+      const prev = map.get(comp.type) ?? [];
+      for (const tag of tags) {
+        if (!prev.some((t) => t.toLowerCase() === tag.toLowerCase())) {
+          prev.push(tag);
+        }
+      }
+      map.set(comp.type, prev);
+    }
+    return map;
+  }, [circuitComponents]);
+
+  // Search strictly inside the active mode's scoped symbols — also honors custom tag filter
   const filteredSymbols = useMemo(() => {
     const q = search.trim().toLowerCase();
+    let pool = scopedSymbols;
+
+    if (hasTagFilter) {
+      pool = pool.filter((s) => taggedSymbolTypes.has(s.id));
+    }
+
     if (q) {
-      return scopedSymbols.filter(
-        (s) =>
+      return pool.filter((s) => {
+        const assignedTags = tagsBySymbolType.get(s.id) ?? [];
+        const matchesAssignedTag = assignedTags.some((t) => t.toLowerCase().includes(q));
+        return (
+          matchesAssignedTag ||
           s.id.toLowerCase().includes(q) ||
           s.name.toLowerCase().includes(q) ||
           s.shortName.toLowerCase().includes(q) ||
@@ -200,11 +257,12 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           (s.meta?.spec?.toLowerCase().includes(q) ?? false) ||
           (s.meta?.wiring?.toLowerCase().includes(q) ?? false) ||
           (s.meta?.sensing?.toLowerCase().includes(q) ?? false)
-      );
+        );
+      });
     }
-    if (effectiveCategory === 'All') return scopedSymbols;
-    return scopedSymbols.filter((s) => s.category === effectiveCategory);
-  }, [search, scopedSymbols, effectiveCategory]);
+    if (effectiveCategory === 'All' || hasTagFilter) return pool;
+    return pool.filter((s) => s.category === effectiveCategory);
+  }, [search, scopedSymbols, effectiveCategory, hasTagFilter, taggedSymbolTypes, tagsBySymbolType]);
 
   // Group filtered symbols cleanly by Category (for single-domain or subsystem view)
   const categoryGroups = useMemo(() => {
@@ -582,6 +640,57 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           )}
         </div>
 
+        {/* Custom Tag Filter Bar — search/filter components by user-assigned tags */}
+        <div className="space-y-1.5">
+          <div className="relative">
+            <Tag className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={tagFilter}
+              onChange={(e) => setTagFilter(e.target.value)}
+              placeholder="Filter by custom tag..."
+              aria-label="Filter components by tag"
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+            />
+            {tagFilter && (
+              <button
+                type="button"
+                onClick={() => setTagFilter('')}
+                aria-label="Clear tag filter"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {availableCustomTags.length > 0 && (
+            <div
+              role="group"
+              aria-label="Custom tag filters"
+              className="flex flex-wrap gap-1"
+            >
+              {availableCustomTags.map(({ tag, count }) => {
+                const active = activeTagQuery.toLowerCase() === tag.toLowerCase();
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTagFilter(active ? '' : tag)}
+                    className={`px-2 py-0.5 text-[10.5px] font-mono rounded transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--fs-accent)] text-white font-medium'
+                        : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
+                    }`}
+                  >
+                    {tag} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         {/* Subsystem Filter Bar — ONLY shown in Master (All Systems) mode so single-domain modes stay clean */}
         {isMasterMode && (
           <div
@@ -614,7 +723,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
         )}
 
         {/* Category Filter Row — shown in single-domain modes OR when inspecting a specific subsystem in Master */}
-        {!search && (!isMasterMode || masterSubsystem !== 'all') && categories.length > 2 && (
+        {!search && !hasTagFilter && (!isMasterMode || masterSubsystem !== 'all') && categories.length > 2 && (
           <div className="flex flex-wrap gap-1">
             {categories.map((cat) => {
               const active = effectiveCategory === cat;
@@ -639,15 +748,84 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
 
       {/* Scrollable Category-Grouped Symbol Catalog */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
+        {hasTagFilter && (
+          <section
+            aria-label="Tagged components in circuit"
+            className="rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2 space-y-1.5"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-[var(--fs-accent-text)]">
+                Tagged Components
+              </span>
+              <span className="font-mono tabular-nums text-[var(--fs-text-4)]">
+                {matchingTaggedComponents.length}
+              </span>
+            </div>
+            {matchingTaggedComponents.length === 0 ? (
+              <div className="text-[11px] text-[var(--fs-text-4)] py-1">
+                No placed components match tag &ldquo;{activeTagQuery}&rdquo;.
+              </div>
+            ) : (
+              <div className="space-y-1 max-h-40 overflow-y-auto">
+                {matchingTaggedComponents.map((comp) => {
+                  const symDef = SYMBOL_MAP[comp.type];
+                  const tags = getComponentCustomTags(comp);
+                  const selected = selectedComponentId === comp.id;
+                  return (
+                    <button
+                      key={comp.id}
+                      type="button"
+                      onClick={() => onSelectComponent?.(comp.id)}
+                      className={`w-full text-left px-2 py-1.5 rounded border transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)]'
+                          : 'bg-[var(--fs-input)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-medium text-[var(--fs-text-1)] truncate">
+                          {comp.name}
+                        </span>
+                        <span className="text-[10px] text-[var(--fs-text-4)] shrink-0">
+                          {symDef?.shortName ?? comp.type}
+                        </span>
+                      </div>
+                      {tags.length > 0 && (
+                        <div className="text-[10px] font-mono text-[var(--fs-text-3)] truncate mt-0.5">
+                          {tags.join(' · ')}
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
         {filteredSymbols.length === 0 ? (
-          <div className="text-center py-8 text-xs text-[var(--fs-text-4)]">
-            No matching parts in {DOMAIN_TITLES[activeDomain]}.
+          <div className="text-center py-8 text-xs text-[var(--fs-text-4)] space-y-2">
+            <div>
+              {hasTagFilter
+                ? `No matching symbols tagged "${activeTagQuery}" in ${DOMAIN_TITLES[activeDomain]}.`
+                : `No matching parts in ${DOMAIN_TITLES[activeDomain]}.`}
+            </div>
+            {hasTagFilter && (
+              <button
+                type="button"
+                onClick={() => setTagFilter('')}
+                className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+              >
+                Clear tag filter
+              </button>
+            )}
           </div>
         ) : isMasterMode && masterSubsystem === 'all' ? (
           /* Master Mode "Grouped" View: 5 Clean Collapsible System Drawers */
           <div className="space-y-2">
             {masterDrawers.map((drawer) => {
-              const isOpen = Boolean(search.trim()) || Boolean(expandedSections[drawer.id]);
+              const isOpen =
+                Boolean(search.trim()) || hasTagFilter || Boolean(expandedSections[drawer.id]);
               return (
                 <section
                   key={drawer.id}
@@ -697,24 +875,27 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           <div className="space-y-3">
             {categoryGroups.map(({ category, items }) => {
               const isSensorGroup = category === 'Sensors';
-              const isCollapsed = !search.trim() && effectiveCategory === 'All' && Boolean(collapsedCategories[category]);
+              const isCollapsed =
+                !search.trim() && !hasTagFilter && effectiveCategory === 'All' && Boolean(collapsedCategories[category]);
               return (
                 <section key={category} aria-label={category}>
                   <button
                     type="button"
                     onClick={() => {
-                      if (effectiveCategory !== 'All' || search.trim()) return;
+                      if (effectiveCategory !== 'All' || search.trim() || hasTagFilter) return;
                       setCollapsedCategories((prev) => ({ ...prev, [category]: !prev[category] }));
                     }}
                     className={`w-full flex items-center justify-between px-1 mb-1.5 text-left ${
-                      effectiveCategory === 'All' && !search.trim() ? 'cursor-pointer hover:opacity-90' : 'cursor-default'
+                      effectiveCategory === 'All' && !search.trim() && !hasTagFilter
+                        ? 'cursor-pointer hover:opacity-90'
+                        : 'cursor-default'
                     }`}
                   >
                     <div
                       className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
                       style={{ color: isSensorGroup ? 'var(--fs-accent-text)' : 'var(--fs-text-3)' }}
                     >
-                      {effectiveCategory === 'All' && !search.trim() && (
+                      {effectiveCategory === 'All' && !search.trim() && !hasTagFilter && (
                         isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />
                       )}
                       {isSensorGroup && <Radio className="w-3 h-3" />}

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CircuitComponent, PortSide } from '../../types/circuit';
+import { getMcuBoardSpec } from '../../engine/mcuEngine';
 import { MCU_TYPES, SYMBOL_MAP, THREE_POS_VALVE_TYPES } from '../../symbols/catalog';
 
 export type PortFittingKind =
@@ -497,6 +498,17 @@ export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModul
     };
   }
   if (isMcu) {
+    const mcuSpec = getMcuBoardSpec(comp.type);
+    if (mcuSpec) {
+      return {
+        railW: mcuSpec.boardDimensions3D.railW,
+        housingW: mcuSpec.boardDimensions3D.housingW,
+        housingH: mcuSpec.boardDimensions3D.housingH,
+        housingD: mcuSpec.boardDimensions3D.housingD,
+        topY: mcuSpec.boardDimensions3D.housingH + 0.08,
+        isGroundLug: false,
+      };
+    }
     return {
       railW: 2.15,
       housingW: 1.96,
@@ -1025,8 +1037,9 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
     });
   }
 
-  const maxSpanX = dims.housingW * 0.36;
-  const maxSpanZ = dims.housingD * 0.36;
+  const isMcu = MCU_TYPES.has(comp.type);
+  const maxSpanX = isMcu ? dims.housingW * 0.44 : dims.housingW * 0.36;
+  const maxSpanZ = isMcu ? dims.housingD * 0.40 : dims.housingD * 0.36;
 
   for (const pd of catalogPorts) {
     const frac = pd.offset ?? 0.5;
@@ -1052,7 +1065,15 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
       pd.label === '+' ||
       pd.label === '5V' ||
       pd.label === '3V3' ||
+      pd.label.startsWith('3V3_') ||
       pd.label === 'VCC' ||
+      pd.label === 'VIN' ||
+      pd.label === 'VSYS' ||
+      pd.label === 'VU' ||
+      pd.label === 'VBAT' ||
+      pd.label === 'AVCC' ||
+      pd.label === 'AREF' ||
+      pd.label === 'ADC_VREF' ||
       pd.label === 'L1' ||
       pd.label === 'L2' ||
       pd.label === 'L3' ||
@@ -1067,6 +1088,8 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
         : pd.label === '-' ||
             pd.label === 'G' ||
             pd.label === 'GND' ||
+            pd.label.startsWith('GND') ||
+            pd.label === 'AGND' ||
             pd.label === 'N' ||
             pd.label === '0V' ||
             pd.label === 'IN-' ||
@@ -1083,8 +1106,8 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
         pd.side,
         new THREE.Vector3(tx, dims.topY, tz),
         new THREE.Vector3(0, 1, 0),
-        0.095,
-        0.04,
+        isMcu ? 0.075 : 0.095,
+        isMcu ? 0.024 : 0.04,
         fittingKind
       )
     );
@@ -1131,6 +1154,7 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   check_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: false }),
   pilot_check_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: false, pilotLabels: ['X'] }),
   relief_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: false }),
+  sequence_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: false }),
   pressure_reducer: (c) => buildInlineManifoldPorts(c, { isPneumatic: false }),
   throttle: (c) => buildInlineManifoldPorts(c, { isPneumatic: false }),
   one_way_flow_control: (c) => buildInlineManifoldPorts(c, { isPneumatic: false }),
@@ -1159,6 +1183,8 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   shuttle_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
   two_pressure_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
   quick_exhaust: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
+  time_delay_valve_nc: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z'] }),
+  time_delay_valve_no: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z'] }),
 
   // ---- ELECTRICAL COMPONENTS ----
   dc_supply: buildDinModulePorts,

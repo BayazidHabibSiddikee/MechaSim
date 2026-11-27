@@ -15,6 +15,7 @@ import {
   MOTOR_TYPES,
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
+  TIME_DELAY_VALVE_TYPES,
 } from '../../symbols/catalog';
 import { computeMotorMechanics, stepCylinderDynamics } from '../mechanicalSolver';
 import {
@@ -490,6 +491,16 @@ export function propagateNetworkSubstep(
       qLpm = res.flowLpm;
     } else if (br.kind === 'reducer') {
       qLpm = pressureReducerFlowLpm(pu, pv, br.setBar ?? 80, br.kv, br.flowMax ?? 40);
+    } else if (br.kind === 'sequence') {
+      const setP = br.setBar ?? 60;
+      const overrideBand = Math.max(1.5, setP * 0.05);
+      if (pu >= setP && dp > 0) {
+        const lift = Math.min(1.5, (pu - setP) / overrideBand);
+        const effKv = Math.max(0.1, br.kv * lift);
+        qLpm = Math.min(br.flowMax ?? 40, orificeFlowLpm(dp, effKv));
+      } else if (dp < 0) {
+        qLpm = orificeFlowLpm(dp, br.kv * 0.9);
+      }
     } else if (br.kind === 'motor') {
       if (dp > 0.1 || (dp < -0.1 && br.bidirectional)) {
         qLpm = orificeFlowLpm(dp, br.kv);
@@ -821,10 +832,13 @@ export function solveHydraulicSystem(
       st.cavitation =
         (nA >= 0 && accumulators.netStarved[nA] === 1) ||
         (nB >= 0 && accumulators.netStarved[nB] === 1);
-    } else if (DIRECTIONAL_VALVE_TYPES.has(c.type)) {
+    } else if (DIRECTIONAL_VALVE_TYPES.has(c.type) || TIME_DELAY_VALVE_TYPES.has(c.type)) {
       st.pressureA = Math.max(nextPorts.P ?? 0, nextPorts.A ?? 0, nextPorts.B ?? 0);
-      st.pressureB = nextPorts.B ?? 0;
+      st.pressureB = nextPorts.B ?? nextPorts.T ?? 0;
       st.flowRate = Number(avgFlow.toFixed(2));
+      if (TIME_DELAY_VALVE_TYPES.has(c.type)) {
+        st.open = (st.valvePos ?? 0) === 1;
+      }
     } else if (GAUGE_TYPES.has(c.type)) {
       const pBar = nextPorts.P ?? 0;
       st.reading = pBar;
@@ -855,6 +869,14 @@ export function solveHydraulicSystem(
       st.flowRate = st.reliefFlowLpm;
       st.valveOpening = Number(lift.toFixed(3));
       st.open = qBypass > 0.05 || lift > 0.01;
+    } else if (c.type === 'sequence_valve') {
+      const pIn = nextPorts.P ?? 0;
+      const pOut = nextPorts.A ?? 0;
+      const setP = Math.max(0.5, Number(c.properties.set_pressure ?? 60));
+      st.pressureA = pIn;
+      st.pressureB = pOut;
+      st.open = pIn >= setP || avgFlow > 0.05;
+      st.flowRate = Number(avgFlow.toFixed(2));
     } else if (c.type === 'check_valve' || c.type === 'pilot_check_valve') {
       st.pressureA = nextPorts.A ?? 0;
       st.pressureB = nextPorts.B ?? 0;

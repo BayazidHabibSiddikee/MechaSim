@@ -261,6 +261,20 @@
   animation: sensorBeaconPulse 1.1s ease-in-out infinite;
 }
 
+@keyframes heatmapCriticalPulse {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  50% {
+    opacity: 0.92;
+  }
+}
+
+.heatmap-critical-pulse {
+  animation: heatmapCriticalPulse 1.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wire-core-transition {
     transition: none;
@@ -270,7 +284,8 @@
   .wire-state-surge,
   .sensor-glow-aura,
   .sensor-glow-ripple,
-  .sensor-beacon-pulse {
+  .sensor-beacon-pulse,
+  .heatmap-critical-pulse {
     animation: none;
   }
 }

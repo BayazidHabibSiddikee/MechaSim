@@ -15,7 +15,9 @@ import {
   LIMIT_SWITCH_TYPES,
   MOTOR_TYPES,
   THREE_POS_VALVE_TYPES,
+  TIME_DELAY_VALVE_TYPES,
   findPortOnComponent,
+  resolveValveOperators,
 } from '../symbols/catalog';
 import {
   FluidSolverContext,
@@ -65,11 +67,63 @@ export function evaluateCylinderLimitSwitches(
 }
 
 /**
+ * Evaluates mechanical roller / idle-return cam actuation for directional valves configured
+ * with a `'roller'` or `'idle_roller'` left or right operator linked to a cylinder stroke.
+ */
+export function evaluateValveRollerSignal(
+  valve: CircuitComponent,
+  components: CircuitComponent[],
+  states: Record<string, ComponentSimState>
+): { leftCam: boolean; rightCam: boolean } {
+  const ops = resolveValveOperators(valve);
+  if (!ops.usesRoller) return { leftCam: false, rightCam: false };
+
+  const cylinders = components.filter((c) => CYLINDER_TYPES.has(c.type));
+  if (cylinders.length === 0) return { leftCam: false, rightCam: false };
+
+  const normalize = (v: unknown) => String(v ?? '').trim().toUpperCase();
+  const targetTag = normalize(valve.properties.cylinder_tag);
+  const matchedCyl =
+    (targetTag
+      ? cylinders.find(
+          (cyl) =>
+            normalize(cyl.properties.tag) === targetTag ||
+            normalize(cyl.name).includes(targetTag)
+        )
+      : undefined) ?? cylinders[0];
+
+  if (!matchedCyl) return { leftCam: false, rightCam: false };
+
+  const cylState = states[matchedCyl.id];
+  const pos = Math.max(0, Math.min(1, cylState?.position ?? 0));
+  const vel = cylState?.velocity ?? 0;
+  const tol = Math.max(0.02, Math.min(0.25, Number(valve.properties.tolerance ?? 0.06)));
+
+  let leftCam = false;
+  if (ops.leftOp === 'roller' || ops.leftOp === 'idle_roller') {
+    const trigA = Math.max(0, Math.min(1, Number(valve.properties.trigger_pos ?? 0.96)));
+    const inBand = Math.abs(pos - trigA) <= tol;
+    // Idle-return roller trips only during extending stroke (vel >= -0.005 m/s)
+    leftCam = ops.leftOp === 'idle_roller' ? inBand && vel >= -0.005 : inBand;
+  }
+
+  let rightCam = false;
+  if (ops.rightOp === 'roller' || ops.rightOp === 'idle_roller') {
+    const trigB = Math.max(0, Math.min(1, Number(valve.properties.trigger_pos_b ?? 0.04)));
+    const inBand = Math.abs(pos - trigB) <= tol;
+    // Right idle-return roller trips only during retracting stroke (vel <= 0.005 m/s)
+    rightCam = ops.rightOp === 'idle_roller' ? inBand && vel <= 0.005 : inBand;
+  }
+
+  return { leftCam, rightCam };
+}
+
+/**
  * Modular multi-domain mechatronics simulation orchestrator.
  * Separates physics into pure, React-independent solvers executed in strict co-simulation order:
  *   1. Cylinder stroke reed-switch sensing (a0, a1, custom markers)
  *   2. Electrical Nodal/Relay solver + Deterministic PLC Scan Cycle (I0.x -> Ladder/ST -> Q0.x)
- *   3. Cross-domain tag propagation (Y1/Y2 solenoids -> single spring-return & bistable double-solenoid valves)
+ *   3. Cross-domain tag, roller-cam & timer propagation (Y1/Y2 solenoids, spring return, detent/bistable, TON/TOF)
  *   4. Hydraulic/pneumatic network & Newton's 2nd law cylinder/motor kinematics
  */
 export class FluidSimEngine {
@@ -79,6 +133,10 @@ export class FluidSimEngine {
   public states: Record<string, ComponentSimState> = {};
   private fluidCtx: FluidSolverContext = createFluidSolverContext();
   private bistableValveLatch: Record<string, number> = {};
+  private prevManualValvePos: Record<string, number> = {};
+  private valveTimerAcc: Record<string, number> = {};
+  private valveTimerTargetPos: Record<string, number> = {};
+  private valveOffDelayHoldPos: Record<string, number> = {};
   private protectionResetTokens: Record<string, number> = {};
 
   setMode(mode: SimMode) {
@@ -89,6 +147,10 @@ export class FluidSimEngine {
     this.time = 0;
     this.states = {};
     this.bistableValveLatch = {};
+    this.prevManualValvePos = {};
+    this.valveTimerAcc = {};
+    this.valveTimerTargetPos = {};
+    this.valveOffDelayHoldPos = {};
     this.protectionResetTokens = {};
     this.fluidCtx = createFluidSolverContext();
   }
@@ -106,9 +168,14 @@ export class FluidSimEngine {
         defaults.forceNetN = 0;
         defaults.pressureA = 0;
         defaults.pressureB = 0;
-      } else if (DIRECTIONAL_VALVE_TYPES.has(comp.type)) {
+      } else if (DIRECTIONAL_VALVE_TYPES.has(comp.type) || TIME_DELAY_VALVE_TYPES.has(comp.type)) {
         defaults.valvePos = Number(comp.properties.valve_pos ?? (comp.properties.actuated ? 1 : 0));
         defaults.actuated = defaults.valvePos !== 0;
+        if (TIME_DELAY_VALVE_TYPES.has(comp.type)) {
+          defaults.valveTimerAcc = 0;
+          defaults.valveTimerPreset = Math.max(0, Number(comp.properties.delay_s ?? 2.0));
+          defaults.valveTimerActive = false;
+        }
       } else if (MOTOR_TYPES.has(comp.type)) {
         defaults.speed = 0;
         defaults.torque = 0;
@@ -175,6 +242,7 @@ export class FluidSimEngine {
     }
     if (
       DIRECTIONAL_VALVE_TYPES.has(comp.type) ||
+      TIME_DELAY_VALVE_TYPES.has(comp.type) ||
       INTERACTIVE_SWITCH_TYPES.has(comp.type) ||
       INDUSTRIAL_SENSOR_TYPES.has(comp.type)
     ) {
@@ -227,6 +295,8 @@ export class FluidSimEngine {
       const fault = getComponentFaultMode(c);
       st.faultMode = fault;
       if (DIRECTIONAL_VALVE_TYPES.has(c.type)) {
+        const ops = resolveValveOperators(c);
+        const isLatchedValve = BISTABLE_VALVE_TYPES.has(c.type) || ops.isDetentOrBistable;
         if (fault === 'stuck') {
           const lockedPos = st.valvePos ?? Number(c.properties.valve_pos ?? (c.properties.actuated ? 1 : 0));
           manualValvePos.set(c.id, lockedPos);
@@ -239,16 +309,54 @@ export class FluidSimEngine {
               ? 1
               : 0;
           manualValvePos.set(c.id, vpos);
-          if (BISTABLE_VALVE_TYPES.has(c.type)) {
-            if (this.bistableValveLatch[c.id] === undefined) {
+          if (isLatchedValve) {
+            if (this.bistableValveLatch[c.id] === undefined || this.prevManualValvePos[c.id] !== vpos) {
               this.bistableValveLatch[c.id] = vpos;
             }
+            this.prevManualValvePos[c.id] = vpos;
             st.valvePos = this.bistableValveLatch[c.id];
             st.actuated = st.valvePos !== 0;
           } else {
+            this.prevManualValvePos[c.id] = vpos;
             st.valvePos = vpos;
             st.actuated = vpos !== 0;
           }
+        }
+      }
+      if (TIME_DELAY_VALVE_TYPES.has(c.type)) {
+        const delayS = Math.max(0, Number(c.properties.delay_s ?? 2.0));
+        const pilotThresh = Math.max(0.1, Number(c.properties.pilot_pressure ?? 1.5));
+        const pZ = this.fluidCtx.portPressures.get(`${c.id}::Z`) ?? 0;
+        const manualActuated = Boolean(c.properties.actuated);
+        if (fault === 'stuck') {
+          const lockedPos = st.valvePos ?? (manualActuated ? 1 : 0);
+          st.valvePos = lockedPos;
+          st.actuated = lockedPos !== 0;
+          st.valveTimerActive = false;
+        } else if (manualActuated) {
+          this.valveTimerAcc[c.id] = delayS;
+          st.valvePos = 1;
+          st.actuated = true;
+          st.valveTimerAcc = delayS;
+          st.valveTimerPreset = delayS;
+          st.valveTimerActive = false;
+        } else if (pZ >= pilotThresh) {
+          const prevAcc = this.valveTimerAcc[c.id] ?? 0;
+          const nextAcc = delayS > 0 ? Math.min(delayS, prevAcc + this.dt) : 0;
+          this.valveTimerAcc[c.id] = nextAcc;
+          const shifted = delayS <= 0 || nextAcc + 1e-6 >= delayS;
+          st.valvePos = shifted ? 1 : 0;
+          st.actuated = shifted;
+          st.valveTimerAcc = Number(nextAcc.toFixed(3));
+          st.valveTimerPreset = delayS;
+          st.valveTimerActive = !shifted && delayS > 0;
+        } else {
+          this.valveTimerAcc[c.id] = 0;
+          st.valvePos = 0;
+          st.actuated = false;
+          st.valveTimerAcc = 0;
+          st.valveTimerPreset = delayS;
+          st.valveTimerActive = false;
         }
       }
       if (INTERACTIVE_SWITCH_TYPES.has(c.type)) {
@@ -331,7 +439,7 @@ export class FluidSimEngine {
       externalMcuSnapshots
     );
 
-    // 2. Electro-hydraulic / electro-pneumatic solenoid-to-valve tag coupling (e.g. Y1, Y2)
+    // 2. Electro-hydraulic / electro-pneumatic solenoid tags, mechanical roller cams, detent latches & valve timers
     const presentSolenoidTags = new Set<string>();
     const energizedSolenoidTags = new Set<string>();
     for (const c of components) {
@@ -344,42 +452,135 @@ export class FluidSimEngine {
       }
     }
 
-    if (presentSolenoidTags.size > 0) {
-      for (const c of components) {
-        if (!DIRECTIONAL_VALVE_TYPES.has(c.type)) continue;
-        if (getComponentFaultMode(c) === 'stuck') continue;
-        const st = this.states[c.id];
-        if (!st) continue;
-        const tagA = String(c.properties.solenoid_a ?? '').trim().toUpperCase();
-        const isDualSolenoid = THREE_POS_VALVE_TYPES.has(c.type) || BISTABLE_VALVE_TYPES.has(c.type);
-        const tagB = isDualSolenoid ? String(c.properties.solenoid_b ?? '').trim().toUpperCase() : '';
-        const boundA = tagA.length > 0 && presentSolenoidTags.has(tagA);
-        const boundB = tagB.length > 0 && presentSolenoidTags.has(tagB);
-        if (!boundA && !boundB) continue;
+    for (const c of components) {
+      if (!DIRECTIONAL_VALVE_TYPES.has(c.type)) continue;
+      if (getComponentFaultMode(c) === 'stuck') continue;
+      const st = this.states[c.id];
+      if (!st) continue;
 
-        const aOn = boundA && energizedSolenoidTags.has(tagA);
-        const bOn = boundB && energizedSolenoidTags.has(tagB);
-        const manualPos = manualValvePos.get(c.id) ?? 0;
+      const ops = resolveValveOperators(c);
+      const isLatchedValve = BISTABLE_VALVE_TYPES.has(c.type) || ops.isDetentOrBistable;
+      const isDualOp = ops.is3Pos || ops.hasRightSolenoid || isLatchedValve;
 
-        if (THREE_POS_VALVE_TYPES.has(c.type)) {
-          if (aOn && !bOn) st.valvePos = 1;
-          else if (bOn && !aOn) st.valvePos = -1;
-          else if (aOn && bOn) st.valvePos = 0;
-          else st.valvePos = manualPos;
-        } else if (BISTABLE_VALVE_TYPES.has(c.type)) {
-          // Bistable 5/2 double-solenoid valve: Y1 latches spool to 1 (Extend), Y2 latches to 0 (Retract),
-          // holds last latched position when both coils de-energize!
-          if (aOn && !bOn) {
-            this.bistableValveLatch[c.id] = 1;
-          } else if (bOn && !aOn) {
-            this.bistableValveLatch[c.id] = 0;
+      const tagA = String(c.properties.solenoid_a ?? '').trim().toUpperCase();
+      const tagB = isDualOp ? String(c.properties.solenoid_b ?? '').trim().toUpperCase() : '';
+      const boundA = tagA.length > 0 && presentSolenoidTags.has(tagA);
+      const boundB = tagB.length > 0 && presentSolenoidTags.has(tagB);
+
+      const solAOn = boundA && energizedSolenoidTags.has(tagA);
+      const solBOn = boundB && energizedSolenoidTags.has(tagB);
+      const { leftCam, rightCam } = evaluateValveRollerSignal(c, components, this.states);
+
+      const aOn = solAOn || leftCam;
+      const bOn = solBOn || rightCam;
+      const manualPos = manualValvePos.get(c.id) ?? 0;
+
+      // Determine instantaneous commanded spool position before applying optional TON / TOF valve timer
+      let rawDesiredPos: number;
+      if (ops.is3Pos) {
+        if (aOn && !bOn) rawDesiredPos = 1;
+        else if (bOn && !aOn) rawDesiredPos = -1;
+        else if (aOn && bOn) rawDesiredPos = 0;
+        else rawDesiredPos = manualPos;
+      } else if (isLatchedValve) {
+        if (aOn && !bOn) {
+          rawDesiredPos = 1;
+        } else if (bOn && !aOn) {
+          rawDesiredPos = 0;
+        } else if (ops.timerMode === 'none') {
+          rawDesiredPos = this.bistableValveLatch[c.id] ?? manualPos;
+        } else {
+          // For bistable/detent with timer, hold latched unless manual override is active
+          rawDesiredPos = 0;
+        }
+      } else {
+        rawDesiredPos = aOn ? 1 : manualPos;
+      }
+
+      if (ops.timerMode === 'on_delay') {
+        const delayS = ops.timerDelayS;
+        if (rawDesiredPos !== 0) {
+          if ((this.valveTimerTargetPos[c.id] ?? 0) !== rawDesiredPos) {
+            this.valveTimerAcc[c.id] = 0;
+            this.valveTimerTargetPos[c.id] = rawDesiredPos;
           }
+          const nextAcc = delayS > 0 ? Math.min(delayS, (this.valveTimerAcc[c.id] ?? 0) + this.dt) : 0;
+          this.valveTimerAcc[c.id] = nextAcc;
+          const elapsed = delayS <= 0 || nextAcc + 1e-6 >= delayS;
+          if (elapsed) {
+            if (isLatchedValve) this.bistableValveLatch[c.id] = rawDesiredPos;
+            st.valvePos = rawDesiredPos;
+          } else {
+            st.valvePos = isLatchedValve ? (this.bistableValveLatch[c.id] ?? 0) : 0;
+          }
+          st.valveTimerAcc = Number(nextAcc.toFixed(3));
+          st.valveTimerPreset = delayS;
+          st.valveTimerActive = !elapsed && delayS > 0;
+        } else {
+          this.valveTimerAcc[c.id] = 0;
+          this.valveTimerTargetPos[c.id] = 0;
+          if (isLatchedValve) {
+            if (bOn && !aOn) this.bistableValveLatch[c.id] = 0;
+            st.valvePos = this.bistableValveLatch[c.id] ?? manualPos;
+          } else {
+            st.valvePos = 0;
+          }
+          st.valveTimerAcc = 0;
+          st.valveTimerPreset = delayS;
+          st.valveTimerActive = false;
+        }
+      } else if (ops.timerMode === 'off_delay') {
+        const delayS = ops.timerDelayS;
+        if (rawDesiredPos !== 0) {
+          this.valveOffDelayHoldPos[c.id] = rawDesiredPos;
+          this.valveTimerAcc[c.id] = delayS;
+          if (isLatchedValve) this.bistableValveLatch[c.id] = rawDesiredPos;
+          st.valvePos = rawDesiredPos;
+          st.valveTimerAcc = delayS;
+          st.valveTimerPreset = delayS;
+          st.valveTimerActive = false;
+        } else {
+          const holdPos = this.valveOffDelayHoldPos[c.id] ?? 0;
+          const rem = this.valveTimerAcc[c.id] ?? 0;
+          if (holdPos !== 0 && rem > 1e-6) {
+            const nextRem = Math.max(0, rem - this.dt);
+            this.valveTimerAcc[c.id] = nextRem;
+            if (nextRem > 1e-6) {
+              st.valvePos = holdPos;
+              st.valveTimerAcc = Number(nextRem.toFixed(3));
+              st.valveTimerPreset = delayS;
+              st.valveTimerActive = true;
+            } else {
+              this.valveOffDelayHoldPos[c.id] = 0;
+              if (isLatchedValve) this.bistableValveLatch[c.id] = 0;
+              st.valvePos = 0;
+              st.valveTimerAcc = 0;
+              st.valveTimerPreset = delayS;
+              st.valveTimerActive = false;
+            }
+          } else {
+            this.valveOffDelayHoldPos[c.id] = 0;
+            this.valveTimerAcc[c.id] = 0;
+            st.valvePos = isLatchedValve ? (this.bistableValveLatch[c.id] ?? manualPos) : 0;
+            st.valveTimerAcc = 0;
+            st.valveTimerPreset = delayS;
+            st.valveTimerActive = false;
+          }
+        }
+      } else {
+        if (isLatchedValve) {
+          if (aOn && !bOn) this.bistableValveLatch[c.id] = 1;
+          else if (bOn && !aOn) this.bistableValveLatch[c.id] = 0;
           st.valvePos = this.bistableValveLatch[c.id] ?? manualPos;
         } else {
-          st.valvePos = aOn ? 1 : manualPos;
+          st.valvePos = rawDesiredPos;
         }
-        st.actuated = st.valvePos !== 0;
+        st.valveTimerAcc = undefined;
+        st.valveTimerPreset = undefined;
+        st.valveTimerActive = false;
       }
+
+      st.actuated = st.valvePos !== 0;
     }
 
     // 3. Solve coupled hydraulic/pneumatic network (pressure propagation, flow conservation & actuators)

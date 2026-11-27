@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Download,
+  Flame,
   FolderInput,
   HardDrive,
   LayoutPanelLeft,
@@ -16,6 +17,13 @@ import { CadUnitSystem } from '../core/cad/types';
 import { FluidSimProject } from '../core/filesystem/types';
 import {
   CircuitSaveFormat,
+  HEAT_MAP_ELEC_CURRENT_MAX,
+  HEAT_MAP_ELEC_CURRENT_MIN,
+  HEAT_MAP_HYD_PRESSURE_MAX,
+  HEAT_MAP_HYD_PRESSURE_MIN,
+  HEAT_MAP_PNEU_PRESSURE_MAX,
+  HEAT_MAP_PNEU_PRESSURE_MIN,
+  HeatMapSensitivity,
   LEFT_PANEL_DEFAULT,
   LEFT_PANEL_MAX,
   LEFT_PANEL_MIN,
@@ -26,8 +34,11 @@ import {
   UI_THEMES,
   UiThemeId,
   WorkspaceSettings,
+  clampHeatMapThreshold,
+  createDefaultHeatMapConfig,
   isFileSystemAccessSupported,
 } from '../core/workspace/workspaceSettings';
+import { getHeatSensitivityGain, resolveHeatMapConfig } from '../utils/heatMap';
 
 export type SettingsModalTab = 'ui' | 'files' | 'panels';
 
@@ -79,10 +90,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onResetAllSettings,
 }) => {
   const [tab, setTab] = useState<SettingsModalTab>(initialTab);
+  const heatMapCfg = resolveHeatMapConfig(settings.heatMap);
+  const [hydDraft, setHydDraft] = useState<string>(String(heatMapCfg.hydraulicPressureRefBar));
+  const [pneuDraft, setPneuDraft] = useState<string>(String(heatMapCfg.pneumaticPressureRefBar));
+  const [elecDraft, setElecDraft] = useState<string>(String(heatMapCfg.electricalCurrentRefA));
 
   useEffect(() => {
     if (open) setTab(initialTab);
   }, [open, initialTab]);
+
+  useEffect(() => {
+    setHydDraft(String(heatMapCfg.hydraulicPressureRefBar));
+    setPneuDraft(String(heatMapCfg.pneumaticPressureRefBar));
+    setElecDraft(String(heatMapCfg.electricalCurrentRefA));
+  }, [
+    heatMapCfg.hydraulicPressureRefBar,
+    heatMapCfg.pneumaticPressureRefBar,
+    heatMapCfg.electricalCurrentRefA,
+  ]);
 
   useEffect(() => {
     if (!open) return;
@@ -98,6 +123,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   if (!open) return null;
 
+  const heatSensitivityGain = getHeatSensitivityGain(heatMapCfg.sensitivity);
   const fsSupported = isFileSystemAccessSupported();
   const nodeValues = Object.values(project.nodes);
   const circuitCount = nodeValues.filter((n) => n.kind === 'circuit').length;
@@ -311,6 +337,284 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     checked={soundEnabled}
                     onToggle={onToggleSound}
                   />
+                </div>
+              </div>
+
+              {/* Heat Map Sensitivity & Custom Thresholds */}
+              <div className="pt-4 border-t border-[var(--fs-border)] space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
+                      <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Heat Map Sensitivity &amp; Load Thresholds</span>
+                    </h3>
+                    <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5">
+                      Tune 2D thermal stress amplification and custom ΔP / current full-scale reference limits.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const fresh = createDefaultHeatMapConfig();
+                      setHydDraft(String(fresh.hydraulicPressureRefBar));
+                      setPneuDraft(String(fresh.pneumaticPressureRefBar));
+                      setElecDraft(String(fresh.electricalCurrentRefA));
+                      onUpdateSettings((prev) => ({
+                        ...prev,
+                        heatMap: fresh,
+                      }));
+                    }}
+                    className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] border border-[var(--fs-border)] whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Reset Heat Map</span>
+                  </button>
+                </div>
+
+                {/* Sensitivity Selector */}
+                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-[var(--fs-text-1)]">Detection Sensitivity</span>
+                    <span className="text-[11px] font-mono tabular-nums text-[var(--fs-text-3)]">
+                      Gain {heatSensitivityGain.toFixed(2).replace(/0$/, '')}×
+                    </span>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Heat Map sensitivity"
+                    className="grid grid-cols-3 gap-1.5"
+                  >
+                    {(
+                      [
+                        { id: 'low', label: 'Low', hint: '0.72× tolerant' },
+                        { id: 'medium', label: 'Medium', hint: '1.0× balanced' },
+                        { id: 'high', label: 'High', hint: '1.45× sensitive' },
+                      ] as Array<{ id: HeatMapSensitivity; label: string; hint: string }>
+                    ).map((opt) => {
+                      const active = heatMapCfg.sensitivity === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            onUpdateSettings((prev) => ({
+                              ...prev,
+                              heatMap: {
+                                ...resolveHeatMapConfig(prev.heatMap),
+                                sensitivity: opt.id,
+                              },
+                            }))
+                          }
+                          className={`px-2.5 py-2 rounded border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[var(--fs-accent)] bg-[var(--fs-accent-soft)] text-[var(--fs-text-1)]'
+                              : 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
+                          }`}
+                        >
+                          <div className="font-semibold text-[11px]">{opt.label}</div>
+                          <div className="text-[10px] font-mono tabular-nums text-[var(--fs-text-3)]">
+                            {opt.hint}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Custom Threshold Inputs */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
+                    <label
+                      htmlFor="heatmap-hyd-threshold"
+                      className="block font-medium text-[var(--fs-text-1)]"
+                    >
+                      Hydraulic ΔP Ref (bar)
+                    </label>
+                    <input
+                      id="heatmap-hyd-threshold"
+                      aria-label="Hydraulic pressure threshold (bar)"
+                      type="number"
+                      min={HEAT_MAP_HYD_PRESSURE_MIN}
+                      max={HEAT_MAP_HYD_PRESSURE_MAX}
+                      step={1}
+                      value={hydDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setHydDraft(raw);
+                        const num = Number(raw);
+                        if (
+                          raw.trim() !== '' &&
+                          Number.isFinite(num) &&
+                          num >= HEAT_MAP_HYD_PRESSURE_MIN &&
+                          num <= HEAT_MAP_HYD_PRESSURE_MAX
+                        ) {
+                          onUpdateSettings((prev) => ({
+                            ...prev,
+                            heatMap: {
+                              ...resolveHeatMapConfig(prev.heatMap),
+                              hydraulicPressureRefBar: clampHeatMapThreshold(
+                                num,
+                                60,
+                                HEAT_MAP_HYD_PRESSURE_MIN,
+                                HEAT_MAP_HYD_PRESSURE_MAX,
+                                1
+                              ),
+                            },
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const next = clampHeatMapThreshold(
+                          hydDraft,
+                          heatMapCfg.hydraulicPressureRefBar,
+                          HEAT_MAP_HYD_PRESSURE_MIN,
+                          HEAT_MAP_HYD_PRESSURE_MAX,
+                          1
+                        );
+                        setHydDraft(String(next));
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          heatMap: {
+                            ...resolveHeatMapConfig(prev.heatMap),
+                            hydraulicPressureRefBar: next,
+                          },
+                        }));
+                      }}
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2.5 py-1.5 font-mono tabular-nums text-xs text-[var(--fs-text-1)]"
+                    />
+                    <div className="text-[10.5px] font-mono tabular-nums text-[var(--fs-text-3)]">
+                      Critical ≥ {Math.round((0.75 * heatMapCfg.hydraulicPressureRefBar) / heatSensitivityGain)} bar
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
+                    <label
+                      htmlFor="heatmap-pneu-threshold"
+                      className="block font-medium text-[var(--fs-text-1)]"
+                    >
+                      Pneumatic ΔP Ref (bar)
+                    </label>
+                    <input
+                      id="heatmap-pneu-threshold"
+                      aria-label="Pneumatic pressure threshold (bar)"
+                      type="number"
+                      min={HEAT_MAP_PNEU_PRESSURE_MIN}
+                      max={HEAT_MAP_PNEU_PRESSURE_MAX}
+                      step={0.1}
+                      value={pneuDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setPneuDraft(raw);
+                        const num = Number(raw);
+                        if (
+                          raw.trim() !== '' &&
+                          Number.isFinite(num) &&
+                          num >= HEAT_MAP_PNEU_PRESSURE_MIN &&
+                          num <= HEAT_MAP_PNEU_PRESSURE_MAX
+                        ) {
+                          onUpdateSettings((prev) => ({
+                            ...prev,
+                            heatMap: {
+                              ...resolveHeatMapConfig(prev.heatMap),
+                              pneumaticPressureRefBar: clampHeatMapThreshold(
+                                num,
+                                3.5,
+                                HEAT_MAP_PNEU_PRESSURE_MIN,
+                                HEAT_MAP_PNEU_PRESSURE_MAX,
+                                2
+                              ),
+                            },
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const next = clampHeatMapThreshold(
+                          pneuDraft,
+                          heatMapCfg.pneumaticPressureRefBar,
+                          HEAT_MAP_PNEU_PRESSURE_MIN,
+                          HEAT_MAP_PNEU_PRESSURE_MAX,
+                          2
+                        );
+                        setPneuDraft(String(next));
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          heatMap: {
+                            ...resolveHeatMapConfig(prev.heatMap),
+                            pneumaticPressureRefBar: next,
+                          },
+                        }));
+                      }}
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2.5 py-1.5 font-mono tabular-nums text-xs text-[var(--fs-text-1)]"
+                    />
+                    <div className="text-[10.5px] font-mono tabular-nums text-[var(--fs-text-3)]">
+                      Critical ≥ {((0.75 * heatMapCfg.pneumaticPressureRefBar) / heatSensitivityGain).toFixed(1)} bar
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
+                    <label
+                      htmlFor="heatmap-elec-threshold"
+                      className="block font-medium text-[var(--fs-text-1)]"
+                    >
+                      Electrical Load Ref (A)
+                    </label>
+                    <input
+                      id="heatmap-elec-threshold"
+                      aria-label="Electrical load threshold (A)"
+                      type="number"
+                      min={HEAT_MAP_ELEC_CURRENT_MIN}
+                      max={HEAT_MAP_ELEC_CURRENT_MAX}
+                      step={0.1}
+                      value={elecDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setElecDraft(raw);
+                        const num = Number(raw);
+                        if (
+                          raw.trim() !== '' &&
+                          Number.isFinite(num) &&
+                          num >= HEAT_MAP_ELEC_CURRENT_MIN &&
+                          num <= HEAT_MAP_ELEC_CURRENT_MAX
+                        ) {
+                          onUpdateSettings((prev) => ({
+                            ...prev,
+                            heatMap: {
+                              ...resolveHeatMapConfig(prev.heatMap),
+                              electricalCurrentRefA: clampHeatMapThreshold(
+                                num,
+                                4.0,
+                                HEAT_MAP_ELEC_CURRENT_MIN,
+                                HEAT_MAP_ELEC_CURRENT_MAX,
+                                2
+                              ),
+                            },
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const next = clampHeatMapThreshold(
+                          elecDraft,
+                          heatMapCfg.electricalCurrentRefA,
+                          HEAT_MAP_ELEC_CURRENT_MIN,
+                          HEAT_MAP_ELEC_CURRENT_MAX,
+                          2
+                        );
+                        setElecDraft(String(next));
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          heatMap: {
+                            ...resolveHeatMapConfig(prev.heatMap),
+                            electricalCurrentRefA: next,
+                          },
+                        }));
+                      }}
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2.5 py-1.5 font-mono tabular-nums text-xs text-[var(--fs-text-1)]"
+                    />
+                    <div className="text-[10.5px] font-mono tabular-nums text-[var(--fs-text-3)]">
+                      Critical ≥ {((0.75 * heatMapCfg.electricalCurrentRefA) / heatSensitivityGain).toFixed(1)} A
+                    </div>
+                  </div>
                 </div>
               </div>
             </>

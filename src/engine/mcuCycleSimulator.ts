@@ -148,6 +148,7 @@ export type McuPatchMode = 'reboot' | 'hot';
 
 export type McuCyclePhase =
   | 'UNPOWERED'
+  | 'RESET'
   | 'SETUP'
   | 'FETCH_EXEC'
   | 'DELAY_WAIT'
@@ -970,15 +971,15 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           const pin = evalPinArg(node.args[0]);
           if (!pin) return 0;
           let bit = 0;
-          if (profile.inputPins.includes(pin)) {
-            const v = params.inputVoltages[pin] ?? 0;
-            if (state.pinModes[pin] === 'INPUT_PULLUP' && params.inputVoltages[pin] === undefined) {
+          if (state.pinModes[pin] === 'OUTPUT') {
+            bit = state.outputs[pin] ? 1 : 0;
+          } else {
+            const rawV = params.inputVoltages[pin];
+            if (state.pinModes[pin] === 'INPUT_PULLUP' && rawV === undefined) {
               bit = 1;
             } else {
-              bit = v >= profile.logicHighThresholdV ? 1 : 0;
+              bit = (rawV ?? 0) >= profile.logicHighThresholdV ? 1 : 0;
             }
-          } else {
-            bit = state.outputs[pin] ? 1 : 0;
           }
           const inMask = profile.inputPins.reduce(
             (acc, p, idx) =>
@@ -1409,8 +1410,15 @@ export class McuCycleCoordinator {
 
       const profile = BOARD_PROFILES[entry.config.boardType];
       const nextInputs: Record<string, boolean> = {};
-      for (const pin of profile.inputPins) {
-        nextInputs[pin] = powered && (inputVoltages[pin] ?? 0) >= profile.logicHighThresholdV;
+      for (const pin of profile.gpioPins) {
+        const rawV = inputVoltages[pin];
+        const effV =
+          rawV !== undefined
+            ? rawV
+            : entry.vm.pinModes[pin] === 'INPUT_PULLUP'
+              ? profile.logicVoltage
+              : 0;
+        nextInputs[pin] = powered && effV >= profile.logicHighThresholdV;
       }
       entry.lastInputs = nextInputs;
 

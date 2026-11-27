@@ -338,6 +338,19 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaults: { set_pressure: 120, flow_max: 50 },
   },
   {
+    id: 'sequence_valve',
+    name: 'Sequence Valve',
+    shortName: 'Sequence',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'left', label: 'P' },
+      { side: 'right', label: 'A' },
+    ],
+    defaults: { set_pressure: 60, flow_max: 40 },
+    defaultSize: [80, 60],
+  },
+  {
     id: 'pressure_reducer',
     name: 'Pressure Reducing Valve',
     shortName: 'Reducer',
@@ -603,6 +616,36 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: {},
     defaultSize: [84, 56],
+  },
+  {
+    id: 'time_delay_valve_nc',
+    name: 'Time-Delay Valve (3/2 NC)',
+    shortName: 'Timer 3/2 NC',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'Z', offset: 0.5 },
+    ],
+    defaults: { delay_s: 2.0, pilot_pressure: 1.5, valve_pos: 0, actuated: false, normally_open: false },
+    defaultSize: [108, 64],
+  },
+  {
+    id: 'time_delay_valve_no',
+    name: 'Time-Delay Valve (3/2 NO)',
+    shortName: 'Timer 3/2 NO',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'Z', offset: 0.5 },
+    ],
+    defaults: { delay_s: 2.0, pilot_pressure: 1.5, valve_pos: 0, actuated: false, normally_open: true },
+    defaultSize: [108, 64],
   },
 
   // ==================== ELECTRICAL ====================
@@ -1684,28 +1727,15 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'esp32_devkit',
-    name: 'ESP32-WROOM DevKit (Wi-Fi/BLE MCU)',
-    shortName: 'ESP32 MCU',
+    name: 'ESP32-WROOM-32 DevKit V1 (Wi-Fi/BLE MCU)',
+    shortName: 'ESP32 DevKit',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '3V3', offset: 0.22 },
-      { side: 'left', label: '5V', offset: 0.5 },
-      { side: 'left', label: 'GND', offset: 0.78 },
-      ...MCU_BOARD_SPECS.esp32_devkit.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.esp32_devkit.outputPins
-        .filter((p) => p !== 'GPIO2')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'GPIO2', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.esp32_devkit.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.esp32_devkit.defaultProgram,
@@ -1716,37 +1746,24 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [200, 120],
+    defaultSize: [...MCU_BOARD_SPECS.esp32_devkit.defaultSize],
     meta: {
-      spec: 'ESP32 LX6 · 3.3V Logic · 240MHz',
-      wiring: 'GPIO4–14 In · GPIO12–21 Out',
+      spec: 'ESP32-WROOM-32 · 30-Pin · 3.3V · 240MHz',
+      wiring: 'EN Reset · VP/VN/ADC · PWM · GPIO2 LED',
       sensing: 'Wi-Fi/BLE Embedded MCU',
     },
   },
   {
     id: 'stm32_nucleo',
-    name: 'STM32F4 ARM Nucleo Controller',
-    shortName: 'STM32 MCU',
+    name: 'STM32F446RE Nucleo-64 ARM Controller',
+    shortName: 'STM32 Nucleo',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '3V3', offset: 0.22 },
-      { side: 'left', label: '5V', offset: 0.5 },
-      { side: 'left', label: 'GND', offset: 0.78 },
-      ...MCU_BOARD_SPECS.stm32_nucleo.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.stm32_nucleo.outputPins
-        .filter((p) => p !== 'PC13')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'PC13', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.stm32_nucleo.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.stm32_nucleo.defaultProgram,
@@ -1757,36 +1774,24 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [200, 120],
+    defaultSize: [...MCU_BOARD_SPECS.stm32_nucleo.defaultSize],
     meta: {
-      spec: 'STM32F4 Cortex-M4 · 3.3V · 180MHz',
-      wiring: 'PA0–PA3 In · PB0–PB3 Out',
-      sensing: 'Industrial ARM Controller',
+      spec: 'STM32F446RE Nucleo-64 · 32-Pin · 3.3V · 180MHz',
+      wiring: 'ST-LINK + Morpho · PA/PB/PC ADC & PWM · NRST · PC13 LED',
+      sensing: 'Industrial ARM Cortex-M4 Controller',
     },
   },
   {
     id: 'mcu_arduino',
-    name: 'Arduino Uno / ATmega328P MCU',
-    shortName: 'Arduino MCU',
+    name: 'Arduino Uno R3 (ATmega328P)',
+    shortName: 'Arduino Uno',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '5V', offset: 0.34 },
-      { side: 'left', label: 'GND', offset: 0.72 },
-      ...MCU_BOARD_SPECS.mcu_arduino.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.mcu_arduino.outputPins
-        .filter((p) => p !== 'D13')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'D13', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.mcu_arduino.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.mcu_arduino.defaultProgram,
@@ -1797,10 +1802,10 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [200, 120],
+    defaultSize: [...MCU_BOARD_SPECS.mcu_arduino.defaultSize],
     meta: {
-      spec: 'ATmega328P · 5V Logic · 16MHz',
-      wiring: 'D2–D5 In · D8–D11 Out · D13 LED',
+      spec: 'ATmega328P Uno R3 · 25-Pin · 5V · 16MHz',
+      wiring: 'D0–D13 (6 PWM~) · A0–A5 ADC · VIN/5V/3V3/RST',
       sensing: '5V TTL Prototyping MCU',
     },
   },
@@ -1810,23 +1815,11 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     shortName: 'Nano V3',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '5V', offset: 0.34 },
-      { side: 'left', label: 'GND', offset: 0.72 },
-      ...MCU_BOARD_SPECS.arduino_nano.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.arduino_nano.outputPins
-        .filter((p) => p !== 'D13')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'D13', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.arduino_nano.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.arduino_nano.defaultProgram,
@@ -1837,36 +1830,24 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [192, 112],
+    defaultSize: [...MCU_BOARD_SPECS.arduino_nano.defaultSize],
     meta: {
-      spec: 'ATmega328P · 5V Logic · 16MHz',
-      wiring: 'D2/D3/A0/A1 In · D6–D11 Out · D13 LED',
+      spec: 'Arduino Nano V3 · 30-Pin DIP · 5V · 16MHz',
+      wiring: 'D0–D13 (6 PWM~) · A0–A7 ADC · VIN/5V/RST/RST2',
       sensing: 'Breadboard 5V AVR Board',
     },
   },
   {
     id: 'arduino_mega',
-    name: 'Arduino Mega 2560 (ATmega2560)',
+    name: 'Arduino Mega 2560 R3 (ATmega2560)',
     shortName: 'Mega 2560',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '5V', offset: 0.34 },
-      { side: 'left', label: 'GND', offset: 0.72 },
-      ...MCU_BOARD_SPECS.arduino_mega.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.arduino_mega.outputPins
-        .filter((p) => p !== 'D13')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'D13', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.arduino_mega.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.arduino_mega.defaultProgram,
@@ -1877,36 +1858,24 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [224, 124],
+    defaultSize: [...MCU_BOARD_SPECS.arduino_mega.defaultSize],
     meta: {
-      spec: 'ATmega2560 · 5V · 256KB Flash',
-      wiring: 'D2/D3/D22/A0 In · D8–D46 Out',
+      spec: 'ATmega2560 Mega R3 · 41-Pin · 5V · 16MHz',
+      wiring: 'D0–D53 PWM · A0–A11 ADC · VIN/5V/3V3/RST',
       sensing: 'High-I/O Industrial AVR Board',
     },
   },
   {
     id: 'atmega8',
-    name: 'ATmega8A (28-Pin DIP AVR MCU)',
+    name: 'ATmega8A-PU (28-Pin PDIP AVR MCU)',
     shortName: 'ATmega8',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: 'VCC', offset: 0.34 },
-      { side: 'left', label: 'GND', offset: 0.72 },
-      ...MCU_BOARD_SPECS.atmega8.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.atmega8.outputPins
-        .filter((p) => p !== 'PB5')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'PB5', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.atmega8.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.atmega8.defaultProgram,
@@ -1917,36 +1886,24 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [200, 114],
+    defaultSize: [...MCU_BOARD_SPECS.atmega8.defaultSize],
     meta: {
-      spec: 'ATmega8A DIP-28 · 5V · 8KB Flash',
-      wiring: 'PD2–PD4/PC0 In · PB0–PB3/PB5 Out',
+      spec: 'ATmega8A-PU · 28-Pin PDIP · 5V · 8KB Flash',
+      wiring: 'Pins 1–14 (PC6 RST/VCC/PD0–7/PB0) · 15–28 (PB1–5/PC0–5)',
       sensing: 'Bare AVR Microcontroller IC',
     },
   },
   {
     id: 'atmega32',
-    name: 'ATmega32A (40-Pin DIP AVR MCU)',
+    name: 'ATmega32A-PU (40-Pin PDIP AVR MCU)',
     shortName: 'ATmega32',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: 'VCC', offset: 0.34 },
-      { side: 'left', label: 'GND', offset: 0.72 },
-      ...MCU_BOARD_SPECS.atmega32.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.atmega32.outputPins
-        .filter((p) => p !== 'PD7')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'PD7', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.atmega32.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.atmega32.defaultProgram,
@@ -1957,10 +1914,10 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [216, 120],
+    defaultSize: [...MCU_BOARD_SPECS.atmega32.defaultSize],
     meta: {
-      spec: 'ATmega32A DIP-40 · 5V · 32KB Flash',
-      wiring: 'PA0–1/PD2–3 In · PB0–1/PC0–1/PD7 Out',
+      spec: 'ATmega32A-PU · 40-Pin PDIP · 5V · 32KB Flash',
+      wiring: 'Pins 1–20 (PB/RESET/VCC/PD) · 21–40 (PD7/PC/PA0–7 ADC)',
       sensing: '40-Pin Industrial AVR IC',
     },
   },
@@ -1970,24 +1927,11 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     shortName: 'ESP8266',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '3V3', offset: 0.22 },
-      { side: 'left', label: '5V', offset: 0.5 },
-      { side: 'left', label: 'GND', offset: 0.78 },
-      ...MCU_BOARD_SPECS.esp8266_nodemcu.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.esp8266_nodemcu.outputPins
-        .filter((p) => p !== 'D4')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'D4', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.esp8266_nodemcu.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.esp8266_nodemcu.defaultProgram,
@@ -1998,10 +1942,10 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [200, 120],
+    defaultSize: [...MCU_BOARD_SPECS.esp8266_nodemcu.defaultSize],
     meta: {
-      spec: 'ESP8266 L106 · 3.3V · 80MHz',
-      wiring: 'D1/D2/D5/A0 In · D6–D8/D0/D4 Out',
+      spec: 'ESP8266 NodeMCU ESP-12E · 26-Pin · 3.3V · 80MHz',
+      wiring: 'A0 ADC · D0–D8/RX/TX · EN/RST · VU/5V/3V3',
       sensing: 'Wi-Fi IoT NodeMCU DevKit',
     },
   },
@@ -2011,24 +1955,11 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     shortName: 'ESP32-S3',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '3V3', offset: 0.22 },
-      { side: 'left', label: '5V', offset: 0.5 },
-      { side: 'left', label: 'GND', offset: 0.78 },
-      ...MCU_BOARD_SPECS.esp32_s3.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.esp32_s3.outputPins
-        .filter((p) => p !== 'GPIO48')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'GPIO48', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.esp32_s3.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.esp32_s3.defaultProgram,
@@ -2039,10 +1970,10 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [204, 120],
+    defaultSize: [...MCU_BOARD_SPECS.esp32_s3.defaultSize],
     meta: {
-      spec: 'ESP32-S3 LX7 · 3.3V · 240MHz',
-      wiring: 'GPIO1–5 In · GPIO10–13/48 Out',
+      spec: 'ESP32-S3-DevKitC-1 · 34-Pin · 3.3V · 240MHz',
+      wiring: 'GPIO0–21/35–48 · ADC1 · RST · GPIO48 RGB LED',
       sensing: 'Dual USB-C Wi-Fi/BLE 5 AI MCU',
     },
   },
@@ -2052,24 +1983,11 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     shortName: 'RPi Pico',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '3V3', offset: 0.22 },
-      { side: 'left', label: '5V', offset: 0.5 },
-      { side: 'left', label: 'GND', offset: 0.78 },
-      ...MCU_BOARD_SPECS.rpi_pico.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.rpi_pico.outputPins
-        .filter((p) => p !== 'GP25')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'GP25', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.rpi_pico.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.rpi_pico.defaultProgram,
@@ -2080,10 +1998,10 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [200, 116],
+    defaultSize: [...MCU_BOARD_SPECS.rpi_pico.defaultSize],
     meta: {
-      spec: 'RP2040 Cortex-M0+ · 3.3V · 133MHz',
-      wiring: 'GP2–4/GP26 In · GP14–17/GP25 Out',
+      spec: 'RPi Pico RP2040 · 40-Pin + GP25 · 3.3V · 133MHz',
+      wiring: 'Pins 1–20 GP0–15 · 21–40 GP16–28/VSYS/5V/3V3_EN/RUN',
       sensing: 'Dual-Core PIO Embedded MCU',
     },
   },
@@ -2093,24 +2011,11 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     shortName: 'Blue Pill',
     domain: 'digital',
     category: 'Microcontrollers',
-    ports: [
-      { side: 'left', label: '3V3', offset: 0.22 },
-      { side: 'left', label: '5V', offset: 0.5 },
-      { side: 'left', label: 'GND', offset: 0.78 },
-      ...MCU_BOARD_SPECS.stm32_bluepill.inputPins.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.18 + idx * (0.64 / 3),
-      })),
-      ...MCU_BOARD_SPECS.stm32_bluepill.outputPins
-        .filter((p) => p !== 'PC13')
-        .map((lbl, idx) => ({
-          side: 'bottom' as PortSide,
-          label: lbl,
-          offset: 0.18 + idx * (0.64 / 3),
-        })),
-      { side: 'right', label: 'PC13', offset: 0.5 },
-    ],
+    ports: MCU_BOARD_SPECS.stm32_bluepill.pins.map((p) => ({
+      side: p.side as PortSide,
+      label: p.label,
+      offset: p.offset,
+    })),
     defaults: {
       mode: 'follow',
       program: MCU_BOARD_SPECS.stm32_bluepill.defaultProgram,
@@ -2121,10 +2026,10 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       blink_hz: 1.0,
       auto_power: true,
     },
-    defaultSize: [196, 114],
+    defaultSize: [...MCU_BOARD_SPECS.stm32_bluepill.defaultSize],
     meta: {
-      spec: 'STM32F103 Cortex-M3 · 3.3V · 72MHz',
-      wiring: 'PA0–PA3 In · PB0/1/10/11/PC13 Out',
+      spec: 'STM32F103C8T6 Blue Pill · 40-Pin · 3.3V · 72MHz',
+      wiring: 'PA0–15 / PB0–15 / PC13–15 · NRST/VBAT/5V/3V3',
       sensing: 'Compact ARM Cortex-M3 Board',
     },
   },
@@ -2148,6 +2053,174 @@ export const DIRECTIONAL_VALVE_TYPES = new Set([
 export const BISTABLE_VALVE_TYPES = new Set(['valve_5_2_bistable']);
 
 export const THREE_POS_VALVE_TYPES = new Set(['valve_4_3', 'valve_5_3']);
+
+export const TIME_DELAY_VALVE_TYPES = new Set(['time_delay_valve_nc', 'time_delay_valve_no']);
+
+export type ValveOperatorType =
+  | 'solenoid'
+  | 'solenoid_pilot'
+  | 'pushbutton'
+  | 'lever'
+  | 'detent'
+  | 'pedal'
+  | 'roller'
+  | 'idle_roller'
+  | 'pilot_fluid'
+  | 'none';
+
+export type ValveRightOperatorType =
+  | 'spring'
+  | 'spring_center'
+  | 'detent'
+  | 'solenoid'
+  | 'solenoid_pilot'
+  | 'pilot_fluid'
+  | 'pushbutton'
+  | 'lever'
+  | 'roller'
+  | 'idle_roller'
+  | 'none';
+
+export type ValveTimerMode = 'none' | 'on_delay' | 'off_delay';
+
+export interface ResolvedValveOperators {
+  leftOp: ValveOperatorType;
+  rightOp: ValveRightOperatorType;
+  is3Pos: boolean;
+  isSpringReturn: boolean;
+  isSpringCentered: boolean;
+  isDetentOrBistable: boolean;
+  hasRightSolenoid: boolean;
+  hasRightActuator: boolean;
+  usesRoller: boolean;
+  timerMode: ValveTimerMode;
+  timerDelayS: number;
+}
+
+const VALID_LEFT_OPS = new Set<string>([
+  'solenoid',
+  'solenoid_pilot',
+  'pushbutton',
+  'lever',
+  'detent',
+  'pedal',
+  'roller',
+  'idle_roller',
+  'pilot_fluid',
+  'none',
+]);
+
+const VALID_RIGHT_OPS = new Set<string>([
+  'spring',
+  'spring_center',
+  'detent',
+  'solenoid',
+  'solenoid_pilot',
+  'pilot_fluid',
+  'pushbutton',
+  'lever',
+  'roller',
+  'idle_roller',
+  'none',
+]);
+
+function mapLegacyActuationToLeftOp(actuation: unknown, compType: string): ValveOperatorType {
+  const raw = String(actuation ?? '').trim().toLowerCase();
+  if (raw === 'manual' || raw === 'pushbutton') return 'pushbutton';
+  if (raw === 'lever') return 'lever';
+  if (raw === 'detent') return 'detent';
+  if (raw === 'pedal') return 'pedal';
+  if (raw === 'roller') return 'roller';
+  if (raw === 'idle_roller') return 'idle_roller';
+  if (raw === 'pilot' || raw === 'pilot_fluid' || raw === 'pneumatic') return 'pilot_fluid';
+  if (raw === 'solenoid_pilot') return 'solenoid_pilot';
+  if (raw === 'double_solenoid' || raw === 'solenoid') return 'solenoid';
+  if (compType === 'valve_3_2_unloaded') return 'pushbutton';
+  if (compType === 'valve_4_3') return 'lever';
+  return 'solenoid';
+}
+
+export function resolveValveOperators(
+  compOrType: string | CircuitComponent,
+  propsOverride?: Record<string, number | string | boolean>
+): ResolvedValveOperators {
+  const type = typeof compOrType === 'string' ? compOrType : compOrType.type;
+  const props = propsOverride ?? (typeof compOrType === 'string' ? {} : compOrType.properties ?? {});
+  const is3Pos = THREE_POS_VALVE_TYPES.has(type);
+
+  const rawLeft = String(props.left_operator ?? '').trim().toLowerCase();
+  const leftOp: ValveOperatorType = VALID_LEFT_OPS.has(rawLeft)
+    ? (rawLeft as ValveOperatorType)
+    : mapLegacyActuationToLeftOp(props.actuation, type);
+
+  const rawRight = String(props.right_operator ?? '').trim().toLowerCase();
+  let rightOp: ValveRightOperatorType;
+  if (VALID_RIGHT_OPS.has(rawRight)) {
+    rightOp = rawRight as ValveRightOperatorType;
+  } else if (type === 'valve_5_2_bistable') {
+    rightOp = 'solenoid';
+  } else if (is3Pos) {
+    rightOp = 'spring_center';
+  } else if (leftOp === 'detent') {
+    rightOp = 'detent';
+  } else {
+    rightOp = 'spring';
+  }
+
+  const isSpringCentered = is3Pos && (rightOp === 'spring_center' || rightOp === 'spring');
+  const isSpringReturn = !is3Pos && (rightOp === 'spring' || rightOp === 'spring_center');
+  const isDetentOrBistable =
+    !is3Pos &&
+    (rightOp === 'detent' ||
+      rightOp === 'solenoid' ||
+      rightOp === 'solenoid_pilot' ||
+      rightOp === 'pilot_fluid' ||
+      rightOp === 'pushbutton' ||
+      rightOp === 'lever' ||
+      rightOp === 'roller' ||
+      rightOp === 'idle_roller');
+
+  const hasRightSolenoid =
+    rightOp === 'solenoid' ||
+    rightOp === 'solenoid_pilot' ||
+    (is3Pos && (leftOp === 'solenoid' || leftOp === 'solenoid_pilot' || Boolean(props.solenoid_b)));
+
+  const hasRightActuator =
+    is3Pos ||
+    rightOp === 'solenoid' ||
+    rightOp === 'solenoid_pilot' ||
+    rightOp === 'pilot_fluid' ||
+    rightOp === 'pushbutton' ||
+    rightOp === 'lever' ||
+    rightOp === 'roller' ||
+    rightOp === 'idle_roller';
+
+  const usesRoller =
+    leftOp === 'roller' ||
+    leftOp === 'idle_roller' ||
+    rightOp === 'roller' ||
+    rightOp === 'idle_roller';
+
+  const rawTimer = String(props.timer_mode ?? 'none').trim().toLowerCase();
+  const timerMode: ValveTimerMode =
+    rawTimer === 'on_delay' || rawTimer === 'off_delay' ? rawTimer : 'none';
+  const rawDelay = Number(props.timer_delay_s ?? 1.0);
+  const timerDelayS = Number.isFinite(rawDelay) && rawDelay >= 0 ? rawDelay : 1.0;
+
+  return {
+    leftOp,
+    rightOp,
+    is3Pos,
+    isSpringReturn,
+    isSpringCentered,
+    isDetentOrBistable,
+    hasRightSolenoid,
+    hasRightActuator,
+    usesRoller,
+    timerMode,
+    timerDelayS,
+  };
+}
 
 export const INTERACTIVE_SWITCH_TYPES = new Set([
   'switch_toggle',
@@ -2362,6 +2435,8 @@ export const PNEUMATIC_ONLY_TYPES = new Set([
   'shuttle_valve',
   'two_pressure_valve',
   'quick_exhaust',
+  'time_delay_valve_nc',
+  'time_delay_valve_no',
   'valve_5_2_bistable',
 ]);
 
@@ -2396,6 +2471,7 @@ export const SHARED_PNEUMATIC_FLUID_TYPES = new Set([
   'check_valve',
   'pilot_check_valve',
   'pressure_reducer',
+  'sequence_valve',
   'throttle',
   'one_way_flow_control',
   'pressure_gauge',
@@ -2465,6 +2541,7 @@ export function getPortDomainClassification(
 export function isActuatable(type: string): boolean {
   return (
     DIRECTIONAL_VALVE_TYPES.has(type) ||
+    TIME_DELAY_VALVE_TYPES.has(type) ||
     INTERACTIVE_SWITCH_TYPES.has(type) ||
     INDUSTRIAL_SENSOR_TYPES.has(type) ||
     type === 'ssr_module' ||

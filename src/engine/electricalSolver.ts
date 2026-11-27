@@ -595,9 +595,22 @@ export function solveElectricalAndDigital(
       } else if (MCU_TYPES.has(c.type)) {
         const spec = getMcuBoardSpec(c.type);
         if (spec) {
-          for (const p of spec.powerPins) register(k(p));
-          for (const p of spec.inputPins) register(k(p));
-          for (const p of spec.outputPins) register(k(p));
+          for (const p of spec.pins) {
+            register(k(p.label));
+            if (p.role === 'gnd' && p.label !== 'GND' && spec.pins.some((q) => q.label === 'GND')) {
+              uf.union(k('GND'), k(p.label));
+            }
+            if (
+              p.role === 'power_rail' &&
+              p.label.startsWith('3V3_') &&
+              spec.pins.some((q) => q.label === '3V3')
+            ) {
+              uf.union(k('3V3'), k(p.label));
+            }
+            if (p.role === 'reset' && p.label === 'RST2' && spec.pins.some((q) => q.label === 'RST')) {
+              uf.union(k('RST'), k('RST2'));
+            }
+          }
         }
       } else if (DIGITAL_TYPES.has(c.type)) {
         for (const p of ['A', 'B', 'Y', 'IN', 'OUT', 'S', 'R', 'Q', 'I1', 'I2', 'Q1', 'Q2']) {
@@ -819,7 +832,7 @@ export function solveElectricalAndDigital(
             fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, 24));
           }
         }
-      } else if (MCU_TYPES.has(c.type) && c.properties.auto_power !== false) {
+      } else if (MCU_TYPES.has(c.type)) {
         const spec = getMcuBoardSpec(c.type);
         if (spec) {
           const gndRoot = uf.find(`${c.id}::GND`);
@@ -828,16 +841,57 @@ export function solveElectricalAndDigital(
             : spec.powerPins.includes('VCC')
               ? 'VCC'
               : null;
+          const vinKey = spec.powerPins.includes('VIN')
+            ? 'VIN'
+            : spec.powerPins.includes('VSYS')
+              ? 'VSYS'
+              : null;
           const r5 = p5Key ? uf.find(`${c.id}::${p5Key}`) : null;
           const r3 = spec.powerPins.includes('3V3') ? uf.find(`${c.id}::3V3`) : null;
-          if ((!r5 || r5 !== gndRoot) && (!r3 || r3 !== gndRoot)) {
-            groundRoots.add(gndRoot);
-            fixedVoltage.set(gndRoot, 0);
-            if (r5 && !groundRoots.has(r5)) {
-              fixedVoltage.set(r5, Math.max(fixedVoltage.get(r5) ?? 0, 5.0));
+          const rVin = vinKey ? uf.find(`${c.id}::${vinKey}`) : null;
+
+          if (c.properties.auto_power !== false) {
+            if ((!r5 || r5 !== gndRoot) && (!r3 || r3 !== gndRoot)) {
+              groundRoots.add(gndRoot);
+              fixedVoltage.set(gndRoot, 0);
+              if (r5 && !groundRoots.has(r5)) {
+                fixedVoltage.set(r5, Math.max(fixedVoltage.get(r5) ?? 0, 5.0));
+              }
+              if (r3 && !groundRoots.has(r3)) {
+                fixedVoltage.set(r3, Math.max(fixedVoltage.get(r3) ?? 0, 3.3));
+              }
+              if (spec.powerPins.includes('VU')) {
+                const rVu = uf.find(`${c.id}::VU`);
+                if (!groundRoots.has(rVu)) {
+                  fixedVoltage.set(rVu, Math.max(fixedVoltage.get(rVu) ?? 0, 5.0));
+                }
+              }
+              if (spec.powerPins.includes('AVCC')) {
+                const rAvcc = uf.find(`${c.id}::AVCC`);
+                if (!groundRoots.has(rAvcc)) {
+                  fixedVoltage.set(rAvcc, Math.max(fixedVoltage.get(rAvcc) ?? 0, 5.0));
+                }
+              }
             }
-            if (r3 && !groundRoots.has(r3)) {
-              fixedVoltage.set(r3, Math.max(fixedVoltage.get(r3) ?? 0, 3.3));
+          } else {
+            // External supply mode: regulate onboard 5V/3V3 rails from VIN / VSYS / 5V / VCC
+            const vGndNow = fixedVoltage.get(gndRoot) ?? finalNodeVoltage.get(`${c.id}::GND`) ?? 0;
+            const vVinNow = vinKey
+              ? (fixedVoltage.get(rVin!) ?? finalNodeVoltage.get(`${c.id}::${vinKey}`) ?? 0) - vGndNow
+              : 0;
+            const v5Now = p5Key
+              ? (fixedVoltage.get(r5!) ?? finalNodeVoltage.get(`${c.id}::${p5Key}`) ?? 0) - vGndNow
+              : 0;
+            const vinMinThreshold =
+              vinKey === 'VSYS' ? 2.0 : spec.logicVoltage === 3.3 ? 4.5 : 6.0;
+            const vinRegulates = Boolean(vinKey && wiredPorts.has(`${c.id}::${vinKey}`) && vVinNow >= vinMinThreshold);
+            const has5VSource = Boolean(p5Key && wiredPorts.has(`${c.id}::${p5Key}`) && v5Now >= 4.0);
+
+            if (vinRegulates && r5 && r5 !== gndRoot && !groundRoots.has(r5)) {
+              fixedVoltage.set(r5, Math.max(fixedVoltage.get(r5) ?? 0, vGndNow + 5.0));
+            }
+            if ((vinRegulates || has5VSource) && r3 && r3 !== gndRoot && !groundRoots.has(r3)) {
+              fixedVoltage.set(r3, Math.max(fixedVoltage.get(r3) ?? 0, vGndNow + 3.3));
             }
           }
         }
@@ -864,13 +918,42 @@ export function solveElectricalAndDigital(
           }
         } else if (MCU_TYPES.has(c.type)) {
           const spec = getMcuBoardSpec(c.type);
-          if (spec) {
-            for (const outPin of spec.outputPins) {
-              const analogV = st.mcuAnalogOutputs?.[outPin];
+          if (spec && st.energized) {
+            const mcuMode = String(c.properties.mode ?? 'follow');
+            const pinModes = st.mcuMemory?.pinModes ?? {};
+            const gndRoot = uf.find(`${c.id}::GND`);
+            const vGndBase = fixedVoltage.get(gndRoot) ?? 0;
+            for (const pin of spec.gpioPins) {
+              const analogV = st.mcuAnalogOutputs?.[pin];
+              const pm = pinModes[pin];
+              const isDriven =
+                pm === 'OUTPUT' ||
+                analogV !== undefined ||
+                (pm !== 'INPUT' &&
+                  pm !== 'INPUT_PULLUP' &&
+                  (Boolean(st.plcOutputs?.[pin]) ||
+                    (mcuMode !== 'firmware' && spec.outputPins.includes(pin))));
+              if (!isDriven) continue;
               if (analogV !== undefined) {
-                drive(outPin, analogV > 0.05, analogV);
+                const vAbs = vGndBase + analogV;
+                const r = uf.find(`${c.id}::${pin}`);
+                if (!groundRoots.has(r)) {
+                  if (analogV > 0.05) {
+                    fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, vAbs));
+                  } else if (!fixedVoltage.has(r)) {
+                    fixedVoltage.set(r, vGndBase);
+                  }
+                }
               } else {
-                drive(outPin, Boolean(st.plcOutputs?.[outPin]), spec.logicVoltage);
+                const high = Boolean(st.plcOutputs?.[pin]);
+                const r = uf.find(`${c.id}::${pin}`);
+                if (!groundRoots.has(r)) {
+                  if (high) {
+                    fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, vGndBase + spec.logicVoltage));
+                  } else if (!fixedVoltage.has(r)) {
+                    fixedVoltage.set(r, vGndBase);
+                  }
+                }
               }
             }
           }
@@ -1550,6 +1633,57 @@ export function solveElectricalAndDigital(
           portB: `${c.id}::IN-`,
           resistanceOhm: Math.max(50, Number(c.properties.resistance ?? 240)),
         });
+      } else if (MCU_TYPES.has(c.type)) {
+        const spec = getMcuBoardSpec(c.type);
+        const st = states[c.id];
+        if (spec) {
+          const logicRail =
+            spec.logicVoltage === 3.3 && spec.powerPins.includes('3V3')
+              ? '3V3'
+              : spec.powerPins.includes('5V')
+                ? '5V'
+                : spec.powerPins.includes('VCC')
+                  ? 'VCC'
+                  : null;
+          if (c.properties.auto_power === false) {
+            for (const p of ['VIN', 'VSYS', '5V', 'VCC', '3V3']) {
+              if (spec.powerPins.includes(p) && wiredPorts.has(`${c.id}::${p}`)) {
+                branches.push({
+                  compId: c.id,
+                  kind: 'mcu_supply_iq',
+                  portA: `${c.id}::${p}`,
+                  portB: `${c.id}::GND`,
+                  resistanceOhm: 1000,
+                });
+              }
+            }
+          }
+          if (logicRail) {
+            const pinModes = st?.mcuMemory?.pinModes ?? {};
+            for (const pin of spec.gpioPins) {
+              if (pinModes[pin] === 'INPUT_PULLUP' && st?.energized) {
+                branches.push({
+                  compId: c.id,
+                  kind: 'mcu_pullup',
+                  portA: `${c.id}::${logicRail}`,
+                  portB: `${c.id}::${pin}`,
+                  resistanceOhm: 33000,
+                });
+              }
+            }
+            for (const rp of spec.pins) {
+              if (rp.role === 'reset' && wiredPorts.has(`${c.id}::${rp.label}`)) {
+                branches.push({
+                  compId: c.id,
+                  kind: 'mcu_reset_pullup',
+                  portA: `${c.id}::${logicRail}`,
+                  portB: `${c.id}::${rp.label}`,
+                  resistanceOhm: 47000,
+                });
+              }
+            }
+          }
+        }
       } else if (c.type === 'relay_module') {
         const optoR = Math.max(80, Number(c.properties.resistance ?? 240));
         if (wiredPorts.has(`${c.id}::IN1`)) {
@@ -1720,21 +1854,49 @@ export function solveElectricalAndDigital(
             : spec.powerPins.includes('VCC')
               ? 'VCC'
               : null;
+          const vinKey = spec.powerPins.includes('VIN')
+            ? 'VIN'
+            : spec.powerPins.includes('VSYS')
+              ? 'VSYS'
+              : null;
           const v5 = p5Key ? netV.get(uf.find(`${c.id}::${p5Key}`)) ?? 0 : 0;
           const v3 = spec.powerPins.includes('3V3') ? netV.get(uf.find(`${c.id}::3V3`)) ?? 0 : 0;
+          const vVin = vinKey ? netV.get(uf.find(`${c.id}::${vinKey}`)) ?? 0 : 0;
+          const vinMinThreshold =
+            vinKey === 'VSYS' ? 2.0 : spec.logicVoltage === 3.3 ? 4.5 : 6.0;
           const powerWired =
             (p5Key ? wiredPorts.has(`${c.id}::${p5Key}`) : false) ||
-            (spec.powerPins.includes('3V3') ? wiredPorts.has(`${c.id}::3V3`) : false);
-          const powered =
+            (spec.powerPins.includes('3V3') ? wiredPorts.has(`${c.id}::3V3`) : false) ||
+            (vinKey ? wiredPorts.has(`${c.id}::${vinKey}`) : false);
+          const powerPresent =
             c.properties.auto_power !== false
               ? true
-              : powerWired && (v5 - vGnd >= 4.0 || v3 - vGnd >= 2.7);
+              : powerWired &&
+                (v5 - vGnd >= 4.0 ||
+                  v3 - vGnd >= 2.7 ||
+                  (vinKey !== null && vVin - vGnd >= vinMinThreshold));
+
+          // Active-low hardware RESET / EN / NRST / RUN pin detection (only when wired externally LOW)
+          const inReset =
+            powerPresent &&
+            spec.pins.some(
+              (rp) =>
+                rp.role === 'reset' &&
+                wiredPorts.has(`${c.id}::${rp.label}`) &&
+                (netV.get(uf.find(`${c.id}::${rp.label}`)) ?? 0) - vGnd < 0.8
+            );
+          const powered = powerPresent && !inReset;
 
           const inputVoltages: Record<string, number> = {};
-          for (const pin of spec.inputPins) {
+          const pinVoltagesAll: Record<string, number> = {};
+          for (const pin of spec.pins) {
+            const vRel = (netV.get(uf.find(`${c.id}::${pin.label}`)) ?? 0) - vGnd;
+            pinVoltagesAll[pin.label] = Number(vRel.toFixed(2));
+          }
+          for (const pin of spec.gpioPins) {
             inputVoltages[pin] = (netV.get(uf.find(`${c.id}::${pin}`)) ?? 0) - vGnd;
           }
-          st.portVoltages = { ...(st.portVoltages ?? {}), ...inputVoltages };
+          st.portVoltages = { ...(st.portVoltages ?? {}), ...pinVoltagesAll };
 
           const mcuMode = String(c.properties.mode ?? 'follow') as McuOperatingMode;
           const fwRev = Number(c.properties.firmware_revision ?? 1);
@@ -1744,7 +1906,7 @@ export function solveElectricalAndDigital(
 
           const extMatchesInputs =
             extSnap !== undefined &&
-            spec.inputPins.every((pin) => {
+            spec.gpioPins.every((pin) => {
               const highNow = powered && (inputVoltages[pin] ?? 0) >= spec.logicHighThresholdV;
               return Boolean(extSnap.inputs[pin]) === highNow;
             });
@@ -1866,7 +2028,8 @@ export function solveElectricalAndDigital(
               prevOutputs: st.plcOutputs,
               dt,
               simTimeSec,
-              powered,
+              powered: powerPresent,
+              inReset,
               advanceState: pass === 3 && dt > 0,
             });
 
@@ -2247,14 +2410,12 @@ export function solveElectricalAndDigital(
       } else if (MCU_TYPES.has(c.type)) {
         const spec = getMcuBoardSpec(c.type);
         if (spec && states[c.id]?.energized) {
-          if (c.properties.auto_power !== false) {
-            if (spec.powerPins.includes('5V')) drivePorts.push(`${c.id}::5V`);
-            if (spec.powerPins.includes('VCC')) drivePorts.push(`${c.id}::VCC`);
-            if (spec.powerPins.includes('3V3')) drivePorts.push(`${c.id}::3V3`);
+          for (const p of ['5V', 'VCC', '3V3', 'VU']) {
+            if (spec.powerPins.includes(p)) drivePorts.push(`${c.id}::${p}`);
           }
-          for (const outPin of spec.outputPins) {
-            if (states[c.id]?.plcOutputs?.[outPin] || (states[c.id]?.mcuAnalogOutputs?.[outPin] ?? 0) > 0.05) {
-              drivePorts.push(`${c.id}::${outPin}`);
+          for (const pin of spec.gpioPins) {
+            if (states[c.id]?.plcOutputs?.[pin] || (states[c.id]?.mcuAnalogOutputs?.[pin] ?? 0) > 0.05) {
+              drivePorts.push(`${c.id}::${pin}`);
             }
           }
         }
@@ -2863,15 +3024,16 @@ export function solveElectricalAndDigital(
     } else if (MCU_TYPES.has(c.type)) {
       const spec = getMcuBoardSpec(c.type);
       if (spec) {
+        const vGnd = finalNodeVoltage.get(`${c.id}::GND`) ?? 0;
         const pv: Record<string, number> = {};
-        for (const p of [...spec.powerPins, ...spec.inputPins, ...spec.outputPins]) {
-          pv[p] = Number((finalNodeVoltage.get(`${c.id}::${p}`) ?? 0).toFixed(2));
+        for (const p of spec.pins) {
+          pv[p.label] = Number(((finalNodeVoltage.get(`${c.id}::${p.label}`) ?? 0) - vGnd).toFixed(2));
         }
         st.portVoltages = pv;
         let outCurrent = 0;
-        for (const outPin of spec.outputPins) {
-          if (st.plcOutputs?.[outPin]) {
-            outCurrent += Math.max(0, netOutflowA.get(finalUf.find(`${c.id}::${outPin}`)) ?? 0);
+        for (const pin of spec.gpioPins) {
+          if (st.plcOutputs?.[pin] || (st.mcuAnalogOutputs?.[pin] ?? 0) > 0.05) {
+            outCurrent += Math.max(0, netOutflowA.get(finalUf.find(`${c.id}::${pin}`)) ?? 0);
           }
         }
         st.currentA = Number(outCurrent.toFixed(3));

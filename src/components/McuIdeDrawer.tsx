@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   AlertCircle,
   Binary,
   Check,
@@ -46,6 +47,7 @@ import { McuCodeEditor } from './McuCodeEditor';
 import { SerialMonitorTerminal } from './SerialMonitorTerminal';
 import { CpuStateTracker, CpuStatusFlagsStrip } from './CpuStateTracker';
 import { McuMemoryViewer } from './McuMemoryViewer';
+import { McuPeripheralMonitorDrawer } from './McuPeripheralMonitorDrawer';
 
 type EditorTabId = 'source' | 'pins' | 'hex' | 'elf';
 type WorkbenchBottomTab = 'serial' | 'cpu' | 'memory' | 'cycles' | 'hardware';
@@ -107,6 +109,7 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
 
   const [compactDrawer, setCompactDrawer] = useState(false);
+  const [peripheralDrawerOpen, setPeripheralDrawerOpen] = useState(true);
   const [activeEditorTab, setActiveEditorTab] = useState<EditorTabId>('source');
   const [bottomTab, setBottomTab] = useState<WorkbenchBottomTab>('serial');
   const [terminalFloating, setTerminalFloating] = useState(false);
@@ -452,6 +455,21 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setPeripheralDrawerOpen((v) => !v)}
+              aria-pressed={peripheralDrawerOpen}
+              title="Toggle live D3 Peripheral Monitor drawer (Timers, PWM, ADC)"
+              className={`flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                peripheralDrawerOpen
+                  ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
+                  : 'border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)]'
+              }`}
+            >
+              <Activity className="w-3 h-3 text-cyan-400" />
+              <span>Peripherals</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 setBottomTab('serial');
                 setTerminalFloating((v) => !v);
@@ -632,8 +650,8 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
           </button>
         </div>
 
-        {/* Main 3-Region IDE Workspace */}
-        <div className="flex-1 min-h-0 flex overflow-hidden">
+        {/* Main 3-Region IDE Workspace + Peripheral Monitor Drawer */}
+        <div className="relative flex-1 min-h-0 flex overflow-hidden">
           {/* Left Project & Hardware Inspector Sidebar (visible in full workbench or wide screens) */}
           {!compactDrawer && (
             <aside className="hidden md:flex w-64 shrink-0 border-r border-[var(--fs-border)] bg-[#0b111c] flex-col overflow-y-auto">
@@ -1324,6 +1342,25 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
               )}
             </div>
           </div>
+
+          {peripheralDrawerOpen && (
+            <div
+              className={
+                compactDrawer
+                  ? 'absolute inset-y-0 right-0 z-20 flex h-full max-w-full shadow-2xl'
+                  : 'absolute lg:static inset-y-0 right-0 z-20 flex h-full max-w-full shadow-2xl lg:shadow-none shrink-0'
+              }
+            >
+              <McuPeripheralMonitorDrawer
+                open={peripheralDrawerOpen}
+                boardType={boardType}
+                component={component}
+                simState={simState}
+                simRunning={simRunning}
+                onClose={() => setPeripheralDrawerOpen(false)}
+              />
+            </div>
+          )}
         </div>
       </div>
 

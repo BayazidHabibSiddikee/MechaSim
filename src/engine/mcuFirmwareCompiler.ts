@@ -62,8 +62,89 @@ export interface BoardCompilerProfile {
   ledPin: string;
   inputPins: readonly string[];
   outputPins: readonly string[];
+  gpioPins: readonly string[];
   pinAliases: Record<string, string>;
 }
+
+function withIdentityAliases(
+  pins: readonly string[],
+  extra: Record<string, string>
+): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const p of pins) {
+    map[p.toUpperCase()] = p;
+  }
+  for (const [k, v] of Object.entries(extra)) {
+    map[k.toUpperCase()] = v;
+  }
+  return map;
+}
+
+const UNO_GPIO_PINS = [
+  'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13',
+  'A0', 'A1', 'A2', 'A3', 'A4', 'A5',
+] as const;
+
+const NANO_GPIO_PINS = [
+  'RX0', 'TX1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13',
+  'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7',
+] as const;
+
+const MEGA_GPIO_PINS = [
+  'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13',
+  'D18', 'D19', 'D22', 'D24', 'D26', 'D44', 'D45', 'D46', 'D52', 'D53',
+  'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'A10', 'A11',
+] as const;
+
+const ATMEGA8_GPIO_PINS = [
+  'PD0', 'PD1', 'PD2', 'PD3', 'PD4', 'PD5', 'PD6', 'PD7',
+  'PB0', 'PB1', 'PB2', 'PB3', 'PB4', 'PB5', 'PB6', 'PB7',
+  'PC0', 'PC1', 'PC2', 'PC3', 'PC4', 'PC5',
+] as const;
+
+const ATMEGA32_GPIO_PINS = [
+  'PA0', 'PA1', 'PA2', 'PA3', 'PA4', 'PA5', 'PA6', 'PA7',
+  'PB0', 'PB1', 'PB2', 'PB3', 'PB4', 'PB5', 'PB6', 'PB7',
+  'PC0', 'PC1', 'PC2', 'PC3', 'PC4', 'PC5', 'PC6', 'PC7',
+  'PD0', 'PD1', 'PD2', 'PD3', 'PD4', 'PD5', 'PD6', 'PD7',
+  'XTAL1', 'XTAL2',
+] as const;
+
+const ESP32_DEVKIT_GPIO_PINS = [
+  'VP', 'VN', 'GPIO34', 'GPIO35', 'GPIO32', 'GPIO33', 'GPIO25', 'GPIO26', 'GPIO27',
+  'GPIO14', 'GPIO12', 'GPIO13', 'GPIO15', 'GPIO2', 'GPIO4', 'GPIO16', 'GPIO17',
+  'GPIO5', 'GPIO18', 'GPIO19', 'GPIO21', 'RX0', 'TX0', 'GPIO22', 'GPIO23',
+] as const;
+
+const ESP32_S3_GPIO_PINS = [
+  'GPIO0', 'GPIO1', 'GPIO2', 'GPIO3', 'GPIO4', 'GPIO5', 'GPIO6', 'GPIO7', 'GPIO8', 'GPIO9',
+  'GPIO10', 'GPIO11', 'GPIO12', 'GPIO13', 'GPIO15', 'GPIO16', 'GPIO17', 'GPIO18', 'GPIO21',
+  'GPIO35', 'GPIO36', 'GPIO37', 'GPIO38', 'GPIO39', 'GPIO40', 'GPIO41', 'GPIO42',
+  'GPIO45', 'GPIO47', 'GPIO48',
+] as const;
+
+const ESP8266_GPIO_PINS = [
+  'A0', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8',
+  'GPIO9', 'GPIO10', 'RX', 'TX', 'CLK', 'SD0',
+] as const;
+
+const STM32_NUCLEO_GPIO_PINS = [
+  'PA0', 'PA1', 'PA2', 'PA3', 'PA4', 'PA5', 'PA6', 'PA7', 'PA10',
+  'PB0', 'PB1', 'PB2', 'PB3', 'PB4', 'PB5', 'PB6', 'PB8', 'PB9', 'PB10', 'PB12', 'PB13', 'PB14',
+  'PC0', 'PC1', 'PC13', 'PC14', 'PC15',
+] as const;
+
+const STM32_BLUEPILL_GPIO_PINS = [
+  'PA0', 'PA1', 'PA2', 'PA3', 'PA4', 'PA5', 'PA6', 'PA7', 'PA8', 'PA9', 'PA10', 'PA11', 'PA12', 'PA15',
+  'PB0', 'PB1', 'PB3', 'PB4', 'PB5', 'PB6', 'PB7', 'PB8', 'PB9', 'PB10', 'PB11', 'PB12', 'PB13', 'PB14', 'PB15',
+  'PC13', 'PC14', 'PC15',
+] as const;
+
+const RPI_PICO_GPIO_PINS = [
+  'GP0', 'GP1', 'GP2', 'GP3', 'GP4', 'GP5', 'GP6', 'GP7', 'GP8', 'GP9', 'GP10', 'GP11', 'GP12',
+  'GP13', 'GP14', 'GP15', 'GP16', 'GP17', 'GP18', 'GP19', 'GP20', 'GP21', 'GP22',
+  'GP25', 'GP26', 'GP27', 'GP28',
+] as const;
 
 export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
   mcu_arduino: {
@@ -77,31 +158,18 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'D13',
     inputPins: ['D2', 'D3', 'D4', 'D5'],
     outputPins: ['D8', 'D9', 'D10', 'D11', 'D13'],
-    pinAliases: {
-      D2: 'D2',
-      '2': 'D2',
-      A0: 'D2',
-      D3: 'D3',
-      '3': 'D3',
-      A1: 'D3',
-      D4: 'D4',
-      '4': 'D4',
-      A2: 'D4',
-      D5: 'D5',
-      '5': 'D5',
-      A3: 'D5',
-      D8: 'D8',
-      '8': 'D8',
-      D9: 'D9',
-      '9': 'D9',
-      D10: 'D10',
-      '10': 'D10',
-      D11: 'D11',
-      '11': 'D11',
-      D13: 'D13',
-      '13': 'D13',
+    gpioPins: UNO_GPIO_PINS,
+    pinAliases: withIdentityAliases(UNO_GPIO_PINS, {
+      '0': 'D0', RX: 'D0',
+      '1': 'D1', TX: 'D1',
+      '2': 'D2', INT0: 'D2',
+      '3': 'D3', INT1: 'D3',
+      '4': 'D4', '5': 'D5', '6': 'D6', '7': 'D7',
+      '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      '14': 'A0', '15': 'A1', '16': 'A2', '17': 'A3', '18': 'A4', '19': 'A5',
+      SDA: 'A4', SCL: 'A5',
       LED_BUILTIN: 'D13',
-    },
+    }),
   },
   arduino_nano: {
     maxFlashBytes: 30720,
@@ -114,27 +182,16 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'D13',
     inputPins: ['D2', 'D3', 'A0', 'A1'],
     outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
-    pinAliases: {
-      D2: 'D2',
-      '2': 'D2',
-      D3: 'D3',
-      '3': 'D3',
-      A0: 'A0',
-      '14': 'A0',
-      A1: 'A1',
-      '15': 'A1',
-      D6: 'D6',
-      '6': 'D6',
-      D9: 'D9',
-      '9': 'D9',
-      D10: 'D10',
-      '10': 'D10',
-      D11: 'D11',
-      '11': 'D11',
-      D13: 'D13',
-      '13': 'D13',
+    gpioPins: NANO_GPIO_PINS,
+    pinAliases: withIdentityAliases(NANO_GPIO_PINS, {
+      '0': 'RX0', D0: 'RX0', RX: 'RX0',
+      '1': 'TX1', D1: 'TX1', TX: 'TX1',
+      '2': 'D2', '3': 'D3', '4': 'D4', '5': 'D5', '6': 'D6', '7': 'D7',
+      '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      '14': 'A0', '15': 'A1', '16': 'A2', '17': 'A3', '18': 'A4', '19': 'A5', '20': 'A6', '21': 'A7',
+      SDA: 'A4', SCL: 'A5',
       LED_BUILTIN: 'D13',
-    },
+    }),
   },
   arduino_mega: {
     maxFlashBytes: 253952,
@@ -147,27 +204,16 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'D13',
     inputPins: ['D2', 'D3', 'D22', 'A0'],
     outputPins: ['D8', 'D9', 'D44', 'D46', 'D13'],
-    pinAliases: {
-      D2: 'D2',
-      '2': 'D2',
-      D3: 'D3',
-      '3': 'D3',
-      D22: 'D22',
-      '22': 'D22',
-      A0: 'A0',
-      '54': 'A0',
-      D8: 'D8',
-      '8': 'D8',
-      D9: 'D9',
-      '9': 'D9',
-      D44: 'D44',
-      '44': 'D44',
-      D46: 'D46',
-      '46': 'D46',
-      D13: 'D13',
-      '13': 'D13',
+    gpioPins: MEGA_GPIO_PINS,
+    pinAliases: withIdentityAliases(MEGA_GPIO_PINS, {
+      '0': 'D0', '1': 'D1', '2': 'D2', '3': 'D3', '4': 'D4', '5': 'D5', '6': 'D6', '7': 'D7',
+      '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      '18': 'D18', '19': 'D19', '22': 'D22', '24': 'D24', '26': 'D26',
+      '44': 'D44', '45': 'D45', '46': 'D46', '52': 'D52', '53': 'D53',
+      '54': 'A0', '55': 'A1', '56': 'A2', '57': 'A3', '58': 'A4', '59': 'A5',
+      '60': 'A6', '61': 'A7', '62': 'A8', '63': 'A9', '64': 'A10', '65': 'A11',
       LED_BUILTIN: 'D13',
-    },
+    }),
   },
   atmega8: {
     maxFlashBytes: 8192,
@@ -180,40 +226,24 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'PB5',
     inputPins: ['PD2', 'PD3', 'PD4', 'PC0'],
     outputPins: ['PB0', 'PB1', 'PB2', 'PB3', 'PB5'],
-    pinAliases: {
-      PD2: 'PD2',
-      INT0: 'PD2',
-      D2: 'PD2',
-      '2': 'PD2',
-      PD3: 'PD3',
-      INT1: 'PD3',
-      D3: 'PD3',
-      '3': 'PD3',
-      PD4: 'PD4',
-      D4: 'PD4',
-      '4': 'PD4',
-      PC0: 'PC0',
-      A0: 'PC0',
-      PB0: 'PB0',
-      D8: 'PB0',
-      '8': 'PB0',
-      PB1: 'PB1',
-      OC1A: 'PB1',
-      D9: 'PB1',
-      '9': 'PB1',
-      PB2: 'PB2',
-      OC1B: 'PB2',
-      D10: 'PB2',
-      '10': 'PB2',
-      PB3: 'PB3',
-      OC2: 'PB3',
-      D11: 'PB3',
-      '11': 'PB3',
-      PB5: 'PB5',
-      D13: 'PB5',
-      '13': 'PB5',
-      LED_BUILTIN: 'PB5',
-    },
+    gpioPins: ATMEGA8_GPIO_PINS,
+    pinAliases: withIdentityAliases(ATMEGA8_GPIO_PINS, {
+      D0: 'PD0', '0': 'PD0',
+      D1: 'PD1', '1': 'PD1',
+      D2: 'PD2', '2': 'PD2', INT0: 'PD2',
+      D3: 'PD3', '3': 'PD3', INT1: 'PD3',
+      D4: 'PD4', '4': 'PD4',
+      D5: 'PD5', '5': 'PD5',
+      D6: 'PD6', '6': 'PD6',
+      D7: 'PD7', '7': 'PD7',
+      D8: 'PB0', '8': 'PB0',
+      D9: 'PB1', '9': 'PB1', OC1A: 'PB1',
+      D10: 'PB2', '10': 'PB2', OC1B: 'PB2',
+      D11: 'PB3', '11': 'PB3', OC2: 'PB3',
+      D12: 'PB4', '12': 'PB4',
+      D13: 'PB5', '13': 'PB5', LED_BUILTIN: 'PB5',
+      A0: 'PC0', A1: 'PC1', A2: 'PC2', A3: 'PC3', A4: 'PC4', A5: 'PC5',
+    }),
   },
   atmega32: {
     maxFlashBytes: 32768,
@@ -226,32 +256,18 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'PD7',
     inputPins: ['PA0', 'PA1', 'PD2', 'PD3'],
     outputPins: ['PB0', 'PB1', 'PC0', 'PC1', 'PD7'],
-    pinAliases: {
-      PA0: 'PA0',
-      A0: 'PA0',
-      '0': 'PA0',
-      PA1: 'PA1',
-      A1: 'PA1',
-      '1': 'PA1',
-      PD2: 'PD2',
-      INT0: 'PD2',
-      '2': 'PD2',
-      PD3: 'PD3',
-      INT1: 'PD3',
-      '3': 'PD3',
-      PB0: 'PB0',
-      '8': 'PB0',
-      PB1: 'PB1',
-      '9': 'PB1',
-      PC0: 'PC0',
-      '16': 'PC0',
-      PC1: 'PC1',
-      '17': 'PC1',
-      PD7: 'PD7',
-      OC2: 'PD7',
-      '7': 'PD7',
-      LED_BUILTIN: 'PD7',
-    },
+    gpioPins: ATMEGA32_GPIO_PINS,
+    pinAliases: withIdentityAliases(ATMEGA32_GPIO_PINS, {
+      A0: 'PA0', '0': 'PA0',
+      A1: 'PA1', '1': 'PA1',
+      A2: 'PA2', A3: 'PA3', A4: 'PA4', A5: 'PA5', A6: 'PA6', A7: 'PA7',
+      '2': 'PD2', INT0: 'PD2',
+      '3': 'PD3', INT1: 'PD3',
+      '7': 'PD7', OC2: 'PD7', LED_BUILTIN: 'PD7',
+      '8': 'PB0', '9': 'PB1', INT2: 'PB2', OC0: 'PB3',
+      OC1B: 'PD4', OC1A: 'PD5',
+      '16': 'PC0', '17': 'PC1',
+    }),
   },
   esp32_devkit: {
     maxFlashBytes: 1310720,
@@ -264,31 +280,19 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'GPIO2',
     inputPins: ['GPIO4', 'GPIO5', 'GPIO13', 'GPIO14'],
     outputPins: ['GPIO12', 'GPIO18', 'GPIO19', 'GPIO21', 'GPIO2'],
-    pinAliases: {
-      GPIO4: 'GPIO4',
-      '4': 'GPIO4',
-      A0: 'GPIO4',
-      GPIO5: 'GPIO5',
-      '5': 'GPIO5',
-      A1: 'GPIO5',
-      GPIO13: 'GPIO13',
-      '13': 'GPIO13',
-      A2: 'GPIO13',
-      GPIO14: 'GPIO14',
-      '14': 'GPIO14',
-      A3: 'GPIO14',
-      GPIO12: 'GPIO12',
-      '12': 'GPIO12',
-      GPIO18: 'GPIO18',
-      '18': 'GPIO18',
-      GPIO19: 'GPIO19',
-      '19': 'GPIO19',
-      GPIO21: 'GPIO21',
-      '21': 'GPIO21',
-      GPIO2: 'GPIO2',
-      '2': 'GPIO2',
+    gpioPins: ESP32_DEVKIT_GPIO_PINS,
+    pinAliases: withIdentityAliases(ESP32_DEVKIT_GPIO_PINS, {
+      GPIO36: 'VP', IO36: 'VP', '36': 'VP', ADC0: 'VP', A0: 'VP',
+      GPIO39: 'VN', IO39: 'VN', '39': 'VN', ADC3: 'VN',
+      '34': 'GPIO34', '35': 'GPIO35', '32': 'GPIO32', '33': 'GPIO33',
+      '25': 'GPIO25', '26': 'GPIO26', '27': 'GPIO27', '14': 'GPIO14',
+      '12': 'GPIO12', '13': 'GPIO13', '15': 'GPIO15', '2': 'GPIO2',
+      '4': 'GPIO4', '16': 'GPIO16', '17': 'GPIO17', '5': 'GPIO5',
+      '18': 'GPIO18', '19': 'GPIO19', '21': 'GPIO21', '22': 'GPIO22', '23': 'GPIO23',
+      GPIO3: 'RX0', '3': 'RX0', GPIO1: 'TX0', '1': 'TX0',
+      SDA: 'GPIO21', SCL: 'GPIO22',
       LED_BUILTIN: 'GPIO2',
-    },
+    }),
   },
   esp32_s3: {
     maxFlashBytes: 3145728,
@@ -301,32 +305,19 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'GPIO48',
     inputPins: ['GPIO1', 'GPIO2', 'GPIO4', 'GPIO5'],
     outputPins: ['GPIO10', 'GPIO11', 'GPIO12', 'GPIO13', 'GPIO48'],
-    pinAliases: {
-      GPIO1: 'GPIO1',
-      '1': 'GPIO1',
-      A0: 'GPIO1',
-      GPIO2: 'GPIO2',
-      '2': 'GPIO2',
-      A1: 'GPIO2',
-      GPIO4: 'GPIO4',
-      '4': 'GPIO4',
-      A2: 'GPIO4',
-      GPIO5: 'GPIO5',
-      '5': 'GPIO5',
-      A3: 'GPIO5',
-      GPIO10: 'GPIO10',
-      '10': 'GPIO10',
-      GPIO11: 'GPIO11',
-      '11': 'GPIO11',
-      GPIO12: 'GPIO12',
-      '12': 'GPIO12',
-      GPIO13: 'GPIO13',
-      '13': 'GPIO13',
-      GPIO48: 'GPIO48',
-      '48': 'GPIO48',
+    gpioPins: ESP32_S3_GPIO_PINS,
+    pinAliases: withIdentityAliases(ESP32_S3_GPIO_PINS, {
+      '0': 'GPIO0', '1': 'GPIO1', '2': 'GPIO2', '3': 'GPIO3', '4': 'GPIO4', '5': 'GPIO5',
+      '6': 'GPIO6', '7': 'GPIO7', '8': 'GPIO8', '9': 'GPIO9', '10': 'GPIO10', '11': 'GPIO11',
+      '12': 'GPIO12', '13': 'GPIO13', '15': 'GPIO15', '16': 'GPIO16', '17': 'GPIO17',
+      '18': 'GPIO18', '21': 'GPIO21', '35': 'GPIO35', '36': 'GPIO36', '37': 'GPIO37',
+      '38': 'GPIO38', '39': 'GPIO39', '40': 'GPIO40', '41': 'GPIO41', '42': 'GPIO42',
+      '45': 'GPIO45', '47': 'GPIO47', '48': 'GPIO48',
+      A0: 'GPIO1', A1: 'GPIO2', A2: 'GPIO3', A3: 'GPIO4', A4: 'GPIO5', A5: 'GPIO6', A6: 'GPIO7',
+      SDA: 'GPIO8', SCL: 'GPIO9',
       RGB_BUILTIN: 'GPIO48',
       LED_BUILTIN: 'GPIO48',
-    },
+    }),
   },
   esp8266_nodemcu: {
     maxFlashBytes: 1044464,
@@ -339,35 +330,24 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'D4',
     inputPins: ['D1', 'D2', 'D5', 'A0'],
     outputPins: ['D6', 'D7', 'D8', 'D0', 'D4'],
-    pinAliases: {
-      D1: 'D1',
-      GPIO5: 'D1',
-      '5': 'D1',
-      D2: 'D2',
-      GPIO4: 'D2',
-      '4': 'D2',
-      D5: 'D5',
-      GPIO14: 'D5',
-      '14': 'D5',
-      A0: 'A0',
+    gpioPins: ESP8266_GPIO_PINS,
+    pinAliases: withIdentityAliases(ESP8266_GPIO_PINS, {
       ADC0: 'A0',
-      D6: 'D6',
-      GPIO12: 'D6',
-      '12': 'D6',
-      D7: 'D7',
-      GPIO13: 'D7',
-      '13': 'D7',
-      D8: 'D8',
-      GPIO15: 'D8',
-      '15': 'D8',
-      D0: 'D0',
-      GPIO16: 'D0',
-      '16': 'D0',
-      D4: 'D4',
-      GPIO2: 'D4',
-      '2': 'D4',
-      LED_BUILTIN: 'D4',
-    },
+      GPIO16: 'D0', '16': 'D0',
+      GPIO5: 'D1', '5': 'D1', SCL: 'D1',
+      GPIO4: 'D2', '4': 'D2', SDA: 'D2',
+      GPIO0: 'D3', '0': 'D3',
+      GPIO2: 'D4', '2': 'D4', LED_BUILTIN: 'D4',
+      GPIO14: 'D5', '14': 'D5',
+      GPIO12: 'D6', '12': 'D6',
+      GPIO13: 'D7', '13': 'D7',
+      GPIO15: 'D8', '15': 'D8',
+      GPIO3: 'RX', '3': 'RX',
+      GPIO1: 'TX', '1': 'TX',
+      '9': 'GPIO9', SDD2: 'GPIO9',
+      '10': 'GPIO10', SDD3: 'GPIO10',
+      SDCLK: 'CLK', SDD0: 'SD0',
+    }),
   },
   stm32_nucleo: {
     maxFlashBytes: 524288,
@@ -380,37 +360,26 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'PC13',
     inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
     outputPins: ['PB0', 'PB1', 'PB2', 'PB3', 'PC13'],
-    pinAliases: {
-      PA0: 'PA0',
-      A0: 'PA0',
-      '0': 'PA0',
-      PA1: 'PA1',
-      A1: 'PA1',
-      '1': 'PA1',
-      PA2: 'PA2',
-      A2: 'PA2',
-      '2': 'PA2',
-      PA3: 'PA3',
-      A3: 'PA3',
-      '3': 'PA3',
-      PB0: 'PB0',
-      D8: 'PB0',
-      '8': 'PB0',
-      PB1: 'PB1',
-      D9: 'PB1',
-      '9': 'PB1',
-      PB2: 'PB2',
-      D10: 'PB2',
-      '10': 'PB2',
-      PB3: 'PB3',
-      D11: 'PB3',
-      '11': 'PB3',
-      PC13: 'PC13',
-      D13: 'PC13',
-      '13': 'PC13',
+    gpioPins: STM32_NUCLEO_GPIO_PINS,
+    pinAliases: withIdentityAliases(STM32_NUCLEO_GPIO_PINS, {
+      A0: 'PA0', '0': 'PA0',
+      A1: 'PA1', '1': 'PA1',
+      A2: 'PA4', '2': 'PA10',
+      A3: 'PB0', '3': 'PB3',
+      A4: 'PC1', '4': 'PB5',
+      A5: 'PC0', '5': 'PB4',
+      D2: 'PA10', D3: 'PB3', D4: 'PB5', D5: 'PB4',
+      D6: 'PB10', '6': 'PB10',
+      D8: 'PB0', '8': 'PB0',
+      D9: 'PB1', '9': 'PB1',
+      D10: 'PB6', '10': 'PB6',
+      D11: 'PA7', '11': 'PA7',
+      D12: 'PA6', '12': 'PA6',
+      D13: 'PA5', '13': 'PA5',
+      D14: 'PB9', D15: 'PB8',
       LED_BUILTIN: 'PC13',
       USER_LED: 'PC13',
-    },
+    }),
   },
   stm32_bluepill: {
     maxFlashBytes: 65536,
@@ -423,29 +392,16 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'PC13',
     inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
     outputPins: ['PB0', 'PB1', 'PB10', 'PB11', 'PC13'],
-    pinAliases: {
-      PA0: 'PA0',
-      A0: 'PA0',
-      '0': 'PA0',
-      PA1: 'PA1',
-      A1: 'PA1',
-      '1': 'PA1',
-      PA2: 'PA2',
-      A2: 'PA2',
-      '2': 'PA2',
-      PA3: 'PA3',
-      A3: 'PA3',
-      '3': 'PA3',
-      PB0: 'PB0',
-      PB1: 'PB1',
-      PB10: 'PB10',
-      '10': 'PB10',
-      PB11: 'PB11',
-      '11': 'PB11',
-      PC13: 'PC13',
-      '13': 'PC13',
+    gpioPins: STM32_BLUEPILL_GPIO_PINS,
+    pinAliases: withIdentityAliases(STM32_BLUEPILL_GPIO_PINS, {
+      A0: 'PA0', '0': 'PA0',
+      A1: 'PA1', '1': 'PA1',
+      A2: 'PA2', '2': 'PA2',
+      A3: 'PA3', '3': 'PA3',
+      A4: 'PA4', A5: 'PA5', A6: 'PA6', A7: 'PA7',
+      '10': 'PB10', '11': 'PB11', '13': 'PC13',
       LED_BUILTIN: 'PC13',
-    },
+    }),
   },
   rpi_pico: {
     maxFlashBytes: 2097152,
@@ -458,29 +414,18 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
     ledPin: 'GP25',
     inputPins: ['GP2', 'GP3', 'GP4', 'GP26'],
     outputPins: ['GP14', 'GP15', 'GP16', 'GP17', 'GP25'],
-    pinAliases: {
-      GP2: 'GP2',
-      '2': 'GP2',
-      GP3: 'GP3',
-      '3': 'GP3',
-      GP4: 'GP4',
-      '4': 'GP4',
-      GP26: 'GP26',
-      '26': 'GP26',
-      A0: 'GP26',
-      ADC0: 'GP26',
-      GP14: 'GP14',
-      '14': 'GP14',
-      GP15: 'GP15',
-      '15': 'GP15',
-      GP16: 'GP16',
-      '16': 'GP16',
-      GP17: 'GP17',
-      '17': 'GP17',
-      GP25: 'GP25',
-      '25': 'GP25',
+    gpioPins: RPI_PICO_GPIO_PINS,
+    pinAliases: withIdentityAliases(RPI_PICO_GPIO_PINS, {
+      '0': 'GP0', '1': 'GP1', '2': 'GP2', '3': 'GP3', '4': 'GP4', '5': 'GP5',
+      '6': 'GP6', '7': 'GP7', '8': 'GP8', '9': 'GP9', '10': 'GP10', '11': 'GP11',
+      '12': 'GP12', '13': 'GP13', '14': 'GP14', '15': 'GP15', '16': 'GP16', '17': 'GP17',
+      '18': 'GP18', '19': 'GP19', '20': 'GP20', '21': 'GP21', '22': 'GP22',
+      '25': 'GP25', '26': 'GP26', '27': 'GP27', '28': 'GP28',
+      A0: 'GP26', ADC0: 'GP26',
+      A1: 'GP27', ADC1: 'GP27',
+      A2: 'GP28', ADC2: 'GP28',
       LED_BUILTIN: 'GP25',
-    },
+    }),
   },
 };
 
@@ -2163,14 +2108,14 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         if (fn === 'digitalRead') {
           const pin = evalPinArg(node.args[0]);
           if (!pin) return 0;
-          if (profile.inputPins.includes(pin)) {
-            const v = params.inputVoltages[pin] ?? 0;
-            if (state.pinModes[pin] === 'INPUT_PULLUP' && params.inputVoltages[pin] === undefined) {
-              return 1;
-            }
-            return v >= profile.logicHighThresholdV ? 1 : 0;
+          if (state.pinModes[pin] === 'OUTPUT') {
+            return state.outputs[pin] ? 1 : 0;
           }
-          return state.outputs[pin] ? 1 : 0;
+          const rawV = params.inputVoltages[pin];
+          if (state.pinModes[pin] === 'INPUT_PULLUP' && rawV === undefined) {
+            return 1;
+          }
+          return (rawV ?? 0) >= profile.logicHighThresholdV ? 1 : 0;
         }
         if (fn === 'analogRead') {
           const pin = evalPinArg(node.args[0]);

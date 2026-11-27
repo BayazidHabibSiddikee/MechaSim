@@ -199,6 +199,22 @@ export interface AddonRuntimeOptions {
   verifySchemaStrict: boolean;
 }
 
+export type HeatMapSensitivity = 'low' | 'medium' | 'high';
+
+export interface HeatMapConfig {
+  sensitivity: HeatMapSensitivity;
+  hydraulicPressureRefBar: number;
+  pneumaticPressureRefBar: number;
+  electricalCurrentRefA: number;
+}
+
+export const HEAT_MAP_HYD_PRESSURE_MIN = 5;
+export const HEAT_MAP_HYD_PRESSURE_MAX = 500;
+export const HEAT_MAP_PNEU_PRESSURE_MIN = 0.5;
+export const HEAT_MAP_PNEU_PRESSURE_MAX = 25;
+export const HEAT_MAP_ELEC_CURRENT_MIN = 0.2;
+export const HEAT_MAP_ELEC_CURRENT_MAX = 100;
+
 export interface WorkspaceSettings {
   uiTheme: UiThemeId;
   leftPanelOpen: boolean;
@@ -207,6 +223,7 @@ export interface WorkspaceSettings {
   rightPanelWidth: number;
   defaultGridSize: GridSizePx;
   defaultSnapToGrid: boolean;
+  heatMap: HeatMapConfig;
   fileSettings: FileSettings;
   enabledAddons: Record<FileSystemAddonId, boolean>;
   addonOptions: AddonRuntimeOptions;
@@ -251,6 +268,33 @@ export function createDefaultEnabledAddons(): Record<FileSystemAddonId, boolean>
   };
 }
 
+export function createDefaultHeatMapConfig(): HeatMapConfig {
+  return {
+    sensitivity: 'medium',
+    hydraulicPressureRefBar: 60,
+    pneumaticPressureRefBar: 3.5,
+    electricalCurrentRefA: 4.0,
+  };
+}
+
+export function isValidHeatMapSensitivity(value: unknown): value is HeatMapSensitivity {
+  return value === 'low' || value === 'medium' || value === 'high';
+}
+
+export function clampHeatMapThreshold(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  decimals = 2
+): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.min(max, Math.max(min, num));
+  const factor = Math.pow(10, decimals);
+  return Math.round(clamped * factor) / factor;
+}
+
 export function createDefaultWorkspaceSettings(): WorkspaceSettings {
   return {
     uiTheme: 'dark',
@@ -260,6 +304,7 @@ export function createDefaultWorkspaceSettings(): WorkspaceSettings {
     rightPanelWidth: RIGHT_PANEL_DEFAULT,
     defaultGridSize: 20,
     defaultSnapToGrid: true,
+    heatMap: createDefaultHeatMapConfig(),
     fileSettings: {
       defaultCircuitFormat: '.ct',
       autoSaveEnabled: true,
@@ -328,6 +373,32 @@ export function sanitizeWorkspaceSettings(raw: unknown): WorkspaceSettings {
       : defaults.defaultGridSize,
     defaultSnapToGrid:
       typeof r.defaultSnapToGrid === 'boolean' ? r.defaultSnapToGrid : defaults.defaultSnapToGrid,
+    heatMap: {
+      sensitivity: isValidHeatMapSensitivity(r.heatMap?.sensitivity)
+        ? r.heatMap.sensitivity
+        : defaults.heatMap.sensitivity,
+      hydraulicPressureRefBar: clampHeatMapThreshold(
+        r.heatMap?.hydraulicPressureRefBar,
+        defaults.heatMap.hydraulicPressureRefBar,
+        HEAT_MAP_HYD_PRESSURE_MIN,
+        HEAT_MAP_HYD_PRESSURE_MAX,
+        1
+      ),
+      pneumaticPressureRefBar: clampHeatMapThreshold(
+        r.heatMap?.pneumaticPressureRefBar,
+        defaults.heatMap.pneumaticPressureRefBar,
+        HEAT_MAP_PNEU_PRESSURE_MIN,
+        HEAT_MAP_PNEU_PRESSURE_MAX,
+        2
+      ),
+      electricalCurrentRefA: clampHeatMapThreshold(
+        r.heatMap?.electricalCurrentRefA,
+        defaults.heatMap.electricalCurrentRefA,
+        HEAT_MAP_ELEC_CURRENT_MIN,
+        HEAT_MAP_ELEC_CURRENT_MAX,
+        2
+      ),
+    },
     fileSettings: {
       defaultCircuitFormat: validFormats.includes(r.fileSettings?.defaultCircuitFormat as CircuitSaveFormat)
         ? (r.fileSettings!.defaultCircuitFormat as CircuitSaveFormat)
