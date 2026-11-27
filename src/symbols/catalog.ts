@@ -2033,6 +2033,44 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       sensing: 'Compact ARM Cortex-M3 Board',
     },
   },
+  {
+    id: 'sticky_note',
+    name: 'Sticky Note / Annotation Card',
+    shortName: 'Sticky Note',
+    domain: 'all',
+    category: 'Annotations',
+    ports: [],
+    defaults: {
+      title: 'Note',
+      text: 'Document circuit section or safety warning here.',
+      note_color: 'amber',
+    },
+    defaultSize: [160, 110],
+    meta: {
+      spec: 'Sticky Note Annotation',
+      wiring: 'Free-position note card',
+      sensing: 'Documentation',
+    },
+  },
+  {
+    id: 'text_label',
+    name: 'Free-Text Canvas Label',
+    shortName: 'Text Label',
+    domain: 'all',
+    category: 'Annotations',
+    ports: [],
+    defaults: {
+      text: 'Circuit Section Title',
+      font_size: 14,
+      text_color: '#E2E8F0',
+    },
+    defaultSize: [150, 40],
+    meta: {
+      spec: 'Free-Text Heading',
+      wiring: 'Free-position text heading',
+      sensing: 'Documentation',
+    },
+  },
 ];
 
 export const SYMBOL_MAP: Record<string, SymbolDefinition> = Object.fromEntries(

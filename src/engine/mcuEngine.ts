@@ -1147,6 +1147,49 @@ function getCompiledFirmwareCached(boardType: McuBoardType, source: string) {
   return entry;
 }
 
+export interface McuRuntimeMemory {
+  inputs: Record<string, boolean>;
+  outputs: Record<string, boolean>;
+  timers: Record<string, { acc: number; done: boolean; preset: number }>;
+  prevInputs: Record<string, boolean>;
+  toggleStates: Record<string, boolean>;
+  blinkAcc: number;
+  scanCount: number;
+  pc?: number;
+  pcAddress?: number;
+  sp?: number;
+  sramEnd?: number;
+  registerWidthBits?: 8 | 32;
+  registers?: number[];
+  statusFlags?: CpuStatusFlags;
+  changedRegisters?: number[];
+  eepromWrites?: Record<number, number>;
+  changedEepromAddrs?: number[];
+  phase?: McuCyclePhase | 'UNPOWERED' | 'RESET' | 'RUN';
+  pinModes?: Record<string, McuPinModeSetting>;
+  analogOutputs?: Record<string, number>;
+  resetActive?: boolean;
+  setupDone?: boolean;
+  waitUntilMs?: number;
+  waitRemainingMs?: number;
+  booted?: boolean;
+  revision?: number;
+  serialBaud?: number;
+  serialBuffer?: string;
+  consoleLines?: string[];
+  firmwareErrors?: McuFirmwareDiagnostic[];
+  disassembly?: McuDisasmLine[];
+  cycleCount?: number;
+  instructionCount?: number;
+  lastStepCycles?: number;
+  cyclesPerSec?: number;
+  segment?: 'SETUP' | 'LOOP';
+  lastInstrText?: string;
+  halted?: boolean;
+  patchMode?: McuPatchMode;
+  vars?: Record<string, any>;
+}
+
 export interface McuStepInput {
   boardType: McuBoardType;
   mode: McuOperatingMode;

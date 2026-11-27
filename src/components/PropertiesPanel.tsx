@@ -2872,6 +2872,83 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </div>
         )}
 
+        {component.type === 'sticky_note' && (
+          <div className="space-y-3 pt-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Note Title</span>
+              <input
+                type="text"
+                value={String(component.properties.title ?? 'Note')}
+                onChange={(e) => onUpdateProperty(component.id, 'title', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Note Content / Warning</span>
+              <textarea
+                rows={4}
+                value={String(component.properties.text ?? '')}
+                onChange={(e) => onUpdateProperty(component.id, 'text', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] font-mono"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Color Theme</span>
+              <select
+                value={String(component.properties.note_color ?? 'amber')}
+                onChange={(e) => onUpdateProperty(component.id, 'note_color', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="amber">Amber Note</option>
+                <option value="yellow">Yellow Note</option>
+                <option value="cyan">Cyan Note</option>
+                <option value="emerald">Emerald Note</option>
+                <option value="rose">Rose Note</option>
+              </select>
+            </label>
+          </div>
+        )}
+
+        {component.type === 'text_label' && (
+          <div className="space-y-3 pt-2">
+            <label className="block space-y-1">
+              <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Label Text</span>
+              <input
+                type="text"
+                value={String(component.properties.text ?? '')}
+                onChange={(e) => onUpdateProperty(component.id, 'text', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] font-medium"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Font Size (px)</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={36}
+                  value={Number(component.properties.font_size ?? 14)}
+                  onChange={(e) => onUpdateProperty(component.id, 'font_size', Number(e.target.value) || 14)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Text Color</span>
+                <input
+                  type="color"
+                  value={String(component.properties.text_color ?? '#E2E8F0')}
+                  onChange={(e) => onUpdateProperty(component.id, 'text_color', e.target.value)}
+                  className="w-full h-7 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1 cursor-pointer"
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
         {MCU_TYPES.has(component.type) && (() => {
           const spec = getMcuBoardSpec(component.type);
           if (!spec) return null;

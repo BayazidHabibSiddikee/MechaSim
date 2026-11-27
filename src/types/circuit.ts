@@ -1,6 +1,6 @@
 export type DomainMode = 'all' | 'hydraulic' | 'pneumatic' | 'electrical' | 'digital';
 export type SimMode = 'hydraulic' | 'pneumatic' | 'electrical' | 'master';
-export type ToolId = 'select' | 'wire' | 'place' | 'delete' | 'toggle';
+export type ToolId = 'select' | 'wire' | 'place' | 'delete' | 'toggle' | 'annotate';
 export type PortSide = 'top' | 'right' | 'bottom' | 'left';
 export type GridSizePx = 10 | 20 | 40;
 export type ComponentFaultMode =
@@ -194,11 +194,12 @@ export interface ComponentSimState {
     instructionCount?: number;
     lastStepCycles?: number;
     cyclesPerSec?: number;
-    phase?: 'UNPOWERED' | 'RESET' | 'SETUP' | 'FETCH_EXEC' | 'DELAY_WAIT' | 'HALTED' | 'FAULT';
+    phase?: 'UNPOWERED' | 'RESET' | 'SETUP' | 'FETCH_EXEC' | 'DELAY_WAIT' | 'HALTED' | 'FAULT' | 'RUN';
     segment?: 'SETUP' | 'LOOP';
     lastInstrText?: string;
     halted?: boolean;
     patchMode?: 'reboot' | 'hot';
+    resetActive?: boolean;
   };
 }
 

@@ -153,7 +153,8 @@ export type McuCyclePhase =
   | 'FETCH_EXEC'
   | 'DELAY_WAIT'
   | 'HALTED'
-  | 'FAULT';
+  | 'FAULT'
+  | 'RUN';
 
 export interface McuDisasmLine {
   index: number;

@@ -44,6 +44,106 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   const cx = w / 2;
   const cy = h / 2;
 
+  // ---------- ANNOTATIONS (STICKY NOTES & FREE-TEXT LABELS) ----------
+  if (type === 'sticky_note') {
+    const title = String(properties?.title ?? 'Note');
+    const text = String(properties?.text ?? 'Document circuit section or safety warning here.');
+    const noteColor = String(properties?.note_color ?? 'amber');
+    const bgFill =
+      noteColor === 'yellow'
+        ? '#FEF08A'
+        : noteColor === 'cyan'
+        ? '#CFFAFE'
+        : noteColor === 'emerald'
+        ? '#D1FAE5'
+        : noteColor === 'rose'
+        ? '#FFE4E6'
+        : '#FDE68A';
+    const borderCol =
+      noteColor === 'yellow'
+        ? '#CA8A04'
+        : noteColor === 'cyan'
+        ? '#0891B2'
+        : noteColor === 'emerald'
+        ? '#059669'
+        : noteColor === 'rose'
+        ? '#E11D48'
+        : '#D97706';
+    const textCol = '#1E293B';
+
+    return (
+      <g>
+        <rect
+          x={0}
+          y={0}
+          width={w}
+          height={h}
+          rx={4}
+          fill={bgFill}
+          stroke={borderCol}
+          strokeWidth={1.5}
+        />
+        <path d={`M ${w - 18} 0 L ${w} 18 L ${w - 18} 18 Z`} fill="#FCD34D" stroke={borderCol} strokeWidth={1} />
+        <text
+          x={10}
+          y={18}
+          fontSize={11}
+          fontWeight={700}
+          fill={textCol}
+          fontFamily="Plus Jakarta Sans, sans-serif"
+        >
+          {title}
+        </text>
+        <line x1={8} y1={24} x2={w - 8} y2={24} stroke={borderCol} strokeWidth={0.75} opacity={0.4} />
+        <foreignObject x={8} y={28} width={w - 16} height={h - 34}>
+          <div
+            style={{
+              fontSize: '10px',
+              fontFamily: 'Plus Jakarta Sans, sans-serif',
+              color: textCol,
+              lineHeight: '1.35',
+              overflow: 'hidden',
+              wordBreak: 'break-word',
+            }}
+          >
+            {text}
+          </div>
+        </foreignObject>
+      </g>
+    );
+  }
+
+  if (type === 'text_label') {
+    const text = String(properties?.text ?? 'Circuit Section Title');
+    const fontSize = Number(properties?.font_size ?? 14);
+    const textColor = String(properties?.text_color ?? '#E2E8F0');
+
+    return (
+      <g>
+        <rect
+          x={0}
+          y={0}
+          width={w}
+          height={h}
+          rx={3}
+          fill="rgba(15, 23, 42, 0.75)"
+          stroke="#334155"
+          strokeWidth={1}
+        />
+        <text
+          x={10}
+          y={h / 2 + fontSize * 0.35}
+          fontSize={fontSize}
+          fontWeight={600}
+          fill={textColor}
+          fontFamily="Plus Jakarta Sans, sans-serif"
+        >
+          {text}
+        </text>
+      </g>
+    );
+  }
+
   // ---------- PUMPS & COMPRESSORS ----------
   if (
     type === 'pump' ||
@@ -2550,7 +2650,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const spec = MCU_BOARD_SPECS[type];
     const powered = simState?.energized !== false;
     const inReset = Boolean(
-      simState?.mcuMemory?.phase === 'RESET' || simState?.mcuMemory?.resetActive
+      simState?.mcuMemory?.phase === 'RESET' || (simState?.mcuMemory as any)?.resetActive
     );
     const padX = Math.max(9, Math.min(13, w * 0.04));
     const padY = Math.max(8, Math.min(13, h * 0.085));

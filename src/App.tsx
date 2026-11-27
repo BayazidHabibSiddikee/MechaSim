@@ -102,6 +102,7 @@ import { PlcEditorDrawer } from './components/PlcEditorDrawer';
 import { McuIdeDrawer } from './components/McuIdeDrawer';
 import { HelpModal } from './components/HelpModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
+import { SimulationLogsConsole, SimLogEntry } from './components/SimulationLogsConsole';
 import { SettingsModal, SettingsModalTab } from './components/SettingsModal';
 import { AddonsManagerModal } from './components/AddonsManagerModal';
 import { SimulationScope } from './components/SimulationScope';
@@ -150,6 +151,64 @@ export function App() {
   const [leftTab, setLeftTab] = useState<'symbols' | 'files'>('symbols');
   const [viewMode, setViewMode] = useState<'2d' | 'split' | '3d' | 'plc'>('2d');
   const [graphOpen, setGraphOpen] = useState(true);
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [simLogs, setSimLogs] = useState<SimLogEntry[]>([
+    {
+      id: 'init-1',
+      timestamp: Date.now() - 2000,
+      level: 'status',
+      category: 'system',
+      message: 'FluidSim Studio simulation engine initialized successfully.',
+    },
+    {
+      id: 'init-2',
+      timestamp: Date.now() - 1000,
+      level: 'status',
+      category: 'solver',
+      message: 'Network solver and multi-domain coupled physics pipeline ready.',
+    },
+  ]);
+
+  const appendSimLog = useCallback(
+    (level: 'status' | 'warning' | 'error', category: 'solver' | 'electrical' | 'fluid' | 'plc' | 'mcu' | 'system', message: string) => {
+      setSimLogs((prev) => [
+        {
+          id: `log-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+          timestamp: Date.now(),
+          level,
+          category,
+          message,
+        },
+        ...prev.slice(0, 499),
+      ]);
+    },
+    []
+  );
+
+  const handleClearLogs = useCallback(() => {
+    setSimLogs([]);
+    soundFX.toggle();
+  }, []);
+
+  const handleExportLogs = useCallback(() => {
+    const textContent = simLogs
+      .map(
+        (l) =>
+          `[${new Date(l.timestamp).toISOString()}] [${l.level.toUpperCase()}] [${l.category.toUpperCase()}] ${l.message}`
+      )
+      .join('\n');
+    const blob = new Blob([textContent], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fluidsim-simulation-logs-${new Date().toISOString().slice(0, 10)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    soundFX.toggle();
+  }, [simLogs]);
+
   const [scopeOpen, setScopeOpen] = useState(false);
   const [heatMapEnabled, setHeatMapEnabled] = useState(false);
   const [heatMapFocus, setHeatMapFocus] = useState<HeatMapFocus>('all');
@@ -263,6 +322,14 @@ export function App() {
     onStatus: setStatusMsg,
   });
   simStepIfActiveRef.current = sim.stepIfActive;
+
+  useEffect(() => {
+    if (sim.simRunning) {
+      appendSimLog('status', 'solver', 'Simulation started / running.');
+    } else {
+      appendSimLog('status', 'solver', 'Simulation paused / stopped.');
+    }
+  }, [sim.simRunning, appendSimLog]);
 
   // 3. Circuit diagnostics & JSON schema import validation
   const validation = useCircuitValidation(components, connections, simMode);
@@ -1442,6 +1509,14 @@ export function App() {
             simRunning={sim.simRunning}
             plcRunning={plc.plcRunning}
             onClearSeries={sim.clearTelemetry}
+          />
+
+          <SimulationLogsConsole
+            open={logsOpen}
+            onToggleOpen={() => setLogsOpen((o) => !o)}
+            logs={simLogs}
+            onClearLogs={handleClearLogs}
+            onExportLogs={handleExportLogs}
           />
         </div>
 

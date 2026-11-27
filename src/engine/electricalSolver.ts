@@ -1963,7 +1963,7 @@ export function solveElectricalAndDigital(
               lastInstrText: extSnap.lastInstrText,
               halted: extSnap.halted,
               patchMode: extSnap.patchMode,
-            };
+            } as any;
             st.energized = powered;
             st.voltage = powered ? spec.logicVoltage : 0;
             st.logicOut = Object.values(extSnap.outputs).some(Boolean);
@@ -2077,7 +2077,7 @@ export function solveElectricalAndDigital(
               lastInstrText: nextMcuMem.lastInstrText,
               halted: nextMcuMem.halted,
               patchMode: nextMcuMem.patchMode,
-            };
+            } as any;
             st.energized = powered;
             st.voltage = powered ? spec.logicVoltage : 0;
             st.logicOut = Object.values(nextMcuMem.outputs).some(Boolean);

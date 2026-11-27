@@ -160,7 +160,8 @@ export function extractMcuPeripheralSnapshot(params: {
 
   // Named TON timers from mcuMemory.timers
   if (mem?.timers) {
-    for (const [tKey, tVal] of Object.entries(mem.timers)) {
+    for (const [tKey, rawVal] of Object.entries(mem.timers)) {
+      const tVal = rawVal as { preset?: number; acc?: number; done?: boolean };
       const presetMs = Math.max(1, Math.round((tVal.preset || 1) * 1000));
       const elapsedMs = Math.min(presetMs, Math.max(0, Math.round((tVal.acc || 0) * 1000)));
       const remainingMs = Math.max(0, presetMs - elapsedMs);
