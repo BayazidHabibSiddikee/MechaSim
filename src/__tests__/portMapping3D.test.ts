@@ -14,6 +14,7 @@ import {
   buildConnectionTubeFromWorldAnchors,
   resolveWorldPortAnchor,
   updateConnectionTube3D,
+  updateCylinderParametricMeshes,
 } from '../components/digitalTwin/componentBuilders';
 import {
   CAMERA_PRESETS,
@@ -137,48 +138,128 @@ describe('3D Internal Port Mapping & Orientation-Accurate Hose Endpoints', () =>
     }
   });
 
-  it('renders physical 3D port fitting meshes in exact geometric coincidence with internal port specs', () => {
+  it('renders physical 3D port fitting meshes in exact geometric coincidence with internal port specs across all 109 catalog symbols', () => {
+    expect(SYMBOL_LIST.length).toBeGreaterThanOrEqual(109);
     const mats = createHeadlessMaterials();
-    const representativeTypes = [
-      'gear_pump',
-      'hydraulic_power_unit',
-      'cylinder_double',
-      'cylinder_single',
-      'plunger_cylinder',
-      'motor',
-      'motor_bi',
-      'valve_4_2',
-      'valve_5_3',
-      'pilot_check_valve',
-      'relief_valve',
-      'pressure_switch',
-      'tank',
-      'silencer',
-      'accumulator',
-      'dc_supply',
-      'ground',
-      'plc',
-    ];
+    const hadDoc = 'document' in globalThis;
+    const prevDoc = (globalThis as Record<string, unknown>).document;
+    if (typeof prevDoc === 'undefined') {
+      // Minimal Canvas2D stub for OLED readout creation in componentBuilders.ts (9 DIN/source symbols)
+      (globalThis as Record<string, unknown>).document = {
+        createElement: (tag: string) => {
+          if (tag !== 'canvas') return {};
+          return {
+            width: 256,
+            height: 96,
+            getContext: () => ({
+              fillStyle: '',
+              strokeStyle: '',
+              lineWidth: 1,
+              font: '',
+              textAlign: 'center',
+              fillRect: () => {},
+              strokeRect: () => {},
+              fillText: () => {},
+              beginPath: () => {},
+              moveTo: () => {},
+              lineTo: () => {},
+              arc: () => {},
+              fill: () => {},
+              stroke: () => {},
+              setLineDash: () => {},
+            }),
+          };
+        },
+      };
+    }
 
-    for (const type of representativeTypes) {
-      const comp = makeComp(`rep_${type}`, type, {
-        properties: { bore: 63, stroke: 250, volume: 2 },
-      });
-      const rig = buildComponentAssembly3D(comp, 0, 0, mats);
-      expect(rig.portMap).toBeDefined();
-
-      for (const spec of rig.portMap!.portList) {
-        let fittingNode: THREE.Object3D | null = null;
-        rig.root.traverse((child) => {
-          if (child.userData.portLabel === spec.label) {
-            fittingNode = child;
-          }
+    try {
+      for (const def of SYMBOL_LIST) {
+        const comp = makeComp(`all_${def.id}`, def.id, {
+          properties: { ...def.defaults, bore: 63, stroke: 250, volume: 2 },
         });
-        expect(fittingNode, `Missing 3D fitting mesh for port "${spec.label}" on "${type}"`).not.toBeNull();
-        const expectedMid = spec.mountPos.clone().add(spec.tipPos).multiplyScalar(0.5);
-        expect((fittingNode as unknown as THREE.Object3D).position.distanceTo(expectedMid)).toBeLessThan(1e-5);
+        const rig = buildComponentAssembly3D(comp, 0, 0, mats);
+        expect(rig.portMap, `Missing portMap on "${def.id}"`).toBeDefined();
+        expect(rig.portMap!.portList.length).toBe(def.ports.length);
+
+        for (const spec of rig.portMap!.portList) {
+          let fittingNode: THREE.Object3D | null = null;
+          rig.root.traverse((child) => {
+            if (
+              child.userData.partRole === 'portFitting' &&
+              child.userData.portKey === spec.key
+            ) {
+              fittingNode = child;
+            }
+          });
+          expect(
+            fittingNode,
+            `Missing 3D fitting mesh for port "${spec.key}" on "${def.id}"`
+          ).not.toBeNull();
+          const node = fittingNode as unknown as THREE.Object3D;
+          expect(node.userData.portLabel).toBe(spec.label);
+          const expectedMid = spec.mountPos.clone().add(spec.tipPos).multiplyScalar(0.5);
+          expect(node.position.distanceTo(expectedMid)).toBeLessThan(1e-5);
+          const actualDir = new THREE.Vector3(0, 1, 0).applyQuaternion(node.quaternion);
+          expect(actualDir.distanceTo(spec.outwardDir)).toBeLessThan(1e-5);
+          expect(
+            resolveWorldPortAnchor(rig, spec.key).pos.distanceTo(
+              resolveWorldPortAnchor(rig, spec.label).pos
+            )
+          ).toBeLessThan(1e-5);
+        }
+      }
+    } finally {
+      if (!hadDoc) {
+        delete (globalThis as Record<string, unknown>).document;
+      } else {
+        (globalThis as Record<string, unknown>).document = prevDoc;
       }
     }
+  });
+
+  it('falls back safely to rig.portAnchor and +Y normal in resolveWorldPortAnchor for unknown or ambiguous port references', () => {
+    const mats = createHeadlessMaterials();
+    const cylRig = buildComponentAssembly3D(
+      makeComp('c_fb', 'cylinder_double', {
+        x: 220,
+        y: 180,
+        width: 120,
+        height: 60,
+        rotation: 90,
+        properties: { bore: 63, stroke: 250 },
+      }),
+      100,
+      100,
+      mats
+    );
+    cylRig.root.position.y = cylRig.explodeLift;
+    cylRig.root.updateMatrixWorld(true);
+
+    // Two bottom ports (A, B) -> side-only lookup 'bottom' is ambiguous
+    expect(resolveLocalPortSpec(cylRig.portMap!, 'NONEXISTENT')).toBeNull();
+    expect(resolveLocalPortSpec(cylRig.portMap!, '')).toBeNull();
+    expect(resolveLocalPortSpec(cylRig.portMap!, 'bottom')).toBeNull();
+
+    const expected = computeWorldPortEndpoint(
+      cylRig.portAnchor,
+      new THREE.Vector3(0, 1, 0),
+      cylRig.root.matrixWorld
+    );
+    const portA = resolveWorldPortAnchor(cylRig, 'A');
+    const portB = resolveWorldPortAnchor(cylRig, 'B');
+
+    for (const ref of ['NONEXISTENT', '', 'bottom']) {
+      const fb = resolveWorldPortAnchor(cylRig, ref);
+      expect(fb.pos.distanceTo(expected.pos)).toBeLessThan(1e-5);
+      expect(fb.dir.distanceTo(expected.dir)).toBeLessThan(1e-5);
+      expect(fb.pos.distanceTo(portA.pos)).toBeGreaterThan(0.1);
+      expect(fb.pos.distanceTo(portB.pos)).toBeGreaterThan(0.1);
+    }
+
+    // Unambiguous single-side lookup resolves cleanly
+    const tankRig = buildComponentAssembly3D(makeComp('t_unamb', 'tank', { properties: { volume: 40 } }), 0, 0, mats);
+    expect(resolveLocalPortSpec(tankRig.portMap!, 'top')?.label).toBe('T');
   });
 
   it('accurately transforms internal port positions and exit normals across arbitrary 3D positions and rotations', () => {
@@ -442,6 +523,77 @@ describe('WorldPortAnchorTracker (src/components/digitalTwin/DigitalTwinView.tsx
     expect(tracker.getWorldPortAnchor('t1', 'T')).toBeNull();
     expect(tracker.getComponentPortAnchors('t1')).toHaveLength(0);
     expect(tracker.getTrackedPortCount()).toBe(countBeforeRemove - (tankRig.portMap?.portList.length ?? 0));
+  });
+
+  it('keeps port anchors and connected tubes coincident after updateCylinderParametricMeshes, rotation, and explode lift', () => {
+    const mats = createHeadlessMaterials();
+    const tracker = new WorldPortAnchorTracker();
+
+    const valveRig = buildComponentAssembly3D(
+      makeComp('v_para', 'valve_4_3', { x: 100, y: 200, width: 120, height: 56, rotation: 0 }),
+      200,
+      180,
+      mats
+    );
+    const cylRig = buildComponentAssembly3D(
+      makeComp('c_para', 'cylinder_double', {
+        x: 340,
+        y: 160,
+        width: 120,
+        height: 60,
+        rotation: 90,
+        properties: { bore: 50, rod_diameter: 20, stroke: 200 },
+      }),
+      200,
+      180,
+      mats
+    );
+
+    const rigMap = new Map<string, ComponentRig3D>([
+      ['v_para', valveRig],
+      ['c_para', cylRig],
+    ]);
+    tracker.syncAllRigs([valveRig, cylRig], true);
+
+    const tubeA = buildConnectionTubeFromWorldAnchors(
+      makeConn('tA', 'v_para', 'A', 'c_para', 'A'),
+      tracker.getWorldPortAnchor('v_para', 'A')!,
+      tracker.getWorldPortAnchor('c_para', 'A')!,
+      false,
+      false,
+      'A',
+      'A'
+    );
+    const tubeB = buildConnectionTubeFromWorldAnchors(
+      makeConn('tB', 'v_para', 'B', 'c_para', 'B'),
+      tracker.getWorldPortAnchor('v_para', 'B')!,
+      tracker.getWorldPortAnchor('c_para', 'B')!,
+      false,
+      false,
+      'B',
+      'B'
+    );
+    const initEndAY = tubeA.curve.getPoint(1).y;
+
+    const newDims = updateCylinderParametricMeshes(
+      cylRig,
+      { bore: 100, rod_diameter: 40, stroke: 500 },
+      mats
+    );
+    cylRig.root.rotation.y = -THREE.MathUtils.degToRad(225);
+    cylRig.root.position.y = cylRig.explodeLift;
+
+    const dirty = tracker.syncAllRigs([valveRig, cylRig], false);
+    expect(dirty.has('c_para')).toBe(true);
+    expect(tracker.syncTubes([tubeA, tubeB], rigMap, dirty)).toBe(2);
+
+    const worldA = resolveWorldPortAnchor(cylRig, 'A');
+    const worldB = resolveWorldPortAnchor(cylRig, 'B');
+    expect(tubeA.curve.getPoint(1).distanceTo(worldA.pos)).toBeLessThan(1e-4);
+    expect(tubeB.curve.getPoint(1).distanceTo(worldB.pos)).toBeLessThan(1e-4);
+    expect(worldA.pos.y).toBeCloseTo(cylRig.portAnchors.A.pos.y + cylRig.explodeLift, 5);
+    expect(tubeA.curve.getPoint(1).y).toBeGreaterThan(initEndAY + cylRig.explodeLift);
+    expect(worldA.pos.distanceTo(worldB.pos)).toBeCloseTo(newDims.frontCapX - newDims.rearCapX, 4);
   });
 
   it('keeps computeAssemblyStructureKey stable across moves/rotations and invalidates on parametric or topology edits', () => {

@@ -393,6 +393,274 @@ describe('Audit Fixes — Calibrated Lumped-Parameter Hydraulic Physics', () => 
     expect(valveKvFromNominal(40, 5)).toBeCloseTo(17.8885, 3);
     expect(pumpDeliveryFlowLpm(100, 200, 40, false, 0.96)).toBeCloseTo(40 * (1 - 0.04 * 0.5), 3);
   });
+
+  it('holds trapped pressure with zero bleed on a double-acting cylinder behind a closed 4/3 center-closed valve under external load_force', () => {
+    const pump = makeComp('p1', 'gear_pump', { running: true, pressure_max: 160, flow_rate: 30 });
+    const tank = makeComp('t1', 'tank', { volume: 50 });
+    const valve = makeComp('v1', 'valve_4_3', {
+      valve_pos: 1,
+      actuated: true,
+      center_type: 'closed',
+    });
+    const cyl = makeComp('c1', 'cylinder_double', {
+      bore: 50,
+      rod_diameter: 20,
+      stroke: 200,
+      mass: 4,
+      load_force: 2000,
+      friction: 40,
+      efficiency: 100,
+    });
+    const comps = [pump, tank, valve, cyl];
+    const conns = [
+      makeConn('c_pv', 'p1', 'P', 'v1', 'P'),
+      makeConn('c_vt', 'v1', 'T', 't1', 'T'),
+      makeConn('c_tp', 't1', 'T', 'p1', 'T'),
+      makeConn('c_va', 'v1', 'A', 'c1', 'A'),
+      makeConn('c_vb', 'v1', 'B', 'c1', 'B'),
+    ];
+    const compMap = new Map(comps.map((c) => [c.id, c]));
+    const ctx = createFluidSolverContext();
+    const states: Record<string, ComponentSimState> = {
+      p1: { portPressures: {} },
+      t1: { portPressures: {}, tankVolumeL: 39, level: 0.78 },
+      v1: { portPressures: {}, valvePos: 1, actuated: true },
+      c1: { portPressures: {}, position: 0, velocity: 0 },
+    };
+
+    for (let i = 0; i < 25; i++) {
+      solveHydraulicSystem(ctx, comps, conns, compMap, states, 0.02, 'hydraulic');
+    }
+    expect(states.c1.position ?? 0).toBeGreaterThan(0.1);
+
+    // Center valve -> chambers A & B sealed against 2000 N external load_force
+    valve.properties.valve_pos = 0;
+    valve.properties.actuated = false;
+    states.v1.valvePos = 0;
+    states.v1.actuated = false;
+    for (let i = 0; i < 20; i++) {
+      solveHydraulicSystem(ctx, comps, conns, compMap, states, 0.02, 'hydraulic');
+    }
+    const heldPos = states.c1.position ?? 0;
+    const heldPA = states.c1.pressureA ?? 0;
+    const heldPB = states.c1.pressureB ?? 0;
+    expect(heldPA).toBeGreaterThan(8);
+
+    // 100 steps (2.0 s) hold with zero phantom leakage
+    for (let i = 0; i < 100; i++) {
+      solveHydraulicSystem(ctx, comps, conns, compMap, states, 0.02, 'hydraulic');
+    }
+    expect(Math.abs((states.c1.position ?? 0) - heldPos)).toBeLessThan(1e-4);
+    expect(states.c1.pressureA ?? 0).toBeCloseTo(heldPA, 1);
+    expect(states.c1.pressureB ?? 0).toBeCloseTo(heldPB, 1);
+
+    // Explicit internal_leakage = 2.0 lets 2000 N load force retract the piston; once fully bottomed at 0, pressure bleeds down
+    cyl.properties.internal_leakage = 2.0;
+    for (let i = 0; i < 100; i++) {
+      solveHydraulicSystem(ctx, comps, conns, compMap, states, 0.02, 'hydraulic');
+    }
+    expect(states.c1.position ?? 0).toBeLessThan(heldPos - 0.005);
+
+    cyl.properties.internal_leakage = 30.0;
+    for (let i = 0; i < 350; i++) {
+      solveHydraulicSystem(ctx, comps, conns, compMap, states, 0.02, 'hydraulic');
+    }
+    expect(states.c1.position ?? 0).toBe(0);
+    expect(states.c1.pressureA ?? 0).toBeLessThan(heldPA - 5);
+  });
+
+  it('holds pre-charged accumulator pressure and fluid volume behind a closed check_valve and closed 2/2 valve with zero phantom leakage', () => {
+    // 1. Check valve isolation
+    const p1 = makeComp('p1', 'gear_pump', { running: true, pressure_max: 150, flow_rate: 30 });
+    const cv1 = makeComp('cv1', 'check_valve', { cracking_pressure: 0.5 });
+    const vVent = makeComp('v_vent', 'valve_2_2', { actuated: false, valve_pos: 0 });
+    const t1 = makeComp('t1', 'tank', { volume: 50 });
+    const acc1 = makeComp('acc1', 'accumulator', { volume: 2.0, pre_charge: 60 });
+    const g1 = makeComp('g1', 'pressure_gauge');
+    const comps1 = [p1, cv1, vVent, t1, acc1, g1];
+    const conns1 = [
+      makeConn('c1', 'p1', 'P', 'cv1', 'A'),
+      makeConn('c2', 'p1', 'P', 'v_vent', 'P'),
+      makeConn('c3', 'v_vent', 'A', 't1', 'T'),
+      makeConn('c4', 't1', 'T', 'p1', 'T'),
+      makeConn('c5', 'cv1', 'B', 'acc1', 'P'),
+      makeConn('c6', 'cv1', 'B', 'g1', 'P'),
+    ];
+    const compMap1 = new Map(comps1.map((c) => [c.id, c]));
+    const ctx1 = createFluidSolverContext();
+    const states1: Record<string, ComponentSimState> = {
+      p1: { portPressures: {} },
+      cv1: { portPressures: {} },
+      v_vent: { portPressures: {}, actuated: false, valvePos: 0 },
+      t1: { portPressures: {}, tankVolumeL: 39, level: 0.78 },
+      acc1: { portPressures: {} },
+      g1: { portPressures: {} },
+    };
+
+    for (let i = 0; i < 160; i++) {
+      solveHydraulicSystem(ctx1, comps1, conns1, compMap1, states1, 0.02, 'hydraulic');
+    }
+    expect(states1.acc1.pressureA ?? 0).toBeGreaterThan(120);
+    expect(states1.acc1.tankVolumeL ?? 0).toBeGreaterThan(0.5);
+    expect(states1.acc1.level ?? 0).toBeGreaterThan(0.25);
+
+    // Stop pump and vent upstream to tank -> check valve blocks reverse flow
+    p1.properties.running = false;
+    vVent.properties.actuated = true;
+    vVent.properties.valve_pos = 1;
+    states1.v_vent.actuated = true;
+    states1.v_vent.valvePos = 1;
+    for (let i = 0; i < 10; i++) {
+      solveHydraulicSystem(ctx1, comps1, conns1, compMap1, states1, 0.02, 'hydraulic');
+    }
+    expect(states1.p1.pressureA ?? 0).toBeLessThan(5);
+
+    const trappedAccP = states1.acc1.pressureA ?? 0;
+    const trappedVol = states1.acc1.tankVolumeL ?? 0;
+    const trappedLevel = states1.acc1.level ?? 0;
+
+    for (let i = 0; i < 100; i++) {
+      solveHydraulicSystem(ctx1, comps1, conns1, compMap1, states1, 0.02, 'hydraulic');
+    }
+    expect(states1.acc1.pressureA ?? 0).toBeCloseTo(trappedAccP, 1);
+    expect(states1.g1.reading ?? 0).toBeCloseTo(trappedAccP, 1);
+    expect(states1.acc1.tankVolumeL ?? 0).toBeCloseTo(trappedVol, 3);
+    expect(states1.acc1.level ?? 0).toBeCloseTo(trappedLevel, 3);
+
+    // 2. Closed 2/2 valve isolation
+    const p2 = makeComp('p2', 'gear_pump', { running: true, pressure_max: 140, flow_rate: 30 });
+    const vIso = makeComp('v_iso', 'valve_2_2', { actuated: true, valve_pos: 1 });
+    const acc2 = makeComp('acc2', 'accumulator', { volume: 1.5, pre_charge: 50 });
+    const comps2 = [p2, vIso, acc2];
+    const conns2 = [makeConn('k1', 'p2', 'P', 'v_iso', 'P'), makeConn('k2', 'v_iso', 'A', 'acc2', 'P')];
+    const compMap2 = new Map(comps2.map((c) => [c.id, c]));
+    const ctx2 = createFluidSolverContext();
+    const states2: Record<string, ComponentSimState> = {
+      p2: { portPressures: {} },
+      v_iso: { portPressures: {}, actuated: true, valvePos: 1 },
+      acc2: { portPressures: {} },
+    };
+
+    for (let i = 0; i < 140; i++) {
+      solveHydraulicSystem(ctx2, comps2, conns2, compMap2, states2, 0.02, 'hydraulic');
+    }
+    expect(states2.acc2.pressureA ?? 0).toBeGreaterThan(110);
+
+    vIso.properties.actuated = false;
+    vIso.properties.valve_pos = 0;
+    states2.v_iso.actuated = false;
+    states2.v_iso.valvePos = 0;
+    const trappedAcc2P = states2.acc2.pressureA ?? 0;
+    const trappedVol2 = states2.acc2.tankVolumeL ?? 0;
+    for (let i = 0; i < 100; i++) {
+      solveHydraulicSystem(ctx2, comps2, conns2, compMap2, states2, 0.02, 'hydraulic');
+    }
+    expect(states2.acc2.pressureA ?? 0).toBeCloseTo(trappedAcc2P, 1);
+    expect(states2.acc2.tankVolumeL ?? 0).toBeCloseTo(trappedVol2, 3);
+  });
+
+  it('holds pneumatic pressure in an isolated chamber with zero phantom decay', () => {
+    const comp1 = makeComp('comp1', 'compressor', { running: true, pressure_max: 6, flow_rate: 500 });
+    const v1 = makeComp('v1', 'valve_2_2', { actuated: true, valve_pos: 1 });
+    const cyl1 = makeComp('cyl1', 'pneu_cylinder_double', { bore: 40, rod_diameter: 16, stroke: 150 });
+    const g1 = makeComp('g1', 'pressure_gauge', { range_max: 16 });
+    const comps = [comp1, v1, cyl1, g1];
+    const conns = [
+      makeConn('c1', 'comp1', 'P', 'v1', 'P'),
+      makeConn('c2', 'v1', 'A', 'cyl1', 'A'),
+      makeConn('c3', 'v1', 'A', 'g1', 'P'),
+    ];
+    const compMap = new Map(comps.map((c) => [c.id, c]));
+    const ctx = createFluidSolverContext();
+    const states: Record<string, ComponentSimState> = {
+      comp1: { portPressures: {} },
+      v1: { portPressures: {}, actuated: true, valvePos: 1 },
+      cyl1: { portPressures: {}, position: 0, velocity: 0 },
+      g1: { portPressures: {} },
+    };
+
+    for (let i = 0; i < 60; i++) {
+      solveHydraulicSystem(ctx, comps, conns, compMap, states, 0.02, 'pneumatic');
+    }
+    expect(states.g1.reading ?? 0).toBeGreaterThan(5.0);
+
+    v1.properties.actuated = false;
+    v1.properties.valve_pos = 0;
+    states.v1.actuated = false;
+    states.v1.valvePos = 0;
+    const trappedPneuP = states.g1.reading ?? 0;
+
+    for (let i = 0; i < 100; i++) {
+      solveHydraulicSystem(ctx, comps, conns, compMap, states, 0.02, 'pneumatic');
+    }
+    expect(states.g1.reading ?? 0).toBeCloseTo(trappedPneuP, 2);
+    expect(states.cyl1.pressureA ?? 0).toBeCloseTo(trappedPneuP, 2);
+  });
+
+  it('treats internal_leakage 0, negative, and NaN as zero bleed while decaying on positive internal_leakage and fault_mode leak', () => {
+    const setupChargedLine = () => {
+      const pump = makeComp('p1', 'gear_pump', { running: true, pressure_max: 120, flow_rate: 30 });
+      const valve = makeComp('v1', 'valve_2_2', { actuated: true, valve_pos: 1 });
+      const gauge = makeComp('g1', 'pressure_gauge');
+      const comps = [pump, valve, gauge];
+      const conns = [makeConn('c1', 'p1', 'P', 'v1', 'P'), makeConn('c2', 'v1', 'A', 'g1', 'P')];
+      const compMap = new Map(comps.map((c) => [c.id, c]));
+      const ctx = createFluidSolverContext();
+      const states: Record<string, ComponentSimState> = {
+        p1: { portPressures: {} },
+        v1: { portPressures: {}, valvePos: 1, actuated: true },
+        g1: { portPressures: {} },
+      };
+      for (let i = 0; i < 60; i++) {
+        solveHydraulicSystem(ctx, comps, conns, compMap, states, 0.02, 'hydraulic');
+      }
+      valve.properties.actuated = false;
+      valve.properties.valve_pos = 0;
+      states.v1.actuated = false;
+      states.v1.valvePos = 0;
+      return { comps, conns, compMap, ctx, states, gauge };
+    };
+
+    const run1 = setupChargedLine();
+    const trapped1 = run1.states.g1.reading ?? 0;
+    expect(trapped1).toBeGreaterThan(115);
+
+    run1.gauge.properties.internal_leakage = 0;
+    for (let i = 0; i < 50; i++) {
+      solveHydraulicSystem(run1.ctx, run1.comps, run1.conns, run1.compMap, run1.states, 0.02, 'hydraulic');
+    }
+    expect(run1.states.g1.reading ?? 0).toBeCloseTo(trapped1, 1);
+
+    run1.gauge.properties.internal_leakage = -5;
+    for (let i = 0; i < 50; i++) {
+      solveHydraulicSystem(run1.ctx, run1.comps, run1.conns, run1.compMap, run1.states, 0.02, 'hydraulic');
+    }
+    expect(run1.states.g1.reading ?? 0).toBeCloseTo(trapped1, 1);
+
+    run1.gauge.properties.internal_leakage = Number.NaN;
+    for (let i = 0; i < 50; i++) {
+      solveHydraulicSystem(run1.ctx, run1.comps, run1.conns, run1.compMap, run1.states, 0.02, 'hydraulic');
+    }
+    expect(Number.isFinite(run1.states.g1.reading)).toBe(true);
+    expect(run1.states.g1.reading ?? 0).toBeCloseTo(trapped1, 1);
+
+    run1.gauge.properties.internal_leakage = 1.0;
+    for (let i = 0; i < 50; i++) {
+      solveHydraulicSystem(run1.ctx, run1.comps, run1.conns, run1.compMap, run1.states, 0.02, 'hydraulic');
+    }
+    expect(run1.states.g1.reading ?? 0).toBeLessThan(trapped1 - 5);
+    expect(run1.states.g1.reading ?? 0).toBeGreaterThanOrEqual(0);
+
+    // Separate run with fault_mode: 'leak' and internal_leakage: 0 -> rapid bleed
+    const run2 = setupChargedLine();
+    const trapped2 = run2.states.g1.reading ?? 0;
+    run2.gauge.properties.internal_leakage = 0;
+    run2.gauge.properties.fault_mode = 'leak';
+    for (let i = 0; i < 25; i++) {
+      solveHydraulicSystem(run2.ctx, run2.comps, run2.conns, run2.compMap, run2.states, 0.02, 'hydraulic');
+    }
+    expect(run2.states.g1.reading ?? 0).toBeLessThan(trapped2 - 20);
+  });
 });
 
 describe('Audit Fixes — Per-Network & Per-Branch Electrical Current Isolation', () => {

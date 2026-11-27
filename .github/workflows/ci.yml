@@ -1,14 +1,14 @@
-name: CI — Lint, Test & Build
+name: CI — Lint, Test, Build & E2E
 
 on:
   push:
-    branches: [main]
+    branches: [main, prod/release-readiness]
   pull_request:
     branches: [main]
 
 jobs:
   verify:
-    name: Typecheck, Unit Tests & Production Build
+    name: Typecheck, Unit Tests, Build & E2E
     runs-on: ubuntu-latest
 
     strategy:
@@ -26,12 +26,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm ci
 
       - name: TypeScript type check
         run: npm run lint
@@ -41,3 +36,19 @@ jobs:
 
       - name: Build production Vite bundle
         run: npm run build
+
+      - name: Install Playwright Chromium & system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E smoke tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-node-${{ matrix.node-version }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14

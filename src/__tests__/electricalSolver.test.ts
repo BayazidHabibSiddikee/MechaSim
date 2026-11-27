@@ -458,4 +458,150 @@ describe('Closed-Loop Electrical & Digital Logic Solver', () => {
     expect(reedNc!.properties.trigger_pos).toBe(5);
     expect(reedNc!.properties.tolerance).toBe(8);
   });
+
+  it('isolates supply and wire currents across three simultaneous independent DC circuits without global cross-talk', () => {
+    const engine = new FluidSimEngine();
+    // Circuit 1: 24V / 48Ω = 0.5 A
+    const dc1 = comp('dc1', 'dc_supply', { voltage: 24, running: true });
+    const r1 = comp('r1', 'resistor', { resistance: 48 });
+    // Circuit 2: 12V / 4Ω = 3.0 A
+    const bat1 = comp('bat1', 'battery', { voltage: 12, running: true });
+    const r2 = comp('r2', 'resistor', { resistance: 4 });
+    // Circuit 3: 48V / 24Ω = 2.0 A
+    const dc3 = comp('dc3', 'dc_supply', { voltage: 48, running: true });
+    const l3 = comp('l3', 'lamp', { resistance: 24 });
+
+    const snap = engine.step(
+      [dc1, r1, bat1, r2, dc3, l3],
+      [
+        wire('w1_pos', 'dc1', '+', 'r1', '1'),
+        wire('w1_neg', 'r1', '2', 'dc1', '-'),
+        wire('w2_pos', 'bat1', '+', 'r2', '1'),
+        wire('w2_neg', 'r2', '2', 'bat1', '-'),
+        wire('w3_pos', 'dc3', '+', 'l3', 'A'),
+        wire('w3_neg', 'l3', 'K', 'dc3', '-'),
+      ]
+    );
+
+    expect(snap.componentStates.dc1.currentA).toBeCloseTo(0.5, 2);
+    expect(snap.componentStates.r1.currentA).toBeCloseTo(0.5, 2);
+    expect(snap.componentStates.bat1.currentA).toBeCloseTo(3.0, 2);
+    expect(snap.componentStates.r2.currentA).toBeCloseTo(3.0, 2);
+    expect(snap.componentStates.dc3.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.componentStates.l3.currentA).toBeCloseTo(2.0, 2);
+
+    expect(snap.connectionStates.w1_pos.currentA).toBeCloseTo(0.5, 2);
+    expect(snap.connectionStates.w1_neg.currentA).toBeCloseTo(0.5, 2);
+    expect(snap.connectionStates.w2_pos.currentA).toBeCloseTo(3.0, 2);
+    expect(snap.connectionStates.w2_neg.currentA).toBeCloseTo(3.0, 2);
+    expect(snap.connectionStates.w3_pos.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.connectionStates.w3_neg.currentA).toBeCloseTo(2.0, 2);
+  });
+
+  it('distributes KCL currents accurately across parallel branches and daisy-chained bus feeders', () => {
+    // Sub-case A: Star parallel branches with series ammeters (24V / 24Ω = 1.0A, 24V / 48Ω = 0.5A -> total 1.5A)
+    const engineStar = new FluidSimEngine();
+    const dc1 = comp('dc1', 'dc_supply', { voltage: 24, running: true });
+    const a1 = comp('a1', 'ammeter');
+    const a2 = comp('a2', 'ammeter');
+    const r1 = comp('r1', 'resistor', { resistance: 24 });
+    const r2 = comp('r2', 'resistor', { resistance: 48 });
+
+    const snapStar = engineStar.step(
+      [dc1, a1, a2, r1, r2],
+      [
+        wire('w_b1_in', 'dc1', '+', 'a1', '+'),
+        wire('w_b1_mid', 'a1', '-', 'r1', '1'),
+        wire('w_b1_ret', 'r1', '2', 'dc1', '-'),
+        wire('w_b2_in', 'dc1', '+', 'a2', '+'),
+        wire('w_b2_mid', 'a2', '-', 'r2', '1'),
+        wire('w_b2_ret', 'r2', '2', 'dc1', '-'),
+      ]
+    );
+
+    expect(snapStar.componentStates.dc1.currentA).toBeCloseTo(1.5, 1);
+    expect(snapStar.componentStates.a1.measuredValue).toBeCloseTo(1.0, 1);
+    expect(snapStar.componentStates.a2.measuredValue).toBeCloseTo(0.5, 1);
+    expect(snapStar.componentStates.r1.currentA).toBeCloseTo(1.0, 1);
+    expect(snapStar.componentStates.r2.currentA).toBeCloseTo(0.5, 1);
+    expect(snapStar.connectionStates.w_b1_in.currentA).toBeCloseTo(1.0, 1);
+    expect(snapStar.connectionStates.w_b2_in.currentA).toBeCloseTo(0.5, 1);
+
+    // Sub-case B: Daisy-chained trunk bus feeder (trunk carries I1 + I2 = 1.5A, branch carries I2 = 0.5A)
+    const engineBus = new FluidSimEngine();
+    const dc2 = comp('dc2', 'dc_supply', { voltage: 24, running: true });
+    const l1 = comp('l1', 'lamp', { resistance: 24 });
+    const l2 = comp('l2', 'lamp', { resistance: 48 });
+
+    const snapBus = engineBus.step(
+      [dc2, l1, l2],
+      [
+        wire('w_trunk', 'dc2', '+', 'l1', 'A'),
+        wire('w_branch', 'l1', 'A', 'l2', 'A'),
+        wire('w_ret1', 'l1', 'K', 'dc2', '-'),
+        wire('w_ret2', 'l2', 'K', 'dc2', '-'),
+      ]
+    );
+
+    expect(snapBus.componentStates.dc2.currentA).toBeCloseTo(1.5, 2);
+    expect(snapBus.connectionStates.w_trunk.currentA).toBeCloseTo(1.5, 2);
+    expect(snapBus.connectionStates.w_branch.currentA).toBeCloseTo(0.5, 2);
+    expect(snapBus.connectionStates.w_ret1.currentA).toBeCloseTo(1.0, 2);
+    expect(snapBus.connectionStates.w_ret2.currentA).toBeCloseTo(0.5, 2);
+  });
+
+  it('solves isolated DC, direct AC, and step-down Transformer AC networks simultaneously without current bleed', () => {
+    const engine = new FluidSimEngine();
+    // Network 1: DC 24V / 12Ω = 2.0A
+    const dc1 = comp('dc1', 'dc_supply', { voltage: 24, running: true });
+    const rDc = comp('r_dc', 'resistor', { resistance: 12 });
+    // Network 2: AC 120V RMS / 60Ω = 2.0A
+    const ac1 = comp('ac1', 'ac_source', { voltage: 120, freq_hz: 50, waveform: 'sine', running: true });
+    const rAc = comp('r_ac', 'resistor', { resistance: 60 });
+    // Network 3: AC 240V -> 200:50 step-down Transformer -> 60V RMS / 30Ω = 2.0A sec, 0.5A pri
+    const ac2 = comp('ac2', 'ac_source', { voltage: 240, freq_hz: 50, waveform: 'sine', running: true });
+    const tx1 = comp('tx1', 'transformer', { primary_turns: 200, secondary_turns: 50, efficiency: 100 });
+    const rSec = comp('r_sec', 'resistor', { resistance: 30 });
+
+    const comps = [dc1, rDc, ac1, rAc, ac2, tx1, rSec];
+    const conns = [
+      wire('w_dc_pos', 'dc1', '+', 'r_dc', '1'),
+      wire('w_dc_neg', 'r_dc', '2', 'dc1', '-'),
+      wire('w_ac_line', 'ac1', 'L', 'r_ac', '1'),
+      wire('w_ac_neu', 'r_ac', '2', 'ac1', 'N'),
+      wire('w_tx_pri', 'ac2', 'L', 'tx1', 'P1'),
+      wire('w_tx_pri_ret', 'tx1', 'P2', 'ac2', 'N'),
+      wire('w_tx_sec', 'tx1', 'S1', 'r_sec', '1'),
+      wire('w_tx_sec_ret', 'r_sec', '2', 'tx1', 'S2'),
+    ];
+
+    engine.step(comps, conns);
+    const snap = engine.step(comps, conns);
+
+    // DC assertions
+    expect(snap.componentStates.dc1.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.componentStates.r_dc.voltage).toBeCloseTo(24, 1);
+    expect(snap.componentStates.r_dc.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.connectionStates.w_dc_pos.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.connectionStates.w_dc_pos.rmsVoltage).toBeUndefined();
+
+    // Direct AC assertions
+    expect(snap.componentStates.ac1.rmsVoltage).toBeCloseTo(120, 1);
+    expect(snap.componentStates.ac1.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.componentStates.r_ac.voltage).toBeCloseTo(120, 1);
+    expect(snap.componentStates.r_ac.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.connectionStates.w_ac_line.rmsVoltage).toBeCloseTo(120, 1);
+    expect(snap.connectionStates.w_ac_line.currentA).toBeCloseTo(2.0, 2);
+
+    // Transformer assertions
+    expect(snap.componentStates.tx1.voltage).toBeCloseTo(240, 1);
+    expect(snap.componentStates.tx1.rmsVoltage).toBeCloseTo(60, 1);
+    expect(snap.componentStates.tx1.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.componentStates.ac2.currentA).toBeCloseTo(0.5, 2);
+    expect(snap.componentStates.r_sec.voltage).toBeCloseTo(60, 1);
+    expect(snap.componentStates.r_sec.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.connectionStates.w_tx_pri.currentA).toBeCloseTo(0.5, 2);
+    expect(snap.connectionStates.w_tx_sec.currentA).toBeCloseTo(2.0, 2);
+    expect(snap.connectionStates.w_tx_sec.rmsVoltage).toBeCloseTo(60, 1);
+  });
 });
