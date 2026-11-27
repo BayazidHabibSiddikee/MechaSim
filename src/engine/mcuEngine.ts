@@ -3,12 +3,29 @@ import {
   MCU_SKETCH_PRESETS,
   McuFirmwareDiagnostic,
   McuPinModeSetting,
-  McuVmState,
   compileMcuFirmware,
-  executeMcuFirmwareStep,
 } from './mcuFirmwareCompiler';
+import {
+  McuCyclePhase,
+  McuCycleVmState,
+  McuDisasmLine,
+  McuPatchMode,
+  buildProgramDisassembly,
+  executeMcuCycleSlice,
+} from './mcuCycleSimulator';
 
-export type McuBoardType = 'esp32_devkit' | 'stm32_nucleo' | 'mcu_arduino';
+export type McuBoardType =
+  | 'esp32_devkit'
+  | 'esp32_s3'
+  | 'esp8266_nodemcu'
+  | 'stm32_nucleo'
+  | 'stm32_bluepill'
+  | 'mcu_arduino'
+  | 'arduino_nano'
+  | 'arduino_mega'
+  | 'atmega8'
+  | 'atmega32'
+  | 'rpi_pico';
 
 export type McuOperatingMode =
   | 'follow'
@@ -50,11 +67,22 @@ export interface McuRuntimeMemory {
   pc?: number;
   setupDone?: boolean;
   waitUntilMs?: number;
+  waitRemainingMs?: number;
   booted?: boolean;
   revision?: number;
   serialBuffer?: string;
   consoleLines?: string[];
   firmwareErrors?: McuFirmwareDiagnostic[];
+  cycleCount?: number;
+  instructionCount?: number;
+  lastStepCycles?: number;
+  cyclesPerSec?: number;
+  phase?: McuCyclePhase;
+  segment?: 'SETUP' | 'LOOP';
+  lastInstrText?: string;
+  halted?: boolean;
+  patchMode?: McuPatchMode;
+  disassembly?: McuDisasmLine[];
 }
 
 export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
@@ -75,6 +103,40 @@ export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
       'GPIO12 = GPIO4\nGPIO18 = GPIO5\nGPIO19 = GPIO13 AND NOT GPIO14\nGPIO21 = TON(GPIO4, 1.5)\nGPIO2 = GPIO4 OR GPIO5 OR GPIO13',
     defaultFirmware: MCU_SKETCH_PRESETS.esp32_devkit[0].code,
   },
+  esp32_s3: {
+    type: 'esp32_s3',
+    modelName: 'ESP32-S3-DevKitC-1 (WROOM-1)',
+    architecture: 'Xtensa LX7 Dual-Core AI',
+    clockMhz: 240,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    powerPins: ['3V3', '5V', 'GND'],
+    inputPins: ['GPIO1', 'GPIO2', 'GPIO4', 'GPIO5'],
+    outputPins: ['GPIO10', 'GPIO11', 'GPIO12', 'GPIO13', 'GPIO48'],
+    ledPin: 'GPIO48',
+    pcbHex: '#18181B',
+    accentHex: '#38BDF8',
+    defaultProgram:
+      'GPIO10 = GPIO1\nGPIO11 = GPIO2\nGPIO12 = GPIO4 AND NOT GPIO5\nGPIO13 = TON(GPIO1, 1.5)\nGPIO48 = GPIO1 OR GPIO2 OR GPIO4',
+    defaultFirmware: MCU_SKETCH_PRESETS.esp32_s3[0].code,
+  },
+  esp8266_nodemcu: {
+    type: 'esp8266_nodemcu',
+    modelName: 'ESP8266 NodeMCU (ESP-12E)',
+    architecture: 'Tensilica L106 32-Bit',
+    clockMhz: 80,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    powerPins: ['3V3', '5V', 'GND'],
+    inputPins: ['D1', 'D2', 'D5', 'A0'],
+    outputPins: ['D6', 'D7', 'D8', 'D0', 'D4'],
+    ledPin: 'D4',
+    pcbHex: '#111827',
+    accentHex: '#60A5FA',
+    defaultProgram:
+      'D6 = D1\nD7 = D2\nD8 = D5 AND NOT A0\nD0 = TON(D1, 1.5)\nD4 = D1 OR D2 OR D5',
+    defaultFirmware: MCU_SKETCH_PRESETS.esp8266_nodemcu[0].code,
+  },
   stm32_nucleo: {
     type: 'stm32_nucleo',
     modelName: 'STM32F4 ARM Nucleo',
@@ -91,6 +153,23 @@ export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
     defaultProgram:
       'PB0 = PA0\nPB1 = PA1\nPB2 = PA2 AND NOT PA3\nPB3 = TON(PA0, 1.5)\nPC13 = PA0 OR PA1 OR PA2',
     defaultFirmware: MCU_SKETCH_PRESETS.stm32_nucleo[0].code,
+  },
+  stm32_bluepill: {
+    type: 'stm32_bluepill',
+    modelName: 'STM32F103C8T6 Blue Pill',
+    architecture: 'ARM Cortex-M3',
+    clockMhz: 72,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    powerPins: ['3V3', '5V', 'GND'],
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PB0', 'PB1', 'PB10', 'PB11', 'PC13'],
+    ledPin: 'PC13',
+    pcbHex: '#0F4C81',
+    accentHex: '#38BDF8',
+    defaultProgram:
+      'PB0 = PA0\nPB1 = PA1\nPB10 = PA2 AND NOT PA3\nPB11 = TON(PA0, 1.5)\nPC13 = PA0 OR PA1 OR PA2',
+    defaultFirmware: MCU_SKETCH_PRESETS.stm32_bluepill[0].code,
   },
   mcu_arduino: {
     type: 'mcu_arduino',
@@ -109,10 +188,95 @@ export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
       'D8 = D2\nD9 = D3\nD10 = D4 AND NOT D5\nD11 = TON(D2, 1.5)\nD13 = D2 OR D3 OR D4',
     defaultFirmware: MCU_SKETCH_PRESETS.mcu_arduino[0].code,
   },
+  arduino_nano: {
+    type: 'arduino_nano',
+    modelName: 'Arduino Nano V3 (ATmega328P)',
+    architecture: 'AVR RISC 8-Bit',
+    clockMhz: 16,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    powerPins: ['5V', 'GND'],
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
+    ledPin: 'D13',
+    pcbHex: '#1D4ED8',
+    accentHex: '#60A5FA',
+    defaultProgram:
+      'D6 = D2\nD9 = D3\nD10 = A0 AND NOT A1\nD11 = TON(D2, 1.5)\nD13 = D2 OR D3 OR A0',
+    defaultFirmware: MCU_SKETCH_PRESETS.arduino_nano[0].code,
+  },
+  arduino_mega: {
+    type: 'arduino_mega',
+    modelName: 'Arduino Mega 2560 (ATmega2560)',
+    architecture: 'AVR RISC 8-Bit',
+    clockMhz: 16,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    powerPins: ['5V', 'GND'],
+    inputPins: ['D2', 'D3', 'D22', 'A0'],
+    outputPins: ['D8', 'D9', 'D44', 'D46', 'D13'],
+    ledPin: 'D13',
+    pcbHex: '#007B83',
+    accentHex: '#2DD4BF',
+    defaultProgram:
+      'D8 = D2\nD9 = D3\nD44 = D22 AND NOT A0\nD46 = TON(D2, 1.5)\nD13 = D2 OR D3 OR D22',
+    defaultFirmware: MCU_SKETCH_PRESETS.arduino_mega[0].code,
+  },
+  atmega8: {
+    type: 'atmega8',
+    modelName: 'ATmega8A (28-Pin DIP AVR)',
+    architecture: 'AVR RISC 8-Bit',
+    clockMhz: 16,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    powerPins: ['VCC', 'GND'],
+    inputPins: ['PD2', 'PD3', 'PD4', 'PC0'],
+    outputPins: ['PB0', 'PB1', 'PB2', 'PB3', 'PB5'],
+    ledPin: 'PB5',
+    pcbHex: '#18181B',
+    accentHex: '#F59E0B',
+    defaultProgram:
+      'PB0 = PD2\nPB1 = PD3\nPB2 = PD4 AND NOT PC0\nPB3 = TON(PD2, 1.5)\nPB5 = PD2 OR PD3 OR PD4',
+    defaultFirmware: MCU_SKETCH_PRESETS.atmega8[0].code,
+  },
+  atmega32: {
+    type: 'atmega32',
+    modelName: 'ATmega32A (40-Pin DIP AVR)',
+    architecture: 'AVR RISC 8-Bit',
+    clockMhz: 16,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    powerPins: ['VCC', 'GND'],
+    inputPins: ['PA0', 'PA1', 'PD2', 'PD3'],
+    outputPins: ['PB0', 'PB1', 'PC0', 'PC1', 'PD7'],
+    ledPin: 'PD7',
+    pcbHex: '#18181B',
+    accentHex: '#FBBF24',
+    defaultProgram:
+      'PB0 = PA0\nPB1 = PA1\nPC0 = PD2 AND NOT PD3\nPC1 = TON(PA0, 1.5)\nPD7 = PA0 OR PA1 OR PD2',
+    defaultFirmware: MCU_SKETCH_PRESETS.atmega32[0].code,
+  },
+  rpi_pico: {
+    type: 'rpi_pico',
+    modelName: 'Raspberry Pi Pico (RP2040)',
+    architecture: 'Dual ARM Cortex-M0+',
+    clockMhz: 133,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    powerPins: ['3V3', '5V', 'GND'],
+    inputPins: ['GP2', 'GP3', 'GP4', 'GP26'],
+    outputPins: ['GP14', 'GP15', 'GP16', 'GP17', 'GP25'],
+    ledPin: 'GP25',
+    pcbHex: '#007A3D',
+    accentHex: '#34D399',
+    defaultProgram:
+      'GP14 = GP2\nGP15 = GP3\nGP16 = GP4 AND NOT GP26\nGP17 = TON(GP2, 1.5)\nGP25 = GP2 OR GP3 OR GP4',
+    defaultFirmware: MCU_SKETCH_PRESETS.rpi_pico[0].code,
+  },
 };
 
 export function isMcuBoardType(type: string): type is McuBoardType {
-  return type === 'esp32_devkit' || type === 'stm32_nucleo' || type === 'mcu_arduino';
+  return Object.prototype.hasOwnProperty.call(MCU_BOARD_SPECS, type);
 }
 
 export function getMcuBoardSpec(type: string): McuBoardSpec | null {
@@ -249,14 +413,18 @@ function evaluatePinExpression(
   return parseOr();
 }
 
-const compiledCache = new Map<string, { program: CompiledMcuProgram | null; errors: McuFirmwareDiagnostic[] }>();
+const compiledCache = new Map<
+  string,
+  { program: CompiledMcuProgram | null; errors: McuFirmwareDiagnostic[]; disassembly: McuDisasmLine[] }
+>();
 
 function getCompiledFirmwareCached(boardType: McuBoardType, source: string) {
   const key = `${boardType}::${source}`;
   const existing = compiledCache.get(key);
   if (existing) return existing;
   const res = compileMcuFirmware(source, boardType);
-  const entry = { program: res.program, errors: res.errors };
+  const disassembly = res.program ? buildProgramDisassembly(res.program) : [];
+  const entry = { program: res.program, errors: res.errors, disassembly };
   if (compiledCache.size > 48) {
     const firstKey = compiledCache.keys().next().value;
     if (firstKey) compiledCache.delete(firstKey);
@@ -271,6 +439,9 @@ export interface McuStepInput {
   program: string;
   uploadedFirmware?: string;
   firmwareRevision?: number;
+  patchMode?: McuPatchMode;
+  halted?: boolean;
+  singleStep?: boolean;
   delayS: number;
   blinkHz: number;
   inputVoltages: Record<string, number>;
@@ -383,6 +554,7 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
   } else if (params.mode === 'firmware') {
     const fwSource = params.uploadedFirmware ?? spec.defaultFirmware;
     const rev = Number(params.firmwareRevision ?? 1);
+    const patchMode: McuPatchMode = params.patchMode ?? 'reboot';
     const compiled = getCompiledFirmwareCached(params.boardType, fwSource);
     if (!compiled.program) {
       return {
@@ -395,10 +567,14 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
         scanCount: (params.prevMem?.scanCount ?? 0) + (params.advanceState ? 1 : 0),
         firmwareErrors: compiled.errors,
         consoleLines: params.prevMem?.consoleLines ?? [],
+        phase: 'FAULT',
+        cycleCount: params.prevMem?.cycleCount ?? 0,
+        instructionCount: params.prevMem?.instructionCount ?? 0,
+        disassembly: compiled.disassembly,
       };
     }
 
-    const prevVm: McuVmState | undefined = params.prevMem?.booted
+    const prevVm: McuCycleVmState | undefined = params.prevMem?.booted
       ? {
           vars: params.prevMem.vars ?? {},
           pinModes: params.prevMem.pinModes ?? {},
@@ -407,21 +583,35 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
           pc: params.prevMem.pc ?? 0,
           setupDone: Boolean(params.prevMem.setupDone),
           waitUntilMs: params.prevMem.waitUntilMs ?? 0,
+          waitRemainingMs: params.prevMem.waitRemainingMs ?? 0,
           booted: Boolean(params.prevMem.booted),
           revision: params.prevMem.revision ?? rev,
           serialBuffer: params.prevMem.serialBuffer ?? '',
           consoleLines: params.prevMem.consoleLines ?? [],
+          cycleCount: params.prevMem.cycleCount ?? 0,
+          instructionCount: params.prevMem.instructionCount ?? 0,
+          lastStepCycles: params.prevMem.lastStepCycles ?? 0,
+          cyclesPerSec: params.prevMem.cyclesPerSec ?? 0,
+          phase: params.prevMem.phase ?? 'FETCH_EXEC',
+          segment: params.prevMem.segment ?? (params.prevMem.setupDone ? 'LOOP' : 'SETUP'),
+          lastInstrText: params.prevMem.lastInstrText ?? 'NOP',
+          halted: Boolean(params.halted ?? params.prevMem.halted),
+          patchMode,
         }
       : undefined;
 
-    const vmNext = executeMcuFirmwareStep({
+    const vmNext = executeMcuCycleSlice({
       program: compiled.program,
       boardType: params.boardType,
       revision: rev,
+      patchMode,
       inputVoltages: params.inputVoltages,
       simTimeSec: params.simTimeSec,
+      dtSec: params.dt,
       powered: params.powered,
       advanceState: params.advanceState,
+      halted: params.halted,
+      singleStep: params.singleStep,
       prevVm,
     });
 
@@ -443,11 +633,22 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
       pc: vmNext.pc,
       setupDone: vmNext.setupDone,
       waitUntilMs: vmNext.waitUntilMs,
+      waitRemainingMs: vmNext.waitRemainingMs,
       booted: vmNext.booted,
       revision: vmNext.revision,
       serialBuffer: vmNext.serialBuffer,
       consoleLines: vmNext.consoleLines,
       firmwareErrors: [],
+      cycleCount: vmNext.cycleCount,
+      instructionCount: vmNext.instructionCount,
+      lastStepCycles: vmNext.lastStepCycles,
+      cyclesPerSec: vmNext.cyclesPerSec,
+      phase: vmNext.phase,
+      segment: vmNext.segment,
+      lastInstrText: vmNext.lastInstrText,
+      halted: vmNext.halted,
+      patchMode: vmNext.patchMode,
+      disassembly: compiled.disassembly,
     };
   } else {
     // Custom script mode: evaluate each line `OUT_PIN = EXPR`

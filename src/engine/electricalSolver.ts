@@ -27,6 +27,7 @@ import {
   executeMcuStep,
   getMcuBoardSpec,
 } from './mcuEngine';
+import type { McuCycleInstanceSnapshot, McuPatchMode } from './mcuCycleSimulator';
 import { getComponentFaultMode } from './faultSimulation';
 
 class UnionFind {
@@ -321,7 +322,8 @@ export function solveElectricalAndDigital(
   connStates: SimulationSnapshot['connectionStates'],
   dt: number,
   triggeredLimitIds?: Set<string>,
-  simTimeSec = 0
+  simTimeSec = 0,
+  externalMcuSnapshots?: Record<string, McuCycleInstanceSnapshot>
 ) {
   const elecComps = components.filter(
     (c) => ELECTRICAL_TYPES.has(c.type) || DIGITAL_TYPES.has(c.type) || c.type === 'pressure_switch'
@@ -821,12 +823,17 @@ export function solveElectricalAndDigital(
         const spec = getMcuBoardSpec(c.type);
         if (spec) {
           const gndRoot = uf.find(`${c.id}::GND`);
-          const r5 = uf.find(`${c.id}::5V`);
+          const p5Key = spec.powerPins.includes('5V')
+            ? '5V'
+            : spec.powerPins.includes('VCC')
+              ? 'VCC'
+              : null;
+          const r5 = p5Key ? uf.find(`${c.id}::${p5Key}`) : null;
           const r3 = spec.powerPins.includes('3V3') ? uf.find(`${c.id}::3V3`) : null;
-          if (r5 !== gndRoot && (!r3 || r3 !== gndRoot)) {
+          if ((!r5 || r5 !== gndRoot) && (!r3 || r3 !== gndRoot)) {
             groundRoots.add(gndRoot);
             fixedVoltage.set(gndRoot, 0);
-            if (!groundRoots.has(r5)) {
+            if (r5 && !groundRoots.has(r5)) {
               fixedVoltage.set(r5, Math.max(fixedVoltage.get(r5) ?? 0, 5.0));
             }
             if (r3 && !groundRoots.has(r3)) {
@@ -1708,9 +1715,16 @@ export function solveElectricalAndDigital(
         const spec = getMcuBoardSpec(c.type as McuBoardType);
         if (spec) {
           const vGnd = netV.get(uf.find(`${c.id}::GND`)) ?? 0;
-          const v5 = netV.get(uf.find(`${c.id}::5V`)) ?? 0;
+          const p5Key = spec.powerPins.includes('5V')
+            ? '5V'
+            : spec.powerPins.includes('VCC')
+              ? 'VCC'
+              : null;
+          const v5 = p5Key ? netV.get(uf.find(`${c.id}::${p5Key}`)) ?? 0 : 0;
           const v3 = spec.powerPins.includes('3V3') ? netV.get(uf.find(`${c.id}::3V3`)) ?? 0 : 0;
-          const powerWired = wiredPorts.has(`${c.id}::5V`) || wiredPorts.has(`${c.id}::3V3`);
+          const powerWired =
+            (p5Key ? wiredPorts.has(`${c.id}::${p5Key}`) : false) ||
+            (spec.powerPins.includes('3V3') ? wiredPorts.has(`${c.id}::3V3`) : false);
           const powered =
             c.properties.auto_power !== false
               ? true
@@ -1720,74 +1734,161 @@ export function solveElectricalAndDigital(
           for (const pin of spec.inputPins) {
             inputVoltages[pin] = (netV.get(uf.find(`${c.id}::${pin}`)) ?? 0) - vGnd;
           }
+          st.portVoltages = { ...(st.portVoltages ?? {}), ...inputVoltages };
 
-          const prevMcuMem: McuRuntimeMemory | undefined = st.plcInputs
-            ? {
-                inputs: st.plcInputs,
-                outputs: st.plcOutputs ?? {},
-                timers: st.plcTimers ?? {},
-                prevInputs: st.mcuMemory?.prevInputs ?? st.plcInputs,
-                toggleStates: st.mcuMemory?.toggleStates ?? {},
-                blinkAcc: st.mcuMemory?.blinkAcc ?? 0,
-                scanCount: st.plcScanCount ?? 0,
-                analogOutputs: st.mcuMemory?.analogOutputs,
-                pinModes: st.mcuMemory?.pinModes,
-                vars: st.mcuMemory?.vars,
-                pc: st.mcuMemory?.pc,
-                setupDone: st.mcuMemory?.setupDone,
-                waitUntilMs: st.mcuMemory?.waitUntilMs,
-                booted: st.mcuMemory?.booted,
-                revision: st.mcuMemory?.revision,
-                serialBuffer: st.mcuMemory?.serialBuffer,
-                consoleLines: st.mcuMemory?.consoleLines,
-              }
-            : undefined;
+          const mcuMode = String(c.properties.mode ?? 'follow') as McuOperatingMode;
+          const fwRev = Number(c.properties.firmware_revision ?? 1);
+          const patchMode: McuPatchMode = c.properties.patch_mode === 'hot' ? 'hot' : 'reboot';
+          const halted = Boolean(c.properties.cpu_halted);
+          const extSnap = externalMcuSnapshots?.[c.id];
 
-          const nextMcuMem = executeMcuStep({
-            boardType: spec.type,
-            mode: (String(c.properties.mode ?? 'follow') as McuOperatingMode),
-            program: String(c.properties.program ?? spec.defaultProgram),
-            uploadedFirmware:
-              typeof c.properties.uploaded_firmware === 'string'
-                ? c.properties.uploaded_firmware
-                : spec.defaultFirmware,
-            firmwareRevision: Number(c.properties.firmware_revision ?? 1),
-            delayS: Number(c.properties.delay_s ?? 1.5),
-            blinkHz: Number(c.properties.blink_hz ?? 1.0),
-            inputVoltages,
-            prevMem: prevMcuMem,
-            prevOutputs: st.plcOutputs,
-            dt,
-            simTimeSec,
-            powered,
-            advanceState: pass === 3 && dt > 0,
-          });
+          const extMatchesInputs =
+            extSnap !== undefined &&
+            spec.inputPins.every((pin) => {
+              const highNow = powered && (inputVoltages[pin] ?? 0) >= spec.logicHighThresholdV;
+              return Boolean(extSnap.inputs[pin]) === highNow;
+            });
 
-          st.plcInputs = nextMcuMem.inputs;
-          st.plcOutputs = nextMcuMem.outputs;
-          st.plcTimers = nextMcuMem.timers;
-          st.plcScanCount = nextMcuMem.scanCount;
-          st.mcuAnalogOutputs = nextMcuMem.analogOutputs;
-          st.mcuConsole = nextMcuMem.consoleLines;
-          st.mcuFirmwareErrors = nextMcuMem.firmwareErrors;
-          st.mcuMemory = {
-            prevInputs: nextMcuMem.prevInputs,
-            toggleStates: nextMcuMem.toggleStates,
-            blinkAcc: nextMcuMem.blinkAcc,
-            analogOutputs: nextMcuMem.analogOutputs,
-            pinModes: nextMcuMem.pinModes,
-            vars: nextMcuMem.vars,
-            pc: nextMcuMem.pc,
-            setupDone: nextMcuMem.setupDone,
-            waitUntilMs: nextMcuMem.waitUntilMs,
-            booted: nextMcuMem.booted,
-            revision: nextMcuMem.revision,
-            serialBuffer: nextMcuMem.serialBuffer,
-            consoleLines: nextMcuMem.consoleLines,
-          };
-          st.energized = powered;
-          st.voltage = powered ? spec.logicVoltage : 0;
-          st.logicOut = Object.values(nextMcuMem.outputs).some(Boolean);
+          const useExternalParallelSnap =
+            mcuMode === 'firmware' &&
+            extSnap !== undefined &&
+            extSnap.boardType === spec.type &&
+            extSnap.revision === fwRev &&
+            extSnap.powered === powered &&
+            extSnap.halted === halted &&
+            extMatchesInputs;
+
+          if (useExternalParallelSnap && extSnap) {
+            st.plcInputs = { ...extSnap.inputs };
+            st.plcOutputs = { ...extSnap.outputs };
+            st.plcTimers = st.plcTimers ?? {};
+            st.plcScanCount = (st.plcScanCount ?? 0) + (pass === 3 && dt > 0 ? 1 : 0);
+            st.mcuAnalogOutputs = { ...extSnap.analogOutputs };
+            st.mcuConsole = [...extSnap.consoleLines];
+            st.mcuFirmwareErrors = [...extSnap.firmwareErrors];
+            st.mcuDisassembly = extSnap.disassembly;
+            st.mcuMemory = {
+              prevInputs: { ...extSnap.inputs },
+              toggleStates: st.mcuMemory?.toggleStates ?? {},
+              blinkAcc: st.mcuMemory?.blinkAcc ?? 0,
+              analogOutputs: { ...extSnap.analogOutputs },
+              pinModes: { ...extSnap.pinModes },
+              vars: { ...extSnap.vars },
+              pc: extSnap.pc,
+              setupDone: extSnap.setupDone,
+              waitUntilMs: extSnap.waitUntilMs,
+              waitRemainingMs: extSnap.waitRemainingMs,
+              booted: extSnap.booted,
+              revision: extSnap.revision,
+              serialBuffer: extSnap.serialBuffer,
+              consoleLines: [...extSnap.consoleLines],
+              cycleCount: extSnap.cycleCount,
+              instructionCount: extSnap.instructionCount,
+              lastStepCycles: extSnap.lastStepCycles,
+              cyclesPerSec: extSnap.cyclesPerSec,
+              phase: extSnap.phase,
+              segment: extSnap.segment,
+              lastInstrText: extSnap.lastInstrText,
+              halted: extSnap.halted,
+              patchMode: extSnap.patchMode,
+            };
+            st.energized = powered;
+            st.voltage = powered ? spec.logicVoltage : 0;
+            st.logicOut = Object.values(extSnap.outputs).some(Boolean);
+          } else {
+            const prevMcuMem: McuRuntimeMemory | undefined = st.plcInputs
+              ? {
+                  inputs: st.plcInputs,
+                  outputs: st.plcOutputs ?? {},
+                  timers: st.plcTimers ?? {},
+                  prevInputs: st.mcuMemory?.prevInputs ?? st.plcInputs,
+                  toggleStates: st.mcuMemory?.toggleStates ?? {},
+                  blinkAcc: st.mcuMemory?.blinkAcc ?? 0,
+                  scanCount: st.plcScanCount ?? 0,
+                  analogOutputs: st.mcuMemory?.analogOutputs,
+                  pinModes: st.mcuMemory?.pinModes,
+                  vars: st.mcuMemory?.vars,
+                  pc: st.mcuMemory?.pc,
+                  setupDone: st.mcuMemory?.setupDone,
+                  waitUntilMs: st.mcuMemory?.waitUntilMs,
+                  waitRemainingMs: st.mcuMemory?.waitRemainingMs,
+                  booted: st.mcuMemory?.booted,
+                  revision: st.mcuMemory?.revision,
+                  serialBuffer: st.mcuMemory?.serialBuffer,
+                  consoleLines: st.mcuMemory?.consoleLines,
+                  cycleCount: st.mcuMemory?.cycleCount,
+                  instructionCount: st.mcuMemory?.instructionCount,
+                  lastStepCycles: st.mcuMemory?.lastStepCycles,
+                  cyclesPerSec: st.mcuMemory?.cyclesPerSec,
+                  phase: st.mcuMemory?.phase,
+                  segment: st.mcuMemory?.segment,
+                  lastInstrText: st.mcuMemory?.lastInstrText,
+                  halted: st.mcuMemory?.halted,
+                  patchMode: st.mcuMemory?.patchMode,
+                }
+              : undefined;
+
+            const nextMcuMem = executeMcuStep({
+              boardType: spec.type,
+              mode: mcuMode,
+              program: String(c.properties.program ?? spec.defaultProgram),
+              uploadedFirmware:
+                typeof c.properties.uploaded_firmware === 'string'
+                  ? c.properties.uploaded_firmware
+                  : spec.defaultFirmware,
+              firmwareRevision: fwRev,
+              patchMode,
+              halted,
+              delayS: Number(c.properties.delay_s ?? 1.5),
+              blinkHz: Number(c.properties.blink_hz ?? 1.0),
+              inputVoltages,
+              prevMem: prevMcuMem,
+              prevOutputs: st.plcOutputs,
+              dt,
+              simTimeSec,
+              powered,
+              advanceState: pass === 3 && dt > 0,
+            });
+
+            st.plcInputs = nextMcuMem.inputs;
+            st.plcOutputs = nextMcuMem.outputs;
+            st.plcTimers = nextMcuMem.timers;
+            st.plcScanCount = nextMcuMem.scanCount;
+            st.mcuAnalogOutputs = nextMcuMem.analogOutputs;
+            st.mcuConsole = nextMcuMem.consoleLines;
+            st.mcuFirmwareErrors = nextMcuMem.firmwareErrors;
+            if (nextMcuMem.disassembly) {
+              st.mcuDisassembly = nextMcuMem.disassembly;
+            }
+            st.mcuMemory = {
+              prevInputs: nextMcuMem.prevInputs,
+              toggleStates: nextMcuMem.toggleStates,
+              blinkAcc: nextMcuMem.blinkAcc,
+              analogOutputs: nextMcuMem.analogOutputs,
+              pinModes: nextMcuMem.pinModes,
+              vars: nextMcuMem.vars,
+              pc: nextMcuMem.pc,
+              setupDone: nextMcuMem.setupDone,
+              waitUntilMs: nextMcuMem.waitUntilMs,
+              waitRemainingMs: nextMcuMem.waitRemainingMs,
+              booted: nextMcuMem.booted,
+              revision: nextMcuMem.revision,
+              serialBuffer: nextMcuMem.serialBuffer,
+              consoleLines: nextMcuMem.consoleLines,
+              cycleCount: nextMcuMem.cycleCount,
+              instructionCount: nextMcuMem.instructionCount,
+              lastStepCycles: nextMcuMem.lastStepCycles,
+              cyclesPerSec: nextMcuMem.cyclesPerSec,
+              phase: nextMcuMem.phase,
+              segment: nextMcuMem.segment,
+              lastInstrText: nextMcuMem.lastInstrText,
+              halted: nextMcuMem.halted,
+              patchMode: nextMcuMem.patchMode,
+            };
+            st.energized = powered;
+            st.voltage = powered ? spec.logicVoltage : 0;
+            st.logicOut = Object.values(nextMcuMem.outputs).some(Boolean);
+          }
         }
       }
     }
@@ -2118,6 +2219,7 @@ export function solveElectricalAndDigital(
         if (spec && states[c.id]?.energized) {
           if (c.properties.auto_power !== false) {
             if (spec.powerPins.includes('5V')) drivePorts.push(`${c.id}::5V`);
+            if (spec.powerPins.includes('VCC')) drivePorts.push(`${c.id}::VCC`);
             if (spec.powerPins.includes('3V3')) drivePorts.push(`${c.id}::3V3`);
           }
           for (const outPin of spec.outputPins) {

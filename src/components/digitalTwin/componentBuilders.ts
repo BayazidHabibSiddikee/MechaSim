@@ -1570,16 +1570,21 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     return { explodeLift: 0.6, selectionRadius: Math.max(0.85, dims.railW * 0.56) };
   }
 
-  // Embedded Microcontroller Development Boards (ESP32, STM32 Nucleo, Arduino Uno)
+  // Embedded Microcontroller Development Boards & Bare AVR ICs
   if (isMcuBoardType(comp.type)) {
     const spec = MCU_BOARD_SPECS[comp.type];
     const pcbW = dims.housingW;
     const pcbD = dims.housingD;
+    const isEspBoard =
+      comp.type === 'esp32_devkit' ||
+      comp.type === 'esp32_s3' ||
+      comp.type === 'esp8266_nodemcu';
+    const isBareDip = comp.type === 'atmega8' || comp.type === 'atmega32';
 
-    // High-resolution procedural top PCB silkscreen & copper trace texture
+    // High-resolution procedural top PCB / IC silkscreen & copper trace texture
     const pcbTex = makeSilkscreenTexture(rig, 512, 320, (ctx, w, h) => {
-      if (comp.type === 'esp32_devkit') {
-        ctx.fillStyle = '#111827';
+      if (isEspBoard) {
+        ctx.fillStyle = comp.type === 'esp32_s3' ? '#18181b' : '#111827';
         ctx.fillRect(0, 0, w, h);
         ctx.strokeStyle = '#1f2937';
         ctx.lineWidth = 3;
@@ -1591,12 +1596,24 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         }
         ctx.fillStyle = '#e2e8f0';
         ctx.font = 'bold 14px monospace';
-        ctx.fillText('ESP32 DEVKIT V1', 26, h - 42);
+        const label =
+          comp.type === 'esp32_s3'
+            ? 'ESP32-S3 DEVKITC-1'
+            : comp.type === 'esp8266_nodemcu'
+              ? 'NODEMCU ESP8266'
+              : 'ESP32 DEVKIT V1';
+        ctx.fillText(label, 26, h - 42);
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = '#94a3b8';
-        ctx.fillText('EN   BOOT', 22, 54);
-        const topPins = ['3V3', 'EN', 'VP', 'VN', 'D34', 'D35', 'D32', 'D33', 'D25', 'D26', 'D27', 'D14', 'D12', 'GND', 'D13'];
-        const botPins = ['VIN', 'GND', 'D15', 'D2', 'D4', 'RX2', 'TX2', 'D5', 'D18', 'D19', 'D21', 'RX0', 'TX0', 'D22', 'D23'];
+        ctx.fillText(comp.type === 'esp8266_nodemcu' ? 'RST  FLASH' : 'EN   BOOT', 22, 54);
+        const topPins =
+          comp.type === 'esp8266_nodemcu'
+            ? ['A0', 'RSV', 'RSV', 'SD3', 'SD2', 'SD1', 'CMD', 'SD0', 'CLK', 'GND', '3V3', 'EN', 'RST', 'GND', 'VIN']
+            : ['3V3', 'EN', 'VP', 'VN', 'D34', 'D35', 'D32', 'D33', 'D25', 'D26', 'D27', 'D14', 'D12', 'GND', 'D13'];
+        const botPins =
+          comp.type === 'esp8266_nodemcu'
+            ? ['D0', 'D1', 'D2', 'D3', 'D4', '3V3', 'GND', 'D5', 'D6', 'D7', 'D8', 'RX', 'TX', 'GND', '3V3']
+            : ['VIN', 'GND', 'D15', 'D2', 'D4', 'RX2', 'TX2', 'D5', 'D18', 'D19', 'D21', 'RX0', 'TX0', 'D22', 'D23'];
         topPins.forEach((lbl, idx) => {
           const px = 42 + idx * 30;
           ctx.fillStyle = '#d97706';
@@ -1627,7 +1644,6 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 12px monospace';
         ctx.fillText('ST-LINK/V2-1', 16, 27);
-        // Break-off seam dashes
         ctx.strokeStyle = '#94a3b8';
         ctx.setLineDash([8, 6]);
         ctx.lineWidth = 3;
@@ -1647,9 +1663,65 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         ctx.fillStyle = '#475569';
         ctx.fillText('CN7 MORPHO', 260, 22);
         ctx.fillText('CN10 MORPHO', 260, h - 14);
+      } else if (comp.type === 'stm32_bluepill') {
+        ctx.fillStyle = '#0f4c81';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#e0f2fe';
+        ctx.font = 'bold 16px monospace';
+        ctx.fillText('STM32F103C8T6', 32, 54);
+        ctx.font = 'bold 12px monospace';
+        ctx.fillStyle = '#facc15';
+        ctx.fillText('BOOT0 / BOOT1', 110, 32);
+        ctx.fillStyle = '#bae6fd';
+        ctx.fillText('BLUE PILL · 72MHz', 32, h - 38);
+      } else if (comp.type === 'rpi_pico') {
+        ctx.fillStyle = '#007a3d';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 17px monospace';
+        ctx.fillText('Raspberry Pi Pico', 150, 56);
+        ctx.font = 'bold 12px monospace';
+        ctx.fillStyle = '#d1fae5';
+        ctx.fillText('BOOTSEL', 84, 48);
+        ctx.fillText('RP2040 · 133MHz', 150, h - 44);
+        for (let i = 0; i < 20; i++) {
+          const px = 30 + i * 23;
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(px - 4, 4, 8, 14);
+          ctx.fillRect(px - 4, h - 18, 8, 14);
+        }
+      } else if (comp.type === 'arduino_nano') {
+        ctx.fillStyle = '#1d4ed8';
+        ctx.fillRect(0, 0, w, h);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 18px monospace';
+        ctx.fillText('ARDUINO NANO V3', 148, 56);
+        ctx.font = 'bold 12px monospace';
+        ctx.fillStyle = '#dbeafe';
+        ctx.fillText('ATmega328P · 5V · 16MHz', 148, h - 42);
+        ctx.fillText('RESET', 96, h - 62);
+      } else if (isBareDip) {
+        ctx.fillStyle = '#18181b';
+        ctx.fillRect(0, 0, w, h);
+        ctx.strokeStyle = '#3f3f46';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(12, 12, w - 24, h - 24);
+        ctx.fillStyle = '#e4e4e7';
+        ctx.font = 'bold 26px monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(comp.type === 'atmega32' ? 'ATMEGA32A-PU' : 'ATMEGA8A-PU', w / 2, h / 2 - 6);
+        ctx.font = 'bold 15px monospace';
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillText(
+          comp.type === 'atmega32'
+            ? 'MICROCHIP AVR · DIP-40 · 32KB · 16MHz'
+            : 'MICROCHIP AVR · DIP-28 · 8KB · 16MHz',
+          w / 2,
+          h / 2 + 28
+        );
       } else {
-        // Arduino Uno R3 Iconic Teal Silkscreen
-        ctx.fillStyle = '#008184';
+        // Arduino Uno R3 / Mega 2560 Iconic Teal Silkscreen
+        ctx.fillStyle = comp.type === 'arduino_mega' ? '#007b83' : '#008184';
         ctx.fillRect(0, 0, w, h);
         ctx.strokeStyle = '#00a3a8';
         ctx.lineWidth = 2.5;
@@ -1660,15 +1732,15 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
           ctx.stroke();
         }
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(128, 60, 82, 32);
+        ctx.fillRect(128, 60, 92, 32);
         ctx.fillStyle = '#008184';
         ctx.font = 'bold 20px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText('UNO', 169, 83);
+        ctx.fillText(comp.type === 'arduino_mega' ? 'MEGA' : 'UNO', 174, 83);
         ctx.fillStyle = '#ffffff';
         ctx.textAlign = 'left';
         ctx.font = 'bold 13px monospace';
-        ctx.fillText('ARDUINO R3', 224, 80);
+        ctx.fillText(comp.type === 'arduino_mega' ? 'ARDUINO 2560' : 'ARDUINO R3', 230, 80);
         ctx.font = 'bold 11px monospace';
         ctx.fillStyle = '#e0f2fe';
         ctx.fillText('DIGITAL (PWM~)', 195, 42);
@@ -1676,30 +1748,39 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         ctx.fillText('ANALOG IN', 325, h - 32);
         ctx.fillText('RESET', 82, 46);
       }
-      // Corner gold mounting pads
-      for (const [mx, my] of [
-        [20, 20],
-        [w - 22, 20],
-        [20, h - 20],
-        [w - 22, h - 20],
-      ]) {
-        ctx.fillStyle = '#f59e0b';
-        ctx.beginPath();
-        ctx.arc(mx, my, 8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.arc(mx, my, 4.5, 0, Math.PI * 2);
-        ctx.fill();
+      if (!isBareDip) {
+        // Corner gold mounting pads
+        for (const [mx, my] of [
+          [20, 20],
+          [w - 22, 20],
+          [20, h - 20],
+          [w - 22, h - 20],
+        ]) {
+          ctx.fillStyle = '#f59e0b';
+          ctx.beginPath();
+          ctx.arc(mx, my, 8, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.arc(mx, my, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     });
 
-    const pcbHex =
-      comp.type === 'esp32_devkit'
-        ? 0x111827
-        : comp.type === 'stm32_nucleo'
-          ? 0xf8fafc
-          : 0x008184;
+    const pcbHex = isEspBoard
+      ? 0x111827
+      : comp.type === 'stm32_nucleo'
+        ? 0xf8fafc
+        : comp.type === 'stm32_bluepill'
+          ? 0x0f4c81
+          : comp.type === 'rpi_pico'
+            ? 0x007a3d
+            : comp.type === 'arduino_nano'
+              ? 0x1d4ed8
+              : isBareDip
+                ? 0x18181b
+                : 0x008184;
     const pcbMat = new THREE.MeshStandardMaterial({
       color: pcbHex,
       map: pcbTex ?? undefined,
@@ -1709,13 +1790,13 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     ownedMaterials.push(pcbMat);
 
     const pcb = new THREE.Mesh(
-      new THREE.BoxGeometry(pcbW, 0.072, pcbD),
+      new THREE.BoxGeometry(pcbW, isBareDip ? 0.14 : 0.072, pcbD),
       pcbMat
     );
-    pcb.position.set(0, 0.08 + 0.036, 0);
+    pcb.position.set(0, 0.08 + (isBareDip ? 0.07 : 0.036), 0);
     root.add(pcb);
 
-    if (comp.type === 'esp32_devkit') {
+    if (isEspBoard) {
       // Dual 15-pin male black insulator strips + gold pins
       const hLen = pcbW * 0.78;
       for (const hz of [-pcbD * 0.4, pcbD * 0.4]) {
@@ -1730,12 +1811,23 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         }
       }
 
-      // Micro-USB Port on left edge with recessed dark socket cavity
-      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.24), mats.hardChrome);
-      usb.position.set(-pcbW * 0.45, 0.08 + 0.11, 0);
-      const usbCavity = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.17), mats.matteRubber);
-      usbCavity.position.set(-pcbW * 0.54, 0.08 + 0.11, 0);
-      // CP2102 QFN-28 IC + AMS1117-3.3 SOT-223 Regulator with copper tab
+      // USB Port(s): Dual USB-C on ESP32-S3, Micro-USB on ESP32 / ESP8266
+      if (comp.type === 'esp32_s3') {
+        for (const uz of [-0.22, 0.22]) {
+          const usbc = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.075, 0.2), mats.hardChrome);
+          usbc.position.set(-pcbW * 0.45, 0.08 + 0.11, uz);
+          const cav = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.13), mats.matteRubber);
+          cav.position.set(-pcbW * 0.54, 0.08 + 0.11, uz);
+          root.add(usbc, cav);
+        }
+      } else {
+        const usb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.24), mats.hardChrome);
+        usb.position.set(-pcbW * 0.45, 0.08 + 0.11, 0);
+        const usbCavity = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.045, 0.17), mats.matteRubber);
+        usbCavity.position.set(-pcbW * 0.54, 0.08 + 0.11, 0);
+        root.add(usb, usbCavity);
+      }
+      // CP2102 QFN-28 IC + AMS1117-3.3 Regulator with copper tab
       const cp2102 = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.16), mats.matteRubber);
       cp2102.position.set(-pcbW * 0.25, 0.08 + 0.092, 0);
       const reg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.048, 0.17), mats.matteRubber);
@@ -1743,7 +1835,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       const regTab = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.06), mats.hardChrome);
       regTab.position.set(-pcbW * 0.24, 0.08 + 0.082, -0.31);
 
-      // EN & BOOT Tactile Switches
+      // EN/RST & BOOT/FLASH Tactile Switches
       for (const tz of [-0.22, 0.22]) {
         const swBase = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.04, 0.09), mats.hardChrome);
         swBase.position.set(-pcbW * 0.37, 0.08 + 0.09, tz);
@@ -1752,9 +1844,15 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         root.add(swBase, cap);
       }
 
-      // Dark Daughterboard + Brushed Tin ESP-WROOM-32 RF Shield Can
+      // Dark Daughterboard + Brushed Tin RF Shield Can
       const subPcb = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.032, 0.64), mats.matteRubber);
       subPcb.position.set(0.24, 0.08 + 0.086, 0);
+      const rfTitle =
+        comp.type === 'esp32_s3'
+          ? 'ESP32-S3-WROOM'
+          : comp.type === 'esp8266_nodemcu'
+            ? 'ESP-12E MOD'
+            : 'ESP-WROOM-32';
       const rfTex = makeSilkscreenTexture(rig, 256, 256, (ctx, w, h) => {
         ctx.fillStyle = '#cbd5e1';
         ctx.fillRect(0, 0, w, h);
@@ -1762,12 +1860,12 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         ctx.lineWidth = 6;
         ctx.strokeRect(10, 10, w - 20, h - 20);
         ctx.fillStyle = '#0f172a';
-        ctx.font = 'bold 26px monospace';
+        ctx.font = 'bold 24px monospace';
         ctx.textAlign = 'center';
-        ctx.fillText('ESP-WROOM-32', w / 2, 92);
+        ctx.fillText(rfTitle, w / 2, 92);
         ctx.font = 'bold 18px monospace';
         ctx.fillStyle = '#334155';
-        ctx.fillText('Wi-Fi + BLE 5.0', w / 2, 138);
+        ctx.fillText(comp.type === 'esp8266_nodemcu' ? '802.11 b/g/n' : 'Wi-Fi + BLE 5.0', w / 2, 138);
         ctx.fillText('FCC ID: 2AC7Z', w / 2, 178);
       });
       const shieldMat = new THREE.MeshStandardMaterial({
@@ -1793,21 +1891,19 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         bar.position.set(ax, 0.08 + 0.105, az);
         root.add(bar);
       }
-      root.add(usb, usbCavity, cp2102, reg, regTab, subPcb, shield);
+      root.add(cp2102, reg, regTab, subPcb, shield);
     } else if (comp.type === 'stm32_nucleo') {
       // ST-LINK V2-1 Mini-USB + Programmer IC + CN2 Jumpers
       const usb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.11, 0.24), mats.hardChrome);
       usb.position.set(-pcbW * 0.45, 0.08 + 0.125, 0);
       const stChip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.048, 0.18), mats.matteRubber);
       stChip.position.set(-pcbW * 0.33, 0.08 + 0.096, 0.02);
-      // CN2 black jumper headers
       for (const jz of [-0.26, -0.21]) {
         const jmp = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.09, 0.04), mats.matteRubber);
         jmp.position.set(-pcbW * 0.34, 0.08 + 0.115, jz);
         root.add(jmp);
       }
 
-      // Outer ST Morpho Dual-Row Gold Male Headers + Inner Arduino V3 Female Headers
       const morphoLen = pcbW * 0.62;
       for (const hz of [-pcbD * 0.42, pcbD * 0.42]) {
         const mStrip = new THREE.Mesh(new THREE.BoxGeometry(morphoLen, 0.055, 0.11), mats.matteRubber);
@@ -1828,7 +1924,6 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         root.add(aStrip);
       }
 
-      // 45°-Rotated LQFP-64 ARM Cortex-M4 IC with fine gull-wing lead bars
       const armTex = makeSilkscreenTexture(rig, 192, 192, (ctx, w, h) => {
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(0, 0, w, h);
@@ -1862,7 +1957,6 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         lqfpGroup.add(leadNS, leadEW);
       }
 
-      // 8MHz Silver Crystal + 32.768kHz Watch Crystal + Blue B1 (User) & Black B2 (Reset) Buttons
       const xtal = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.052, 0.075), mats.hardChrome);
       xtal.position.set(-0.14, 0.08 + 0.098, 0.16);
       const rtcXtal = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.11, 10), mats.hardChrome);
@@ -1879,8 +1973,127 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       b2Cap.position.set(-0.17, 0.08 + 0.135, 0.24);
 
       root.add(usb, stChip, lqfpGroup, xtal, rtcXtal, b1Base, b1Cap, b2Base, b2Cap);
+    } else if (comp.type === 'stm32_bluepill') {
+      const hLen = pcbW * 0.8;
+      for (const hz of [-pcbD * 0.41, pcbD * 0.41]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(hLen, 0.055, 0.085), mats.matteRubber);
+        strip.position.set(0.04, 0.08 + 0.095, hz);
+        root.add(strip);
+        for (let i = 0; i < 16; i++) {
+          const px = 0.04 - hLen * 0.47 + i * ((hLen * 0.94) / 15);
+          const pin = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.085, 0.018), mats.brassFitting);
+          pin.position.set(px, 0.08 + 0.14, hz);
+          root.add(pin);
+        }
+      }
+      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.24), mats.hardChrome);
+      usb.position.set(-pcbW * 0.45, 0.08 + 0.11, 0);
+      for (const jz of [-0.22, 0.22]) {
+        const boot = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.08), mats.safetyAmber);
+        boot.position.set(-0.24, 0.08 + 0.115, jz);
+        root.add(boot);
+      }
+      const qfpGroup = new THREE.Group();
+      qfpGroup.position.set(0.12, 0.08 + 0.102, 0);
+      qfpGroup.rotation.y = Math.PI / 4;
+      const qfpBody = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.055, 0.34), mats.matteRubber);
+      qfpGroup.add(qfpBody);
+      for (let i = 0; i < 8; i++) {
+        const off = -0.13 + i * (0.26 / 7);
+        const leadNS = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.02, 0.41), mats.hardChrome);
+        leadNS.position.set(off, -0.018, 0);
+        const leadEW = new THREE.Mesh(new THREE.BoxGeometry(0.41, 0.02, 0.015), mats.hardChrome);
+        leadEW.position.set(0, -0.018, off);
+        qfpGroup.add(leadNS, leadEW);
+      }
+      const xtal = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.048, 0.07), mats.hardChrome);
+      xtal.position.set(-0.2, 0.08 + 0.095, 0);
+      root.add(usb, qfpGroup, xtal);
+    } else if (comp.type === 'rpi_pico') {
+      // Gold castellated pads + Micro-USB + White BOOTSEL + RP2040 QFN-56 + Flash + SWD
+      for (let i = 0; i < 16; i++) {
+        const px = -pcbW * 0.42 + i * ((pcbW * 0.84) / 15);
+        for (const hz of [-pcbD * 0.46, pcbD * 0.46]) {
+          const pad = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.076, 0.06), mats.brassFitting);
+          pad.position.set(px, 0.08 + 0.038, hz);
+          root.add(pad);
+        }
+      }
+      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 0.24), mats.hardChrome);
+      usb.position.set(-pcbW * 0.45, 0.08 + 0.11, 0);
+      const bootselBase = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.045, 0.12), mats.hardChrome);
+      bootselBase.position.set(-pcbW * 0.24, 0.08 + 0.092, -0.18);
+      const bootselCap = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.05, 14), mats.anodizedAluminum);
+      bootselCap.position.set(-pcbW * 0.24, 0.08 + 0.125, -0.18);
+      const flash = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.04, 0.12), mats.matteRubber);
+      flash.position.set(-pcbW * 0.24, 0.08 + 0.09, 0.18);
+      const rp2040 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.048, 0.32), mats.matteRubber);
+      rp2040.position.set(0.08, 0.08 + 0.095, 0);
+      for (let i = 0; i < 3; i++) {
+        const swdPin = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.08, 0.022), mats.brassFitting);
+        swdPin.position.set(pcbW * 0.43, 0.08 + 0.112, -0.08 + i * 0.08);
+        root.add(swdPin);
+      }
+      root.add(usb, bootselBase, bootselCap, flash, rp2040);
+    } else if (comp.type === 'arduino_nano') {
+      const hLen = pcbW * 0.8;
+      for (const hz of [-pcbD * 0.41, pcbD * 0.41]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(hLen, 0.055, 0.085), mats.matteRubber);
+        strip.position.set(0.04, 0.08 + 0.095, hz);
+        root.add(strip);
+        for (let i = 0; i < 15; i++) {
+          const px = 0.04 - hLen * 0.46 + i * ((hLen * 0.92) / 14);
+          const pin = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.085, 0.02), mats.brassFitting);
+          pin.position.set(px, 0.08 + 0.14, hz);
+          root.add(pin);
+        }
+      }
+      const usb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.26), mats.hardChrome);
+      usb.position.set(-pcbW * 0.44, 0.08 + 0.12, 0);
+      const resetBase = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.045, 0.12), mats.hardChrome);
+      resetBase.position.set(-0.2, 0.08 + 0.092, 0);
+      const resetCap = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.05, 14), mats.anodizedAluminum);
+      resetCap.position.set(-0.2, 0.08 + 0.128, 0);
+      const tqfpGroup = new THREE.Group();
+      tqfpGroup.position.set(0.14, 0.08 + 0.1, 0);
+      tqfpGroup.rotation.y = Math.PI / 4;
+      const tqfpBody = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.052, 0.3), mats.matteRubber);
+      tqfpGroup.add(tqfpBody);
+      for (let i = 0; i < 7; i++) {
+        const off = -0.11 + i * (0.22 / 6);
+        const leadNS = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.02, 0.37), mats.hardChrome);
+        leadNS.position.set(off, -0.016, 0);
+        const leadEW = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.02, 0.015), mats.hardChrome);
+        leadEW.position.set(0, -0.016, off);
+        tqfpGroup.add(leadNS, leadEW);
+      }
+      for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 3; c++) {
+          const icspPin = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.075, 0.022), mats.brassFitting);
+          icspPin.position.set(pcbW * 0.41 + r * 0.055, 0.08 + 0.112, -0.055 + c * 0.055);
+          root.add(icspPin);
+        }
+      }
+      root.add(usb, resetBase, resetCap, tqfpGroup);
+    } else if (isBareDip) {
+      // Bare DIP-28 (ATmega8) or DIP-40 (ATmega32) IC Package with Silver Lead Array
+      const pinPairs = comp.type === 'atmega32' ? 20 : 14;
+      for (let i = 0; i < pinPairs; i++) {
+        const lx = -pcbW * 0.43 + i * ((pcbW * 0.86) / (pinPairs - 1));
+        for (const pz of [-pcbD * 0.54, pcbD * 0.54]) {
+          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.11, 0.065), mats.hardChrome);
+          leg.position.set(lx, 0.08 + 0.055, pz);
+          root.add(leg);
+        }
+      }
+      const notch = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 0.04, 16),
+        mats.dinRailBody
+      );
+      notch.position.set(-pcbW * 0.49, 0.08 + 0.132, 0);
+      root.add(notch);
     } else {
-      // Arduino Uno R3: Split Female Socket Headers (Digital Top + Power/Analog Bottom)
+      // Arduino Uno R3 / Arduino Mega 2560
       const topH1 = new THREE.Mesh(new THREE.BoxGeometry(pcbW * 0.34, 0.125, 0.095), mats.matteRubber);
       topH1.position.set(-0.08, 0.08 + 0.132, -pcbD * 0.4);
       const topH2 = new THREE.Mesh(new THREE.BoxGeometry(pcbW * 0.3, 0.125, 0.095), mats.matteRubber);
@@ -1891,20 +2104,17 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       botH2.position.set(0.48, 0.08 + 0.132, pcbD * 0.4);
       root.add(topH1, topH2, botH1, botH2);
 
-      // Iconic Silver USB Type-B Connector with Recessed Inner Tongue
       const usb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.17, 0.34), mats.hardChrome);
       usb.position.set(-pcbW * 0.42, 0.08 + 0.155, -pcbD * 0.22);
       const usbPort = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.11, 0.24), mats.matteRubber);
       usbPort.position.set(-pcbW * 0.56, 0.08 + 0.155, -pcbD * 0.22);
 
-      // Black 2.1mm DC Barrel Jack with Brass Center Pin
       const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.24), mats.matteRubber);
       barrel.position.set(-pcbW * 0.41, 0.08 + 0.15, pcbD * 0.26);
       const barrelPin = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.08, 10), mats.brassFitting);
       barrelPin.rotation.z = Math.PI / 2;
       barrelPin.position.set(-pcbW * 0.54, 0.08 + 0.15, pcbD * 0.26);
 
-      // Twin Aluminum Electrolytic Capacitors + AMS1117 5V Regulator + ATmega16U2
       for (const cz of [0.16, 0.34]) {
         const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.16, 16), mats.hardChrome);
         cap.position.set(-pcbW * 0.24, 0.08 + 0.15, cz);
@@ -1917,39 +2127,54 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       const u2 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.042, 0.14), mats.matteRubber);
       u2.position.set(-pcbW * 0.2, 0.08 + 0.092, -0.2);
 
-      // DIP-28 Machined Socket + ATMEGA328P-PU Body + 28 Silver Legs
-      const socket = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.045, 0.3), mats.matteRubber);
-      socket.position.set(0.16, 0.08 + 0.092, 0.06);
-      const dipTex = makeSilkscreenTexture(rig, 256, 96, (ctx, w, h) => {
-        ctx.fillStyle = '#18181b';
-        ctx.fillRect(0, 0, w, h);
-        ctx.fillStyle = '#e4e4e7';
-        ctx.font = 'bold 23px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('ATMEGA328P-PU', w / 2, 46);
-        ctx.font = '16px monospace';
-        ctx.fillStyle = '#a1a1aa';
-        ctx.fillText('AVR 16MHz · 32KB', w / 2, 74);
-      });
-      const dipMat = new THREE.MeshStandardMaterial({
-        color: 0x18181b,
-        map: dipTex ?? undefined,
-        roughness: 0.42,
-        metalness: 0.1,
-      });
-      ownedMaterials.push(dipMat);
-      const dip = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.085, 0.25), dipMat);
-      dip.position.set(0.16, 0.08 + 0.145, 0.06);
-      for (let i = 0; i < 14; i++) {
-        const lx = 0.16 - 0.34 + i * (0.68 / 13);
-        const legN = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.075, 0.04), mats.hardChrome);
-        legN.position.set(lx, 0.08 + 0.115, -0.085);
-        const legS = legN.clone();
-        legS.position.z = 0.205;
-        root.add(legN, legS);
+      if (comp.type === 'arduino_mega') {
+        const megaQfp = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.42), mats.matteRubber);
+        megaQfp.position.set(0.14, 0.08 + 0.102, 0.02);
+        for (let i = 0; i < 12; i++) {
+          const off = -0.17 + i * (0.34 / 11);
+          const leadNS = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.02, 0.5), mats.hardChrome);
+          leadNS.position.set(0.14 + off, 0.08 + 0.086, 0.02);
+          const leadEW = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.02, 0.015), mats.hardChrome);
+          leadEW.position.set(0.14, 0.08 + 0.086, 0.02 + off);
+          root.add(leadNS, leadEW);
+        }
+        const expHeader = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.125, pcbD * 0.7), mats.matteRubber);
+        expHeader.position.set(pcbW * 0.42, 0.08 + 0.132, 0);
+        root.add(megaQfp, expHeader);
+      } else {
+        const socket = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.045, 0.3), mats.matteRubber);
+        socket.position.set(0.16, 0.08 + 0.092, 0.06);
+        const dipTex = makeSilkscreenTexture(rig, 256, 96, (ctx, w, h) => {
+          ctx.fillStyle = '#18181b';
+          ctx.fillRect(0, 0, w, h);
+          ctx.fillStyle = '#e4e4e7';
+          ctx.font = 'bold 23px monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('ATMEGA328P-PU', w / 2, 46);
+          ctx.font = '16px monospace';
+          ctx.fillStyle = '#a1a1aa';
+          ctx.fillText('AVR 16MHz · 32KB', w / 2, 74);
+        });
+        const dipMat = new THREE.MeshStandardMaterial({
+          color: 0x18181b,
+          map: dipTex ?? undefined,
+          roughness: 0.42,
+          metalness: 0.1,
+        });
+        ownedMaterials.push(dipMat);
+        const dip = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.085, 0.25), dipMat);
+        dip.position.set(0.16, 0.08 + 0.145, 0.06);
+        for (let i = 0; i < 14; i++) {
+          const lx = 0.16 - 0.34 + i * (0.68 / 13);
+          const legN = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.075, 0.04), mats.hardChrome);
+          legN.position.set(lx, 0.08 + 0.115, -0.085);
+          const legS = legN.clone();
+          legS.position.z = 0.205;
+          root.add(legN, legS);
+        }
+        root.add(socket, dip);
       }
 
-      // 16.000MHz HC-49S Crystal, Copper-Rim White RESET Switch, 2x3 Gold ICSP Pins
       const xtal = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.18, 12), mats.hardChrome);
       xtal.rotation.z = Math.PI / 2;
       xtal.position.set(-0.08, 0.08 + 0.105, -0.12);
@@ -1960,11 +2185,11 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       for (let r = 0; r < 2; r++) {
         for (let c = 0; c < 3; c++) {
           const icspPin = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.075, 0.022), mats.brassFitting);
-          icspPin.position.set(pcbW * 0.41 + r * 0.055, 0.08 + 0.112, -0.05 + c * 0.055);
+          icspPin.position.set(pcbW * 0.36 + r * 0.055, 0.08 + 0.112, -0.05 + c * 0.055);
           root.add(icspPin);
         }
       }
-      root.add(usb, usbPort, barrel, barrelPin, reg, u2, socket, dip, xtal, resetBase, resetCap);
+      root.add(usb, usbPort, barrel, barrelPin, reg, u2, xtal, resetBase, resetCap);
     }
 
     // Power LED + Individual per-pin GPIO input/output LEDs

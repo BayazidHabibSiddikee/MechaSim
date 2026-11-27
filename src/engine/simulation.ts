@@ -25,6 +25,7 @@ import {
 import { evaluateIndustrialSensor, solveElectricalAndDigital } from './electricalSolver';
 import { ConnectionFaultInfo, detectConnectionFault } from './validator';
 import { getComponentFaultMode } from './faultSimulation';
+import type { McuCycleInstanceSnapshot } from './mcuCycleSimulator';
 
 /**
  * Evaluate which Magnetic Reed / Limit Switches are currently tripped by their coupled cylinder's stroke.
@@ -209,7 +210,11 @@ export class FluidSimEngine {
     return THREE_POS_VALVE_TYPES.has(comp.type) ? state.valvePos : state.actuated;
   }
 
-  step(components: CircuitComponent[], connections: CircuitConnection[]): SimulationSnapshot {
+  step(
+    components: CircuitComponent[],
+    connections: CircuitConnection[],
+    externalMcuSnapshots?: Record<string, McuCycleInstanceSnapshot>
+  ): SimulationSnapshot {
     this.time = Number((this.time + this.dt).toFixed(4));
 
     const compMap = new Map<string, CircuitComponent>();
@@ -322,7 +327,8 @@ export class FluidSimEngine {
       elecConnStates,
       this.dt,
       triggeredLimitIds,
-      this.time
+      this.time,
+      externalMcuSnapshots
     );
 
     // 2. Electro-hydraulic / electro-pneumatic solenoid-to-valve tag coupling (e.g. Y1, Y2)
@@ -443,10 +449,61 @@ export class FluidSimEngine {
         connStates,
         0,
         nextTriggeredLimits,
-        this.time
+        this.time,
+        externalMcuSnapshots
       );
     }
 
+    return this.buildSnapshot(connStates);
+  }
+
+  /**
+   * Synchronizes electrical & digital states with parallel MCU snapshots without advancing physics time.
+   */
+  syncExternalMcu(
+    components: CircuitComponent[],
+    connections: CircuitConnection[],
+    externalMcuSnapshots: Record<string, McuCycleInstanceSnapshot>
+  ): SimulationSnapshot {
+    const compMap = new Map<string, CircuitComponent>();
+    for (const c of components) {
+      compMap.set(c.id, c);
+      this.ensureState(c);
+    }
+
+    const healthyConnections: CircuitConnection[] = [];
+    for (const conn of connections) {
+      const compA = compMap.get(conn.from_component);
+      const compB = compMap.get(conn.to_component);
+      if (!compA || !compB) {
+        healthyConnections.push(conn);
+        continue;
+      }
+      const portA = findPortOnComponent(compA, conn.from_port);
+      const portB = findPortOnComponent(compB, conn.to_port);
+      if (!portA || !portB || !detectConnectionFault(compA, portA.label, compB, portB.label)) {
+        healthyConnections.push(conn);
+      }
+    }
+
+    const triggeredLimitIds = evaluateCylinderLimitSwitches(components, this.states);
+    const connStates: SimulationSnapshot['connectionStates'] = {};
+    solveElectricalAndDigital(
+      components,
+      healthyConnections,
+      compMap,
+      this.states,
+      connStates,
+      0,
+      triggeredLimitIds,
+      this.time,
+      externalMcuSnapshots
+    );
+
+    return this.buildSnapshot(connStates);
+  }
+
+  private buildSnapshot(connStates: SimulationSnapshot['connectionStates']): SimulationSnapshot {
     // Shallow-clone state objects so React consumers always get immutable snapshots
     const snapshotStates: Record<string, ComponentSimState> = {};
     for (const [id, st] of Object.entries(this.states)) {
@@ -467,6 +524,7 @@ export class FluidSimEngine {
         mcuAnalogOutputs: st.mcuAnalogOutputs ? { ...st.mcuAnalogOutputs } : undefined,
         mcuConsole: st.mcuConsole ? [...st.mcuConsole] : undefined,
         mcuFirmwareErrors: st.mcuFirmwareErrors ? [...st.mcuFirmwareErrors] : undefined,
+        mcuDisassembly: st.mcuDisassembly ? [...st.mcuDisassembly] : undefined,
         mcuMemory: st.mcuMemory
           ? {
               prevInputs: { ...st.mcuMemory.prevInputs },
@@ -478,10 +536,20 @@ export class FluidSimEngine {
               pc: st.mcuMemory.pc,
               setupDone: st.mcuMemory.setupDone,
               waitUntilMs: st.mcuMemory.waitUntilMs,
+              waitRemainingMs: st.mcuMemory.waitRemainingMs,
               booted: st.mcuMemory.booted,
               revision: st.mcuMemory.revision,
               serialBuffer: st.mcuMemory.serialBuffer,
               consoleLines: st.mcuMemory.consoleLines ? [...st.mcuMemory.consoleLines] : undefined,
+              cycleCount: st.mcuMemory.cycleCount,
+              instructionCount: st.mcuMemory.instructionCount,
+              lastStepCycles: st.mcuMemory.lastStepCycles,
+              cyclesPerSec: st.mcuMemory.cyclesPerSec,
+              phase: st.mcuMemory.phase,
+              segment: st.mcuMemory.segment,
+              lastInstrText: st.mcuMemory.lastInstrText,
+              halted: st.mcuMemory.halted,
+              patchMode: st.mcuMemory.patchMode,
             }
           : undefined,
       };

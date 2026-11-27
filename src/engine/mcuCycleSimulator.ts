@@ -1,0 +1,1082 @@
+import type { McuBoardType } from './mcuEngine';
+import {
+  BOARD_PROFILES,
+  CompiledMcuProgram,
+  ExprNode,
+  IrInstr,
+  McuCompileResult,
+  McuFirmwareDiagnostic,
+  McuPinModeSetting,
+  McuVmState,
+  compileMcuFirmware,
+  resolveMcuPinAlias,
+} from './mcuFirmwareCompiler';
+
+export type McuPatchMode = 'reboot' | 'hot';
+
+export type McuCyclePhase =
+  | 'UNPOWERED'
+  | 'SETUP'
+  | 'FETCH_EXEC'
+  | 'DELAY_WAIT'
+  | 'HALTED'
+  | 'FAULT';
+
+export interface McuDisasmLine {
+  index: number;
+  segment: 'SETUP' | 'LOOP';
+  cycles: number;
+  text: string;
+}
+
+export interface McuArchTimingProfile {
+  aluCycles: number;
+  branchCycles: number;
+  gpioCycles: number;
+  pwmCycles: number;
+  adcCycles: number;
+  serialCycles: number;
+  defaultCyclesPerTick: number;
+}
+
+export const MCU_ARCH_TIMING: Record<McuBoardType, McuArchTimingProfile> = {
+  mcu_arduino: {
+    aluCycles: 1,
+    branchCycles: 2,
+    gpioCycles: 2,
+    pwmCycles: 4,
+    adcCycles: 13,
+    serialCycles: 16,
+    defaultCyclesPerTick: 2000,
+  },
+  arduino_nano: {
+    aluCycles: 1,
+    branchCycles: 2,
+    gpioCycles: 2,
+    pwmCycles: 4,
+    adcCycles: 13,
+    serialCycles: 16,
+    defaultCyclesPerTick: 2000,
+  },
+  arduino_mega: {
+    aluCycles: 1,
+    branchCycles: 2,
+    gpioCycles: 2,
+    pwmCycles: 4,
+    adcCycles: 13,
+    serialCycles: 16,
+    defaultCyclesPerTick: 2000,
+  },
+  atmega8: {
+    aluCycles: 1,
+    branchCycles: 2,
+    gpioCycles: 2,
+    pwmCycles: 4,
+    adcCycles: 13,
+    serialCycles: 16,
+    defaultCyclesPerTick: 2000,
+  },
+  atmega32: {
+    aluCycles: 1,
+    branchCycles: 2,
+    gpioCycles: 2,
+    pwmCycles: 4,
+    adcCycles: 13,
+    serialCycles: 16,
+    defaultCyclesPerTick: 2000,
+  },
+  stm32_nucleo: {
+    aluCycles: 1,
+    branchCycles: 1,
+    gpioCycles: 1,
+    pwmCycles: 2,
+    adcCycles: 8,
+    serialCycles: 10,
+    defaultCyclesPerTick: 3200,
+  },
+  stm32_bluepill: {
+    aluCycles: 1,
+    branchCycles: 1,
+    gpioCycles: 1,
+    pwmCycles: 2,
+    adcCycles: 8,
+    serialCycles: 10,
+    defaultCyclesPerTick: 2600,
+  },
+  rpi_pico: {
+    aluCycles: 1,
+    branchCycles: 1,
+    gpioCycles: 1,
+    pwmCycles: 2,
+    adcCycles: 8,
+    serialCycles: 10,
+    defaultCyclesPerTick: 2800,
+  },
+  esp32_devkit: {
+    aluCycles: 1,
+    branchCycles: 1,
+    gpioCycles: 1,
+    pwmCycles: 2,
+    adcCycles: 8,
+    serialCycles: 10,
+    defaultCyclesPerTick: 3600,
+  },
+  esp32_s3: {
+    aluCycles: 1,
+    branchCycles: 1,
+    gpioCycles: 1,
+    pwmCycles: 2,
+    adcCycles: 8,
+    serialCycles: 10,
+    defaultCyclesPerTick: 3600,
+  },
+  esp8266_nodemcu: {
+    aluCycles: 1,
+    branchCycles: 1,
+    gpioCycles: 2,
+    pwmCycles: 3,
+    adcCycles: 10,
+    serialCycles: 12,
+    defaultCyclesPerTick: 2400,
+  },
+};
+
+export function formatIrExpr(node: ExprNode): string {
+  switch (node.kind) {
+    case 'lit':
+      return typeof node.value === 'string' ? `"${node.value}"` : String(node.value);
+    case 'var':
+      return node.name;
+    case 'unary':
+      return `${node.op}${formatIrExpr(node.expr)}`;
+    case 'update':
+      return node.prefix ? `${node.op}${node.name}` : `${node.name}${node.op}`;
+    case 'assign':
+      return `${node.name} ${node.op} ${formatIrExpr(node.expr)}`;
+    case 'ternary':
+      return `${formatIrExpr(node.cond)} ? ${formatIrExpr(node.whenTrue)} : ${formatIrExpr(node.whenFalse)}`;
+    case 'binary':
+      return `${formatIrExpr(node.left)} ${node.op} ${formatIrExpr(node.right)}`;
+    case 'call':
+      return `${node.callee}(${node.args.map(formatIrExpr).join(', ')})`;
+  }
+}
+
+export function getExprCycleCost(node: ExprNode, timing: McuArchTimingProfile): number {
+  switch (node.kind) {
+    case 'lit':
+    case 'var':
+      return 0;
+    case 'unary':
+      return timing.aluCycles + getExprCycleCost(node.expr, timing);
+    case 'update':
+    case 'assign':
+      return timing.aluCycles + (node.kind === 'assign' ? getExprCycleCost(node.expr, timing) : 0);
+    case 'ternary':
+      return (
+        timing.branchCycles +
+        getExprCycleCost(node.cond, timing) +
+        Math.max(getExprCycleCost(node.whenTrue, timing), getExprCycleCost(node.whenFalse, timing))
+      );
+    case 'binary':
+      return (
+        timing.aluCycles +
+        getExprCycleCost(node.left, timing) +
+        getExprCycleCost(node.right, timing)
+      );
+    case 'call': {
+      const argCost = node.args.reduce((sum, a) => sum + getExprCycleCost(a, timing), 0);
+      const fn = node.callee;
+      if (fn === 'digitalRead' || fn === 'digitalWrite' || fn === 'pinMode') {
+        return timing.gpioCycles + argCost;
+      }
+      if (fn === 'analogRead') return timing.adcCycles + argCost;
+      if (fn === 'analogWrite' || fn === 'ledcWrite') return timing.pwmCycles + argCost;
+      if (fn.startsWith('Serial.')) return timing.serialCycles + argCost;
+      return timing.aluCycles * 2 + argCost;
+    }
+  }
+}
+
+export function getInstructionCycleCost(instr: IrInstr, boardType: McuBoardType): number {
+  const timing = MCU_ARCH_TIMING[boardType];
+  switch (instr.op) {
+    case 'EXPR':
+      return Math.max(1, timing.aluCycles + getExprCycleCost(instr.expr, timing));
+    case 'JUMP':
+      return timing.branchCycles;
+    case 'JUMP_IF_FALSE':
+      return Math.max(1, timing.branchCycles + getExprCycleCost(instr.cond, timing));
+    case 'DELAY':
+      return Math.max(1, timing.aluCycles + getExprCycleCost(instr.msExpr, timing));
+  }
+}
+
+export function formatIrInstruction(
+  instr: IrInstr,
+  index: number,
+  segment: 'SETUP' | 'LOOP',
+  boardType: McuBoardType
+): McuDisasmLine {
+  const cycles = getInstructionCycleCost(instr, boardType);
+  let text = '';
+  switch (instr.op) {
+    case 'EXPR':
+      text = formatIrExpr(instr.expr);
+      break;
+    case 'JUMP':
+      text = instr.target >= 999999 ? 'RET' : `JMP @L${String(instr.target).padStart(3, '0')}`;
+      break;
+    case 'JUMP_IF_FALSE':
+      text = `JIF !(${formatIrExpr(instr.cond)}) -> @L${String(instr.target).padStart(3, '0')}`;
+      break;
+    case 'DELAY':
+      text = `DELAY ${formatIrExpr(instr.msExpr)} ms`;
+      break;
+  }
+  return { index, segment, cycles, text };
+}
+
+export function buildProgramDisassembly(program: CompiledMcuProgram): McuDisasmLine[] {
+  const out: McuDisasmLine[] = [];
+  program.setupInstrs.forEach((ins, idx) => {
+    out.push(formatIrInstruction(ins, idx, 'SETUP', program.boardType));
+  });
+  program.loopInstrs.forEach((ins, idx) => {
+    out.push(formatIrInstruction(ins, idx, 'LOOP', program.boardType));
+  });
+  return out;
+}
+
+export interface FirmwarePatchSpec {
+  mode: 'full' | 'replace' | 'defines';
+  fullCode?: string;
+  replacements?: Array<{ search: string; replace: string }>;
+  defines?: Record<string, string | number | boolean>;
+}
+
+export interface FirmwarePatchResult {
+  patchedCode: string;
+  changed: boolean;
+  compileResult: McuCompileResult;
+}
+
+/**
+ * Applies a firmware patch (full replacement, targeted search/replace block, or #define tuning)
+ * and immediately compiles it for the target MCU board.
+ */
+export function applyFirmwarePatch(
+  baseCode: string,
+  patch: FirmwarePatchSpec,
+  boardType: McuBoardType
+): FirmwarePatchResult {
+  let nextCode = baseCode;
+  if (patch.mode === 'full' && typeof patch.fullCode === 'string') {
+    nextCode = patch.fullCode;
+  } else if (patch.mode === 'replace' && Array.isArray(patch.replacements)) {
+    for (const rep of patch.replacements) {
+      if (rep.search && nextCode.includes(rep.search)) {
+        nextCode = nextCode.split(rep.search).join(rep.replace);
+      }
+    }
+  } else if (patch.mode === 'defines' && patch.defines) {
+    const lines = nextCode.split(/\r?\n/);
+    const applied = new Set<string>();
+    const updatedLines = lines.map((line) => {
+      const match = /^\s*#define\s+([A-Za-z_]\w*)\s+(.+)$/.exec(line);
+      if (match && Object.prototype.hasOwnProperty.call(patch.defines, match[1])) {
+        applied.add(match[1]);
+        const val = patch.defines![match[1]];
+        return `#define ${match[1]} ${String(val)}`;
+      }
+      return line;
+    });
+    const prepends: string[] = [];
+    for (const [k, v] of Object.entries(patch.defines)) {
+      if (!applied.has(k)) {
+        prepends.push(`#define ${k} ${String(v)}`);
+      }
+    }
+    nextCode = prepends.length > 0 ? `${prepends.join('\n')}\n${updatedLines.join('\n')}` : updatedLines.join('\n');
+  }
+
+  const compileResult = compileMcuFirmware(nextCode, boardType);
+  return {
+    patchedCode: nextCode,
+    changed: nextCode !== baseCode,
+    compileResult,
+  };
+}
+
+export interface McuCycleVmState extends McuVmState {
+  cycleCount: number;
+  instructionCount: number;
+  lastStepCycles: number;
+  cyclesPerSec: number;
+  phase: McuCyclePhase;
+  segment: 'SETUP' | 'LOOP';
+  lastInstrText: string;
+  halted: boolean;
+  waitRemainingMs: number;
+  patchMode: McuPatchMode;
+}
+
+export interface McuCycleSliceInput {
+  program: CompiledMcuProgram;
+  boardType: McuBoardType;
+  revision: number;
+  patchMode?: McuPatchMode;
+  inputVoltages: Record<string, number>;
+  simTimeSec: number;
+  dtSec?: number;
+  powered: boolean;
+  advanceState: boolean;
+  halted?: boolean;
+  singleStep?: boolean;
+  maxCycles?: number;
+  maxInstructions?: number;
+  prevVm?: McuCycleVmState;
+}
+
+function toNum(v: number | boolean | string): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function toBool(v: number | boolean | string): boolean {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  return v.length > 0 && v !== '0' && v.toLowerCase() !== 'false' && v.toUpperCase() !== 'LOW';
+}
+
+export function createInitialCycleVmState(revision: number, patchMode: McuPatchMode = 'reboot'): McuCycleVmState {
+  return {
+    vars: {},
+    pinModes: {},
+    outputs: {},
+    analogOutputs: {},
+    pc: 0,
+    setupDone: false,
+    waitUntilMs: 0,
+    booted: false,
+    revision,
+    serialBuffer: '',
+    consoleLines: [],
+    cycleCount: 0,
+    instructionCount: 0,
+    lastStepCycles: 0,
+    cyclesPerSec: 0,
+    phase: 'UNPOWERED',
+    segment: 'SETUP',
+    lastInstrText: 'NOP',
+    halted: false,
+    waitRemainingMs: 0,
+    patchMode,
+  };
+}
+
+/**
+ * Deterministic Fetch -> Decode -> Execute instruction cycle simulator for a single MCU.
+ * Tracks CPU cycle costs, PC, active segment (SETUP/LOOP), registers/variables,
+ * live hot-patching vs cold flash reboots, and single-instruction stepping.
+ */
+export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmState {
+  const profile = BOARD_PROFILES[params.boardType];
+  const timing = MCU_ARCH_TIMING[params.boardType];
+  const patchMode: McuPatchMode = params.patchMode ?? 'reboot';
+
+  if (!params.powered) {
+    return createInitialCycleVmState(params.revision, patchMode);
+  }
+
+  const prev = params.prevVm;
+  const revChanged = Boolean(prev && prev.booted && prev.revision !== params.revision);
+  const canHotPatch = revChanged && patchMode === 'hot' && Boolean(prev?.setupDone);
+  const needsReboot = !prev || !prev.booted || (revChanged && !canHotPatch);
+
+  const state: McuCycleVmState = needsReboot
+    ? {
+        ...createInitialCycleVmState(params.revision, patchMode),
+        booted: true,
+        phase: params.program.setupInstrs.length > 0 ? 'SETUP' : 'FETCH_EXEC',
+        segment: params.program.setupInstrs.length > 0 ? 'SETUP' : 'LOOP',
+        halted: Boolean(params.halted),
+      }
+    : {
+        vars: { ...prev!.vars },
+        pinModes: { ...prev!.pinModes },
+        outputs: { ...prev!.outputs },
+        analogOutputs: { ...prev!.analogOutputs },
+        pc: canHotPatch
+          ? Math.min(prev!.pc, Math.max(0, params.program.loopInstrs.length - 1))
+          : prev!.pc,
+        setupDone: canHotPatch ? true : prev!.setupDone,
+        waitUntilMs: canHotPatch ? 0 : prev!.waitUntilMs,
+        booted: true,
+        revision: params.revision,
+        serialBuffer: prev!.serialBuffer,
+        consoleLines: [...prev!.consoleLines],
+        cycleCount: prev!.cycleCount ?? 0,
+        instructionCount: prev!.instructionCount ?? 0,
+        lastStepCycles: 0,
+        cyclesPerSec: prev!.cyclesPerSec ?? 0,
+        phase: prev!.phase ?? 'FETCH_EXEC',
+        segment: prev!.setupDone ? 'LOOP' : 'SETUP',
+        lastInstrText: prev!.lastInstrText ?? 'NOP',
+        halted: params.halted ?? prev!.halted ?? false,
+        waitRemainingMs: 0,
+        patchMode,
+      };
+
+  for (const pin of profile.outputPins) {
+    if (state.outputs[pin] === undefined) state.outputs[pin] = false;
+  }
+
+  const simTimeMs = Math.round(params.simTimeSec * 1000);
+  if (revChanged) {
+    const notice = canHotPatch
+      ? `[${(simTimeMs / 1000).toFixed(2)}s] [HOT-PATCH rev #${params.revision}] Live patched ${params.program.programBytes}B without reset`
+      : `[${(simTimeMs / 1000).toFixed(2)}s] [FLASH rev #${params.revision}] Uploaded ${params.program.programBytes}B Flash · rebooted`;
+    state.consoleLines.push(notice);
+    if (state.consoleLines.length > 60) {
+      state.consoleLines = state.consoleLines.slice(-60);
+    }
+  }
+
+  if (!params.advanceState && !params.singleStep) {
+    if (state.halted) state.phase = 'HALTED';
+    return state;
+  }
+
+  if (state.halted && !params.singleStep) {
+    state.phase = 'HALTED';
+    state.lastStepCycles = 0;
+    state.cyclesPerSec = 0;
+    return state;
+  }
+
+  if (!params.singleStep && simTimeMs < state.waitUntilMs - 0.5) {
+    state.phase = 'DELAY_WAIT';
+    state.waitRemainingMs = Math.max(0, Math.round(state.waitUntilMs - simTimeMs));
+    state.lastInstrText = `WAIT delay (${state.waitRemainingMs} ms rem)`;
+    state.lastStepCycles = 1;
+    state.cycleCount += 1;
+    const dt = Math.max(0.001, params.dtSec ?? 0.02);
+    state.cyclesPerSec = Math.round(1 / dt);
+    return state;
+  }
+  state.waitUntilMs = 0;
+  state.waitRemainingMs = 0;
+
+  const appendSerial = (text: string, newline: boolean) => {
+    state.serialBuffer += text;
+    if (newline || state.serialBuffer.includes('\n')) {
+      const combined = state.serialBuffer + (newline ? '\n' : '');
+      const parts = combined.split('\n');
+      state.serialBuffer = parts.pop() ?? '';
+      for (const line of parts) {
+        const ts = `[${(simTimeMs / 1000).toFixed(2)}s] ${line}`;
+        state.consoleLines.push(ts);
+      }
+      if (state.consoleLines.length > 60) {
+        state.consoleLines = state.consoleLines.slice(-60);
+      }
+    }
+  };
+
+  const evalPinArg = (node: ExprNode | undefined): string | null => {
+    if (!node) return null;
+    if (node.kind === 'var') {
+      const direct = resolveMcuPinAlias(node.name, params.boardType);
+      if (direct) return direct;
+      if (state.vars[node.name] !== undefined) {
+        return resolveMcuPinAlias(String(state.vars[node.name]), params.boardType);
+      }
+      return null;
+    }
+    const v = evalExpr(node);
+    return resolveMcuPinAlias(String(v), params.boardType);
+  };
+
+  const evalExpr = (node: ExprNode): number | boolean | string => {
+    switch (node.kind) {
+      case 'lit':
+        return node.value;
+      case 'var': {
+        const alias = resolveMcuPinAlias(node.name, params.boardType);
+        if (alias && state.vars[node.name] === undefined) return alias;
+        return state.vars[node.name] ?? 0;
+      }
+      case 'unary': {
+        const v = evalExpr(node.expr);
+        if (node.op === '!') return !toBool(v);
+        if (node.op === '-') return -toNum(v);
+        return +toNum(v);
+      }
+      case 'update': {
+        const cur = toNum(state.vars[node.name] ?? 0);
+        const next = node.op === '++' ? cur + 1 : cur - 1;
+        state.vars[node.name] = next;
+        return node.prefix ? next : cur;
+      }
+      case 'assign': {
+        const rhs = evalExpr(node.expr);
+        if (node.op === '=') {
+          state.vars[node.name] = rhs;
+          return rhs;
+        }
+        const cur = toNum(state.vars[node.name] ?? 0);
+        const rNum = toNum(rhs);
+        const updated =
+          node.op === '+='
+            ? cur + rNum
+            : node.op === '-='
+              ? cur - rNum
+              : node.op === '*='
+                ? cur * rNum
+                : rNum !== 0
+                  ? cur / rNum
+                  : cur;
+        state.vars[node.name] = updated;
+        return updated;
+      }
+      case 'ternary':
+        return toBool(evalExpr(node.cond)) ? evalExpr(node.whenTrue) : evalExpr(node.whenFalse);
+      case 'binary': {
+        if (node.op === '&&') return toBool(evalExpr(node.left)) && toBool(evalExpr(node.right));
+        if (node.op === '||') return toBool(evalExpr(node.left)) || toBool(evalExpr(node.right));
+        const l = evalExpr(node.left);
+        const r = evalExpr(node.right);
+        if (node.op === '+' && (typeof l === 'string' || typeof r === 'string')) {
+          return `${String(l)}${String(r)}`;
+        }
+        const ln = toNum(l);
+        const rn = toNum(r);
+        switch (node.op) {
+          case '+':
+            return ln + rn;
+          case '-':
+            return ln - rn;
+          case '*':
+            return ln * rn;
+          case '/':
+            return rn !== 0 ? ln / rn : 0;
+          case '%':
+            return rn !== 0 ? ln % rn : 0;
+          case '==':
+            return typeof l === 'string' && typeof r === 'string' ? l === r : ln === rn;
+          case '!=':
+            return typeof l === 'string' && typeof r === 'string' ? l !== r : ln !== rn;
+          case '<':
+            return ln < rn;
+          case '<=':
+            return ln <= rn;
+          case '>':
+            return ln > rn;
+          case '>=':
+            return ln >= rn;
+          default:
+            return 0;
+        }
+      }
+      case 'call': {
+        const fn = node.callee;
+        if (fn === 'millis') return simTimeMs;
+        if (fn === 'micros') return simTimeMs * 1000;
+        if (fn === 'pinMode') {
+          const pin = evalPinArg(node.args[0]);
+          const modeVal = String(node.args[1] ? evalExpr(node.args[1]) : 'OUTPUT').toUpperCase();
+          if (pin) {
+            state.pinModes[pin] =
+              modeVal === 'INPUT' || modeVal === 'INPUT_PULLUP' ? modeVal : 'OUTPUT';
+          }
+          return 0;
+        }
+        if (fn === 'digitalWrite') {
+          const pin = evalPinArg(node.args[0]);
+          const high = node.args[1] ? toBool(evalExpr(node.args[1])) : false;
+          if (pin) {
+            state.outputs[pin] = high;
+            delete state.analogOutputs[pin];
+          }
+          return 0;
+        }
+        if (fn === 'analogWrite' || fn === 'ledcWrite') {
+          const pin = evalPinArg(node.args[0]);
+          const duty = Math.max(0, Math.min(255, toNum(node.args[1] ? evalExpr(node.args[1]) : 0)));
+          if (pin) {
+            const vOut = Number(((duty / 255) * profile.logicVoltage).toFixed(3));
+            state.analogOutputs[pin] = vOut;
+            state.outputs[pin] = duty >= 16;
+          }
+          return 0;
+        }
+        if (fn === 'digitalRead') {
+          const pin = evalPinArg(node.args[0]);
+          if (!pin) return 0;
+          if (profile.inputPins.includes(pin)) {
+            const v = params.inputVoltages[pin] ?? 0;
+            if (state.pinModes[pin] === 'INPUT_PULLUP' && params.inputVoltages[pin] === undefined) {
+              return 1;
+            }
+            return v >= profile.logicHighThresholdV ? 1 : 0;
+          }
+          return state.outputs[pin] ? 1 : 0;
+        }
+        if (fn === 'analogRead') {
+          const pin = evalPinArg(node.args[0]);
+          if (!pin) return 0;
+          const v = Math.max(0, Math.min(profile.logicVoltage, params.inputVoltages[pin] ?? 0));
+          return Math.round((v / profile.logicVoltage) * profile.adcMax);
+        }
+        if (fn === 'Serial.begin') {
+          return 0;
+        }
+        if (fn === 'Serial.print' || fn === 'Serial.println') {
+          const val = node.args[0] ? evalExpr(node.args[0]) : '';
+          appendSerial(String(val), fn === 'Serial.println');
+          return 0;
+        }
+        if (fn === 'map' && node.args.length >= 5) {
+          const x = toNum(evalExpr(node.args[0]));
+          const inMin = toNum(evalExpr(node.args[1]));
+          const inMax = toNum(evalExpr(node.args[2]));
+          const outMin = toNum(evalExpr(node.args[3]));
+          const outMax = toNum(evalExpr(node.args[4]));
+          if (inMax === inMin) return outMin;
+          return ((x - inMin) * (outMax - outMin)) / (inMax - inMin) + outMin;
+        }
+        if (fn === 'constrain' && node.args.length >= 3) {
+          const x = toNum(evalExpr(node.args[0]));
+          const lo = toNum(evalExpr(node.args[1]));
+          const hi = toNum(evalExpr(node.args[2]));
+          return Math.max(lo, Math.min(hi, x));
+        }
+        if (fn === 'min' && node.args.length >= 2) {
+          return Math.min(toNum(evalExpr(node.args[0])), toNum(evalExpr(node.args[1])));
+        }
+        if (fn === 'max' && node.args.length >= 2) {
+          return Math.max(toNum(evalExpr(node.args[0])), toNum(evalExpr(node.args[1])));
+        }
+        if (fn === 'abs' && node.args.length >= 1) {
+          return Math.abs(toNum(evalExpr(node.args[0])));
+        }
+        return 0;
+      }
+    }
+  };
+
+  let instrBudget = params.singleStep ? 1 : Math.max(1, params.maxInstructions ?? 400);
+  let cycleBudget = params.singleStep ? 999 : Math.max(1, params.maxCycles ?? timing.defaultCyclesPerTick);
+  let stepCycles = 0;
+
+  const runSegment = (instrs: IrInstr[], isLoop: boolean): 'SETUP_DONE' | 'LOOP_END' | 'YIELD_DELAY' | 'BUDGET_EXHAUSTED' => {
+    while (instrBudget > 0 && cycleBudget > 0) {
+      if (state.pc >= instrs.length) {
+        if (!isLoop) {
+          state.setupDone = true;
+          state.pc = 0;
+          state.segment = 'LOOP';
+          return 'SETUP_DONE';
+        }
+        state.pc = 0;
+        state.segment = 'LOOP';
+        return 'LOOP_END';
+      }
+
+      const pcNow = state.pc;
+      const ins = instrs[pcNow];
+      const cost = getInstructionCycleCost(ins, params.boardType);
+      const formatted = formatIrInstruction(ins, pcNow, isLoop ? 'LOOP' : 'SETUP', params.boardType);
+      state.lastInstrText = `${formatted.segment}[${pcNow}] ${formatted.text}`;
+      state.segment = isLoop ? 'LOOP' : 'SETUP';
+
+      instrBudget--;
+      cycleBudget -= cost;
+      stepCycles += cost;
+      state.cycleCount += cost;
+      state.instructionCount += 1;
+
+      if (ins.op === 'EXPR') {
+        evalExpr(ins.expr);
+        state.pc++;
+      } else if (ins.op === 'JUMP') {
+        state.pc = ins.target;
+      } else if (ins.op === 'JUMP_IF_FALSE') {
+        state.pc = toBool(evalExpr(ins.cond)) ? state.pc + 1 : ins.target;
+      } else if (ins.op === 'DELAY') {
+        const ms = Math.max(0, toNum(evalExpr(ins.msExpr)));
+        state.pc++;
+        if (ms > 0) {
+          state.waitUntilMs = simTimeMs + ms;
+          state.waitRemainingMs = Math.round(ms);
+          state.phase = 'DELAY_WAIT';
+          return 'YIELD_DELAY';
+        }
+      }
+    }
+    return 'BUDGET_EXHAUSTED';
+  };
+
+  if (!state.setupDone) {
+    state.phase = 'SETUP';
+    state.segment = 'SETUP';
+    const res = runSegment(params.program.setupInstrs, false);
+    if (res === 'YIELD_DELAY' || res === 'BUDGET_EXHAUSTED') {
+      state.lastStepCycles = stepCycles;
+      const dt = Math.max(0.001, params.dtSec ?? 0.02);
+      state.cyclesPerSec = Math.round(stepCycles / dt);
+      if (state.halted) state.phase = 'HALTED';
+      return state;
+    }
+  }
+
+  if (params.program.loopInstrs.length > 0 && (!params.singleStep || instrBudget > 0)) {
+    state.phase = 'FETCH_EXEC';
+    state.segment = 'LOOP';
+    runSegment(params.program.loopInstrs, true);
+  }
+
+  if (state.halted) {
+    state.phase = 'HALTED';
+  }
+  state.lastStepCycles = stepCycles;
+  const dt = Math.max(0.001, params.dtSec ?? 0.02);
+  state.cyclesPerSec = Math.round(stepCycles / dt);
+  return state;
+}
+
+export interface McuCoordinatorConfig {
+  id: string;
+  boardType: McuBoardType;
+  firmware: string;
+  revision: number;
+  patchMode?: McuPatchMode;
+  autoPower?: boolean;
+  halted?: boolean;
+}
+
+export interface McuCycleInstanceSnapshot {
+  id: string;
+  boardType: McuBoardType;
+  powered: boolean;
+  inputs: Record<string, boolean>;
+  outputs: Record<string, boolean>;
+  analogOutputs: Record<string, number>;
+  pinModes: Record<string, McuPinModeSetting>;
+  vars: Record<string, number | boolean | string>;
+  pc: number;
+  setupDone: boolean;
+  waitUntilMs: number;
+  waitRemainingMs: number;
+  booted: boolean;
+  revision: number;
+  patchMode: McuPatchMode;
+  serialBuffer: string;
+  consoleLines: string[];
+  firmwareErrors: McuFirmwareDiagnostic[];
+  cycleCount: number;
+  instructionCount: number;
+  lastStepCycles: number;
+  cyclesPerSec: number;
+  phase: McuCyclePhase;
+  segment: 'SETUP' | 'LOOP';
+  lastInstrText: string;
+  halted: boolean;
+  programBytes: number;
+  sramBytes: number;
+  maxFlashBytes: number;
+  maxSramBytes: number;
+  disassembly: McuDisasmLine[];
+  lastInputVoltages: Record<string, number>;
+}
+
+interface McuCoordinatorEntry {
+  config: McuCoordinatorConfig;
+  compileResult: McuCompileResult;
+  disassembly: McuDisasmLine[];
+  vm: McuCycleVmState;
+  lastInputVoltages: Record<string, number>;
+  lastInputs: Record<string, boolean>;
+  powered: boolean;
+}
+
+/**
+ * Pure multi-MCU parallel instruction cycle coordinator.
+ * Runs inside the dedicated Web Worker thread in browsers or synchronously in Node/Vitest.
+ */
+export class McuCycleCoordinator {
+  private entries = new Map<string, McuCoordinatorEntry>();
+
+  syncBoard(config: McuCoordinatorConfig): McuCycleInstanceSnapshot {
+    const existing = this.entries.get(config.id);
+    if (
+      existing &&
+      existing.config.boardType === config.boardType &&
+      existing.config.firmware === config.firmware &&
+      existing.config.revision === config.revision
+    ) {
+      existing.config = { ...config };
+      if (config.halted !== undefined) {
+        existing.vm.halted = config.halted;
+        if (config.halted) existing.vm.phase = 'HALTED';
+      }
+      if (config.patchMode) {
+        existing.vm.patchMode = config.patchMode;
+      }
+      return this.toSnapshot(existing);
+    }
+
+    const compiled = compileMcuFirmware(config.firmware, config.boardType);
+    const disasm = compiled.program ? buildProgramDisassembly(compiled.program) : [];
+    const patchMode = config.patchMode ?? 'reboot';
+
+    if (!existing) {
+      const vm = createInitialCycleVmState(config.revision, patchMode);
+      vm.halted = Boolean(config.halted);
+      if (!compiled.ok) vm.phase = 'FAULT';
+      const entry: McuCoordinatorEntry = {
+        config: { ...config },
+        compileResult: compiled,
+        disassembly: disasm,
+        vm,
+        lastInputVoltages: {},
+        lastInputs: {},
+        powered: config.autoPower !== false,
+      };
+      this.entries.set(config.id, entry);
+      return this.toSnapshot(entry);
+    }
+
+    // Firmware or revision changed on existing board
+    const canHot = patchMode === 'hot' && existing.vm.booted && existing.vm.setupDone && compiled.ok;
+    if (!canHot && compiled.ok) {
+      existing.vm.setupDone = false;
+      existing.vm.pc = 0;
+      existing.vm.waitUntilMs = 0;
+      existing.vm.segment = 'SETUP';
+      existing.vm.phase = 'SETUP';
+    } else if (!compiled.ok) {
+      existing.vm.phase = 'FAULT';
+    } else if (compiled.program) {
+      existing.vm.pc = Math.min(existing.vm.pc, Math.max(0, compiled.program.loopInstrs.length - 1));
+    }
+    existing.vm.patchMode = patchMode;
+    if (config.halted !== undefined) {
+      existing.vm.halted = config.halted;
+    }
+    existing.config = { ...config };
+    existing.compileResult = compiled;
+    existing.disassembly = disasm;
+    return this.toSnapshot(existing);
+  }
+
+  removeMissing(activeIds: Set<string>) {
+    for (const id of this.entries.keys()) {
+      if (!activeIds.has(id)) {
+        this.entries.delete(id);
+      }
+    }
+  }
+
+  applyPatch(
+    mcuId: string,
+    patch: FirmwarePatchSpec,
+    revision: number,
+    patchMode: McuPatchMode = 'hot'
+  ): { snapshot: McuCycleInstanceSnapshot | null; patchResult: FirmwarePatchResult | null } {
+    const entry = this.entries.get(mcuId);
+    if (!entry) return { snapshot: null, patchResult: null };
+
+    const patchResult = applyFirmwarePatch(entry.config.firmware, patch, entry.config.boardType);
+    if (!patchResult.compileResult.ok) {
+      entry.compileResult = patchResult.compileResult;
+      entry.vm.phase = 'FAULT';
+      return { snapshot: this.toSnapshot(entry), patchResult };
+    }
+
+    entry.config = {
+      ...entry.config,
+      firmware: patchResult.patchedCode,
+      revision,
+      patchMode,
+    };
+    entry.compileResult = patchResult.compileResult;
+    entry.disassembly = patchResult.compileResult.program
+      ? buildProgramDisassembly(patchResult.compileResult.program)
+      : [];
+
+    if (patchMode === 'reboot') {
+      entry.vm.setupDone = false;
+      entry.vm.pc = 0;
+      entry.vm.waitUntilMs = 0;
+      entry.vm.segment = 'SETUP';
+      entry.vm.phase = 'SETUP';
+    } else if (patchResult.compileResult.program) {
+      entry.vm.pc = Math.min(
+        entry.vm.pc,
+        Math.max(0, patchResult.compileResult.program.loopInstrs.length - 1)
+      );
+    }
+    entry.vm.revision = revision;
+    entry.vm.patchMode = patchMode;
+    const progB = patchResult.compileResult.programBytes;
+    entry.vm.consoleLines = [
+      ...entry.vm.consoleLines.slice(-58),
+      patchMode === 'hot'
+        ? `[HOT-PATCH rev #${revision}] Live patched ${progB}B without reset`
+        : `[FLASH rev #${revision}] Uploaded ${progB}B Flash · rebooted`,
+    ];
+
+    return { snapshot: this.toSnapshot(entry), patchResult };
+  }
+
+  stepAll(
+    inputsByMcu: Record<string, { inputVoltages: Record<string, number>; powered: boolean }>,
+    dtSec: number,
+    simTimeMs: number
+  ): Record<string, McuCycleInstanceSnapshot> {
+    const result: Record<string, McuCycleInstanceSnapshot> = {};
+    for (const [id, entry] of this.entries.entries()) {
+      const inp = inputsByMcu[id];
+      const inputVoltages = inp?.inputVoltages ?? entry.lastInputVoltages;
+      const powered = inp?.powered ?? entry.powered;
+      entry.lastInputVoltages = { ...inputVoltages };
+      entry.powered = powered;
+
+      const profile = BOARD_PROFILES[entry.config.boardType];
+      const nextInputs: Record<string, boolean> = {};
+      for (const pin of profile.inputPins) {
+        nextInputs[pin] = powered && (inputVoltages[pin] ?? 0) >= profile.logicHighThresholdV;
+      }
+      entry.lastInputs = nextInputs;
+
+      if (!entry.compileResult.program) {
+        entry.vm.phase = powered ? 'FAULT' : 'UNPOWERED';
+        result[id] = this.toSnapshot(entry);
+        continue;
+      }
+
+      entry.vm = executeMcuCycleSlice({
+        program: entry.compileResult.program,
+        boardType: entry.config.boardType,
+        revision: entry.config.revision,
+        patchMode: entry.config.patchMode ?? 'reboot',
+        inputVoltages,
+        simTimeSec: simTimeMs / 1000,
+        dtSec,
+        powered,
+        advanceState: true,
+        halted: entry.vm.halted,
+        prevVm: entry.vm,
+      });
+
+      result[id] = this.toSnapshot(entry);
+    }
+    return result;
+  }
+
+  stepSingleInstruction(
+    mcuId: string,
+    simTimeMs: number,
+    inputVoltagesOverride?: Record<string, number>
+  ): McuCycleInstanceSnapshot | null {
+    const entry = this.entries.get(mcuId);
+    if (!entry) return null;
+    if (inputVoltagesOverride) {
+      entry.lastInputVoltages = { ...inputVoltagesOverride };
+    }
+    if (!entry.compileResult.program) {
+      entry.vm.phase = 'FAULT';
+      return this.toSnapshot(entry);
+    }
+    entry.vm = executeMcuCycleSlice({
+      program: entry.compileResult.program,
+      boardType: entry.config.boardType,
+      revision: entry.config.revision,
+      patchMode: entry.config.patchMode ?? 'reboot',
+      inputVoltages: entry.lastInputVoltages,
+      simTimeSec: simTimeMs / 1000,
+      dtSec: 0.02,
+      powered: entry.powered,
+      advanceState: true,
+      halted: entry.vm.halted,
+      singleStep: true,
+      prevVm: entry.vm,
+    });
+    return this.toSnapshot(entry);
+  }
+
+  setHalted(mcuId: string, halted: boolean): McuCycleInstanceSnapshot | null {
+    const entry = this.entries.get(mcuId);
+    if (!entry) return null;
+    entry.config.halted = halted;
+    entry.vm.halted = halted;
+    if (halted) {
+      entry.vm.phase = 'HALTED';
+    } else if (entry.compileResult.program) {
+      entry.vm.phase = entry.vm.setupDone ? 'FETCH_EXEC' : 'SETUP';
+    }
+    return this.toSnapshot(entry);
+  }
+
+  getSnapshot(mcuId: string): McuCycleInstanceSnapshot | null {
+    const entry = this.entries.get(mcuId);
+    return entry ? this.toSnapshot(entry) : null;
+  }
+
+  getAllSnapshots(): Record<string, McuCycleInstanceSnapshot> {
+    const out: Record<string, McuCycleInstanceSnapshot> = {};
+    for (const [id, entry] of this.entries.entries()) {
+      out[id] = this.toSnapshot(entry);
+    }
+    return out;
+  }
+
+  reset() {
+    for (const entry of this.entries.values()) {
+      entry.vm = createInitialCycleVmState(entry.config.revision, entry.config.patchMode ?? 'reboot');
+      entry.vm.halted = Boolean(entry.config.halted);
+    }
+  }
+
+  private toSnapshot(entry: McuCoordinatorEntry): McuCycleInstanceSnapshot {
+    const profile = BOARD_PROFILES[entry.config.boardType];
+    return {
+      id: entry.config.id,
+      boardType: entry.config.boardType,
+      powered: entry.powered,
+      inputs: { ...entry.lastInputs },
+      outputs: { ...entry.vm.outputs },
+      analogOutputs: { ...entry.vm.analogOutputs },
+      pinModes: { ...entry.vm.pinModes },
+      vars: { ...entry.vm.vars },
+      pc: entry.vm.pc,
+      setupDone: entry.vm.setupDone,
+      waitUntilMs: entry.vm.waitUntilMs,
+      waitRemainingMs: entry.vm.waitRemainingMs,
+      booted: entry.vm.booted,
+      revision: entry.vm.revision,
+      patchMode: entry.vm.patchMode,
+      serialBuffer: entry.vm.serialBuffer,
+      consoleLines: [...entry.vm.consoleLines],
+      firmwareErrors: [...entry.compileResult.errors],
+      cycleCount: entry.vm.cycleCount,
+      instructionCount: entry.vm.instructionCount,
+      lastStepCycles: entry.vm.lastStepCycles,
+      cyclesPerSec: entry.vm.cyclesPerSec,
+      phase: entry.vm.phase,
+      segment: entry.vm.segment,
+      lastInstrText: entry.vm.lastInstrText,
+      halted: entry.vm.halted,
+      programBytes: entry.compileResult.programBytes,
+      sramBytes: entry.compileResult.sramBytes,
+      maxFlashBytes: profile.maxFlashBytes,
+      maxSramBytes: profile.maxSramBytes,
+      disassembly: entry.disassembly,
+      lastInputVoltages: { ...entry.lastInputVoltages },
+    };
+  }
+}

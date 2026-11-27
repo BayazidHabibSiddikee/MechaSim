@@ -14,6 +14,7 @@ import {
   MOTOR_TYPES,
   PRESSURE_SOURCE_TYPES,
 } from '../symbols/catalog';
+import { getMcuBoardSpec } from './mcuEngine';
 
 export interface ScopeChannelOption {
   id: string;
@@ -564,7 +565,7 @@ export function extractScopeValues(
         Boolean(st.logicOut) ||
         mcuOutActive ||
         plcOutActive;
-      const hiV = MCU_TYPES.has(comp.type) ? (comp.type === 'mcu_arduino' ? 5 : 3.3) : 24;
+      const hiV = MCU_TYPES.has(comp.type) ? (getMcuBoardSpec(comp.type)?.logicVoltage ?? 3.3) : 24;
       out[`${comp.id}::signalV`] = st.voltage && st.voltage > 0 ? st.voltage : high ? hiV : 0;
     } else if (CYLINDER_TYPES.has(comp.type)) {
       out[`${comp.id}::positionPct`] = (st.position ?? 0) * 100;

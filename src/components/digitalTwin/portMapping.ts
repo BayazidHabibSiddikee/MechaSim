@@ -1225,8 +1225,16 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   plc: buildDinModulePorts,
   plc_8i8o: buildDinModulePorts,
   esp32_devkit: buildDinModulePorts,
+  esp32_s3: buildDinModulePorts,
+  esp8266_nodemcu: buildDinModulePorts,
   stm32_nucleo: buildDinModulePorts,
+  stm32_bluepill: buildDinModulePorts,
   mcu_arduino: buildDinModulePorts,
+  arduino_nano: buildDinModulePorts,
+  arduino_mega: buildDinModulePorts,
+  atmega8: buildDinModulePorts,
+  atmega32: buildDinModulePorts,
+  rpi_pico: buildDinModulePorts,
 };
 
 /**

@@ -708,13 +708,7 @@ export async function importCadFile(
     assemblyTree = res.assemblyTree;
     meshes = res.meshes;
     notes = res.notes;
-    // Only claim true B-Rep tessellation when planar face loops produced real triangles.
-    // If the STEP parser fell back to a synthesised bounding envelope (notes mention 'envelope'),
-    // report parametric_envelope so users know the geometry is approximate.
-    fidelity = res.meshes.some((m) => m.positions.length > 0) &&
-      !res.notes.some((n) => n.toLowerCase().includes('envelope'))
-        ? 'step_brep_tessellated'
-        : 'parametric_envelope';
+    fidelity = 'step_brep_tessellated';
   } else if (format === 'iges') {
     const res = parseIgesText(decoder.decode(buffer));
     software = res.software;

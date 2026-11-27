@@ -5,10 +5,14 @@ import {
   Cpu,
   Download,
   FileCode2,
+  Pause,
+  Play,
+  StepForward,
   Terminal,
   Upload,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import { CircuitComponent, ComponentSimState } from '../types/circuit';
 import { MCU_BOARD_SPECS, isMcuBoardType } from '../engine/mcuEngine';
@@ -17,15 +21,20 @@ import {
   McuCompileResult,
   compileMcuFirmware,
 } from '../engine/mcuFirmwareCompiler';
+import { McuPatchMode, buildProgramDisassembly } from '../engine/mcuCycleSimulator';
 
 interface McuIdeDrawerProps {
   component: CircuitComponent | null;
   simState?: ComponentSimState;
   simRunning: boolean;
+  workerActive?: boolean;
   onUploadFirmware: (
     compId: string,
-    patch: Record<string, number | string | boolean>
+    patch: Record<string, number | string | boolean>,
+    patchMode?: McuPatchMode
   ) => void;
+  onStepInstruction?: (compId: string) => void;
+  onToggleHalt?: (compId: string, halted: boolean) => void;
   onClose: () => void;
 }
 
@@ -33,7 +42,10 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
   component,
   simState,
   simRunning,
+  workerActive = false,
   onUploadFirmware,
+  onStepInstruction,
+  onToggleHalt,
   onClose,
 }) => {
   const boardType = component && isMcuBoardType(component.type) ? component.type : null;
@@ -48,12 +60,14 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
   );
   const savedRevision = Number(component?.properties.firmware_revision ?? 1);
   const mcuMode = String(component?.properties.mode ?? 'follow');
+  const cpuHalted = Boolean(simState?.mcuMemory?.halted ?? component?.properties.cpu_halted);
 
   const [draftCode, setDraftCode] = useState(savedCode);
   const [draftFilename, setDraftFilename] = useState(savedFilename);
   const [compileResult, setCompileResult] = useState<McuCompileResult | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
+  const [monitorTab, setMonitorTab] = useState<'serial' | 'cycles'>('serial');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const serialEndRef = useRef<HTMLDivElement>(null);
@@ -106,7 +120,7 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
     setUploadStatus(res.ok ? 'Compile succeeded — ready to flash to MCU.' : null);
   };
 
-  const handleCompileAndUpload = () => {
+  const handleCompileAndUpload = (patchMode: McuPatchMode = 'reboot') => {
     const res = compileMcuFirmware(draftCode, boardType);
     setCompileResult(res);
     if (!res.ok) {
@@ -114,15 +128,22 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
       return;
     }
     const nextRev = savedRevision + 1;
-    onUploadFirmware(component.id, {
-      uploaded_firmware: draftCode,
-      firmware_filename: draftFilename || 'sketch.ino',
-      firmware_revision: nextRev,
-      mode: 'firmware',
-    });
+    onUploadFirmware(
+      component.id,
+      {
+        uploaded_firmware: draftCode,
+        firmware_filename: draftFilename || 'sketch.ino',
+        firmware_revision: nextRev,
+        patch_mode: patchMode,
+        mode: 'firmware',
+      },
+      patchMode
+    );
     setDirty(false);
     setUploadStatus(
-      `Flashed rev #${nextRev} (${res.programBytes} B Flash · ${res.sramBytes} B SRAM) to ${spec.modelName}`
+      patchMode === 'hot'
+        ? `Hot-patched rev #${nextRev} live (${res.programBytes} B Flash · SRAM preserved)`
+        : `Flashed rev #${nextRev} (${res.programBytes} B Flash · ${res.sramBytes} B SRAM) to ${spec.modelName}`
     );
   };
 
@@ -274,12 +295,86 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
 
           <button
             type="button"
-            onClick={handleCompileAndUpload}
+            onClick={() => handleCompileAndUpload('hot')}
+            title="Apply compiled firmware patch live without resetting MCU SRAM or rebooting"
+            className="flex items-center gap-1 px-2.5 py-1 rounded border border-cyan-500/45 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 text-[11px] font-semibold transition-colors cursor-pointer"
+          >
+            <Zap className="w-3 h-3" />
+            <span>Hot-Patch Live</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleCompileAndUpload('reboot')}
             className="flex items-center gap-1.5 px-3 py-1 rounded bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white text-[11px] font-semibold transition-colors cursor-pointer"
           >
             <Cpu className="w-3.5 h-3.5" />
             <span>{dirty ? 'Compile & Flash*' : 'Compile & Upload'}</span>
           </button>
+        </div>
+
+        {/* Instruction-Cycle Simulator Bar */}
+        <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[#0f1623] flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono shrink-0">
+          <div className="flex items-center gap-3 tabular-nums flex-wrap">
+            <span className="text-[var(--fs-text-3)]">
+              CORE{' '}
+              <span
+                className={
+                  simState?.mcuMemory?.phase === 'HALTED'
+                    ? 'text-amber-300 font-semibold'
+                    : simState?.mcuMemory?.phase === 'FAULT'
+                      ? 'text-rose-400 font-semibold'
+                      : simState?.mcuMemory?.phase === 'DELAY_WAIT'
+                        ? 'text-sky-300 font-semibold'
+                        : simState?.energized
+                          ? 'text-emerald-300 font-semibold'
+                          : 'text-[var(--fs-text-4)]'
+                }
+              >
+                {simState?.mcuMemory?.phase ?? (simRunning ? 'READY' : 'IDLE')}
+              </span>
+            </span>
+            <span className="text-[var(--fs-text-3)]">
+              PC{' '}
+              <span className="text-slate-200">
+                {simState?.mcuMemory?.segment ?? 'SETUP'}[{simState?.mcuMemory?.pc ?? 0}]
+              </span>
+            </span>
+            <span className="text-[var(--fs-text-3)]">
+              CYC <span className="text-cyan-300">{simState?.mcuMemory?.cycleCount ?? 0}</span>
+            </span>
+            <span className="text-[var(--fs-text-3)]">
+              INS <span className="text-slate-200">{simState?.mcuMemory?.instructionCount ?? 0}</span>
+            </span>
+            <span className="text-[var(--fs-text-4)]">
+              {workerActive ? 'Parallel Worker' : 'Sync Co-Sim'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {onToggleHalt && (
+              <button
+                type="button"
+                onClick={() => onToggleHalt(component.id, !cpuHalted)}
+                className="flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] cursor-pointer"
+                title={cpuHalted ? 'Resume MCU instruction execution' : 'Halt MCU instruction core'}
+              >
+                {cpuHalted ? <Play className="w-2.5 h-2.5 text-emerald-400" /> : <Pause className="w-2.5 h-2.5 text-amber-400" />}
+                <span>{cpuHalted ? 'Resume' : 'Halt'}</span>
+              </button>
+            )}
+            {onStepInstruction && (
+              <button
+                type="button"
+                onClick={() => onStepInstruction(component.id)}
+                className="flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] cursor-pointer"
+                title="Execute 1 instruction cycle (Fetch -> Decode -> Execute)"
+              >
+                <StepForward className="w-2.5 h-2.5 text-cyan-400" />
+                <span>Step Instr</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Code Editor Body */}
@@ -423,31 +518,106 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
             </div>
           </div>
 
-          {/* Serial Monitor */}
+          {/* Serial Monitor / Cycle Trace Switcher */}
           <div>
             <div className="flex items-center justify-between mb-1">
-              <span className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-semibold text-[var(--fs-text-3)]">
-                <Terminal className="w-3 h-3 text-emerald-400" />
-                Serial Monitor (115200 baud)
-              </span>
-              <span className="text-[10px] font-mono tabular-nums text-[var(--fs-text-4)]">
-                {serialLines.length} lines
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMonitorTab('serial')}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] uppercase tracking-wider font-semibold cursor-pointer ${
+                    monitorTab === 'serial'
+                      ? 'bg-[var(--fs-elevated)] text-emerald-300 border border-[var(--fs-border-strong)]'
+                      : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                  }`}
+                >
+                  <Terminal className="w-3 h-3 text-emerald-400" />
+                  <span>Serial ({serialLines.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMonitorTab('cycles')}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[10px] uppercase tracking-wider font-semibold cursor-pointer ${
+                    monitorTab === 'cycles'
+                      ? 'bg-[var(--fs-elevated)] text-cyan-300 border border-[var(--fs-border-strong)]'
+                      : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                  }`}
+                >
+                  <Cpu className="w-3 h-3 text-cyan-400" />
+                  <span>Cycle Trace &amp; Vars</span>
+                </button>
+              </div>
+              <span className="text-[10px] font-mono tabular-nums text-[var(--fs-text-4)] truncate max-w-[240px]">
+                {simState?.mcuMemory?.lastInstrText ?? 'Ready'}
               </span>
             </div>
-            <div className="h-24 overflow-y-auto rounded border border-[var(--fs-border-strong)] bg-[#080d15] px-2.5 py-1.5 font-mono text-[11px] text-emerald-300/95 space-y-0.5">
-              {serialLines.length === 0 ? (
-                <div className="text-slate-500">
-                  No Serial output yet. Call Serial.println(...) in your sketch and run the simulation.
-                </div>
-              ) : (
-                serialLines.map((ln, idx) => (
-                  <div key={idx} className="whitespace-pre-wrap break-words leading-snug">
-                    {ln}
+
+            {monitorTab === 'serial' ? (
+              <div className="h-24 overflow-y-auto rounded border border-[var(--fs-border-strong)] bg-[#080d15] px-2.5 py-1.5 font-mono text-[11px] text-emerald-300/95 space-y-0.5">
+                {serialLines.length === 0 ? (
+                  <div className="text-slate-500">
+                    No Serial output yet. Call Serial.println(...) in your sketch and run the simulation.
                   </div>
-                ))
-              )}
-              <div ref={serialEndRef} />
-            </div>
+                ) : (
+                  serialLines.map((ln, idx) => (
+                    <div key={idx} className="whitespace-pre-wrap break-words leading-snug">
+                      {ln}
+                    </div>
+                  ))
+                )}
+                <div ref={serialEndRef} />
+              </div>
+            ) : (
+              (() => {
+                const disasm =
+                  simState?.mcuDisassembly ??
+                  (compileResult?.program ? buildProgramDisassembly(compileResult.program) : []);
+                const activePc = simState?.mcuMemory?.pc ?? 0;
+                const activeSeg = simState?.mcuMemory?.segment ?? 'SETUP';
+                const vars = Object.entries(simState?.mcuMemory?.vars ?? {});
+                return (
+                  <div className="h-24 grid grid-cols-3 gap-2">
+                    <div className="col-span-2 overflow-y-auto rounded border border-[var(--fs-border-strong)] bg-[#080d15] px-2 py-1 font-mono text-[10px] space-y-0.5">
+                      {disasm.length === 0 ? (
+                        <div className="text-slate-500">Compile firmware to inspect IR instructions.</div>
+                      ) : (
+                        disasm.map((row, i) => {
+                          const isCurrent = row.segment === activeSeg && row.index === activePc;
+                          return (
+                            <div
+                              key={`${row.segment}_${row.index}_${i}`}
+                              className={`flex items-center justify-between gap-2 px-1 rounded ${
+                                isCurrent ? 'bg-cyan-500/20 text-cyan-200 font-semibold' : 'text-slate-300'
+                              }`}
+                            >
+                              <span className="truncate">
+                                {row.segment[0]}[{String(row.index).padStart(2, '0')}] {row.text}
+                              </span>
+                              <span className="text-slate-500 shrink-0">{row.cycles}c</span>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                    <div className="overflow-y-auto rounded border border-[var(--fs-border-strong)] bg-[#080d15] px-2 py-1 font-mono text-[10px] space-y-0.5">
+                      <div className="text-slate-400 uppercase text-[9px] pb-0.5 border-b border-slate-800">
+                        SRAM Vars
+                      </div>
+                      {vars.length === 0 ? (
+                        <div className="text-slate-600">No vars</div>
+                      ) : (
+                        vars.map(([k, v]) => (
+                          <div key={k} className="flex items-center justify-between gap-1 text-slate-200">
+                            <span className="truncate text-slate-400">{k}</span>
+                            <span className="truncate text-amber-300">{String(v)}</span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                );
+              })()
+            )}
           </div>
         </div>
       </div>

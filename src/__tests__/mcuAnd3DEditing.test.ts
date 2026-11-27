@@ -1,21 +1,31 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { executeMcuStep, MCU_BOARD_SPECS } from '../engine/mcuEngine';
+import { executeMcuStep, isMcuBoardType, MCU_BOARD_SPECS, McuBoardType } from '../engine/mcuEngine';
 import { compileMcuFirmware, MCU_SKETCH_PRESETS } from '../engine/mcuFirmwareCompiler';
+import {
+  McuCycleCoordinator,
+  McuCycleInstanceSnapshot,
+  applyFirmwarePatch,
+} from '../engine/mcuCycleSimulator';
+import { McuWorkerEvent, createMcuWorkerRuntime } from '../engine/mcuCycleWorker';
 import { FluidSimEngine } from '../engine/simulation';
 import { validateCircuit } from '../engine/validator';
 import { validateCircuitData } from '../core/validation/circuitSchema';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
+  buildComponentAssembly3D,
   schematicToWorldXZ,
   worldXZToSchematicXY,
   WORLD_SCALE,
 } from '../components/digitalTwin/componentBuilders';
+import { getComponentPortMap3D } from '../components/digitalTwin/portMapping';
+import { TwinMaterialLibrary } from '../components/digitalTwin/materials';
 import {
   computeAssemblyStructureKey,
   computeCadStructureKey,
 } from '../components/digitalTwin/DigitalTwinView';
 import { ImportedCadModel } from '../core/cad/types';
-import { SYMBOL_MAP } from '../symbols/catalog';
+import { MCU_TYPES, SYMBOL_MAP } from '../symbols/catalog';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
 
 function makeComp(
@@ -492,4 +502,488 @@ describe('Editable LED Systems (Vf, Rated mA, Blink Mode & Overcurrent)', () => 
     expect(k1).not.toBe(k2);
   });
 });
+
+function createHeadlessMaterials(): TwinMaterialLibrary {
+  const std = () => new THREE.MeshStandardMaterial();
+  const phys = new THREE.MeshPhysicalMaterial();
+  const line = new THREE.LineBasicMaterial();
+  const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  return {
+    anodizedAluminum: std(),
+    castIron: std(),
+    darkSteel: std(),
+    hardChrome: std(),
+    hydraulicBlue: std(),
+    safetyAmber: std(),
+    brassFitting: std(),
+    pneumaticCollet: std(),
+    terminalRed: std(),
+    terminalBlack: std(),
+    sinteredBronze: std(),
+    matteRubber: std(),
+    polycarbonateGlass: phys,
+    hydraulicOil: std(),
+    dinRailBody: std(),
+    selectionAccent: std(),
+    collisionAccent: std(),
+    collisionWireMat: line,
+    collisionMarkerMat: std(),
+    workbenchTop: std(),
+    gaugeDialTex: dummyTex as unknown as THREE.CanvasTexture,
+    workbenchTex: dummyTex as unknown as THREE.CanvasTexture,
+    dispose: () => {},
+  };
+}
+
+const NEW_HARDWARE_MCUS: readonly McuBoardType[] = [
+  'esp32_s3',
+  'esp8266_nodemcu',
+  'stm32_bluepill',
+  'arduino_nano',
+  'arduino_mega',
+  'atmega8',
+  'atmega32',
+  'rpi_pico',
+];
+
+describe('Expanded Real Hardware MCUs & AVR Bare-Chip ICs', () => {
+  it('registers all 11 boards in catalog, specs, and presets and compiles every preset within memory limits', () => {
+    const allBoards = Object.keys(MCU_BOARD_SPECS) as McuBoardType[];
+    expect(allBoards).toHaveLength(11);
+    for (const board of allBoards) {
+      expect(isMcuBoardType(board)).toBe(true);
+      expect(MCU_TYPES.has(board)).toBe(true);
+      expect(SYMBOL_MAP[board]).toBeDefined();
+      expect(SYMBOL_MAP[board].category).toBe('Microcontrollers');
+
+      const presets = MCU_SKETCH_PRESETS[board];
+      expect(presets.length).toBeGreaterThanOrEqual(2);
+      for (const preset of presets) {
+        const compiled = compileMcuFirmware(preset.code, board);
+        expect(compiled.ok, `${board} preset "${preset.label}" failed to compile`).toBe(true);
+        expect(compiled.errors).toHaveLength(0);
+        expect(compiled.programBytes).toBeGreaterThan(0);
+        expect(compiled.programBytes).toBeLessThanOrEqual(compiled.maxFlashBytes);
+        expect(compiled.sramBytes).toBeLessThanOrEqual(compiled.maxSramBytes);
+      }
+    }
+  });
+
+  it('powers ATmega8 via VCC/GND (5V) and executes C++ firmware to drive a 5V LED load', () => {
+    const code = `
+void setup() {
+  pinMode(PD2, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB5, OUTPUT);
+}
+void loop() {
+  if (digitalRead(PD2)) {
+    digitalWrite(PB0, HIGH);
+    digitalWrite(PB5, HIGH);
+  } else {
+    digitalWrite(PB0, LOW);
+    digitalWrite(PB5, LOW);
+  }
+}
+`;
+    const mcu = makeComp('avr8', 'atmega8', {
+      properties: {
+        mode: 'firmware',
+        auto_power: true,
+        uploaded_firmware: code,
+        firmware_revision: 2,
+      },
+    });
+    const sw = makeComp('sw_avr8', 'switch_toggle', { properties: { actuated: true } });
+    const led = makeComp('led_avr8', 'led_indicator', {
+      properties: { vf: 2.0, resistance: 220, max_current_ma: 25, color: 'amber' },
+    });
+
+    const conns = [
+      makeConn('c1', 'avr8', 'VCC', 'sw_avr8', '1'),
+      makeConn('c2', 'sw_avr8', '2', 'avr8', 'PD2'),
+      makeConn('c3', 'avr8', 'PB0', 'led_avr8', 'A'),
+      makeConn('c4', 'led_avr8', 'K', 'avr8', 'GND'),
+    ];
+
+    const engine = new FluidSimEngine();
+    const snap = engine.step([mcu, sw, led], conns);
+
+    expect(snap.componentStates.avr8.energized).toBe(true);
+    expect(snap.componentStates.avr8.plcInputs?.PD2).toBe(true);
+    expect(snap.componentStates.avr8.plcOutputs?.PB0).toBe(true);
+    expect(snap.componentStates.avr8.plcOutputs?.PB5).toBe(true);
+    expect(snap.componentStates.led_avr8.energized).toBe(true);
+    expect(snap.componentStates.led_avr8.voltage).toBeCloseTo(5, 1);
+  });
+
+  it('powers ATmega32 via VCC/GND (5V) and drives a relay coil from PB0', () => {
+    const mcu = makeComp('avr32', 'atmega32', {
+      properties: {
+        mode: 'follow',
+        auto_power: true,
+      },
+    });
+    const sw = makeComp('sw_avr32', 'switch_toggle', { properties: { actuated: true } });
+    const relay = makeComp('k_avr32', 'relay', { properties: { tag: 'K_AVR', resistance: 120 } });
+
+    const conns = [
+      makeConn('c1', 'avr32', 'VCC', 'sw_avr32', '1'),
+      makeConn('c2', 'sw_avr32', '2', 'avr32', 'PA0'),
+      makeConn('c3', 'avr32', 'PB0', 'k_avr32', 'A1'),
+      makeConn('c4', 'k_avr32', 'A2', 'avr32', 'GND'),
+    ];
+
+    const engine = new FluidSimEngine();
+    const snap = engine.step([mcu, sw, relay], conns);
+
+    expect(snap.componentStates.avr32.energized).toBe(true);
+    expect(snap.componentStates.avr32.plcInputs?.PA0).toBe(true);
+    expect(snap.componentStates.avr32.plcOutputs?.PB0).toBe(true);
+    expect(snap.componentStates.k_avr32.energized).toBe(true);
+    expect(snap.componentStates.k_avr32.voltage).toBeCloseTo(5, 1);
+  });
+
+  it('verifies 3.3V and 5V GPIO execution and pin aliases across ESP32-S3, ESP8266, STM32 Blue Pill, Nano, Mega, and Pico', () => {
+    const cases: Array<{
+      board: McuBoardType;
+      inPin: string;
+      outPin: string;
+      expectedV: number;
+      code: string;
+    }> = [
+      {
+        board: 'esp32_s3',
+        inPin: 'GPIO1',
+        outPin: 'GPIO48',
+        expectedV: 3.3,
+        code: 'void setup(){pinMode(GPIO1,INPUT);pinMode(RGB_BUILTIN,OUTPUT);} void loop(){digitalWrite(RGB_BUILTIN, digitalRead(GPIO1));}',
+      },
+      {
+        board: 'esp8266_nodemcu',
+        inPin: 'D1',
+        outPin: 'D6',
+        expectedV: 3.3,
+        code: 'void setup(){pinMode(D1,INPUT);pinMode(D6,OUTPUT);} void loop(){digitalWrite(D6, digitalRead(D1));}',
+      },
+      {
+        board: 'stm32_bluepill',
+        inPin: 'PA0',
+        outPin: 'PB0',
+        expectedV: 3.3,
+        code: 'void setup(){pinMode(PA0,INPUT);pinMode(PB0,OUTPUT);} void loop(){digitalWrite(PB0, digitalRead(PA0));}',
+      },
+      {
+        board: 'arduino_nano',
+        inPin: 'D2',
+        outPin: 'D6',
+        expectedV: 5,
+        code: 'void setup(){pinMode(D2,INPUT);pinMode(D6,OUTPUT);} void loop(){digitalWrite(D6, digitalRead(D2));}',
+      },
+      {
+        board: 'arduino_mega',
+        inPin: 'D22',
+        outPin: 'D44',
+        expectedV: 5,
+        code: 'void setup(){pinMode(D22,INPUT);pinMode(D44,OUTPUT);} void loop(){digitalWrite(D44, digitalRead(D22));}',
+      },
+      {
+        board: 'rpi_pico',
+        inPin: 'GP2',
+        outPin: 'GP25',
+        expectedV: 3.3,
+        code: 'void setup(){pinMode(GP2,INPUT);pinMode(LED_BUILTIN,OUTPUT);} void loop(){digitalWrite(LED_BUILTIN, digitalRead(GP2));}',
+      },
+    ];
+
+    for (const c of cases) {
+      expect(MCU_BOARD_SPECS[c.board].logicVoltage).toBe(c.expectedV);
+      const mem = executeMcuStep({
+        boardType: c.board,
+        mode: 'firmware',
+        program: '',
+        uploadedFirmware: c.code,
+        firmwareRevision: 1,
+        delayS: 1,
+        blinkHz: 1,
+        inputVoltages: { [c.inPin]: c.expectedV },
+        dt: 0.02,
+        simTimeSec: 0.02,
+        powered: true,
+        advanceState: true,
+      });
+      expect(mem.firmwareErrors ?? []).toHaveLength(0);
+      expect(mem.inputs[c.inPin]).toBe(true);
+      expect(mem.outputs[c.outPin]).toBe(true);
+    }
+  });
+
+  it('builds 3D port maps and 3D hardware assemblies cleanly for every new MCU board', () => {
+    const mats = createHeadlessMaterials();
+    for (const board of NEW_HARDWARE_MCUS) {
+      const comp = makeComp(`m_${board}`, board);
+      const portMap = getComponentPortMap3D(comp);
+      const def = SYMBOL_MAP[board];
+      expect(portMap.portList).toHaveLength(def.ports.length);
+
+      const rig = buildComponentAssembly3D(comp, 0, 0, mats);
+      expect(rig.root.children.length).toBeGreaterThan(2);
+      expect(rig.compType).toBe(board);
+      expect(rig.statusLedMat).toBeDefined();
+      expect(rig.plcInputLedMats).toBeDefined();
+      expect(rig.plcOutputLedMats).toBeDefined();
+    }
+  });
+});
+
+describe('Parallel MCU Instruction-Cycle Simulator & Live Firmware Patching', () => {
+  it('tracks instruction cycles, PC, architecture cycle costs, single-instruction step, and halt/resume', () => {
+    const code = `
+int counter = 0;
+void setup() {
+  pinMode(D8, OUTPUT);
+}
+void loop() {
+  counter++;
+  digitalWrite(D8, HIGH);
+  delay(100);
+}
+`;
+    const coord = new McuCycleCoordinator();
+    const initial = coord.syncBoard({
+      id: 'uno_dbg',
+      boardType: 'mcu_arduino',
+      firmware: code,
+      revision: 1,
+      patchMode: 'reboot',
+      autoPower: true,
+    });
+
+    expect(initial.disassembly.length).toBeGreaterThanOrEqual(4);
+    expect(initial.cycleCount).toBe(0);
+    expect(initial.instructionCount).toBe(0);
+
+    // Step 1: SETUP[0] int counter = 0
+    const s1 = coord.stepSingleInstruction('uno_dbg', 20)!;
+    expect(s1.instructionCount).toBe(1);
+    expect(s1.cycleCount).toBeGreaterThan(0);
+    expect(s1.outputs.D8).toBe(false);
+
+    // Step 2: SETUP[1] pinMode(D8, OUTPUT)
+    const s2 = coord.stepSingleInstruction('uno_dbg', 20)!;
+    expect(s2.instructionCount).toBe(2);
+    expect(s2.pinModes.D8).toBe('OUTPUT');
+
+    // Step 3: completes setup boundary -> advances into LOOP and increments counter
+    let cur = s2;
+    for (let i = 0; i < 4 && !cur.outputs.D8; i++) {
+      cur = coord.stepSingleInstruction('uno_dbg', 20)!;
+    }
+    expect(cur.segment).toBe('LOOP');
+    expect(cur.vars.counter).toBe(1);
+    expect(cur.outputs.D8).toBe(true);
+
+    // Halt CPU core: stepAll freezes cycleCount and preserves D8 = true
+    const haltedSnap = coord.setHalted('uno_dbg', true)!;
+    expect(haltedSnap.phase).toBe('HALTED');
+    const frozenCycles = haltedSnap.cycleCount;
+
+    const afterHaltedTick = coord.stepAll(
+      { uno_dbg: { inputVoltages: {}, powered: true } },
+      0.02,
+      40
+    );
+    expect(afterHaltedTick.uno_dbg.phase).toBe('HALTED');
+    expect(afterHaltedTick.uno_dbg.cycleCount).toBe(frozenCycles);
+    expect(afterHaltedTick.uno_dbg.outputs.D8).toBe(true);
+
+    // Resume CPU core: cycleCount continues advancing
+    coord.setHalted('uno_dbg', false);
+    const afterResume = coord.stepAll(
+      { uno_dbg: { inputVoltages: {}, powered: true } },
+      0.02,
+      60
+    );
+    expect(afterResume.uno_dbg.cycleCount).toBeGreaterThan(frozenCycles);
+  });
+
+  it('supports hot-patching firmware live while preserving SRAM vars vs reboot flashing', () => {
+    const baseCode = `
+#define OUT_A D8
+#define OUT_B D9
+int cycleCounter = 10;
+void setup() {
+  pinMode(OUT_A, OUTPUT);
+  pinMode(OUT_B, OUTPUT);
+}
+void loop() {
+  cycleCounter++;
+  digitalWrite(OUT_A, HIGH);
+  digitalWrite(OUT_B, LOW);
+}
+`;
+    const coord = new McuCycleCoordinator();
+    coord.syncBoard({
+      id: 'uno_patch',
+      boardType: 'mcu_arduino',
+      firmware: baseCode,
+      revision: 1,
+      autoPower: true,
+    });
+
+    const step1 = coord.stepAll(
+      { uno_patch: { inputVoltages: {}, powered: true } },
+      0.02,
+      20
+    );
+    const varBeforePatch = Number(step1.uno_patch.vars.cycleCounter ?? 0);
+    expect(varBeforePatch).toBeGreaterThan(10);
+    expect(step1.uno_patch.outputs.D8).toBe(true);
+    expect(step1.uno_patch.outputs.D9).toBe(false);
+
+    // Hot-patch: flip OUT_A LOW and OUT_B HIGH without losing cycleCounter SRAM state
+    const { snapshot: patchedSnap, patchResult } = coord.applyPatch(
+      'uno_patch',
+      {
+        mode: 'replace',
+        replacements: [
+          { search: 'digitalWrite(OUT_A, HIGH);', replace: 'digitalWrite(OUT_A, LOW);' },
+          { search: 'digitalWrite(OUT_B, LOW);', replace: 'digitalWrite(OUT_B, HIGH);' },
+        ],
+      },
+      2,
+      'hot'
+    );
+    expect(patchResult?.compileResult.ok).toBe(true);
+    expect(patchedSnap?.revision).toBe(2);
+    expect(patchedSnap?.patchMode).toBe('hot');
+
+    const stepAfterHot = coord.stepAll(
+      { uno_patch: { inputVoltages: {}, powered: true } },
+      0.02,
+      40
+    );
+    expect(Number(stepAfterHot.uno_patch.vars.cycleCounter)).toBeGreaterThan(varBeforePatch);
+    expect(stepAfterHot.uno_patch.outputs.D8).toBe(false);
+    expect(stepAfterHot.uno_patch.outputs.D9).toBe(true);
+
+    // Apply #define patch via helper and reboot-flash -> resets cycleCounter back to 10 + loop increments
+    const defPatch = applyFirmwarePatch(
+      baseCode,
+      { mode: 'defines', defines: { OUT_B: 'D10' } },
+      'mcu_arduino'
+    );
+    expect(defPatch.compileResult.ok).toBe(true);
+    expect(defPatch.patchedCode).toContain('#define OUT_B D10');
+  });
+
+  it('runs the parallel worker runtime alongside FluidSimEngine and propagates patched logic to connected circuit loads', () => {
+    const events: McuWorkerEvent[] = [];
+    let latestSnapshots: Record<string, McuCycleInstanceSnapshot> = {};
+    const worker = createMcuWorkerRuntime((ev) => {
+      events.push(ev);
+      if (ev.type === 'CYCLE_SNAPSHOT') {
+        latestSnapshots = ev.snapshots;
+      }
+    });
+
+    const initialCode = `
+void setup() {
+  pinMode(D2, INPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+}
+void loop() {
+  digitalWrite(D8, digitalRead(D2));
+  digitalWrite(D9, LOW);
+}
+`;
+    const mcu = makeComp('uno_par', 'mcu_arduino', {
+      properties: {
+        mode: 'firmware',
+        auto_power: true,
+        uploaded_firmware: initialCode,
+        firmware_revision: 1,
+      },
+    });
+    const sw = makeComp('sw_par', 'switch_toggle', { properties: { actuated: true } });
+    const led8 = makeComp('led8', 'led_indicator', {
+      properties: { vf: 2.0, resistance: 220, max_current_ma: 25 },
+    });
+    const led9 = makeComp('led9', 'led_indicator', {
+      properties: { vf: 2.0, resistance: 220, max_current_ma: 25 },
+    });
+    const conns = [
+      makeConn('c1', 'uno_par', '5V', 'sw_par', '1'),
+      makeConn('c2', 'sw_par', '2', 'uno_par', 'D2'),
+      makeConn('c3', 'uno_par', 'D8', 'led8', 'A'),
+      makeConn('c4', 'led8', 'K', 'uno_par', 'GND'),
+      makeConn('c5', 'uno_par', 'D9', 'led9', 'A'),
+      makeConn('c6', 'led9', 'K', 'uno_par', 'GND'),
+    ];
+
+    worker.handleCommand({
+      type: 'SYNC_SYSTEM',
+      boards: [
+        {
+          id: 'uno_par',
+          boardType: 'mcu_arduino',
+          firmware: initialCode,
+          revision: 1,
+          autoPower: true,
+        },
+      ],
+    });
+    worker.handleCommand({
+      type: 'STEP_TICK',
+      dtSec: 0.02,
+      simTimeMs: 20,
+      inputsByMcu: { uno_par: { inputVoltages: { D2: 5 }, powered: true } },
+    });
+
+    const engine = new FluidSimEngine();
+    const snap1 = engine.step([mcu, sw, led8, led9], conns, latestSnapshots);
+    expect(snap1.componentStates.led8.energized).toBe(true);
+    expect(snap1.componentStates.led9.energized).toBe(false);
+    expect((snap1.componentStates.uno_par.mcuMemory?.cycleCount ?? 0)).toBeGreaterThan(0);
+
+    // Upload a live hot-patch to the parallel worker that swaps output from D8 to D9
+    const patchedCode = initialCode
+      .replace('digitalWrite(D8, digitalRead(D2));', 'digitalWrite(D8, LOW);')
+      .replace('digitalWrite(D9, LOW);', 'digitalWrite(D9, digitalRead(D2));');
+
+    worker.handleCommand({
+      type: 'APPLY_PATCH',
+      mcuId: 'uno_par',
+      patch: { mode: 'full', fullCode: patchedCode },
+      revision: 2,
+      patchMode: 'hot',
+    });
+    worker.handleCommand({
+      type: 'STEP_TICK',
+      dtSec: 0.02,
+      simTimeMs: 40,
+      inputsByMcu: { uno_par: { inputVoltages: { D2: 5 }, powered: true } },
+    });
+
+    const mcuPatched = {
+      ...mcu,
+      properties: {
+        ...mcu.properties,
+        uploaded_firmware: patchedCode,
+        firmware_revision: 2,
+        patch_mode: 'hot',
+      },
+    };
+    const snap2 = engine.syncExternalMcu([mcuPatched, sw, led8, led9], conns, latestSnapshots);
+    expect(snap2.componentStates.uno_par.plcOutputs?.D8).toBe(false);
+    expect(snap2.componentStates.uno_par.plcOutputs?.D9).toBe(true);
+    expect(snap2.componentStates.led8.energized).toBe(false);
+    expect(snap2.componentStates.led9.energized).toBe(true);
+    expect(events.some((e) => e.type === 'PATCH_APPLIED' && e.compileOk)).toBe(true);
+    worker.dispose();
+  });
+});
+
+
 

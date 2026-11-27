@@ -49,9 +49,11 @@ export interface McuCompileResult {
   program: CompiledMcuProgram | null;
 }
 
-interface BoardCompilerProfile {
+export interface BoardCompilerProfile {
   maxFlashBytes: number;
   maxSramBytes: number;
+  baseRuntimeBytes: number;
+  baseSramBytes: number;
   adcMax: number;
   logicVoltage: number;
   logicHighThresholdV: number;
@@ -61,10 +63,12 @@ interface BoardCompilerProfile {
   pinAliases: Record<string, string>;
 }
 
-const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
+export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
   mcu_arduino: {
     maxFlashBytes: 32256,
     maxSramBytes: 2048,
+    baseRuntimeBytes: 1140,
+    baseSramBytes: 184,
     adcMax: 1023,
     logicVoltage: 5,
     logicHighThresholdV: 2.5,
@@ -97,9 +101,161 @@ const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
       LED_BUILTIN: 'D13',
     },
   },
+  arduino_nano: {
+    maxFlashBytes: 30720,
+    maxSramBytes: 2048,
+    baseRuntimeBytes: 1140,
+    baseSramBytes: 184,
+    adcMax: 1023,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
+    pinAliases: {
+      D2: 'D2',
+      '2': 'D2',
+      D3: 'D3',
+      '3': 'D3',
+      A0: 'A0',
+      '14': 'A0',
+      A1: 'A1',
+      '15': 'A1',
+      D6: 'D6',
+      '6': 'D6',
+      D9: 'D9',
+      '9': 'D9',
+      D10: 'D10',
+      '10': 'D10',
+      D11: 'D11',
+      '11': 'D11',
+      D13: 'D13',
+      '13': 'D13',
+      LED_BUILTIN: 'D13',
+    },
+  },
+  arduino_mega: {
+    maxFlashBytes: 253952,
+    maxSramBytes: 8192,
+    baseRuntimeBytes: 1480,
+    baseSramBytes: 240,
+    adcMax: 1023,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'D22', 'A0'],
+    outputPins: ['D8', 'D9', 'D44', 'D46', 'D13'],
+    pinAliases: {
+      D2: 'D2',
+      '2': 'D2',
+      D3: 'D3',
+      '3': 'D3',
+      D22: 'D22',
+      '22': 'D22',
+      A0: 'A0',
+      '54': 'A0',
+      D8: 'D8',
+      '8': 'D8',
+      D9: 'D9',
+      '9': 'D9',
+      D44: 'D44',
+      '44': 'D44',
+      D46: 'D46',
+      '46': 'D46',
+      D13: 'D13',
+      '13': 'D13',
+      LED_BUILTIN: 'D13',
+    },
+  },
+  atmega8: {
+    maxFlashBytes: 8192,
+    maxSramBytes: 1024,
+    baseRuntimeBytes: 520,
+    baseSramBytes: 64,
+    adcMax: 1023,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'PB5',
+    inputPins: ['PD2', 'PD3', 'PD4', 'PC0'],
+    outputPins: ['PB0', 'PB1', 'PB2', 'PB3', 'PB5'],
+    pinAliases: {
+      PD2: 'PD2',
+      INT0: 'PD2',
+      D2: 'PD2',
+      '2': 'PD2',
+      PD3: 'PD3',
+      INT1: 'PD3',
+      D3: 'PD3',
+      '3': 'PD3',
+      PD4: 'PD4',
+      D4: 'PD4',
+      '4': 'PD4',
+      PC0: 'PC0',
+      A0: 'PC0',
+      PB0: 'PB0',
+      D8: 'PB0',
+      '8': 'PB0',
+      PB1: 'PB1',
+      OC1A: 'PB1',
+      D9: 'PB1',
+      '9': 'PB1',
+      PB2: 'PB2',
+      OC1B: 'PB2',
+      D10: 'PB2',
+      '10': 'PB2',
+      PB3: 'PB3',
+      OC2: 'PB3',
+      D11: 'PB3',
+      '11': 'PB3',
+      PB5: 'PB5',
+      D13: 'PB5',
+      '13': 'PB5',
+      LED_BUILTIN: 'PB5',
+    },
+  },
+  atmega32: {
+    maxFlashBytes: 32768,
+    maxSramBytes: 2048,
+    baseRuntimeBytes: 640,
+    baseSramBytes: 96,
+    adcMax: 1023,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'PD7',
+    inputPins: ['PA0', 'PA1', 'PD2', 'PD3'],
+    outputPins: ['PB0', 'PB1', 'PC0', 'PC1', 'PD7'],
+    pinAliases: {
+      PA0: 'PA0',
+      A0: 'PA0',
+      '0': 'PA0',
+      PA1: 'PA1',
+      A1: 'PA1',
+      '1': 'PA1',
+      PD2: 'PD2',
+      INT0: 'PD2',
+      '2': 'PD2',
+      PD3: 'PD3',
+      INT1: 'PD3',
+      '3': 'PD3',
+      PB0: 'PB0',
+      '8': 'PB0',
+      PB1: 'PB1',
+      '9': 'PB1',
+      PC0: 'PC0',
+      '16': 'PC0',
+      PC1: 'PC1',
+      '17': 'PC1',
+      PD7: 'PD7',
+      OC2: 'PD7',
+      '7': 'PD7',
+      LED_BUILTIN: 'PD7',
+    },
+  },
   esp32_devkit: {
     maxFlashBytes: 1310720,
     maxSramBytes: 327680,
+    baseRuntimeBytes: 18640,
+    baseSramBytes: 1024,
     adcMax: 4095,
     logicVoltage: 3.3,
     logicHighThresholdV: 1.8,
@@ -132,9 +288,90 @@ const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
       LED_BUILTIN: 'GPIO2',
     },
   },
+  esp32_s3: {
+    maxFlashBytes: 3145728,
+    maxSramBytes: 524288,
+    baseRuntimeBytes: 21400,
+    baseSramBytes: 2048,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'GPIO48',
+    inputPins: ['GPIO1', 'GPIO2', 'GPIO4', 'GPIO5'],
+    outputPins: ['GPIO10', 'GPIO11', 'GPIO12', 'GPIO13', 'GPIO48'],
+    pinAliases: {
+      GPIO1: 'GPIO1',
+      '1': 'GPIO1',
+      A0: 'GPIO1',
+      GPIO2: 'GPIO2',
+      '2': 'GPIO2',
+      A1: 'GPIO2',
+      GPIO4: 'GPIO4',
+      '4': 'GPIO4',
+      A2: 'GPIO4',
+      GPIO5: 'GPIO5',
+      '5': 'GPIO5',
+      A3: 'GPIO5',
+      GPIO10: 'GPIO10',
+      '10': 'GPIO10',
+      GPIO11: 'GPIO11',
+      '11': 'GPIO11',
+      GPIO12: 'GPIO12',
+      '12': 'GPIO12',
+      GPIO13: 'GPIO13',
+      '13': 'GPIO13',
+      GPIO48: 'GPIO48',
+      '48': 'GPIO48',
+      RGB_BUILTIN: 'GPIO48',
+      LED_BUILTIN: 'GPIO48',
+    },
+  },
+  esp8266_nodemcu: {
+    maxFlashBytes: 1044464,
+    maxSramBytes: 81920,
+    baseRuntimeBytes: 16400,
+    baseSramBytes: 2048,
+    adcMax: 1023,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'D4',
+    inputPins: ['D1', 'D2', 'D5', 'A0'],
+    outputPins: ['D6', 'D7', 'D8', 'D0', 'D4'],
+    pinAliases: {
+      D1: 'D1',
+      GPIO5: 'D1',
+      '5': 'D1',
+      D2: 'D2',
+      GPIO4: 'D2',
+      '4': 'D2',
+      D5: 'D5',
+      GPIO14: 'D5',
+      '14': 'D5',
+      A0: 'A0',
+      ADC0: 'A0',
+      D6: 'D6',
+      GPIO12: 'D6',
+      '12': 'D6',
+      D7: 'D7',
+      GPIO13: 'D7',
+      '13': 'D7',
+      D8: 'D8',
+      GPIO15: 'D8',
+      '15': 'D8',
+      D0: 'D0',
+      GPIO16: 'D0',
+      '16': 'D0',
+      D4: 'D4',
+      GPIO2: 'D4',
+      '2': 'D4',
+      LED_BUILTIN: 'D4',
+    },
+  },
   stm32_nucleo: {
     maxFlashBytes: 524288,
     maxSramBytes: 131072,
+    baseRuntimeBytes: 4280,
+    baseSramBytes: 1024,
     adcMax: 4095,
     logicVoltage: 3.3,
     logicHighThresholdV: 1.8,
@@ -171,6 +408,76 @@ const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
       '13': 'PC13',
       LED_BUILTIN: 'PC13',
       USER_LED: 'PC13',
+    },
+  },
+  stm32_bluepill: {
+    maxFlashBytes: 65536,
+    maxSramBytes: 20480,
+    baseRuntimeBytes: 3120,
+    baseSramBytes: 512,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'PC13',
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PB0', 'PB1', 'PB10', 'PB11', 'PC13'],
+    pinAliases: {
+      PA0: 'PA0',
+      A0: 'PA0',
+      '0': 'PA0',
+      PA1: 'PA1',
+      A1: 'PA1',
+      '1': 'PA1',
+      PA2: 'PA2',
+      A2: 'PA2',
+      '2': 'PA2',
+      PA3: 'PA3',
+      A3: 'PA3',
+      '3': 'PA3',
+      PB0: 'PB0',
+      PB1: 'PB1',
+      PB10: 'PB10',
+      '10': 'PB10',
+      PB11: 'PB11',
+      '11': 'PB11',
+      PC13: 'PC13',
+      '13': 'PC13',
+      LED_BUILTIN: 'PC13',
+    },
+  },
+  rpi_pico: {
+    maxFlashBytes: 2097152,
+    maxSramBytes: 264192,
+    baseRuntimeBytes: 5400,
+    baseSramBytes: 1024,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'GP25',
+    inputPins: ['GP2', 'GP3', 'GP4', 'GP26'],
+    outputPins: ['GP14', 'GP15', 'GP16', 'GP17', 'GP25'],
+    pinAliases: {
+      GP2: 'GP2',
+      '2': 'GP2',
+      GP3: 'GP3',
+      '3': 'GP3',
+      GP4: 'GP4',
+      '4': 'GP4',
+      GP26: 'GP26',
+      '26': 'GP26',
+      A0: 'GP26',
+      ADC0: 'GP26',
+      GP14: 'GP14',
+      '14': 'GP14',
+      GP15: 'GP15',
+      '15': 'GP15',
+      GP16: 'GP16',
+      '16': 'GP16',
+      GP17: 'GP17',
+      '17': 'GP17',
+      GP25: 'GP25',
+      '25': 'GP25',
+      LED_BUILTIN: 'GP25',
     },
   },
 };
@@ -418,6 +725,418 @@ void loop() {
 }`,
     },
   ],
+  esp8266_nodemcu: [
+    {
+      id: 'esp8266_relay_blink',
+      label: 'ESP8266 NodeMCU Relay & D4 Blink',
+      description: 'Drives D6/D7 relay outputs from D1/D2 inputs and blinks ESP-12E D4 LED',
+      filename: 'esp8266_nodemcu.ino',
+      code: `// ESP8266 NodeMCU (ESP-12E) — Relay & Telemetry Loop
+#define BTN_IN D1
+#define RELAY_A D6
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(BTN_IN, INPUT);
+  pinMode(D2, INPUT);
+  pinMode(RELAY_A, OUTPUT);
+  pinMode(D7, OUTPUT);
+  pinMode(D4, OUTPUT);
+  Serial.println("ESP8266 L106 Boot OK @ 80MHz");
+}
+
+void loop() {
+  if (digitalRead(BTN_IN) == HIGH) {
+    digitalWrite(RELAY_A, HIGH);
+    digitalWrite(D7, digitalRead(D2));
+    digitalWrite(D4, HIGH);
+    Serial.println("ESP8266 D6 ACTIVE");
+    delay(300);
+  } else {
+    digitalWrite(RELAY_A, LOW);
+    digitalWrite(D7, LOW);
+    digitalWrite(D4, !digitalRead(D4));
+    delay(500);
+  }
+}`,
+    },
+    {
+      id: 'esp8266_adc_pwm',
+      label: 'ESP8266 A0 Analog to D6 PWM',
+      description: 'Scales 10-bit A0 ADC reading into D6 PWM drive',
+      filename: 'esp8266_adc_pwm.ino',
+      code: `// ESP8266 10-bit ADC (A0) -> PWM (D6)
+void setup() {
+  Serial.begin(115200);
+  pinMode(A0, INPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D4, OUTPUT);
+}
+
+void loop() {
+  int raw = analogRead(A0);
+  int duty = map(raw, 0, 1023, 0, 255);
+  analogWrite(D6, duty);
+  digitalWrite(D4, duty > 128);
+  Serial.print("A0=");
+  Serial.println(raw);
+  delay(200);
+}`,
+    },
+  ],
+  esp32_s3: [
+    {
+      id: 'esp32_s3_dual_ctrl',
+      label: 'ESP32-S3 Dual-Core Sequencer',
+      description: 'Reads GPIO1/GPIO2 and drives GPIO10/GPIO11 + GPIO48 RGB indicator',
+      filename: 'esp32_s3_ctrl.ino',
+      code: `// ESP32-S3-DevKitC-1 — Xtensa LX7 Sequencer
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO1, INPUT);
+  pinMode(GPIO2, INPUT);
+  pinMode(GPIO10, OUTPUT);
+  pinMode(GPIO11, OUTPUT);
+  pinMode(GPIO48, OUTPUT);
+  Serial.println("ESP32-S3 LX7 Ready @ 240MHz");
+}
+
+void loop() {
+  bool run = digitalRead(GPIO1);
+  bool aux = digitalRead(GPIO2);
+  digitalWrite(GPIO10, run);
+  digitalWrite(GPIO11, run && aux);
+  digitalWrite(GPIO48, run || aux);
+  delay(250);
+}`,
+    },
+    {
+      id: 'esp32_s3_pwm',
+      label: 'ESP32-S3 12-bit ADC & LEDC PWM',
+      description: 'Reads GPIO4 12-bit ADC and drives GPIO12 PWM output',
+      filename: 'esp32_s3_pwm.ino',
+      code: `// ESP32-S3 12-bit ADC -> LEDC PWM
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO4, INPUT);
+  pinMode(GPIO12, OUTPUT);
+  pinMode(GPIO48, OUTPUT);
+}
+
+void loop() {
+  int val = analogRead(GPIO4);
+  int pwm = map(val, 0, 4095, 0, 255);
+  ledcWrite(GPIO12, pwm);
+  digitalWrite(GPIO48, pwm > 128);
+  delay(150);
+}`,
+    },
+  ],
+  arduino_nano: [
+    {
+      id: 'nano_blink_relay',
+      label: 'Arduino Nano Relay & D13 Blink',
+      description: 'Reads D2/D3 and sequences D6/D9 + onboard D13 LED',
+      filename: 'arduino_nano.ino',
+      code: `// Arduino Nano V3 (ATmega328P) — Compact Relay Controller
+void setup() {
+  Serial.begin(115200);
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(LED_BUILTIN, OUTPUT);
+  Serial.println("Arduino Nano V3 Ready");
+}
+
+void loop() {
+  if (digitalRead(D2) == HIGH) {
+    digitalWrite(D6, HIGH);
+    digitalWrite(D9, digitalRead(D3));
+    digitalWrite(LED_BUILTIN, HIGH);
+  } else {
+    digitalWrite(D6, LOW);
+    digitalWrite(D9, LOW);
+    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
+  }
+  delay(350);
+}`,
+    },
+    {
+      id: 'nano_pwm_ramp',
+      label: 'Arduino Nano A0 ADC to D9 PWM',
+      description: 'Reads A0 analog voltage and outputs D9 PWM',
+      filename: 'nano_adc_pwm.ino',
+      code: `// Arduino Nano A0 -> D9 PWM
+void setup() {
+  Serial.begin(9600);
+  pinMode(A0, INPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  int adc = analogRead(A0);
+  int pwm = map(adc, 0, 1023, 0, 255);
+  analogWrite(D9, pwm);
+  digitalWrite(D13, pwm > 128);
+  delay(150);
+}`,
+    },
+  ],
+  arduino_mega: [
+    {
+      id: 'mega_sequencer',
+      label: 'Arduino Mega 2560 Multi-Zone Sequencer',
+      description: 'Coordinates D2/D3/D22 inputs across D8/D9/D44/D46 + D13 LED',
+      filename: 'mega2560_seq.ino',
+      code: `// Arduino Mega 2560 (ATmega2560) — Multi-Channel Sequencer
+void setup() {
+  Serial.begin(115200);
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D22, INPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D44, OUTPUT);
+  pinMode(D13, OUTPUT);
+  Serial.println("ATmega2560 Boot OK");
+}
+
+void loop() {
+  digitalWrite(D8, digitalRead(D2));
+  digitalWrite(D9, digitalRead(D3));
+  digitalWrite(D44, digitalRead(D22));
+  digitalWrite(D13, digitalRead(D2) || digitalRead(D22));
+  delay(200);
+}`,
+    },
+    {
+      id: 'mega_pwm_drive',
+      label: 'Arduino Mega A0 Analog to D46 PWM',
+      description: 'Reads A0 10-bit ADC and drives D46 PWM output',
+      filename: 'mega2560_pwm.ino',
+      code: `// Arduino Mega 2560 A0 -> D46 PWM
+void setup() {
+  Serial.begin(115200);
+  pinMode(A0, INPUT);
+  pinMode(D46, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  int v = analogRead(A0);
+  int p = map(v, 0, 1023, 0, 255);
+  analogWrite(D46, p);
+  digitalWrite(D13, p > 128);
+  delay(150);
+}`,
+    },
+  ],
+  atmega8: [
+    {
+      id: 'atmega8_avr_io',
+      label: 'ATmega8A Bare-Chip Port B/D Control',
+      description: 'Reads PD2/PD3/PD4 and drives PB0/PB1/PB2 + PB5 indicator',
+      filename: 'atmega8_main.c',
+      code: `// ATmega8A (28-Pin DIP AVR @ 16MHz) — Port Control
+void setup() {
+  Serial.begin(9600);
+  pinMode(PD2, INPUT);
+  pinMode(PD3, INPUT);
+  pinMode(PD4, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PB2, OUTPUT);
+  pinMode(PB5, OUTPUT);
+  Serial.println("ATmega8A Ready");
+}
+
+void loop() {
+  bool in0 = digitalRead(PD2);
+  bool in1 = digitalRead(PD3);
+  digitalWrite(PB0, in0);
+  digitalWrite(PB1, in1);
+  digitalWrite(PB2, in0 && !digitalRead(PD4));
+  digitalWrite(PB5, in0 || in1);
+  delay(100);
+}`,
+    },
+    {
+      id: 'atmega8_oc1a_pwm',
+      label: 'ATmega8A PC0 ADC to PB1 (OC1A) PWM',
+      description: 'Reads PC0 (ADC0) and modulates PB1 (OC1A) PWM output',
+      filename: 'atmega8_pwm.c',
+      code: `// ATmega8A ADC0 (PC0) -> OC1A PWM (PB1)
+void setup() {
+  Serial.begin(9600);
+  pinMode(PC0, INPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PB5, OUTPUT);
+}
+
+void loop() {
+  int raw = analogRead(PC0);
+  int duty = map(raw, 0, 1023, 0, 255);
+  analogWrite(PB1, duty);
+  digitalWrite(PB5, duty > 128);
+  delay(150);
+}`,
+    },
+  ],
+  atmega32: [
+    {
+      id: 'atmega32_avr_io',
+      label: 'ATmega32A 40-Pin Industrial I/O',
+      description: 'Reads PA0/PA1/PD2/PD3 and sequences PB0/PB1/PC0/PC1 + PD7',
+      filename: 'atmega32_main.c',
+      code: `// ATmega32A (40-Pin DIP AVR @ 16MHz) — Port I/O Sequencer
+void setup() {
+  Serial.begin(9600);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PD2, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PC0, OUTPUT);
+  pinMode(PD7, OUTPUT);
+  Serial.println("ATmega32A Ready");
+}
+
+void loop() {
+  bool a0 = digitalRead(PA0);
+  bool a1 = digitalRead(PA1);
+  digitalWrite(PB0, a0);
+  digitalWrite(PB1, a1);
+  digitalWrite(PC0, a0 && digitalRead(PD2));
+  digitalWrite(PD7, a0 || a1);
+  delay(100);
+}`,
+    },
+    {
+      id: 'atmega32_adc_pwm',
+      label: 'ATmega32A PA0 ADC to PD7 (OC2) PWM',
+      description: 'Maps PA0 10-bit ADC value to PD7 PWM output',
+      filename: 'atmega32_pwm.c',
+      code: `// ATmega32A ADC0 (PA0) -> OC2 PWM (PD7)
+void setup() {
+  Serial.begin(9600);
+  pinMode(PA0, INPUT);
+  pinMode(PD7, OUTPUT);
+  pinMode(PB0, OUTPUT);
+}
+
+void loop() {
+  int raw = analogRead(PA0);
+  int duty = map(raw, 0, 1023, 0, 255);
+  analogWrite(PD7, duty);
+  digitalWrite(PB0, duty > 128);
+  delay(150);
+}`,
+    },
+  ],
+  rpi_pico: [
+    {
+      id: 'pico_gpio_ctrl',
+      label: 'Raspberry Pi Pico RP2040 I/O Loop',
+      description: 'Reads GP2/GP3/GP4 and drives GP14/GP15/GP16 + GP25 LED',
+      filename: 'pico_rp2040.cpp',
+      code: `// Raspberry Pi Pico (RP2040 @ 133MHz) — GPIO Sequencer
+void setup() {
+  Serial.begin(115200);
+  pinMode(GP2, INPUT);
+  pinMode(GP3, INPUT);
+  pinMode(GP4, INPUT);
+  pinMode(GP14, OUTPUT);
+  pinMode(GP15, OUTPUT);
+  pinMode(GP16, OUTPUT);
+  pinMode(GP25, OUTPUT);
+  Serial.println("RP2040 Cortex-M0+ Ready");
+}
+
+void loop() {
+  bool g2 = digitalRead(GP2);
+  bool g3 = digitalRead(GP3);
+  digitalWrite(GP14, g2);
+  digitalWrite(GP15, g3);
+  digitalWrite(GP16, g2 && !digitalRead(GP4));
+  digitalWrite(GP25, g2 || g3);
+  delay(200);
+}`,
+    },
+    {
+      id: 'pico_adc_pwm',
+      label: 'RP2040 GP26 (ADC0) to GP14 PWM',
+      description: 'Scales 12-bit GP26 ADC reading onto GP14 PWM output',
+      filename: 'pico_adc_pwm.cpp',
+      code: `// Raspberry Pi Pico GP26 (ADC0) -> GP14 PWM
+void setup() {
+  Serial.begin(115200);
+  pinMode(GP26, INPUT);
+  pinMode(GP14, OUTPUT);
+  pinMode(GP25, OUTPUT);
+}
+
+void loop() {
+  int adc = analogRead(GP26);
+  int pwm = map(adc, 0, 4095, 0, 255);
+  analogWrite(GP14, pwm);
+  digitalWrite(GP25, pwm > 128);
+  delay(150);
+}`,
+    },
+  ],
+  stm32_bluepill: [
+    {
+      id: 'bluepill_ctrl',
+      label: 'STM32F103C8T6 Blue Pill Control',
+      description: 'Reads PA0/PA1/PA2 and drives PB0/PB1/PB10 + PC13 LED',
+      filename: 'bluepill_ctrl.cpp',
+      code: `// STM32F103C8T6 Blue Pill (ARM Cortex-M3 @ 72MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PA2, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PB10, OUTPUT);
+  pinMode(PC13, OUTPUT);
+  Serial.println("STM32F103C8T6 Ready");
+}
+
+void loop() {
+  bool p0 = digitalRead(PA0);
+  bool p1 = digitalRead(PA1);
+  digitalWrite(PB0, p0);
+  digitalWrite(PB1, p1);
+  digitalWrite(PB10, p0 && !digitalRead(PA2));
+  digitalWrite(PC13, p0 || p1);
+  delay(200);
+}`,
+    },
+    {
+      id: 'bluepill_adc_pwm',
+      label: 'Blue Pill PA0 12-bit ADC to PB0 PWM',
+      description: 'Maps PA0 12-bit ADC onto PB0 PWM output',
+      filename: 'bluepill_pwm.cpp',
+      code: `// STM32F103C8T6 PA0 ADC -> PB0 PWM
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PC13, OUTPUT);
+}
+
+void loop() {
+  int raw = analogRead(PA0);
+  int pwm = map(raw, 0, 4095, 0, 255);
+  analogWrite(PB0, pwm);
+  digitalWrite(PC13, pwm > 128);
+  delay(150);
+}`,
+    },
+  ],
 };
 
 // ---------------- TOKENIZER ----------------
@@ -629,7 +1348,7 @@ function preprocessAndTokenize(
 
 // ---------------- AST & IR COMPILER ----------------
 
-type ExprNode =
+export type ExprNode =
   | { kind: 'lit'; value: number | boolean | string }
   | { kind: 'var'; name: string }
   | { kind: 'unary'; op: string; expr: ExprNode }
@@ -639,7 +1358,7 @@ type ExprNode =
   | { kind: 'call'; callee: string; args: ExprNode[]; line: number }
   | { kind: 'assign'; name: string; op: string; expr: ExprNode };
 
-type IrInstr =
+export type IrInstr =
   | { op: 'EXPR'; expr: ExprNode }
   | { op: 'JUMP'; target: number }
   | { op: 'JUMP_IF_FALSE'; cond: ExprNode; target: number }
@@ -1180,9 +1899,8 @@ export function compileMcuFirmware(source: string, boardType: McuBoardType): Mcu
 
   const ok = errors.length === 0;
   const instrCount = setupInstrs.length + parsed.loopInstrs.length;
-  const baseRuntimeBytes = boardType === 'mcu_arduino' ? 1140 : boardType === 'stm32_nucleo' ? 4280 : 18640;
-  const programBytes = ok ? baseRuntimeBytes + instrCount * 28 : 0;
-  const sramBytes = ok ? (boardType === 'mcu_arduino' ? 184 : 1024) + parsed.globalDecls.length * 4 : 0;
+  const programBytes = ok ? profile.baseRuntimeBytes + instrCount * 28 : 0;
+  const sramBytes = ok ? profile.baseSramBytes + parsed.globalDecls.length * 4 : 0;
 
   return {
     ok,

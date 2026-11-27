@@ -63,8 +63,6 @@ interface PropertiesPanelProps {
   onDelete: () => void;
   onUpdateCadModel?: (cadId: string, updater: (m: ImportedCadModel) => ImportedCadModel) => void;
   onDeleteCadModel?: (cadId: string) => void;
-  /** Update physical hose/pipe dimensions on a selected connection */
-  onUpdateConnection?: (connId: string, patch: { diameter_mm?: number; length_m?: number }) => void;
 }
 
 /**
@@ -91,7 +89,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onDelete,
   onUpdateCadModel,
   onDeleteCadModel,
-  onUpdateConnection,
 }) => {
   if (!component && !connection && selectedCadModel && onUpdateCadModel) {
     const bbox = selectedCadModel.metadata.boundingBox;
@@ -326,46 +323,12 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   }
 
   if (!component && connection) {
-    const diamMm = connection.diameter_mm ?? 12;
-    const lenM = connection.length_m ?? 1.5;
     return (
       <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col p-4 overflow-y-auto">
-        <div className="flex items-center gap-2 mb-1">
-          <Link2 className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
-          <h2 className="text-sm font-semibold text-[var(--fs-text-1)]">Wire / Hose Connection</h2>
-        </div>
+        <h2 className="text-sm font-semibold text-[var(--fs-text-1)] mb-1">Wire Connection</h2>
         <p className="text-xs text-[var(--fs-text-3)] mb-4 font-mono">
           Port {connection.from_port} → Port {connection.to_port}
         </p>
-
-        {/* Physical hose/pipe dimensions — affect Darcy-Weisbach pressure-drop calculation */}
-        {onUpdateConnection && (
-          <div className="space-y-3 mb-4 pb-4 border-b border-[var(--fs-border)]">
-            <p className="text-[11px] font-semibold text-[var(--fs-text-2)] uppercase tracking-wide">
-              Hose / Pipe Dimensions
-            </p>
-            <NumberRow
-              label="Inner Diameter (mm)"
-              value={diamMm}
-              min={1}
-              max={200}
-              step={0.5}
-              onChange={(v) => onUpdateConnection(connection.id, { diameter_mm: v })}
-            />
-            <NumberRow
-              label="Length (m)"
-              value={lenM}
-              min={0.05}
-              max={500}
-              step={0.05}
-              onChange={(v) => onUpdateConnection(connection.id, { length_m: v })}
-            />
-            <p className="text-[10px] text-[var(--fs-text-4)] leading-snug">
-              Affects line-loss pressure drop via Darcy–Weisbach. Default: 12 mm Ø, 1.5 m.
-            </p>
-          </div>
-        )}
-
         <button
           type="button"
           onClick={onDelete}
@@ -2760,6 +2723,12 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <div className="flex items-center justify-between text-[var(--fs-text-2)]">
                     <span>{fwFile}</span>
                     <span className="text-cyan-400">rev #{fwRev}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[var(--fs-text-3)] tabular-nums">
+                    <span>
+                      {simState?.mcuMemory?.phase ?? 'IDLE'} · {simState?.mcuMemory?.segment ?? 'SETUP'}[{simState?.mcuMemory?.pc ?? 0}]
+                    </span>
+                    <span className="text-cyan-300">{simState?.mcuMemory?.cycleCount ?? 0} cyc</span>
                   </div>
                   {fwErrors.length > 0 ? (
                     <div className="text-rose-400">

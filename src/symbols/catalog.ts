@@ -1804,6 +1804,330 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       sensing: '5V TTL Prototyping MCU',
     },
   },
+  {
+    id: 'arduino_nano',
+    name: 'Arduino Nano V3 (ATmega328P)',
+    shortName: 'Nano V3',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '5V', offset: 0.34 },
+      { side: 'left', label: 'GND', offset: 0.72 },
+      ...MCU_BOARD_SPECS.arduino_nano.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.arduino_nano.outputPins
+        .filter((p) => p !== 'D13')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'D13', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.arduino_nano.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.arduino_nano.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'arduino_nano.ino',
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [192, 112],
+    meta: {
+      spec: 'ATmega328P · 5V Logic · 16MHz',
+      wiring: 'D2/D3/A0/A1 In · D6–D11 Out · D13 LED',
+      sensing: 'Breadboard 5V AVR Board',
+    },
+  },
+  {
+    id: 'arduino_mega',
+    name: 'Arduino Mega 2560 (ATmega2560)',
+    shortName: 'Mega 2560',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '5V', offset: 0.34 },
+      { side: 'left', label: 'GND', offset: 0.72 },
+      ...MCU_BOARD_SPECS.arduino_mega.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.arduino_mega.outputPins
+        .filter((p) => p !== 'D13')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'D13', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.arduino_mega.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.arduino_mega.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'mega2560_seq.ino',
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [224, 124],
+    meta: {
+      spec: 'ATmega2560 · 5V · 256KB Flash',
+      wiring: 'D2/D3/D22/A0 In · D8–D46 Out',
+      sensing: 'High-I/O Industrial AVR Board',
+    },
+  },
+  {
+    id: 'atmega8',
+    name: 'ATmega8A (28-Pin DIP AVR MCU)',
+    shortName: 'ATmega8',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: 'VCC', offset: 0.34 },
+      { side: 'left', label: 'GND', offset: 0.72 },
+      ...MCU_BOARD_SPECS.atmega8.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.atmega8.outputPins
+        .filter((p) => p !== 'PB5')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'PB5', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.atmega8.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.atmega8.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'atmega8_main.c',
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [200, 114],
+    meta: {
+      spec: 'ATmega8A DIP-28 · 5V · 8KB Flash',
+      wiring: 'PD2–PD4/PC0 In · PB0–PB3/PB5 Out',
+      sensing: 'Bare AVR Microcontroller IC',
+    },
+  },
+  {
+    id: 'atmega32',
+    name: 'ATmega32A (40-Pin DIP AVR MCU)',
+    shortName: 'ATmega32',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: 'VCC', offset: 0.34 },
+      { side: 'left', label: 'GND', offset: 0.72 },
+      ...MCU_BOARD_SPECS.atmega32.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.atmega32.outputPins
+        .filter((p) => p !== 'PD7')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'PD7', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.atmega32.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.atmega32.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'atmega32_main.c',
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [216, 120],
+    meta: {
+      spec: 'ATmega32A DIP-40 · 5V · 32KB Flash',
+      wiring: 'PA0–1/PD2–3 In · PB0–1/PC0–1/PD7 Out',
+      sensing: '40-Pin Industrial AVR IC',
+    },
+  },
+  {
+    id: 'esp8266_nodemcu',
+    name: 'ESP8266 NodeMCU (ESP-12E Wi-Fi)',
+    shortName: 'ESP8266',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '3V3', offset: 0.22 },
+      { side: 'left', label: '5V', offset: 0.5 },
+      { side: 'left', label: 'GND', offset: 0.78 },
+      ...MCU_BOARD_SPECS.esp8266_nodemcu.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.esp8266_nodemcu.outputPins
+        .filter((p) => p !== 'D4')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'D4', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.esp8266_nodemcu.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.esp8266_nodemcu.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'esp8266_nodemcu.ino',
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [200, 120],
+    meta: {
+      spec: 'ESP8266 L106 · 3.3V · 80MHz',
+      wiring: 'D1/D2/D5/A0 In · D6–D8/D0/D4 Out',
+      sensing: 'Wi-Fi IoT NodeMCU DevKit',
+    },
+  },
+  {
+    id: 'esp32_s3',
+    name: 'ESP32-S3-DevKitC-1 (WROOM-1 AI MCU)',
+    shortName: 'ESP32-S3',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '3V3', offset: 0.22 },
+      { side: 'left', label: '5V', offset: 0.5 },
+      { side: 'left', label: 'GND', offset: 0.78 },
+      ...MCU_BOARD_SPECS.esp32_s3.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.esp32_s3.outputPins
+        .filter((p) => p !== 'GPIO48')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'GPIO48', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.esp32_s3.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.esp32_s3.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'esp32_s3_ctrl.ino',
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [204, 120],
+    meta: {
+      spec: 'ESP32-S3 LX7 · 3.3V · 240MHz',
+      wiring: 'GPIO1–5 In · GPIO10–13/48 Out',
+      sensing: 'Dual USB-C Wi-Fi/BLE 5 AI MCU',
+    },
+  },
+  {
+    id: 'rpi_pico',
+    name: 'Raspberry Pi Pico (RP2040 MCU)',
+    shortName: 'RPi Pico',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '3V3', offset: 0.22 },
+      { side: 'left', label: '5V', offset: 0.5 },
+      { side: 'left', label: 'GND', offset: 0.78 },
+      ...MCU_BOARD_SPECS.rpi_pico.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.rpi_pico.outputPins
+        .filter((p) => p !== 'GP25')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'GP25', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.rpi_pico.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.rpi_pico.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'pico_rp2040.cpp',
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [200, 116],
+    meta: {
+      spec: 'RP2040 Cortex-M0+ · 3.3V · 133MHz',
+      wiring: 'GP2–4/GP26 In · GP14–17/GP25 Out',
+      sensing: 'Dual-Core PIO Embedded MCU',
+    },
+  },
+  {
+    id: 'stm32_bluepill',
+    name: 'STM32F103C8T6 Blue Pill MCU',
+    shortName: 'Blue Pill',
+    domain: 'digital',
+    category: 'Microcontrollers',
+    ports: [
+      { side: 'left', label: '3V3', offset: 0.22 },
+      { side: 'left', label: '5V', offset: 0.5 },
+      { side: 'left', label: 'GND', offset: 0.78 },
+      ...MCU_BOARD_SPECS.stm32_bluepill.inputPins.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.18 + idx * (0.64 / 3),
+      })),
+      ...MCU_BOARD_SPECS.stm32_bluepill.outputPins
+        .filter((p) => p !== 'PC13')
+        .map((lbl, idx) => ({
+          side: 'bottom' as PortSide,
+          label: lbl,
+          offset: 0.18 + idx * (0.64 / 3),
+        })),
+      { side: 'right', label: 'PC13', offset: 0.5 },
+    ],
+    defaults: {
+      mode: 'follow',
+      program: MCU_BOARD_SPECS.stm32_bluepill.defaultProgram,
+      uploaded_firmware: MCU_BOARD_SPECS.stm32_bluepill.defaultFirmware,
+      firmware_revision: 1,
+      firmware_filename: 'bluepill_ctrl.cpp',
+      delay_s: 1.5,
+      blink_hz: 1.0,
+      auto_power: true,
+    },
+    defaultSize: [196, 114],
+    meta: {
+      spec: 'STM32F103 Cortex-M3 · 3.3V · 72MHz',
+      wiring: 'PA0–PA3 In · PB0/1/10/11/PC13 Out',
+      sensing: 'Compact ARM Cortex-M3 Board',
+    },
+  },
 ];
 
 export const SYMBOL_MAP: Record<string, SymbolDefinition> = Object.fromEntries(
@@ -1990,8 +2314,16 @@ export const ELECTRICAL_TYPES = new Set([
 
 export const MCU_TYPES = new Set([
   'esp32_devkit',
+  'esp32_s3',
+  'esp8266_nodemcu',
   'stm32_nucleo',
+  'stm32_bluepill',
   'mcu_arduino',
+  'arduino_nano',
+  'arduino_mega',
+  'atmega8',
+  'atmega32',
+  'rpi_pico',
 ]);
 
 export const DIGITAL_TYPES = new Set([
@@ -2006,8 +2338,16 @@ export const DIGITAL_TYPES = new Set([
   'plc',
   'plc_8i8o',
   'esp32_devkit',
+  'esp32_s3',
+  'esp8266_nodemcu',
   'stm32_nucleo',
+  'stm32_bluepill',
   'mcu_arduino',
+  'arduino_nano',
+  'arduino_mega',
+  'atmega8',
+  'atmega32',
+  'rpi_pico',
 ]);
 
 export const PNEUMATIC_ONLY_TYPES = new Set([

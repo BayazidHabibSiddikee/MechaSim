@@ -144,6 +144,12 @@ export interface ComponentSimState {
   mcuAnalogOutputs?: Record<string, number>;
   mcuConsole?: string[];
   mcuFirmwareErrors?: Array<{ line: number; message: string }>;
+  mcuDisassembly?: Array<{
+    index: number;
+    segment: 'SETUP' | 'LOOP';
+    cycles: number;
+    text: string;
+  }>;
   mcuMemory?: {
     prevInputs: Record<string, boolean>;
     toggleStates: Record<string, boolean>;
@@ -154,10 +160,20 @@ export interface ComponentSimState {
     pc?: number;
     setupDone?: boolean;
     waitUntilMs?: number;
+    waitRemainingMs?: number;
     booted?: boolean;
     revision?: number;
     serialBuffer?: string;
     consoleLines?: string[];
+    cycleCount?: number;
+    instructionCount?: number;
+    lastStepCycles?: number;
+    cyclesPerSec?: number;
+    phase?: 'UNPOWERED' | 'SETUP' | 'FETCH_EXEC' | 'DELAY_WAIT' | 'HALTED' | 'FAULT';
+    segment?: 'SETUP' | 'LOOP';
+    lastInstrText?: string;
+    halted?: boolean;
+    patchMode?: 'reboot' | 'hot';
   };
 }
 

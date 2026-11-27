@@ -17,6 +17,8 @@ import { DisplacementStepPoint, TelemetryPoint } from '../components/TelemetryGr
 import { PLCMemory } from '../plc/types';
 import { soundFX } from '../utils/sound';
 import { pushStepFrames, ScopeRingBuffer, ScopeSampleFrame } from '../engine/scopeStream';
+import { useMcuParallelSimulator } from './useMcuParallelSimulator';
+import type { FirmwarePatchSpec, McuCycleInstanceSnapshot, McuPatchMode } from '../engine/mcuCycleSimulator';
 
 const LADDER_INPUT_PINS = ['I0.0', 'I0.1', 'I0.2', 'I0.3'] as const;
 const LADDER_OUTPUT_PINS = ['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3'] as const;
@@ -149,6 +151,27 @@ export function useSimulationLifecycle({
   simRunningRef.current = simRunning;
   simSnapshotRef.current = simSnapshot;
 
+  const handleWorkerCycleSnapshot = useCallback(
+    (snapshots: Record<string, McuCycleInstanceSnapshot>) => {
+      if (!simRunningRef.current && simSnapshotRef.current) {
+        const synced = engineRef.current.syncExternalMcu(
+          compsRef.current,
+          connsRef.current,
+          snapshots
+        );
+        setSimSnapshot(synced);
+      }
+    },
+    []
+  );
+
+  const mcuParallel = useMcuParallelSimulator({
+    components,
+    simRunning,
+    simSpeed,
+    onWorkerCycleSnapshot: handleWorkerCycleSnapshot,
+  });
+
   useEffect(() => {
     engineRef.current.setMode(simMode);
   }, [simMode]);
@@ -234,11 +257,16 @@ export function useSimulationLifecycle({
       if (steps > 0) {
         let latestSnap: SimulationSnapshot | null = null;
         for (let i = 0; i < steps; i++) {
-          latestSnap = engineRef.current.step(compsRef.current, connsRef.current);
+          latestSnap = engineRef.current.step(
+            compsRef.current,
+            connsRef.current,
+            mcuParallel.snapshotsRef.current
+          );
           pushScopeSnapshot(latestSnap, compsRef.current);
           recordTelemetrySample(latestSnap);
         }
         if (latestSnap) {
+          mcuParallel.syncInputsFromSnapshot(latestSnap, compsRef.current);
           notifyScopeSubscribers();
           setSimSnapshot(latestSnap);
           soundFX.updateWorkingAudio(latestSnap, compsRef.current, true);
@@ -253,7 +281,7 @@ export function useSimulationLifecycle({
       window.cancelAnimationFrame(rafId);
       soundFX.stopWorkingAudio();
     };
-  }, [simRunning, simSpeed, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers]);
+  }, [simRunning, simSpeed, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
   const toggleSim = useCallback(() => {
     if (simRunningRef.current) {
@@ -262,7 +290,12 @@ export function useSimulationLifecycle({
       onStatus('Simulation paused');
     } else {
       soundFX.simStart();
-      const snap = engineRef.current.step(compsRef.current, connsRef.current);
+      const snap = engineRef.current.step(
+        compsRef.current,
+        connsRef.current,
+        mcuParallel.snapshotsRef.current
+      );
+      mcuParallel.syncInputsFromSnapshot(snap, compsRef.current);
       pushScopeSnapshot(snap, compsRef.current);
       notifyScopeSubscribers();
       setSimSnapshot(snap);
@@ -270,28 +303,38 @@ export function useSimulationLifecycle({
       setSimRunning(true);
       onStatus('Simulation running — click valves/switches with Actuate (A) or double-click');
     }
-  }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers]);
+  }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
   const stepSim = useCallback(() => {
-    const snap = engineRef.current.step(compsRef.current, connsRef.current);
+    const snap = engineRef.current.step(
+      compsRef.current,
+      connsRef.current,
+      mcuParallel.snapshotsRef.current
+    );
+    mcuParallel.syncInputsFromSnapshot(snap, compsRef.current);
     pushScopeSnapshot(snap, compsRef.current);
     notifyScopeSubscribers();
     setSimSnapshot(snap);
     recordTelemetrySample(snap, true);
     onStatus(`Stepped to t = ${snap.time.toFixed(2)}s`);
-  }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers]);
+  }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
   /** Step once with explicit next circuit snapshot (called purely outside React state updaters). */
   const stepIfActive = useCallback(
     (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => {
       if (!simRunningRef.current && !simSnapshotRef.current) return;
-      const snap = engineRef.current.step(nextComps, nextConns);
+      const snap = engineRef.current.step(
+        nextComps,
+        nextConns,
+        mcuParallel.snapshotsRef.current
+      );
+      mcuParallel.syncInputsFromSnapshot(snap, nextComps);
       pushScopeSnapshot(snap, nextComps, nextConns);
       notifyScopeSubscribers();
       setSimSnapshot(snap);
       recordTelemetrySample(snap);
     },
-    [recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers]
+    [recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]
   );
 
   const resetSim = useCallback(
@@ -299,6 +342,7 @@ export function useSimulationLifecycle({
       setSimRunning(false);
       soundFX.stopWorkingAudio();
       engineRef.current.reset();
+      mcuParallel.resetWorker();
       scopeBufferRef.current.clear();
       prevScopeSnapRef.current = null;
       notifyScopeSubscribers();
@@ -308,7 +352,7 @@ export function useSimulationLifecycle({
       setDisplacementHistory([]);
       if (!silent) onStatus('Simulation reset');
     },
-    [onStatus, notifyScopeSubscribers]
+    [onStatus, notifyScopeSubscribers, mcuParallel]
   );
 
   const clearTelemetry = useCallback(() => {
@@ -331,6 +375,36 @@ export function useSimulationLifecycle({
     };
   }, []);
 
+  const stepMcuInstruction = useCallback(
+    (mcuId: string) => {
+      if (!simSnapshotRef.current) {
+        const initialSnap = engineRef.current.syncExternalMcu(
+          compsRef.current,
+          connsRef.current,
+          mcuParallel.snapshotsRef.current
+        );
+        mcuParallel.syncInputsFromSnapshot(initialSnap, compsRef.current);
+        setSimSnapshot(initialSnap);
+      }
+      mcuParallel.stepMcuInstruction(mcuId, Math.round(engineRef.current.time * 1000));
+    },
+    [mcuParallel]
+  );
+
+  const setMcuHalted = useCallback(
+    (mcuId: string, halted: boolean) => {
+      mcuParallel.setMcuHalted(mcuId, halted);
+    },
+    [mcuParallel]
+  );
+
+  const applyMcuFirmwarePatch = useCallback(
+    (mcuId: string, patch: FirmwarePatchSpec, revision: number, patchMode: McuPatchMode) => {
+      mcuParallel.applyFirmwarePatch(mcuId, patch, revision, patchMode);
+    },
+    [mcuParallel]
+  );
+
   return {
     simRunning,
     simSpeed,
@@ -345,5 +419,9 @@ export function useSimulationLifecycle({
     clearTelemetry,
     getScopeFrames,
     subscribeScope,
+    mcuWorkerActive: mcuParallel.workerActive,
+    stepMcuInstruction,
+    setMcuHalted,
+    applyMcuFirmwarePatch,
   };
 }
