@@ -19,6 +19,10 @@ import { soundFX } from '../utils/sound';
 import { pushStepFrames, ScopeRingBuffer, ScopeSampleFrame } from '../engine/scopeStream';
 import { useMcuParallelSimulator } from './useMcuParallelSimulator';
 import type { FirmwarePatchSpec, McuCycleInstanceSnapshot, McuPatchMode } from '../engine/mcuCycleSimulator';
+import {
+  HardwareRealismConfig,
+  createDefaultHardwareRealismConfig,
+} from '../engine/efficiencySystem';
 
 const LADDER_INPUT_PINS = ['I0.0', 'I0.1', 'I0.2', 'I0.3'] as const;
 const LADDER_OUTPUT_PINS = ['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3'] as const;
@@ -102,6 +106,7 @@ export interface UseSimulationLifecycleArgs {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   simMode: SimMode;
+  hardwareRealism?: HardwareRealismConfig;
   scopeProbes?: ScopeProbeMarker[];
   externalPlcMemory?: PLCMemory | null;
   externalPlcMemoryRef?: RefObject<PLCMemory | null>;
@@ -119,6 +124,7 @@ export function useSimulationLifecycle({
   components,
   connections,
   simMode,
+  hardwareRealism,
   scopeProbes = [],
   externalPlcMemory,
   externalPlcMemoryRef,
@@ -175,6 +181,12 @@ export function useSimulationLifecycle({
   useEffect(() => {
     engineRef.current.setMode(simMode);
   }, [simMode]);
+
+  useEffect(() => {
+    engineRef.current.setHardwareRealism(
+      hardwareRealism ?? createDefaultHardwareRealismConfig()
+    );
+  }, [hardwareRealism]);
 
   const recordTelemetrySample = useCallback((snap: SimulationSnapshot, force = false) => {
     // Sample every 0.08s of simulation time (~12.5 Hz) for smooth Recharts rendering

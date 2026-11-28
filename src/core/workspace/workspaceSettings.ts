@@ -1,4 +1,9 @@
 import { GridSizePx } from '../../types/circuit';
+import {
+  HardwareRealismConfig,
+  createDefaultHardwareRealismConfig,
+  sanitizeHardwareRealismConfig,
+} from '../../engine/efficiencySystem';
 import { CadUnitSystem } from '../cad/types';
 import { FluidSimProject } from '../filesystem/types';
 
@@ -224,6 +229,7 @@ export interface WorkspaceSettings {
   defaultGridSize: GridSizePx;
   defaultSnapToGrid: boolean;
   heatMap: HeatMapConfig;
+  hardwareRealism: HardwareRealismConfig;
   fileSettings: FileSettings;
   enabledAddons: Record<FileSystemAddonId, boolean>;
   addonOptions: AddonRuntimeOptions;
@@ -305,6 +311,7 @@ export function createDefaultWorkspaceSettings(): WorkspaceSettings {
     defaultGridSize: 20,
     defaultSnapToGrid: true,
     heatMap: createDefaultHeatMapConfig(),
+    hardwareRealism: createDefaultHardwareRealismConfig(),
     fileSettings: {
       defaultCircuitFormat: '.ct',
       autoSaveEnabled: true,
@@ -399,6 +406,7 @@ export function sanitizeWorkspaceSettings(raw: unknown): WorkspaceSettings {
         2
       ),
     },
+    hardwareRealism: sanitizeHardwareRealismConfig(r.hardwareRealism),
     fileSettings: {
       defaultCircuitFormat: validFormats.includes(r.fileSettings?.defaultCircuitFormat as CircuitSaveFormat)
         ? (r.fileSettings!.defaultCircuitFormat as CircuitSaveFormat)

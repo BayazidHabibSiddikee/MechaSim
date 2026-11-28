@@ -1,4 +1,4 @@
-import { CompiledFirmwareArtifacts } from '../../engine/firmwareArtifacts';
+import { CompiledFirmwareArtifacts, McuTargetBinaryMeta } from '../../engine/firmwareArtifacts';
 
 export interface WebSerialSignals {
   dataTerminalReady?: boolean;
@@ -26,20 +26,92 @@ interface NavigatorWithSerial {
   };
 }
 
+export interface UsbBridgeEntry {
+  vid: number;
+  pid?: number;
+  chipName: string;
+  vendorName: string;
+}
+
+export const USB_BRIDGE_DATABASE: UsbBridgeEntry[] = [
+  { vid: 0x10c4, pid: 0xea60, chipName: 'CP2102 / CP2104 UART Bridge', vendorName: 'Silicon Labs' },
+  { vid: 0x10c4, pid: 0xea70, chipName: 'CP2105 Dual UART', vendorName: 'Silicon Labs' },
+  { vid: 0x1a86, pid: 0x7523, chipName: 'CH340 / CH341 USB-Serial', vendorName: 'QinHeng (WCH)' },
+  { vid: 0x1a86, pid: 0x55d4, chipName: 'CH9102 / CH343 High-Speed UART', vendorName: 'QinHeng (WCH)' },
+  { vid: 0x0403, pid: 0x6001, chipName: 'FT232R USB-UART', vendorName: 'FTDI' },
+  { vid: 0x0403, pid: 0x6015, chipName: 'FT231X USB-UART', vendorName: 'FTDI' },
+  { vid: 0x303a, pid: 0x1001, chipName: 'ESP32-S3 / C3 Native USB-JTAG/Serial', vendorName: 'Espressif' },
+  { vid: 0x303a, chipName: 'Espressif USB-CDC Device', vendorName: 'Espressif' },
+  { vid: 0x2341, chipName: 'Arduino Native USB / ATmega16U2', vendorName: 'Arduino SA' },
+  { vid: 0x2e8a, chipName: 'RP2040 USB-CDC / CMSIS-DAP', vendorName: 'Raspberry Pi' },
+  { vid: 0x0483, chipName: 'STM32 Virtual COM / ST-LINK VCP', vendorName: 'STMicroelectronics' },
+];
+
+export interface IdentifiedUsbDevice {
+  chipName: string;
+  vendorName: string;
+  vidHex?: string;
+  pidHex?: string;
+  label: string;
+}
+
+export function identifyUsbSerialDevice(info?: WebSerialPortInfo): IdentifiedUsbDevice {
+  if (info?.usbVendorId === undefined) {
+    return {
+      chipName: 'Generic USB-UART',
+      vendorName: 'Unknown',
+      label: 'USB Serial Device',
+    };
+  }
+  const vid = info.usbVendorId;
+  const pid = info.usbProductId;
+  const vidHex = vid.toString(16).toUpperCase().padStart(4, '0');
+  const pidHex = pid !== undefined ? pid.toString(16).toUpperCase().padStart(4, '0') : undefined;
+  const exact =
+    pid !== undefined
+      ? USB_BRIDGE_DATABASE.find((e) => e.vid === vid && e.pid === pid)
+      : undefined;
+  const vendorFallback = exact ?? USB_BRIDGE_DATABASE.find((e) => e.vid === vid && e.pid === undefined);
+  const chipName = vendorFallback?.chipName ?? 'USB Serial Bridge';
+  const vendorName = vendorFallback?.vendorName ?? `VID 0x${vidHex}`;
+  const idPart = pidHex ? `VID:${vidHex} PID:${pidHex}` : `VID:${vidHex}`;
+  return {
+    chipName,
+    vendorName,
+    vidHex,
+    pidHex,
+    label: `${chipName} (${idPart})`,
+  };
+}
+
 export function isWebSerialAvailable(): boolean {
   if (typeof navigator === 'undefined') return false;
   const nav = navigator as unknown as NavigatorWithSerial;
   return Boolean(nav.serial && typeof nav.serial.requestPort === 'function');
 }
 
+export function isRunningInRestrictedIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top && !isWebSerialAvailable();
+  } catch {
+    return !isWebSerialAvailable();
+  }
+}
+
 export function describeSerialPort(port: WebSerialPortLike): string {
   const info = port.getInfo?.();
-  if (info?.usbVendorId !== undefined && info?.usbProductId !== undefined) {
-    const vid = info.usbVendorId.toString(16).toUpperCase().padStart(4, '0');
-    const pid = info.usbProductId.toString(16).toUpperCase().padStart(4, '0');
-    return `USB Serial VID:${vid} PID:${pid}`;
+  return identifyUsbSerialDevice(info).label;
+}
+
+export async function getAuthorizedSerialPorts(): Promise<WebSerialPortLike[]> {
+  if (!isWebSerialAvailable()) return [];
+  const nav = navigator as unknown as NavigatorWithSerial;
+  try {
+    return await nav.serial!.getPorts();
+  } catch {
+    return [];
   }
-  return 'USB Serial Device';
 }
 
 export async function requestPhysicalSerialPort(): Promise<WebSerialPortLike> {
@@ -54,6 +126,32 @@ export async function requestPhysicalSerialPort(): Promise<WebSerialPortLike> {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function pulseBoardReset(
+  port: WebSerialPortLike,
+  mode: 'run' | 'bootloader_esp' | 'bootloader_avr' = 'run'
+): Promise<void> {
+  if (!port.setSignals) return;
+  if (mode === 'bootloader_esp') {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+    await sleep(100);
+    await port.setSignals({ dataTerminalReady: true, requestToSend: false });
+    await sleep(60);
+    await port.setSignals({ dataTerminalReady: false });
+    return;
+  }
+  if (mode === 'bootloader_avr') {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    await sleep(120);
+    await port.setSignals({ dataTerminalReady: true, requestToSend: true });
+    await sleep(60);
+    return;
+  }
+  // Normal run reset pulse on EN / DTR
+  await port.setSignals({ dataTerminalReady: false, requestToSend: true });
+  await sleep(90);
+  await port.setSignals({ dataTerminalReady: false, requestToSend: false });
 }
 
 interface SerialBytePump {
@@ -216,24 +314,187 @@ function buildEspCommandPacket(op: number, data: Uint8Array, checksum = 0): Uint
   return slipEncodePacket(pkt);
 }
 
+function assertEspSlipOk(pkt: Uint8Array, expectedCmd: number, stepLabel: string): DataView {
+  if (pkt.length < 8) {
+    throw new Error(`ESP SLIP ${stepLabel}: truncated response (${pkt.length} B)`);
+  }
+  if (pkt[0] !== 0x01 || pkt[1] !== (expectedCmd & 0xff)) {
+    throw new Error(
+      `ESP SLIP ${stepLabel}: unexpected response header [0x${pkt[0].toString(16)}, 0x${pkt[1].toString(16)}]`
+    );
+  }
+  if (pkt.length >= 10 && pkt[8] !== 0) {
+    throw new Error(
+      `ESP SLIP ${stepLabel}: ROM bootloader rejected command (status=0x${pkt[8].toString(16)}, err=0x${pkt[9].toString(16)})`
+    );
+  }
+  return new DataView(pkt.buffer, pkt.byteOffset, pkt.byteLength);
+}
+
 export interface FlashProgressEvent {
   stage: string;
   progressPct: number;
   message: string;
 }
 
+export interface BootloaderProbeResult {
+  bootloader: string;
+  chipDescription: string;
+  chipIdHex?: string;
+  details: string;
+}
+
 /**
- * Flashes compiled firmware bytes to an actual hardware microcontroller over Web Serial
- * using the board's native ROM/Optiboot bootloader protocol (STK500v1, STM32 AN3155, ESP SLIP).
- * Never simulates fake success: requires real hardware ACK responses over the open USB serial port.
+ * Probes an attached microcontroller's ROM/Optiboot bootloader without writing to flash.
+ * Verifies live hardware handshake & device/chip signature over Web Serial.
  */
-export async function flashArtifactsOverWebSerial(
+export async function probeHardwareBootloader(
   port: WebSerialPortLike,
-  artifacts: CompiledFirmwareArtifacts,
+  meta: McuTargetBinaryMeta,
+  baudRate: number
+): Promise<BootloaderProbeResult> {
+  if (meta.bootloader === 'rp2040_uf2') {
+    throw new Error('RP2040 uses USB Mass Storage (RPI-RP2) bootloader rather than UART handshake.');
+  }
+  if (meta.bootloader === 'stk500v2') {
+    throw new Error('ATmega2560 uses STK500v2 framing — use avrdude (`' + meta.cliFlashHint + '`).');
+  }
+
+  await port.open({
+    baudRate,
+    dataBits: 8,
+    stopBits: 1,
+    parity: meta.bootloader === 'stm32_uart' ? 'even' : 'none',
+  });
+
+  if (!port.readable || !port.writable) {
+    await port.close().catch(() => {});
+    throw new Error('Serial port opened without readable/writable streams');
+  }
+
+  const writer = port.writable.getWriter();
+  const reader = port.readable.getReader();
+  const pump = createSerialBytePump(reader);
+
+  try {
+    if (meta.bootloader === 'stk500v1') {
+      await pulseBoardReset(port, 'bootloader_avr');
+      await pump.drain(40);
+      let synced = false;
+      for (let attempt = 1; attempt <= 4 && !synced; attempt++) {
+        await writer.write(new Uint8Array([0x30, 0x20]));
+        try {
+          const ack = await pump.readExact(2, 250);
+          if (ack[0] === 0x14 && ack[1] === 0x10) synced = true;
+        } catch {
+          await sleep(60);
+        }
+      }
+      if (!synced) {
+        throw new Error('No STK500v1 sync response (0x14 0x10) from board');
+      }
+      await writer.write(new Uint8Array([0x75, 0x20]));
+      const sigResp = await pump.readExact(5, 400);
+      if (sigResp[0] !== 0x14 || sigResp[4] !== 0x10) {
+        throw new Error('Invalid STK_READ_SIGN response from board');
+      }
+      const sigHex = [sigResp[1], sigResp[2], sigResp[3]]
+        .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
+        .join(' ');
+      return {
+        bootloader: 'STK500v1 / Optiboot',
+        chipDescription: meta.mcuChip,
+        chipIdHex: `0x${sigHex.replace(/\s+/g, '')}`,
+        details: `Signature [${sigHex}] verified @ ${baudRate} baud`,
+      };
+    }
+
+    if (meta.bootloader === 'stm32_uart') {
+      await pump.drain(40);
+      await writer.write(new Uint8Array([0x7f]));
+      const ack = await pump.readExact(1, 600);
+      if (ack[0] !== 0x79) {
+        throw new Error(`Expected STM32 ACK 0x79, got 0x${ack[0].toString(16)}`);
+      }
+      await writer.write(new Uint8Array([0x02, 0xfd]));
+      const idAck = await pump.readExact(1, 400);
+      if (idAck[0] !== 0x79) throw new Error('STM32 GET_ID NACK');
+      const lenByte = await pump.readExact(1, 400);
+      const idBytes = await pump.readExact(lenByte[0] + 2, 400);
+      const chipId = (idBytes[0] << 8) | idBytes[1];
+      const chipIdHex = `0x${chipId.toString(16).toUpperCase().padStart(4, '0')}`;
+      return {
+        bootloader: 'STM32 AN3155 ROM',
+        chipDescription: meta.mcuChip,
+        chipIdHex,
+        details: `AN3155 PID ${chipIdHex} responded @ ${baudRate} baud (Even parity)`,
+      };
+    }
+
+    // esp_slip
+    await pulseBoardReset(port, 'bootloader_esp');
+    await pump.drain(60);
+    const syncData = new Uint8Array(36);
+    syncData[0] = 0x07;
+    syncData[1] = 0x07;
+    syncData[2] = 0x12;
+    syncData[3] = 0x20;
+    syncData.fill(0x55, 4);
+    await writer.write(buildEspCommandPacket(0x08, syncData));
+    const syncResp = await pump.readSlipPacket(800);
+    assertEspSlipOk(syncResp, 0x08, 'SYNC');
+
+    const regAddr = new Uint8Array(4);
+    new DataView(regAddr.buffer).setUint32(0, 0x40001000, true);
+    await writer.write(buildEspCommandPacket(0x0a, regAddr));
+    let chipIdHex = meta.espChipId ? `0x${meta.espChipId.toString(16).toUpperCase()}` : undefined;
+    try {
+      const regResp = await pump.readSlipPacket(400);
+      const dv = assertEspSlipOk(regResp, 0x0a, 'READ_REG');
+      const val = dv.getUint32(4, true);
+      if (val !== 0) {
+        chipIdHex = `0x${val.toString(16).toUpperCase().padStart(8, '0')}`;
+      }
+    } catch {
+      // keep fallback chip id if READ_REG unsupported on stub
+    }
+
+    return {
+      bootloader: 'Espressif SLIP ROM',
+      chipDescription: meta.mcuChip,
+      chipIdHex,
+      details: `SLIP SYNC ACK received @ ${baudRate} baud`,
+    };
+  } finally {
+    await pump.stop();
+    try {
+      writer.releaseLock();
+    } catch {
+      // ignore
+    }
+    await port.close().catch(() => {});
+  }
+}
+
+export interface WebSerialFlashOptions {
+  flashOffset?: number;
+}
+
+/**
+ * Flashes a raw binary flash image buffer to an attached microcontroller over Web Serial
+ * using the target's native bootloader protocol (STK500v1, STM32 AN3155, ESP SLIP).
+ */
+export async function flashBinaryImageOverWebSerial(
+  port: WebSerialPortLike,
+  meta: McuTargetBinaryMeta,
+  flashImage: Uint8Array,
   baudRate: number,
-  onProgress: (ev: FlashProgressEvent) => void
+  onProgress: (ev: FlashProgressEvent) => void,
+  options?: WebSerialFlashOptions
 ): Promise<void> {
-  const { meta, flashImage } = artifacts;
+  if (flashImage.length === 0) {
+    throw new Error('Firmware image is empty (0 bytes)');
+  }
 
   if (meta.bootloader === 'rp2040_uf2') {
     throw new Error(
@@ -273,15 +534,10 @@ export async function flashArtifactsOverWebSerial(
 
   try {
     if (meta.bootloader === 'stk500v1') {
-      // DTR/RTS pulse to reset AVR into Optiboot/STK500v1 bootloader
       onProgress({ stage: 'RESET', progressPct: 12, message: 'Pulsing DTR/RTS to enter STK500v1 bootloader...' });
-      await port.setSignals?.({ dataTerminalReady: false, requestToSend: false });
-      await sleep(120);
-      await port.setSignals?.({ dataTerminalReady: true, requestToSend: true });
-      await sleep(60);
+      await pulseBoardReset(port, 'bootloader_avr');
       await pump.drain(40);
 
-      // STK_GET_SYNC (up to 4 retries)
       let synced = false;
       for (let attempt = 1; attempt <= 4 && !synced; attempt++) {
         await writer.write(new Uint8Array([0x30, 0x20])); // STK_GET_SYNC + CRC_EOP
@@ -392,10 +648,11 @@ export async function flashArtifactsOverWebSerial(
       const idBytes = await pump.readExact(lenByte[0] + 2, 400);
       const chipId = (idBytes[0] << 8) | idBytes[1];
 
+      const baseAddr = options?.flashOffset ?? meta.flashBase;
       const chunkMax = 256;
       const totalChunks = Math.max(1, Math.ceil(flashImage.length / chunkMax));
       for (let i = 0; i < totalChunks; i++) {
-        const addr = (meta.flashBase + i * chunkMax) >>> 0;
+        const addr = (baseAddr + i * chunkMax) >>> 0;
         const slice = flashImage.subarray(i * chunkMax, Math.min(flashImage.length, (i + 1) * chunkMax));
         const paddedLen = Math.max(4, (slice.length + 3) & ~3);
         const dataBlock = new Uint8Array(paddedLen);
@@ -435,19 +692,13 @@ export async function flashArtifactsOverWebSerial(
       onProgress({
         stage: 'DONE',
         progressPct: 100,
-        message: `Flashed ${flashImage.length} B to STM32 (0x${chipId.toString(16)}) at 0x${meta.flashBase.toString(16)}.`,
+        message: `Flashed ${flashImage.length} B to STM32 (0x${chipId.toString(16)}) at 0x${baseAddr.toString(16)}.`,
       });
     } else if (meta.bootloader === 'esp_slip') {
-      // Espressif ROM Bootloader sequence: IO0=LOW, EN=LOW->HIGH
       onProgress({ stage: 'RESET', progressPct: 12, message: 'Entering ESP ROM download mode (DTR/RTS)...' });
-      await port.setSignals?.({ dataTerminalReady: false, requestToSend: true });
-      await sleep(100);
-      await port.setSignals?.({ dataTerminalReady: true, requestToSend: false });
-      await sleep(60);
-      await port.setSignals?.({ dataTerminalReady: false });
+      await pulseBoardReset(port, 'bootloader_esp');
       await pump.drain(60);
 
-      // SYNC command (0x08): 36-byte pattern [0x07, 0x07, 0x12, 0x20, 0x55 * 32]
       const syncData = new Uint8Array(36);
       syncData[0] = 0x07;
       syncData[1] = 0x07;
@@ -455,22 +706,24 @@ export async function flashArtifactsOverWebSerial(
       syncData[3] = 0x20;
       syncData.fill(0x55, 4);
       await writer.write(buildEspCommandPacket(0x08, syncData));
-      await pump.readSlipPacket(800);
+      assertEspSlipOk(await pump.readSlipPacket(800), 0x08, 'SYNC');
 
       onProgress({ stage: 'ATTACH', progressPct: 30, message: 'ROM SYNC OK. Attaching SPI flash...' });
       await writer.write(buildEspCommandPacket(0x0d, new Uint8Array(8)));
-      await pump.readSlipPacket(600);
+      assertEspSlipOk(await pump.readSlipPacket(600), 0x0d, 'SPI_ATTACH');
 
       const blockSize = meta.pageSize;
       const numBlocks = Math.max(1, Math.ceil(flashImage.length / blockSize));
+      const flashOffset =
+        options?.flashOffset ?? (meta.boardType === 'esp8266_nodemcu' ? 0x00000 : 0x10000);
       const flashBegin = new Uint8Array(16);
       const fbView = new DataView(flashBegin.buffer);
       fbView.setUint32(0, flashImage.length, true);
       fbView.setUint32(4, numBlocks, true);
       fbView.setUint32(8, blockSize, true);
-      fbView.setUint32(12, meta.boardType === 'esp8266_nodemcu' ? 0x00000 : 0x10000, true);
+      fbView.setUint32(12, flashOffset, true);
       await writer.write(buildEspCommandPacket(0x02, flashBegin));
-      await pump.readSlipPacket(2000);
+      assertEspSlipOk(await pump.readSlipPacket(2000), 0x02, 'FLASH_BEGIN');
 
       for (let seq = 0; seq < numBlocks; seq++) {
         const block = new Uint8Array(16 + blockSize);
@@ -484,21 +737,21 @@ export async function flashArtifactsOverWebSerial(
         let chk = 0xef;
         for (let k = 16; k < block.length; k++) chk ^= block[k];
         await writer.write(buildEspCommandPacket(0x03, block, chk));
-        await pump.readSlipPacket(1200);
+        assertEspSlipOk(await pump.readSlipPacket(1200), 0x03, `FLASH_DATA #${seq}`);
         onProgress({
           stage: 'PROGRAM',
           progressPct: 35 + Math.round(((seq + 1) / numBlocks) * 60),
-          message: `ESP SLIP wrote block ${seq + 1}/${numBlocks}`,
+          message: `ESP SLIP wrote block ${seq + 1}/${numBlocks} @ 0x${flashOffset.toString(16)}`,
         });
       }
 
       const endData = new Uint8Array(4);
-      new DataView(endData.buffer).setUint32(0, 1, true); // stay in bootloader=0 or reboot=1
+      new DataView(endData.buffer).setUint32(0, 1, true);
       await writer.write(buildEspCommandPacket(0x04, endData));
       onProgress({
         stage: 'DONE',
         progressPct: 100,
-        message: `Flashed ${flashImage.length} B via ESP SLIP ROM bootloader.`,
+        message: `Flashed ${flashImage.length} B via ESP SLIP ROM bootloader @ 0x${flashOffset.toString(16)}.`,
       });
     }
   } finally {
@@ -512,10 +765,34 @@ export async function flashArtifactsOverWebSerial(
   }
 }
 
+/**
+ * Flashes compiled firmware bytes to an actual hardware microcontroller over Web Serial
+ * using the board's native ROM/Optiboot bootloader protocol (STK500v1, STM32 AN3155, ESP SLIP).
+ * Never simulates fake success: requires real hardware ACK responses over the open USB serial port.
+ */
+export async function flashArtifactsOverWebSerial(
+  port: WebSerialPortLike,
+  artifacts: CompiledFirmwareArtifacts,
+  baudRate: number,
+  onProgress: (ev: FlashProgressEvent) => void,
+  options?: WebSerialFlashOptions
+): Promise<void> {
+  return flashBinaryImageOverWebSerial(
+    port,
+    artifacts.meta,
+    artifacts.flashImage,
+    baudRate,
+    onProgress,
+    options
+  );
+}
+
 export interface PhysicalSerialMonitorHandle {
   baudRate: number;
   label: string;
   sendLine: (text: string) => Promise<void>;
+  sendRaw: (text: string) => Promise<void>;
+  sendResetPulse: (mode?: 'run' | 'bootloader_esp' | 'bootloader_avr') => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -569,6 +846,14 @@ export async function openPhysicalSerialMonitor(
       if (closed) return;
       await writer.write(encoder.encode(`${text}\n`));
     },
+    sendRaw: async (text: string) => {
+      if (closed) return;
+      await writer.write(encoder.encode(text));
+    },
+    sendResetPulse: async (mode = 'run') => {
+      if (closed) return;
+      await pulseBoardReset(port, mode);
+    },
     close: async () => {
       if (closed) return;
       closed = true;
@@ -587,3 +872,4 @@ export async function openPhysicalSerialMonitor(
     },
   };
 }
+

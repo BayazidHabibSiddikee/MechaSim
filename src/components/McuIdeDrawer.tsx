@@ -65,6 +65,7 @@ interface McuIdeDrawerProps {
   onStepInstruction?: (compId: string) => void;
   onToggleHalt?: (compId: string, halted: boolean) => void;
   onClearSerial?: (compId: string) => void;
+  onOpenHardwareLab?: (compId: string) => void;
   onClose: () => void;
 }
 
@@ -87,6 +88,7 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
   onStepInstruction,
   onToggleHalt,
   onClearSerial,
+  onOpenHardwareLab,
   onClose,
 }) => {
   const boardType = component && isMcuBoardType(component.type) ? component.type : null;
@@ -484,6 +486,21 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
               <Terminal className="w-3 h-3 text-emerald-400" />
               <span>{terminalFloating ? 'Terminal Open' : 'Serial Window'}</span>
             </button>
+
+            {onOpenHardwareLab && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenHardwareLab(component.id);
+                }}
+                title="Open dedicated USB Hardware Lab & Binary Flasher page"
+                className="flex items-center gap-1 px-2.5 py-1 rounded border border-cyan-500/45 bg-cyan-500/15 hover:bg-cyan-500/25 text-[11px] font-medium text-cyan-200 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Usb className="w-3 h-3 text-cyan-300" />
+                <span>Hardware Lab</span>
+              </button>
+            )}
 
             <button
               type="button"

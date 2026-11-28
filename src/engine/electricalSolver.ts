@@ -29,6 +29,7 @@ import {
 } from './mcuEngine';
 import type { McuCycleInstanceSnapshot, McuPatchMode } from './mcuCycleSimulator';
 import { getComponentFaultMode } from './faultSimulation';
+import { HardwareRealismConfig, resolveComponentEfficiency } from './efficiencySystem';
 
 class UnionFind {
   private parent = new Map<string, string>();
@@ -93,9 +94,17 @@ export function evaluateIndustrialSensor(
   comp: CircuitComponent,
   allComponents: CircuitComponent[],
   states: Record<string, ComponentSimState>,
-  wasDetected = false
+  wasDetected = false,
+  realism?: HardwareRealismConfig | null,
+  simTimeSec = 0
 ): IndustrialSensorEval {
   const props = comp.properties;
+  const resolvedEff = resolveComponentEfficiency(
+    comp,
+    Number(props.efficiency ?? 94),
+    realism,
+    simTimeSec
+  );
   const outputType = String(props.output_type ?? 'PNP').toUpperCase() === 'NPN' ? 'NPN' : 'PNP';
   const contactMode = String(props.contact_mode ?? 'NO').toUpperCase() === 'NC' ? 'NC' : 'NO';
   const defaultMinV =
@@ -133,6 +142,11 @@ export function evaluateIndustrialSensor(
     effectiveRangeMm = Math.min(nomRange, setpoint);
   }
 
+  if (resolvedEff.activeImperfection) {
+    const rangeScale = Math.max(0.5, Math.min(1.25, 1 + resolvedEff.deltaPct / 100));
+    effectiveRangeMm = Math.max(0.5, effectiveRangeMm * rangeScale);
+  }
+
   let detected = Boolean(props.actuated);
   if (comp.type === 'pir_sensor' && Boolean(props.motion_detected)) {
     detected = true;
@@ -162,7 +176,10 @@ export function evaluateIndustrialSensor(
   // Environmental setpoint evaluation for LDR light & LM35/NTC temperature modules
   if (!detected && comp.type === 'ldr_sensor') {
     const lux = Math.max(0, Number(props.light_lux ?? 150));
-    const thresh = Math.max(1, Number(props.lux_threshold ?? 400));
+    const baseThresh = Math.max(1, Number(props.lux_threshold ?? 400));
+    const thresh = resolvedEff.activeImperfection
+      ? Math.max(1, baseThresh * (1 - (resolvedEff.deltaPct / 100) * 0.6))
+      : baseThresh;
     const hystLux = Math.max(0, Number(props.hysteresis_lux ?? 25));
     const effThresh = wasDetected ? Math.max(0, thresh - hystLux) : thresh;
     if (lux >= effThresh) {
@@ -170,7 +187,10 @@ export function evaluateIndustrialSensor(
     }
   } else if (!detected && comp.type === 'temp_sensor') {
     const tempC = Number(props.ambient_temp_c ?? 25);
-    const threshC = Number(props.temp_threshold_c ?? 60);
+    const baseThreshC = Number(props.temp_threshold_c ?? 60);
+    const threshC = resolvedEff.activeImperfection
+      ? baseThreshC * (1 - (resolvedEff.deltaPct / 100) * 0.4)
+      : baseThreshC;
     const hystC = Math.max(0, Number(props.hysteresis_c ?? 2));
     const effThresh = wasDetected ? threshC - hystC : threshC;
     if (tempC >= effThresh) {
@@ -323,7 +343,8 @@ export function solveElectricalAndDigital(
   dt: number,
   triggeredLimitIds?: Set<string>,
   simTimeSec = 0,
-  externalMcuSnapshots?: Record<string, McuCycleInstanceSnapshot>
+  externalMcuSnapshots?: Record<string, McuCycleInstanceSnapshot>,
+  realism?: HardwareRealismConfig | null
 ) {
   const elecComps = components.filter(
     (c) => ELECTRICAL_TYPES.has(c.type) || DIGITAL_TYPES.has(c.type) || c.type === 'pressure_switch'
@@ -382,7 +403,14 @@ export function solveElectricalAndDigital(
         diodeConducting.set(c.id, prevOn);
       }
     } else if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
-      const ev = evaluateIndustrialSensor(c, components, states, Boolean(states[c.id]?.open));
+      const ev = evaluateIndustrialSensor(
+        c,
+        components,
+        states,
+        Boolean(states[c.id]?.open),
+        realism,
+        simTimeSec
+      );
       sensorEvalMap.set(c.id, ev);
       sensorPoweredMap.set(c.id, Boolean(states[c.id]?.voltage && (states[c.id]?.voltage ?? 0) >= ev.supplyMinV));
     }
@@ -763,21 +791,39 @@ export function solveElectricalAndDigital(
       const sourceFaultOpen = fault === 'open_circuit';
       if (c.type === 'dc_supply' || c.type === 'battery') {
         const on = c.properties.running !== false && !sourceFaultOpen;
-        const vSupply = on ? Math.max(0, Number(c.properties.voltage ?? (c.type === 'battery' ? 12 : 24))) : 0;
+        const resolvedSup = resolveComponentEfficiency(
+          c,
+          c.type === 'battery' ? 95 : 92,
+          realism,
+          simTimeSec,
+          0.5
+        );
+        const baseSupply = Number(c.properties.voltage ?? (c.type === 'battery' ? 12 : 24));
+        const vSupply = on
+          ? Math.max(0, baseSupply * (resolvedSup.activeImperfection ? resolvedSup.voltageFactor : 1))
+          : 0;
         const posRoot = uf.find(`${c.id}::+`);
         if (on && vSupply > 0 && !shortDetectedOnSupply.has(c.id)) {
           fixedVoltage.set(posRoot, Math.max(fixedVoltage.get(posRoot) ?? 0, vSupply));
         }
       } else if (c.type === 'rail_24v') {
         const on = c.properties.running !== false && !sourceFaultOpen;
-        const vSupply = on ? Math.max(0, Number(c.properties.voltage ?? 24)) : 0;
+        const resolvedRail = resolveComponentEfficiency(c, 96, realism, simTimeSec, 0.4);
+        const baseRail = Number(c.properties.voltage ?? 24);
+        const vSupply = on
+          ? Math.max(0, baseRail * (resolvedRail.activeImperfection ? resolvedRail.voltageFactor : 1))
+          : 0;
         const posRoot = uf.find(RAIL_24V_BUS);
         if (hasRail24V && on && vSupply > 0 && !shortDetectedOnSupply.has(c.id)) {
           fixedVoltage.set(posRoot, Math.max(fixedVoltage.get(posRoot) ?? 0, vSupply));
         }
       } else if (c.type === 'ac_source') {
         const on = c.properties.running !== false && !sourceFaultOpen;
-        const vRms = on ? Math.max(0, Number(c.properties.voltage ?? 24)) : 0;
+        const resolvedAc = resolveComponentEfficiency(c, 94, realism, simTimeSec, 0.5);
+        const baseAc = Number(c.properties.voltage ?? 24);
+        const vRms = on
+          ? Math.max(0, baseAc * (resolvedAc.activeImperfection ? resolvedAc.voltageFactor : 1))
+          : 0;
         const freqHz = Math.max(0.1, Number(c.properties.freq_hz ?? 50));
         const waveform = String(c.properties.waveform ?? 'sine');
         const peak = waveform === 'square' ? vRms : vRms * Math.SQRT2;
@@ -796,7 +842,11 @@ export function solveElectricalAndDigital(
         }
       } else if (c.type === 'three_phase_source') {
         const on = c.properties.running !== false;
-        const vLL = on ? Math.max(0, Number(c.properties.voltage ?? 400)) : 0;
+        const resolved3P = resolveComponentEfficiency(c, 95, realism, simTimeSec, 0.5);
+        const baseLL = Number(c.properties.voltage ?? 400);
+        const vLL = on
+          ? Math.max(0, baseLL * (resolved3P.activeImperfection ? resolved3P.voltageFactor : 1))
+          : 0;
         const vPhaseRms = vLL / Math.sqrt(3);
         const freqHz = Math.max(0.1, Number(c.properties.freq_hz ?? 50));
         const base = 2 * Math.PI * freqHz * simTimeSec;
@@ -835,6 +885,8 @@ export function solveElectricalAndDigital(
       } else if (MCU_TYPES.has(c.type)) {
         const spec = getMcuBoardSpec(c.type);
         if (spec) {
+          const resolvedMcu = resolveComponentEfficiency(c, 90, realism, simTimeSec, 0.35);
+          const vScale = resolvedMcu.activeImperfection ? resolvedMcu.voltageFactor : 1;
           const gndRoot = uf.find(`${c.id}::GND`);
           const p5Key = spec.powerPins.includes('5V')
             ? '5V'
@@ -855,21 +907,21 @@ export function solveElectricalAndDigital(
               groundRoots.add(gndRoot);
               fixedVoltage.set(gndRoot, 0);
               if (r5 && !groundRoots.has(r5)) {
-                fixedVoltage.set(r5, Math.max(fixedVoltage.get(r5) ?? 0, 5.0));
+                fixedVoltage.set(r5, Math.max(fixedVoltage.get(r5) ?? 0, 5.0 * vScale));
               }
               if (r3 && !groundRoots.has(r3)) {
-                fixedVoltage.set(r3, Math.max(fixedVoltage.get(r3) ?? 0, 3.3));
+                fixedVoltage.set(r3, Math.max(fixedVoltage.get(r3) ?? 0, 3.3 * vScale));
               }
               if (spec.powerPins.includes('VU')) {
                 const rVu = uf.find(`${c.id}::VU`);
                 if (!groundRoots.has(rVu)) {
-                  fixedVoltage.set(rVu, Math.max(fixedVoltage.get(rVu) ?? 0, 5.0));
+                  fixedVoltage.set(rVu, Math.max(fixedVoltage.get(rVu) ?? 0, 5.0 * vScale));
                 }
               }
               if (spec.powerPins.includes('AVCC')) {
                 const rAvcc = uf.find(`${c.id}::AVCC`);
                 if (!groundRoots.has(rAvcc)) {
-                  fixedVoltage.set(rAvcc, Math.max(fixedVoltage.get(rAvcc) ?? 0, 5.0));
+                  fixedVoltage.set(rAvcc, Math.max(fixedVoltage.get(rAvcc) ?? 0, 5.0 * vScale));
                 }
               }
             }
@@ -888,10 +940,10 @@ export function solveElectricalAndDigital(
             const has5VSource = Boolean(p5Key && wiredPorts.has(`${c.id}::${p5Key}`) && v5Now >= 4.0);
 
             if (vinRegulates && r5 && r5 !== gndRoot && !groundRoots.has(r5)) {
-              fixedVoltage.set(r5, Math.max(fixedVoltage.get(r5) ?? 0, vGndNow + 5.0));
+              fixedVoltage.set(r5, Math.max(fixedVoltage.get(r5) ?? 0, vGndNow + 5.0 * vScale));
             }
             if ((vinRegulates || has5VSource) && r3 && r3 !== gndRoot && !groundRoots.has(r3)) {
-              fixedVoltage.set(r3, Math.max(fixedVoltage.get(r3) ?? 0, vGndNow + 3.3));
+              fixedVoltage.set(r3, Math.max(fixedVoltage.get(r3) ?? 0, vGndNow + 3.3 * vScale));
             }
           }
         }
@@ -918,7 +970,9 @@ export function solveElectricalAndDigital(
           }
         } else if (MCU_TYPES.has(c.type)) {
           const spec = getMcuBoardSpec(c.type);
-          if (spec && st.energized) {
+          if (spec && st.energized && !st.brownout) {
+            const resolvedMcu = resolveComponentEfficiency(c, 90, realism, simTimeSec, 0.35);
+            const vScale = resolvedMcu.activeImperfection ? resolvedMcu.voltageFactor : 1;
             const mcuMode = String(c.properties.mode ?? 'follow');
             const pinModes = st.mcuMemory?.pinModes ?? {};
             const gndRoot = uf.find(`${c.id}::GND`);
@@ -935,10 +989,11 @@ export function solveElectricalAndDigital(
                     (mcuMode !== 'firmware' && spec.outputPins.includes(pin))));
               if (!isDriven) continue;
               if (analogV !== undefined) {
-                const vAbs = vGndBase + analogV;
+                const scaledAnalogV = analogV * vScale;
+                const vAbs = vGndBase + scaledAnalogV;
                 const r = uf.find(`${c.id}::${pin}`);
                 if (!groundRoots.has(r)) {
-                  if (analogV > 0.05) {
+                  if (scaledAnalogV > 0.05) {
                     fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, vAbs));
                   } else if (!fixedVoltage.has(r)) {
                     fixedVoltage.set(r, vGndBase);
@@ -949,7 +1004,7 @@ export function solveElectricalAndDigital(
                 const r = uf.find(`${c.id}::${pin}`);
                 if (!groundRoots.has(r)) {
                   if (high) {
-                    fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, vGndBase + spec.logicVoltage));
+                    fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, vGndBase + spec.logicVoltage * vScale));
                   } else if (!fixedVoltage.has(r)) {
                     fixedVoltage.set(r, vGndBase);
                   }
@@ -1463,7 +1518,8 @@ export function solveElectricalAndDigital(
         const txFreq = txAcFreqMap.get(c.id) ?? 0;
         const np = Math.max(1, Number(c.properties.primary_turns ?? 100));
         const ns = Math.max(1, Number(c.properties.secondary_turns ?? 50));
-        const effPct = Number(c.properties.efficiency ?? 100);
+        const resolvedTx = resolveComponentEfficiency(c, 100, realism, simTimeSec, 0.5);
+        const effPct = resolvedTx.effectivePct;
         const vPri = (finalNodeVoltage.get(`${c.id}::P1`) ?? 0) - (finalNodeVoltage.get(`${c.id}::P2`) ?? 0);
         const prevIs = prevPassSecCurrent.get(c.id) ?? 0;
         const { vSecondary, iPrimary } = computeTransformerScaling(
@@ -1876,6 +1932,20 @@ export function solveElectricalAndDigital(
                   v3 - vGnd >= 2.7 ||
                   (vinKey !== null && vVin - vGnd >= vinMinThreshold));
 
+          const resolvedMcu = resolveComponentEfficiency(c, 90, realism, simTimeSec, 0.35);
+          const vScale = resolvedMcu.activeImperfection ? resolvedMcu.voltageFactor : 1;
+          const effLogicV = spec.logicVoltage * vScale;
+          const brownoutThresholdV = spec.logicVoltage * 0.72;
+          const extBrownout =
+            c.properties.auto_power === false &&
+            powerWired &&
+            !powerPresent &&
+            ((p5Key !== null && wiredPorts.has(`${c.id}::${p5Key}`) && v5 - vGnd > 0.4) ||
+              (spec.powerPins.includes('3V3') && wiredPorts.has(`${c.id}::3V3`) && v3 - vGnd > 0.4) ||
+              (vinKey !== null && wiredPorts.has(`${c.id}::${vinKey}`) && vVin - vGnd > 0.4));
+          const effSagBrownout = powerPresent && effLogicV < brownoutThresholdV;
+          const brownout = extBrownout || effSagBrownout;
+
           // Active-low hardware RESET / EN / NRST / RUN pin detection (only when wired externally LOW)
           const inReset =
             powerPresent &&
@@ -1885,7 +1955,8 @@ export function solveElectricalAndDigital(
                 wiredPorts.has(`${c.id}::${rp.label}`) &&
                 (netV.get(uf.find(`${c.id}::${rp.label}`)) ?? 0) - vGnd < 0.8
             );
-          const powered = powerPresent && !inReset;
+          const powered = powerPresent && !inReset && !brownout;
+          st.brownout = brownout;
 
           const inputVoltages: Record<string, number> = {};
           const pinVoltagesAll: Record<string, number> = {};
@@ -1894,7 +1965,11 @@ export function solveElectricalAndDigital(
             pinVoltagesAll[pin.label] = Number(vRel.toFixed(2));
           }
           for (const pin of spec.gpioPins) {
-            inputVoltages[pin] = (netV.get(uf.find(`${c.id}::${pin}`)) ?? 0) - vGnd;
+            const rawV = (netV.get(uf.find(`${c.id}::${pin}`)) ?? 0) - vGnd;
+            inputVoltages[pin] =
+              resolvedMcu.activeImperfection && Math.abs(rawV) > 0.05
+                ? Math.max(0, rawV + resolvedMcu.noiseAmplitude * spec.logicVoltage * 0.15)
+                : rawV;
           }
           st.portVoltages = { ...(st.portVoltages ?? {}), ...pinVoltagesAll };
 
@@ -1965,8 +2040,8 @@ export function solveElectricalAndDigital(
               patchMode: extSnap.patchMode,
             } as any;
             st.energized = powered;
-            st.voltage = powered ? spec.logicVoltage : 0;
-            st.logicOut = Object.values(extSnap.outputs).some(Boolean);
+            st.voltage = powered ? Number(effLogicV.toFixed(2)) : brownout ? Number(effLogicV.toFixed(2)) : 0;
+            st.logicOut = powered && Object.values(extSnap.outputs).some(Boolean);
           } else {
             const prevMcuMem: McuRuntimeMemory | undefined = st.plcInputs
               ? {
@@ -2028,7 +2103,7 @@ export function solveElectricalAndDigital(
               prevOutputs: st.plcOutputs,
               dt,
               simTimeSec,
-              powered: powerPresent,
+              powered: powerPresent && !brownout,
               inReset,
               advanceState: pass === 3 && dt > 0,
             });
@@ -2079,8 +2154,8 @@ export function solveElectricalAndDigital(
               patchMode: nextMcuMem.patchMode,
             } as any;
             st.energized = powered;
-            st.voltage = powered ? spec.logicVoltage : 0;
-            st.logicOut = Object.values(nextMcuMem.outputs).some(Boolean);
+            st.voltage = powered ? Number(effLogicV.toFixed(2)) : brownout ? Number(effLogicV.toFixed(2)) : 0;
+            st.logicOut = powered && Object.values(nextMcuMem.outputs).some(Boolean);
           }
         }
       }
@@ -2503,9 +2578,29 @@ export function solveElectricalAndDigital(
     }
   }
 
-  // Helper for efficiency & power accounting
-  const setEfficiencyPower = (st: ComponentSimState, pInW: number, etaPctProp: number) => {
-    const eta = Math.max(0.1, Math.min(1, etaPctProp / 100));
+  // Helper for efficiency & power accounting (including +/- tolerance & bias telemetry)
+  const applyEfficiencyMeta = (
+    comp: CircuitComponent,
+    st: ComponentSimState,
+    defaultNominalPct: number,
+    loadRatio = 0.5
+  ) => {
+    const resolved = resolveComponentEfficiency(comp, defaultNominalPct, realism, simTimeSec, loadRatio);
+    st.efficiencyPct = resolved.effectivePct;
+    st.nominalEfficiencyPct = resolved.nominalPct;
+    st.efficiencyDeltaPct = resolved.deltaPct;
+    st.efficiencyTolerancePct = resolved.tolerancePct;
+    return resolved;
+  };
+
+  const setEfficiencyPower = (
+    comp: CircuitComponent,
+    st: ComponentSimState,
+    pInW: number,
+    defaultNominalPct: number
+  ) => {
+    const resolved = applyEfficiencyMeta(comp, st, defaultNominalPct, 0.5);
+    const eta = resolved.effectiveRatio;
     const pIn = Math.max(0, pInW);
     const pOut = pIn * eta;
     const loss = Math.max(0, pIn - pOut);
@@ -2513,7 +2608,6 @@ export function solveElectricalAndDigital(
     st.inputPowerW = Number(pIn.toFixed(2));
     st.outputPowerW = Number(pOut.toFixed(2));
     st.lossW = Number(loss.toFixed(2));
-    st.efficiencyPct = Number((eta * 100).toFixed(1));
   };
 
   // Write final electrical states & reactive memory updates
@@ -2540,7 +2634,7 @@ export function solveElectricalAndDigital(
       st.impedanceOhm = Number(rOhm.toFixed(2));
       st.energized = fault === 'none' && vDrop >= 3.0 && currentA > 0.005;
       st.shortCircuit = fault === 'short_circuit';
-      setEfficiencyPower(st, vDrop * currentA, Number(c.properties.efficiency ?? (c.type === 'buzzer' ? 75 : 85)));
+      setEfficiencyPower(c, st, vDrop * currentA, c.type === 'buzzer' ? 75 : 85);
     } else if (c.type === 'solenoid') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
       const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
@@ -2562,7 +2656,7 @@ export function solveElectricalAndDigital(
       st.freqHz = effFreq > 0 ? effFreq : undefined;
       st.energized = fault === 'none' && vDrop >= 3.0 && currentA > 0.005;
       st.shortCircuit = fault === 'short_circuit';
-      setEfficiencyPower(st, currentA * currentA * rOhm, Number(c.properties.efficiency ?? 82));
+      setEfficiencyPower(c, st, currentA * currentA * rOhm, 82);
     } else if (c.type === 'led_indicator') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
       const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
@@ -2598,7 +2692,7 @@ export function solveElectricalAndDigital(
       st.energized = fault === 'none' && iLed >= 0.0005 && blinkMod > 0.1;
       st.ledBrightnessPct = Number(brightnessPct.toFixed(1));
       st.shortCircuit = fault === 'short_circuit' || iLed > maxCurrA * 1.5;
-      setEfficiencyPower(st, Math.max(0, vDiff) * iLed, Number(c.properties.efficiency ?? 88));
+      setEfficiencyPower(c, st, Math.max(0, vDiff) * iLed, 88);
     } else if (c.type === 'relay') {
       const v1 = finalNodeVoltage.get(`${c.id}::A1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::A2`) ?? 0;
@@ -2620,7 +2714,7 @@ export function solveElectricalAndDigital(
       st.freqHz = effFreq > 0 ? effFreq : undefined;
       st.energized = fault === 'none' && vDrop >= 3.0 && currentA > 0.005;
       st.shortCircuit = fault === 'short_circuit';
-      setEfficiencyPower(st, currentA * currentA * rOhm, Number(c.properties.efficiency ?? 86));
+      setEfficiencyPower(c, st, currentA * currentA * rOhm, 86);
     } else if (c.type === 'resistor') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;
@@ -2638,7 +2732,7 @@ export function solveElectricalAndDigital(
       st.impedanceOhm = Number(rOhm.toFixed(2));
       st.energized = currentA > 0.001;
       st.shortCircuit = fault === 'short_circuit' || pDiss > Number(c.properties.power_rating_w ?? 5);
-      setEfficiencyPower(st, pDiss, effProp);
+      setEfficiencyPower(c, st, pDiss, effProp);
     } else if (c.type === 'potentiometer') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
       const vW = finalNodeVoltage.get(`${c.id}::W`) ?? 0;
@@ -2651,7 +2745,7 @@ export function solveElectricalAndDigital(
       st.currentA = Number(Math.max(Math.abs(i1W), Math.abs(iW2)).toFixed(4));
       st.energized = Math.abs(v1 - v2) > 0.05;
       st.portVoltages = { '1': v1, W: vW, '2': v2 };
-      setEfficiencyPower(st, Math.abs((v1 - vW) * i1W) + Math.abs((vW - v2) * iW2), effProp);
+      setEfficiencyPower(c, st, Math.abs((v1 - vW) * i1W) + Math.abs((vW - v2) * iW2), effProp);
     } else if (c.type === 'capacitor') {
       const vP = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
       const vM = finalNodeVoltage.get(`${c.id}::-`) ?? 0;
@@ -2672,7 +2766,7 @@ export function solveElectricalAndDigital(
         st.energized = Math.abs(iCap) > 0.001 || Math.abs(vNow) > 0.1;
         const ratedV = Math.max(1, Number(c.properties.rated_v ?? 50));
         st.shortCircuit = Math.abs(vNow) * Math.SQRT2 > ratedV;
-        setEfficiencyPower(st, Math.abs(vNow * iCap), Number(c.properties.efficiency ?? 98));
+        setEfficiencyPower(c, st, Math.abs(vNow * iCap), 98);
       } else {
         const rEq = esr + dtEff / capF;
         const vPrev = st.capVoltage ?? 0;
@@ -2688,7 +2782,7 @@ export function solveElectricalAndDigital(
         st.energized = Math.abs(vNow) > 0.1;
         const ratedV = Math.max(1, Number(c.properties.rated_v ?? 50));
         st.shortCircuit = Math.abs(vNow) > ratedV;
-        setEfficiencyPower(st, Math.abs(vNow * iCap), Number(c.properties.efficiency ?? 98));
+        setEfficiencyPower(c, st, Math.abs(vNow * iCap), 98);
       }
     } else if (c.type === 'inductor') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
@@ -2707,7 +2801,7 @@ export function solveElectricalAndDigital(
         st.voltage = Number(Math.abs(v1 - v2).toFixed(3));
         st.currentA = Number(Math.abs(iNext).toFixed(4));
         st.energized = Math.abs(iNext) > 0.001;
-        setEfficiencyPower(st, iNext * iNext * dcr, Number(c.properties.efficiency ?? 96));
+        setEfficiencyPower(c, st, iNext * iNext * dcr, 96);
       } else {
         const rEq = dcr + indH / dtEff;
         const iPrev = st.indCurrentA ?? 0;
@@ -2721,7 +2815,7 @@ export function solveElectricalAndDigital(
         st.voltage = Number(Math.abs(v1 - v2).toFixed(3));
         st.currentA = Number(Math.abs(iNext).toFixed(4));
         st.energized = Math.abs(iNext) > 0.001;
-        setEfficiencyPower(st, Math.abs((v1 - v2) * iNext), Number(c.properties.efficiency ?? 96));
+        setEfficiencyPower(c, st, Math.abs((v1 - v2) * iNext), 96);
       }
     } else if (c.type === 'ideal_diode') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
@@ -2735,7 +2829,7 @@ export function solveElectricalAndDigital(
       st.actuated = cond;
       st.shortCircuit = iD > maxI;
       st.portVoltages = { A: vA, K: vK };
-      setEfficiencyPower(st, cond ? Math.max(0, vA - vK) * iD : 0, effProp);
+      setEfficiencyPower(c, st, cond ? Math.max(0, vA - vK) * iD : 0, effProp);
     } else if (c.type === 'diode' || c.type === 'schottky_diode') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
       const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
@@ -2779,12 +2873,12 @@ export function solveElectricalAndDigital(
       st.currentA = Number(dcI.toFixed(3));
       st.energized = st.voltage >= 0.5;
       st.portVoltages = { AC1: vAc1, AC2: vAc2, '+': vP, '-': vM };
-      setEfficiencyPower(st, Math.abs(vP - vM) * dcI, Number(c.properties.efficiency ?? 94));
+      setEfficiencyPower(c, st, Math.abs(vP - vM) * dcI, 94);
     } else if (c.type === 'transformer') {
       const txFreq = finalTxAcFreqMap.get(c.id) ?? 0;
       const isShort = shortDetectedOnSupply.has(c.id);
-      const etaPct = Number(c.properties.efficiency ?? 100);
-      const eta = Math.max(0.1, Math.min(1, etaPct / 100));
+      const resolvedTx = applyEfficiencyMeta(c, st, 100, 0.5);
+      const eta = resolvedTx.effectiveRatio;
       const vP1 = finalNodeVoltage.get(`${c.id}::P1`) ?? 0;
       const vP2 = finalNodeVoltage.get(`${c.id}::P2`) ?? 0;
       const vS1 = finalNodeVoltage.get(`${c.id}::S1`) ?? 0;
@@ -2806,7 +2900,6 @@ export function solveElectricalAndDigital(
       st.inputPowerW = Number(pIn.toFixed(2));
       st.lossW = Number(Math.max(0, pIn - pOut).toFixed(2));
       st.powerW = st.outputPowerW;
-      st.efficiencyPct = Number((eta * 100).toFixed(1));
       if (st.energized && txFreq > 0) {
         const phaseRad = 2 * Math.PI * txFreq * simTimeSec;
         st.instantVoltage = Number((vSec * Math.SQRT2 * Math.sin(phaseRad)).toFixed(2));
@@ -2892,14 +2985,15 @@ export function solveElectricalAndDigital(
       st.currentA = Number(iFlow.toFixed(3));
       st.actuated = closed && !st.tripped;
       st.energized = st.actuated && st.voltage >= 3.0;
-      setEfficiencyPower(st, st.voltage * iFlow, Number(c.properties.efficiency ?? 99));
+      setEfficiencyPower(c, st, st.voltage * iFlow, 99);
     } else if (c.type === 'vfd_drive') {
       const info = acInfoMap.get(c.id);
       const uRoot = finalUf.find(`${c.id}::U`);
       const outI = Math.max(0, netOutflowA.get(uRoot) ?? 0);
       const outV = info?.rmsV ?? 0;
       const outW = outV * outI;
-      const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? 96) / 100));
+      const resolvedVfd = applyEfficiencyMeta(c, st, 96, 0.5);
+      const eta = resolvedVfd.effectiveRatio;
       const inW = outW > 0 ? outW / eta : 0;
       st.voltage = Number(outV.toFixed(1));
       st.currentA = Number(outI.toFixed(3));
@@ -2911,14 +3005,14 @@ export function solveElectricalAndDigital(
       st.inputPowerW = Number(inW.toFixed(2));
       st.lossW = Number(Math.max(0, inW - outW).toFixed(2));
       st.powerW = st.outputPowerW;
-      st.efficiencyPct = Number((eta * 100).toFixed(1));
     } else if (c.type === 'buck_converter') {
       const vIn = (finalNodeVoltage.get(`${c.id}::IN+`) ?? 0) - (finalNodeVoltage.get(`${c.id}::GND`) ?? 0);
       const vOut = (finalNodeVoltage.get(`${c.id}::OUT+`) ?? 0) - (finalNodeVoltage.get(`${c.id}::GND`) ?? 0);
       const outRoot = finalUf.find(`${c.id}::OUT+`);
       const outI = Math.max(0, netOutflowA.get(outRoot) ?? 0);
       const outW = Math.max(0, vOut) * outI;
-      const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? 92) / 100));
+      const resolvedBuck = applyEfficiencyMeta(c, st, 92, 0.5);
+      const eta = resolvedBuck.effectiveRatio;
       const inW = outW > 0 ? outW / eta : 0;
       st.voltage = Number(Math.max(0, vOut).toFixed(2));
       st.currentA = Number(outI.toFixed(3));
@@ -2927,7 +3021,6 @@ export function solveElectricalAndDigital(
       st.inputPowerW = Number(inW.toFixed(2));
       st.lossW = Number(Math.max(0, inW - outW).toFixed(2));
       st.powerW = st.outputPowerW;
-      st.efficiencyPct = Number((eta * 100).toFixed(1));
     } else if (c.type === 'ssr_module') {
       const on = Boolean(ssrActive.get(c.id));
       const vInP = finalNodeVoltage.get(`${c.id}::IN+`) ?? 0;
@@ -2945,7 +3038,7 @@ export function solveElectricalAndDigital(
       st.actuated = on;
       st.shortCircuit = iLoad > maxLoadA;
       st.portVoltages = { 'IN+': vInP, 'IN-': vInM, L1: vL1, T1: vT1 };
-      setEfficiencyPower(st, vLoad * iLoad, Number(c.properties.efficiency ?? 98));
+      setEfficiencyPower(c, st, vLoad * iLoad, 98);
     } else if (
       c.type === 'switch_toggle' ||
       c.type === 'switch_push' ||
@@ -2988,6 +3081,7 @@ export function solveElectricalAndDigital(
             ? Number(c.properties.ambient_temp_c ?? 25)
             : ev?.targetDistanceMm ?? 0;
       st.portVoltages = { '+': vPlus, '-': vMinus, OUT: vOut };
+      applyEfficiencyMeta(c, st, 94, 0.25);
     } else if (c.type === 'relay_contact_no' || c.type === 'relay_contact_nc') {
       const tag = normalizeTag(c.properties.tag, 'K1');
       const coilOn = energizedRelayTags.has(tag);
@@ -3020,7 +3114,7 @@ export function solveElectricalAndDigital(
         COM2: finalNodeVoltage.get(`${c.id}::COM2`) ?? 0,
         NO2: finalNodeVoltage.get(`${c.id}::NO2`) ?? 0,
       };
-      setEfficiencyPower(st, st.voltage * st.currentA, Number(c.properties.efficiency ?? 92));
+      setEfficiencyPower(c, st, st.voltage * st.currentA, 92);
     } else if (MCU_TYPES.has(c.type)) {
       const spec = getMcuBoardSpec(c.type);
       if (spec) {
@@ -3037,6 +3131,14 @@ export function solveElectricalAndDigital(
           }
         }
         st.currentA = Number(outCurrent.toFixed(3));
+        const resolvedMcu = applyEfficiencyMeta(c, st, 90, 0.35);
+        const coreW = st.energized ? 0.25 : 0;
+        const pOut = coreW + Math.max(0, st.voltage ?? spec.logicVoltage) * outCurrent;
+        const pIn = pOut > 0 ? pOut / resolvedMcu.effectiveRatio : 0;
+        st.outputPowerW = Number(pOut.toFixed(2));
+        st.inputPowerW = Number(pIn.toFixed(2));
+        st.lossW = Number(Math.max(0, pIn - pOut).toFixed(2));
+        st.powerW = st.outputPowerW;
       }
     } else if (c.type === 'fuse') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
@@ -3061,7 +3163,13 @@ export function solveElectricalAndDigital(
       const isShort = shortDetectedOnSupply.has(c.id);
       const on = c.properties.running !== false;
       const ratedV = on ? Math.max(0, Number(c.properties.voltage ?? (c.type === 'battery' ? 12 : 24))) : 0;
-      const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? (c.type === 'dc_supply' ? 92 : 95)) / 100));
+      const resolvedSup = applyEfficiencyMeta(
+        c,
+        st,
+        c.type === 'dc_supply' ? 92 : c.type === 'rail_24v' ? 96 : 95,
+        0.5
+      );
+      const eta = resolvedSup.effectiveRatio;
 
       st.shortCircuit = isShort;
       if (isShort) {
@@ -3085,13 +3193,13 @@ export function solveElectricalAndDigital(
         st.inputPowerW = Number(pIn.toFixed(2));
         st.lossW = Number(Math.max(0, pIn - pOut).toFixed(2));
         st.powerW = st.outputPowerW;
-        st.efficiencyPct = Number((eta * 100).toFixed(1));
       }
     } else if (c.type === 'ac_source') {
       const isShort = shortDetectedOnSupply.has(c.id);
       const on = c.properties.running !== false;
       const info = acInfoMap.get(c.id);
-      const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? 94) / 100));
+      const resolvedAc = applyEfficiencyMeta(c, st, 94, 0.5);
+      const eta = resolvedAc.effectiveRatio;
       const lRoot = finalUf.find(`${c.id}::L`);
       const iOut = on && !isShort ? Math.abs(netOutflowA.get(lRoot) ?? 0) : 0;
       const vRms = on && !isShort ? info?.rmsV ?? Number(c.properties.voltage ?? 24) : 0;
@@ -3108,12 +3216,12 @@ export function solveElectricalAndDigital(
       st.inputPowerW = Number(pIn.toFixed(2));
       st.lossW = Number(Math.max(0, pIn - pOut).toFixed(2));
       st.powerW = st.outputPowerW;
-      st.efficiencyPct = Number((eta * 100).toFixed(1));
     } else if (c.type === 'three_phase_source') {
       const isShort = shortDetectedOnSupply.has(c.id);
       const on = c.properties.running !== false;
       const info = acInfoMap.get(c.id);
-      const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? 95) / 100));
+      const resolved3P = applyEfficiencyMeta(c, st, 95, 0.5);
+      const eta = resolved3P.effectiveRatio;
       const i1 = Math.abs(netOutflowA.get(finalUf.find(`${c.id}::L1`)) ?? 0);
       const i2 = Math.abs(netOutflowA.get(finalUf.find(`${c.id}::L2`)) ?? 0);
       const i3 = Math.abs(netOutflowA.get(finalUf.find(`${c.id}::L3`)) ?? 0);
@@ -3133,7 +3241,6 @@ export function solveElectricalAndDigital(
       st.inputPowerW = Number(pIn.toFixed(2));
       st.lossW = Number(Math.max(0, pIn - pOut).toFixed(2));
       st.powerW = st.outputPowerW;
-      st.efficiencyPct = Number((eta * 100).toFixed(1));
     } else if (c.type === 'current_source') {
       const on = c.properties.running !== false;
       const vP = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
@@ -3144,7 +3251,8 @@ export function solveElectricalAndDigital(
       const negRoot = finalUf.find(`${c.id}::-`);
       const loaded = posRoot !== negRoot && wiredPorts.has(`${c.id}::+`) && wiredPorts.has(`${c.id}::-`);
       const iActual = on && loaded ? iSet : 0;
-      const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? 90) / 100));
+      const resolvedCs = applyEfficiencyMeta(c, st, 90, 0.5);
+      const eta = resolvedCs.effectiveRatio;
       st.voltage = Number(vDiff.toFixed(2));
       st.currentA = Number(iActual.toFixed(4));
       st.energized = on && vDiff > 0.1;
@@ -3154,7 +3262,6 @@ export function solveElectricalAndDigital(
       st.inputPowerW = Number(pIn.toFixed(3));
       st.lossW = Number(Math.max(0, pIn - pOut).toFixed(3));
       st.powerW = st.outputPowerW;
-      st.efficiencyPct = Number((eta * 100).toFixed(1));
     }
   }
 

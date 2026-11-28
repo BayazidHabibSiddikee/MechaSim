@@ -970,3 +970,258 @@ export function formatHexDump(bytes: Uint8Array, baseAddress = 0, maxBytes = 204
   }
   return lines.join('\n');
 }
+
+export type ExternalFirmwareFormat = 'hex' | 'bin' | 'uf2' | 'elf';
+
+export interface ParsedExternalFirmware {
+  format: ExternalFirmwareFormat;
+  fileName: string;
+  flashImage: Uint8Array;
+  baseAddress: number;
+  sizeBytes: number;
+  crc32Hex: string;
+  summary: string;
+  elfSummary?: Elf32Summary;
+}
+
+/**
+ * Parses an Intel HEX ASCII file (record types 00, 01, 02, 04) into a contiguous binary buffer.
+ */
+export function parseIntelHex(hexText: string): {
+  flashImage: Uint8Array;
+  baseAddress: number;
+  recordCount: number;
+} {
+  const lines = hexText.split(/\r?\n/);
+  let upperBase = 0;
+  let minAddr = Infinity;
+  let maxAddr = 0;
+  let recordCount = 0;
+  const chunks: Array<{ addr: number; data: Uint8Array }> = [];
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const raw = lines[lineIdx].trim();
+    if (!raw) continue;
+    if (!raw.startsWith(':')) {
+      throw new Error(`Invalid Intel HEX line ${lineIdx + 1}: missing ':' prefix`);
+    }
+    const body = raw.slice(1);
+    if (body.length < 10 || body.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(body)) {
+      throw new Error(`Invalid Intel HEX syntax at line ${lineIdx + 1}`);
+    }
+
+    const bytes = new Uint8Array(body.length / 2);
+    let sum = 0;
+    for (let i = 0; i < bytes.length; i++) {
+      const b = parseInt(body.slice(i * 2, i * 2 + 2), 16);
+      bytes[i] = b;
+      sum = (sum + b) & 0xff;
+    }
+    if (sum !== 0) {
+      throw new Error(`Intel HEX checksum mismatch at line ${lineIdx + 1}`);
+    }
+
+    const byteCount = bytes[0];
+    if (bytes.length !== byteCount + 5) {
+      throw new Error(`Intel HEX byte count mismatch at line ${lineIdx + 1}`);
+    }
+    const addr16 = (bytes[1] << 8) | bytes[2];
+    const recType = bytes[3];
+    const data = bytes.subarray(4, 4 + byteCount);
+    recordCount += 1;
+
+    if (recType === 0x00) {
+      const absAddr = (upperBase + addr16) >>> 0;
+      if (data.length > 0) {
+        chunks.push({ addr: absAddr, data: new Uint8Array(data) });
+        if (absAddr < minAddr) minAddr = absAddr;
+        if (absAddr + data.length > maxAddr) maxAddr = absAddr + data.length;
+      }
+    } else if (recType === 0x01) {
+      break;
+    } else if (recType === 0x02 && byteCount === 2) {
+      upperBase = (((data[0] << 8) | data[1]) << 4) >>> 0;
+    } else if (recType === 0x04 && byteCount === 2) {
+      upperBase = (((data[0] << 8) | data[1]) << 16) >>> 0;
+    }
+  }
+
+  if (chunks.length === 0 || !Number.isFinite(minAddr) || maxAddr <= minAddr) {
+    throw new Error('Intel HEX file contains no programmable data records');
+  }
+
+  const totalLen = maxAddr - minAddr;
+  if (totalLen > 16 * 1024 * 1024) {
+    throw new Error(`Intel HEX address span (${totalLen} B) exceeds 16 MB flash limit`);
+  }
+
+  const flashImage = new Uint8Array(totalLen);
+  flashImage.fill(0xff);
+  for (const ch of chunks) {
+    flashImage.set(ch.data, ch.addr - minAddr);
+  }
+
+  return {
+    flashImage,
+    baseAddress: minAddr >>> 0,
+    recordCount,
+  };
+}
+
+/**
+ * Parses a Microsoft UF2 firmware container (512-byte blocks) into a contiguous flash image.
+ */
+export function parseUf2Image(bytes: Uint8Array): {
+  flashImage: Uint8Array;
+  baseAddress: number;
+  familyId: number;
+  blockCount: number;
+} {
+  if (bytes.length < 512 || bytes.length % 512 !== 0) {
+    throw new Error('UF2 file must be a non-empty multiple of 512-byte blocks');
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const blockCount = bytes.length / 512;
+  const blocks: Array<{ addr: number; data: Uint8Array }> = [];
+  let minAddr = Infinity;
+  let maxAddr = 0;
+  let familyId = 0;
+
+  for (let b = 0; b < blockCount; b++) {
+    const off = b * 512;
+    const magic0 = view.getUint32(off, true);
+    const magic1 = view.getUint32(off + 4, true);
+    const magicEnd = view.getUint32(off + 508, true);
+    if (magic0 !== 0x0a324655 || magic1 !== 0x9e5d5157 || magicEnd !== 0x0ab16f30) {
+      throw new Error(`Invalid UF2 magic bytes in block ${b}`);
+    }
+    const targetAddr = view.getUint32(off + 12, true);
+    const payloadSize = Math.min(476, view.getUint32(off + 16, true));
+    if (b === 0) {
+      familyId = view.getUint32(off + 28, true);
+    }
+    const data = bytes.subarray(off + 32, off + 32 + payloadSize);
+    blocks.push({ addr: targetAddr, data: new Uint8Array(data) });
+    if (targetAddr < minAddr) minAddr = targetAddr;
+    if (targetAddr + payloadSize > maxAddr) maxAddr = targetAddr + payloadSize;
+  }
+
+  if (!Number.isFinite(minAddr) || maxAddr <= minAddr) {
+    throw new Error('UF2 container has no payload bytes');
+  }
+  const span = maxAddr - minAddr;
+  if (span > 16 * 1024 * 1024) {
+    throw new Error(`UF2 flash span (${span} B) exceeds 16 MB limit`);
+  }
+
+  const flashImage = new Uint8Array(span);
+  flashImage.fill(0xff);
+  for (const blk of blocks) {
+    flashImage.set(blk.data, blk.addr - minAddr);
+  }
+
+  return {
+    flashImage,
+    baseAddress: minAddr >>> 0,
+    familyId: familyId >>> 0,
+    blockCount,
+  };
+}
+
+/**
+ * Auto-detects and parses uploaded real firmware files (.hex, .bin, .uf2, .elf)
+ * ready for Web Serial flashing onto physical microcontrollers.
+ */
+export function parseExternalFirmwareFile(
+  fileName: string,
+  bytes: Uint8Array,
+  boardType?: McuBoardType
+): ParsedExternalFirmware {
+  if (bytes.length === 0) {
+    throw new Error(`Uploaded firmware "${fileName}" is empty`);
+  }
+  const lower = fileName.toLowerCase();
+  const defaultBase = boardType ? MCU_TARGET_BINARY_META[boardType].flashBase : 0;
+
+  const isElfMagic =
+    bytes.length >= 52 &&
+    bytes[0] === 0x7f &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0x4c &&
+    bytes[3] === 0x46;
+
+  const view =
+    bytes.length >= 8 ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength) : null;
+  const isUf2Magic =
+    view !== null &&
+    bytes.length >= 512 &&
+    view.getUint32(0, true) === 0x0a324655 &&
+    view.getUint32(4, true) === 0x9e5d5157;
+
+  if (lower.endsWith('.hex') || bytes[0] === 0x3a) {
+    const text = new TextDecoder().decode(bytes);
+    const parsed = parseIntelHex(text);
+    const crc32Hex = `0x${hex32(computeCrc32(parsed.flashImage))}`;
+    return {
+      format: 'hex',
+      fileName,
+      flashImage: parsed.flashImage,
+      baseAddress: parsed.baseAddress,
+      sizeBytes: parsed.flashImage.length,
+      crc32Hex,
+      summary: `Intel HEX · ${parsed.recordCount} records · ${parsed.flashImage.length} B @ 0x${hex32(parsed.baseAddress)}`,
+    };
+  }
+
+  if (lower.endsWith('.uf2') || isUf2Magic) {
+    const parsed = parseUf2Image(bytes);
+    const crc32Hex = `0x${hex32(computeCrc32(parsed.flashImage))}`;
+    return {
+      format: 'uf2',
+      fileName,
+      flashImage: parsed.flashImage,
+      baseAddress: parsed.baseAddress,
+      sizeBytes: parsed.flashImage.length,
+      crc32Hex,
+      summary: `UF2 · ${parsed.blockCount} blocks (Family 0x${hex32(parsed.familyId)}) · ${parsed.flashImage.length} B`,
+    };
+  }
+
+  if (lower.endsWith('.elf') || isElfMagic) {
+    const elfSummary = parseElf32Header(bytes);
+    if (!elfSummary) {
+      throw new Error(`"${fileName}" is not a valid 32-bit little-endian ELF executable`);
+    }
+    const textSec = elfSummary.sections.find(
+      (s) => s.size > 0 && s.offset + s.size <= bytes.length
+    );
+    const flashImage = textSec
+      ? bytes.slice(textSec.offset, textSec.offset + textSec.size)
+      : bytes.slice();
+    const baseAddress = textSec ? textSec.addr : elfSummary.entryAddress;
+    const crc32Hex = `0x${hex32(computeCrc32(flashImage))}`;
+    return {
+      format: 'elf',
+      fileName,
+      flashImage,
+      baseAddress,
+      sizeBytes: flashImage.length,
+      crc32Hex,
+      summary: `ELF32 (${elfSummary.machineName}) · Entry 0x${hex32(elfSummary.entryAddress)} · ${flashImage.length} B`,
+      elfSummary,
+    };
+  }
+
+  const flashImage = bytes.slice();
+  const crc32Hex = `0x${hex32(computeCrc32(flashImage))}`;
+  return {
+    format: 'bin',
+    fileName,
+    flashImage,
+    baseAddress: defaultBase,
+    sizeBytes: flashImage.length,
+    crc32Hex,
+    summary: `Raw Binary (.bin) · ${flashImage.length} B · Offset 0x${hex32(defaultBase)}`,
+  };
+}
+

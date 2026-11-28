@@ -32,6 +32,7 @@ import {
   getFluidProperties,
 } from './fluidProperties';
 import { getComponentFaultMode } from '../faultSimulation';
+import { HardwareRealismConfig, resolveComponentEfficiency } from '../efficiencySystem';
 
 export type { FluidSolverContext, HydraulicNetworkTopology, NetworkFlowAccumulators };
 export { createFluidSolverContext };
@@ -388,7 +389,9 @@ export function propagateNetworkSubstep(
   netP: Float64Array,
   accumulators: NetworkFlowAccumulators,
   h: number,
-  ctx?: FluidSolverContext
+  ctx?: FluidSolverContext,
+  realism?: HardwareRealismConfig | null,
+  simTimeSec = 0
 ): Float64Array {
   const { numNets, isDrainNet, netCap, netPortCount, branches, getNet } = topology;
   const netQ = new Float64Array(numNets);
@@ -417,14 +420,22 @@ export function propagateNetworkSubstep(
     const qRated = fault === 'leak' ? rawQRated * 0.45 : rawQRated;
     const etaProp = Number(c.properties.volumetric_efficiency);
     const effProp = Number(c.properties.efficiency);
-    const baseEtaV =
+    const nominalEtaV =
       Number.isFinite(etaProp) && etaProp > 0 && etaProp <= 1
         ? etaProp
         : Number.isFinite(effProp) && effProp >= 10 && effProp <= 100
           ? effProp / 100
           : defaultPumpVolumetricEfficiency(c.type);
-    const etaV = fault === 'leak' ? baseEtaV * 0.55 : baseEtaV;
     const pCur = netP[netPOut];
+    const resolvedPumpEff = resolveComponentEfficiency(
+      c,
+      nominalEtaV * 100,
+      realism,
+      simTimeSec,
+      Math.max(0, Math.min(1, pCur / pMax))
+    );
+    const baseEtaV = resolvedPumpEff.activeImperfection ? resolvedPumpEff.effectiveRatio : nominalEtaV;
+    const etaV = fault === 'leak' ? baseEtaV * 0.55 : baseEtaV;
 
     const qDeliver = pumpDeliveryFlowLpm(pCur, pMax, qRated, isPneu, etaV);
     const maxQForPMax = ((Math.max(0, pMax - pCur) * netCap[netPOut]) / h) * 60 * 0.65;
@@ -668,7 +679,9 @@ export function solveHydraulicSystem(
   compMap: Map<string, CircuitComponent>,
   states: Record<string, ComponentSimState>,
   dt: number,
-  mode: SimMode
+  mode: SimMode,
+  realism?: HardwareRealismConfig | null,
+  simTimeSec = 0
 ): SimulationSnapshot['connectionStates'] {
   const effectiveFluidMode: SimMode =
     mode === 'master'
@@ -708,7 +721,9 @@ export function solveHydraulicSystem(
       netP,
       accumulators,
       h,
-      ctx
+      ctx,
+      realism,
+      simTimeSec
     );
 
     for (const c of components) {
@@ -720,7 +735,7 @@ export function solveHydraulicSystem(
       const pA = nA >= 0 ? netP[nA] : 0;
       const pB = nB >= 0 ? netP[nB] : 0;
 
-      const res = stepCylinderDynamics(c, st, pA, pB, h, mode);
+      const res = stepCylinderDynamics(c, st, pA, pB, h, mode, realism, simTimeSec);
       st.position = res.position;
       st.velocity = res.velocity;
       st.forceNetN = res.forceNetN;
@@ -785,16 +800,22 @@ export function solveHydraulicSystem(
       const netT = topology.getNet(c.id, 'T');
       const running = c.properties.running !== false;
       const isPneu = c.type === 'compressor' || c.type === 'air_supply';
+      const pMaxNom = Math.max(0.5, Number(c.properties.pressure ?? c.properties.pressure_max ?? (isPneu ? 6 : 150)));
+      const nominalEtaPump = Number.isFinite(Number(c.properties.efficiency))
+        ? Number(c.properties.efficiency) / 100
+        : Number.isFinite(Number(c.properties.volumetric_efficiency))
+          ? Number(c.properties.volumetric_efficiency)
+          : defaultPumpVolumetricEfficiency(c.type);
+      const resolvedPump = resolveComponentEfficiency(
+        c,
+        nominalEtaPump * 100,
+        realism,
+        simTimeSec,
+        Math.max(0, Math.min(1, pOut / pMaxNom))
+      );
       const etaPump = Math.max(
-        0.1,
-        Math.min(
-          1,
-          Number.isFinite(Number(c.properties.efficiency))
-            ? Number(c.properties.efficiency) / 100
-            : Number.isFinite(Number(c.properties.volumetric_efficiency))
-              ? Number(c.properties.volumetric_efficiency)
-              : defaultPumpVolumetricEfficiency(c.type)
-        )
+        0.05,
+        Math.min(1, resolvedPump.activeImperfection ? resolvedPump.effectiveRatio : nominalEtaPump)
       );
       const hydOutW = (Math.max(0, pOut) * Math.max(0, qOut) * 100) / 60;
       const shaftInW = running && hydOutW > 0 ? hydOutW / etaPump : 0;
@@ -805,6 +826,9 @@ export function solveHydraulicSystem(
       st.inputPowerW = Number(shaftInW.toFixed(1));
       st.lossW = Number(Math.max(0, shaftInW - hydOutW).toFixed(1));
       st.efficiencyPct = Number((etaPump * 100).toFixed(1));
+      st.nominalEfficiencyPct = resolvedPump.nominalPct;
+      st.efficiencyDeltaPct = resolvedPump.deltaPct;
+      st.efficiencyTolerancePct = resolvedPump.tolerancePct;
       st.powerW = st.outputPowerW;
       st.cavitation =
         !isPneu &&
@@ -817,17 +841,28 @@ export function solveHydraulicSystem(
       st.pressureA = nextPorts.A ?? 0;
       st.pressureB = nextPorts.B ?? 0;
       st.flowRate = Number(avgFlow.toFixed(2));
-      const etaCyl =
-        c.properties.efficiency !== undefined
+      const dpAct = Math.abs((st.pressureA ?? 0) - (st.pressureB ?? 0));
+      const resolvedCyl = resolveComponentEfficiency(
+        c,
+        c.properties.efficiency !== undefined ? Number(c.properties.efficiency) : 92,
+        realism,
+        simTimeSec,
+        Math.min(1, dpAct / 150)
+      );
+      const etaCyl = resolvedCyl.activeImperfection
+        ? resolvedCyl.effectiveRatio
+        : c.properties.efficiency !== undefined
           ? Math.max(0.1, Math.min(1, Number(c.properties.efficiency) / 100))
           : 0.92;
-      const dpAct = Math.abs((st.pressureA ?? 0) - (st.pressureB ?? 0));
       const hydInW = (dpAct * avgFlow * 100) / 60;
       const mechOutW = Math.min(hydInW, hydInW * etaCyl);
       st.inputPowerW = Number(hydInW.toFixed(1));
       st.outputPowerW = Number(mechOutW.toFixed(1));
       st.lossW = Number(Math.max(0, hydInW - mechOutW).toFixed(1));
       st.efficiencyPct = Number((etaCyl * 100).toFixed(1));
+      st.nominalEfficiencyPct = resolvedCyl.nominalPct;
+      st.efficiencyDeltaPct = resolvedCyl.deltaPct;
+      st.efficiencyTolerancePct = resolvedCyl.tolerancePct;
       st.powerW = st.outputPowerW;
       st.cavitation =
         (nA >= 0 && accumulators.netStarved[nA] === 1) ||
@@ -899,7 +934,7 @@ export function solveHydraulicSystem(
       const pIn = c.type === 'motor_bi' ? nextPorts.A ?? 0 : nextPorts.P ?? 0;
       const pOut = c.type === 'motor_bi' ? nextPorts.B ?? 0 : nextPorts.T ?? 0;
       const signedQ = (accumulators.motorSignedFlowSum.get(c.id) ?? 0) / SUBSTEPS;
-      const res = computeMotorMechanics(c, st.angle ?? 0, pIn - pOut, signedQ, dt);
+      const res = computeMotorMechanics(c, st.angle ?? 0, pIn - pOut, signedQ, dt, realism, simTimeSec);
       st.pressureA = pIn;
       st.pressureB = pOut;
       st.speed = res.speedRpm;
@@ -910,6 +945,9 @@ export function solveHydraulicSystem(
       st.outputPowerW = res.outputPowerW;
       st.lossW = res.lossW;
       st.efficiencyPct = res.efficiencyPct;
+      st.nominalEfficiencyPct = res.nominalEfficiencyPct;
+      st.efficiencyDeltaPct = res.efficiencyDeltaPct;
+      st.efficiencyTolerancePct = res.efficiencyTolerancePct;
       st.powerW = res.outputPowerW;
     } else {
       const vals = Object.values(nextPorts);

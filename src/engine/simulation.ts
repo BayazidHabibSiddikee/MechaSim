@@ -28,6 +28,10 @@ import { evaluateIndustrialSensor, solveElectricalAndDigital } from './electrica
 import { ConnectionFaultInfo, detectConnectionFault } from './validator';
 import { getComponentFaultMode } from './faultSimulation';
 import type { McuCycleInstanceSnapshot } from './mcuCycleSimulator';
+import {
+  HardwareRealismConfig,
+  createDefaultHardwareRealismConfig,
+} from './efficiencySystem';
 
 /**
  * Evaluate which Magnetic Reed / Limit Switches are currently tripped by their coupled cylinder's stroke.
@@ -138,9 +142,14 @@ export class FluidSimEngine {
   private valveTimerTargetPos: Record<string, number> = {};
   private valveOffDelayHoldPos: Record<string, number> = {};
   private protectionResetTokens: Record<string, number> = {};
+  public hardwareRealism: HardwareRealismConfig = createDefaultHardwareRealismConfig();
 
   setMode(mode: SimMode) {
     this.mode = mode;
+  }
+
+  setHardwareRealism(config: HardwareRealismConfig) {
+    this.hardwareRealism = config;
   }
 
   reset() {
@@ -395,7 +404,14 @@ export class FluidSimEngine {
       if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
         prevIndDetected.set(
           c.id,
-          evaluateIndustrialSensor(c, components, this.states, Boolean(this.states[c.id]?.open)).detected
+          evaluateIndustrialSensor(
+            c,
+            components,
+            this.states,
+            Boolean(this.states[c.id]?.open),
+            this.hardwareRealism,
+            this.time
+          ).detected
         );
       }
     }
@@ -436,7 +452,8 @@ export class FluidSimEngine {
       this.dt,
       triggeredLimitIds,
       this.time,
-      externalMcuSnapshots
+      externalMcuSnapshots,
+      this.hardwareRealism
     );
 
     // 2. Electro-hydraulic / electro-pneumatic solenoid tags, mechanical roller cams, detent latches & valve timers
@@ -591,7 +608,9 @@ export class FluidSimEngine {
       compMap,
       this.states,
       this.dt,
-      this.mode
+      this.mode,
+      this.hardwareRealism,
+      this.time
     );
 
     const connStates: SimulationSnapshot['connectionStates'] = {
@@ -635,7 +654,11 @@ export class FluidSimEngine {
     if (!sensorFlipped) {
       for (const [senId, wasDet] of prevIndDetected.entries()) {
         const sc = compMap.get(senId);
-        if (sc && evaluateIndustrialSensor(sc, components, this.states, wasDet).detected !== wasDet) {
+        if (
+          sc &&
+          evaluateIndustrialSensor(sc, components, this.states, wasDet, this.hardwareRealism, this.time).detected !==
+            wasDet
+        ) {
           sensorFlipped = true;
           break;
         }
@@ -651,7 +674,8 @@ export class FluidSimEngine {
         0,
         nextTriggeredLimits,
         this.time,
-        externalMcuSnapshots
+        externalMcuSnapshots,
+        this.hardwareRealism
       );
     }
 
@@ -698,7 +722,8 @@ export class FluidSimEngine {
       0,
       triggeredLimitIds,
       this.time,
-      externalMcuSnapshots
+      externalMcuSnapshots,
+      this.hardwareRealism
     );
 
     return this.buildSnapshot(connStates);

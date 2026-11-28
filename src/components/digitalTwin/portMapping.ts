@@ -1119,6 +1119,13 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
   });
 }
 
+function buildEmptyAnnotationPorts(comp: CircuitComponent): ComponentPortMap3D {
+  return finalizePortMap(comp.type, [], {
+    pos: new THREE.Vector3(0, 0.25, 0),
+    dir: new THREE.Vector3(0, 1, 0),
+  });
+}
+
 /**
  * Explicit, complete 3D internal port mapping registry for EVERY component type
  * in `SYMBOL_LIST` (all hydraulic, pneumatic, electrical, and digital symbols).
@@ -1261,6 +1268,10 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   atmega8: buildDinModulePorts,
   atmega32: buildDinModulePorts,
   rpi_pico: buildDinModulePorts,
+
+  // ---- ANNOTATIONS ----
+  sticky_note: buildEmptyAnnotationPorts,
+  text_label: buildEmptyAnnotationPorts,
 };
 
 /**

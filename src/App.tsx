@@ -36,6 +36,8 @@ import {
   BookOpen,
   ClipboardList,
   Flame,
+  Gauge,
+  Usb,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -55,8 +57,14 @@ import { findNearestPointOnConnections } from './utils/wireRouter';
 import { PLCMemory } from './plc/types';
 import { ImportedCadModel } from './core/cad/types';
 import { CIRCUIT_PRESETS } from './presets/circuits';
-import { SYMBOL_MAP } from './symbols/catalog';
+import { MCU_TYPES, SYMBOL_MAP } from './symbols/catalog';
 import { soundFX } from './utils/sound';
+import {
+  HardwareRealismConfig,
+  REALISM_PRESETS,
+  RealismPresetId,
+  buildRealismConfigFromPreset,
+} from './engine/efficiencySystem';
 import {
   FILE_SYSTEM_ADDONS,
   FileSystemAddonId,
@@ -109,6 +117,7 @@ import { SimulationScope } from './components/SimulationScope';
 import { AutomationRoadmapModal } from './components/AutomationRoadmapModal';
 import { LearnBookModal } from './components/LearnBookModal';
 import { PartsListModal } from './components/PartsListModal';
+import { HardwareLabView } from './components/HardwareLabView';
 import { HeatMapFocus } from './utils/heatMap';
 
 function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
@@ -149,7 +158,8 @@ export function App() {
   );
 
   const [leftTab, setLeftTab] = useState<'symbols' | 'files'>('symbols');
-  const [viewMode, setViewMode] = useState<'2d' | 'split' | '3d' | 'plc'>('2d');
+  const [viewMode, setViewMode] = useState<'2d' | 'split' | '3d' | 'plc' | 'hardware'>('2d');
+  const [hardwareTargetId, setHardwareTargetId] = useState<string | null>(null);
   const [graphOpen, setGraphOpen] = useState(true);
   const [logsOpen, setLogsOpen] = useState(false);
   const [simLogs, setSimLogs] = useState<SimLogEntry[]>([
@@ -319,6 +329,7 @@ export function App() {
     simMode,
     scopeProbes,
     externalPlcMemoryRef: plcMemoryRef,
+    hardwareRealism: settings.hardwareRealism,
     onStatus: setStatusMsg,
   });
   simStepIfActiveRef.current = sim.stepIfActive;
@@ -774,6 +785,31 @@ export function App() {
     setSettingsOpen(true);
   }, []);
 
+  const handleUpdateHardwareRealism = useCallback((nextRealism: HardwareRealismConfig) => {
+    setSettings((prev) => ({ ...prev, hardwareRealism: nextRealism }));
+    const presetMeta = REALISM_PRESETS.find((p) => p.id === nextRealism.preset);
+    setStatusMsg(
+      nextRealism.enabled
+        ? `Hardware realism: ${presetMeta?.shortLabel ?? 'Custom'} (bias ${nextRealism.globalBiasPct >= 0 ? '+' : ''}${nextRealism.globalBiasPct}%, ±${nextRealism.globalTolerancePct}%)`
+        : 'Hardware realism: Ideal benchmark (±0%)'
+    );
+  }, []);
+
+  const handleOpenHardwareLab = useCallback(
+    (compId?: string) => {
+      if (compId) {
+        setHardwareTargetId(compId);
+      } else {
+        const currentSelected = presentRef.current.components.find((c) => c.id === selectedCompId);
+        if (currentSelected && MCU_TYPES.has(currentSelected.type)) {
+          setHardwareTargetId(currentSelected.id);
+        }
+      }
+      setViewMode('hardware');
+    },
+    [presentRef, selectedCompId]
+  );
+
   const handleToggleAddon = useCallback((addonId: FileSystemAddonId) => {
     const meta = FILE_SYSTEM_ADDONS.find((a) => a.id === addonId);
     if (meta?.required) return;
@@ -1052,6 +1088,20 @@ export function App() {
               <Cpu className="w-3.5 h-3.5 shrink-0" />
               <span>PLC</span>
             </button>
+            <button
+              type="button"
+              onClick={() => handleOpenHardwareLab()}
+              aria-pressed={viewMode === 'hardware'}
+              title="Open USB Hardware Lab, Binary Flasher & ± Efficiency Workbench"
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'hardware'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/50'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Usb className="w-3.5 h-3.5 shrink-0" />
+              <span>Hardware</span>
+            </button>
           </div>
         </div>
 
@@ -1088,6 +1138,34 @@ export function App() {
             <option value={2}>2x</option>
             <option value={4}>4x</option>
           </select>
+
+          <label className="hidden xl:flex items-center gap-1 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded-md px-1.5 py-0.5 text-xs">
+            <Gauge className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <select
+              aria-label="Hardware efficiency realism preset"
+              value={settings.hardwareRealism.preset}
+              onChange={(e) => {
+                const val = e.target.value as RealismPresetId;
+                if (val === 'custom') return;
+                handleUpdateHardwareRealism(
+                  buildRealismConfigFromPreset(val, settings.hardwareRealism.seed)
+                );
+              }}
+              className="bg-transparent text-[var(--fs-text-1)] text-xs focus:outline-none cursor-pointer"
+            >
+              {REALISM_PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.shortLabel}
+                </option>
+              ))}
+              {settings.hardwareRealism.preset === 'custom' && (
+                <option value="custom">
+                  Custom ({settings.hardwareRealism.globalBiasPct >= 0 ? '+' : ''}
+                  {settings.hardwareRealism.globalBiasPct}% ±{settings.hardwareRealism.globalTolerancePct}%)
+                </option>
+              )}
+            </select>
+          </label>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -1246,7 +1324,7 @@ export function App() {
                   filePickerAccept={fileAcceptString}
                   onOpenCircuit={(nodeId) => {
                     fs.openCircuitTab(nodeId);
-                    if (viewMode === 'plc') setViewMode('2d');
+                    if (viewMode === 'plc' || viewMode === 'hardware') setViewMode('2d');
                   }}
                   onSelectCad={(cadId) => {
                     selectSingleComp(null);
@@ -1343,6 +1421,36 @@ export function App() {
                 fs.setSelectedCadId(null);
                 setViewMode('2d');
               }}
+            />
+          ) : viewMode === 'hardware' ? (
+            <HardwareLabView
+              components={components}
+              simSnapshot={sim.simSnapshot}
+              simRunning={sim.simRunning}
+              selectedMcuId={hardwareTargetId}
+              hardwareRealism={settings.hardwareRealism}
+              onSelectMcuId={setHardwareTargetId}
+              onUpdateComponentProperties={history.updateProperties}
+              onUploadMcuFirmware={(compId, patch, patchMode = 'reboot') => {
+                history.updateProperties(compId, patch);
+                if (typeof patch.uploaded_firmware === 'string') {
+                  sim.applyMcuFirmwarePatch(
+                    compId,
+                    { mode: 'full', fullCode: patch.uploaded_firmware },
+                    Number(patch.firmware_revision ?? 1),
+                    patchMode
+                  );
+                }
+                setStatusMsg(
+                  patchMode === 'hot'
+                    ? 'Hot-patched firmware live on parallel MCU simulator'
+                    : 'Flashed C++ firmware to microcontroller'
+                );
+              }}
+              onClearMcuSerial={(compId) => sim.clearMcuSerial(compId)}
+              onUpdateHardwareRealism={handleUpdateHardwareRealism}
+              onOpenSimCanvas={() => setViewMode('2d')}
+              onStatus={setStatusMsg}
             />
           ) : (
             <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
@@ -1586,6 +1694,7 @@ export function App() {
                 onToggleActuation={history.toggleActuation}
                 onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
                 onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
+                onOpenHardwareLab={handleOpenHardwareLab}
                 onRotate={handleRotateSelected}
                 onDelete={handleDeleteSelected}
                 onUpdateCadModel={fs.updateCadModel}
@@ -1876,6 +1985,7 @@ export function App() {
           sim.setMcuHalted(compId, halted);
         }}
         onClearSerial={(compId) => sim.clearMcuSerial(compId)}
+        onOpenHardwareLab={handleOpenHardwareLab}
         onClose={() => setMcuEditorCompId(null)}
       />
       <SettingsModal
@@ -1933,7 +2043,7 @@ export function App() {
         onSelectSymbol={(symId) => {
           setActiveSymbolId(symId);
           setActiveTool('place');
-          setViewMode((m) => (m === 'plc' ? '2d' : m));
+          setViewMode((m) => (m === 'plc' || m === 'hardware' ? '2d' : m));
         }}
       />
       <LearnBookModal
@@ -1949,7 +2059,7 @@ export function App() {
         onSelectComp={(id) => {
           selectSingleComp(id);
           setSelectedConnId(null);
-          setViewMode((m) => (m === 'plc' ? '2d' : m));
+          setViewMode((m) => (m === 'plc' || m === 'hardware' ? '2d' : m));
         }}
       />
     </div>

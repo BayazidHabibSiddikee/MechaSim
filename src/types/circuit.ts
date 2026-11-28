@@ -125,6 +125,10 @@ export interface ComponentSimState {
   outputPowerW?: number;
   lossW?: number;
   efficiencyPct?: number;
+  nominalEfficiencyPct?: number;
+  efficiencyDeltaPct?: number;
+  efficiencyTolerancePct?: number;
+  brownout?: boolean;
   measuredValue?: number;
   measuredUnit?: string;
   tripped?: boolean;

@@ -1,6 +1,7 @@
 import { CircuitComponent, ComponentSimState, SimMode } from '../types/circuit';
 import { CYLINDER_TYPES, MOTOR_TYPES } from '../symbols/catalog';
 import { getComponentFaultMode } from './faultSimulation';
+import { HardwareRealismConfig, resolveComponentEfficiency } from './efficiencySystem';
 
 export const BAR_TO_PA = 1e5;
 
@@ -32,6 +33,9 @@ export interface MotorStepResult {
   outputPowerW: number;
   lossW: number;
   efficiencyPct: number;
+  nominalEfficiencyPct: number;
+  efficiencyDeltaPct: number;
+  efficiencyTolerancePct: number;
 }
 
 /** Extract physical SI geometry and load parameters for a cylinder component. */
@@ -82,7 +86,9 @@ export function stepCylinderDynamics(
   pABar: number,
   pBBar: number,
   h: number,
-  mode: SimMode
+  mode: SimMode,
+  realism?: HardwareRealismConfig | null,
+  simTimeSec = 0
 ): CylinderStepResult {
   const geom = getCylinderGeometry(comp, mode);
   const pos = Math.max(0, Math.min(1, state.position ?? 0));
@@ -98,8 +104,16 @@ export function stepCylinderDynamics(
   }
   let vel = state.velocity ?? 0;
 
-  const baseEta =
-    comp.properties.efficiency !== undefined
+  const hasCustomRealism =
+    Boolean(realism?.enabled) ||
+    comp.properties.efficiency_tolerance !== undefined ||
+    comp.properties.efficiency_bias !== undefined;
+  const effResolved = hasCustomRealism
+    ? resolveComponentEfficiency(comp, 100, realism, simTimeSec, Math.min(1, Math.abs(pABar - pBBar) / 150))
+    : null;
+  const baseEta = effResolved
+    ? effResolved.effectiveRatio
+    : comp.properties.efficiency !== undefined
       ? Math.max(0.1, Math.min(1, Number(comp.properties.efficiency) / 100))
       : 1;
   const eta = fault === 'leak' ? baseEta * 0.45 : baseEta;
@@ -177,27 +191,46 @@ export function computeMotorMechanics(
   prevAngleDeg: number,
   dpBar: number,
   flowLpm: number,
-  dt: number
+  dt: number,
+  realism?: HardwareRealismConfig | null,
+  simTimeSec = 0
 ): MotorStepResult {
   const dispCc = Math.max(1, Number(comp.properties.displacement ?? 25));
   const rpmMax = Math.max(100, Number(comp.properties.rpm_max ?? 3000));
   const hasExplicitEff = comp.properties.efficiency !== undefined;
-  const effFromProp = hasExplicitEff
-    ? Math.max(0.1, Math.min(1, Number(comp.properties.efficiency) / 100))
-    : undefined;
+  const nominalOverallPct = hasExplicitEff
+    ? Math.max(10, Math.min(100, Number(comp.properties.efficiency)))
+    : Math.round(
+        Math.max(0.1, Math.min(1, Number(comp.properties.vol_eff ?? 0.92))) *
+          Math.max(0.1, Math.min(1, Number(comp.properties.mech_eff ?? 0.90))) *
+          100
+      );
+  const effResolved = resolveComponentEfficiency(
+    comp,
+    nominalOverallPct,
+    realism,
+    simTimeSec,
+    Math.min(1, Math.abs(dpBar) / 150)
+  );
+  const effRatio = effResolved.activeImperfection
+    ? effResolved.effectiveRatio
+    : hasExplicitEff
+      ? Math.max(0.1, Math.min(1, Number(comp.properties.efficiency) / 100))
+      : undefined;
+
   const etaV =
-    comp.properties.vol_eff !== undefined
+    comp.properties.vol_eff !== undefined && !effResolved.activeImperfection
       ? Math.max(0.1, Math.min(1, Number(comp.properties.vol_eff)))
-      : effFromProp !== undefined
-        ? Math.sqrt(effFromProp)
+      : effRatio !== undefined
+        ? Math.sqrt(effRatio)
         : 0.92;
   const etaM =
-    comp.properties.mech_eff !== undefined
+    comp.properties.mech_eff !== undefined && !effResolved.activeImperfection
       ? Math.max(0.1, Math.min(1, Number(comp.properties.mech_eff)))
-      : effFromProp !== undefined
-        ? Math.sqrt(effFromProp)
+      : effRatio !== undefined
+        ? Math.sqrt(effRatio)
         : 0.90;
-  const overallEff = Math.max(0.1, Math.min(1, effFromProp ?? etaV * etaM));
+  const overallEff = Math.max(0.05, Math.min(1, effRatio ?? etaV * etaM));
 
   if (Math.abs(dpBar) < 0.2 || Math.abs(flowLpm) < 0.05) {
     return {
@@ -209,6 +242,9 @@ export function computeMotorMechanics(
       outputPowerW: 0,
       lossW: 0,
       efficiencyPct: Number((overallEff * 100).toFixed(1)),
+      nominalEfficiencyPct: effResolved.nominalPct,
+      efficiencyDeltaPct: effResolved.deltaPct,
+      efficiencyTolerancePct: effResolved.tolerancePct,
     };
   }
 
@@ -234,6 +270,9 @@ export function computeMotorMechanics(
     outputPowerW: Number(outputPowerW.toFixed(1)),
     lossW: Number(lossW.toFixed(1)),
     efficiencyPct: Number(realEffPct.toFixed(1)),
+    nominalEfficiencyPct: effResolved.nominalPct,
+    efficiencyDeltaPct: effResolved.deltaPct,
+    efficiencyTolerancePct: effResolved.tolerancePct,
   };
 }
 

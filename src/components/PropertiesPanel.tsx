@@ -1,10 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { Cpu, Eye, EyeOff, FileBox, FileCode2, Link2, RotateCw, Trash2, Zap } from 'lucide-react';
+import { AlertTriangle, Cpu, Eye, EyeOff, FileBox, FileCode2, Link2, RotateCw, Trash2, Usb, Zap } from 'lucide-react';
 import { CircuitComponent, CircuitConnection, ComponentFaultMode, ComponentSimState } from '../types/circuit';
 import {
   getAvailableFaultsForComponent,
   getComponentFaultMode,
 } from '../engine/faultSimulation';
+import {
+  EFFICIENCY_BIAS_MAX_PCT,
+  EFFICIENCY_BIAS_MIN_PCT,
+  EFFICIENCY_TOLERANCE_MAX_PCT,
+  adjustEfficiencyBias,
+  clampNumber,
+  formatEfficiencyDeltaLabel,
+} from '../engine/efficiencySystem';
 import { parseComponentTags } from '../utils/componentTags';
 import {
   CadKinematicLink,
@@ -62,6 +70,7 @@ interface PropertiesPanelProps {
   onToggleActuation: (compId: string) => void;
   onOpenPlcEditor?: (compId: string) => void;
   onOpenMcuIde?: (compId: string) => void;
+  onOpenHardwareLab?: (compId: string) => void;
   onRotate: () => void;
   onDelete: () => void;
   onUpdateCadModel?: (cadId: string, updater: (m: ImportedCadModel) => ImportedCadModel) => void;
@@ -88,6 +97,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onToggleActuation,
   onOpenPlcEditor,
   onOpenMcuIde,
+  onOpenHardwareLab,
   onRotate,
   onDelete,
   onUpdateCadModel,
@@ -2969,15 +2979,37 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 </div>
               </div>
 
-              {onOpenMcuIde && (
-                <button
-                  type="button"
-                  onClick={() => onOpenMcuIde(component.id)}
-                  className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white text-xs font-semibold transition-colors cursor-pointer"
-                >
-                  <FileCode2 className="w-3.5 h-3.5" />
-                  <span>Open Code IDE &amp; Upload Firmware</span>
-                </button>
+              <div className="flex flex-col gap-1.5">
+                {onOpenMcuIde && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenMcuIde(component.id)}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5" />
+                    <span>Open Code IDE &amp; Upload Firmware</span>
+                  </button>
+                )}
+                {onOpenHardwareLab && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenHardwareLab(component.id)}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded border border-emerald-500/45 bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Usb className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Open Hardware Lab / Flash USB</span>
+                  </button>
+                )}
+              </div>
+
+              {simState?.brownout && (
+                <div className="flex items-center gap-1.5 px-2 py-1.5 rounded border border-rose-500/50 bg-rose-500/15 text-[11px] font-medium text-rose-200">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                  <span>
+                    Brownout reset: core rail {(simState.voltage ?? 0).toFixed(2)}V below{' '}
+                    {(spec.logicVoltage * 0.72).toFixed(2)}V threshold
+                  </span>
+                </div>
               )}
 
               <CheckboxRow
@@ -3317,11 +3349,13 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </>
         )}
 
-        {/* Universal Motor & Device Efficiency (%) Control */}
+        {/* Universal Motor, MCU, Sensor & Device ± Efficiency (η) Control */}
         {(MOTOR_TYPES.has(component.type) ||
           CYLINDER_TYPES.has(component.type) ||
           PRESSURE_SOURCE_TYPES.has(component.type) ||
           AC_SOURCE_TYPES.has(component.type) ||
+          MCU_TYPES.has(component.type) ||
+          INDUSTRIAL_SENSOR_TYPES.has(component.type) ||
           component.type === 'dc_supply' ||
           component.type === 'battery' ||
           component.type === 'rail_24v' ||
@@ -3346,18 +3380,29 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             props.vol_eff !== undefined || props.mech_eff !== undefined
               ? Math.round(Number(props.vol_eff ?? 0.92) * Number(props.mech_eff ?? 0.9) * 100)
               : 85;
+          const defaultNominal = MOTOR_TYPES.has(component.type)
+            ? fallbackMotorEff
+            : MCU_TYPES.has(component.type)
+              ? 90
+              : INDUSTRIAL_SENSOR_TYPES.has(component.type)
+                ? 94
+                : def?.defaults.efficiency ?? 90;
           const currentEff = Math.max(
             10,
-            Math.min(
-              100,
-              Math.round(
-                Number(
-                  props.efficiency ??
-                    (MOTOR_TYPES.has(component.type) ? fallbackMotorEff : def?.defaults.efficiency ?? 90)
-                )
-              )
-            )
+            Math.min(100, Math.round(Number(props.efficiency ?? defaultNominal)))
           );
+          const currentBias = clampNumber(
+            Number(props.efficiency_bias ?? 0),
+            EFFICIENCY_BIAS_MIN_PCT,
+            EFFICIENCY_BIAS_MAX_PCT
+          );
+          const currentTol = clampNumber(
+            Number(props.efficiency_tolerance ?? 0),
+            0,
+            EFFICIENCY_TOLERANCE_MAX_PCT
+          );
+          const liveEff = simState?.efficiencyPct;
+          const liveDelta = simState?.efficiencyDeltaPct;
           const applyEfficiency = (nextEff: number) => {
             const clamped = Math.max(10, Math.min(100, Math.round(nextEff)));
             if (MOTOR_TYPES.has(component.type)) {
@@ -3378,12 +3423,26 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           };
           return (
             <div className="pt-2 mt-2 border-t border-[var(--fs-border)] space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[var(--fs-accent-text)]">Device Efficiency (η)</span>
-                <span className="font-mono tabular-nums font-semibold text-[var(--fs-text-1)]">
-                  {currentEff}%
-                </span>
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-[var(--fs-accent-text)]">Device Efficiency (±η)</span>
+                <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                  {liveDelta !== undefined && Math.abs(liveDelta) >= 0.05 && (
+                    <span
+                      className={`px-1 py-0.25 rounded text-[10px] font-semibold border ${
+                        liveDelta < 0
+                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                          : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      }`}
+                    >
+                      Δ {liveDelta >= 0 ? '+' : ''}{liveDelta.toFixed(1)}%
+                    </span>
+                  )}
+                  <span className="font-semibold text-[var(--fs-text-1)]">
+                    {liveEff !== undefined ? `${liveEff.toFixed(1)}%` : `${currentEff}%`}
+                  </span>
+                </div>
               </div>
+
               <div className="flex items-center gap-2">
                 <input
                   type="range"
@@ -3409,6 +3468,69 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   className="w-14 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                 />
               </div>
+
+              {/* ± Calibration Bias Trim & Random Variance */}
+              <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-[var(--fs-text-3)] font-medium">± Calibration Trim</span>
+                  <span
+                    className={`font-mono tabular-nums font-semibold ${
+                      currentBias < 0
+                        ? 'text-amber-300'
+                        : currentBias > 0
+                          ? 'text-emerald-300'
+                          : 'text-[var(--fs-text-2)]'
+                    }`}
+                  >
+                    {currentBias >= 0 ? '+' : ''}{currentBias.toFixed(1)}%
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1">
+                  {([-5, -1, 0, 1, 5] as const).map((stepDelta) => (
+                    <button
+                      key={stepDelta}
+                      type="button"
+                      onClick={() => {
+                        const next = stepDelta === 0 ? 0 : adjustEfficiencyBias(currentBias, stepDelta);
+                        onUpdateProperty(component.id, 'efficiency_bias', next);
+                      }}
+                      className={`py-0.5 rounded text-[10px] font-mono tabular-nums border transition-colors cursor-pointer ${
+                        stepDelta === 0 && currentBias === 0
+                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] text-[var(--fs-accent-text)]'
+                          : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
+                      }`}
+                    >
+                      {stepDelta === 0 ? '0%' : stepDelta > 0 ? `+${stepDelta}%` : `${stepDelta}%`}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="range"
+                  aria-label="Efficiency Calibration Bias (%)"
+                  min={EFFICIENCY_BIAS_MIN_PCT}
+                  max={EFFICIENCY_BIAS_MAX_PCT}
+                  step={0.5}
+                  value={currentBias}
+                  onChange={(e) => onUpdateProperty(component.id, 'efficiency_bias', Number(e.target.value))}
+                  className="w-full accent-sky-500 cursor-pointer"
+                />
+
+                <div className="flex items-center justify-between text-[10px] pt-0.5">
+                  <span className="text-[var(--fs-text-3)] font-medium">± Real-Life Tolerance</span>
+                  <span className="font-mono tabular-nums text-[var(--fs-text-1)]">±{currentTol.toFixed(1)}%</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="Device Efficiency Tolerance (±%)"
+                  min={0}
+                  max={EFFICIENCY_TOLERANCE_MAX_PCT}
+                  step={0.5}
+                  value={currentTol}
+                  onChange={(e) => onUpdateProperty(component.id, 'efficiency_tolerance', Number(e.target.value))}
+                  className="w-full accent-amber-500 cursor-pointer"
+                />
+              </div>
+
               {simState && (simState.inputPowerW !== undefined || simState.outputPowerW !== undefined) && (
                 <div className="grid grid-cols-3 gap-1 text-[10px] font-mono tabular-nums bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded p-1.5">
                   <div>
