@@ -972,6 +972,25 @@ export function formatHexDump(bytes: Uint8Array, baseAddress = 0, maxBytes = 204
 }
 
 export type ExternalFirmwareFormat = 'hex' | 'bin' | 'uf2' | 'elf';
+export type DetectedFirmwareArch = McuTargetArch | 'riscv' | 'unknown';
+
+export interface FirmwareBinaryMetadata {
+  format: ExternalFirmwareFormat;
+  targetPlatformId: string;
+  targetPlatformName: string;
+  detectedArch: DetectedFirmwareArch;
+  entryPointHex: string;
+  baseAddressHex: string;
+  uf2FamilyIdHex?: string;
+  elfMachine?: number;
+  espChipId?: number;
+  appName?: string;
+  appVersion?: string;
+  idfOrSdkVersion?: string;
+  detectedBoardHints: McuBoardType[];
+  confidence: 'high' | 'medium' | 'low';
+  extractionMethod: string;
+}
 
 export interface ParsedExternalFirmware {
   format: ExternalFirmwareFormat;
@@ -982,6 +1001,760 @@ export interface ParsedExternalFirmware {
   crc32Hex: string;
   summary: string;
   elfSummary?: Elf32Summary;
+  uf2FamilyId?: number;
+  detectedArch: DetectedFirmwareArch;
+  detectedChipHint?: string;
+  recommendedBoardType?: McuBoardType;
+  metadata: FirmwareBinaryMetadata;
+}
+
+export interface FirmwareTargetValidationResult {
+  compatible: boolean;
+  expectedBoardType: McuBoardType;
+  expectedArch: McuTargetArch;
+  expectedLabel: string;
+  detectedArch: DetectedFirmwareArch;
+  detectedLabel: string;
+  detectedChipHint?: string;
+  targetPlatformId?: string;
+  targetPlatformName?: string;
+  recommendedBoardType?: McuBoardType;
+  warning?: string;
+}
+
+const ARCH_DISPLAY_LABEL: Record<DetectedFirmwareArch, string> = {
+  avr: '8-bit AVR',
+  'arm-cortex-m': 'ARM Cortex-M',
+  xtensa: 'Espressif Xtensa',
+  riscv: 'RISC-V',
+  unknown: 'Unrecognized / Raw',
+};
+
+const UF2_FAMILY_MAP: Record<
+  number,
+  { arch: DetectedFirmwareArch; hint: string; recommendedBoard?: McuBoardType }
+> = {
+  0xe48bff56: {
+    arch: 'arm-cortex-m',
+    hint: 'RP2040 UF2 (0xE48BFF56)',
+    recommendedBoard: 'rpi_pico',
+  },
+  0xe48bff59: {
+    arch: 'arm-cortex-m',
+    hint: 'RP2350 ARM-S UF2 (0xE48BFF59)',
+  },
+  0xe48bff5a: {
+    arch: 'riscv',
+    hint: 'RP2350 RISC-V UF2 (0xE48BFF5A)',
+  },
+  0x57755a57: {
+    arch: 'arm-cortex-m',
+    hint: 'STM32F4 UF2 (0x57755A57)',
+    recommendedBoard: 'stm32_nucleo',
+  },
+  0x53b80f00: {
+    arch: 'arm-cortex-m',
+    hint: 'STM32F1 UF2 (0x53B80F00)',
+    recommendedBoard: 'stm32_bluepill',
+  },
+  0x00ff6919: {
+    arch: 'arm-cortex-m',
+    hint: 'STM32L4 UF2 (0x00FF6919)',
+  },
+  0x6db66082: {
+    arch: 'arm-cortex-m',
+    hint: 'STM32H7 UF2 (0x6DB66082)',
+  },
+  0x68ed2b88: {
+    arch: 'arm-cortex-m',
+    hint: 'SAMD21 Cortex-M0+ UF2 (0x68ED2B88)',
+  },
+  0x55114460: {
+    arch: 'arm-cortex-m',
+    hint: 'SAMD51 Cortex-M4 UF2 (0x55114460)',
+  },
+  0xada52840: {
+    arch: 'arm-cortex-m',
+    hint: 'nRF52 Cortex-M4 UF2 (0xADA52840)',
+  },
+  0xc47e5767: {
+    arch: 'xtensa',
+    hint: 'ESP32-S3 Xtensa UF2 (0xC47E5767)',
+    recommendedBoard: 'esp32_s3',
+  },
+  0xbfdd4eee: {
+    arch: 'xtensa',
+    hint: 'ESP32-S2 Xtensa UF2 (0xBFDD4EEE)',
+  },
+  0x1c5f21b0: {
+    arch: 'xtensa',
+    hint: 'ESP32 Xtensa UF2 (0x1C5F21B0)',
+    recommendedBoard: 'esp32_devkit',
+  },
+  0xd42ba06c: {
+    arch: 'riscv',
+    hint: 'ESP32-C3 RISC-V UF2 (0xD42BA06C)',
+  },
+};
+
+const ESP_ROM_CHIP_ID_MAP: Record<
+  number,
+  { name: string; arch: DetectedFirmwareArch; recommendedBoard?: McuBoardType }
+> = {
+  0x0000: { name: 'Espressif ESP32 (Xtensa LX6)', arch: 'xtensa', recommendedBoard: 'esp32_devkit' },
+  0x0002: { name: 'Espressif ESP32-S2 (Xtensa LX7)', arch: 'xtensa' },
+  0x0005: { name: 'Espressif ESP32-C3 (RISC-V)', arch: 'riscv' },
+  0x0009: { name: 'Espressif ESP32-S3 (Xtensa LX7)', arch: 'xtensa', recommendedBoard: 'esp32_s3' },
+  0x000c: { name: 'Espressif ESP32-C2 (RISC-V)', arch: 'riscv' },
+  0x000d: { name: 'Espressif ESP32-C6 (RISC-V)', arch: 'riscv' },
+};
+
+function readNullTermAscii(bytes: Uint8Array, offset: number, maxLen: number): string {
+  const endLimit = Math.min(bytes.length, offset + maxLen);
+  let end = offset;
+  while (end < endLimit && bytes[end] !== 0) {
+    if (bytes[end] < 0x20 || bytes[end] > 0x7e) break;
+    end++;
+  }
+  return new TextDecoder().decode(bytes.subarray(offset, end)).trim();
+}
+
+/**
+ * Extracts ESP-IDF esp_app_desc_t structure (magic 0xABCD5432) if embedded in the firmware image.
+ */
+function extractEspAppDescriptor(
+  bytes: Uint8Array
+): { appName?: string; appVersion?: string; idfOrSdkVersion?: string } {
+  const scanLimit = Math.min(bytes.length - 144, 65536);
+  for (let i = 0; i <= scanLimit; i += 4) {
+    if (
+      bytes[i] === 0x32 &&
+      bytes[i + 1] === 0x54 &&
+      bytes[i + 2] === 0xcd &&
+      bytes[i + 3] === 0xab
+    ) {
+      const appVersion = readNullTermAscii(bytes, i + 16, 32);
+      const appName = readNullTermAscii(bytes, i + 48, 32);
+      const idfOrSdkVersion = readNullTermAscii(bytes, i + 112, 32);
+      return {
+        appName: appName || undefined,
+        appVersion: appVersion || undefined,
+        idfOrSdkVersion: idfOrSdkVersion || undefined,
+      };
+    }
+  }
+  return {};
+}
+
+/**
+ * Scans printable strings embedded inside a firmware binary for MCU / SDK signatures.
+ */
+function scanEmbeddedPlatformHints(bytes: Uint8Array): {
+  hints: McuBoardType[];
+  archHint?: DetectedFirmwareArch;
+  platformTag?: string;
+} {
+  const limit = Math.min(bytes.length, 65536);
+  let text = '';
+  for (let i = 0; i < limit; i++) {
+    const b = bytes[i];
+    text += b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : ' ';
+  }
+  const hints: McuBoardType[] = [];
+  if (/\bESP32[-_]?S3\b/i.test(text)) hints.push('esp32_s3');
+  if (/\bESP8266\b/i.test(text)) hints.push('esp8266_nodemcu');
+  if (/\bESP32\b/i.test(text) && !hints.includes('esp32_s3')) hints.push('esp32_devkit');
+  if (/\b(?:RP2040|RPI-RP2|PICO[-_]?SDK)\b/i.test(text)) hints.push('rpi_pico');
+  if (/\bSTM32F4\w*/i.test(text)) hints.push('stm32_nucleo');
+  if (/\bSTM32F1\w*/i.test(text)) hints.push('stm32_bluepill');
+  if (/\bATMEGA2560\b/i.test(text)) hints.push('arduino_mega');
+  if (/\bATMEGA328P?\b/i.test(text)) hints.push('mcu_arduino');
+
+  if (/\bESP32[-_]?C3\b/i.test(text)) {
+    return { hints, archHint: 'riscv', platformTag: 'ESP32-C3' };
+  }
+  const first = hints[0];
+  if (first) {
+    return {
+      hints,
+      archHint: MCU_TARGET_BINARY_META[first].arch,
+      platformTag: MCU_BOARD_SPECS[first].modelName,
+    };
+  }
+  return { hints: [] };
+}
+
+/**
+ * Extracts structured firmware binary metadata (target platform ID, architecture, chip ID,
+ * entry vector, and optional app descriptor) purely from the uploaded binary payload.
+ */
+export function extractFirmwareBinaryMetadata(
+  format: ExternalFirmwareFormat,
+  flashImage: Uint8Array,
+  baseAddress: number,
+  elfSummary?: Elf32Summary,
+  uf2FamilyId?: number
+): FirmwareBinaryMetadata {
+  const appDesc = extractEspAppDescriptor(flashImage);
+  const strHints = scanEmbeddedPlatformHints(flashImage);
+  const baseAddressHex = `0x${hex32(baseAddress >>> 0)}`;
+
+  if (format === 'elf' && elfSummary) {
+    const entryPointHex = `0x${hex32(elfSummary.entryAddress >>> 0)}`;
+    if (elfSummary.machine === 83) {
+      const board: McuBoardType = strHints.hints.includes('arduino_mega')
+        ? 'arduino_mega'
+        : 'mcu_arduino';
+      return {
+        format,
+        targetPlatformId: 'ELF:EM_AVR(83)',
+        targetPlatformName:
+          board === 'arduino_mega' ? 'ATmega2560 (8-bit AVR)' : 'AVR ATmega328P (8-bit AVR)',
+        detectedArch: 'avr',
+        entryPointHex,
+        baseAddressHex,
+        elfMachine: elfSummary.machine,
+        ...appDesc,
+        detectedBoardHints: Array.from(new Set([board, ...strHints.hints])),
+        confidence: 'high',
+        extractionMethod: 'ELF32 Machine Header (e_machine=83)',
+      };
+    }
+    if (elfSummary.machine === 40) {
+      const isRp =
+        (baseAddress >= 0x10000000 && baseAddress < 0x11000000) ||
+        (elfSummary.entryAddress >= 0x10000000 && elfSummary.entryAddress < 0x11000000) ||
+        strHints.hints.includes('rpi_pico');
+      const board: McuBoardType = isRp
+        ? 'rpi_pico'
+        : strHints.hints.includes('stm32_bluepill')
+          ? 'stm32_bluepill'
+          : 'stm32_nucleo';
+      return {
+        format,
+        targetPlatformId: isRp ? 'ELF:EM_ARM(40):RP2040' : 'ELF:EM_ARM(40):STM32',
+        targetPlatformName:
+          board === 'rpi_pico'
+            ? 'RP2040 (ARM Cortex-M0+)'
+            : board === 'stm32_bluepill'
+              ? 'STM32F103 (ARM Cortex-M3)'
+              : 'STM32 / ARM Cortex-M',
+        detectedArch: 'arm-cortex-m',
+        entryPointHex,
+        baseAddressHex,
+        elfMachine: elfSummary.machine,
+        ...appDesc,
+        detectedBoardHints: Array.from(new Set([board, ...strHints.hints])),
+        confidence: 'high',
+        extractionMethod: 'ELF32 Machine Header (e_machine=40)',
+      };
+    }
+    if (elfSummary.machine === 94) {
+      const entry = elfSummary.entryAddress >>> 0;
+      const board: McuBoardType =
+        (entry >= 0x42000000 && entry < 0x43000000) || strHints.hints.includes('esp32_s3')
+          ? 'esp32_s3'
+          : (entry >= 0x40200000 && entry < 0x40300000) || strHints.hints.includes('esp8266_nodemcu')
+            ? 'esp8266_nodemcu'
+            : 'esp32_devkit';
+      return {
+        format,
+        targetPlatformId:
+          board === 'esp32_s3'
+            ? 'ELF:EM_XTENSA(94):ESP32S3'
+            : board === 'esp8266_nodemcu'
+              ? 'ELF:EM_XTENSA(94):ESP8266'
+              : 'ELF:EM_XTENSA(94):ESP32',
+        targetPlatformName: MCU_TARGET_BINARY_META[board].mcuChip,
+        detectedArch: 'xtensa',
+        entryPointHex,
+        baseAddressHex,
+        elfMachine: elfSummary.machine,
+        ...appDesc,
+        detectedBoardHints: Array.from(new Set([board, ...strHints.hints])),
+        confidence: 'high',
+        extractionMethod: 'ELF32 Machine Header (e_machine=94)',
+      };
+    }
+    if (elfSummary.machine === 243) {
+      return {
+        format,
+        targetPlatformId: 'ELF:EM_RISCV(243)',
+        targetPlatformName: strHints.platformTag ?? 'RISC-V 32-bit MCU',
+        detectedArch: 'riscv',
+        entryPointHex,
+        baseAddressHex,
+        elfMachine: elfSummary.machine,
+        ...appDesc,
+        detectedBoardHints: strHints.hints,
+        confidence: 'high',
+        extractionMethod: 'ELF32 Machine Header (e_machine=243)',
+      };
+    }
+    return {
+      format,
+      targetPlatformId: `ELF:MACHINE(${elfSummary.machine})`,
+      targetPlatformName: elfSummary.machineName,
+      detectedArch: 'unknown',
+      entryPointHex,
+      baseAddressHex,
+      elfMachine: elfSummary.machine,
+      ...appDesc,
+      detectedBoardHints: strHints.hints,
+      confidence: 'low',
+      extractionMethod: 'ELF32 Header',
+    };
+  }
+
+  if (format === 'uf2' && uf2FamilyId !== undefined) {
+    const fam = uf2FamilyId >>> 0;
+    const famHex = `0x${hex32(fam)}`;
+    const known = UF2_FAMILY_MAP[fam];
+    if (known) {
+      return {
+        format,
+        targetPlatformId: `UF2:${famHex}`,
+        targetPlatformName: known.hint,
+        detectedArch: known.arch,
+        entryPointHex: baseAddressHex,
+        baseAddressHex,
+        uf2FamilyIdHex: famHex,
+        ...appDesc,
+        detectedBoardHints: known.recommendedBoard
+          ? Array.from(new Set([known.recommendedBoard, ...strHints.hints]))
+          : strHints.hints,
+        confidence: 'high',
+        extractionMethod: 'UF2 Container Family ID',
+      };
+    }
+    return {
+      format,
+      targetPlatformId: `UF2:${famHex}`,
+      targetPlatformName: `Unknown UF2 Family (${famHex})`,
+      detectedArch: strHints.archHint ?? 'unknown',
+      entryPointHex: baseAddressHex,
+      baseAddressHex,
+      uf2FamilyIdHex: famHex,
+      ...appDesc,
+      detectedBoardHints: strHints.hints,
+      confidence: strHints.hints.length > 0 ? 'medium' : 'low',
+      extractionMethod: 'UF2 Container Family ID',
+    };
+  }
+
+  // Espressif ESP8266 / ESP32 / ESP32-S3 / ESP32-C3 ROM image header (magic 0xE9, segment count 1..16)
+  if (flashImage.length >= 8 && flashImage[0] === 0xe9 && flashImage[1] >= 1 && flashImage[1] <= 16) {
+    const view = new DataView(flashImage.buffer, flashImage.byteOffset, flashImage.byteLength);
+    const entry = view.getUint32(4, true) >>> 0;
+    const entryPointHex = `0x${hex32(entry)}`;
+
+    // Check 24-byte ESP-IDF extended header chip_id at bytes 12..13 when valid hash_appended byte (0/1) is present
+    let espChipId: number | undefined;
+    if (flashImage.length >= 24 && (flashImage[23] === 0x00 || flashImage[23] === 0x01)) {
+      const candidateChipId = view.getUint16(12, true);
+      if (ESP_ROM_CHIP_ID_MAP[candidateChipId]) {
+        espChipId = candidateChipId;
+      }
+    }
+
+    if (espChipId !== undefined) {
+      const chipInfo = ESP_ROM_CHIP_ID_MAP[espChipId];
+      const chipIdHex = `0x${espChipId.toString(16).toUpperCase().padStart(4, '0')}`;
+      return {
+        format,
+        targetPlatformId: `ESP_CHIP_ID:${chipIdHex}`,
+        targetPlatformName: chipInfo.name,
+        detectedArch: chipInfo.arch,
+        entryPointHex,
+        baseAddressHex,
+        espChipId,
+        ...appDesc,
+        detectedBoardHints: chipInfo.recommendedBoard
+          ? Array.from(new Set([chipInfo.recommendedBoard, ...strHints.hints]))
+          : strHints.hints,
+        confidence: 'high',
+        extractionMethod: `Espressif Extended Image Header (chip_id=${chipIdHex})`,
+      };
+    }
+
+    const recommendedBoardType: McuBoardType =
+      (entry >= 0x42000000 && entry < 0x43000000) || strHints.hints.includes('esp32_s3')
+        ? 'esp32_s3'
+        : (entry >= 0x40200000 && entry < 0x40300000) || strHints.hints.includes('esp8266_nodemcu')
+          ? 'esp8266_nodemcu'
+          : 'esp32_devkit';
+    return {
+      format,
+      targetPlatformId: `ESP_IMG:0xE9@${entryPointHex}`,
+      targetPlatformName: MCU_TARGET_BINARY_META[recommendedBoardType].mcuChip,
+      detectedArch: 'xtensa',
+      entryPointHex,
+      baseAddressHex,
+      ...appDesc,
+      detectedBoardHints: Array.from(new Set([recommendedBoardType, ...strHints.hints])),
+      confidence: 'high',
+      extractionMethod: 'Espressif ROM Image Header (0xE9)',
+    };
+  }
+
+  // ARM Cortex-M vector table: word 0 = MSP in SRAM (0x20000000..0x201FFFFF), word 1 = odd Thumb Reset_Handler
+  if (flashImage.length >= 8) {
+    const view = new DataView(flashImage.buffer, flashImage.byteOffset, flashImage.byteLength);
+    const msp = view.getUint32(0, true) >>> 0;
+    const resetVec = view.getUint32(4, true) >>> 0;
+    const looksLikeCortexMsp = msp >= 0x20000000 && msp <= 0x20200000 && (msp & 0x3) === 0;
+    const looksLikeThumbReset =
+      (resetVec & 1) === 1 &&
+      ((resetVec >= 0x08000000 && resetVec < 0x08400000) ||
+        (resetVec >= 0x10000000 && resetVec < 0x11000000) ||
+        (resetVec >= 0x00000000 && resetVec < 0x00200000));
+    if (looksLikeCortexMsp && looksLikeThumbReset) {
+      const isRp = resetVec >= 0x10000000 || baseAddress >= 0x10000000;
+      const board: McuBoardType = isRp
+        ? 'rpi_pico'
+        : strHints.hints.includes('stm32_bluepill')
+          ? 'stm32_bluepill'
+          : 'stm32_nucleo';
+      return {
+        format,
+        targetPlatformId: isRp ? 'ARM_VTOR:RP2040(0x10000000)' : 'ARM_VTOR:STM32(0x08000000)',
+        targetPlatformName: isRp
+          ? 'ARM Cortex-M0+ (RP2040 Vector Table)'
+          : board === 'stm32_bluepill'
+            ? 'ARM Cortex-M3 (STM32F1 Vector Table)'
+            : 'ARM Cortex-M (STM32 Vector Table)',
+        detectedArch: 'arm-cortex-m',
+        entryPointHex: `0x${hex32(resetVec)}`,
+        baseAddressHex: isRp ? '0x10000000' : baseAddress === 0 ? '0x08000000' : baseAddressHex,
+        ...appDesc,
+        detectedBoardHints: Array.from(new Set([board, ...strHints.hints])),
+        confidence: 'high',
+        extractionMethod: 'ARM Cortex-M Vector Table (MSP + Reset_Handler)',
+      };
+    }
+  }
+
+  // Intel HEX explicit address spaces cleanly disambiguate STM32 (0x0800xxxx) and RP2040 (0x1000xxxx)
+  if (format === 'hex') {
+    if (baseAddress >= 0x08000000 && baseAddress < 0x08400000) {
+      const board: McuBoardType = strHints.hints.includes('stm32_bluepill')
+        ? 'stm32_bluepill'
+        : 'stm32_nucleo';
+      return {
+        format,
+        targetPlatformId: `IHEX:${baseAddressHex}`,
+        targetPlatformName: `STM32 Flash Base (${baseAddressHex})`,
+        detectedArch: 'arm-cortex-m',
+        entryPointHex: baseAddressHex,
+        baseAddressHex,
+        ...appDesc,
+        detectedBoardHints: Array.from(new Set([board, ...strHints.hints])),
+        confidence: 'high',
+        extractionMethod: 'Intel HEX Extended Linear Address (0x0800xxxx)',
+      };
+    }
+    if (baseAddress >= 0x10000000 && baseAddress < 0x11000000) {
+      return {
+        format,
+        targetPlatformId: `IHEX:${baseAddressHex}`,
+        targetPlatformName: `RP2040 XIP Flash (${baseAddressHex})`,
+        detectedArch: 'arm-cortex-m',
+        entryPointHex: baseAddressHex,
+        baseAddressHex,
+        ...appDesc,
+        detectedBoardHints: Array.from(new Set(['rpi_pico' as McuBoardType, ...strHints.hints])),
+        confidence: 'high',
+        extractionMethod: 'Intel HEX Extended Linear Address (0x1000xxxx)',
+      };
+    }
+  }
+
+  // AVR reset vector at 0x0000: JMP (0x0C 0x94) or RJMP (high nibble 0xC)
+  if (baseAddress === 0 && flashImage.length >= 2) {
+    const word0 = (flashImage[1] << 8) | flashImage[0];
+    const isAvrJmp = word0 === 0x940c || word0 === 0x940d;
+    const isAvrRjmp = (word0 & 0xf000) === 0xc000;
+    if (isAvrJmp || isAvrRjmp) {
+      const board: McuBoardType = strHints.hints.includes('arduino_mega')
+        ? 'arduino_mega'
+        : 'mcu_arduino';
+      return {
+        format,
+        targetPlatformId: isAvrJmp ? 'AVR_VEC:JMP(0x0000)' : 'AVR_VEC:RJMP(0x0000)',
+        targetPlatformName: isAvrJmp ? 'AVR Reset Vector (JMP)' : 'AVR Reset Vector (RJMP)',
+        detectedArch: 'avr',
+        entryPointHex: '0x00000000',
+        baseAddressHex: '0x00000000',
+        ...appDesc,
+        detectedBoardHints: Array.from(new Set([board, ...strHints.hints])),
+        confidence: isAvrJmp ? 'high' : 'medium',
+        extractionMethod: 'AVR Interrupt Reset Vector (0x0000)',
+      };
+    }
+  }
+
+  // Embedded ASCII firmware signature fallback (still parsed purely from binary contents)
+  if (strHints.hints.length > 0 && strHints.archHint) {
+    const primary = strHints.hints[0];
+    return {
+      format,
+      targetPlatformId: `SIG:${primary.toUpperCase()}`,
+      targetPlatformName: MCU_TARGET_BINARY_META[primary].mcuChip,
+      detectedArch: strHints.archHint,
+      entryPointHex: baseAddressHex,
+      baseAddressHex,
+      ...appDesc,
+      detectedBoardHints: strHints.hints,
+      confidence: 'medium',
+      extractionMethod: 'Embedded Firmware ASCII Signature',
+    };
+  }
+
+  return {
+    format,
+    targetPlatformId: `RAW:${format.toUpperCase()}@${baseAddressHex}`,
+    targetPlatformName: 'Unrecognized / Generic Binary',
+    detectedArch: 'unknown',
+    entryPointHex: baseAddressHex,
+    baseAddressHex,
+    ...appDesc,
+    detectedBoardHints: [],
+    confidence: 'low',
+    extractionMethod: 'No recognizable platform header found',
+  };
+}
+
+export function detectFirmwareArchitecture(
+  format: ExternalFirmwareFormat,
+  flashImage: Uint8Array,
+  baseAddress: number,
+  elfSummary?: Elf32Summary,
+  uf2FamilyId?: number
+): {
+  detectedArch: DetectedFirmwareArch;
+  detectedChipHint?: string;
+  recommendedBoardType?: McuBoardType;
+} {
+  const md = extractFirmwareBinaryMetadata(format, flashImage, baseAddress, elfSummary, uf2FamilyId);
+  return {
+    detectedArch: md.detectedArch,
+    detectedChipHint: md.detectedArch === 'unknown' ? undefined : md.targetPlatformName,
+    recommendedBoardType: md.detectedBoardHints[0],
+  };
+}
+
+/**
+ * Validates whether an uploaded external firmware binary matches the selected MCU board's architecture
+ * and extracted target platform ID before initiating Web Serial programming.
+ */
+export function validateExternalFirmwareTarget(
+  firmware: ParsedExternalFirmware,
+  boardType: McuBoardType
+): FirmwareTargetValidationResult {
+  const meta = MCU_TARGET_BINARY_META[boardType];
+  const spec = MCU_BOARD_SPECS[boardType];
+  const expectedLabel = `${ARCH_DISPLAY_LABEL[meta.arch]} (${meta.mcuChip})`;
+  const detectedArch = firmware.metadata?.detectedArch ?? firmware.detectedArch ?? 'unknown';
+  const detectedLabel = ARCH_DISPLAY_LABEL[detectedArch];
+  const targetPlatformId = firmware.metadata?.targetPlatformId;
+  const targetPlatformName = firmware.metadata?.targetPlatformName ?? firmware.detectedChipHint;
+
+  // Check primary CPU architecture mismatch (e.g. AVR HEX on ESP32, ARM ELF on Arduino Uno, RISC-V ESP32-C3 on ESP32)
+  if (detectedArch !== 'unknown' && detectedArch !== meta.arch) {
+    return {
+      compatible: false,
+      expectedBoardType: boardType,
+      expectedArch: meta.arch,
+      expectedLabel,
+      detectedArch,
+      detectedLabel,
+      detectedChipHint: firmware.detectedChipHint,
+      targetPlatformId,
+      targetPlatformName,
+      recommendedBoardType: firmware.recommendedBoardType,
+      warning: `Architecture mismatch: "${firmware.fileName}" [${targetPlatformId ?? detectedLabel}] targets ${detectedLabel}${firmware.detectedChipHint ? ` (${firmware.detectedChipHint})` : ''}, but selected MCU ${spec.modelName} uses ${expectedLabel}.`,
+    };
+  }
+
+  // Check explicit Espressif ROM extended header chip_id mismatch (e.g. ESP32-S3 0x0009 binary vs ESP32 DevKit)
+  const espChipId = firmware.metadata?.espChipId;
+  if (espChipId !== undefined && meta.arch === 'xtensa') {
+    const chipEntry = ESP_ROM_CHIP_ID_MAP[espChipId];
+    if (chipEntry?.recommendedBoard && chipEntry.recommendedBoard !== boardType) {
+      return {
+        compatible: false,
+        expectedBoardType: boardType,
+        expectedArch: meta.arch,
+        expectedLabel,
+        detectedArch,
+        detectedLabel,
+        detectedChipHint: targetPlatformName,
+        targetPlatformId,
+        targetPlatformName,
+        recommendedBoardType: chipEntry.recommendedBoard,
+        warning: `Target platform ID mismatch: "${firmware.fileName}" carries ${targetPlatformId} (${chipEntry.name}), which does not match selected MCU ${spec.modelName}.`,
+      };
+    }
+  }
+
+  // Check UF2 familyId mismatch (both against boards with explicit uf2FamilyId and known other-board UF2 families)
+  if (firmware.format === 'uf2' && firmware.uf2FamilyId !== undefined && firmware.uf2FamilyId !== 0) {
+    const familyId = firmware.uf2FamilyId >>> 0;
+    const knownUf2 = UF2_FAMILY_MAP[familyId];
+    const isStm32Board = boardType === 'stm32_nucleo' || boardType === 'stm32_bluepill';
+    const isStm32Uf2 = knownUf2?.recommendedBoard === 'stm32_nucleo' || knownUf2?.recommendedBoard === 'stm32_bluepill';
+    const uf2Mismatch =
+      meta.uf2FamilyId !== undefined
+        ? familyId !== (meta.uf2FamilyId >>> 0)
+        : knownUf2 !== undefined && !(isStm32Board && isStm32Uf2);
+
+    if (uf2Mismatch) {
+      const expectedFamilyLabel =
+        meta.uf2FamilyId !== undefined
+          ? `expected 0x${hex32(meta.uf2FamilyId)}`
+          : `not compatible with ${spec.modelName}`;
+      return {
+        compatible: false,
+        expectedBoardType: boardType,
+        expectedArch: meta.arch,
+        expectedLabel,
+        detectedArch,
+        detectedLabel,
+        detectedChipHint: firmware.detectedChipHint,
+        targetPlatformId,
+        targetPlatformName,
+        recommendedBoardType: firmware.recommendedBoardType,
+        warning: `UF2 family mismatch: "${firmware.fileName}" specifies family 0x${hex32(familyId)}${firmware.detectedChipHint ? ` (${firmware.detectedChipHint})` : ''}, ${expectedFamilyLabel} (${spec.modelName}).`,
+      };
+    }
+  }
+
+  // Check cross-family address base mismatch inside ARM (e.g. STM32 0x08000000 vs RP2040 0x10000000)
+  if (
+    (firmware.format === 'hex' || firmware.format === 'elf' || firmware.format === 'uf2') &&
+    meta.arch === 'arm-cortex-m' &&
+    ((boardType === 'rpi_pico' && firmware.baseAddress >= 0x08000000 && firmware.baseAddress < 0x08400000) ||
+      (boardType !== 'rpi_pico' && firmware.baseAddress >= 0x10000000 && firmware.baseAddress < 0x11000000))
+  ) {
+    return {
+      compatible: false,
+      expectedBoardType: boardType,
+      expectedArch: meta.arch,
+      expectedLabel,
+      detectedArch,
+      detectedLabel,
+      detectedChipHint: firmware.detectedChipHint,
+      targetPlatformId,
+      targetPlatformName,
+      recommendedBoardType: firmware.recommendedBoardType,
+      warning: `Flash layout mismatch: "${firmware.fileName}" links at 0x${hex32(firmware.baseAddress)}${firmware.detectedChipHint ? ` (${firmware.detectedChipHint})` : ''}, which does not match ${spec.modelName} flash base 0x${hex32(meta.flashBase)}.`,
+    };
+  }
+
+  return {
+    compatible: true,
+    expectedBoardType: boardType,
+    expectedArch: meta.arch,
+    expectedLabel,
+    detectedArch,
+    detectedLabel,
+    detectedChipHint: firmware.detectedChipHint,
+    targetPlatformId,
+    targetPlatformName,
+    recommendedBoardType: firmware.recommendedBoardType,
+  };
+}
+
+/**
+ * Validates compiled C++ sketch & ELF artifacts against the selected MCU architecture and APIs.
+ */
+export function validateSketchTargetCompatibility(
+  source: string,
+  artifacts: CompiledFirmwareArtifacts | null,
+  boardType: McuBoardType
+): FirmwareTargetValidationResult {
+  const meta = MCU_TARGET_BINARY_META[boardType];
+  const spec = MCU_BOARD_SPECS[boardType];
+  const expectedLabel = `${ARCH_DISPLAY_LABEL[meta.arch]} (${meta.mcuChip})`;
+
+  if (artifacts && (artifacts.meta.arch !== meta.arch || artifacts.elfSummary.machine !== meta.elfMachine)) {
+    const detArch = artifacts.meta.arch;
+    return {
+      compatible: false,
+      expectedBoardType: boardType,
+      expectedArch: meta.arch,
+      expectedLabel,
+      detectedArch: detArch,
+      detectedLabel: ARCH_DISPLAY_LABEL[detArch],
+      detectedChipHint: artifacts.elfSummary.machineName,
+      recommendedBoardType: artifacts.boardType,
+      warning: `Compiled ELF mismatch: built for ${artifacts.elfSummary.machineName}, but target ${spec.modelName} requires ${meta.elfMachineName}.`,
+    };
+  }
+
+  // Static C++/hardware header & intrinsic detection
+  const usesEspApis =
+    /#\s*include\s*<\s*(?:WiFi|ESP8266WiFi|esp_system|driver\/gpio|driver\/ledc)\.h\s*>|\b(?:ledcSetup|ledcAttachPin|ledcWrite|ESP\.restart)\b/.test(
+      source
+    );
+  const usesAvrDirect =
+    /#\s*include\s*<\s*avr\/(?:io|interrupt|pgmspace|sleep|wdt)\.h\s*>|\b(?:DDR[BCD]|PORT[BCD]|PIN[BCD]|TCCR[012][AB]|cli|sei)\b/.test(
+      source
+    );
+  const usesStm32Hal =
+    /#\s*include\s*<\s*stm32[^>]+\.h\s*>|\b(?:HAL_GPIO_|RCC->|GPIO[A-E]->)/.test(source);
+
+  if (usesEspApis && meta.arch !== 'xtensa') {
+    return {
+      compatible: false,
+      expectedBoardType: boardType,
+      expectedArch: meta.arch,
+      expectedLabel,
+      detectedArch: 'xtensa',
+      detectedLabel: ARCH_DISPLAY_LABEL.xtensa,
+      detectedChipHint: 'Espressif ESP32 / ESP8266 WiFi / LEDC APIs',
+      recommendedBoardType: 'esp32_devkit',
+      warning: `Architecture mismatch: sketch uses Espressif Xtensa headers/APIs (WiFi / LEDC), which are incompatible with ${spec.modelName} (${expectedLabel}).`,
+    };
+  }
+
+  if (usesAvrDirect && meta.arch !== 'avr') {
+    return {
+      compatible: false,
+      expectedBoardType: boardType,
+      expectedArch: meta.arch,
+      expectedLabel,
+      detectedArch: 'avr',
+      detectedLabel: ARCH_DISPLAY_LABEL.avr,
+      detectedChipHint: 'Direct AVR Register / <avr/io.h> APIs',
+      recommendedBoardType: 'mcu_arduino',
+      warning: `Architecture mismatch: sketch uses 8-bit AVR registers/headers (<avr/io.h> / PORTx / DDRx), which will fail on ${spec.modelName} (${expectedLabel}).`,
+    };
+  }
+
+  if (usesStm32Hal && meta.arch !== 'arm-cortex-m') {
+    return {
+      compatible: false,
+      expectedBoardType: boardType,
+      expectedArch: meta.arch,
+      expectedLabel,
+      detectedArch: 'arm-cortex-m',
+      detectedLabel: ARCH_DISPLAY_LABEL['arm-cortex-m'],
+      detectedChipHint: 'STM32 CMSIS / HAL APIs',
+      recommendedBoardType: 'stm32_nucleo',
+      warning: `Architecture mismatch: sketch uses STM32 ARM HAL/CMSIS registers, which are incompatible with ${spec.modelName} (${expectedLabel}).`,
+    };
+  }
+
+  return {
+    compatible: true,
+    expectedBoardType: boardType,
+    expectedArch: meta.arch,
+    expectedLabel,
+    detectedArch: meta.arch,
+    detectedLabel: expectedLabel,
+    detectedChipHint: meta.elfMachineName,
+  };
 }
 
 /**
@@ -1162,6 +1935,7 @@ export function parseExternalFirmwareFile(
     const text = new TextDecoder().decode(bytes);
     const parsed = parseIntelHex(text);
     const crc32Hex = `0x${hex32(computeCrc32(parsed.flashImage))}`;
+    const metadata = extractFirmwareBinaryMetadata('hex', parsed.flashImage, parsed.baseAddress);
     return {
       format: 'hex',
       fileName,
@@ -1170,12 +1944,23 @@ export function parseExternalFirmwareFile(
       sizeBytes: parsed.flashImage.length,
       crc32Hex,
       summary: `Intel HEX · ${parsed.recordCount} records · ${parsed.flashImage.length} B @ 0x${hex32(parsed.baseAddress)}`,
+      detectedArch: metadata.detectedArch,
+      detectedChipHint: metadata.detectedArch === 'unknown' ? undefined : metadata.targetPlatformName,
+      recommendedBoardType: metadata.detectedBoardHints[0],
+      metadata,
     };
   }
 
   if (lower.endsWith('.uf2') || isUf2Magic) {
     const parsed = parseUf2Image(bytes);
     const crc32Hex = `0x${hex32(computeCrc32(parsed.flashImage))}`;
+    const metadata = extractFirmwareBinaryMetadata(
+      'uf2',
+      parsed.flashImage,
+      parsed.baseAddress,
+      undefined,
+      parsed.familyId
+    );
     return {
       format: 'uf2',
       fileName,
@@ -1183,7 +1968,12 @@ export function parseExternalFirmwareFile(
       baseAddress: parsed.baseAddress,
       sizeBytes: parsed.flashImage.length,
       crc32Hex,
+      uf2FamilyId: parsed.familyId,
       summary: `UF2 · ${parsed.blockCount} blocks (Family 0x${hex32(parsed.familyId)}) · ${parsed.flashImage.length} B`,
+      detectedArch: metadata.detectedArch,
+      detectedChipHint: metadata.detectedArch === 'unknown' ? undefined : metadata.targetPlatformName,
+      recommendedBoardType: metadata.detectedBoardHints[0],
+      metadata,
     };
   }
 
@@ -1200,6 +1990,7 @@ export function parseExternalFirmwareFile(
       : bytes.slice();
     const baseAddress = textSec ? textSec.addr : elfSummary.entryAddress;
     const crc32Hex = `0x${hex32(computeCrc32(flashImage))}`;
+    const metadata = extractFirmwareBinaryMetadata('elf', flashImage, baseAddress, elfSummary);
     return {
       format: 'elf',
       fileName,
@@ -1209,19 +2000,44 @@ export function parseExternalFirmwareFile(
       crc32Hex,
       summary: `ELF32 (${elfSummary.machineName}) · Entry 0x${hex32(elfSummary.entryAddress)} · ${flashImage.length} B`,
       elfSummary,
+      detectedArch: metadata.detectedArch,
+      detectedChipHint: metadata.detectedArch === 'unknown' ? undefined : metadata.targetPlatformName,
+      recommendedBoardType: metadata.detectedBoardHints[0],
+      metadata,
     };
   }
 
   const flashImage = bytes.slice();
   const crc32Hex = `0x${hex32(computeCrc32(flashImage))}`;
+  const rawMeta = extractFirmwareBinaryMetadata('bin', flashImage, defaultBase);
+  const inferredBoard = rawMeta.detectedBoardHints[0];
+  const resolvedBase =
+    boardType !== undefined
+      ? defaultBase
+      : inferredBoard === 'rpi_pico'
+        ? 0x10000000
+        : inferredBoard === 'stm32_nucleo' || inferredBoard === 'stm32_bluepill'
+          ? 0x08000000
+          : inferredBoard === 'esp32_devkit' || inferredBoard === 'esp32_s3'
+            ? 0x00010000
+            : 0x00000000;
+  const metadata =
+    resolvedBase === defaultBase
+      ? rawMeta
+      : { ...rawMeta, baseAddressHex: `0x${hex32(resolvedBase >>> 0)}` };
+
   return {
     format: 'bin',
     fileName,
     flashImage,
-    baseAddress: defaultBase,
+    baseAddress: resolvedBase,
     sizeBytes: flashImage.length,
     crc32Hex,
-    summary: `Raw Binary (.bin) · ${flashImage.length} B · Offset 0x${hex32(defaultBase)}`,
+    summary: `Raw Binary (.bin) · ${flashImage.length} B · Offset 0x${hex32(resolvedBase)}`,
+    detectedArch: metadata.detectedArch,
+    detectedChipHint: metadata.detectedArch === 'unknown' ? undefined : metadata.targetPlatformName,
+    recommendedBoardType: inferredBoard,
+    metadata,
   };
 }
 

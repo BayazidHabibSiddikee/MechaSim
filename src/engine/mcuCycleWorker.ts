@@ -53,6 +53,11 @@ export type McuWorkerCommand =
       mcuId: string;
     }
   | {
+      type: 'HARD_RESET';
+      mcuId: string;
+      simTimeMs?: number;
+    }
+  | {
       type: 'RESET';
     };
 
@@ -218,6 +223,15 @@ export function createMcuWorkerRuntime(emit: (ev: McuWorkerEvent) => void) {
       }
       case 'CLEAR_SERIAL': {
         coordinator.clearSerial(cmd.mcuId);
+        emit({
+          type: 'CYCLE_SNAPSHOT',
+          snapshots: coordinator.getAllSnapshots(),
+          simTimeMs,
+        });
+        break;
+      }
+      case 'HARD_RESET': {
+        coordinator.hardResetBoard(cmd.mcuId, cmd.simTimeMs ?? simTimeMs);
         emit({
           type: 'CYCLE_SNAPSHOT',
           snapshots: coordinator.getAllSnapshots(),

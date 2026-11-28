@@ -739,6 +739,48 @@ export class FluidSimEngine {
     }
   }
 
+  hardResetMcu(mcuId: string): void {
+    const st = this.states[mcuId];
+    if (!st) return;
+    const prevConsole = st.mcuConsole ?? st.mcuMemory?.consoleLines ?? [];
+    const resetLine = `[${this.time.toFixed(2)}s] [HARD RESET] EN/RST signal pulse -> rebooted`;
+    const nextConsole = [...prevConsole.slice(-248), resetLine];
+    st.plcOutputs = {};
+    st.plcTimers = {};
+    st.plcInputs = {};
+    st.mcuAnalogOutputs = {};
+    st.mcuConsole = nextConsole;
+    if (st.mcuMemory) {
+      st.mcuMemory = {
+        ...st.mcuMemory,
+        prevInputs: {},
+        toggleStates: {},
+        blinkAcc: 0,
+        analogOutputs: {},
+        pinModes: {},
+        vars: {},
+        pc: 0,
+        sp: st.mcuMemory.sramEnd ?? 0x08ff,
+        registers: st.mcuMemory.registers
+          ? new Array<number>(st.mcuMemory.registers.length).fill(0)
+          : undefined,
+        changedRegisters: [],
+        setupDone: false,
+        waitUntilMs: 0,
+        waitRemainingMs: 0,
+        booted: true,
+        cycleCount: 0,
+        instructionCount: 0,
+        lastStepCycles: 0,
+        phase: 'RESET',
+        segment: 'SETUP',
+        lastInstrText: 'RST',
+        consoleLines: nextConsole,
+        resetActive: true,
+      };
+    }
+  }
+
   private buildSnapshot(connStates: SimulationSnapshot['connectionStates']): SimulationSnapshot {
     // Shallow-clone state objects so React consumers always get immutable snapshots
     const snapshotStates: Record<string, ComponentSimState> = {};

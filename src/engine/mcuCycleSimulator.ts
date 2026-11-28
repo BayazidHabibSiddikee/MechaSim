@@ -1500,6 +1500,29 @@ export class McuCycleCoordinator {
     return this.toSnapshot(entry);
   }
 
+  hardResetBoard(mcuId: string, simTimeMs = 0): McuCycleInstanceSnapshot | null {
+    const entry = this.entries.get(mcuId);
+    if (!entry) return null;
+    const prevLines = entry.vm.consoleLines ?? [];
+    const eeprom = entry.vm.eepromWrites ? { ...entry.vm.eepromWrites } : {};
+    const memSpec = MCU_CPU_MEMORY_SPEC[entry.config.boardType];
+    entry.vm = createInitialCycleVmState(
+      entry.config.revision,
+      entry.config.patchMode ?? 'reboot',
+      entry.config.boardType
+    );
+    entry.vm.booted = true;
+    entry.vm.eepromWrites = eeprom;
+    entry.vm.halted = Boolean(entry.config.halted);
+    entry.vm.phase = 'RESET';
+    entry.vm.lastInstrText = 'RST';
+    entry.vm.consoleLines = [
+      ...prevLines.slice(-248),
+      `[${(simTimeMs / 1000).toFixed(2)}s] [HARD RESET] EN/RST signal pulse -> PC reset to 0x${memSpec.flashBase.toString(16)}`,
+    ];
+    return this.toSnapshot(entry);
+  }
+
   getSnapshot(mcuId: string): McuCycleInstanceSnapshot | null {
     const entry = this.entries.get(mcuId);
     return entry ? this.toSnapshot(entry) : null;

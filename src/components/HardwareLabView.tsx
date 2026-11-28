@@ -13,12 +13,12 @@ import {
   FolderOpen,
   Gauge,
   HardDrive,
+  Network,
   Play,
   Plug,
   Radio,
   RefreshCw,
   RotateCcw,
-  Send,
   SlidersHorizontal,
   Terminal,
   Trash2,
@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import {
   CircuitComponent,
+  CircuitConnection,
   ComponentSimState,
   SimulationSnapshot,
 } from '../types/circuit';
@@ -42,11 +43,14 @@ import { MCU_SKETCH_PRESETS } from '../engine/mcuFirmwareCompiler';
 import { McuPatchMode } from '../engine/mcuCycleSimulator';
 import {
   CompiledFirmwareArtifacts,
+  FirmwareTargetValidationResult,
   MCU_TARGET_BINARY_META,
   ParsedExternalFirmware,
   compileFirmwareArtifacts,
   formatHexDump,
   parseExternalFirmwareFile,
+  validateExternalFirmwareTarget,
+  validateSketchTargetCompatibility,
 } from '../engine/firmwareArtifacts';
 import {
   BootloaderProbeResult,
@@ -74,9 +78,30 @@ import {
   resolveComponentEfficiency,
 } from '../engine/efficiencySystem';
 import { McuCodeEditor } from './McuCodeEditor';
+import { FirmwareUploadProgress } from './FirmwareUploadProgress';
+import {
+  HardwareSerialTerminal,
+  SerialLogCategory,
+  SerialTerminalEntry,
+} from './HardwareSerialTerminal';
+import { HardwarePinMappingTable } from './HardwarePinMappingTable';
+import { BusProtocolMonitor } from './BusProtocolMonitor';
+import {
+  BusDecoderState,
+  BusPacket,
+  BusProtocolType,
+  createBusDecoderState,
+  decodeWaveformBurst,
+  discoverMcuBusTopology,
+  generateI2cWaveformSamples,
+  generateSpiWaveformSamples,
+  sampleBusLinesFromSnapshot,
+  stepBusLogicSample,
+} from '../engine/busProtocolDecoder';
 
 interface HardwareLabViewProps {
   components: CircuitComponent[];
+  connections?: CircuitConnection[];
   simSnapshot: SimulationSnapshot | null;
   simRunning: boolean;
   selectedMcuId: string | null;
@@ -92,13 +117,14 @@ interface HardwareLabViewProps {
     patchMode?: McuPatchMode
   ) => void;
   onClearMcuSerial: (compId: string) => void;
+  onHardResetMcu?: (compId: string) => void;
   onUpdateHardwareRealism: (config: HardwareRealismConfig) => void;
   onOpenSimCanvas?: () => void;
   onStatus?: (msg: string) => void;
 }
 
 type FirmwareSourceTab = 'sketch' | 'binary';
-type SerialViewTab = 'usb' | 'sim' | 'plotter' | 'pins';
+type SerialViewTab = 'terminal' | 'sim' | 'plotter' | 'pins' | 'bus';
 
 const ALL_MCU_BOARD_TYPES = Object.keys(MCU_BOARD_SPECS) as McuBoardType[];
 const PLOT_COLORS = ['#38bdf8', '#34d399', '#fbbf24', '#f472b6'];
@@ -152,6 +178,7 @@ function buildPinsHeaderText(boardType: McuBoardType): string {
 
 export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   components,
+  connections = [],
   simSnapshot,
   simRunning,
   selectedMcuId,
@@ -160,6 +187,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   onUpdateComponentProperties,
   onUploadMcuFirmware,
   onClearMcuSerial,
+  onHardResetMcu,
   onUpdateHardwareRealism,
   onOpenSimCanvas,
   onStatus,
@@ -229,6 +257,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   // External binary upload state (.bin / .hex / .uf2 / .elf)
   const [externalFw, setExternalFw] = useState<ParsedExternalFirmware | null>(null);
   const [externalFwError, setExternalFwError] = useState<string | null>(null);
+  const [allowMismatchOverride, setAllowMismatchOverride] = useState<boolean>(false);
   const [customFlashOffsetHex, setCustomFlashOffsetHex] = useState<string>(
     `0x${(boardType === 'esp8266_nodemcu' ? 0x00000 : meta.bootloader === 'esp_slip' ? 0x10000 : meta.flashBase).toString(16)}`
   );
@@ -242,6 +271,33 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         : meta.flashBase;
     setCustomFlashOffsetHex(`0x${defOff.toString(16)}`);
   }, [boardType, meta.bootloader, meta.flashBase]);
+
+  useEffect(() => {
+    setAllowMismatchOverride(false);
+  }, [boardType, firmwareTab, externalFw]);
+
+  const targetValidation = useMemo<FirmwareTargetValidationResult | null>(() => {
+    if (firmwareTab === 'binary') {
+      if (!externalFw) return null;
+      return validateExternalFirmwareTarget(externalFw, boardType);
+    }
+    return validateSketchTargetCompatibility(draftCode, artifacts, boardType);
+  }, [firmwareTab, externalFw, draftCode, artifacts, boardType]);
+
+  const handleSwitchToRecommendedBoard = useCallback(
+    (recBoard: McuBoardType) => {
+      const matchingComp = mcuComponents.find((c) => c.type === recBoard);
+      if (matchingComp) {
+        onSelectMcuId(matchingComp.id);
+      } else {
+        onSelectMcuId(null);
+        setStandaloneBoard(recBoard);
+      }
+      setAllowMismatchOverride(false);
+      onStatus?.(`Switched target MCU to ${MCU_BOARD_SPECS[recBoard].modelName}`);
+    },
+    [mcuComponents, onSelectMcuId, onStatus]
+  );
 
   // Web Serial + USB Hardware state
   const webSerialAvailable = isWebSerialAvailable();
@@ -268,16 +324,46 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   const serialHandleRef = useRef<PhysicalSerialMonitorHandle | null>(null);
   serialHandleRef.current = serialHandle;
 
-  const [usbSerialLines, setUsbSerialLines] = useState<string[]>([]);
-  const [serialViewTab, setSerialViewTab] = useState<SerialViewTab>('usb');
+  const [serialViewTab, setSerialViewTab] = useState<SerialViewTab>('terminal');
   const [txInput, setTxInput] = useState('');
+  const [hardResetting, setHardResetting] = useState(false);
   const [plotSamples, setPlotSamples] = useState<PlotSample[]>([]);
   const plotSeqRef = useRef(0);
   const [copiedCli, setCopiedCli] = useState(false);
 
+  const selectedMcuKey = linkedMcu ? `comp:${linkedMcu.id}` : `board:${standaloneBoard}`;
+  const [terminalLogsByMcu, setTerminalLogsByMcu] = useState<Record<string, SerialTerminalEntry[]>>(
+    {}
+  );
+  const terminalSeqRef = useRef(0);
+  const seededMcuKeysRef = useRef<Set<string>>(new Set());
+  const simCursorByMcuRef = useRef<Record<string, number>>({});
+  const lastBrownoutByMcuRef = useRef<Record<string, boolean>>({});
+  const busDecoderByMcuRef = useRef<Record<string, BusDecoderState>>({});
+  const [busPacketsByMcu, setBusPacketsByMcu] = useState<Record<string, BusPacket[]>>({});
+
   const sketchFileRef = useRef<HTMLInputElement>(null);
   const binaryFileRef = useRef<HTMLInputElement>(null);
-  const usbScrollRef = useRef<HTMLDivElement>(null);
+  const simFlashTimersRef = useRef<number[]>([]);
+
+  const clearSimFlashTimers = useCallback(() => {
+    for (const tid of simFlashTimersRef.current) {
+      window.clearTimeout(tid);
+    }
+    simFlashTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearSimFlashTimers();
+    };
+  }, [clearSimFlashTimers]);
+
+  useEffect(() => {
+    setFlashState((prev) =>
+      prev.active ? prev : { ...prev, progressPct: 0, stage: 'IDLE', error: null }
+    );
+  }, [boardType, linkedMcu?.id]);
 
   const refreshAuthorizedPorts = useCallback(async () => {
     const ports = await getAuthorizedSerialPorts();
@@ -297,11 +383,26 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    if (usbScrollRef.current) {
-      usbScrollRef.current.scrollTop = usbScrollRef.current.scrollHeight;
-    }
-  }, [usbSerialLines, serialViewTab]);
+  const appendTerminalLog = useCallback(
+    (
+      category: SerialLogCategory,
+      source: string,
+      message: string,
+      mcuKey: string = selectedMcuKey
+    ) => {
+      terminalSeqRef.current += 1;
+      const id = terminalSeqRef.current;
+      const timestamp = new Date().toLocaleTimeString([], { hour12: false });
+      setTerminalLogsByMcu((prev) => {
+        const existing = prev[mcuKey] ?? [];
+        return {
+          ...prev,
+          [mcuKey]: [...existing.slice(-299), { id, timestamp, category, source, message }],
+        };
+      });
+    },
+    [selectedMcuKey]
+  );
 
   const appendFlashLog = useCallback((msg: string) => {
     const stamp = new Date().toLocaleTimeString([], { hour12: false });
@@ -311,15 +412,18 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     }));
   }, []);
 
-  const ingestSerialLine = useCallback((line: string) => {
-    setUsbSerialLines((prev) => [...prev.slice(-249), line]);
-    const vals = extractPlotValues(line);
-    if (vals.length > 0) {
-      plotSeqRef.current += 1;
-      const seq = plotSeqRef.current;
-      setPlotSamples((prev) => [...prev.slice(-99), { seq, values: vals }]);
-    }
-  }, []);
+  const ingestSerialLine = useCallback(
+    (line: string) => {
+      appendTerminalLog('runtime', 'UART_RX', line);
+      const vals = extractPlotValues(line);
+      if (vals.length > 0) {
+        plotSeqRef.current += 1;
+        const seq = plotSeqRef.current;
+        setPlotSamples((prev) => [...prev.slice(-99), { seq, values: vals }]);
+      }
+    },
+    [appendTerminalLog]
+  );
 
   const ensureSelectedPort = async (): Promise<WebSerialPortLike> => {
     const existing = authorizedPorts[selectedPortIdx];
@@ -338,33 +442,43 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       setSelectedPortIdx(matchIdx >= 0 ? matchIdx : Math.max(0, ports.length - 1));
       const info = identifyUsbSerialDevice(port.getInfo?.());
       appendFlashLog(`Paired USB port: ${info.label}`);
+      appendTerminalLog('connection', 'USB', `Paired USB device: ${info.label}`);
       onStatus?.(`Paired USB device: ${info.label}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setFlashState((prev) => ({ ...prev, error: msg }));
       appendFlashLog(`Pair error: ${msg}`);
+      appendTerminalLog('error', 'USB', `USB pairing failed: ${msg}`);
     }
   };
 
   const handleProbeBootloader = async () => {
     setProbeResult(null);
-    setFlashState((prev) => ({ ...prev, active: true, stage: 'PROBE', error: null }));
+    setFlashState((prev) => ({ ...prev, active: true, stage: 'PROBE', progressPct: 0, error: null }));
     try {
       if (serialHandleRef.current) {
         await serialHandleRef.current.close();
         setSerialHandle(null);
+        appendTerminalLog('connection', 'USB', 'Released serial monitor lock for bootloader probe.');
       }
       const port = await ensureSelectedPort();
       appendFlashLog(`Probing ${meta.mcuChip} bootloader (${meta.bootloader}) @ ${baudRate} baud...`);
+      appendTerminalLog(
+        'connection',
+        'BOOTLOADER',
+        `Probing ${meta.mcuChip} (${meta.bootloader}) @ ${baudRate} baud...`
+      );
       const res = await probeHardwareBootloader(port, meta, baudRate);
       setProbeResult(res);
       appendFlashLog(`Bootloader OK: ${res.chipDescription} — ${res.details}`);
-      setFlashState((prev) => ({ ...prev, active: false, stage: 'READY', progressPct: 100 }));
+      appendTerminalLog('connection', 'BOOTLOADER', `Detected ${res.chipDescription} — ${res.details}`);
+      setFlashState((prev) => ({ ...prev, active: false, stage: 'READY', progressPct: 0 }));
       onStatus?.(`Detected ${res.chipDescription}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setFlashState((prev) => ({ ...prev, active: false, stage: 'ERROR', error: msg }));
+      setFlashState((prev) => ({ ...prev, active: false, stage: 'ERROR', progressPct: 0, error: msg }));
       appendFlashLog(`Probe failed: ${msg}`);
+      appendTerminalLog('error', 'BOOTLOADER', `Bootloader probe failed: ${msg}`);
     }
   };
 
@@ -376,20 +490,72 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   };
 
   const handleFlashHardware = async () => {
+    clearSimFlashTimers();
+    const initialLogs = [
+      `Preparing ${firmwareTab === 'binary' ? 'external binary' : 'compiled sketch'} for ${spec.modelName}...`,
+      `[VALIDATE] Checking firmware architecture against ${spec.modelName}...`,
+    ];
     setFlashState({
       active: true,
-      progressPct: 4,
-      stage: 'PREPARE',
-      logs: [`Preparing ${firmwareTab === 'binary' ? 'external binary' : 'compiled sketch'} for ${spec.modelName}...`],
+      progressPct: 12,
+      stage: 'VALIDATE',
+      logs: initialLogs,
       error: null,
     });
+    appendTerminalLog(
+      'connection',
+      'UPLOAD',
+      `Validating ${firmwareTab === 'binary' ? 'external binary' : 'compiled sketch'} for ${spec.modelName}...`
+    );
 
     try {
+      // Allow UI frame paint so 'Validating' progress state is visibly tracked
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 90));
+
       if (firmwareTab === 'binary' && !externalFw) {
         throw new Error('Upload a .bin, .hex, .uf2, or .elf firmware file first.');
       }
       if (firmwareTab === 'sketch' && (!compileResult.ok || !artifacts)) {
         throw new Error('Fix sketch compiler errors before flashing real hardware.');
+      }
+
+      // Pre-upload validation gate: verify firmware architecture matches selected MCU before initiating flash
+      if (targetValidation && !targetValidation.compatible) {
+        if (!allowMismatchOverride) {
+          const mismatchMsg =
+            targetValidation.warning ??
+            `Target architecture mismatch: expected ${targetValidation.expectedLabel}, got ${targetValidation.detectedLabel}.`;
+          setFlashState({
+            active: false,
+            progressPct: 12,
+            stage: 'ARCH_MISMATCH',
+            error: mismatchMsg,
+            logs: [
+              ...initialLogs,
+              `[ARCH_MISMATCH] Flash aborted: ${mismatchMsg}`,
+            ],
+          });
+          appendTerminalLog('error', 'UPLOAD', `Upload blocked: ${mismatchMsg}`);
+          onStatus?.(mismatchMsg);
+          return;
+        }
+        appendFlashLog(
+          `[WARN] Architecture mismatch override enabled (${targetValidation.detectedLabel} -> ${targetValidation.expectedLabel}).`
+        );
+        appendTerminalLog(
+          'error',
+          'UPLOAD',
+          `Mismatch override active (${targetValidation.detectedLabel} -> ${targetValidation.expectedLabel}).`
+        );
+      } else if (targetValidation) {
+        appendFlashLog(
+          `[VALIDATE] Target architecture verified: ${targetValidation.detectedLabel}.`
+        );
+        appendTerminalLog(
+          'connection',
+          'UPLOAD',
+          `Validated target architecture (${targetValidation.detectedLabel}) for ${spec.modelName}.`
+        );
       }
 
       if (meta.bootloader === 'rp2040_uf2') {
@@ -401,6 +567,12 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         }
         throw new Error('RP2040 flashes by copying a .uf2 file onto the RPI-RP2 USB mass storage drive.');
       }
+
+      setFlashState((prev) => ({
+        ...prev,
+        stage: 'OPEN',
+        progressPct: 18,
+      }));
 
       if (serialHandleRef.current) {
         await serialHandleRef.current.close();
@@ -419,7 +591,10 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
           (ev) => {
             setFlashState((prev) => ({
               ...prev,
-              progressPct: ev.progressPct,
+              progressPct:
+                ev.stage === 'DONE'
+                  ? 100
+                  : Math.min(99, Math.max(prev.progressPct, Math.max(18, ev.progressPct))),
               stage: ev.stage,
               logs: [...prev.logs.slice(-49), `[${ev.stage}] ${ev.message}`],
             }));
@@ -434,7 +609,10 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
           (ev) => {
             setFlashState((prev) => ({
               ...prev,
-              progressPct: ev.progressPct,
+              progressPct:
+                ev.stage === 'DONE'
+                  ? 100
+                  : Math.min(99, Math.max(prev.progressPct, Math.max(18, ev.progressPct))),
               stage: ev.stage,
               logs: [...prev.logs.slice(-49), `[${ev.stage}] ${ev.message}`],
             }));
@@ -444,6 +622,11 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       }
 
       setFlashState((prev) => ({ ...prev, active: false, progressPct: 100, stage: 'DONE' }));
+      appendTerminalLog(
+        'connection',
+        'UPLOAD',
+        `Upload complete: flashed firmware to physical ${spec.modelName}.`
+      );
       onStatus?.(`Flashed firmware to physical ${spec.modelName}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -454,6 +637,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         error: msg,
         logs: [...prev.logs.slice(-49), `[ERROR] ${msg}`],
       }));
+      appendTerminalLog('error', 'UPLOAD', `Upload error: ${msg}`);
     }
   };
 
@@ -462,6 +646,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       await serialHandle.close();
       setSerialHandle(null);
       appendFlashLog('Closed USB Serial Monitor.');
+      appendTerminalLog('connection', 'USB', 'Serial Monitor disconnected.');
       return;
     }
 
@@ -471,16 +656,25 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         port,
         baudRate,
         (line) => ingestSerialLine(line),
-        (errMsg) => appendFlashLog(`Serial RX error: ${errMsg}`)
+        (errMsg) => {
+          appendFlashLog(`Serial RX error: ${errMsg}`);
+          appendTerminalLog('error', 'UART_RX', `Serial RX error: ${errMsg}`);
+        }
       );
       setSerialHandle(handle);
-      setSerialViewTab('usb');
+      setSerialViewTab('terminal');
       appendFlashLog(`Opened Serial Monitor (${handle.label} @ ${baudRate} baud)`);
+      appendTerminalLog(
+        'connection',
+        'USB',
+        `Serial Monitor connected (${handle.label} @ ${baudRate} baud).`
+      );
       onStatus?.(`Serial Monitor connected @ ${baudRate} baud`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setFlashState((prev) => ({ ...prev, error: msg }));
       appendFlashLog(`Serial open failed: ${msg}`);
+      appendTerminalLog('error', 'USB', `Serial connection failed: ${msg}`);
     }
   };
 
@@ -489,6 +683,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       if (serialHandle) {
         await serialHandle.sendResetPulse('run');
         appendFlashLog('Sent DTR/RTS reset pulse over open serial stream.');
+        appendTerminalLog('connection', 'USB', 'Sent DTR/RTS reset pulse over open serial stream.');
         return;
       }
       const port = await ensureSelectedPort();
@@ -496,12 +691,78 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       try {
         await pulseBoardReset(port, 'run');
         appendFlashLog('Sent DTR/RTS hardware reset pulse.');
+        appendTerminalLog('connection', 'USB', 'Sent DTR/RTS hardware reset pulse.');
       } finally {
         await port.close().catch(() => {});
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       appendFlashLog(`Reset failed: ${msg}`);
+      appendTerminalLog('error', 'USB', `Hardware reset failed: ${msg}`);
+    }
+  };
+
+  const handleTerminalHardReset = async () => {
+    if (hardResetting) return;
+    setHardResetting(true);
+    const targetDesc = linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName;
+    const resetPinName =
+      meta.bootloader === 'stk500v1' || meta.bootloader === 'stk500v2' ? 'RESET' : 'EN/RST';
+
+    appendTerminalLog(
+      'connection',
+      'RESET',
+      `Hard Reset signal asserted on ${targetDesc}: pulling DTR=LOW, RTS=HIGH (${resetPinName} LOW 90ms pulse)...`
+    );
+
+    try {
+      if (serialHandle) {
+        await serialHandle.sendResetPulse('run');
+        appendFlashLog(`Hard Reset: pulsed physical DTR/RTS -> ${resetPinName} on open USB serial monitor.`);
+        appendTerminalLog(
+          'connection',
+          'RESET',
+          `Physical USB DTR/RTS pulse complete (${resetPinName} released HIGH) — ${targetDesc} rebooted @ ${baudRate} baud.`
+        );
+      } else if (selectedPort) {
+        await selectedPort.open({ baudRate, dataBits: 8, stopBits: 1, parity: 'none' });
+        try {
+          await pulseBoardReset(selectedPort, 'run');
+        } finally {
+          await selectedPort.close().catch(() => {});
+        }
+        appendFlashLog(`Hard Reset: pulsed physical DTR/RTS -> ${resetPinName} on paired USB port.`);
+        appendTerminalLog(
+          'connection',
+          'RESET',
+          `Physical USB DTR/RTS pulse complete (${resetPinName} released HIGH) — ${targetDesc} rebooted @ ${baudRate} baud.`
+        );
+      } else {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 90));
+        appendFlashLog(`Hard Reset: simulated physical DTR/RTS -> ${resetPinName} pulse on ${targetDesc}.`);
+        appendTerminalLog(
+          'connection',
+          'RESET',
+          `Simulated physical reset complete (${resetPinName} released HIGH, 90ms pulse) — ${targetDesc} reset vector re-triggered.`
+        );
+      }
+
+      if (linkedMcu) {
+        onHardResetMcu?.(linkedMcu.id);
+        appendTerminalLog(
+          'connection',
+          'RESET',
+          `MCU core ${linkedMcu.name} restarted from 0x${meta.flashBase.toString(16)} (${meta.mcuChip} setup() queued).`
+        );
+      }
+
+      onStatus?.(`Hard Reset complete on ${targetDesc}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      appendFlashLog(`Hard Reset error: ${msg}`);
+      appendTerminalLog('error', 'RESET', `Hard Reset signal failed: ${msg}`);
+    } finally {
+      setHardResetting(false);
     }
   };
 
@@ -510,20 +771,27 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     if (!text) return;
     if (!serialHandle) {
       appendFlashLog('Connect USB Serial Monitor before transmitting.');
+      appendTerminalLog(
+        'error',
+        'UART_TX',
+        'Cannot transmit UART command: Serial Monitor is not connected.'
+      );
       return;
     }
     try {
       await serialHandle.sendLine(text);
-      ingestSerialLine(`> ${text}`);
+      appendTerminalLog('tx', 'UART_TX', `> ${text}`);
       if (!overrideText) setTxInput('');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       appendFlashLog(`TX error: ${msg}`);
+      appendTerminalLog('error', 'UART_TX', `Serial TX error: ${msg}`);
     }
   };
 
   const handleFlashToSim = (patchMode: McuPatchMode) => {
     if (!linkedMcu || !compileResult.ok || !artifacts) return;
+    clearSimFlashTimers();
     const nextRev = Number(linkedMcu.properties.firmware_revision ?? 1) + 1;
     onUploadMcuFirmware(
       linkedMcu.id,
@@ -536,9 +804,51 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       },
       patchMode
     );
-    appendFlashLog(
-      `${patchMode === 'hot' ? 'Hot-patched' : 'Flashed'} rev #${nextRev} (${artifacts.flashImage.length} B) to circuit MCU ${linkedMcu.name}`
-    );
+
+    const actionVerb = patchMode === 'hot' ? 'Hot-patching' : 'Uploading';
+    setFlashState((prev) => ({
+      active: true,
+      progressPct: 18,
+      stage: 'VALIDATE',
+      error: null,
+      logs: [
+        ...prev.logs.slice(-46),
+        `[VALIDATE] Verifying sketch for ${linkedMcu.name} (${meta.mcuChip})...`,
+      ],
+    }));
+
+    const t1 = window.setTimeout(() => {
+      setFlashState((prev) => ({
+        ...prev,
+        active: true,
+        progressPct: 62,
+        stage: 'PROGRAM',
+        logs: [
+          ...prev.logs.slice(-47),
+          `[PROGRAM] ${actionVerb} rev #${nextRev} (${artifacts.flashImage.length} B) to circuit MCU ${linkedMcu.name}...`,
+        ],
+      }));
+    }, 90);
+
+    const t2 = window.setTimeout(() => {
+      setFlashState((prev) => ({
+        ...prev,
+        active: false,
+        progressPct: 100,
+        stage: 'DONE',
+        logs: [
+          ...prev.logs.slice(-48),
+          `[DONE] ${patchMode === 'hot' ? 'Hot-patched' : 'Flashed'} rev #${nextRev} cleanly to ${linkedMcu.name}.`,
+        ],
+      }));
+      appendTerminalLog(
+        'connection',
+        'UPLOAD',
+        `${patchMode === 'hot' ? 'Hot-patched' : 'Uploaded'} firmware rev #${nextRev} (${artifacts.flashImage.length} B) to ${linkedMcu.name}.`
+      );
+    }, 200);
+
+    simFlashTimersRef.current = [t1, t2];
   };
 
   const handleImportSketchFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -556,15 +866,39 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     if (!file) return;
     try {
       const buf = await file.arrayBuffer();
-      const parsed = parseExternalFirmwareFile(file.name, new Uint8Array(buf), boardType);
+      // Parse container headers & extract platform metadata strictly from the uploaded binary (no manual board input)
+      const parsed = parseExternalFirmwareFile(file.name, new Uint8Array(buf));
       setExternalFw(parsed);
       setExternalFwError(null);
-      setCustomFlashOffsetHex(`0x${parsed.baseAddress.toString(16)}`);
+      setAllowMismatchOverride(false);
+      const resolvedOffsetHex =
+        parsed.baseAddress > 0 || parsed.metadata.detectedArch === 'avr'
+          ? parsed.metadata.baseAddressHex
+          : `0x${(boardType === 'esp8266_nodemcu' ? 0x00000 : meta.bootloader === 'esp_slip' ? 0x10000 : meta.flashBase).toString(16)}`;
+      setCustomFlashOffsetHex(resolvedOffsetHex);
       setFirmwareTab('binary');
-      appendFlashLog(`Loaded external binary: ${parsed.summary}`);
+      appendFlashLog(
+        `[PARSER] Extracted ${parsed.metadata.targetPlatformId} (${parsed.metadata.targetPlatformName}) via ${parsed.metadata.extractionMethod}`
+      );
+      appendTerminalLog(
+        'connection',
+        'PARSER',
+        `Loaded ${file.name}: ${parsed.metadata.targetPlatformId} (${parsed.metadata.targetPlatformName})`
+      );
+      const check = validateExternalFirmwareTarget(parsed, boardType);
+      if (!check.compatible) {
+        const warnMsg = check.warning ?? 'Firmware target mismatch detected.';
+        appendFlashLog(`WARNING: ${warnMsg}`);
+        appendTerminalLog('error', 'VALIDATE', warnMsg);
+        onStatus?.(warnMsg);
+      } else {
+        appendFlashLog(`Loaded external binary: ${parsed.summary} (verified for ${spec.modelName})`);
+      }
     } catch (err) {
+      const parseMsg = err instanceof Error ? err.message : String(err);
       setExternalFw(null);
-      setExternalFwError(err instanceof Error ? err.message : String(err));
+      setExternalFwError(parseMsg);
+      appendTerminalLog('error', 'PARSER', `Binary parse failed for ${file.name}: ${parseMsg}`);
     }
     e.target.value = '';
   };
@@ -608,6 +942,117 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   const simSerialLines = useMemo(
     () => simState?.mcuConsole ?? simState?.mcuMemory?.consoleLines ?? [],
     [simState]
+  );
+
+  // Seed initial connection log whenever a new MCU target is selected in the Hardware Lab
+  useEffect(() => {
+    if (seededMcuKeysRef.current.has(selectedMcuKey)) return;
+    seededMcuKeysRef.current.add(selectedMcuKey);
+    appendTerminalLog(
+      'connection',
+      'TARGET',
+      `Selected MCU: ${linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName} · ${meta.mcuChip} @ ${baudRate} baud`,
+      selectedMcuKey
+    );
+  }, [selectedMcuKey, linkedMcu, spec.modelName, meta.mcuChip, baudRate, appendTerminalLog]);
+
+  // Stream simulated runtime debug prints incrementally into the Serial Terminal for the active MCU
+  useEffect(() => {
+    if (!linkedMcu) return;
+    const prevCursor = simCursorByMcuRef.current[selectedMcuKey] ?? 0;
+    const startIdx = simSerialLines.length < prevCursor ? 0 : prevCursor;
+    if (simSerialLines.length > startIdx) {
+      const newLines = simSerialLines.slice(startIdx);
+      simCursorByMcuRef.current[selectedMcuKey] = simSerialLines.length;
+      for (const line of newLines) {
+        appendTerminalLog('runtime', linkedMcu.name, line, selectedMcuKey);
+      }
+    } else if (simSerialLines.length < prevCursor) {
+      simCursorByMcuRef.current[selectedMcuKey] = simSerialLines.length;
+    }
+  }, [linkedMcu, selectedMcuKey, simSerialLines, appendTerminalLog]);
+
+  // Surface hardware/simulated brownout faults as error events in the Serial Terminal
+  useEffect(() => {
+    const isBrownout = Boolean(simState?.brownout);
+    const wasBrownout = lastBrownoutByMcuRef.current[selectedMcuKey] ?? false;
+    lastBrownoutByMcuRef.current[selectedMcuKey] = isBrownout;
+    if (isBrownout && !wasBrownout) {
+      appendTerminalLog(
+        'error',
+        'POWER',
+        `Brownout fault on ${linkedMcu ? linkedMcu.name : spec.modelName}: supply voltage dropped below safe operating threshold.`,
+        selectedMcuKey
+      );
+    }
+  }, [simState?.brownout, selectedMcuKey, linkedMcu, spec.modelName, appendTerminalLog]);
+
+  const activeTerminalLogs = terminalLogsByMcu[selectedMcuKey] ?? [];
+
+  const busTopology = useMemo(
+    () => discoverMcuBusTopology(linkedMcu, spec, components, connections),
+    [linkedMcu, spec, components, connections]
+  );
+
+  const liveBusLevels = useMemo(
+    () => sampleBusLinesFromSnapshot(busTopology, spec, simSnapshot, simState),
+    [busTopology, spec, simSnapshot, simState]
+  );
+
+  // Continuously decode I2C & SPI packets from live digital connections on simulation updates
+  useEffect(() => {
+    if (!simSnapshot) return;
+    if (!busDecoderByMcuRef.current[selectedMcuKey]) {
+      busDecoderByMcuRef.current[selectedMcuKey] = createBusDecoderState();
+    }
+    const decoder = busDecoderByMcuRef.current[selectedMcuKey];
+    const emitted = stepBusLogicSample(
+      decoder,
+      liveBusLevels,
+      busTopology,
+      simSnapshot.time,
+      false
+    );
+    if (emitted.length > 0) {
+      setBusPacketsByMcu((prev) => ({
+        ...prev,
+        [selectedMcuKey]: [...(prev[selectedMcuKey] ?? []).slice(-199 + emitted.length), ...emitted],
+      }));
+    }
+  }, [selectedMcuKey, simSnapshot, liveBusLevels, busTopology]);
+
+  const activeBusPackets = busPacketsByMcu[selectedMcuKey] ?? [];
+
+  const handleInjectSampleBusPacket = useCallback(
+    (protocol: BusProtocolType) => {
+      if (!busDecoderByMcuRef.current[selectedMcuKey]) {
+        busDecoderByMcuRef.current[selectedMcuKey] = createBusDecoderState();
+      }
+      const decoder = busDecoderByMcuRef.current[selectedMcuKey];
+      const tSec = simSnapshot?.time ?? 0;
+      const samples =
+        protocol === 'I2C'
+          ? generateI2cWaveformSamples(0x3c, false, [0x00, 0xae, 0x4f], true)
+          : generateSpiWaveformSamples([0x9f, 0x05, 0xaa], [0xef, 0x40, 0x18]);
+      const decoded = decodeWaveformBurst(decoder, samples, busTopology, tSec, true);
+      if (decoded.length > 0) {
+        setBusPacketsByMcu((prev) => ({
+          ...prev,
+          [selectedMcuKey]: [
+            ...(prev[selectedMcuKey] ?? []).slice(-199 + decoded.length),
+            ...decoded,
+          ],
+        }));
+        const pkt = decoded[decoded.length - 1];
+        appendTerminalLog(
+          'runtime',
+          pkt.protocol,
+          `Decoded ${pkt.protocol} packet (${pkt.addressHex} ${pkt.direction} ${pkt.ackStatus}): ${pkt.hexSummary}`,
+          selectedMcuKey
+        );
+      }
+    },
+    [selectedMcuKey, simSnapshot?.time, busTopology, appendTerminalLog]
   );
 
   const selectedPort = authorizedPorts[selectedPortIdx] ?? null;
@@ -868,6 +1313,58 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 </div>
               </div>
 
+              {targetValidation && !targetValidation.compatible && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-amber-500/50 bg-amber-500/12 p-2.5 space-y-2 text-xs text-amber-100 shrink-0"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="font-semibold text-amber-200">
+                        Target Architecture Mismatch Detected
+                      </div>
+                      <div className="text-[11px] text-amber-100/90 leading-relaxed">
+                        {targetValidation.warning}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-amber-200/90 pt-0.5">
+                        <span className="px-1.5 py-0.5 rounded bg-black/30 border border-amber-500/30">
+                          Selected: {targetValidation.expectedLabel}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-black/30 border border-amber-500/30">
+                          Detected: {targetValidation.detectedLabel}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+                    {targetValidation.recommendedBoardType &&
+                    targetValidation.recommendedBoardType !== boardType ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSwitchToRecommendedBoard(targetValidation.recommendedBoardType!)
+                        }
+                        className="px-2 py-1 rounded border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-[11px] font-medium text-amber-100 cursor-pointer"
+                      >
+                        Switch Target to {MCU_BOARD_SPECS[targetValidation.recommendedBoardType].modelName}
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowMismatchOverride}
+                        onChange={(e) => setAllowMismatchOverride(e.target.checked)}
+                        className="accent-amber-400"
+                      />
+                      <span>Override &amp; allow flash anyway</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
               <div className="flex-1 min-h-[220px] flex flex-col overflow-hidden">
                 {showPinsHeader ? (
                   <pre className="flex-1 overflow-auto rounded border border-[var(--fs-border-strong)] bg-[#080d16] p-3 font-mono text-xs leading-5 text-cyan-200">
@@ -979,15 +1476,85 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 </div>
               )}
 
+              {targetValidation && !targetValidation.compatible && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-amber-500/50 bg-amber-500/12 p-3 space-y-2 text-xs text-amber-100 shrink-0"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="font-semibold text-amber-200">
+                        Firmware Target Architecture Mismatch
+                      </div>
+                      <div className="text-[11px] text-amber-100/90 leading-relaxed">
+                        {targetValidation.warning}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-amber-200/90 pt-0.5">
+                        <span className="px-1.5 py-0.5 rounded bg-black/30 border border-amber-500/30">
+                          Selected MCU: {targetValidation.expectedLabel}
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded bg-black/30 border border-amber-500/30">
+                          Firmware Arch: {targetValidation.detectedLabel}
+                          {targetValidation.detectedChipHint
+                            ? ` · ${targetValidation.detectedChipHint}`
+                            : ''}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+                    {targetValidation.recommendedBoardType &&
+                    targetValidation.recommendedBoardType !== boardType ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSwitchToRecommendedBoard(targetValidation.recommendedBoardType!)
+                        }
+                        className="px-2.5 py-1 rounded border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-[11px] font-semibold text-amber-100 cursor-pointer"
+                      >
+                        Switch Target to {MCU_BOARD_SPECS[targetValidation.recommendedBoardType].modelName}
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={allowMismatchOverride}
+                        onChange={(e) => setAllowMismatchOverride(e.target.checked)}
+                        className="accent-amber-400"
+                      />
+                      <span>Override &amp; allow flash anyway</span>
+                    </label>
+                  </div>
+                </div>
+              )}
+
               {externalFw ? (
-                <div className="rounded-lg border border-emerald-500/35 bg-emerald-500/5 p-3 space-y-3">
+                <div
+                  className={`rounded-lg border p-3 space-y-3 ${
+                    targetValidation && !targetValidation.compatible
+                      ? 'border-amber-500/45 bg-amber-500/5'
+                      : 'border-emerald-500/35 bg-emerald-500/5'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 font-mono text-[10px] uppercase">
                         .{externalFw.format}
                       </span>
                       <span className="text-xs font-semibold text-[var(--fs-text-1)] font-mono">
                         {externalFw.fileName}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded font-mono text-[10px] border ${
+                          targetValidation && !targetValidation.compatible
+                            ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
+                            : 'bg-cyan-500/15 border-cyan-500/35 text-cyan-200'
+                        }`}
+                      >
+                        {externalFw.detectedChipHint ?? targetValidation?.detectedLabel ?? externalFw.detectedArch}
                       </span>
                     </div>
                     <span className="text-[11px] font-mono text-emerald-300">
@@ -996,6 +1563,65 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   </div>
                   <div className="text-[11px] text-[var(--fs-text-2)] font-mono">
                     {externalFw.summary}
+                  </div>
+                  <div
+                    data-testid="binary-extracted-metadata"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded border border-[var(--fs-border)] bg-black/25 p-2 text-[10px] font-mono"
+                  >
+                    <div>
+                      <span className="text-[var(--fs-text-3)]">Target Platform ID: </span>
+                      <span className="text-cyan-300 font-semibold">
+                        {externalFw.metadata.targetPlatformId}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[var(--fs-text-3)]">Detected Arch: </span>
+                      <span className="text-[var(--fs-text-1)] font-semibold uppercase">
+                        {externalFw.metadata.detectedArch}
+                      </span>
+                      <span className="text-[var(--fs-text-3)]">
+                        {' '}
+                        ({externalFw.metadata.confidence} confidence)
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[var(--fs-text-3)]">Entry / Base: </span>
+                      <span className="text-[var(--fs-text-1)]">
+                        {externalFw.metadata.entryPointHex} @ {externalFw.metadata.baseAddressHex}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[var(--fs-text-3)]">Parser Source: </span>
+                      <span className="text-[var(--fs-text-2)]">
+                        {externalFw.metadata.extractionMethod}
+                      </span>
+                    </div>
+                    {(externalFw.metadata.appName || externalFw.metadata.appVersion || externalFw.metadata.idfOrSdkVersion) && (
+                      <div className="sm:col-span-2 text-emerald-300">
+                        <span className="text-[var(--fs-text-3)]">App Descriptor: </span>
+                        {[
+                          externalFw.metadata.appName,
+                          externalFw.metadata.appVersion ? `v${externalFw.metadata.appVersion}` : undefined,
+                          externalFw.metadata.idfOrSdkVersion,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </div>
+                    )}
+                    <div className="sm:col-span-2 flex items-center justify-between pt-1 border-t border-[var(--fs-border)]">
+                      <span className="text-[var(--fs-text-3)]">
+                        Auto Check vs {spec.modelName}:
+                      </span>
+                      {targetValidation?.compatible ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
+                          <CheckCircle2 className="w-3 h-3" /> Verified Match
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
+                          <AlertTriangle className="w-3 h-3" /> Mismatch Detected
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--fs-border)]">
                     <label className="flex items-center gap-2 text-[11px]">
@@ -1011,10 +1637,18 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                       type="button"
                       disabled={flashState.active}
                       onClick={() => void handleFlashHardware()}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold cursor-pointer"
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-white text-xs font-semibold disabled:opacity-40 cursor-pointer ${
+                        targetValidation && !targetValidation.compatible && !allowMismatchOverride
+                          ? 'bg-amber-600 hover:bg-amber-500'
+                          : 'bg-emerald-600 hover:bg-emerald-500'
+                      }`}
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Flash {externalFw.sizeBytes} B to Hardware</span>
+                      <span>
+                        {targetValidation && !targetValidation.compatible && !allowMismatchOverride
+                          ? 'Validate & Flash'
+                          : `Flash ${externalFw.sizeBytes} B to Hardware`}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1126,6 +1760,23 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               </div>
             )}
 
+            {targetValidation && !targetValidation.compatible && (
+              <div
+                role="alert"
+                className="rounded border border-amber-500/45 bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-amber-200 flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">
+                    Arch mismatch: {targetValidation.detectedLabel} vs {spec.modelName}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-black/30">
+                  {allowMismatchOverride ? 'Override On' : 'Blocked'}
+                </span>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               <button
                 type="button"
@@ -1176,34 +1827,22 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               </div>
             )}
 
-            {(flashState.active || flashState.progressPct > 0 || flashState.error || flashState.logs.length > 0) && (
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] font-mono">
-                  <span className={flashState.error ? 'text-rose-300' : 'text-cyan-300'}>
-                    {flashState.stage}
-                  </span>
-                  <span>{flashState.progressPct}%</span>
-                </div>
-                <div className="h-1.5 rounded bg-[var(--fs-input)] overflow-hidden">
-                  <div
-                    className={`h-full transition-all duration-150 ${
-                      flashState.error ? 'bg-rose-500' : 'bg-emerald-400'
-                    }`}
-                    style={{ width: `${Math.min(100, Math.max(0, flashState.progressPct))}%` }}
-                  />
-                </div>
-                {flashState.error && (
-                  <div className="text-[11px] text-rose-300 font-mono">{flashState.error}</div>
-                )}
-                {flashState.logs.length > 0 && (
-                  <div className="max-h-20 overflow-y-auto rounded bg-[#080d16] border border-[var(--fs-border)] p-1.5 font-mono text-[10px] text-slate-300 space-y-0.5">
-                    {flashState.logs.slice(-6).map((ln, idx) => (
-                      <div key={idx}>{ln}</div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            <FirmwareUploadProgress
+              targetName={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
+              targetChip={meta.mcuChip}
+              stage={flashState.stage}
+              progressPct={flashState.progressPct}
+              active={flashState.active}
+              error={flashState.error}
+              logs={flashState.logs}
+              artifactLabel={
+                firmwareTab === 'binary' && externalFw
+                  ? `${externalFw.fileName} · ${externalFw.sizeBytes} B`
+                  : artifacts
+                    ? `${draftFilename || 'sketch.ino'} · ${artifacts.flashImage.length} B`
+                    : undefined
+              }
+            />
           </div>
 
           {/* Section 2: Real-Life ± Hardware Efficiency System */}
@@ -1362,16 +2001,25 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             </div>
           </div>
 
-          {/* Section 3: Live Test Bench (USB Monitor, Sim Serial, SVG Plotter, Pin Matrix) */}
+          {/* Section 3: Live Test Bench (Serial Terminal, Sim Serial, Plotter, Pin Mapping, Bus Protocol Monitor) */}
           <div className="flex-1 min-h-[240px] flex flex-col overflow-hidden">
             <div className="px-3 py-1.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {(
                   [
-                    { id: 'usb', label: `USB Serial (${usbSerialLines.length})`, icon: Terminal },
+                    {
+                      id: 'terminal',
+                      label: `Serial Terminal (${activeTerminalLogs.length})`,
+                      icon: Terminal,
+                    },
                     { id: 'sim', label: `Sim Console (${simSerialLines.length})`, icon: Cpu },
                     { id: 'plotter', label: 'Plotter', icon: Activity },
-                    { id: 'pins', label: 'Pin Telemetry', icon: Zap },
+                    { id: 'pins', label: `Pin Mapping (${spec.gpioPins.length})`, icon: Zap },
+                    {
+                      id: 'bus',
+                      label: `Bus Protocol Monitor (${activeBusPackets.length})`,
+                      icon: Network,
+                    },
                   ] as const
                 ).map((t) => {
                   const Icon = t.icon;
@@ -1393,12 +2041,11 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 })}
               </div>
 
-              {(serialViewTab === 'usb' || serialViewTab === 'sim' || serialViewTab === 'plotter') && (
+              {(serialViewTab === 'sim' || serialViewTab === 'plotter') && (
                 <button
                   type="button"
                   onClick={() => {
-                    if (serialViewTab === 'usb') setUsbSerialLines([]);
-                    else if (serialViewTab === 'plotter') setPlotSamples([]);
+                    if (serialViewTab === 'plotter') setPlotSamples([]);
                     else if (linkedMcu) onClearMcuSerial(linkedMcu.id);
                   }}
                   title="Clear output"
@@ -1409,70 +2056,28 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               )}
             </div>
 
-            {serialViewTab === 'usb' && (
-              <div className="flex-1 min-h-0 flex flex-col">
-                <div
-                  ref={usbScrollRef}
-                  className="flex-1 overflow-y-auto bg-[#080d16] p-2.5 font-mono text-[11px] leading-5 text-emerald-300 space-y-0.5"
-                >
-                  {usbSerialLines.length === 0 ? (
-                    <div className="text-slate-500">
-                      Pair a USB board and click &quot;Monitor&quot; to inspect live UART telemetry &amp; send commands.
-                    </div>
-                  ) : (
-                    usbSerialLines.map((line, idx) => (
-                      <div
-                        key={idx}
-                        className={line.startsWith('>') ? 'text-cyan-300' : 'text-emerald-300'}
-                      >
-                        {line}
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <div className="p-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5 shrink-0">
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      aria-label="Send UART Command"
-                      value={txInput}
-                      onChange={(e) => setTxInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          void handleSendSerialTx();
-                        }
-                      }}
-                      placeholder={serialHandle ? 'Type UART command and press Enter...' : 'Connect Serial Monitor to send commands...'}
-                      className="flex-1 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleSendSerialTx()}
-                      disabled={!serialHandle || !txInput.trim()}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-cyan-600 hover:bg-cyan-500 disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
-                    >
-                      <Send className="w-3 h-3" />
-                      <span>Send</span>
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-1 text-[10px]">
-                    <span className="text-[var(--fs-text-3)]">Quick Test:</span>
-                    {['STATUS', 'PING', 'HELP'].map((cmd) => (
-                      <button
-                        key={cmd}
-                        type="button"
-                        disabled={!serialHandle}
-                        onClick={() => void handleSendSerialTx(cmd)}
-                        className="px-1.5 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] disabled:opacity-40 font-mono cursor-pointer"
-                      >
-                        {cmd}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+            {serialViewTab === 'terminal' && (
+              <HardwareSerialTerminal
+                targetLabel={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
+                usbConnected={Boolean(serialHandle)}
+                usbPortLabel={selectedPortDesc?.chipName ?? null}
+                baudRate={baudRate}
+                simLinked={Boolean(linkedMcu)}
+                simRunning={simRunning}
+                entries={activeTerminalLogs}
+                txInput={txInput}
+                onTxInputChange={setTxInput}
+                onSendTx={(override) => void handleSendSerialTx(override)}
+                onHardReset={() => void handleTerminalHardReset()}
+                resetting={hardResetting}
+                onClearLogs={() => {
+                  setTerminalLogsByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
+                  if (linkedMcu) {
+                    simCursorByMcuRef.current[selectedMcuKey] = 0;
+                    onClearMcuSerial(linkedMcu.id);
+                  }
+                }}
+              />
             )}
 
             {serialViewTab === 'sim' && (
@@ -1515,37 +2120,26 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             )}
 
             {serialViewTab === 'pins' && (
-              <div className="flex-1 overflow-y-auto p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5 content-start bg-[#080d16]">
-                {spec.pins
-                  .filter((p) => p.role === 'gpio' || p.role === 'adc' || p.role === 'pwm' || p.role === 'led')
-                  .slice(0, 18)
-                  .map((pin) => {
-                    const liveVoltage = simState?.portVoltages?.[pin.label];
-                    const isHigh = typeof liveVoltage === 'number' && liveVoltage >= spec.logicVoltage * 0.5;
-                    return (
-                      <div
-                        key={pin.label}
-                        className="rounded border border-slate-800 bg-[#0b1220] px-2 py-1.5 flex items-center justify-between text-[11px] font-mono"
-                      >
-                        <div>
-                          <div className="text-slate-200 font-semibold">{pin.label}</div>
-                          <div className="text-[10px] text-slate-500 uppercase">P{pin.physicalPin} · {pin.role}</div>
-                        </div>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] ${
-                            liveVoltage === undefined
-                              ? 'bg-slate-800 text-slate-400'
-                              : isHigh
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : 'bg-slate-800 text-slate-300'
-                          }`}
-                        >
-                          {liveVoltage !== undefined ? `${liveVoltage.toFixed(2)}V` : 'IDLE'}
-                        </span>
-                      </div>
-                    );
-                  })}
-              </div>
+              <HardwarePinMappingTable
+                targetLabel={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
+                spec={spec}
+                simState={simState}
+                simLinked={Boolean(linkedMcu)}
+              />
+            )}
+
+            {serialViewTab === 'bus' && (
+              <BusProtocolMonitor
+                targetLabel={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
+                topology={busTopology}
+                liveLevels={liveBusLevels}
+                packets={activeBusPackets}
+                onInjectSamplePacket={handleInjectSampleBusPacket}
+                onClearPackets={() => {
+                  busDecoderByMcuRef.current[selectedMcuKey] = createBusDecoderState();
+                  setBusPacketsByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
+                }}
+              />
             )}
           </div>
         </div>

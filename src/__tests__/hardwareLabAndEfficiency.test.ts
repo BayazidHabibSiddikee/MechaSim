@@ -1,3 +1,5 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   adjustEfficiencyBias,
@@ -10,9 +12,12 @@ import {
   MCU_TARGET_BINARY_META,
   buildIntelHex,
   compileFirmwareArtifacts,
+  detectFirmwareArchitecture,
   parseExternalFirmwareFile,
   parseIntelHex,
   parseUf2Image,
+  validateExternalFirmwareTarget,
+  validateSketchTargetCompatibility,
 } from '../engine/firmwareArtifacts';
 import {
   WebSerialPortLike,
@@ -22,7 +27,35 @@ import {
 } from '../core/mcu/webSerialFlasher';
 import { FluidSimEngine } from '../engine/simulation';
 import { evaluateIndustrialSensor } from '../engine/electricalSolver';
+import { McuCycleCoordinator } from '../engine/mcuCycleSimulator';
+import { MCU_BOARD_SPECS } from '../engine/mcuEngine';
 import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
+import {
+  FirmwareUploadProgress,
+  resolveUploadProgressPhase,
+} from '../components/FirmwareUploadProgress';
+import {
+  HardwareSerialTerminal,
+  SerialTerminalEntry,
+  filterSerialEntries,
+  getSerialCategoryMeta,
+} from '../components/HardwareSerialTerminal';
+import {
+  HardwarePinMappingTable,
+  buildMcuPinMappingRows,
+} from '../components/HardwarePinMappingTable';
+import {
+  BusProtocolMonitor,
+  filterBusPackets,
+} from '../components/BusProtocolMonitor';
+import {
+  createBusDecoderState,
+  decodeWaveformBurst,
+  discoverMcuBusTopology,
+  generateI2cWaveformSamples,
+  generateSpiWaveformSamples,
+  sampleBusLinesFromSnapshot,
+} from '../engine/busProtocolDecoder';
 
 function makeComp(
   id: string,
@@ -303,5 +336,560 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
     const probeEsp = await probeHardwareBootloader(espPort, MCU_TARGET_BINARY_META.esp32_devkit, 115200);
     expect(probeEsp.bootloader).toContain('SLIP');
     expect(probeEsp.chipDescription).toContain('ESP32');
+  });
+
+  it('detects firmware architecture and flags MCU target mismatches before flashing', () => {
+    // 1. Matching cases
+    const avrHex = buildIntelHex(new Uint8Array([0x0c, 0x94, 0x34, 0x00]), 0x00000000);
+    const parsedAvrHex = parseExternalFirmwareFile('uno_blink.hex', new TextEncoder().encode(avrHex), 'mcu_arduino');
+    expect(parsedAvrHex.detectedArch).toBe('avr');
+    expect(validateExternalFirmwareTarget(parsedAvrHex, 'mcu_arduino').compatible).toBe(true);
+
+    const picoCompiled = compileFirmwareArtifacts(
+      'void setup(){ pinMode(25, OUTPUT); }\nvoid loop(){ digitalWrite(25, HIGH); }',
+      'rpi_pico'
+    );
+    const parsedPicoUf2 = parseExternalFirmwareFile('pico.uf2', picoCompiled.artifacts!.uf2Bytes!, 'rpi_pico');
+    expect(parsedPicoUf2.detectedArch).toBe('arm-cortex-m');
+    expect(validateExternalFirmwareTarget(parsedPicoUf2, 'rpi_pico').compatible).toBe(true);
+
+    // ESP32 binary image header (0xE9 magic + 4 segments + entry 0x400d0020)
+    const espBin = new Uint8Array([0xe9, 0x04, 0x02, 0x20, 0x20, 0x00, 0x0d, 0x40]);
+    const parsedEspBin = parseExternalFirmwareFile('esp32_app.bin', espBin, 'esp32_devkit');
+    expect(parsedEspBin.detectedArch).toBe('xtensa');
+    expect(validateExternalFirmwareTarget(parsedEspBin, 'esp32_devkit').compatible).toBe(true);
+
+    const stm32Compiled = compileFirmwareArtifacts(
+      'void setup(){ pinMode(13, OUTPUT); }\nvoid loop(){ digitalWrite(13, HIGH); }',
+      'stm32_nucleo'
+    );
+    const parsedStm32Elf = parseExternalFirmwareFile('nucleo.elf', stm32Compiled.artifacts!.elfBytes, 'stm32_nucleo');
+    expect(parsedStm32Elf.detectedArch).toBe('arm-cortex-m');
+    expect(validateExternalFirmwareTarget(parsedStm32Elf, 'stm32_nucleo').compatible).toBe(true);
+
+    // 2. Cross-architecture mismatches
+    const avrOnEsp32 = validateExternalFirmwareTarget(parsedAvrHex, 'esp32_devkit');
+    expect(avrOnEsp32.compatible).toBe(false);
+    expect(avrOnEsp32.detectedArch).toBe('avr');
+    expect(avrOnEsp32.expectedArch).toBe('xtensa');
+    expect(avrOnEsp32.recommendedBoardType).toBe('mcu_arduino');
+    expect(avrOnEsp32.warning).toMatch(/mismatch/i);
+
+    const stm32OnUno = validateExternalFirmwareTarget(parsedStm32Elf, 'mcu_arduino');
+    expect(stm32OnUno.compatible).toBe(false);
+    expect(stm32OnUno.detectedArch).toBe('arm-cortex-m');
+    expect(stm32OnUno.recommendedBoardType).toBe('stm32_nucleo');
+
+    const espBinOnUno = validateExternalFirmwareTarget(parsedEspBin, 'mcu_arduino');
+    expect(espBinOnUno.compatible).toBe(false);
+    expect(espBinOnUno.detectedArch).toBe('xtensa');
+
+    // 3. Same-ARM-family UF2 familyId and HEX flash-base mismatches
+    const picoUf2OnEsp32S3 = validateExternalFirmwareTarget(parsedPicoUf2, 'esp32_s3');
+    expect(picoUf2OnEsp32S3.compatible).toBe(false);
+    expect(picoUf2OnEsp32S3.recommendedBoardType).toBe('rpi_pico');
+
+    const picoUf2OnStm32 = validateExternalFirmwareTarget(parsedPicoUf2, 'stm32_nucleo');
+    expect(picoUf2OnStm32.compatible).toBe(false);
+
+    const stm32Hex = buildIntelHex(new Uint8Array([0x00, 0x50, 0x00, 0x20, 0x01, 0x01, 0x00, 0x08]), 0x08000000);
+    const parsedStm32Hex = parseExternalFirmwareFile('stm32.hex', new TextEncoder().encode(stm32Hex), 'rpi_pico');
+    const stm32HexOnPico = validateExternalFirmwareTarget(parsedStm32Hex, 'rpi_pico');
+    expect(stm32HexOnPico.compatible).toBe(false);
+    expect(stm32HexOnPico.warning).toMatch(/flash layout mismatch/i);
+
+    // Direct vector-table ARM detection on raw binary
+    const rawCortexVec = new Uint8Array(8);
+    const dv = new DataView(rawCortexVec.buffer);
+    dv.setUint32(0, 0x20020000, true);
+    dv.setUint32(4, 0x08000185, true);
+    const armDet = detectFirmwareArchitecture('bin', rawCortexVec, 0x08000000);
+    expect(armDet.detectedArch).toBe('arm-cortex-m');
+    expect(armDet.recommendedBoardType).toBe('stm32_nucleo');
+
+    // 4. Sketch C++ target compatibility validation
+    const portableSketch = 'void setup(){ pinMode(2, OUTPUT); }\nvoid loop(){ digitalWrite(2, HIGH); }';
+    const espSketchCompiled = compileFirmwareArtifacts(portableSketch, 'esp32_devkit');
+    expect(
+      validateSketchTargetCompatibility(portableSketch, espSketchCompiled.artifacts, 'esp32_devkit').compatible
+    ).toBe(true);
+    // Built ELF for ESP32 validated against Arduino Uno must fail ELF machine check
+    expect(
+      validateSketchTargetCompatibility(portableSketch, espSketchCompiled.artifacts, 'mcu_arduino').compatible
+    ).toBe(false);
+
+    const avrRegisterSketch = '#include <avr/io.h>\nvoid setup(){ DDRB |= 1; PORTB |= 1; }\nvoid loop(){}';
+    const avrSketchOnEsp = validateSketchTargetCompatibility(avrRegisterSketch, null, 'esp32_devkit');
+    expect(avrSketchOnEsp.compatible).toBe(false);
+    expect(avrSketchOnEsp.recommendedBoardType).toBe('mcu_arduino');
+
+    const espWifiSketch = '#include <WiFi.h>\nvoid setup(){ ledcSetup(0, 5000, 8); }\nvoid loop(){}';
+    const espSketchOnUno = validateSketchTargetCompatibility(espWifiSketch, null, 'mcu_arduino');
+    expect(espSketchOnUno.compatible).toBe(false);
+    expect(espSketchOnUno.recommendedBoardType).toBe('esp32_devkit');
+  });
+
+  it('tracks firmware upload progress phases across Validating, Uploading, and Success', () => {
+    expect(resolveUploadProgressPhase('IDLE', false, null)).toBe('Idle');
+    expect(resolveUploadProgressPhase('READY', false, null)).toBe('Idle');
+    expect(resolveUploadProgressPhase('VALIDATE', true, null)).toBe('Validating');
+    expect(resolveUploadProgressPhase('OPEN', true, null)).toBe('Uploading');
+    expect(resolveUploadProgressPhase('SYNC', true, null)).toBe('Uploading');
+    expect(resolveUploadProgressPhase('PROGRAM', true, null)).toBe('Uploading');
+    expect(resolveUploadProgressPhase('DONE', false, null)).toBe('Success');
+    expect(resolveUploadProgressPhase('ARCH_MISMATCH', false, 'Target mismatch')).toBe('Error');
+
+    const validatingHtml = renderToStaticMarkup(
+      React.createElement(FirmwareUploadProgress, {
+        targetName: 'ESP32 DevKit',
+        targetChip: 'ESP32-D0WDQ6',
+        stage: 'VALIDATE',
+        progressPct: 12,
+        active: true,
+        error: null,
+        logs: ['[VALIDATE] Checking firmware compatibility...'],
+        artifactLabel: 'blink.bin · 512 B',
+      })
+    );
+    expect(validatingHtml).toContain('data-upload-phase="Validating"');
+    expect(validatingHtml).toContain('role="progressbar"');
+    expect(validatingHtml).toContain('aria-valuenow="12"');
+    expect(validatingHtml).toContain('data-step="Validating" data-state="active"');
+    expect(validatingHtml).toContain('data-step="Uploading" data-state="pending"');
+
+    const uploadingHtml = renderToStaticMarkup(
+      React.createElement(FirmwareUploadProgress, {
+        targetName: 'ESP32 DevKit',
+        targetChip: 'ESP32-D0WDQ6',
+        stage: 'PROGRAM',
+        progressPct: 64,
+        active: true,
+        error: null,
+        logs: ['[PROGRAM] ESP SLIP wrote block 2/4'],
+        artifactLabel: 'blink.bin · 512 B',
+      })
+    );
+    expect(uploadingHtml).toContain('data-upload-phase="Uploading"');
+    expect(uploadingHtml).toContain('aria-valuenow="64"');
+    expect(uploadingHtml).toContain('data-step="Validating" data-state="done"');
+    expect(uploadingHtml).toContain('data-step="Uploading" data-state="active"');
+
+    const successHtml = renderToStaticMarkup(
+      React.createElement(FirmwareUploadProgress, {
+        targetName: 'ESP32 DevKit',
+        targetChip: 'ESP32-D0WDQ6',
+        stage: 'DONE',
+        progressPct: 100,
+        active: false,
+        error: null,
+        logs: ['[DONE] Flashed 512 B cleanly.'],
+        artifactLabel: 'blink.bin · 512 B',
+      })
+    );
+    expect(successHtml).toContain('data-upload-phase="Success"');
+    expect(successHtml).toContain('aria-valuenow="100"');
+    expect(successHtml).toContain('data-step="Validating" data-state="done"');
+    expect(successHtml).toContain('data-step="Uploading" data-state="done"');
+    expect(successHtml).toContain('data-step="Success" data-state="done"');
+    expect(successHtml).toContain('Uploaded to ESP32 DevKit');
+
+    const errorHtml = renderToStaticMarkup(
+      React.createElement(FirmwareUploadProgress, {
+        targetName: 'ESP32 DevKit',
+        targetChip: 'ESP32-D0WDQ6',
+        stage: 'ARCH_MISMATCH',
+        progressPct: 12,
+        active: false,
+        error: 'Architecture mismatch detected',
+        logs: [],
+      })
+    );
+    expect(errorHtml).toContain('data-upload-phase="Error"');
+    expect(errorHtml).toContain('data-step="Validating" data-state="error"');
+    expect(errorHtml).toContain('Architecture mismatch detected');
+  });
+
+  it('extracts target platform ID and app metadata automatically from binaries without manual board input', () => {
+    // 1. Espressif ESP32-S3 .bin (24-byte extended header chip_id=0x0009 + esp_app_desc_t @ offset 32)
+    const espS3Image = new Uint8Array(256);
+    const dv = new DataView(espS3Image.buffer);
+    espS3Image[0] = 0xe9; // ESP magic
+    espS3Image[1] = 2;    // segments
+    dv.setUint32(4, 0x42000020, true); // entry point
+    dv.setUint16(12, 0x0009, true);    // chip_id = ESP32-S3
+    espS3Image[23] = 0x01;             // hash_appended valid
+
+    // esp_app_desc_t @ offset 32
+    dv.setUint32(32, 0xabcd5432, true);
+    new TextEncoder().encode('1.4.2').forEach((b, idx) => (espS3Image[32 + 16 + idx] = b));
+    new TextEncoder().encode('hydraulic_valve_ctrl').forEach((b, idx) => (espS3Image[32 + 48 + idx] = b));
+    new TextEncoder().encode('v5.2.1').forEach((b, idx) => (espS3Image[32 + 112 + idx] = b));
+
+    // Notice NO manual boardType passed to parser
+    const parsedS3 = parseExternalFirmwareFile('firmware.bin', espS3Image);
+    expect(parsedS3.metadata.targetPlatformId).toBe('ESP_CHIP_ID:0x0009');
+    expect(parsedS3.metadata.espChipId).toBe(0x0009);
+    expect(parsedS3.metadata.appName).toBe('hydraulic_valve_ctrl');
+    expect(parsedS3.metadata.appVersion).toBe('1.4.2');
+    expect(parsedS3.metadata.idfOrSdkVersion).toBe('v5.2.1');
+    expect(parsedS3.metadata.confidence).toBe('high');
+    expect(parsedS3.baseAddress).toBe(0x00010000);
+
+    // Automated validation passes on ESP32-S3 and flags ESP32 DevKit (same Xtensa arch, different platform ID)
+    expect(validateExternalFirmwareTarget(parsedS3, 'esp32_s3').compatible).toBe(true);
+    const s3OnDevkit = validateExternalFirmwareTarget(parsedS3, 'esp32_devkit');
+    expect(s3OnDevkit.compatible).toBe(false);
+    expect(s3OnDevkit.targetPlatformId).toBe('ESP_CHIP_ID:0x0009');
+    expect(s3OnDevkit.recommendedBoardType).toBe('esp32_s3');
+
+    // 2. Espressif ESP32-C3 (chip_id=0x0005, RISC-V) detected automatically without boardType
+    const espC3Image = new Uint8Array(32);
+    const dvC3 = new DataView(espC3Image.buffer);
+    espC3Image[0] = 0xe9;
+    espC3Image[1] = 1;
+    dvC3.setUint32(4, 0x42000100, true);
+    dvC3.setUint16(12, 0x0005, true);
+    espC3Image[23] = 0x01;
+    const parsedC3 = parseExternalFirmwareFile('c3.bin', espC3Image);
+    expect(parsedC3.metadata.targetPlatformId).toBe('ESP_CHIP_ID:0x0005');
+    expect(parsedC3.metadata.detectedArch).toBe('riscv');
+    expect(validateExternalFirmwareTarget(parsedC3, 'esp32_devkit').compatible).toBe(false);
+
+    // 3. Raw STM32 Cortex-M VTOR .bin parsed without manual boardType auto-resolves 0x08000000
+    const stmBin = new Uint8Array(16);
+    const dvStm = new DataView(stmBin.buffer);
+    dvStm.setUint32(0, 0x20020000, true);
+    dvStm.setUint32(4, 0x08000185, true);
+    const parsedStmBin = parseExternalFirmwareFile('nucleo.bin', stmBin);
+    expect(parsedStmBin.metadata.targetPlatformId).toBe('ARM_VTOR:STM32(0x08000000)');
+    expect(parsedStmBin.baseAddress).toBe(0x08000000);
+    expect(validateExternalFirmwareTarget(parsedStmBin, 'stm32_nucleo').compatible).toBe(true);
+    expect(validateExternalFirmwareTarget(parsedStmBin, 'mcu_arduino').compatible).toBe(false);
+  });
+
+  it('filters and renders real-time MCU logs in HardwareSerialTerminal across connection, upload error, TX, and debug prints', () => {
+    const sampleEntries: SerialTerminalEntry[] = [
+      {
+        id: 1,
+        timestamp: '12:00:01',
+        category: 'connection',
+        source: 'USB',
+        message: 'Serial Monitor connected (CP2102 @ 115200 baud).',
+      },
+      {
+        id: 2,
+        timestamp: '12:00:02',
+        category: 'error',
+        source: 'UPLOAD',
+        message: 'Upload blocked: Target architecture mismatch (avr -> xtensa).',
+      },
+      {
+        id: 3,
+        timestamp: '12:00:03',
+        category: 'runtime',
+        source: 'UART_RX',
+        message: 'P_SYS=125.4 bar VALVE_OPEN=1',
+      },
+      {
+        id: 4,
+        timestamp: '12:00:04',
+        category: 'tx',
+        source: 'UART_TX',
+        message: '> STATUS',
+      },
+    ];
+
+    expect(filterSerialEntries(sampleEntries, 'all')).toHaveLength(4);
+    expect(filterSerialEntries(sampleEntries, 'connection').map((e) => e.id)).toEqual([1]);
+    expect(filterSerialEntries(sampleEntries, 'error').map((e) => e.id)).toEqual([2]);
+    expect(filterSerialEntries(sampleEntries, 'runtime').map((e) => e.id)).toEqual([3, 4]);
+
+    expect(getSerialCategoryMeta('connection').tag).toBe('CONN');
+    expect(getSerialCategoryMeta('error').tag).toBe('ERR');
+    expect(getSerialCategoryMeta('runtime').tag).toBe('DBG');
+    expect(getSerialCategoryMeta('tx').tag).toBe('TX');
+
+    const activeHtml = renderToStaticMarkup(
+      React.createElement(HardwareSerialTerminal, {
+        targetLabel: 'MCU1 (ESP32 DevKit)',
+        usbConnected: true,
+        usbPortLabel: 'CP2102',
+        baudRate: 115200,
+        simLinked: true,
+        simRunning: true,
+        entries: sampleEntries,
+        txInput: 'PING',
+        onTxInputChange: () => {},
+        onSendTx: () => {},
+        onClearLogs: () => {},
+      })
+    );
+
+    expect(activeHtml).toContain('data-testid="hardware-serial-terminal"');
+    expect(activeHtml).toContain('role="log"');
+    expect(activeHtml).toContain('Serial Terminal');
+    expect(activeHtml).toContain('USB 115200 · CP2102');
+    expect(activeHtml).toContain('All (4)');
+    expect(activeHtml).toContain('Debug (2)');
+    expect(activeHtml).toContain('Conn (1)');
+    expect(activeHtml).toContain('Errors (1)');
+    expect(activeHtml).toContain('data-log-category="connection"');
+    expect(activeHtml).toContain('data-log-category="error"');
+    expect(activeHtml).toContain('data-log-category="runtime"');
+    expect(activeHtml).toContain('data-log-category="tx"');
+    expect(activeHtml).toContain('P_SYS=125.4 bar VALVE_OPEN=1');
+    expect(activeHtml).toContain('Target architecture mismatch');
+
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(HardwareSerialTerminal, {
+        targetLabel: 'Arduino Uno R3',
+        usbConnected: false,
+        usbPortLabel: null,
+        baudRate: 115200,
+        simLinked: false,
+        simRunning: false,
+        entries: [],
+        txInput: '',
+        onTxInputChange: () => {},
+        onSendTx: () => {},
+        onClearLogs: () => {},
+      })
+    );
+    expect(emptyHtml).toContain('115200 baud · Idle');
+    expect(emptyHtml).toContain('Waiting for connection events');
+
+    // Dedicated Hard Reset button and active reset event log rendering
+    const withHardResetHtml = renderToStaticMarkup(
+      React.createElement(HardwareSerialTerminal, {
+        targetLabel: 'MCU1 (ESP32 DevKit)',
+        usbConnected: false,
+        usbPortLabel: null,
+        baudRate: 115200,
+        simLinked: true,
+        simRunning: true,
+        entries: [
+          {
+            id: 10,
+            timestamp: '12:01:00',
+            category: 'connection',
+            source: 'RESET',
+            message: 'Simulated physical reset complete (EN/RST released HIGH, 90ms pulse).',
+          },
+        ],
+        txInput: '',
+        onTxInputChange: () => {},
+        onSendTx: () => {},
+        onClearLogs: () => {},
+        onHardReset: () => {},
+        resetting: false,
+      })
+    );
+    expect(withHardResetHtml).toContain('data-testid="serial-terminal-hard-reset"');
+    expect(withHardResetHtml).toContain('Hard Reset');
+    expect(withHardResetHtml).toContain('[RESET]');
+    expect(withHardResetHtml).toContain('EN/RST released HIGH, 90ms pulse');
+
+    const resettingHtml = renderToStaticMarkup(
+      React.createElement(HardwareSerialTerminal, {
+        targetLabel: 'MCU1 (ESP32 DevKit)',
+        usbConnected: true,
+        usbPortLabel: 'CP2102',
+        baudRate: 115200,
+        simLinked: true,
+        simRunning: true,
+        entries: [],
+        txInput: '',
+        onTxInputChange: () => {},
+        onSendTx: () => {},
+        onClearLogs: () => {},
+        onHardReset: () => {},
+        resetting: true,
+      })
+    );
+    expect(resettingHtml).toContain('Resetting...');
+
+    // Verify MCU coordinator + simulation engine hardReset reset execution state and log reset event
+    const coord = new McuCycleCoordinator();
+    coord.syncBoard({
+      id: 'mcu_rst',
+      boardType: 'esp32_devkit',
+      firmware: 'int x = 1;\nvoid setup(){ Serial.println("BOOT"); }\nvoid loop(){ Serial.println("TICK"); }',
+      revision: 1,
+      patchMode: 'reboot',
+      autoPower: true,
+    });
+    coord.stepAll({ mcu_rst: { inputVoltages: {}, powered: true } }, 0.05, 50);
+    const resetSnap = coord.hardResetBoard('mcu_rst', 50);
+    expect(resetSnap).not.toBeNull();
+    expect(resetSnap!.phase).toBe('RESET');
+    expect(resetSnap!.setupDone).toBe(false);
+    expect(resetSnap!.pc).toBe(0);
+    expect(resetSnap!.consoleLines.some((l) => l.includes('[HARD RESET]'))).toBe(true);
+
+    const simEngine = new FluidSimEngine();
+    const simMcu = makeComp('mcu_sim_rst', 'esp32_devkit', {
+      mode: 'firmware',
+      auto_power: true,
+      uploaded_firmware: 'void setup(){ Serial.println("HI"); }\nvoid loop(){}',
+    });
+    simEngine.step([simMcu], []);
+    simEngine.hardResetMcu('mcu_sim_rst');
+    const afterSimReset = simEngine.syncExternalMcu([simMcu], [], {});
+    expect(
+      afterSimReset.componentStates.mcu_sim_rst.mcuConsole?.some((l) => l.includes('[HARD RESET]'))
+    ).toBe(true);
+  });
+
+  it('builds and renders the color-coded Pin Mapping table for active GPIO HIGH/LOW/IDLE states', () => {
+    const espSpec = MCU_BOARD_SPECS.esp32_devkit;
+    const simState: ComponentSimState = {
+      portPressures: {},
+      energized: true,
+      portVoltages: {
+        GPIO2: 3.3,
+        GPIO12: 3.25,
+        GPIO4: 0.02,
+      },
+      plcOutputs: {
+        GPIO18: true,
+        GPIO19: false,
+      },
+      mcuAnalogOutputs: {
+        GPIO21: 50,
+      },
+      mcuMemory: {
+        prevInputs: {},
+        toggleStates: {},
+        blinkAcc: 0,
+        pinModes: {
+          GPIO2: 'OUTPUT',
+          GPIO4: 'INPUT_PULLUP',
+          GPIO12: 'OUTPUT',
+        },
+      },
+    };
+
+    const rows = buildMcuPinMappingRows(espSpec, simState);
+    expect(rows.length).toBe(espSpec.gpioPins.length);
+
+    const gpio2 = rows.find((r) => r.label === 'GPIO2');
+    const gpio4 = rows.find((r) => r.label === 'GPIO4');
+    const gpio18 = rows.find((r) => r.label === 'GPIO18');
+    const gpio19 = rows.find((r) => r.label === 'GPIO19');
+    const gpio21 = rows.find((r) => r.label === 'GPIO21');
+
+    expect(gpio2?.state).toBe('HIGH');
+    expect(gpio2?.mode).toBe('OUTPUT');
+    expect(gpio4?.state).toBe('LOW');
+    expect(gpio4?.mode).toBe('INPUT_PULLUP');
+    expect(gpio18?.state).toBe('HIGH');
+    expect(gpio19?.state).toBe('LOW');
+    expect(gpio21?.pwmPct).toBe(50);
+
+    const html = renderToStaticMarkup(
+      React.createElement(HardwarePinMappingTable, {
+        targetLabel: 'MCU1 (ESP32 DevKit)',
+        spec: espSpec,
+        simState,
+        simLinked: true,
+      })
+    );
+
+    expect(html).toContain('data-testid="hardware-pin-mapping"');
+    expect(html).toContain('data-testid="hardware-pin-mapping-table"');
+    expect(html).toContain('Pin Mapping');
+    expect(html).toContain('HIGH 3');
+    expect(html).toContain('LOW 3');
+    expect(html).toContain('data-pin-label="GPIO2" data-pin-state="HIGH"');
+    expect(html).toContain('data-pin-label="GPIO4" data-pin-state="LOW"');
+    expect(html).toContain('bg-emerald-500/10');
+    expect(html).toContain('bg-sky-950/25');
+    expect(html).toContain('3.30V');
+    expect(html).toContain('0.02V');
+  });
+
+  it('decodes I2C and SPI packets from digital connection waveforms and renders BusProtocolMonitor', () => {
+    const espSpec = MCU_BOARD_SPECS.esp32_devkit;
+    const mcuComp = makeComp('mcu1', 'esp32_devkit');
+    const oledComp = makeComp('oled1', 'led_indicator');
+    const conns: CircuitConnection[] = [
+      makeWire('w_sda', 'mcu1', 'GPIO21', 'oled1', 'IN'),
+      makeWire('w_scl', 'mcu1', 'GPIO22', 'oled1', 'GND'),
+      makeWire('w_sck', 'mcu1', 'GPIO18', 'oled1', 'A'),
+      makeWire('w_mosi', 'mcu1', 'GPIO23', 'oled1', 'K'),
+    ];
+
+    const topology = discoverMcuBusTopology(mcuComp, espSpec, [mcuComp, oledComp], conns);
+    expect(topology.i2c.sda?.pinLabel).toBe('GPIO21');
+    expect(topology.i2c.scl?.pinLabel).toBe('GPIO22');
+    expect(topology.i2c.wiredCount).toBe(2);
+    expect(topology.spi.sck?.pinLabel).toBe('GPIO18');
+    expect(topology.spi.mosi?.pinLabel).toBe('GPIO23');
+    expect(topology.spi.wiredCount).toBe(2);
+
+    const decoder = createBusDecoderState();
+
+    // 1. Decode clocked I2C START -> 7-bit address 0x3C (W) + ACK -> [0x00, 0xAF] -> STOP
+    const i2cSamples = generateI2cWaveformSamples(0x3c, false, [0x00, 0xaf], true);
+    const i2cPackets = decodeWaveformBurst(decoder, i2cSamples, topology, 1.25, false);
+    expect(i2cPackets).toHaveLength(1);
+    expect(i2cPackets[0].protocol).toBe('I2C');
+    expect(i2cPackets[0].addressHex).toBe('0x3C');
+    expect(i2cPackets[0].direction).toBe('WRITE');
+    expect(i2cPackets[0].ackStatus).toBe('ACK');
+    expect(i2cPackets[0].dataBytes).toEqual([0x00, 0xaf]);
+    expect(i2cPackets[0].hexSummary).toBe('0x00 0xAF');
+
+    // 2. Decode clocked SPI Mode-0 transaction (MOSI: 0x9F 0x41, MISO: 0xEF 0x4F)
+    const spiSamples = generateSpiWaveformSamples([0x9f, 0x41], [0xef, 0x4f]);
+    const spiPackets = decodeWaveformBurst(decoder, spiSamples, topology, 1.5, false);
+    expect(spiPackets).toHaveLength(1);
+    expect(spiPackets[0].protocol).toBe('SPI');
+    expect(spiPackets[0].direction).toBe('FULL_DUPLEX');
+    expect(spiPackets[0].dataBytes).toEqual([0x9f, 0x41]);
+    expect(spiPackets[0].misoBytes).toEqual([0xef, 0x4f]);
+    expect(spiPackets[0].hexSummary).toContain('MOSI: 0x9F 0x41');
+    expect(spiPackets[0].hexSummary).toContain('MISO: 0xEF 0x4F');
+
+    const allPackets = [...i2cPackets, ...spiPackets];
+    expect(filterBusPackets(allPackets, 'all')).toHaveLength(2);
+    expect(filterBusPackets(allPackets, 'I2C')).toHaveLength(1);
+    expect(filterBusPackets(allPackets, 'SPI')).toHaveLength(1);
+
+    const liveLevels = sampleBusLinesFromSnapshot(
+      topology,
+      espSpec,
+      {
+        time: 1.5,
+        componentStates: {},
+        connectionStates: {
+          w_sda: { pressureBar: 0, energized: true, flowing: false, voltage: 3.3, domain: 'digital' },
+          w_scl: { pressureBar: 0, energized: false, flowing: false, voltage: 0.0, domain: 'digital' },
+        },
+      },
+      undefined
+    );
+    expect(liveLevels.sda).toBe(true);
+    expect(liveLevels.scl).toBe(false);
+
+    const html = renderToStaticMarkup(
+      React.createElement(BusProtocolMonitor, {
+        targetLabel: 'MCU1 (ESP32 DevKit)',
+        topology,
+        liveLevels,
+        packets: allPackets,
+        onInjectSamplePacket: () => {},
+        onClearPackets: () => {},
+      })
+    );
+    expect(html).toContain('data-testid="bus-protocol-monitor"');
+    expect(html).toContain('data-testid="bus-protocol-monitor-table"');
+    expect(html).toContain('Bus Protocol Monitor');
+    expect(html).toContain('I2C 2/2 · SPI 2/4');
+    expect(html).toContain('data-bus-protocol="I2C"');
+    expect(html).toContain('data-bus-protocol="SPI"');
+    expect(html).toContain('0x3C');
+    expect(html).toContain('0x00 0xAF');
+    expect(html).toContain('MOSI: 0x9F 0x41');
   });
 });

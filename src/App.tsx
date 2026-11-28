@@ -1425,6 +1425,7 @@ export function App() {
           ) : viewMode === 'hardware' ? (
             <HardwareLabView
               components={components}
+              connections={connections}
               simSnapshot={sim.simSnapshot}
               simRunning={sim.simRunning}
               selectedMcuId={hardwareTargetId}
@@ -1448,6 +1449,7 @@ export function App() {
                 );
               }}
               onClearMcuSerial={(compId) => sim.clearMcuSerial(compId)}
+              onHardResetMcu={(compId) => sim.hardResetMcu(compId)}
               onUpdateHardwareRealism={handleUpdateHardwareRealism}
               onOpenSimCanvas={() => setViewMode('2d')}
               onStatus={setStatusMsg}

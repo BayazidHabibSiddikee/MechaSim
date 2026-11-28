@@ -216,6 +216,49 @@ export function useMcuParallelSimulator({
     [postCmd]
   );
 
+  const hardResetMcu = useCallback(
+    (mcuId: string, simTimeMs = 0) => {
+      const existing = snapshotsRef.current[mcuId];
+      if (existing) {
+        const prevLines = existing.consoleLines ?? [];
+        snapshotsRef.current = {
+          ...snapshotsRef.current,
+          [mcuId]: {
+            ...existing,
+            outputs: {},
+            analogOutputs: {},
+            pinModes: {},
+            vars: {},
+            pc: 0,
+            sp: existing.sramEnd,
+            registers: new Array<number>(existing.registers.length || 32).fill(0),
+            changedRegisters: [],
+            setupDone: false,
+            waitUntilMs: 0,
+            waitRemainingMs: 0,
+            booted: true,
+            cycleCount: 0,
+            instructionCount: 0,
+            lastStepCycles: 0,
+            phase: 'RESET',
+            segment: 'SETUP',
+            lastInstrText: 'RST',
+            consoleLines: [
+              ...prevLines.slice(-248),
+              `[${(simTimeMs / 1000).toFixed(2)}s] [HARD RESET] EN/RST signal pulse -> rebooted`,
+            ],
+          },
+        };
+      }
+      postCmd({
+        type: 'HARD_RESET',
+        mcuId,
+        simTimeMs,
+      });
+    },
+    [postCmd]
+  );
+
   const resetWorker = useCallback(() => {
     snapshotsRef.current = {};
     postCmd({ type: 'RESET' });
@@ -229,6 +272,7 @@ export function useMcuParallelSimulator({
     stepMcuInstruction,
     setMcuHalted,
     clearMcuSerial,
+    hardResetMcu,
     resetWorker,
   };
 }

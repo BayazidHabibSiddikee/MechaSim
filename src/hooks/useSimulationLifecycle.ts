@@ -433,6 +433,23 @@ export function useSimulationLifecycle({
     [mcuParallel]
   );
 
+  const hardResetMcu = useCallback(
+    (mcuId: string) => {
+      const simTimeMs = Math.round((simSnapshotRef.current?.time ?? 0) * 1000);
+      mcuParallel.hardResetMcu(mcuId, simTimeMs);
+      engineRef.current.hardResetMcu(mcuId);
+      if (simSnapshotRef.current) {
+        const synced = engineRef.current.syncExternalMcu(
+          compsRef.current,
+          connsRef.current,
+          mcuParallel.snapshotsRef.current
+        );
+        setSimSnapshot(synced);
+      }
+    },
+    [mcuParallel]
+  );
+
   return {
     simRunning,
     simSpeed,
@@ -452,5 +469,6 @@ export function useSimulationLifecycle({
     setMcuHalted,
     applyMcuFirmwarePatch,
     clearMcuSerial,
+    hardResetMcu,
   };
 }
