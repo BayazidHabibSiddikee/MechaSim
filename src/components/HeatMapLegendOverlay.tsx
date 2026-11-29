@@ -21,6 +21,7 @@ interface HeatMapLegendOverlayProps {
   severityCounts: Record<HeatSeverity, number>;
   topComponents: TopStressComponentEntry[];
   collapsed: boolean;
+  placement?: '2d' | '3d';
   onToggleCollapse: () => void;
   onClose?: () => void;
   onChangeFocus?: (focus: HeatMapFocus) => void;
@@ -32,8 +33,8 @@ interface HeatMapLegendOverlayProps {
 /**
  * Interactive Heat Map Legend Overlay:
  * - Renders calibrated Green-to-Red thermal/load gradient scale with interactive threshold tiers
- * - Clicking any threshold tier isolates matching components on the 2D canvas
- * - Lists the Top 3 components experiencing the highest stress / pressure levels in real time
+ * - Clicking any threshold tier isolates matching components on the 2D schematic or 3D Digital Twin
+ * - Lists the hottest / suffering components experiencing thermal, pressure, or electrical fault stress
  */
 export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
   simMode,
@@ -44,6 +45,7 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
   severityCounts,
   topComponents,
   collapsed,
+  placement = '2d',
   onToggleCollapse,
   onClose,
   onChangeFocus,
@@ -56,22 +58,34 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
   const sensitivityGain = getHeatSensitivityGain(resolvedConfig.sensitivity);
   const tiers = getHeatThresholdTiers(simMode, heatMapFocus, resolvedConfig);
   const inspectedTier = hoveredTier ?? activeTierFilter;
+  const sufferingCount = (severityCounts.critical ?? 0) + (severityCounts.elevated ?? 0);
+
+  const positionClass =
+    placement === '3d' ? 'top-3 right-3' : 'bottom-14 right-3';
 
   return (
     <section
       aria-label="Heat Map Legend"
-      className="absolute bottom-14 right-3 z-10 w-80 max-w-[calc(100%-24px)] rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-surface)]/95 shadow-2xl p-2.5 text-[var(--fs-text-1)] space-y-2.5"
+      data-testid={placement === '3d' ? 'heatmap-legend-3d' : 'heatmap-legend-2d'}
+      className={`absolute ${positionClass} z-20 w-[332px] max-w-[calc(100%-24px)] max-h-[calc(100%-84px)] overflow-y-auto rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] shadow-2xl p-2.5 text-[var(--fs-text-1)] space-y-2.5`}
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          <span className="text-[11px] font-semibold truncate">Heat Map Legend</span>
+          <span className="text-[11px] font-semibold truncate">
+            {placement === '3d' ? '3D Thermal & Stress Map' : 'Thermal & Stress Heat Map'}
+          </span>
           <span className="text-[10px] font-mono tabular-nums text-[var(--fs-text-4)] shrink-0">
             {simTime !== null ? `t=${simTime.toFixed(1)}s` : 'Idle'}
           </span>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {sufferingCount > 0 && (
+            <span className="text-[9.5px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-rose-500/15 border border-rose-500/40 text-rose-300 shrink-0">
+              {sufferingCount} hot
+            </span>
+          )}
           <button
             type="button"
             onClick={onToggleCollapse}
@@ -128,11 +142,10 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
               })}
             </div>
             <div className="flex items-center justify-between text-[9.5px] font-mono tabular-nums text-[var(--fs-text-3)]">
-              <span>0% Nominal</span>
-              <span>22%</span>
-              <span>48%</span>
-              <span>75%</span>
-              <span>100% Max</span>
+              <span>Cool</span>
+              <span>Warm</span>
+              <span>Heated</span>
+              <span>Critical</span>
             </div>
           </div>
 
@@ -140,7 +153,7 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[10px]">
               <span className="font-semibold text-[var(--fs-text-3)]">
-                Load Thresholds{' '}
+                Stress Thresholds{' '}
                 <span className="font-mono font-normal text-[var(--fs-text-4)]">
                   · {resolvedConfig.sensitivity} ({sensitivityGain.toFixed(2).replace(/0$/, '')}×)
                 </span>
@@ -151,11 +164,11 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
                   onClick={() => onToggleTierFilter(activeTierFilter)}
                   className="text-[10px] font-mono text-[var(--fs-accent-text)] hover:underline cursor-pointer"
                 >
-                  Show all tiers
+                  Show all
                 </button>
               )}
             </div>
-            <div role="group" aria-label="Load threshold filters" className="grid grid-cols-2 gap-1">
+            <div role="group" aria-label="Load threshold filters" className="grid grid-cols-2 gap-1.5">
               {tiers.map((tier) => {
                 const active = activeTierFilter === tier.severity;
                 const count = severityCounts[tier.severity] ?? 0;
@@ -167,24 +180,24 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
                     onMouseEnter={() => setHoveredTier(tier.severity)}
                     onMouseLeave={() => setHoveredTier(null)}
                     onClick={() => onToggleTierFilter(tier.severity)}
-                    className={`text-left px-2 py-1 rounded border transition-colors cursor-pointer ${
+                    className={`text-left px-2 py-1.5 rounded border transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[var(--fs-elevated)] border-white/50'
+                        ? 'bg-[var(--fs-elevated)] border-white/60'
                         : 'bg-[var(--fs-input)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated)]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1 text-[10px] font-mono tabular-nums">
-                      <span className="flex items-center gap-1 font-semibold text-[var(--fs-text-1)] truncate">
+                      <span className="flex items-center gap-1 font-semibold text-[var(--fs-text-1)] min-w-0">
                         <span style={{ color: tier.color }} aria-hidden="true">
                           {tier.symbol}
                         </span>
-                        <span>{tier.label}</span>
+                        <span className="truncate">{tier.label}</span>
                       </span>
-                      <span className="text-[var(--fs-text-3)] shrink-0">
-                        {tier.pctRange} · {count}
+                      <span className="text-[var(--fs-text-2)] font-semibold shrink-0">
+                        {count}
                       </span>
                     </div>
-                    <div className="text-[9px] font-mono text-[var(--fs-text-3)] truncate mt-0.5">
+                    <div className="text-[9px] font-mono text-[var(--fs-text-3)] truncate mt-0.5" title={tier.thresholdText}>
                       {tier.thresholdText}
                     </div>
                   </button>
@@ -220,14 +233,14 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
             </div>
           )}
 
-          {/* Top 3 Highest Stress / Pressure Components */}
+          {/* Heated & Suffering Parts List */}
           <div className="space-y-1">
             <div className="flex items-center justify-between text-[10px]">
               <span className="font-semibold text-[var(--fs-text-3)]">
-                Top 3 Stress / Pressure Components
+                Heated / Suffering Parts
               </span>
               <span className="font-mono tabular-nums text-[var(--fs-text-4)]">
-                {topComponents.length}/3
+                {topComponents.length} active
               </span>
             </div>
 
@@ -235,9 +248,9 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
               <div className="text-[10px] font-mono text-[var(--fs-text-3)] py-1.5 px-2 rounded border border-[var(--fs-border)] bg-[var(--fs-input)]">
                 {simTime !== null
                   ? activeTierFilter
-                    ? `No active components in ${activeTierFilter} tier.`
-                    : 'No active pressure or electrical load detected.'
-                  : 'Start simulation (F5) to inspect live stress.'}
+                    ? `No parts in ${activeTierFilter} tier.`
+                    : 'All parts operating cool within nominal limits.'
+                  : 'Start simulation (F5) to inspect heated parts.'}
               </div>
             ) : (
               <div className="space-y-1">
@@ -272,7 +285,7 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
                           {item.metricText} · {pct}%
                         </span>
                       </div>
-                      <div className="mt-1 h-1 rounded-full bg-black/30 overflow-hidden">
+                      <div className="mt-1 h-1.5 rounded-full bg-black/35 overflow-hidden">
                         <div
                           className="h-full rounded-full"
                           style={{
@@ -281,7 +294,7 @@ export const HeatMapLegendOverlay: React.FC<HeatMapLegendOverlayProps> = ({
                           }}
                         />
                       </div>
-                      <div className="text-[9.5px] text-[var(--fs-text-3)] truncate mt-0.5">
+                      <div className="text-[9.5px] text-[var(--fs-text-3)] truncate mt-0.5" title={item.detailText}>
                         {item.detailText}
                       </div>
                     </button>

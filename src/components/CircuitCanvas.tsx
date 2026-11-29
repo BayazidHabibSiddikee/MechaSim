@@ -4340,7 +4340,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       )}
 
       {/* Contextual Action Hint (bottom-left) */}
-      {(wireSession || isCanvasDragActive || activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle') && (
+      {(wireSession ||
+        isCanvasDragActive ||
+        (!simRunning && (activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle'))) && (
         <div
           className={`absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate text-xs px-3 py-1.5 rounded-md border shadow-md pointer-events-none ${
             wirePreviewFault
@@ -4360,17 +4362,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             isCanvasDragActive &&
             ghostDef &&
             `Release to drop ${ghostDef.shortName} onto the grid · Esc to cancel`}
-          {!wireSession &&
+          {!simRunning &&
+            !wireSession &&
             !isCanvasDragActive &&
             activeTool === 'wire' &&
             'Click any port dot or existing wire to start routing'}
-          {!wireSession &&
+          {!simRunning &&
+            !wireSession &&
             !isCanvasDragActive &&
             activeTool === 'place' &&
             (ghostDef
               ? `Click on the grid to place ${ghostDef.shortName} · Hold Shift for multiple · Esc to cancel`
               : 'Choose a part from the left library')}
-          {!wireSession &&
+          {!simRunning &&
+            !wireSession &&
             !isCanvasDragActive &&
             activeTool === 'toggle' &&
             'Click any directional valve or electrical switch to toggle it'}

@@ -242,6 +242,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             <WireColorControl
               label={`Wire Color (${selectedConnIds.length} selected)`}
               color={connection?.color}
+              simRunning={simRunning}
               onChangeColor={(nextColor, coalesce) =>
                 onUpdateConnectionsColor(selectedConnIds, nextColor, coalesce)
               }
@@ -555,6 +556,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         <div className="p-3.5 border-b border-[var(--fs-border)]">
           <WireColorControl
             color={connection.color}
+            simRunning={simRunning}
             onChangeColor={(nextColor, coalesce) =>
               onUpdateConnectionColor?.(connection.id, nextColor, coalesce)
             }
@@ -579,26 +581,32 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     return (
       <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col p-4 overflow-y-auto">
         <h2 className="text-sm font-semibold text-[var(--fs-text-1)] mb-1.5">Inspector</h2>
-        <p className="text-xs text-[var(--fs-text-3)] leading-relaxed mb-4">
-          Click any component or wire on the canvas to view live readings, adjust settings, or operate valves and switches.
-        </p>
-        <div className="border-t border-[var(--fs-border)] pt-3.5 space-y-3 text-xs">
-          <div className="font-semibold text-[var(--fs-text-2)]">Quick Start Guide</div>
-          <div className="space-y-2.5 text-[var(--fs-text-3)] leading-relaxed">
-            <div>
-              <div className="font-medium text-[var(--fs-text-1)]">1. Add Components</div>
-              <div>Search the <span className="text-[var(--fs-text-2)]">Symbols</span> panel on the left and drag any part onto the grid.</div>
+        {simRunning ? (
+          <div className="text-xs text-[var(--fs-text-3)]">Simulation running</div>
+        ) : (
+          <>
+            <p className="text-xs text-[var(--fs-text-3)] leading-relaxed mb-4">
+              Click any component or wire on the canvas to view live readings, adjust settings, or operate valves and switches.
+            </p>
+            <div className="border-t border-[var(--fs-border)] pt-3.5 space-y-3 text-xs">
+              <div className="font-semibold text-[var(--fs-text-2)]">Quick Start Guide</div>
+              <div className="space-y-2.5 text-[var(--fs-text-3)] leading-relaxed">
+                <div>
+                  <div className="font-medium text-[var(--fs-text-1)]">1. Add Components</div>
+                  <div>Search the <span className="text-[var(--fs-text-2)]">Symbols</span> panel on the left and drag any part onto the grid.</div>
+                </div>
+                <div>
+                  <div className="font-medium text-[var(--fs-text-1)]">2. Connect Ports</div>
+                  <div>Select <span className="font-mono text-[var(--fs-text-1)]">Wire (W)</span>, then click two port dots to draw a pipe or wire.</div>
+                </div>
+                <div>
+                  <div className="font-medium text-[var(--fs-text-1)]">3. Run &amp; Interact</div>
+                  <div>Click <span className="font-mono text-[var(--fs-text-1)]">Start (F5)</span> to run live physics, and click valves or switches to toggle them.</div>
+                </div>
+              </div>
             </div>
-            <div>
-              <div className="font-medium text-[var(--fs-text-1)]">2. Connect Ports</div>
-              <div>Select <span className="font-mono text-[var(--fs-text-1)]">Wire (W)</span>, then click two port dots to draw a pipe or wire.</div>
-            </div>
-            <div>
-              <div className="font-medium text-[var(--fs-text-1)]">3. Run &amp; Interact</div>
-              <div>Click <span className="font-mono text-[var(--fs-text-1)]">Start (F5)</span> to run live physics, and click valves or switches to toggle them.</div>
-            </div>
-          </div>
-        </div>
+          </>
+        )}
       </div>
     );
   }
@@ -628,9 +636,11 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             <h2 className="text-sm font-semibold text-[var(--fs-text-1)] truncate">
               {def?.name ?? component.type}
             </h2>
-            <div className="text-[11px] text-[var(--fs-text-4)] mt-0.5 capitalize">
-              {def?.domain ?? 'fluid'} · {def?.category ?? 'component'}
-            </div>
+            {!simRunning && (
+              <div className="text-[11px] text-[var(--fs-text-4)] mt-0.5 capitalize">
+                {def?.domain ?? 'fluid'} · {def?.category ?? 'component'}
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -1338,7 +1348,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       ))}
                     </select>
                   </div>
-                  <div className="text-[10px] text-slate-500">{activeMaterialOpt.finishNote}</div>
+                  {!simRunning && (
+                    <div className="text-[10px] text-slate-500">{activeMaterialOpt.finishNote}</div>
+                  )}
                 </div>
               </FieldRow>
               <NumberRow
@@ -3012,7 +3024,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </div>
         )}
 
-        {INTERACTIVE_SWITCH_TYPES.has(component.type) && (
+        {!simRunning && INTERACTIVE_SWITCH_TYPES.has(component.type) && (
           <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
             {component.type === 'estop_nc'
               ? 'Normally-closed latching emergency stop. Use the button above or double-click on the canvas to press or twist-reset.'
@@ -3453,6 +3465,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           <PlcTagsSection
             component={component}
             simState={simState}
+            simRunning={simRunning}
             onUpdateProperty={onUpdateProperty}
           />
         </CollapsibleSection>
@@ -3499,13 +3512,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 </option>
               ))}
             </select>
-            <p
-              className={`text-[11px] leading-snug ${
-                activeFault !== 'none' ? 'text-amber-300' : 'text-[var(--fs-text-4)]'
-              }`}
-            >
-              {activeFaultMeta.description}
-            </p>
+            {!simRunning && (
+              <p
+                className={`text-[11px] leading-snug ${
+                  activeFault !== 'none' ? 'text-amber-300' : 'text-[var(--fs-text-4)]'
+                }`}
+              >
+                {activeFaultMeta.description}
+              </p>
+            )}
           </div>
         </CollapsibleSection>
       )}
@@ -3516,8 +3531,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 const WireColorControl: React.FC<{
   label?: string;
   color: string | undefined;
+  simRunning?: boolean;
   onChangeColor: (color: string | undefined, coalesce?: boolean) => void;
-}> = ({ label = 'Wire Color', color, onChangeColor }) => {
+}> = ({ label = 'Wire Color', color, simRunning = false, onChangeColor }) => {
   const normalizedCurrent = color ? normalizeHexColor(color) : null;
   const [hexDraft, setHexDraft] = useState(normalizedCurrent ?? '');
   const [focused, setFocused] = useState(false);
@@ -3651,9 +3667,11 @@ const WireColorControl: React.FC<{
         </button>
       </div>
 
-      <p className="text-[10px] text-[var(--fs-text-4)] leading-snug">
-        Overrides default hydraulic/electrical coloring for schematic grouping and is saved with the circuit.
-      </p>
+      {!simRunning && (
+        <p className="text-[10px] text-[var(--fs-text-4)] leading-snug">
+          Overrides default hydraulic/electrical coloring for schematic grouping and is saved with the circuit.
+        </p>
+      )}
     </div>
   );
 };

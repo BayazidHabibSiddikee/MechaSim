@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
@@ -12,6 +12,7 @@ import {
   Compass,
   Crosshair,
   FileBox,
+  Flame,
   Grid3x3,
   Layers,
   Move,
@@ -23,7 +24,9 @@ import {
 import {
   CircuitComponent,
   CircuitConnection,
+  SimMode,
   SimulationSnapshot,
+  ToolId,
 } from '../../types/circuit';
 import {
   DIGITAL_TYPES,
@@ -33,6 +36,18 @@ import {
 } from '../../symbols/catalog';
 import { ImportedCadModel } from '../../core/cad/types';
 import { soundFX } from '../../utils/sound';
+import {
+  ComponentHeatStress,
+  ConnectionHeatStress,
+  HeatMapConfig,
+  HeatMapFocus,
+  HeatSeverity,
+  collectTopStressComponents,
+  countComponentsBySeverity,
+  evaluateComponentHeatStress,
+  evaluateConnectionHeatStress,
+} from '../../utils/heatMap';
+import { HeatMapLegendOverlay } from '../HeatMapLegendOverlay';
 import {
   createTwinMaterialLibrary,
   resolveCylinderMaterialId,
@@ -45,6 +60,7 @@ import {
   WORLD_SCALE,
   applyCylinderMaterial3D,
   applyPistonRodExtension,
+  applyRigThermalVisuals,
   buildComponentAssembly3D,
   buildConnectionTubeFromWorldAnchors,
   computeWorldPortEndpoint,
@@ -70,8 +86,15 @@ export interface DigitalTwinViewProps {
   cadModels?: ImportedCadModel[];
   selectedCompId: string | null;
   selectedCadId?: string | null;
+  activeTool?: ToolId;
   simSnapshot: SimulationSnapshot | null;
   simRunning: boolean;
+  simMode?: SimMode;
+  heatMapEnabled?: boolean;
+  heatMapFocus?: HeatMapFocus;
+  heatMapConfig?: HeatMapConfig;
+  onToggleHeatMap?: () => void;
+  onChangeHeatMapFocus?: (focus: HeatMapFocus) => void;
   onSelectComp: (id: string | null) => void;
   onSelectCad?: (id: string | null) => void;
   onToggleActuation: (id: string) => void;
@@ -80,6 +103,33 @@ export interface DigitalTwinViewProps {
   onCommitMove?: (id: string, oldX: number, oldY: number, newX: number, newY: number) => void;
   onRotateComp?: (id: string) => void;
   onUpdateCadTransform?: (cadId: string, transform: ImportedCadModel['transform']) => void;
+}
+
+export interface DigitalTwinClickOutcome {
+  actuateCompId: string | null;
+  selectCompId: string | null | undefined;
+  selectCadId: string | null | undefined;
+}
+
+export function resolveDigitalTwinClickAction(params: {
+  activeTool: ToolId;
+  picked: { compId: string | null; cadId: string | null };
+  components: CircuitComponent[];
+}): DigitalTwinClickOutcome {
+  const { activeTool, picked, components } = params;
+  if (activeTool === 'toggle') {
+    if (picked.compId) {
+      const comp = components.find((c) => c.id === picked.compId);
+      if (comp && isActuatable(comp.type)) {
+        return { actuateCompId: comp.id, selectCompId: undefined, selectCadId: undefined };
+      }
+    }
+    return { actuateCompId: null, selectCompId: undefined, selectCadId: undefined };
+  }
+  if (picked.cadId) {
+    return { actuateCompId: null, selectCompId: null, selectCadId: picked.cadId };
+  }
+  return { actuateCompId: null, selectCompId: picked.compId, selectCadId: null };
 }
 
 /**
@@ -556,8 +606,15 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   cadModels = [],
   selectedCompId,
   selectedCadId = null,
+  activeTool = 'select',
   simSnapshot,
   simRunning,
+  simMode = 'master',
+  heatMapEnabled,
+  heatMapFocus,
+  heatMapConfig,
+  onToggleHeatMap,
+  onChangeHeatMapFocus,
   onSelectComp,
   onSelectCad,
   onToggleActuation,
@@ -576,6 +633,71 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   const [issuesDrawerOpen, setIssuesDrawerOpen] = useState(false);
   const [edit3dMode, setEdit3dMode] = useState<'inspect' | 'move'>('move');
   const [snap3d, setSnap3d] = useState(true);
+  const [internalHeatEnabled, setInternalHeatEnabled] = useState(false);
+  const [internalHeatFocus, setInternalHeatFocus] = useState<HeatMapFocus>('all');
+  const [heatTierFilter, setHeatTierFilter] = useState<HeatSeverity | null>(null);
+  const [hoveredHeatCompId, setHoveredHeatCompId] = useState<string | null>(null);
+  const [heatLegendCollapsed, setHeatLegendCollapsed] = useState(false);
+
+  const isHeatEnabled = heatMapEnabled ?? internalHeatEnabled;
+  const resolvedHeatFocus = heatMapFocus ?? internalHeatFocus;
+
+  const handleToggleHeatMap = () => {
+    if (onToggleHeatMap) onToggleHeatMap();
+    else setInternalHeatEnabled((v) => !v);
+  };
+
+  const handleChangeHeatFocus = (focus: HeatMapFocus) => {
+    if (onChangeHeatMapFocus) onChangeHeatMapFocus(focus);
+    else setInternalHeatFocus(focus);
+  };
+
+  const heatAnalysis = useMemo(() => {
+    const compMap: Record<string, ComponentHeatStress> = {};
+    const connMap: Record<string, ConnectionHeatStress> = {};
+    if (isHeatEnabled) {
+      for (const comp of components) {
+        compMap[comp.id] = evaluateComponentHeatStress(
+          comp,
+          simSnapshot?.componentStates[comp.id],
+          simMode,
+          resolvedHeatFocus,
+          heatMapConfig
+        );
+      }
+      for (const conn of connections) {
+        connMap[conn.id] = evaluateConnectionHeatStress(
+          conn,
+          simSnapshot?.connectionStates[conn.id],
+          simMode,
+          resolvedHeatFocus,
+          heatMapConfig
+        );
+      }
+    }
+    const severityCounts = countComponentsBySeverity(components, compMap);
+    const topComponents = isHeatEnabled
+      ? collectTopStressComponents(
+          components,
+          simSnapshot,
+          simMode,
+          resolvedHeatFocus,
+          3,
+          heatTierFilter,
+          heatMapConfig
+        )
+      : [];
+    return { compMap, connMap, severityCounts, topComponents };
+  }, [
+    isHeatEnabled,
+    components,
+    connections,
+    simSnapshot,
+    simMode,
+    resolvedHeatFocus,
+    heatMapConfig,
+    heatTierFilter,
+  ]);
 
   // Mutable refs so React prop updates never recreate the WebGL context
   const componentsRef = useRef(components);
@@ -583,12 +705,17 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   const cadModelsRef = useRef(cadModels);
   const selectedCompIdRef = useRef(selectedCompId);
   const selectedCadIdRef = useRef(selectedCadId);
+  const activeToolRef = useRef(activeTool);
   const simSnapshotRef = useRef(simSnapshot);
   const simRunningRef = useRef(simRunning);
   const explodeRef = useRef(explodeFactor);
   const collisionEnabledRef = useRef(collisionEnabled);
   const edit3dModeRef = useRef(edit3dMode);
   const snap3dRef = useRef(snap3d);
+  const heatEnabledRef = useRef(isHeatEnabled);
+  const heatAnalysisRef = useRef(heatAnalysis);
+  const heatTierFilterRef = useRef(heatTierFilter);
+  const hoveredHeatCompIdRef = useRef(hoveredHeatCompId);
   const benchCenterRef = useRef<{ centerX: number; centerY: number } | null>(null);
   const callbacksRef = useRef({
     onSelectComp,
@@ -605,12 +732,17 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   cadModelsRef.current = cadModels;
   selectedCompIdRef.current = selectedCompId;
   selectedCadIdRef.current = selectedCadId;
+  activeToolRef.current = activeTool;
   simSnapshotRef.current = simSnapshot;
   simRunningRef.current = simRunning;
   explodeRef.current = explodeFactor;
   collisionEnabledRef.current = collisionEnabled;
   edit3dModeRef.current = edit3dMode;
   snap3dRef.current = snap3d;
+  heatEnabledRef.current = isHeatEnabled;
+  heatAnalysisRef.current = heatAnalysis;
+  heatTierFilterRef.current = heatTierFilter;
+  hoveredHeatCompIdRef.current = hoveredHeatCompId;
   callbacksRef.current = {
     onSelectComp,
     onSelectCad,
@@ -1136,7 +1268,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     };
 
     const syncGizmoAttachment = () => {
-      if (edit3dModeRef.current !== 'move') {
+      if (edit3dModeRef.current !== 'move' || activeToolRef.current === 'toggle') {
         transformControls.detach();
         gizmoHelper.visible = false;
         return;
@@ -1287,6 +1419,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     const onPointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
       if (e.button !== 0) return;
+      if (activeToolRef.current === 'toggle') return;
 
       if (edit3dModeRef.current === 'move' && transformControls.object) {
         updateNdc(e.clientX, e.clientY);
@@ -1373,6 +1506,18 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       if (!directDragSession) {
         const tcDragging = Boolean((transformControls as unknown as { dragging?: boolean }).dragging);
         if (tcDragging) return;
+        if (activeToolRef.current === 'toggle') {
+          const nowMs = performance.now();
+          if (nowMs - lastHoverCheckMs < 32) return;
+          lastHoverCheckMs = nowMs;
+          const hovered = pickTarget(e);
+          const hoveredComp = hovered.compId
+            ? componentsRef.current.find((c) => c.id === hovered.compId)
+            : undefined;
+          renderer.domElement.style.cursor =
+            hoveredComp && isActuatable(hoveredComp.type) ? 'pointer' : 'grab';
+          return;
+        }
         if (edit3dModeRef.current !== 'move') {
           renderer.domElement.style.cursor = 'grab';
           return;
@@ -1466,17 +1611,25 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 5) return; // Ignore orbit drags
       const picked = pickTarget(e);
-      if (picked.cadId) {
-        callbacksRef.current.onSelectComp(null);
-        callbacksRef.current.onSelectCad?.(picked.cadId);
-      } else {
-        callbacksRef.current.onSelectCad?.(null);
-        callbacksRef.current.onSelectComp(picked.compId);
+      const outcome = resolveDigitalTwinClickAction({
+        activeTool: activeToolRef.current,
+        picked,
+        components: componentsRef.current,
+      });
+      if (outcome.actuateCompId) {
+        callbacksRef.current.onToggleActuation(outcome.actuateCompId);
+      }
+      if (outcome.selectCadId !== undefined) {
+        callbacksRef.current.onSelectCad?.(outcome.selectCadId);
+      }
+      if (outcome.selectCompId !== undefined) {
+        callbacksRef.current.onSelectComp(outcome.selectCompId);
       }
       requestRender();
     };
 
     const onDblClick = (e: MouseEvent) => {
+      if (activeToolRef.current === 'toggle') return;
       const picked = pickTarget(e);
       if (!picked.compId) return;
       const comp = componentsRef.current.find((c) => c.id === picked.compId);
@@ -1551,7 +1704,8 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         const st = snap?.componentStates[rig.compId];
         const isColliding = showCollisions && collidingCompIds.has(rig.compId);
 
-        rig.selectionRing.visible = rig.compId === selectedId && !isColliding;
+        rig.selectionRing.visible =
+          activeToolRef.current !== 'toggle' && rig.compId === selectedId && !isColliding;
         rig.collisionRing.visible = isColliding;
         rig.collisionBox.visible = isColliding;
         rig.root.position.y = currentExplode * rig.explodeLift;
@@ -1746,6 +1900,29 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
             mat.emissiveIntensity = on ? 1.3 : 0;
           }
         }
+        // 7c. 3D Heat Map PBR thermal tinting, emissive glow, ground halo, and floating badge
+        const showHeat = heatEnabledRef.current;
+        const compHeat = showHeat ? heatAnalysisRef.current.compMap[rig.compId] : undefined;
+        const tierFilter = heatTierFilterRef.current;
+        const hoveredHeatId = hoveredHeatCompIdRef.current;
+        const isDimmedByTier = Boolean(
+          showHeat &&
+            tierFilter &&
+            compHeat &&
+            compHeat.severity !== tierFilter &&
+            hoveredHeatId !== rig.compId
+        );
+        const isHeatHighlighted = Boolean(showHeat && hoveredHeatId === rig.compId);
+        const pulsePhase = simRunningRef.current ? performance.now() * 0.005 : 0;
+        applyRigThermalVisuals(
+          rig,
+          comp?.name ?? rig.compId,
+          compHeat,
+          showHeat,
+          isDimmedByTier,
+          isHeatHighlighted,
+          pulsePhase
+        );
       }
 
       // 7b. Sync tracked world-space port anchors on any rig whose world matrix changed & re-route connected hoses
@@ -1757,13 +1934,35 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         evaluateCollisions(false);
       }
 
-      // 8. Live pressure / voltage color gradient along 3D hoses & cables (or danger red if invalid routing)
+      // 8. Live pressure / voltage or Heat Map thermal gradient along 3D hoses & cables
       for (const tube of tubes) {
         const isInvalidRoute = showCollisions && invalidConnIds.has(tube.connId);
         if (isInvalidRoute) {
           tube.material.color.setHex(0xef4444);
           tube.material.emissive.setHex(0xdc2626);
           tube.material.emissiveIntensity = 0.95;
+          continue;
+        }
+
+        if (heatEnabledRef.current) {
+          const connHeat = heatAnalysisRef.current.connMap[tube.connId];
+          const tierFilter = heatTierFilterRef.current;
+          if (connHeat && (!tierFilter || connHeat.severity === tierFilter)) {
+            tube.material.color.set(connHeat.color);
+            tube.material.emissive.set(connHeat.color);
+            tube.material.emissiveIntensity =
+              connHeat.severity === 'critical'
+                ? 0.9
+                : connHeat.severity === 'elevated'
+                  ? 0.62
+                  : connHeat.severity === 'moderate'
+                    ? 0.35
+                    : 0.14;
+          } else {
+            tube.material.color.setHex(0x1e293b);
+            tube.material.emissive.setHex(0x000000);
+            tube.material.emissiveIntensity = 0;
+          }
           continue;
         }
 
@@ -1973,7 +2172,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   useEffect(() => {
     syncGizmoRef.current?.();
     requestRenderRef.current?.();
-  }, [selectedCompId, selectedCadId, edit3dMode, snap3d]);
+  }, [selectedCompId, selectedCadId, edit3dMode, snap3d, activeTool]);
 
   // 3D Editor Keyboard Shortcuts: G/M toggles Move vs Orbit, R rotates selected 3D object 90°
   useEffect(() => {
@@ -2013,10 +2212,22 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     requestRenderRef.current?.();
   }, [collisionEnabled]);
 
-  // Trigger render on simulation tick, selection, or explode slider change
+  // Trigger render on simulation tick, selection, explode slider, or 3D Heat Map change
   useEffect(() => {
     requestRenderRef.current?.();
-  }, [simSnapshot, simRunning, selectedCompId, selectedCadId, explodeFactor, edit3dMode]);
+  }, [
+    simSnapshot,
+    simRunning,
+    selectedCompId,
+    selectedCadId,
+    explodeFactor,
+    edit3dMode,
+    activeTool,
+    isHeatEnabled,
+    heatAnalysis,
+    heatTierFilter,
+    hoveredHeatCompId,
+  ]);
 
   const applyCameraPreset = (preset: CameraPresetId) => {
     setActivePreset(preset);
@@ -2048,7 +2259,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       <div ref={mountRef} className="w-full h-full cursor-grab" />
 
       {/* Minimal Top-Left Scene Spec Status */}
-      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-[#1B1F26]/95 border border-[#2E3542] text-[11px] text-slate-300">
+      <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-[#1B1F26] border border-[#2E3542] text-[11px] text-slate-300">
         <Box className="w-3.5 h-3.5 text-sky-400 shrink-0" />
         <span className="font-semibold text-slate-100 whitespace-nowrap">3D Digital Twin</span>
         <span className="text-slate-500">·</span>
@@ -2076,6 +2287,29 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
           <span className="text-slate-400 whitespace-nowrap">Collision Guard Off</span>
         )}
       </div>
+
+      {/* Interactive 3D Heat Map Legend & Heated/Suffering Parts Overlay */}
+      {isHeatEnabled && (
+        <HeatMapLegendOverlay
+          placement="3d"
+          simMode={simMode}
+          simTime={simSnapshot ? simSnapshot.time : null}
+          heatMapFocus={resolvedHeatFocus}
+          heatMapConfig={heatMapConfig}
+          activeTierFilter={heatTierFilter}
+          severityCounts={heatAnalysis.severityCounts}
+          topComponents={heatAnalysis.topComponents}
+          collapsed={heatLegendCollapsed}
+          onToggleCollapse={() => setHeatLegendCollapsed((v) => !v)}
+          onClose={handleToggleHeatMap}
+          onChangeFocus={handleChangeHeatFocus}
+          onToggleTierFilter={(sev) =>
+            setHeatTierFilter((cur) => (cur === sev ? null : sev))
+          }
+          onSelectComponent={(compId) => onSelectComp(compId)}
+          onHoverComponent={setHoveredHeatCompId}
+        />
+      )}
 
       {/* Collapsible Bottom Control Dock (Zero Viewport Occlusion, Solid Surface) */}
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center z-20 max-w-[94%]">
@@ -2277,6 +2511,24 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                 </button>
               )}
             </div>
+
+            {/* 3D Heat Map Toggle */}
+            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
+            <button
+              type="button"
+              data-testid="toggle-3d-heatmap-btn"
+              aria-pressed={isHeatEnabled}
+              title="Toggle 3D Thermal & Stress Heat Map (H)"
+              onClick={handleToggleHeatMap}
+              className={`flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                isHeatEnabled
+                  ? 'bg-amber-500/20 text-amber-200 border-amber-500/50'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-[#262D3A] border-transparent'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5 text-amber-400" />
+              <span>Heat</span>
+            </button>
 
             {onOpenCadImport && (
               <>

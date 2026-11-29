@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -80,6 +80,12 @@ import {
   saveWorkspaceSettings,
 } from './core/workspace/workspaceSettings';
 import {
+  WorkspacePanelSnapshot,
+  WorkspaceViewMode,
+  enterHardwareWorkspaceContext,
+  restoreWorkspaceContextFromHardware,
+} from './core/workspace/workspaceContext';
+import {
   DEFAULT_KEYBINDINGS,
   KeybindingMap,
   resolveTriggeredShortcut,
@@ -116,6 +122,7 @@ import { PartsListModal } from './components/PartsListModal';
 import { HardwareLabView } from './components/HardwareLabView';
 import { HeaderMoreMenu, MoreSubmenuId } from './components/HeaderMoreMenu';
 import { HeatMapFocus } from './utils/heatMap';
+import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
 import { exportSvgElementToPng } from './utils/exportPng';
 
 function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
@@ -159,7 +166,8 @@ export function App() {
   );
 
   const [leftTab, setLeftTab] = useState<'symbols' | 'files'>('symbols');
-  const [viewMode, setViewMode] = useState<'2d' | 'split' | '3d' | 'plc' | 'hardware'>('2d');
+  const [viewMode, setViewMode] = useState<WorkspaceViewMode>('2d');
+  const [preHardwareContext, setPreHardwareContext] = useState<WorkspacePanelSnapshot | null>(null);
   const [hardwareTargetId, setHardwareTargetId] = useState<string | null>(null);
   const [graphOpen, setGraphOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
@@ -282,11 +290,19 @@ export function App() {
   >(() => {});
   const loadFromFsRef = useRef<(data: CircuitData, mode: SimMode) => void>(() => {});
 
-  // Apply UI theme & persist workspace settings
+  // Apply UI theme & persist workspace settings (preserving pre-Hardware panel preferences while in Hardware mode)
   useEffect(() => {
     document.documentElement.setAttribute('data-ui-theme', settings.uiTheme);
-    saveWorkspaceSettings(settings);
-  }, [settings]);
+    if (viewMode === 'hardware' && preHardwareContext) {
+      saveWorkspaceSettings({
+        ...settings,
+        leftPanelOpen: preHardwareContext.leftPanelOpen,
+        rightPanelOpen: preHardwareContext.rightPanelOpen,
+      });
+    } else {
+      saveWorkspaceSettings(settings);
+    }
+  }, [settings, viewMode, preHardwareContext]);
 
   // Subtle status-bar digital clock (updates every second)
   useEffect(() => {
@@ -417,6 +433,7 @@ export function App() {
     },
   });
   const { components, connections, presentRef } = history;
+  const costingSummary = useMemo(() => buildComponentCostingSummary(components), [components]);
 
   // 2. Simulation lifecycle manager (fixed-timestep loop, playback & Recharts telemetry + Displacement-Step)
   const sim = useSimulationLifecycle({
@@ -1107,6 +1124,53 @@ export function App() {
     );
   }, []);
 
+  const handleSwitchViewMode = useCallback(
+    (targetMode: Exclude<WorkspaceViewMode, 'hardware'>) => {
+      if (viewMode === 'hardware') {
+        const restored = restoreWorkspaceContextFromHardware(
+          {
+            viewMode,
+            leftPanelOpen: settings.leftPanelOpen,
+            rightPanelOpen: settings.rightPanelOpen,
+            leftTab,
+            graphOpen,
+            logsOpen,
+            scopeOpen,
+          },
+          preHardwareContext,
+          targetMode
+        );
+        setViewMode(restored.viewMode);
+        setLeftTab(restored.leftTab);
+        setGraphOpen(restored.graphOpen);
+        setLogsOpen(restored.logsOpen);
+        setScopeOpen(restored.scopeOpen);
+        setSettings((prev) => ({
+          ...prev,
+          leftPanelOpen: restored.leftPanelOpen,
+          rightPanelOpen: restored.rightPanelOpen,
+        }));
+        setPreHardwareContext(null);
+      } else {
+        setViewMode(targetMode);
+      }
+    },
+    [
+      viewMode,
+      settings.leftPanelOpen,
+      settings.rightPanelOpen,
+      leftTab,
+      graphOpen,
+      logsOpen,
+      scopeOpen,
+      preHardwareContext,
+    ]
+  );
+
+  const handleReturnFromHardware = useCallback(() => {
+    handleSwitchViewMode(preHardwareContext?.viewMode ?? '2d');
+  }, [handleSwitchViewMode, preHardwareContext]);
+
   const handleOpenHardwareLab = useCallback(
     (compId?: string) => {
       if (compId) {
@@ -1117,9 +1181,41 @@ export function App() {
           setHardwareTargetId(currentSelected.id);
         }
       }
-      setViewMode('hardware');
+      const { snapshot, nextState } = enterHardwareWorkspaceContext(
+        {
+          viewMode,
+          leftPanelOpen: settings.leftPanelOpen,
+          rightPanelOpen: settings.rightPanelOpen,
+          leftTab,
+          graphOpen,
+          logsOpen,
+          scopeOpen,
+        },
+        preHardwareContext
+      );
+      setPreHardwareContext(snapshot);
+      setViewMode(nextState.viewMode);
+      setGraphOpen(nextState.graphOpen);
+      setLogsOpen(nextState.logsOpen);
+      setScopeOpen(nextState.scopeOpen);
+      setSettings((prev) => ({
+        ...prev,
+        leftPanelOpen: nextState.leftPanelOpen,
+        rightPanelOpen: nextState.rightPanelOpen,
+      }));
     },
-    [presentRef, selectedCompId]
+    [
+      presentRef,
+      selectedCompId,
+      viewMode,
+      settings.leftPanelOpen,
+      settings.rightPanelOpen,
+      leftTab,
+      graphOpen,
+      logsOpen,
+      scopeOpen,
+      preHardwareContext,
+    ]
   );
 
   const handleToggleAddon = useCallback((addonId: FileSystemAddonId) => {
@@ -1149,7 +1245,7 @@ export function App() {
     if (res.importedCadIds.length > 0) {
       selectSingleComp(null);
       setSelectedConnId(null);
-      setViewMode('3d');
+      handleSwitchViewMode('3d');
       setLeftTab('files');
     }
     e.target.value = '';
@@ -1161,10 +1257,10 @@ export function App() {
       selectSingleComp(null);
       setSelectedConnId(null);
       setLeftTab('files');
-      if (openIn3D) setViewMode('3d');
+      if (openIn3D) handleSwitchViewMode('3d');
       soundFX.place();
     },
-    [fs, selectSingleComp]
+    [fs, selectSingleComp, handleSwitchViewMode]
   );
 
   const handleExportSVG = useCallback(() => {
@@ -1361,9 +1457,9 @@ export function App() {
         className="hidden"
       />
 
-      {/* Clean, Arduino-IDE-Simple Top Header */}
-      <header className="h-12 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-3 flex items-center justify-between gap-2 select-none">
-        {/* Left: Brand, Active File, File Menu, Examples */}
+      {/* Clean, Compact Header with Unified Control Toolbar */}
+      <header className="h-11 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-3 flex items-center justify-between gap-2 select-none">
+        {/* Left: Brand Lockup & Active File Name */}
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex flex-col leading-none shrink-0">
             <span className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] whitespace-nowrap">
@@ -1373,7 +1469,7 @@ export function App() {
               From Simulation to Creation
             </span>
           </div>
-          <div className="h-4 w-px bg-[var(--fs-border)] shrink-0" />
+          <div className="hidden sm:block h-4 w-px bg-[var(--fs-border)] shrink-0" />
           <div className="hidden sm:flex items-center gap-1.5 min-w-0 max-w-[160px] xl:max-w-[230px]">
             <span
               title={circuitName}
@@ -1393,175 +1489,185 @@ export function App() {
               </span>
             )}
           </div>
+        </div>
 
-          {/* File Dropdown */}
-          <div ref={fileMenuRef} className="relative">
-            <button
-              type="button"
-              aria-expanded={fileMenuOpen}
-              onClick={() => {
-                setFileMenuOpen((o) => !o);
-                setPresetsOpen(false);
-                setMoreMenuOpen(false);
-                setMoreSubmenu(null);
-              }}
-              className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5 shrink-0" />
-              <span>File</span>
-              <ChevronDown className="w-3 h-3 text-[var(--fs-text-4)]" />
-            </button>
-            {fileMenuOpen && (
-              <div
-                data-testid="header-file-menu"
-                className="absolute left-0 top-full mt-1.5 w-48 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1 text-xs"
+        {/* Single Compact Header Toolbar (Project · Views · Edit · Simulation) */}
+        <div
+          data-testid="header-compact-toolbar"
+          role="toolbar"
+          aria-label="Primary Workspace Controls"
+          className="flex items-center gap-1 px-1.5 py-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded-lg shrink-0"
+        >
+          {/* Group 1: Project Files & Examples */}
+          <div className="flex items-center gap-0.5">
+            <div ref={fileMenuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={fileMenuOpen}
+                onClick={() => {
+                  setFileMenuOpen((o) => !o);
+                  setPresetsOpen(false);
+                  setMoreMenuOpen(false);
+                  setMoreSubmenu(null);
+                }}
+                className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFileMenuOpen(false);
-                    handleNewCircuit();
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>File</span>
+                <ChevronDown className="w-3 h-3 text-[var(--fs-text-4)]" />
+              </button>
+              {fileMenuOpen && (
+                <div
+                  data-testid="header-file-menu"
+                  className="absolute left-0 top-full mt-1.5 w-48 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1 text-xs"
                 >
-                  <FilePlus2 className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
-                  <span>New Circuit (.ct)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFileMenuOpen(false);
-                    fileInputRef.current?.click();
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
-                  <span>Open File...</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFileMenuOpen(false);
-                    handleSaveJSON();
-                  }}
-                  className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
-                  <span>Save Circuit (.ct)</span>
-                </button>
-              </div>
-            )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      handleNewCircuit();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
+                    <span>New Circuit (.ct)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
+                    <span>Open File...</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      handleSaveJSON();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
+                    <span>Save Circuit (.ct)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div ref={presetsMenuRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={presetsOpen}
+                onClick={() => {
+                  setPresetsOpen((o) => !o);
+                  setFileMenuOpen(false);
+                  setMoreMenuOpen(false);
+                  setMoreSubmenu(null);
+                }}
+                className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+                <span>Examples</span>
+                <ChevronDown className="w-3 h-3 text-[var(--fs-text-4)]" />
+              </button>
+              {presetsOpen && (
+                <div className="absolute left-0 top-full mt-1.5 w-80 max-h-[70vh] overflow-y-auto bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1.5">
+                  {CIRCUIT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleLoadPreset(preset.id)}
+                      className="w-full text-left px-3.5 py-2 hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
+                    >
+                      <div className="text-xs font-semibold text-[var(--fs-text-1)]">{preset.title}</div>
+                      <div className="text-[11px] text-[var(--fs-text-3)] mt-0.5">{preset.subtitle}</div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
-          {/* Examples Dropdown */}
-          <div ref={presetsMenuRef} className="relative">
+          <div className="h-4 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
+
+          {/* Group 2: Workspace Mode Switcher */}
+          <div role="group" aria-label="Workspace Views" className="flex items-center gap-0.5">
             <button
               type="button"
-              aria-expanded={presetsOpen}
-              onClick={() => {
-                setPresetsOpen((o) => !o);
-                setFileMenuOpen(false);
-                setMoreMenuOpen(false);
-                setMoreSubmenu(null);
-              }}
-              className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-[var(--fs-text-1)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] rounded-md border border-[var(--fs-border-strong)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => handleSwitchViewMode('2d')}
+              aria-pressed={viewMode === '2d'}
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === '2d'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
             >
-              <Layers className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
-              <span>Examples</span>
-              <ChevronDown className="w-3 h-3 text-[var(--fs-text-3)]" />
+              <CircuitBoard className="w-3.5 h-3.5 shrink-0" />
+              <span>2D</span>
             </button>
-            {presetsOpen && (
-              <div className="absolute left-0 top-full mt-1.5 w-80 max-h-[70vh] overflow-y-auto bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1.5">
-                {CIRCUIT_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => handleLoadPreset(preset.id)}
-                    className="w-full text-left px-3.5 py-2 hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
-                  >
-                    <div className="text-xs font-semibold text-[var(--fs-text-1)]">{preset.title}</div>
-                    <div className="text-[11px] text-[var(--fs-text-3)] mt-0.5">{preset.subtitle}</div>
-                  </button>
-                ))}
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => handleSwitchViewMode('split')}
+              aria-pressed={viewMode === 'split'}
+              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'split'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchViewMode('3d')}
+              aria-pressed={viewMode === '3d'}
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === '3d'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5 shrink-0" />
+              <span>3D</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchViewMode('plc')}
+              aria-pressed={viewMode === 'plc'}
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'plc'
+                  ? 'bg-emerald-600/20 text-[var(--fs-ok-text)] border border-emerald-500/50'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Cpu className="w-3.5 h-3.5 shrink-0" />
+              <span>PLC</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleOpenHardwareLab()}
+              aria-pressed={viewMode === 'hardware'}
+              title="Full-Screen Hardware IDE, Flasher & Live Experiment Workbench"
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'hardware'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/50'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Usb className="w-3.5 h-3.5 shrink-0" />
+              <span>Hardware</span>
+            </button>
           </div>
-        </div>
 
-        {/* Center: Clean 5-Way Workspace Mode Switcher */}
-        <div className="flex items-center p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded-md shrink-0">
-          <button
-            type="button"
-            onClick={() => setViewMode('2d')}
-            aria-pressed={viewMode === '2d'}
-            className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-              viewMode === '2d'
-                ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
-                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
-            }`}
-          >
-            <CircuitBoard className="w-3.5 h-3.5 shrink-0" />
-            <span>2D</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('split')}
-            aria-pressed={viewMode === 'split'}
-            className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-              viewMode === 'split'
-                ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
-                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
-            }`}
-          >
-            <Columns2 className="w-3.5 h-3.5 shrink-0" />
-            <span>Split</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('3d')}
-            aria-pressed={viewMode === '3d'}
-            className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-              viewMode === '3d'
-                ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
-                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5 shrink-0" />
-            <span>3D</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('plc')}
-            aria-pressed={viewMode === 'plc'}
-            className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-              viewMode === 'plc'
-                ? 'bg-emerald-600/20 text-[var(--fs-ok-text)] border border-emerald-500/50'
-                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5 shrink-0" />
-            <span>PLC</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleOpenHardwareLab()}
-            aria-pressed={viewMode === 'hardware'}
-            title="Full-Screen Hardware IDE, Flasher & Live Experiment Workbench"
-            className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-              viewMode === 'hardware'
-                ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/50'
-                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
-            }`}
-          >
-            <Usb className="w-3.5 h-3.5 shrink-0" />
-            <span>Hardware</span>
-          </button>
-        </div>
-
-        {/* Right: Undo/Redo, Fit View, Domain Selector, Run/Reset, Consolidated '...' Menu */}
-        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Group 3: Canvas Edit & Domain Mode */}
           {!isHardwareView && (
             <div className="hidden md:flex items-center gap-0.5">
+              <div className="h-4 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
               <ToolbarIconBtn icon={Undo2} title="Undo (Ctrl+Z)" disabled={!history.canUndo} onClick={history.undo} />
               <ToolbarIconBtn icon={Redo2} title="Redo (Ctrl+Y)" disabled={!history.canRedo} onClick={history.redo} />
               <ToolbarIconBtn
@@ -1571,7 +1677,6 @@ export function App() {
                 disabled={viewMode === 'plc'}
                 onClick={viewport.fitView}
               />
-              <div className="h-4 w-px bg-[var(--fs-border)] mx-1" />
               <select
                 aria-label="Simulation mode"
                 value={simMode}
@@ -1580,7 +1685,7 @@ export function App() {
                   setSimMode(m);
                   setActiveDomain(m === 'master' ? 'all' : m);
                 }}
-                className="bg-[var(--fs-input)] border border-[var(--fs-border)] text-[var(--fs-text-1)] text-xs rounded-md px-2 py-1 focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+                className="ml-0.5 bg-[var(--fs-surface)] border border-[var(--fs-border)] text-[var(--fs-text-1)] text-xs rounded px-1.5 py-1 focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
               >
                 <option value="hydraulic">Hydraulic</option>
                 <option value="pneumatic">Pneumatic</option>
@@ -1590,73 +1695,77 @@ export function App() {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={sim.toggleSim}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              sim.simRunning
-                ? 'bg-amber-600 hover:bg-amber-500 text-white'
-                : 'bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white'
-            }`}
-          >
-            {sim.simRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{sim.simRunning ? 'Pause' : 'Run'}</span>
-          </button>
+          <div className="h-4 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
 
-          <ToolbarIconBtn icon={RotateCcw} title="Reset Simulation (F7)" onClick={() => sim.resetSim()} />
+          {/* Group 4: Simulation Controls & Overflow Menu */}
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={sim.toggleSim}
+              className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                sim.simRunning
+                  ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                  : 'bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white'
+              }`}
+            >
+              {sim.simRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              <span>{sim.simRunning ? 'Pause' : 'Run'}</span>
+            </button>
 
-          {/* Consolidated '...' Menu (Simulation, Categorized Sub-Menus, Settings, Learn & Help) */}
-          <HeaderMoreMenu
-            menuRef={moreMenuRef}
-            open={moreMenuOpen}
-            activeSubmenu={moreSubmenu}
-            onToggleOpen={() => {
-              setMoreMenuOpen((o) => {
-                if (o) setMoreSubmenu(null);
-                return !o;
-              });
-              setFileMenuOpen(false);
-              setPresetsOpen(false);
-            }}
-            onCloseMenu={() => {
-              setMoreMenuOpen(false);
-              setMoreSubmenu(null);
-            }}
-            onToggleSubmenu={(sub) =>
-              setMoreSubmenu((cur) => (cur === sub ? null : sub))
-            }
-            simSpeed={sim.simSpeed}
-            onChangeSimSpeed={sim.setSimSpeed}
-            onStepSim={sim.stepSim}
-            settings={settings}
-            onSelectRealismPreset={(val) =>
-              handleUpdateHardwareRealism(
-                buildRealismConfigFromPreset(val, settings.hardwareRealism.seed)
-              )
-            }
-            scopeOpen={scopeOpen}
-            onToggleScope={() => setScopeOpen((o) => !o)}
-            graphOpen={graphOpen}
-            onToggleGraph={() => setGraphOpen((o) => !o)}
-            heatMapEnabled={heatMapEnabled}
-            onToggleHeatMap={() => setHeatMapEnabled((v) => !v)}
-            logsOpen={logsOpen}
-            onToggleLogs={() => setLogsOpen((o) => !o)}
-            onOpenPartsList={() => setPartsListOpen(true)}
-            onOpenCadModal={() => setCadModalOpen(true)}
-            onExportLogs={handleExportLogs}
-            onExportSvg={handleExportSVG}
-            onExportPng={() => void handleExportPng()}
-            onExportPrj={fs.downloadProjectPrj}
-            onChangeTheme={handleChangeTheme}
-            onOpenSettings={handleOpenSettings}
-            onOpenAddons={() => setAddonsOpen(true)}
-            enabledAddonsCount={enabledAddonsCount}
-            soundEnabled={soundEnabled}
-            onToggleSound={() => setSoundEnabled((v) => !v)}
-            onOpenLearn={() => setLearnOpen(true)}
-            onOpenHelp={() => setHelpOpen(true)}
-          />
+            <ToolbarIconBtn icon={RotateCcw} title="Reset Simulation (F7)" onClick={() => sim.resetSim()} />
+
+            <HeaderMoreMenu
+              menuRef={moreMenuRef}
+              open={moreMenuOpen}
+              activeSubmenu={moreSubmenu}
+              onToggleOpen={() => {
+                setMoreMenuOpen((o) => {
+                  if (o) setMoreSubmenu(null);
+                  return !o;
+                });
+                setFileMenuOpen(false);
+                setPresetsOpen(false);
+              }}
+              onCloseMenu={() => {
+                setMoreMenuOpen(false);
+                setMoreSubmenu(null);
+              }}
+              onToggleSubmenu={(sub) =>
+                setMoreSubmenu((cur) => (cur === sub ? null : sub))
+              }
+              simSpeed={sim.simSpeed}
+              onChangeSimSpeed={sim.setSimSpeed}
+              onStepSim={sim.stepSim}
+              settings={settings}
+              onSelectRealismPreset={(val) =>
+                handleUpdateHardwareRealism(
+                  buildRealismConfigFromPreset(val, settings.hardwareRealism.seed)
+                )
+              }
+              scopeOpen={scopeOpen}
+              onToggleScope={() => setScopeOpen((o) => !o)}
+              graphOpen={graphOpen}
+              onToggleGraph={() => setGraphOpen((o) => !o)}
+              heatMapEnabled={heatMapEnabled}
+              onToggleHeatMap={() => setHeatMapEnabled((v) => !v)}
+              logsOpen={logsOpen}
+              onToggleLogs={() => setLogsOpen((o) => !o)}
+              onOpenPartsList={() => setPartsListOpen(true)}
+              onOpenCadModal={() => setCadModalOpen(true)}
+              onExportLogs={handleExportLogs}
+              onExportSvg={handleExportSVG}
+              onExportPng={() => void handleExportPng()}
+              onExportPrj={fs.downloadProjectPrj}
+              onChangeTheme={handleChangeTheme}
+              onOpenSettings={handleOpenSettings}
+              onOpenAddons={() => setAddonsOpen(true)}
+              enabledAddonsCount={enabledAddonsCount}
+              soundEnabled={soundEnabled}
+              onToggleSound={() => setSoundEnabled((v) => !v)}
+              onOpenLearn={() => setLearnOpen(true)}
+              onOpenHelp={() => setHelpOpen(true)}
+            />
+          </div>
         </div>
       </header>
 
@@ -1723,6 +1832,7 @@ export function App() {
                     }}
                     onStartSymbolDrag={handleStartSymbolDrag}
                     draggingSymbolId={draggingSymbol?.symbolId ?? null}
+                    simRunning={sim.simRunning}
                     activeDomain={activeDomain}
                     onSelectDomain={(dom) => {
                       setActiveDomain(dom);
@@ -1762,12 +1872,12 @@ export function App() {
                   filePickerAccept={fileAcceptString}
                   onOpenCircuit={(nodeId) => {
                     fs.openCircuitTab(nodeId);
-                    if (viewMode === 'plc') setViewMode('2d');
+                    if (viewMode === 'plc') handleSwitchViewMode('2d');
                   }}
                   onSelectCad={(cadId) => {
                     selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
                     fs.setSelectedCadId(cadId);
-                    setViewMode('3d');
+                    handleSwitchViewMode('3d');
                   }}
                   onToggleCadVisibility={(cadId) => {
                     fs.updateCadModel(cadId, (m) => ({ ...m, visible: !m.visible }));
@@ -1788,7 +1898,7 @@ export function App() {
                     void fs.importFilesFromDisk(files, folderId).then((res) => {
                       if (res.importedCadIds.length > 0) {
                         selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
-                        setViewMode('3d');
+                        handleSwitchViewMode('3d');
                       }
                     });
                   }}
@@ -1863,7 +1973,7 @@ export function App() {
                 selectSingleComp(compId);
                 setSelectedConnId(null);
                 fs.setSelectedCadId(null);
-                setViewMode('2d');
+                handleSwitchViewMode('2d');
               }}
             />
           ) : viewMode === 'hardware' ? (
@@ -1895,7 +2005,7 @@ export function App() {
               onClearMcuSerial={(compId) => sim.clearMcuSerial(compId)}
               onHardResetMcu={(compId) => sim.hardResetMcu(compId)}
               onUpdateHardwareRealism={handleUpdateHardwareRealism}
-              onOpenSimCanvas={() => setViewMode('2d')}
+              onOpenSimCanvas={handleReturnFromHardware}
               onStatus={setStatusMsg}
             />
           ) : (
@@ -2025,8 +2135,15 @@ export function App() {
                     cadModels={fs.cadModels}
                     selectedCompId={selectedCompId}
                     selectedCadId={fs.selectedCadId}
+                    activeTool={activeTool}
                     simSnapshot={sim.simSnapshot}
                     simRunning={sim.simRunning}
+                    simMode={simMode}
+                    heatMapEnabled={heatMapEnabled}
+                    heatMapFocus={heatMapFocus}
+                    heatMapConfig={settings.heatMap}
+                    onToggleHeatMap={() => setHeatMapEnabled((v) => !v)}
+                    onChangeHeatMapFocus={setHeatMapFocus}
                     onSelectComp={(id) => {
                       if (id) {
                         selectSingleComp(id);
@@ -2055,7 +2172,7 @@ export function App() {
               </div>
             )}
 
-            {scopeOpen && (
+            {!isHardwareView && scopeOpen && (
               <div className="absolute left-3 right-3 bottom-3 z-30 shadow-2xl rounded-lg overflow-hidden border border-[var(--fs-border-strong)]">
                 <SimulationScope
                   open={scopeOpen}
@@ -2319,42 +2436,129 @@ export function App() {
             </button>
 
             {validation.validationOpen && (
-              <div className="absolute right-0 bottom-9 w-96 max-h-64 overflow-y-auto bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl p-3 z-40 font-sans">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-semibold text-[var(--fs-text-1)]">Circuit Diagnostics</span>
-                  <span className="text-[11px] text-[var(--fs-text-4)]">
-                    {components.length} parts · {connections.length} wires
-                  </span>
-                </div>
-                {validation.validationResults.length === 0 ? (
-                  <p className="text-xs text-[var(--fs-ok-text)] py-2">No wiring or physics issues detected.</p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {validation.validationResults.map((res, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          if (res.connId) {
-                            selectSingleConn(res.connId);
-                            validation.closeValidation();
-                          } else if (res.compId) {
-                            selectSingleComp(res.compId);
-                            validation.closeValidation();
-                          }
-                        }}
-                        className="w-full text-left flex items-start gap-2 p-2 rounded bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-xs transition-colors cursor-pointer"
-                      >
-                        {res.level === 'error' ? (
-                          <AlertCircle className="w-3.5 h-3.5 text-[var(--fs-err-text)] shrink-0 mt-0.5" />
-                        ) : (
-                          <AlertTriangle className="w-3.5 h-3.5 text-[var(--fs-warn-text)] shrink-0 mt-0.5" />
-                        )}
-                        <span className="text-[var(--fs-text-1)]">{res.message}</span>
-                      </button>
-                    ))}
+              <div
+                aria-label="Circuit Diagnostics"
+                className="absolute right-0 bottom-9 w-[420px] max-w-[calc(100vw-24px)] max-h-[75vh] overflow-y-auto bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl p-3 z-40 font-sans space-y-3"
+              >
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-semibold text-[var(--fs-text-1)]">Circuit Diagnostics</span>
+                    <span className="text-[11px] font-mono tabular-nums text-[var(--fs-text-4)]">
+                      {components.length} parts · {connections.length} wires
+                    </span>
                   </div>
-                )}
+                  {validation.validationResults.length === 0 ? (
+                    <p className="text-xs text-[var(--fs-ok-text)] py-1.5">No wiring or physics issues detected.</p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                      {validation.validationResults.map((res, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => {
+                            if (res.connId) {
+                              selectSingleConn(res.connId);
+                              validation.closeValidation();
+                            } else if (res.compId) {
+                              selectSingleComp(res.compId);
+                              validation.closeValidation();
+                            }
+                          }}
+                          className="w-full text-left flex items-start gap-2 p-2 rounded bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-xs transition-colors cursor-pointer"
+                        >
+                          {res.level === 'error' ? (
+                            <AlertCircle className="w-3.5 h-3.5 text-[var(--fs-err-text)] shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5 text-[var(--fs-warn-text)] shrink-0 mt-0.5" />
+                          )}
+                          <span className="text-[var(--fs-text-1)]">{res.message}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Costing Summary grouped by component name */}
+                <div
+                  data-testid="diagnosis-costing-summary"
+                  className="pt-2.5 border-t border-[var(--fs-border)] space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--fs-text-1)]">
+                      Costing Summary (By Name)
+                    </span>
+                    <span className="text-xs font-mono tabular-nums font-semibold text-[var(--fs-ok-text)]">
+                      {formatUsd(costingSummary.totalCostUsd)}
+                    </span>
+                  </div>
+
+                  {costingSummary.rows.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 text-[10px] font-mono tabular-nums">
+                      {(
+                        [
+                          { key: 'hydraulic', label: 'Hyd' },
+                          { key: 'pneumatic', label: 'Pneu' },
+                          { key: 'electrical', label: 'Elec' },
+                          { key: 'digital', label: 'Dig' },
+                        ] as const
+                      )
+                        .filter((d) => costingSummary.domainTotals[d.key] > 0)
+                        .map((d) => (
+                          <div
+                            key={d.key}
+                            className="px-1.5 py-1 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] flex items-center justify-between gap-1"
+                          >
+                            <span className="text-[var(--fs-text-3)]">{d.label}</span>
+                            <span className="text-[var(--fs-text-1)] font-medium">
+                              {formatUsd(costingSummary.domainTotals[d.key])}
+                            </span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
+                  {costingSummary.rows.length === 0 ? (
+                    <p className="text-[11px] text-[var(--fs-text-4)] py-1">
+                      Add components to calculate BOM costing.
+                    </p>
+                  ) : (
+                    <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
+                      {costingSummary.rows.map((row) => (
+                        <button
+                          key={row.componentName}
+                          type="button"
+                          onClick={() => {
+                            selectSingleComp(row.primaryCompId);
+                            validation.closeValidation();
+                          }}
+                          className="w-full text-left flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-[11px] transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-semibold text-[var(--fs-text-1)] truncate">
+                                {row.componentName}
+                              </span>
+                              <span className="text-[10px] font-mono tabular-nums px-1 rounded bg-[var(--fs-elevated)] text-[var(--fs-text-3)] shrink-0">
+                                ×{row.quantity}
+                              </span>
+                              {row.hasFault && (
+                                <span className="text-[9.5px] font-mono px-1 rounded bg-rose-500/15 text-rose-300 shrink-0">
+                                  Fault
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-[var(--fs-text-3)] truncate">
+                              {row.catalogNames.join(', ')} · {formatUsd(row.unitCostUsd)} ea
+                            </div>
+                          </div>
+                          <span className="font-mono tabular-nums font-semibold text-[var(--fs-text-1)] shrink-0">
+                            {formatUsd(row.subtotalUsd)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

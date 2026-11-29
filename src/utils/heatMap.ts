@@ -17,6 +17,7 @@ import {
   PRESSURE_SOURCE_TYPES,
   TIME_DELAY_VALVE_TYPES,
 } from '../symbols/catalog';
+import { getComponentFaultMode, getFaultLabel } from '../engine/faultSimulation';
 import { interpolateHexColor } from './wireVisuals';
 import {
   HEAT_MAP_ELEC_CURRENT_MAX,
@@ -271,9 +272,11 @@ export function evaluateComponentHeatStress(
 
   const isElectrical = ELECTRICAL_TYPES.has(comp.type);
   const isDigital = DIGITAL_TYPES.has(comp.type);
+  const faultMode = getComponentFaultMode(comp);
+  const isBrownout = Boolean(simState.brownout);
 
   // 1. Electrical Load & Thermal Dissipation Analysis
-  if (isElectrical || (isDigital && (simState.currentA ?? 0) > 0.001)) {
+  if (isElectrical || isBrownout || (isDigital && ((simState.currentA ?? 0) > 0.001 || faultMode !== 'none'))) {
     if (focus === 'pressure') {
       const color = sampleHeatColor(0);
       return {
@@ -293,7 +296,11 @@ export function evaluateComponentHeatStress(
     const powerW = Math.abs(simState.powerW ?? 0);
     const lossW = Math.abs(simState.lossW ?? 0);
     const isFaultOverload = Boolean(
-      simState.shortCircuit || simState.tripped || simState.blown
+      simState.shortCircuit ||
+        simState.tripped ||
+        simState.blown ||
+        isBrownout ||
+        faultMode === 'short_circuit'
     );
 
     const elecRefA = cfg.electricalCurrentRefA;
@@ -391,9 +398,20 @@ export function evaluateComponentHeatStress(
     }
 
     const scaledLoadRatio = loadRatio * gain;
-    const score = isFaultOverload ? 1.0 : clamp01(scaledLoadRatio);
-    if (isFaultOverload && !badgeText) {
+    const faultOverrideScore = isFaultOverload
+      ? 1.0
+      : faultMode === 'open_circuit' || faultMode === 'leak'
+        ? 0.78
+        : 0;
+    const score = Math.max(faultOverrideScore, clamp01(scaledLoadRatio));
+    if (isBrownout) {
+      badgeText = 'BROWNOUT';
+      detailText = `MCU brownout undervoltage (${voltageV.toFixed(1)} V)`;
+    } else if (isFaultOverload && !badgeText) {
       badgeText = 'SHORT';
+    } else if (faultMode !== 'none' && !badgeText) {
+      badgeText = faultMode === 'open_circuit' ? 'OPEN FAULT' : getFaultLabel(faultMode).toUpperCase();
+      detailText = `${getFaultLabel(faultMode)} · ${detailText}`;
     }
     const severity = getHeatSeverity(score);
     const color = sampleHeatColor(score);
@@ -402,13 +420,13 @@ export function evaluateComponentHeatStress(
       score,
       severity,
       domain: 'electrical',
-      badgeText: score >= 0.2 || isFaultOverload ? badgeText : null,
+      badgeText: score >= 0.2 || isFaultOverload || faultMode !== 'none' ? badgeText : null,
       detailText,
       color,
       haloColor: hexToRgba(color, 0.14 + score * 0.3),
       currentA,
       powerLossW: lossW > 0 ? lossW : powerW,
-      loadPct: Math.round(scaledLoadRatio * 100),
+      loadPct: Math.round(Math.max(scaledLoadRatio, faultOverrideScore) * 100),
     };
   }
 
@@ -552,6 +570,22 @@ export function evaluateComponentHeatStress(
         detailText = `Component drop ΔP ${deltaPBar.toFixed(1)} bar @ ${flow.toFixed(1)} L/min (${heatW.toFixed(0)} W loss)`;
       }
     }
+  }
+
+  if (faultMode !== 'none' && score < 0.78) {
+    score = faultMode === 'blocked' || faultMode === 'stuck' ? 0.86 : 0.76;
+    const faultLabel = getFaultLabel(faultMode);
+    if (!badgeText) {
+      badgeText =
+        faultMode === 'stuck'
+          ? 'STUCK'
+          : faultMode === 'blocked'
+            ? 'BLOCKED'
+            : faultMode === 'leak'
+              ? 'LEAK'
+              : faultLabel.toUpperCase();
+    }
+    detailText = `${faultLabel} fault · ${detailText}`;
   }
 
   const severity = getHeatSeverity(score);
@@ -964,4 +998,74 @@ export function collectTopStressComponents(
     powerLossW: item.heat.powerLossW,
   }));
 }
+
+export interface ThermalAppearance3D {
+  active: boolean;
+  isSuffering: boolean;
+  tintHex: string;
+  tintStrength: number;
+  emissiveHex: string;
+  emissiveIntensity: number;
+  haloVisible: boolean;
+  haloOpacity: number;
+  badgeText: string | null;
+}
+
+/**
+ * Computes physically calibrated 3D PBR thermal tinting, emissive heat glow,
+ * ground aura opacity, and badge status for a component rig in the 3D Digital Twin.
+ */
+export function compute3DThermalAppearance(
+  heat: ComponentHeatStress | undefined,
+  pulsePhase = 0
+): ThermalAppearance3D {
+  if (!heat || heat.domain === 'none') {
+    return {
+      active: false,
+      isSuffering: false,
+      tintHex: '#22C55E',
+      tintStrength: 0,
+      emissiveHex: '#000000',
+      emissiveIntensity: 0,
+      haloVisible: false,
+      haloOpacity: 0,
+      badgeText: null,
+    };
+  }
+
+  const s = clamp01(heat.score);
+  const isSuffering = heat.severity === 'elevated' || heat.severity === 'critical';
+  const pulseWave = heat.severity === 'critical' ? 0.5 + 0.5 * Math.sin(pulsePhase) : 0;
+
+  const tintStrength =
+    heat.severity === 'critical'
+      ? 0.86
+      : heat.severity === 'elevated'
+        ? 0.72
+        : heat.severity === 'moderate'
+          ? 0.52
+          : 0.24;
+
+  const emissiveIntensity =
+    heat.severity === 'critical'
+      ? 0.95 + pulseWave * 0.55
+      : heat.severity === 'elevated'
+        ? 0.58
+        : heat.severity === 'moderate'
+          ? 0.26
+          : 0.06;
+
+  return {
+    active: true,
+    isSuffering,
+    tintHex: heat.color,
+    tintStrength,
+    emissiveHex: heat.color,
+    emissiveIntensity,
+    haloVisible: s >= 0.16 || heat.severity !== 'nominal',
+    haloOpacity: Math.min(0.85, 0.22 + s * 0.55 + pulseWave * 0.12),
+    badgeText: heat.badgeText,
+  };
+}
+
 

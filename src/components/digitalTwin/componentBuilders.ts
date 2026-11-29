@@ -12,6 +12,10 @@ import {
   PRESSURE_SOURCE_TYPES,
   SYMBOL_LIST,
 } from '../../symbols/catalog';
+import {
+  ComponentHeatStress,
+  compute3DThermalAppearance,
+} from '../../utils/heatMap';
 import { MCU_BOARD_SPECS, isMcuBoardType } from '../../engine/mcuEngine';
 import {
   CylinderMaterialId,
@@ -134,6 +138,19 @@ export interface ComponentRig3D {
   solenoidMatB?: THREE.MeshStandardMaterial;
   plcInputLedMats?: Record<string, THREE.MeshStandardMaterial>;
   plcOutputLedMats?: Record<string, THREE.MeshStandardMaterial>;
+  thermalSlots?: Array<{
+    mesh: THREE.Mesh;
+    baseMat: THREE.Material;
+    heatMat: THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial | null;
+  }>;
+  thermalHalo?: THREE.Mesh;
+  thermalHaloMat?: THREE.MeshBasicMaterial;
+  thermalTopY?: number;
+  thermalBadgeSprite?: THREE.Sprite;
+  thermalBadgeCanvas?: HTMLCanvasElement;
+  thermalBadgeCtx?: CanvasRenderingContext2D;
+  thermalBadgeTex?: THREE.CanvasTexture;
+  thermalBadgeKey?: string;
   ownedMaterials: THREE.Material[];
   ownedTextures?: THREE.Texture[];
 }
@@ -609,6 +626,10 @@ export function applyCylinderMaterial3D(
     }
   });
   rig.cylinderMaterialId = matSet.id;
+  // Clear cached thermal material clones so next Heat Map pass captures the new base finish
+  if (rig.thermalSlots) {
+    rig.thermalSlots = undefined;
+  }
   return matSet.id;
 }
 
@@ -3042,7 +3063,34 @@ export function buildComponentAssembly3D(
   rig.collisionRing = createCollisionRing(mapped.selectionRadius, mats);
   rig.collisionBox = createCollisionWireBox(root, mats);
 
-  root.add(rig.selectionRing, rig.collisionRing, rig.collisionBox);
+  // Estimate local top height from collision wireframe bounds for floating 3D heat badges
+  rig.collisionBox.geometry.computeBoundingBox();
+  const cBox = rig.collisionBox.geometry.boundingBox;
+  const localTopY = cBox
+    ? rig.collisionBox.position.y + cBox.max.y
+    : 0.7;
+  rig.thermalTopY = Math.max(0.58, localTopY + 0.28);
+
+  // Ground thermal aura disc under each component (shown when Heat Map detects thermal/fault stress)
+  const haloRadius = Math.max(0.42, mapped.selectionRadius + 0.08);
+  const haloGeo = new THREE.CircleGeometry(haloRadius, 32);
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: 0x22c55e,
+    transparent: true,
+    opacity: 0.35,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  ownedMaterials.push(haloMat);
+  const thermalHalo = new THREE.Mesh(haloGeo, haloMat);
+  thermalHalo.rotation.x = -Math.PI / 2;
+  thermalHalo.position.y = 0.012;
+  thermalHalo.visible = false;
+  thermalHalo.userData.isHelperOverlay = true;
+  rig.thermalHalo = thermalHalo;
+  rig.thermalHaloMat = haloMat;
+
+  root.add(rig.selectionRing, rig.collisionRing, rig.collisionBox, thermalHalo);
   enableShadows(root, true, true);
   rig.selectionRing.castShadow = false;
   rig.selectionRing.receiveShadow = false;
@@ -3050,10 +3098,231 @@ export function buildComponentAssembly3D(
   rig.collisionRing.receiveShadow = false;
   rig.collisionBox.castShadow = false;
   rig.collisionBox.receiveShadow = false;
+  thermalHalo.castShadow = false;
+  thermalHalo.receiveShadow = false;
   tagPickable(root, comp.id);
 
   return rig;
 }
+
+const _heatTintColor = new THREE.Color();
+const _heatBaseColor = new THREE.Color();
+
+function collectThermalSlots(rig: ComponentRig3D): NonNullable<ComponentRig3D['thermalSlots']> {
+  const excludedMats = new Set<THREE.Material>();
+  if (rig.statusLedMat) excludedMats.add(rig.statusLedMat);
+  if (rig.solenoidMatA) excludedMats.add(rig.solenoidMatA);
+  if (rig.solenoidMatB) excludedMats.add(rig.solenoidMatB);
+  if (rig.plcInputLedMats) {
+    Object.values(rig.plcInputLedMats).forEach((m) => excludedMats.add(m));
+  }
+  if (rig.plcOutputLedMats) {
+    Object.values(rig.plcOutputLedMats).forEach((m) => excludedMats.add(m));
+  }
+
+  const slots: NonNullable<ComponentRig3D['thermalSlots']> = [];
+  rig.root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    if (obj.userData?.isHelperOverlay || obj.userData?.skipHeatTint) return;
+    const mesh = obj as THREE.Mesh;
+    if (Array.isArray(mesh.material)) return;
+    const mat = mesh.material;
+    if (!mat || excludedMats.has(mat)) return;
+    const isStd =
+      (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial ||
+      (mat as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial;
+    if (!isStd) return;
+    const stdMat = mat as THREE.MeshStandardMaterial;
+    if (stdMat.map) return; // Keep LCD screens and silkscreens crisp
+    if (stdMat.transparent && stdMat.opacity < 0.9) return; // Keep glass faces clear
+    slots.push({ mesh, baseMat: mat, heatMat: null });
+  });
+  return slots;
+}
+
+function updateThermalBadgeSprite(
+  rig: ComponentRig3D,
+  compName: string,
+  heat: ComponentHeatStress | undefined,
+  badgeText: string | null,
+  highlighted: boolean
+): void {
+  if (typeof document === 'undefined') return;
+  const shouldShow = Boolean(
+    heat &&
+      heat.domain !== 'none' &&
+      (badgeText || heat.severity === 'elevated' || heat.severity === 'critical' || highlighted)
+  );
+
+  if (!shouldShow || !heat) {
+    if (rig.thermalBadgeSprite) rig.thermalBadgeSprite.visible = false;
+    return;
+  }
+
+  const metricLine = badgeText ?? `${Math.round(heat.score * 100)}% STRESS`;
+  const glyph =
+    heat.severity === 'critical'
+      ? '✖'
+      : heat.severity === 'elevated'
+        ? '▲'
+        : heat.severity === 'moderate'
+          ? '◆'
+          : '●';
+  const nextKey = `${compName}|${heat.severity}|${heat.color}|${metricLine}|${highlighted ? 1 : 0}`;
+
+  if (!rig.thermalBadgeSprite) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(1.25, 0.375, 1);
+    sprite.position.set(0, rig.thermalTopY ?? 0.85, 0);
+    sprite.renderOrder = 10;
+    sprite.userData.isHelperOverlay = true;
+    sprite.userData.compId = rig.compId;
+    rig.root.add(sprite);
+
+    rig.thermalBadgeCanvas = canvas;
+    rig.thermalBadgeCtx = ctx;
+    rig.thermalBadgeTex = tex;
+    rig.thermalBadgeSprite = sprite;
+    rig.ownedMaterials.push(mat);
+    rig.ownedTextures = rig.ownedTextures ?? [];
+    rig.ownedTextures.push(tex);
+  }
+
+  if (rig.thermalBadgeKey !== nextKey && rig.thermalBadgeCtx && rig.thermalBadgeTex) {
+    rig.thermalBadgeKey = nextKey;
+    const ctx = rig.thermalBadgeCtx;
+    const w = 320;
+    const h = 96;
+    ctx.clearRect(0, 0, w, h);
+
+    // Solid dark slate pill with colored severity border
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.roundRect(6, 6, w - 12, h - 12, 16);
+    ctx.fill();
+
+    ctx.lineWidth = highlighted ? 5 : 3.5;
+    ctx.strokeStyle = highlighted ? '#ffffff' : heat.color;
+    ctx.stroke();
+
+    ctx.fillStyle = heat.color;
+    ctx.font = 'bold 26px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const title = `${glyph} ${compName.slice(0, 14)}`;
+    ctx.fillText(title, w / 2, 33);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '600 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.fillText(metricLine.slice(0, 20), w / 2, 66);
+
+    rig.thermalBadgeTex.needsUpdate = true;
+  }
+
+  rig.thermalBadgeSprite.visible = true;
+}
+
+/**
+ * Applies live Heat Map thermal material tinting, emissive glow, ground aura rings,
+ * and floating heat/suffering badges onto a 3D Digital Twin component rig.
+ */
+export function applyRigThermalVisuals(
+  rig: ComponentRig3D,
+  compName: string,
+  heat: ComponentHeatStress | undefined,
+  enabled: boolean,
+  dimmed: boolean,
+  highlighted: boolean,
+  pulsePhase = 0
+): void {
+  if (!enabled) {
+    if (rig.thermalSlots) {
+      for (const slot of rig.thermalSlots) {
+        if (slot.mesh.material !== slot.baseMat) {
+          slot.mesh.material = slot.baseMat;
+        }
+      }
+    }
+    if (rig.thermalHalo) rig.thermalHalo.visible = false;
+    if (rig.thermalBadgeSprite) rig.thermalBadgeSprite.visible = false;
+    return;
+  }
+
+  if (!rig.thermalSlots) {
+    rig.thermalSlots = collectThermalSlots(rig);
+  }
+
+  const appearance = compute3DThermalAppearance(heat, pulsePhase);
+
+  if (!appearance.active) {
+    for (const slot of rig.thermalSlots) {
+      if (slot.mesh.material !== slot.baseMat) {
+        slot.mesh.material = slot.baseMat;
+      }
+    }
+    if (rig.thermalHalo) rig.thermalHalo.visible = false;
+    if (rig.thermalBadgeSprite) rig.thermalBadgeSprite.visible = false;
+    return;
+  }
+
+  const effectiveTint = dimmed ? 0.12 : appearance.tintStrength;
+  const effectiveEmissive = dimmed
+    ? 0
+    : highlighted
+      ? appearance.emissiveIntensity + 0.35
+      : appearance.emissiveIntensity;
+  _heatTintColor.set(dimmed ? '#334155' : appearance.tintHex);
+
+  for (const slot of rig.thermalSlots) {
+    if (!slot.heatMat) {
+      const cloned = slot.baseMat.clone() as THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
+      rig.ownedMaterials.push(cloned);
+      slot.heatMat = cloned;
+    }
+    const baseStd = slot.baseMat as THREE.MeshStandardMaterial;
+    _heatBaseColor.copy(baseStd.color);
+    slot.heatMat.color.copy(_heatBaseColor).lerp(_heatTintColor, effectiveTint);
+    slot.heatMat.emissive.set(dimmed ? '#000000' : appearance.emissiveHex);
+    slot.heatMat.emissiveIntensity = effectiveEmissive;
+    if (slot.mesh.material !== slot.heatMat) {
+      slot.mesh.material = slot.heatMat;
+    }
+  }
+
+  if (rig.thermalHalo && rig.thermalHaloMat) {
+    const showHalo = !dimmed && (appearance.haloVisible || highlighted);
+    rig.thermalHalo.visible = showHalo;
+    if (showHalo) {
+      rig.thermalHaloMat.color.set(highlighted ? '#ffffff' : appearance.tintHex);
+      rig.thermalHaloMat.opacity = highlighted ? 0.85 : appearance.haloOpacity;
+      const scale =
+        heat?.severity === 'critical' ? 1.0 + 0.08 * Math.sin(pulsePhase) : highlighted ? 1.12 : 1.0;
+      rig.thermalHalo.scale.setScalar(scale);
+    }
+  }
+
+  updateThermalBadgeSprite(
+    rig,
+    compName,
+    dimmed ? undefined : heat,
+    appearance.badgeText,
+    highlighted
+  );
+}
+
 
 /**
  * Builds a smooth 3D arched hydraulic hose or electrical cable (`TubeGeometry`) directly

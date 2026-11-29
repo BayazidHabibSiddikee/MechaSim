@@ -61,6 +61,7 @@ interface SymbolLibraryPanelProps {
   onSelectComponent?: (compId: string) => void;
   favoriteSymbolIds?: string[];
   onToggleFavoriteSymbol?: (symbolId: string) => void;
+  simRunning?: boolean;
 }
 
 type MasterSubsystem =
@@ -158,6 +159,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   onSelectComponent,
   favoriteSymbolIds,
   onToggleFavoriteSymbol,
+  simRunning = false,
 }) => {
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('');
@@ -550,7 +552,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             }
             onSelectSymbol(sym.id);
           }}
-          title={tooltip}
+          title={simRunning ? undefined : tooltip}
           className={`w-full flex flex-col items-center p-2 rounded-md border text-left transition-colors cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
             isBeingDragged
               ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] opacity-60'
@@ -577,7 +579,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           <span className="text-[11px] text-[var(--fs-text-1)] font-medium leading-tight text-center line-clamp-1 w-full">
             {sym.shortName}
           </span>
-          {detailedMeta && sym.meta && (
+          {!simRunning && detailedMeta && sym.meta && (
             <div className="mt-1 w-full text-center space-y-0.5">
               <div className="text-[9.5px] font-mono leading-tight truncate" style={{ color: 'var(--fs-accent-text)' }}>
                 {sym.meta.spec}

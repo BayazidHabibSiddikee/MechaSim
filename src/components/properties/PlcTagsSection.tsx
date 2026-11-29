@@ -52,12 +52,14 @@ export const getPlcTagsSummaryBadge = (component: CircuitComponent): string | un
 interface PlcTagsSectionProps {
   component: CircuitComponent;
   simState?: ComponentSimState;
+  simRunning?: boolean;
   onUpdateProperty: (compId: string, key: string, value: number | string | boolean) => void;
 }
 
 export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
   component,
   simState,
+  simRunning = false,
   onUpdateProperty,
 }) => {
   const props = component.properties;
@@ -412,7 +414,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
         </FieldRow>
       )}
 
-      {component.type === 'plc_8i8o' && (
+      {!simRunning && component.type === 'plc_8i8o' && (
         <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
           Wire inputs <span className="font-mono text-[var(--fs-text-1)]">I0.0–I0.7</span> and outputs{' '}
           <span className="font-mono text-[var(--fs-text-1)]">Q0.0–Q0.7</span> to +24V/0V rails, reed sensors, and solenoids.
