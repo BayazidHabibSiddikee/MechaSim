@@ -17,6 +17,22 @@ function isFiniteNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
+function normalizeSchemaHexColor(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string') return null;
+  const trimmed = v.trim();
+  const shortMatch = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  const fullMatch = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  if (fullMatch) {
+    return `#${fullMatch[1].toLowerCase()}`;
+  }
+  return null;
+}
+
 /**
  * Strictly validates an untrusted JSON payload against the FluidSim Studio CircuitData schema.
  * Rejects unknown component types, invalid dimensions/rotations, duplicate IDs,
@@ -235,6 +251,11 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
 
     const from_junction = parseOptionalPoint(item.from_junction, 'from_junction');
     const to_junction = parseOptionalPoint(item.to_junction, 'to_junction');
+    const parsedColor = normalizeSchemaHexColor(item.color);
+    if (parsedColor === null) {
+      errors.push(`${prefix}.color must be a valid hex color string (e.g. "#ef4444")`);
+      return;
+    }
 
     connIds.add(id);
     const parsedConn: CircuitConnection = {
@@ -248,6 +269,7 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
     if (waypoints && waypoints.length > 0) parsedConn.waypoints = waypoints;
     if (from_junction) parsedConn.from_junction = from_junction;
     if (to_junction) parsedConn.to_junction = to_junction;
+    if (parsedColor) parsedConn.color = parsedColor;
     connections.push(parsedConn);
   });
 

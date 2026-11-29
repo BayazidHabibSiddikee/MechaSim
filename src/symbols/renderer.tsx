@@ -6,6 +6,8 @@ import {
   ValveOperatorType,
   ValveRightOperatorType,
   resolveValveOperators,
+  SERVO_TYPES,
+  EXTRA_3WIRE_SENSOR_TYPES,
 } from './catalog';
 
 interface SymbolRendererProps {
@@ -1399,7 +1401,10 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     type === 'pir_sensor' ||
     type === 'ldr_sensor' ||
     type === 'temp_sensor' ||
-    type === 'hall_sensor'
+    type === 'hall_sensor' ||
+    EXTRA_3WIRE_SENSOR_TYPES.has(type) ||
+    type === 'rotary_encoder' ||
+    type === 'joystick_2axis'
   ) {
     const bx = w * 0.18;
     const bw = w * 0.62;
@@ -2965,7 +2970,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
-  if (type === 'servo_motor') {
+  if (SERVO_TYPES.has(type)) {
     const angle = simState?.angle ?? 90;
     const powered = Boolean(simState?.energized);
     const bx = 18;

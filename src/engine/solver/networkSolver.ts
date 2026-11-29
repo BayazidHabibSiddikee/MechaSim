@@ -323,11 +323,11 @@ export function buildHydraulicTopology(
         isDrainNet[nid] = 1;
         tankNetIds.set(c.id, nid);
       }
-    } else if (c.type === 'accumulator') {
+    } else if (c.type === 'accumulator' || c.type === 'hyd_bladder_accum') {
       const nid = getNet(c.id, 'P');
       if (nid >= 0) {
         const volumeL = Math.max(0.2, Number(c.properties.volume ?? 1.0));
-        const preChargeBar = Math.max(1, Number(c.properties.pre_charge ?? 80));
+        const preChargeBar = Math.max(1, Number(c.properties.pre_charge ?? c.properties.precharge ?? 80));
         accumulatorNets.push({ compId: c.id, netId: nid, volumeL, preChargeBar });
         netCap[nid] += nominalAccumulatorCapacitance(volumeL, preChargeBar);
       }
@@ -427,24 +427,29 @@ export function buildHydraulicTopology(
         addOrifice(c.id, c.type, 'P', 'B', valveKv);
         addOrifice(c.id, c.type, 'A', 'T', valveKv);
       }
-    } else if (c.type === 'valve_4_3') {
+    } else if (c.type === 'valve_4_3' || c.type === 'hyd_proportional_valve') {
+      const propGain =
+        c.type === 'hyd_proportional_valve'
+          ? Math.max(0.1, Math.min(1, Math.abs(Number(c.properties.opening ?? 100)) / 100))
+          : 1;
+      const effKv = valveKv * propGain;
       if (vpos === 1) {
-        addOrifice(c.id, c.type, 'P', 'A', valveKv);
-        addOrifice(c.id, c.type, 'B', 'T', valveKv);
+        addOrifice(c.id, c.type, 'P', 'A', effKv);
+        addOrifice(c.id, c.type, 'B', 'T', effKv);
       } else if (vpos === -1) {
-        addOrifice(c.id, c.type, 'P', 'B', valveKv);
-        addOrifice(c.id, c.type, 'A', 'T', valveKv);
+        addOrifice(c.id, c.type, 'P', 'B', effKv);
+        addOrifice(c.id, c.type, 'A', 'T', effKv);
       } else {
         const center = String(c.properties.center_type ?? 'closed').toLowerCase();
         if (center === 'open') {
-          addOrifice(c.id, c.type, 'P', 'T', valveKv);
-          addOrifice(c.id, c.type, 'A', 'T', valveKv);
-          addOrifice(c.id, c.type, 'B', 'T', valveKv);
+          addOrifice(c.id, c.type, 'P', 'T', effKv);
+          addOrifice(c.id, c.type, 'A', 'T', effKv);
+          addOrifice(c.id, c.type, 'B', 'T', effKv);
         } else if (center === 'tandem') {
-          addOrifice(c.id, c.type, 'P', 'T', valveKv);
+          addOrifice(c.id, c.type, 'P', 'T', effKv);
         } else if (center === 'float') {
-          addOrifice(c.id, c.type, 'A', 'T', valveKv);
-          addOrifice(c.id, c.type, 'B', 'T', valveKv);
+          addOrifice(c.id, c.type, 'A', 'T', effKv);
+          addOrifice(c.id, c.type, 'B', 'T', effKv);
         }
       }
     } else if (c.type === 'valve_5_2' || c.type === 'valve_5_2_bistable') {
@@ -557,12 +562,41 @@ export function buildHydraulicTopology(
       c.type === 'flow_meter'
     ) {
       addOrifice(c.id, c.type, 'A', 'B', valveKv * 1.4, true);
+    } else if (c.type === 'hyd_counterbalance_valve') {
+      const netP = getNet(c.id, 'P');
+      const netA = getNet(c.id, 'A');
+      if (netP >= 0 && netA >= 0 && netP !== netA) {
+        branches.push({
+          compId: c.id,
+          compType: c.type,
+          netU: netP,
+          netV: netA,
+          kind: 'sequence',
+          kv: valveKv,
+          setBar: Math.max(0.5, Number(c.properties.set_pressure ?? 80)),
+          flowMax: Math.max(2, Number(c.properties.flow_max ?? 40)),
+        });
+        branches.push({
+          compId: c.id,
+          compType: c.type,
+          netU: netA,
+          netV: netP,
+          kind: 'check',
+          kv: valveKv * 0.9,
+          setBar: 0.5,
+          bidirectional: false,
+        });
+      }
+    } else if (c.type === 'vacuum_generator') {
+      addOrifice(c.id, c.type, 'P', 'T', valveKv * 0.8, false);
+      addOrifice(c.id, c.type, 'A', 'T', valveKv * 0.6, true);
     } else if (c.type === 'quick_exhaust') {
       addOrifice(c.id, c.type, 'P', 'A', valveKv, false);
       addOrifice(c.id, c.type, 'A', 'R', valveKv * 1.5, false);
     } else if (MOTOR_TYPES.has(c.type)) {
-      const uLbl = c.type === 'motor_bi' ? 'A' : 'P';
-      const vLbl = c.type === 'motor_bi' ? 'B' : 'T';
+      const isBi = c.type === 'motor_bi' || c.type === 'pneu_rotary_actuator';
+      const uLbl = isBi ? 'A' : 'P';
+      const vLbl = isBi ? 'B' : 'T';
       const netU = getNet(c.id, uLbl);
       const netV = getNet(c.id, vLbl);
       if (netU >= 0 && netV >= 0 && netU !== netV) {
@@ -575,7 +609,7 @@ export function buildHydraulicTopology(
           netV,
           kind: 'motor',
           kv: motorKv,
-          bidirectional: c.type === 'motor_bi',
+          bidirectional: isBi,
         });
       }
     }

@@ -15,6 +15,7 @@ import {
   ChevronDown,
   ChevronRight,
   Tag,
+  Heart,
 } from 'lucide-react';
 import { CircuitComponent, DomainMode, ToolId } from '../types/circuit';
 import {
@@ -58,6 +59,8 @@ interface SymbolLibraryPanelProps {
   circuitComponents?: CircuitComponent[];
   selectedComponentId?: string | null;
   onSelectComponent?: (compId: string) => void;
+  favoriteSymbolIds?: string[];
+  onToggleFavoriteSymbol?: (symbolId: string) => void;
 }
 
 type MasterSubsystem = 'all' | 'electrical' | 'sensors' | 'digital' | 'pneumatic' | 'hydraulic';
@@ -139,10 +142,13 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   circuitComponents = [],
   selectedComponentId = null,
   onSelectComponent,
+  favoriteSymbolIds,
+  onToggleFavoriteSymbol,
 }) => {
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [masterSubsystem, setMasterSubsystem] = useState<MasterSubsystem>('all');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
     electrical: true,
@@ -153,11 +159,24 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   });
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [localTemplates, setLocalTemplates] = useState<Record<string, SensorTemplateOverride>>({});
+  const [localFavorites, setLocalFavorites] = useState<string[]>([]);
   const [editingSensorId, setEditingSensorId] = useState<string | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const isMasterMode = activeDomain === 'all';
   const effectiveTemplates = sensorTemplates ?? localTemplates;
+  const effectiveFavorites = favoriteSymbolIds ?? localFavorites;
+  const favoriteSet = useMemo(() => new Set(effectiveFavorites), [effectiveFavorites]);
+
+  const handleToggleFavorite = (symbolId: string) => {
+    if (onToggleFavoriteSymbol) {
+      onToggleFavoriteSymbol(symbolId);
+    } else {
+      setLocalFavorites((prev) =>
+        prev.includes(symbolId) ? prev.filter((id) => id !== symbolId) : [...prev, symbolId]
+      );
+    }
+  };
 
   const setTemplateOverride = (symbolId: string, next: SensorTemplateOverride | null) => {
     if (onUpdateSensorTemplate) {
@@ -239,10 +258,19 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     return map;
   }, [circuitComponents]);
 
-  // Search strictly inside the active mode's scoped symbols — also honors custom tag filter
+  const scopedFavoriteCount = useMemo(
+    () => scopedSymbols.filter((s) => favoriteSet.has(s.id)).length,
+    [scopedSymbols, favoriteSet]
+  );
+
+  // Search strictly inside the active mode's scoped symbols — honors favoritesOnly & custom tag filter
   const filteredSymbols = useMemo(() => {
     const q = search.trim().toLowerCase();
     let pool = scopedSymbols;
+
+    if (favoritesOnly) {
+      pool = pool.filter((s) => favoriteSet.has(s.id));
+    }
 
     if (hasTagFilter) {
       pool = pool.filter((s) => taggedSymbolTypes.has(s.id));
@@ -267,7 +295,16 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     }
     if (effectiveCategory === 'All' || hasTagFilter) return pool;
     return pool.filter((s) => s.category === effectiveCategory);
-  }, [search, scopedSymbols, effectiveCategory, hasTagFilter, taggedSymbolTypes, tagsBySymbolType]);
+  }, [
+    search,
+    scopedSymbols,
+    favoritesOnly,
+    favoriteSet,
+    effectiveCategory,
+    hasTagFilter,
+    taggedSymbolTypes,
+    tagsBySymbolType,
+  ]);
 
   // Group filtered symbols cleanly by Category (for single-domain or subsystem view)
   const categoryGroups = useMemo(() => {
@@ -469,6 +506,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     const isBeingDragged = draggingSymbolId === sym.id;
     const isCustom = Boolean(effectiveTemplates[sym.id]);
     const isSensorCard = SENSOR_TYPES.has(sym.id);
+    const isFavorite = favoriteSet.has(sym.id);
     const [tw, th] = sym.defaultSize ?? [80, 60];
     const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
     const tooltip = sym.meta
@@ -535,11 +573,31 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             </div>
           )}
         </button>
+        <button
+          type="button"
+          data-favorite-btn={sym.id}
+          aria-pressed={isFavorite}
+          aria-label={isFavorite ? `Remove ${sym.shortName} from favorites` : `Add ${sym.shortName} to favorites`}
+          title={isFavorite ? `Remove ${sym.shortName} from favorites` : `Star ${sym.shortName} as favorite`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleToggleFavorite(sym.id);
+          }}
+          className={`absolute top-1.5 left-1.5 p-1 rounded border transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
+            isFavorite
+              ? 'opacity-100 bg-rose-500/15 border-rose-500/45 text-rose-500'
+              : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 bg-[var(--fs-surface)] border-[var(--fs-border-strong)] text-[var(--fs-text-3)] hover:text-rose-500'
+          }`}
+        >
+          <Heart className={`w-2.5 h-2.5 ${isFavorite ? 'fill-rose-500 text-rose-500' : ''}`} />
+        </button>
         {isSensorCard && (
           <button
             type="button"
             title={`Edit ${sym.shortName} template data`}
             aria-label={`Edit ${sym.shortName} data`}
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               setEditingSensorId((cur) => (cur === sym.id ? null : sym.id));
@@ -609,17 +667,41 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
               {filteredSymbols.length} {filteredSymbols.length === 1 ? 'part' : 'parts'} · Drag to canvas
             </div>
           </div>
-          {onOpenRoadmap && (
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={onOpenRoadmap}
-              title="View Level-5 Automation integration list & roadmap"
-              className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10px] font-medium text-[var(--fs-accent-text)] transition-colors cursor-pointer shrink-0"
+              data-testid="favorites-filter-btn"
+              aria-pressed={favoritesOnly}
+              onClick={() => setFavoritesOnly((prev) => !prev)}
+              title={favoritesOnly ? 'Show all components in library' : 'Show only starred favorite components'}
+              className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                favoritesOnly
+                  ? 'bg-rose-500/15 border-rose-500/50 text-rose-500'
+                  : 'bg-[var(--fs-elevated)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
+              }`}
             >
-              <Layers className="w-2.5 h-2.5" />
-              <span>L5 List</span>
+              <Heart
+                className={`w-2.5 h-2.5 ${
+                  favoritesOnly || scopedFavoriteCount > 0 ? 'fill-rose-500 text-rose-500' : ''
+                }`}
+              />
+              <span>Starred</span>
+              <span className="font-mono tabular-nums text-[9.5px] opacity-80">
+                {scopedFavoriteCount}
+              </span>
             </button>
-          )}
+            {onOpenRoadmap && (
+              <button
+                type="button"
+                onClick={onOpenRoadmap}
+                title="View Level-5 Automation integration list & roadmap"
+                className="flex items-center gap-1 px-1.5 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10px] font-medium text-[var(--fs-accent-text)] transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Layers className="w-2.5 h-2.5" />
+                <span>L5 List</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Search input — strictly scoped to active simulation mode */}
@@ -817,28 +899,46 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
         )}
 
         {filteredSymbols.length === 0 ? (
-          <div className="text-center py-8 text-xs text-[var(--fs-text-4)] space-y-2">
+          <div className="text-center py-8 px-3 text-xs text-[var(--fs-text-4)] space-y-2">
             <div>
-              {hasTagFilter
-                ? `No matching symbols tagged "${activeTagQuery}" in ${DOMAIN_TITLES[activeDomain]}.`
-                : `No matching parts in ${DOMAIN_TITLES[activeDomain]}.`}
+              {favoritesOnly
+                ? scopedFavoriteCount === 0
+                  ? `No starred parts in ${DOMAIN_TITLES[activeDomain]} yet. Click the heart icon on any component card to star it.`
+                  : `No starred parts match your current filters in ${DOMAIN_TITLES[activeDomain]}.`
+                : hasTagFilter
+                  ? `No matching symbols tagged "${activeTagQuery}" in ${DOMAIN_TITLES[activeDomain]}.`
+                  : `No matching parts in ${DOMAIN_TITLES[activeDomain]}.`}
             </div>
-            {hasTagFilter && (
-              <button
-                type="button"
-                onClick={() => setTagFilter('')}
-                className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
-              >
-                Clear tag filter
-              </button>
-            )}
+            <div className="flex items-center justify-center gap-2">
+              {favoritesOnly && (
+                <button
+                  type="button"
+                  onClick={() => setFavoritesOnly(false)}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                >
+                  Show all parts
+                </button>
+              )}
+              {hasTagFilter && (
+                <button
+                  type="button"
+                  onClick={() => setTagFilter('')}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                >
+                  Clear tag filter
+                </button>
+              )}
+            </div>
           </div>
         ) : isMasterMode && masterSubsystem === 'all' ? (
           /* Master Mode "Grouped" View: 5 Clean Collapsible System Drawers */
           <div className="space-y-2">
             {masterDrawers.map((drawer) => {
               const isOpen =
-                Boolean(search.trim()) || hasTagFilter || Boolean(expandedSections[drawer.id]);
+                Boolean(search.trim()) ||
+                hasTagFilter ||
+                favoritesOnly ||
+                Boolean(expandedSections[drawer.id]);
               return (
                 <section
                   key={drawer.id}
@@ -889,17 +989,21 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             {categoryGroups.map(({ category, items }) => {
               const isSensorGroup = category === 'Sensors';
               const isCollapsed =
-                !search.trim() && !hasTagFilter && effectiveCategory === 'All' && Boolean(collapsedCategories[category]);
+                !search.trim() &&
+                !hasTagFilter &&
+                !favoritesOnly &&
+                effectiveCategory === 'All' &&
+                Boolean(collapsedCategories[category]);
               return (
                 <section key={category} aria-label={category}>
                   <button
                     type="button"
                     onClick={() => {
-                      if (effectiveCategory !== 'All' || search.trim() || hasTagFilter) return;
+                      if (effectiveCategory !== 'All' || search.trim() || hasTagFilter || favoritesOnly) return;
                       setCollapsedCategories((prev) => ({ ...prev, [category]: !prev[category] }));
                     }}
                     className={`w-full flex items-center justify-between px-1 mb-1.5 text-left ${
-                      effectiveCategory === 'All' && !search.trim() && !hasTagFilter
+                      effectiveCategory === 'All' && !search.trim() && !hasTagFilter && !favoritesOnly
                         ? 'cursor-pointer hover:opacity-90'
                         : 'cursor-default'
                     }`}
@@ -908,7 +1012,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
                       className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider"
                       style={{ color: isSensorGroup ? 'var(--fs-accent-text)' : 'var(--fs-text-3)' }}
                     >
-                      {effectiveCategory === 'All' && !search.trim() && !hasTagFilter && (
+                      {effectiveCategory === 'All' && !search.trim() && !hasTagFilter && !favoritesOnly && (
                         isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />
                       )}
                       {isSensorGroup && <Radio className="w-3 h-3" />}

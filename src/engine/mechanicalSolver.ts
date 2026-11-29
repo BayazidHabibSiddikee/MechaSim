@@ -58,6 +58,8 @@ export function getCylinderGeometry(comp: CircuitComponent, mode: SimMode): Cyli
   const isPneumatic =
     comp.type === 'pneu_cylinder_single' ||
     comp.type === 'pneu_cylinder_double' ||
+    comp.type === 'pneu_gripper' ||
+    comp.type === 'pneu_rodless_cyl' ||
     mode === 'pneumatic';
   const defaultFriction = isPneumatic ? 15 : 40;
   const frictionN = Math.max(0, Number(comp.properties.friction ?? defaultFriction));

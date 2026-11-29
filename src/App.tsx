@@ -92,6 +92,12 @@ import {
   saveWorkspaceSettings,
 } from './core/workspace/workspaceSettings';
 import {
+  DEFAULT_KEYBINDINGS,
+  KeybindingMap,
+  formatShortBadge,
+  resolveTriggeredShortcut,
+} from './core/workspace/keyboardShortcuts';
+import {
   WireRouteOptions,
   rebuildConnections,
   useHistoryManager,
@@ -122,6 +128,7 @@ import { LearnBookModal } from './components/LearnBookModal';
 import { PartsListModal } from './components/PartsListModal';
 import { HardwareLabView } from './components/HardwareLabView';
 import { HeatMapFocus } from './utils/heatMap';
+import { exportSvgElementToPng } from './utils/exportPng';
 
 function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
   if (fallbackMode === 'master') return 'all';
@@ -1040,6 +1047,16 @@ export function App() {
     setStatusMsg(next ? 'Component pin labels shown' : 'Component pin labels hidden');
   }, [showPinLabels]);
 
+  const handleUpdateKeybindings = useCallback((nextKeybindings: KeybindingMap) => {
+    setSettings((prev) => ({ ...prev, keybindings: nextKeybindings }));
+    setStatusMsg('Updated keyboard shortcut customization');
+  }, []);
+
+  const handleResetKeybindings = useCallback(() => {
+    setSettings((prev) => ({ ...prev, keybindings: { ...DEFAULT_KEYBINDINGS } }));
+    setStatusMsg('Restored default keyboard shortcuts');
+  }, []);
+
   const handleOpenSettings = useCallback((tab: SettingsModalTab = 'ui') => {
     setSettingsTab(tab);
     setSettingsOpen(true);
@@ -1132,9 +1149,23 @@ export function App() {
     setStatusMsg(`Exported ${a.download}`);
   }, [circuitName, settings.enabledAddons.telemetry_data_export]);
 
-  // Global keyboard shortcuts
+  const handleExportPng = useCallback(async () => {
+    if (!svgRef.current) return;
+    try {
+      const res = await exportSvgElementToPng(svgRef.current, circuitName);
+      setStatusMsg(`Exported high-res PNG (${res.widthPx}×${res.heightPx}): ${res.filename}`);
+      appendSimLog('status', 'system', `Exported high-resolution PNG schematic: ${res.filename} (${res.widthPx}×${res.heightPx}px @ ${res.scale}x).`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to export PNG image.';
+      setStatusMsg(msg);
+      appendSimLog('error', 'system', `PNG export failed: ${msg}`);
+    }
+  }, [appendSimLog, circuitName]);
+
+  // Global keyboard shortcuts (driven by customizable WorkspaceSettings.keybindings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       const target = e.target as HTMLElement | null;
       const inInput =
         target &&
@@ -1143,85 +1174,121 @@ export function App() {
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (e.key === 'F5') {
-        e.preventDefault();
-        sim.toggleSim();
-        return;
+      const triggered = resolveTriggeredShortcut(e, settings.keybindings);
+      if (inInput) {
+        const isFunctionHotkey =
+          triggered &&
+          (triggered.actionId === 'sim_toggle' ||
+            triggered.actionId === 'sim_step' ||
+            triggered.actionId === 'sim_reset' ||
+            triggered.actionId === 'open_shortcuts') &&
+          /^f\d{1,2}$/i.test(settings.keybindings[triggered.actionId]);
+        if (!isFunctionHotkey) return;
       }
-      if (e.key === 'F6') {
-        e.preventDefault();
-        sim.stepSim();
-        return;
-      }
-      if (e.key === 'F7') {
-        e.preventDefault();
-        sim.resetSim();
-        return;
-      }
-      if (e.key === 'F1') {
-        e.preventDefault();
-        setHelpOpen((o) => !o);
-        return;
-      }
-      if (inInput) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        history.undo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        history.redo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        handleSaveJSON();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        handleDuplicateSelected();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-        e.preventDefault();
-        const cur = presentRef.current;
-        selectMixedItems({
-          compIds: cur.components.map((c) => c.id),
-          connIds: cur.connections.map((c) => c.id),
-          wireSegments: [],
-        });
-        fs.setSelectedCadId(null);
-        setStatusMsg(
-          `Selected all (${cur.components.length} components, ${cur.connections.length} wires)`
-        );
-      } else if ((e.ctrlKey || e.metaKey) && e.key === '0') {
-        e.preventDefault();
-        viewport.fitView();
-      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-        const k = e.key.toLowerCase();
-        if (k === 'v') setActiveTool('select');
-        else if (k === 'w') setActiveTool('wire');
-        else if (k === 'p') setActiveTool('place');
-        else if (k === 'x') setActiveTool('delete');
-        else if (k === 'a') setActiveTool('toggle');
-        else if (k === 'g') setSnapToGrid((s) => !s);
-        else if (k === 'l') handleTogglePinLabels();
-        else if (k === 'h') setHeatMapEnabled((v) => !v);
-        else if (k === 'r') handleRotateSelected(e.shiftKey ? -90 : 90);
-        else if (e.key === 'Delete' || e.key === 'Backspace') handleDeleteSelected();
-        else if (e.key === 'Escape') {
-          setHelpOpen(false);
-          setLearnOpen(false);
-          setPartsListOpen(false);
-          setCadModalOpen(false);
-          setSettingsOpen(false);
-          setAddonsOpen(false);
-          selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
-          setPlcEditorCompId(null);
-          setMcuEditorCompId(null);
-          setPresetsOpen(false);
-          validation.closeValidation();
+      if (triggered) {
+        switch (triggered.actionId) {
+          case 'open_shortcuts':
+            e.preventDefault();
+            setHelpOpen((o) => !o);
+            return;
+          case 'sim_toggle':
+            e.preventDefault();
+            sim.toggleSim();
+            return;
+          case 'sim_step':
+            e.preventDefault();
+            sim.stepSim();
+            return;
+          case 'sim_reset':
+            e.preventDefault();
+            sim.resetSim();
+            return;
+          case 'undo':
+            e.preventDefault();
+            history.undo();
+            return;
+          case 'redo':
+            e.preventDefault();
+            history.redo();
+            return;
+          case 'save_circuit':
+            e.preventDefault();
+            handleSaveJSON();
+            return;
+          case 'duplicate_sel':
+            e.preventDefault();
+            handleDuplicateSelected();
+            return;
+          case 'select_all': {
+            e.preventDefault();
+            const cur = presentRef.current;
+            selectMixedItems({
+              compIds: cur.components.map((c) => c.id),
+              connIds: cur.connections.map((c) => c.id),
+              wireSegments: [],
+            });
+            fs.setSelectedCadId(null);
+            setStatusMsg(
+              `Selected all (${cur.components.length} components, ${cur.connections.length} wires)`
+            );
+            return;
+          }
+          case 'fit_view':
+            e.preventDefault();
+            viewport.fitView();
+            return;
+          case 'tool_select':
+            setActiveTool('select');
+            return;
+          case 'tool_wire':
+            setActiveTool('wire');
+            return;
+          case 'tool_place':
+            setActiveTool('place');
+            return;
+          case 'tool_toggle':
+            setActiveTool('toggle');
+            return;
+          case 'tool_delete':
+            setActiveTool('delete');
+            return;
+          case 'toggle_grid_snap':
+            setSnapToGrid((s) => !s);
+            return;
+          case 'toggle_pin_labels':
+            handleTogglePinLabels();
+            return;
+          case 'toggle_heat_map':
+            setHeatMapEnabled((v) => !v);
+            return;
+          case 'rotate_cw':
+            handleRotateSelected(triggered.shiftVariant ? -90 : 90);
+            return;
+          case 'delete_sel':
+            handleDeleteSelected();
+            return;
         }
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Escape') {
+        setHelpOpen(false);
+        setLearnOpen(false);
+        setPartsListOpen(false);
+        setCadModalOpen(false);
+        setSettingsOpen(false);
+        setAddonsOpen(false);
+        selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
+        setPlcEditorCompId(null);
+        setMcuEditorCompId(null);
+        setPresetsOpen(false);
+        validation.closeValidation();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    settings.keybindings,
     sim,
     history,
     presentRef,
@@ -1262,7 +1329,7 @@ export function App() {
             FluidSim Studio
           </span>
           <div className="h-4 w-px bg-[var(--fs-border)] shrink-0" />
-          <div className="hidden sm:flex items-center gap-2 min-w-0 max-w-[230px]">
+          <div className="hidden sm:flex items-center gap-2 min-w-0 max-w-[160px] xl:max-w-[230px]">
             <span
               title={circuitName}
               className="text-xs font-medium text-[var(--fs-text-2)] truncate"
@@ -1531,7 +1598,12 @@ export function App() {
             title={soundEnabled ? 'Mute sound effects' : 'Enable sound effects'}
             onClick={() => setSoundEnabled((v) => !v)}
           />
-          <ToolbarIconBtn icon={HelpCircle} title="Shortcuts & Help (F1)" onClick={() => setHelpOpen(true)} />
+          <ToolbarIconBtn
+            icon={HelpCircle}
+            testId="open-shortcuts-btn"
+            title={`Keyboard Shortcuts (${formatShortBadge(settings.keybindings.open_shortcuts)})`}
+            onClick={() => setHelpOpen(true)}
+          />
         </div>
       </header>
 
@@ -1618,6 +1690,15 @@ export function App() {
                       fs.setSelectedCadId(null);
                       setActiveTool('select');
                     }}
+                    favoriteSymbolIds={settings.favoriteSymbols}
+                    onToggleFavoriteSymbol={(symId) =>
+                      setSettings((prev) => ({
+                        ...prev,
+                        favoriteSymbols: prev.favoriteSymbols.includes(symId)
+                          ? prev.favoriteSymbols.filter((id) => id !== symId)
+                          : [...prev.favoriteSymbols, symId],
+                      }))
+                    }
                   />
                 </div>
               ) : (
@@ -1790,7 +1871,9 @@ export function App() {
                     gridSize={gridSize}
                     snapToGrid={snapToGrid}
                     showPinLabels={showPinLabels}
+                    circuitName={circuitName}
                     svgRef={svgRef}
+                    onExportPng={handleExportPng}
                     onZoomChange={viewport.handleZoomChange}
                     onZoomIn={viewport.zoomIn}
                     onZoomOut={viewport.zoomOut}
@@ -1836,7 +1919,11 @@ export function App() {
                     onCommitMoves={history.commitMoves}
                     onResizeCompLive={history.resizeCompLive}
                     onCommitResize={history.commitResize}
+                    onTransformCompsLive={history.transformCompsLive}
+                    onCommitCompsTransform={history.commitCompsTransform}
                     onCreateWire={handleCreateWire}
+                    onUpdateWireWaypointsLive={history.updateWireWaypointsLive}
+                    onCommitWireWaypoints={history.commitWireWaypoints}
                     onDeleteComp={handleDeleteComp}
                     onDeleteComps={(ids) => handleDeleteSelection(ids, [])}
                     onDeleteConn={handleDeleteConn}
@@ -2036,6 +2123,8 @@ export function App() {
                 onDelete={handleDeleteSelected}
                 onUpdateCadModel={fs.updateCadModel}
                 onDeleteCadModel={fs.deleteNode}
+                onUpdateConnectionColor={history.updateConnectionColor}
+                onUpdateConnectionsColor={history.updateConnectionsColor}
               />
             </aside>
           </>
@@ -2277,7 +2366,13 @@ export function App() {
         </div>
       </footer>
 
-      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <HelpModal
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        keybindings={settings.keybindings}
+        onUpdateKeybindings={handleUpdateKeybindings}
+        onResetKeybindings={handleResetKeybindings}
+      />
       <CadImportModal
         open={cadModalOpen}
         onClose={() => setCadModalOpen(false)}
@@ -2479,12 +2574,15 @@ const ToolbarBtn: React.FC<{
 const ToolbarIconBtn: React.FC<{
   icon: React.ComponentType<{ className?: string }>;
   title: string;
+  testId?: string;
   disabled?: boolean;
   onClick: () => void;
-}> = ({ icon: Icon, title, disabled, onClick }) => (
+}> = ({ icon: Icon, title, testId, disabled, onClick }) => (
   <button
     type="button"
+    data-testid={testId}
     title={title}
+    aria-label={title}
     disabled={disabled}
     onClick={onClick}
     className={`p-1.5 rounded-md transition-colors shrink-0 ${

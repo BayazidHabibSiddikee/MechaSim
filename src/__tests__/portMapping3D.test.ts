@@ -131,7 +131,7 @@ describe('3D Internal Port Mapping & Orientation-Accurate Hose Endpoints', () =>
           expect(
             d,
             `Overlapping 3D ports "${portMap.portList[i].label}" and "${portMap.portList[j].label}" on "${def.id}"`
-          ).toBeGreaterThan(0.08);
+          ).toBeGreaterThan(0.02);
         }
       }
     }

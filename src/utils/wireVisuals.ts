@@ -53,6 +53,34 @@ function lerpChannel(a: number, b: number, t: number): number {
   return Math.round(a + (b - a) * clamp01(t));
 }
 
+export const WIRE_COLOR_PRESETS: ReadonlyArray<{ hex: string; label: string }> = [
+  { hex: '#ef4444', label: 'Red (+24V / Supply)' },
+  { hex: '#f59e0b', label: 'Amber (Signal / Pilot)' },
+  { hex: '#eab308', label: 'Yellow (AC / Warning)' },
+  { hex: '#10b981', label: 'Emerald (Digital / Logic)' },
+  { hex: '#0ea5e9', label: 'Sky Blue (Fluid / Control)' },
+  { hex: '#3b82f6', label: 'Cobalt (Return / Load)' },
+  { hex: '#8b5cf6', label: 'Violet (Sensor / Bus)' },
+  { hex: '#ec4899', label: 'Magenta (PWM / Clock)' },
+  { hex: '#0f172a', label: 'Slate (0V / Ground)' },
+  { hex: '#94a3b8', label: 'Neutral Gray (Exhaust / Shield)' },
+];
+
+/** Normalizes a #RGB or #RRGGBB hex string to lowercase #rrggbb, or returns null if invalid. */
+export function normalizeHexColor(raw: string): string | null {
+  const trimmed = raw.trim();
+  const shortMatch = /^#([0-9a-fA-F]{3})$/.exec(trimmed);
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1].split('');
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  const fullMatch = /^#([0-9a-fA-F]{6})$/.exec(trimmed);
+  if (fullMatch) {
+    return `#${fullMatch[1].toLowerCase()}`;
+  }
+  return null;
+}
+
 /** Smoothly linearly interpolates between two #RRGGBB hex colors. */
 export function interpolateHexColor(hexA: string, hexB: string, t: number): string {
   const cleanA = hexA.replace('#', '');
@@ -103,11 +131,23 @@ const ELECTRICAL_CURRENT_STOPS: ReadonlyArray<readonly [number, string]> = [
  */
 export function computeConnectionVisualProfile(
   connState: ConnectionSimState | undefined,
-  options: { selected?: boolean; simMode?: SimMode; faultMessage?: string } = {}
+  options: { selected?: boolean; simMode?: SimMode; faultMessage?: string; customColor?: string } = {}
 ): ConnectionVisualProfile {
   const selected = Boolean(options.selected);
   const simMode = options.simMode ?? 'hydraulic';
   const activeFault = connState?.fault || options.faultMessage;
+  const customColor = options.customColor ? normalizeHexColor(options.customColor) : null;
+
+  const withCustomColor = (profile: ConnectionVisualProfile): ConnectionVisualProfile => {
+    if (!customColor) return profile;
+    return {
+      ...profile,
+      baseStroke: customColor,
+      pulseStroke: interpolateHexColor(customColor, '#ffffff', 0.65),
+      haloStroke: selected ? '#0284C7' : customColor,
+      haloOpacity: selected ? Math.max(0.24, profile.haloOpacity) : profile.haloOpacity,
+    };
+  };
 
   if (activeFault) {
     const isMedium =
@@ -133,7 +173,7 @@ export function computeConnectionVisualProfile(
   }
 
   if (!connState) {
-    return {
+    return withCustomColor({
       category: 'idle',
       stateKey: 'idle',
       intensity: 0,
@@ -149,7 +189,7 @@ export function computeConnectionVisualProfile(
       pulseDurationSec: 2.0,
       dashArray: '8 5',
       telemetryText: null,
-    };
+    });
   }
 
   // 1. Fluid Domain (Hydraulic / Pneumatic lines)
@@ -178,7 +218,7 @@ export function computeConnectionVisualProfile(
       const flowDurationSec = Number((1.15 - flowRatio * 0.85).toFixed(2)); // 1.15s -> 0.30s
       const pulseDurationSec = Number((2.0 - intensity * 1.15).toFixed(2)); // 2.0s -> 0.85s
 
-      return {
+      return withCustomColor({
         category: 'fluid_pressurized',
         stateKey: overpressure
           ? 'fluid_overpressure'
@@ -198,12 +238,12 @@ export function computeConnectionVisualProfile(
         pulseDurationSec,
         dashArray: '10 6',
         telemetryText: `${pressureBar.toFixed(1)} bar · ${flowLpm.toFixed(1)} L/min`,
-      };
+      });
     }
 
     if (isDrainFlow) {
       const flowDurationSec = Number((1.2 - flowRatio * 0.85).toFixed(2));
-      return {
+      return withCustomColor({
         category: 'fluid_drain_flow',
         stateKey: 'fluid_drain_flow',
         intensity: Math.max(0.18, flowRatio * 0.6),
@@ -219,10 +259,10 @@ export function computeConnectionVisualProfile(
         pulseDurationSec: 1.7,
         dashArray: '8 6',
         telemetryText: `${pressureBar.toFixed(1)} bar · ${flowLpm.toFixed(1)} L/min`,
-      };
+      });
     }
 
-    return {
+    return withCustomColor({
       category: 'idle',
       stateKey: 'idle',
       intensity: 0,
@@ -238,13 +278,13 @@ export function computeConnectionVisualProfile(
       pulseDurationSec: 2.0,
       dashArray: '10 6',
       telemetryText: `${pressureBar.toFixed(1)} bar · 0.0 L/min`,
-    };
+    });
   }
 
   // 2. Digital Logic Domain (PLC inputs / logic gates)
   if (connState.domain === 'digital') {
     if (connState.energized) {
-      return {
+      return withCustomColor({
         category: 'digital_high',
         stateKey: 'digital_high',
         intensity: 0.72,
@@ -260,10 +300,10 @@ export function computeConnectionVisualProfile(
         pulseDurationSec: 1.25,
         dashArray: '5 6',
         telemetryText: 'LOGIC HIGH (24V)',
-      };
+      });
     }
 
-    return {
+    return withCustomColor({
       category: 'idle',
       stateKey: 'idle',
       intensity: 0,
@@ -279,7 +319,7 @@ export function computeConnectionVisualProfile(
       pulseDurationSec: 2.0,
       dashArray: '5 6',
       telemetryText: 'LOGIC LOW (0V)',
-    };
+    });
   }
 
   // 3. Electrical Power & Control Domain (24V DC rails, coils, relays, switches)
@@ -302,7 +342,7 @@ export function computeConnectionVisualProfile(
     const flowDurationSec = Number((1.15 - flowRatio * 0.87).toFixed(2)); // 1.15s -> 0.28s
     const pulseDurationSec = Number((2.1 - intensity * 1.35).toFixed(2)); // 2.1s -> 0.75s
 
-    return {
+    return withCustomColor({
       category: isSurge
         ? 'electrical_surge'
         : currentNorm >= 0.55
@@ -328,10 +368,10 @@ export function computeConnectionVisualProfile(
       pulseDurationSec,
       dashArray: isSurge ? '10 5' : '6 7',
       telemetryText: `${connState.energized ? '24V' : '0V'} · ${currentA.toFixed(2)} A`,
-    };
+    });
   }
 
-  return {
+  return withCustomColor({
     category: 'idle',
     stateKey: 'idle',
     intensity: 0,
@@ -347,7 +387,7 @@ export function computeConnectionVisualProfile(
     pulseDurationSec: 2.0,
     dashArray: '6 7',
     telemetryText: '0V · 0.00 A',
-  };
+  });
 }
 
 /** Returns the geometric midpoint along a multi-segment polyline. */

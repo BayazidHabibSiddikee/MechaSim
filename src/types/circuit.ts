@@ -60,6 +60,8 @@ export interface CircuitConnection {
   diameter_mm?: number;
   /** Optional physical hose/pipe length in meters (defaults to schematic distance scaling or 1.5 m) */
   length_m?: number;
+  /** Optional user-defined #RRGGBB wire color for schematic organization */
+  color?: string;
 }
 
 export interface WireSegmentRef {

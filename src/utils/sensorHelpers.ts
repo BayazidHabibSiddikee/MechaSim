@@ -4,6 +4,7 @@ import {
   ComponentSimState,
 } from '../types/circuit';
 import {
+  EXTRA_3WIRE_SENSOR_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
   LIMIT_SWITCH_TYPES,
   SENSOR_TYPES,
@@ -82,7 +83,8 @@ export function getSensorConnectionStatus(
         : comp.type === 'ir_sensor' ||
             comp.type === 'ldr_sensor' ||
             comp.type === 'temp_sensor' ||
-            comp.type === 'hall_sensor'
+            comp.type === 'hall_sensor' ||
+            EXTRA_3WIRE_SENSOR_TYPES.has(comp.type)
           ? 3.3
           : 10;
   const supplyMin = Number(comp.properties.supply_min_v ?? defaultSupplyMin);

@@ -17,6 +17,8 @@ import { detectConnectionFault } from '../engine/validator';
 import { soundFX } from '../utils/sound';
 import { buildSensorTypeSwap, remapSwappedComponentPorts } from '../utils/sensorHelpers';
 import { buildManualOrthogonalPath, snapCoord } from '../utils/wireRouter';
+import { normalizeHexColor } from '../utils/wireVisuals';
+import { ComponentGeometry, transformCustomWirePoints } from '../utils/marqueeSelection';
 
 export interface WireRouteOptions {
   waypoints?: Point[];
@@ -126,6 +128,62 @@ function shiftCustomWireGeometry(
       ...(conn.to_junction
         ? { to_junction: { x: conn.to_junction.x + dxF, y: conn.to_junction.y + dyF } }
         : {}),
+    };
+  });
+}
+
+/** Pure helper: sets or clears manual waypoints on a single connection. */
+export function applyConnectionWaypoints(
+  connections: CircuitConnection[],
+  connId: string,
+  waypoints: Point[] | undefined
+): CircuitConnection[] {
+  const normalized =
+    waypoints && waypoints.length > 0 ? waypoints.map((p) => ({ ...p })) : undefined;
+  return connections.map((conn) => {
+    if (conn.id !== connId) return conn;
+    if (normalized) {
+      return { ...conn, waypoints: normalized };
+    }
+    const { waypoints: _removed, ...rest } = conn;
+    return rest;
+  });
+}
+
+/** Pure helper: sets or clears manual wire color across one or more connections. */
+export function applyConnectionColor(
+  connections: CircuitConnection[],
+  connIds: string[],
+  color: string | undefined
+): CircuitConnection[] {
+  if (connIds.length === 0) return connections;
+  const idSet = new Set(connIds);
+  const normalized = color ? normalizeHexColor(color) ?? undefined : undefined;
+  return connections.map((conn) => {
+    if (!idSet.has(conn.id)) return conn;
+    if (normalized) {
+      return { ...conn, color: normalized };
+    }
+    const { color: _removed, ...rest } = conn;
+    return rest;
+  });
+}
+
+/** Pure helper: applies position, size, and rotation transforms to matching components. */
+export function applyComponentTransforms(
+  components: CircuitComponent[],
+  transforms: Record<string, ComponentGeometry>
+): CircuitComponent[] {
+  return components.map((c) => {
+    const t = transforms[c.id];
+    if (!t) return c;
+    return {
+      ...c,
+      x: t.x,
+      y: t.y,
+      width: t.width,
+      height: t.height,
+      rotation: t.rotation,
     };
   });
 }
@@ -499,6 +557,49 @@ export function useHistoryManager({
     [commit]
   );
 
+  const transformCompsLive = useCallback(
+    (transforms: Record<string, ComponentGeometry>) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const nextComps = applyComponentTransforms(curComps, transforms);
+      const nextConns = rebuildConnections(nextComps, curConns);
+      setLive({ components: nextComps, connections: nextConns });
+    },
+    [setLive]
+  );
+
+  const commitCompsTransform = useCallback(
+    (
+      origTransforms: Record<string, ComponentGeometry>,
+      nextTransforms: Record<string, ComponentGeometry>,
+      options?: {
+        statusMessage?: string;
+        mapWirePoint?: (pt: Point) => Point;
+      }
+    ) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const beforeComps = applyComponentTransforms(curComps, origTransforms);
+      const beforeConns = rebuildConnections(beforeComps, curConns);
+      const afterComps = applyComponentTransforms(curComps, nextTransforms);
+      const mappedConns = options?.mapWirePoint
+        ? transformCustomWirePoints(
+            curConns,
+            new Set(Object.keys(nextTransforms)),
+            options.mapWirePoint
+          )
+        : curConns;
+      const afterConns = rebuildConnections(afterComps, mappedConns);
+      commit(
+        { components: afterComps, connections: afterConns },
+        { components: beforeComps, connections: beforeConns }
+      );
+      if (options?.statusMessage) {
+        callbacksRef.current.onStatus?.(options.statusMessage);
+      }
+      callbacksRef.current.onCircuitMutated?.(afterComps, afterConns);
+    },
+    [commit]
+  );
+
   const createWire = useCallback(
     (from: WorldPort, to: WorldPort, gridSize = 20, options?: WireRouteOptions) => {
       const { components: curComps, connections: curConns } = presentRef.current;
@@ -570,6 +671,78 @@ export function useHistoryManager({
       );
     },
     [commit]
+  );
+
+  const updateWireWaypointsLive = useCallback(
+    (connId: string, waypoints: Point[] | undefined) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const patchedConns = applyConnectionWaypoints(curConns, connId, waypoints);
+      const nextConns = rebuildConnections(curComps, patchedConns);
+      setLive({ components: curComps, connections: nextConns });
+    },
+    [setLive]
+  );
+
+  const commitWireWaypoints = useCallback(
+    (
+      connId: string,
+      origWaypoints: Point[] | undefined,
+      nextWaypoints: Point[] | undefined,
+      statusMessage?: string
+    ) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const beforeConns = rebuildConnections(
+        curComps,
+        applyConnectionWaypoints(curConns, connId, origWaypoints)
+      );
+      const afterConns = rebuildConnections(
+        curComps,
+        applyConnectionWaypoints(curConns, connId, nextWaypoints)
+      );
+      commit(
+        { components: curComps, connections: afterConns },
+        { components: curComps, connections: beforeConns }
+      );
+      if (statusMessage) {
+        callbacksRef.current.onStatus?.(statusMessage);
+      }
+      callbacksRef.current.onCircuitMutated?.(curComps, afterConns);
+    },
+    [commit]
+  );
+
+  const updateConnectionsColor = useCallback(
+    (connIds: string[], color: string | undefined, coalesce = false) => {
+      if (connIds.length === 0) return;
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const normalized = color ? normalizeHexColor(color) ?? undefined : undefined;
+      if (color && !normalized) return;
+      const nextConns = applyConnectionColor(curConns, connIds, normalized);
+      const snapshot = { components: curComps, connections: nextConns };
+      if (coalesce) {
+        commitCoalesced(`wire-color:${connIds.join(',')}`, snapshot);
+      } else {
+        commit(snapshot);
+        callbacksRef.current.onStatus?.(
+          normalized
+            ? connIds.length === 1
+              ? `Set wire color to ${normalized.toUpperCase()}`
+              : `Set color of ${connIds.length} wires to ${normalized.toUpperCase()}`
+            : connIds.length === 1
+              ? 'Reset wire color to automatic'
+              : `Reset ${connIds.length} wire colors to automatic`
+        );
+      }
+      callbacksRef.current.onCircuitMutated?.(curComps, nextConns);
+    },
+    [commit, commitCoalesced]
+  );
+
+  const updateConnectionColor = useCallback(
+    (connId: string, color: string | undefined, coalesce = false) => {
+      updateConnectionsColor([connId], color, coalesce);
+    },
+    [updateConnectionsColor]
   );
 
   const deleteComp = useCallback(
@@ -851,7 +1024,13 @@ export function useHistoryManager({
     commitMoves,
     resizeCompLive,
     commitResize,
+    transformCompsLive,
+    commitCompsTransform,
     createWire,
+    updateWireWaypointsLive,
+    commitWireWaypoints,
+    updateConnectionColor,
+    updateConnectionsColor,
     deleteComp,
     deleteComps,
     deleteConn,

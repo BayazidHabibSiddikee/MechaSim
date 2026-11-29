@@ -6,6 +6,11 @@ import {
 } from '../../engine/efficiencySystem';
 import { CadUnitSystem } from '../cad/types';
 import { FluidSimProject } from '../filesystem/types';
+import {
+  DEFAULT_KEYBINDINGS,
+  KeybindingMap,
+  sanitizeKeybindings,
+} from './keyboardShortcuts';
 
 export type UiThemeId = 'dark' | 'white' | 'skyblue' | 'green' | 'pink';
 
@@ -229,6 +234,8 @@ export interface WorkspaceSettings {
   defaultGridSize: GridSizePx;
   defaultSnapToGrid: boolean;
   showPinLabels: boolean;
+  favoriteSymbols: string[];
+  keybindings: KeybindingMap;
   heatMap: HeatMapConfig;
   hardwareRealism: HardwareRealismConfig;
   fileSettings: FileSettings;
@@ -312,6 +319,8 @@ export function createDefaultWorkspaceSettings(): WorkspaceSettings {
     defaultGridSize: 20,
     defaultSnapToGrid: true,
     showPinLabels: true,
+    favoriteSymbols: [],
+    keybindings: { ...DEFAULT_KEYBINDINGS },
     heatMap: createDefaultHeatMapConfig(),
     hardwareRealism: createDefaultHardwareRealismConfig(),
     fileSettings: {
@@ -384,6 +393,17 @@ export function sanitizeWorkspaceSettings(raw: unknown): WorkspaceSettings {
       typeof r.defaultSnapToGrid === 'boolean' ? r.defaultSnapToGrid : defaults.defaultSnapToGrid,
     showPinLabels:
       typeof r.showPinLabels === 'boolean' ? r.showPinLabels : defaults.showPinLabels,
+    favoriteSymbols: Array.isArray(r.favoriteSymbols)
+      ? Array.from(
+          new Set(
+            r.favoriteSymbols
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.trim())
+              .filter(Boolean)
+          )
+        )
+      : defaults.favoriteSymbols,
+    keybindings: sanitizeKeybindings(r.keybindings),
     heatMap: {
       sensitivity: isValidHeatMapSensitivity(r.heatMap?.sensitivity)
         ? r.heatMap.sensitivity

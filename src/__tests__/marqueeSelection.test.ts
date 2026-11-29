@@ -3,13 +3,20 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   boxesOverlap,
+  computeGroupMinScale,
+  computeGroupScaleFromDrag,
+  computeGroupWorldBounds,
   computeMarqueeSelection,
   getComponentWorldBounds,
   mergeMarqueeSelection,
   normalizeMarqueeBox,
+  rotateComponentGroup,
+  scaleComponentGroup,
   segmentIntersectsBox,
+  transformCustomWirePoints,
 } from '../utils/marqueeSelection';
 import {
+  applyComponentTransforms,
   applyDeleteSelection,
   applyDuplicateSelection,
   commitHistoryState,
@@ -17,6 +24,7 @@ import {
   redoHistoryState,
   undoHistoryState,
 } from '../hooks/useHistoryManager';
+import { validateCircuitData } from '../core/validation/circuitSchema';
 import { CircuitCanvas } from '../components/CircuitCanvas';
 import { PropertiesPanel } from '../components/PropertiesPanel';
 import { HelpModal } from '../components/HelpModal';
@@ -273,9 +281,47 @@ describe('Marquee Selection Geometry & Mixed Bulk Operations', () => {
       })
     );
     expect(canvasHtml).toContain('data-testid="bulk-selection-bar"');
+    expect(canvasHtml).toContain('data-testid="group-transform-box"');
+    expect(canvasHtml).toContain('data-testid="group-transform-frame"');
+    expect(canvasHtml).toContain('data-testid="group-rotate-handle"');
+    for (const dir of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+      expect(canvasHtml).toContain(`data-testid="group-resize-handle-${dir}"`);
+    }
     expect(canvasHtml).toContain('2 parts');
     expect(canvasHtml).toContain('1 wire');
     expect(canvasHtml).toContain('1 seg');
+
+    const singleSelHtml = renderToStaticMarkup(
+      React.createElement(CircuitCanvas, {
+        components: comps,
+        connections: conns,
+        selectedCompId: 'c1',
+        selectedCompIds: ['c1'],
+        selectedConnId: null,
+        activeTool: 'select',
+        activeSymbolId: null,
+        simSnapshot: null,
+        simRunning: false,
+        zoom: 1,
+        pan: { x: 0, y: 0 },
+        svgRef: { current: null },
+        onZoomChange: noop,
+        onPanChange: noop,
+        onCursorMove: noop,
+        onSelectComp: noop,
+        onSelectConn: noop,
+        onPlaceSymbol: noop,
+        onMoveCompLive: noop,
+        onCommitMove: noop,
+        onResizeCompLive: noop,
+        onCommitResize: noop,
+        onCreateWire: noop,
+        onDeleteComp: noop,
+        onDeleteConn: noop,
+        onToggleActuation: noop,
+      })
+    );
+    expect(singleSelHtml).not.toContain('data-testid="group-transform-box"');
 
     const panelHtml = renderToStaticMarkup(
       React.createElement(PropertiesPanel, {
@@ -305,5 +351,109 @@ describe('Marquee Selection Geometry & Mixed Bulk Operations', () => {
     );
     expect(helpHtml).toContain('Drag Empty Canvas');
     expect(helpHtml).toContain('Ctrl + A');
+  });
+
+  it('scales a multi-component group uniformly from the group resize box with rotated members and undo/redo', () => {
+    const comps = [
+      makeComp('c1', 'gear_pump', 100, 100, 80, 60, 0), // world: [100..180] x [100..160]
+      makeComp('c2', 'valve_4_2', 240, 140, 100, 60, 90), // center (290, 170) -> world: [260..320] x [120..220]
+    ];
+    const bounds = computeGroupWorldBounds(comps)!;
+    expect(bounds).toEqual({ minX: 100, minY: 100, maxX: 320, maxY: 220 });
+
+    const { minScaleX, minScaleY } = computeGroupMinScale(comps, 20);
+    // Drag SE handle to double both width (220 -> 440) and height (120 -> 240)
+    const drag = computeGroupScaleFromDrag(
+      bounds,
+      'se',
+      { x: 540, y: 340 },
+      { uniform: true, minScaleX, minScaleY }
+    );
+    expect(drag.anchor).toEqual({ x: 100, y: 100 });
+    expect(drag.scaleX).toBeCloseTo(2, 6);
+    expect(drag.scaleY).toBeCloseTo(2, 6);
+
+    const origMap = Object.fromEntries(
+      comps.map((c) => [c.id, { x: c.x, y: c.y, width: c.width, height: c.height, rotation: c.rotation }])
+    );
+    const scaledMap = scaleComponentGroup(origMap, drag.anchor, drag.scaleX, drag.scaleY);
+    expect(scaledMap.c1).toEqual({ x: 100, y: 100, width: 160, height: 120, rotation: 0 });
+    expect(scaledMap.c2).toEqual({ x: 380, y: 180, width: 200, height: 120, rotation: 90 });
+
+    // Edge drag scales only along dragged axis while accounting for 90°-rotated member local dimensions
+    const edgeDrag = computeGroupScaleFromDrag(bounds, 'e', { x: 430, y: 160 }, { uniform: false });
+    expect(edgeDrag.scaleX).toBeCloseTo(1.5, 6);
+    expect(edgeDrag.scaleY).toBe(1);
+    const edgeScaled = scaleComponentGroup(origMap, edgeDrag.anchor, edgeDrag.scaleX, edgeDrag.scaleY);
+    // For c2 (rotation=90°), world-X maps to local height!
+    expect(edgeScaled.c2.width).toBe(100);
+    expect(edgeScaled.c2.height).toBe(90);
+
+    const nextComps = applyComponentTransforms(comps, scaledMap);
+    let hist = createHistoryState({ components: comps, connections: [] });
+    hist = commitHistoryState(hist, { components: nextComps, connections: [] });
+    expect(hist.present.components[0].width).toBe(160);
+
+    hist = undoHistoryState(hist);
+    expect(hist.present.components[0].width).toBe(80);
+    hist = redoHistoryState(hist);
+    expect(hist.present.components[0].width).toBe(160);
+  });
+
+  it('rigidly rotates a selected component group and internal waypoints around group center while staying schema-valid', () => {
+    const comps = [
+      makeComp('c1', 'gear_pump', 100, 100, 80, 60, 0), // center (140, 130)
+      makeComp('c2', 'tank', 260, 100, 80, 60, 90), // center (300, 130)
+    ];
+    const bounds = computeGroupWorldBounds(comps)!;
+    const pivot = {
+      x: (bounds.minX + bounds.maxX) / 2, // (100+330)/2 = 215
+      y: (bounds.minY + bounds.maxY) / 2, // (90+170)/2 = 130
+    };
+    const origMap = Object.fromEntries(
+      comps.map((c) => [c.id, { x: c.x, y: c.y, width: c.width, height: c.height, rotation: c.rotation }])
+    );
+
+    const rotatedMap = rotateComponentGroup(origMap, pivot, 90);
+    // c1 center was left of pivot by 75 -> rotated 90° CW is above pivot by 75
+    const nextComps = applyComponentTransforms(comps, rotatedMap);
+    const c1NextCx = nextComps[0].x + nextComps[0].width / 2;
+    const c1NextCy = nextComps[0].y + nextComps[0].height / 2;
+    const c2NextCx = nextComps[1].x + nextComps[1].width / 2;
+    const c2NextCy = nextComps[1].y + nextComps[1].height / 2;
+
+    expect(c1NextCx).toBeCloseTo(pivot.x, 1);
+    expect(c1NextCy).toBeCloseTo(pivot.y - 75, 1);
+    expect(c2NextCx).toBeCloseTo(pivot.x, 1);
+    expect(c2NextCy).toBeCloseTo(pivot.y + 85, 1);
+    expect(nextComps[0].rotation).toBe(90);
+    expect(nextComps[1].rotation).toBe(180);
+
+    const conns: CircuitConnection[] = [
+      {
+        id: 'w_int',
+        from_component: 'c1',
+        from_port: 'P',
+        to_component: 'c2',
+        to_port: 'T',
+        points: [],
+        waypoints: [{ x: pivot.x, y: pivot.y - 40 }],
+      },
+    ];
+    const rotatedConns = transformCustomWirePoints(conns, new Set(['c1', 'c2']), (p) => {
+      const dx = p.x - pivot.x;
+      const dy = p.y - pivot.y;
+      return { x: pivot.x - dy, y: pivot.y + dx };
+    });
+    expect(rotatedConns[0].waypoints).toEqual([{ x: pivot.x + 40, y: pivot.y }]);
+
+    const schemaCheck = validateCircuitData({
+      name: 'Rotated Group',
+      mode: 'hydraulic',
+      components: nextComps,
+      connections: [],
+    });
+    expect(schemaCheck.errors).toEqual([]);
+    expect(schemaCheck.valid).toBe(true);
   });
 });

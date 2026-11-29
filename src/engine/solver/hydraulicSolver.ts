@@ -691,6 +691,11 @@ export function solveHydraulicSystem(
             c.type === 'air_supply' ||
             c.type === 'pneu_cylinder_single' ||
             c.type === 'pneu_cylinder_double' ||
+            c.type === 'pneu_gripper' ||
+            c.type === 'pneu_rodless_cyl' ||
+            c.type === 'pneu_rotary_actuator' ||
+            c.type === 'vacuum_generator' ||
+            c.type === 'vacuum_cup' ||
             c.type === 'air_motor'
         ) &&
         !components.some(
@@ -702,7 +707,11 @@ export function solveHydraulicSystem(
             c.type === 'variable_pump' ||
             c.type === 'hydraulic_power_unit' ||
             c.type === 'cylinder_double' ||
-            c.type === 'cylinder_single'
+            c.type === 'cylinder_single' ||
+            c.type === 'hyd_proportional_valve' ||
+            c.type === 'hyd_counterbalance_valve' ||
+            c.type === 'hyd_bladder_accum' ||
+            c.type === 'hyd_temp_gauge'
         )
         ? 'pneumatic'
         : 'hydraulic'
@@ -904,13 +913,16 @@ export function solveHydraulicSystem(
       st.flowRate = st.reliefFlowLpm;
       st.valveOpening = Number(lift.toFixed(3));
       st.open = qBypass > 0.05 || lift > 0.01;
-    } else if (c.type === 'sequence_valve') {
+    } else if (c.type === 'sequence_valve' || c.type === 'hyd_counterbalance_valve') {
       const pIn = nextPorts.P ?? 0;
       const pOut = nextPorts.A ?? 0;
-      const setP = Math.max(0.5, Number(c.properties.set_pressure ?? 60));
+      const setP = Math.max(0.5, Number(c.properties.set_pressure ?? (c.type === 'hyd_counterbalance_valve' ? 80 : 60)));
+      const pilotP = nextPorts.X ?? 0;
+      const ratio = Math.max(1, Number(c.properties.pilot_ratio ?? 3));
+      const effectiveSetP = Math.max(0.5, setP - pilotP * ratio);
       st.pressureA = pIn;
       st.pressureB = pOut;
-      st.open = pIn >= setP || avgFlow > 0.05;
+      st.open = pIn >= effectiveSetP || avgFlow > 0.05;
       st.flowRate = Number(avgFlow.toFixed(2));
     } else if (c.type === 'check_valve' || c.type === 'pilot_check_valve') {
       st.pressureA = nextPorts.A ?? 0;
@@ -921,18 +933,49 @@ export function solveHydraulicSystem(
       st.pressureA = Math.max(nextPorts.A ?? 0, nextPorts.B ?? 0);
       st.pressureB = nextPorts.B ?? 0;
       st.flowRate = Number(avgFlow.toFixed(2));
-    } else if (c.type === 'accumulator') {
+    } else if (c.type === 'accumulator' || c.type === 'hyd_bladder_accum') {
       const pBar = nextPorts.P ?? 0;
       const volumeL = Math.max(0.2, Number(c.properties.volume ?? 1.0));
-      const preChargeBar = Math.max(1, Number(c.properties.pre_charge ?? 80));
+      const preChargeBar = Math.max(1, Number(c.properties.pre_charge ?? c.properties.precharge ?? 80));
       const accState = computeAccumulatorState(pBar, volumeL, preChargeBar);
       st.pressureA = pBar;
       st.tankVolumeL = Number(accState.storedOilL.toFixed(3));
       st.level = Number(accState.level.toFixed(3));
       st.flowRate = Number(avgFlow.toFixed(2));
+    } else if (c.type === 'vacuum_generator') {
+      const pP = nextPorts.P ?? 0;
+      const maxVac = -Math.abs(Number(c.properties.max_vacuum_bar ?? -0.85));
+      const vacBar = pP >= 1.5 ? Number(Math.max(maxVac, -(pP * 0.14)).toFixed(2)) : 0;
+      st.pressureA = pP;
+      st.pressureB = vacBar;
+      st.reading = vacBar;
+      st.open = vacBar < -0.1;
+      st.energized = st.open;
+      st.flowRate = Number(avgFlow.toFixed(2));
+    } else if (c.type === 'vacuum_cup') {
+      const netA = topology.getNet(c.id, 'A');
+      let activeVac = 0;
+      if (netA >= 0) {
+        for (const gen of components) {
+          if (gen.type !== 'vacuum_generator') continue;
+          if (topology.getNet(gen.id, 'A') === netA) {
+            const pGen = topology.getNet(gen.id, 'P') >= 0 ? Math.max(0, netP[topology.getNet(gen.id, 'P')]) : 0;
+            if (pGen >= 1.5) {
+              const maxVac = -Math.abs(Number(gen.properties.max_vacuum_bar ?? -0.85));
+              activeVac = Math.min(activeVac, Number(Math.max(maxVac, -(pGen * 0.14)).toFixed(2)));
+            }
+          }
+        }
+      }
+      st.pressureA = activeVac < 0 ? activeVac : (nextPorts.A ?? 0);
+      st.reading = activeVac;
+      st.open = activeVac < -0.1;
+      st.energized = st.open;
+      st.flowRate = Number(avgFlow.toFixed(2));
     } else if (MOTOR_TYPES.has(c.type)) {
-      const pIn = c.type === 'motor_bi' ? nextPorts.A ?? 0 : nextPorts.P ?? 0;
-      const pOut = c.type === 'motor_bi' ? nextPorts.B ?? 0 : nextPorts.T ?? 0;
+      const isBi = c.type === 'motor_bi' || c.type === 'pneu_rotary_actuator';
+      const pIn = isBi ? nextPorts.A ?? 0 : nextPorts.P ?? 0;
+      const pOut = isBi ? nextPorts.B ?? 0 : nextPorts.T ?? 0;
       const signedQ = (accumulators.motorSignedFlowSum.get(c.id) ?? 0) / SUBSTEPS;
       const res = computeMotorMechanics(c, st.angle ?? 0, pIn - pOut, signedQ, dt, realism, simTimeSec);
       st.pressureA = pIn;

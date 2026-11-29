@@ -194,6 +194,7 @@ export function buildManualOrthogonalPath(
       : startSide === 'left' || startSide === 'right'
         ? 'h'
         : undefined;
+  let lastVec: Point | null = null;
 
   for (let i = 0; i < anchors.length - 1; i++) {
     const a = anchors[i];
@@ -202,10 +203,18 @@ export function buildManualOrthogonalPath(
 
     let axis = prevAxis;
     if (isLast && endSide) {
-      // Approach the target port cleanly along its outward normal if possible
+      // Approach the target port cleanly along its outward normal unless that folds 180° onto the incoming segment
       const approachVert = endSide === 'top' || endSide === 'bottom';
-      // To arrive vertically into `b`, the first sub-segment from `a` should go horizontally first
-      axis = approachVert ? 'h' : 'v';
+      const approachAxis: 'h' | 'v' = approachVert ? 'h' : 'v';
+      let wouldFoldBack = false;
+      if (lastVec) {
+        if (approachAxis === 'v' && Math.abs(lastVec.x) < 0.75 && lastVec.y * (b.y - a.y) < -0.5) {
+          wouldFoldBack = true;
+        } else if (approachAxis === 'h' && Math.abs(lastVec.y) < 0.75 && lastVec.x * (b.x - a.x) < -0.5) {
+          wouldFoldBack = true;
+        }
+      }
+      axis = wouldFoldBack ? prevAxis : approachAxis;
     }
 
     const leg = routeSegmentOrthogonal(a, b, axis);
@@ -213,10 +222,15 @@ export function buildManualOrthogonalPath(
       stitched.push(leg[k]);
     }
 
-    // Track arrival axis so subsequent waypoints continue smoothly without zig-zags
+    // Track arrival vector & axis so subsequent waypoints turn 90° smoothly without zig-zags
     const lastA = leg[leg.length - 2];
     const lastB = leg[leg.length - 1];
-    if (Math.abs(lastB.x - lastA.x) >= Math.abs(lastB.y - lastA.y)) {
+    const segDx = lastB.x - lastA.x;
+    const segDy = lastB.y - lastA.y;
+    if (Math.hypot(segDx, segDy) >= 0.5) {
+      lastVec = { x: segDx, y: segDy };
+    }
+    if (Math.abs(segDx) >= Math.abs(segDy)) {
       prevAxis = 'v';
     } else {
       prevAxis = 'h';
@@ -291,6 +305,142 @@ export function findNearestPointOnConnections(
   }
 
   return best;
+}
+
+function projectPointStrictlyOnSegment(
+  pt: Point,
+  a: Point,
+  b: Point,
+  tolerance = 2
+): number | null {
+  const vx = b.x - a.x;
+  const vy = b.y - a.y;
+  const lenSq = vx * vx + vy * vy;
+  if (lenSq < 1) return null;
+  const t = ((pt.x - a.x) * vx + (pt.y - a.y) * vy) / lenSq;
+  if (t <= 0.001 || t >= 0.999) return null;
+  const projX = a.x + t * vx;
+  const projY = a.y + t * vy;
+  const dist = Math.hypot(pt.x - projX, pt.y - projY);
+  if (dist > tolerance) return null;
+  // Exclude points sitting directly on segment endpoints
+  if (Math.hypot(pt.x - a.x, pt.y - a.y) <= tolerance || Math.hypot(pt.x - b.x, pt.y - b.y) <= tolerance) {
+    return null;
+  }
+  return t;
+}
+
+/**
+ * Inserts a manual bend point on the nearest wire segment to `clickPt`, preserving
+ * all existing bends (both visible polyline corners and any collinear waypoints).
+ */
+export function insertWireBendPoint(
+  conn: CircuitConnection,
+  clickPt: Point,
+  gridSize = 20,
+  snapEnabled = true
+): { bendPoint: Point; segmentIndex: number; waypoints: Point[] } | null {
+  if (conn.points.length < 2) return null;
+  const hit = findNearestPointOnConnections(clickPt, [conn], Infinity, gridSize, snapEnabled);
+  if (!hit) return null;
+
+  const pts = conn.points;
+  const segIdx = hit.segmentIndex;
+  const segA = pts[segIdx];
+  const segB = pts[segIdx + 1];
+  const segLen = Math.hypot(segB.x - segA.x, segB.y - segA.y);
+
+  let bendPoint: Point = { ...hit.pos };
+  // If snapped right onto a port endpoint of a long enough segment, nudge toward segment interior
+  const nearStartPort = segIdx === 0 && Math.hypot(bendPoint.x - pts[0].x, bendPoint.y - pts[0].y) < 3;
+  const nearEndPort =
+    segIdx === pts.length - 2 &&
+    Math.hypot(bendPoint.x - pts[pts.length - 1].x, bendPoint.y - pts[pts.length - 1].y) < 3;
+
+  if ((nearStartPort || nearEndPort) && segLen >= 16) {
+    const tFallback = nearStartPort ? 0.25 : 0.75;
+    const rawMid = {
+      x: segA.x + (segB.x - segA.x) * tFallback,
+      y: segA.y + (segB.y - segA.y) * tFallback,
+    };
+    const snappedMid = snapPointToGrid(rawMid, gridSize, snapEnabled);
+    // Keep snapped point strictly on the segment line
+    if (Math.abs(segB.y - segA.y) < 0.75) {
+      const minX = Math.min(segA.x, segB.x) + 4;
+      const maxX = Math.max(segA.x, segB.x) - 4;
+      bendPoint = {
+        x: snappedMid.x >= minX && snappedMid.x <= maxX ? snappedMid.x : Math.round(rawMid.x),
+        y: segA.y,
+      };
+    } else if (Math.abs(segB.x - segA.x) < 0.75) {
+      const minY = Math.min(segA.y, segB.y) + 4;
+      const maxY = Math.max(segA.y, segB.y) - 4;
+      bendPoint = {
+        x: segA.x,
+        y: snappedMid.y >= minY && snappedMid.y <= maxY ? snappedMid.y : Math.round(rawMid.y),
+      };
+    } else {
+      bendPoint = rawMid;
+    }
+  }
+
+  const existingWaypoints = conn.waypoints ?? [];
+  const nextWaypoints: Point[] = [];
+  const pushDedup = (p: Point) => {
+    const prev = nextWaypoints[nextWaypoints.length - 1];
+    if (!prev || Math.hypot(prev.x - p.x, prev.y - p.y) > 2) {
+      nextWaypoints.push({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 });
+    }
+  };
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const segExtras: Array<{ pt: Point; t: number }> = [];
+
+    for (const wp of existingWaypoints) {
+      const t = projectPointStrictlyOnSegment(wp, a, b, 2);
+      if (t !== null) {
+        segExtras.push({ pt: wp, t });
+      }
+    }
+
+    if (i === segIdx) {
+      const vx = b.x - a.x;
+      const vy = b.y - a.y;
+      const lenSq = vx * vx + vy * vy;
+      const tNew = lenSq > 1 ? Math.max(0, Math.min(1, ((bendPoint.x - a.x) * vx + (bendPoint.y - a.y) * vy) / lenSq)) : 0.5;
+      segExtras.push({ pt: bendPoint, t: tNew });
+    }
+
+    segExtras.sort((u, v) => u.t - v.t);
+    for (const item of segExtras) {
+      pushDedup(item.pt);
+    }
+
+    if (i < pts.length - 2) {
+      pushDedup(pts[i + 1]);
+    }
+  }
+
+  return {
+    bendPoint,
+    segmentIndex: segIdx,
+    waypoints: nextWaypoints,
+  };
+}
+
+/**
+ * Removes a single manual bend point by index. Returns undefined when no bend points remain
+ * so the connection cleanly reverts to automatic obstacle-avoiding routing.
+ */
+export function removeWireBendPoint(
+  waypoints: Point[] | undefined,
+  index: number
+): Point[] | undefined {
+  if (!waypoints || index < 0 || index >= waypoints.length) return waypoints;
+  const next = waypoints.filter((_, i) => i !== index).map((p) => ({ ...p }));
+  return next.length > 0 ? next : undefined;
 }
 
 /**

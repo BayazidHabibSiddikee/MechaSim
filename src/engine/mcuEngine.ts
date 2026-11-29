@@ -22,11 +22,26 @@ export type McuBoardType =
   | 'esp32_devkit'
   | 'esp32_s3'
   | 'esp8266_nodemcu'
+  | 'esp32_c3'
+  | 'esp32_c6'
+  | 'esp32_s2'
+  | 'esp32_cam'
+  | 'esp8266_d1_mini'
   | 'stm32_nucleo'
   | 'stm32_bluepill'
+  | 'stm32_blackpill'
+  | 'stm32_nucleo_g431'
+  | 'stm32_discovery'
+  | 'stm32_nucleo_h7'
   | 'mcu_arduino'
   | 'arduino_nano'
   | 'arduino_mega'
+  | 'arduino_pro_mini'
+  | 'arduino_leonardo'
+  | 'arduino_micro'
+  | 'arduino_uno_r4'
+  | 'arduino_due'
+  | 'arduino_nano_esp32'
   | 'atmega8'
   | 'atmega32'
   | 'rpi_pico';
@@ -766,6 +781,574 @@ const RPI_PICO_PINS: McuPinSpec[] = [
   },
 ];
 
+// 12. ESP32-C3 SuperMini (RISC-V RV32IMC)
+const ESP32_C3_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'GPIO5', physicalPin: 1, alt: 'ADC2/MISO', role: 'gpio', pwm: true, dir: 'out' },
+      { label: 'GPIO6', physicalPin: 2, alt: 'MOSI', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO7', physicalPin: 3, alt: 'SS', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO8', physicalPin: 4, alt: 'LED/SDA', role: 'led', pwm: true, dir: 'out' },
+      { label: 'GPIO9', physicalPin: 5, alt: 'BOOT/SCL', role: 'gpio', pwm: true },
+      { label: 'GPIO10', physicalPin: 6, alt: 'PWM', role: 'gpio', pwm: true },
+      { label: 'GPIO20', physicalPin: 7, alt: 'RX0', role: 'gpio' },
+      { label: 'GPIO21', physicalPin: 8, alt: 'TX0', role: 'gpio' },
+    ],
+    0.08,
+    0.92
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: '5V', physicalPin: 9, alt: 'VBUS', role: 'power_in', railV: 5 },
+      { label: 'GND', physicalPin: 10, alt: '0V', role: 'gnd', railV: 0 },
+      { label: '3V3', physicalPin: 11, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'GPIO4', physicalPin: 12, alt: 'ADC4/SCK', role: 'pwm', pwm: true, adc: 4, dir: 'out' },
+      { label: 'GPIO3', physicalPin: 13, alt: 'ADC3', role: 'adc', pwm: true, adc: 3, dir: 'in' },
+      { label: 'GPIO2', physicalPin: 14, alt: 'ADC2', role: 'adc', pwm: true, adc: 2, dir: 'in' },
+      { label: 'GPIO1', physicalPin: 15, alt: 'ADC1', role: 'adc', pwm: true, adc: 1, dir: 'in' },
+      { label: 'GPIO0', physicalPin: 16, alt: 'ADC0', role: 'adc', pwm: true, adc: 0, dir: 'in' },
+    ],
+    0.08,
+    0.92
+  ),
+  { label: 'EN', physicalPin: 17, altFunction: 'RESET', side: 'left', offset: 0.5, role: 'reset' },
+];
+
+// 13. ESP32-C6 DevKitC-1 (Wi-Fi 6 / Zigbee / Thread RISC-V)
+const ESP32_C6_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: '3V3', physicalPin: 1, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'RST', physicalPin: 2, alt: 'EN', role: 'reset' },
+      { label: 'GPIO0', physicalPin: 3, alt: 'ADC0', role: 'adc', pwm: true, adc: 0, dir: 'in' },
+      { label: 'GPIO1', physicalPin: 4, alt: 'ADC1', role: 'adc', pwm: true, adc: 1, dir: 'in' },
+      { label: 'GPIO2', physicalPin: 5, alt: 'ADC2', role: 'adc', pwm: true, adc: 2, dir: 'in' },
+      { label: 'GPIO3', physicalPin: 6, alt: 'ADC3', role: 'adc', pwm: true, adc: 3, dir: 'in' },
+      { label: 'GPIO4', physicalPin: 7, alt: 'PWM0', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO5', physicalPin: 8, alt: 'PWM1', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO6', physicalPin: 9, alt: 'SDA', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO7', physicalPin: 10, alt: 'SCL', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO8', physicalPin: 11, alt: 'RGB_LED', role: 'led', pwm: true, dir: 'out' },
+      { label: 'GPIO10', physicalPin: 12, alt: 'IO10', role: 'gpio', pwm: true },
+      { label: 'GPIO11', physicalPin: 13, alt: 'IO11', role: 'gpio', pwm: true },
+    ],
+    0.06,
+    0.94
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: '5V', physicalPin: 14, alt: 'VIN', role: 'power_in', railV: 5 },
+      { label: 'GND', physicalPin: 15, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'GPIO15', physicalPin: 16, alt: 'BOOT', role: 'gpio', pwm: true },
+      { label: 'GPIO16', physicalPin: 17, alt: 'TX0', role: 'gpio' },
+      { label: 'GPIO17', physicalPin: 18, alt: 'RX0', role: 'gpio' },
+      { label: 'GPIO18', physicalPin: 19, alt: 'SDIO_D0', role: 'gpio', pwm: true },
+      { label: 'GPIO19', physicalPin: 20, alt: 'SDIO_D1', role: 'gpio', pwm: true },
+      { label: 'GPIO20', physicalPin: 21, alt: 'SDIO_D2', role: 'gpio', pwm: true },
+      { label: 'GPIO21', physicalPin: 22, alt: 'SDIO_D3', role: 'gpio', pwm: true },
+      { label: 'GPIO22', physicalPin: 23, alt: 'SPI_MISO', role: 'gpio', pwm: true },
+      { label: 'GPIO23', physicalPin: 24, alt: 'SPI_MOSI', role: 'gpio', pwm: true },
+      { label: 'GND2', physicalPin: 25, alt: '0V', role: 'gnd', railV: 0 },
+    ],
+    0.06,
+    0.94
+  ),
+];
+
+// 14. ESP32-S2 Mini (Xtensa LX7 USB-OTG)
+const ESP32_S2_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: '3V3', physicalPin: 1, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'RST', physicalPin: 2, alt: 'EN', role: 'reset' },
+      { label: 'GPIO1', physicalPin: 3, alt: 'ADC1_0', role: 'adc', pwm: true, adc: 0, dir: 'in' },
+      { label: 'GPIO2', physicalPin: 4, alt: 'ADC1_1', role: 'adc', pwm: true, adc: 1, dir: 'in' },
+      { label: 'GPIO3', physicalPin: 5, alt: 'ADC1_2', role: 'adc', pwm: true, adc: 2, dir: 'in' },
+      { label: 'GPIO4', physicalPin: 6, alt: 'ADC1_3', role: 'adc', pwm: true, adc: 3, dir: 'in' },
+      { label: 'GPIO5', physicalPin: 7, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO6', physicalPin: 8, alt: 'IO6', role: 'gpio', pwm: true },
+      { label: 'GPIO7', physicalPin: 9, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO8', physicalPin: 10, alt: 'IO8', role: 'gpio', pwm: true },
+      { label: 'GPIO9', physicalPin: 11, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO10', physicalPin: 12, alt: 'IO10', role: 'gpio', pwm: true },
+      { label: 'GPIO11', physicalPin: 13, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO12', physicalPin: 14, alt: 'IO12', role: 'gpio', pwm: true },
+      { label: 'GPIO13', physicalPin: 15, alt: 'IO13', role: 'gpio', pwm: true },
+      { label: 'GPIO14', physicalPin: 16, alt: 'IO14', role: 'gpio', pwm: true },
+    ],
+    0.06,
+    0.94
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: '5V', physicalPin: 17, alt: 'VBUS', role: 'power_in', railV: 5 },
+      { label: 'GND', physicalPin: 18, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'GPIO15', physicalPin: 19, alt: 'LED', role: 'led', pwm: true, dir: 'out' },
+      { label: 'GPIO16', physicalPin: 20, alt: 'IO16', role: 'gpio', pwm: true },
+      { label: 'GPIO17', physicalPin: 21, alt: 'DAC1', role: 'pwm', pwm: true },
+      { label: 'GPIO18', physicalPin: 22, alt: 'DAC2', role: 'pwm', pwm: true },
+      { label: 'GPIO33', physicalPin: 23, alt: 'SDA', role: 'gpio', pwm: true },
+      { label: 'GPIO34', physicalPin: 24, alt: 'SCL', role: 'gpio', pwm: true },
+      { label: 'GPIO35', physicalPin: 25, alt: 'MOSI', role: 'gpio', pwm: true },
+      { label: 'GPIO36', physicalPin: 26, alt: 'SCK', role: 'gpio', pwm: true },
+      { label: 'GPIO37', physicalPin: 27, alt: 'MISO', role: 'gpio', pwm: true },
+      { label: 'GPIO38', physicalPin: 28, alt: 'IO38', role: 'gpio', pwm: true },
+      { label: 'GPIO39', physicalPin: 29, alt: 'TCK', role: 'gpio' },
+      { label: 'GPIO40', physicalPin: 30, alt: 'TDO', role: 'gpio' },
+    ],
+    0.06,
+    0.94
+  ),
+];
+
+// 15. ESP32-CAM AI-Thinker (16-Pin Header + OV2640 Camera + Flash LED)
+const ESP32_CAM_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: '5V', physicalPin: 1, alt: 'VCC_IN', role: 'power_in', railV: 5 },
+      { label: 'GND', physicalPin: 2, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'GPIO12', physicalPin: 3, alt: 'HS2_D2', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'GPIO13', physicalPin: 4, alt: 'HS2_D3', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'GPIO15', physicalPin: 5, alt: 'HS2_CMD', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'GPIO14', physicalPin: 6, alt: 'HS2_CLK', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'GPIO2', physicalPin: 7, alt: 'HS2_D0', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO4', physicalPin: 8, alt: 'FLASH_LED', role: 'led', pwm: true, dir: 'out' },
+    ],
+    0.10,
+    0.92
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: '3V3', physicalPin: 9, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'GPIO16', physicalPin: 10, alt: 'U2RXD', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'GPIO0', physicalPin: 11, alt: 'BOOT', role: 'gpio' },
+      { label: 'GND2', physicalPin: 12, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'RST', physicalPin: 13, alt: 'RESET', role: 'reset' },
+      { label: 'GPIO3', physicalPin: 14, alt: 'U0RXD', role: 'gpio' },
+      { label: 'GPIO1', physicalPin: 15, alt: 'U0TXD', role: 'gpio', dir: 'out' },
+      { label: 'GND3', physicalPin: 16, alt: '0V', role: 'gnd', railV: 0 },
+    ],
+    0.10,
+    0.92
+  ),
+];
+
+// 16. Wemos D1 Mini (ESP8266EX 16-Pin Shield)
+const ESP8266_D1_MINI_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'RST', physicalPin: 1, alt: 'RESET', role: 'reset' },
+      { label: 'A0', physicalPin: 2, alt: 'ADC0', role: 'adc', adc: 0, dir: 'in' },
+      { label: 'D0', physicalPin: 3, alt: 'IO16', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D5', physicalPin: 4, alt: 'IO14/SCK', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D6', physicalPin: 5, alt: 'IO12/MISO', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D7', physicalPin: 6, alt: 'IO13/MOSI', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D8', physicalPin: 7, alt: 'IO15/SS', role: 'pwm', pwm: true, dir: 'out' },
+      { label: '3V3', physicalPin: 8, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+    ],
+    0.08,
+    0.92
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'TX', physicalPin: 9, alt: 'IO1', role: 'gpio' },
+      { label: 'RX', physicalPin: 10, alt: 'IO3', role: 'gpio' },
+      { label: 'D1', physicalPin: 11, alt: 'IO5/SCL', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D2', physicalPin: 12, alt: 'IO4/SDA', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D3', physicalPin: 13, alt: 'IO0', role: 'gpio', pwm: true },
+      { label: 'D4', physicalPin: 14, alt: 'IO2/LED', role: 'led', pwm: true, dir: 'out' },
+      { label: 'GND', physicalPin: 15, alt: '0V', role: 'gnd', railV: 0 },
+      { label: '5V', physicalPin: 16, alt: 'VBUS', role: 'power_in', railV: 5 },
+    ],
+    0.08,
+    0.92
+  ),
+];
+
+// 17. Arduino Leonardo (ATmega32U4 Native USB)
+const ARDUINO_LEONARDO_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'D13', physicalPin: 13, alt: 'LED', role: 'led', pwm: true, dir: 'out' },
+      { label: 'D12', physicalPin: 12, alt: 'A11', role: 'gpio' },
+      { label: 'D11', physicalPin: 11, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D10', physicalPin: 10, alt: 'PWM/A10', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D9', physicalPin: 9, alt: 'PWM/A9', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D8', physicalPin: 8, alt: 'A8', role: 'gpio' },
+      { label: 'D7', physicalPin: 7, alt: 'INT6', role: 'gpio' },
+      { label: 'D6', physicalPin: 6, alt: 'PWM/A7', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D5', physicalPin: 5, alt: 'PWM', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D4', physicalPin: 4, alt: 'A6', role: 'gpio', dir: 'in' },
+      { label: 'D3', physicalPin: 3, alt: 'SCL/PWM', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D2', physicalPin: 2, alt: 'SDA', role: 'gpio', dir: 'in' },
+      { label: 'D1', physicalPin: 1, alt: 'TX1', role: 'gpio' },
+      { label: 'D0', physicalPin: 0, alt: 'RX1', role: 'gpio' },
+    ],
+    0.16,
+    0.95
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'RESET', physicalPin: 20, alt: 'RST', role: 'reset' },
+      { label: '3V3', physicalPin: 21, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: '5V', physicalPin: 22, alt: '+5V', role: 'power_rail', railV: 5 },
+      { label: 'GND', physicalPin: 23, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'VIN', physicalPin: 24, alt: '7-12V', role: 'power_in', railV: 9 },
+      { label: 'A0', physicalPin: 14, alt: 'PF7', role: 'adc', adc: 0 },
+      { label: 'A1', physicalPin: 15, alt: 'PF6', role: 'adc', adc: 1 },
+      { label: 'A2', physicalPin: 16, alt: 'PF5', role: 'adc', adc: 2 },
+      { label: 'A3', physicalPin: 17, alt: 'PF4', role: 'adc', adc: 3 },
+      { label: 'A4', physicalPin: 18, alt: 'PF1', role: 'adc', adc: 4 },
+      { label: 'A5', physicalPin: 19, alt: 'PF0', role: 'adc', adc: 5 },
+    ],
+    0.20,
+    0.95
+  ),
+];
+
+// 18. Arduino Micro (ATmega32U4 Compact DIP)
+const ARDUINO_MICRO_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'D13', physicalPin: 1, alt: 'LED', role: 'led', pwm: true, dir: 'out' },
+      { label: '3V3', physicalPin: 2, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'A0', physicalPin: 3, alt: 'ADC0', role: 'adc', adc: 0, dir: 'in' },
+      { label: 'A1', physicalPin: 4, alt: 'ADC1', role: 'adc', adc: 1, dir: 'in' },
+      { label: 'A2', physicalPin: 5, alt: 'ADC2', role: 'adc', adc: 2 },
+      { label: 'A3', physicalPin: 6, alt: 'ADC3', role: 'adc', adc: 3 },
+      { label: 'A4', physicalPin: 7, alt: 'ADC4', role: 'adc', adc: 4 },
+      { label: 'A5', physicalPin: 8, alt: 'ADC5', role: 'adc', adc: 5 },
+      { label: 'D12', physicalPin: 9, alt: 'D12', role: 'gpio' },
+      { label: 'D11', physicalPin: 10, alt: 'PWM', role: 'pwm', pwm: true },
+      { label: '5V', physicalPin: 11, alt: '+5V', role: 'power_rail', railV: 5 },
+      { label: 'RST', physicalPin: 12, alt: 'RESET', role: 'reset' },
+      { label: 'GND2', physicalPin: 13, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'VIN', physicalPin: 14, alt: '7-12V', role: 'power_in', railV: 9 },
+    ],
+    0.06,
+    0.94
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'TX1', physicalPin: 15, alt: 'D1', role: 'gpio' },
+      { label: 'RX0', physicalPin: 16, alt: 'D0', role: 'gpio' },
+      { label: 'GND', physicalPin: 17, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'D2', physicalPin: 18, alt: 'SDA', role: 'gpio', dir: 'in' },
+      { label: 'D3', physicalPin: 19, alt: 'SCL/PWM', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D4', physicalPin: 20, alt: 'D4', role: 'gpio' },
+      { label: 'D5', physicalPin: 21, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D6', physicalPin: 22, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D7', physicalPin: 23, alt: 'D7', role: 'gpio' },
+      { label: 'D8', physicalPin: 24, alt: 'D8', role: 'gpio' },
+      { label: 'D9', physicalPin: 25, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D10', physicalPin: 26, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+    ],
+    0.06,
+    0.94
+  ),
+];
+
+// 19. Arduino Due (AT91SAM3X8E 32-Bit ARM Cortex-M3 + Dual DAC)
+const ARDUINO_DUE_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'D13', physicalPin: 13, alt: 'LED', role: 'led', pwm: true, dir: 'out' },
+      { label: 'D12', physicalPin: 12, alt: 'IO12', role: 'gpio', pwm: true },
+      { label: 'D11', physicalPin: 11, alt: 'PWM', role: 'pwm', pwm: true },
+      { label: 'D10', physicalPin: 10, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D9', physicalPin: 9, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D8', physicalPin: 8, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D7', physicalPin: 7, alt: 'PWM', role: 'gpio', pwm: true },
+      { label: 'D6', physicalPin: 6, alt: 'PWM', role: 'gpio', pwm: true },
+      { label: 'D5', physicalPin: 5, alt: 'PWM', role: 'gpio', pwm: true },
+      { label: 'D4', physicalPin: 4, alt: 'PWM', role: 'gpio', pwm: true },
+      { label: 'D3', physicalPin: 3, alt: 'PWM', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D2', physicalPin: 2, alt: 'PWM', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D1', physicalPin: 1, alt: 'TX0', role: 'gpio' },
+      { label: 'D0', physicalPin: 0, alt: 'RX0', role: 'gpio' },
+    ],
+    0.15,
+    0.85
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'RESET', physicalPin: 20, alt: 'RST', role: 'reset' },
+      { label: '3V3', physicalPin: 21, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: '5V', physicalPin: 22, alt: '+5V', role: 'power_rail', railV: 5 },
+      { label: 'GND', physicalPin: 23, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'VIN', physicalPin: 24, alt: '7-12V', role: 'power_in', railV: 9 },
+      { label: 'A0', physicalPin: 54, alt: 'ADC0', role: 'adc', adc: 0, dir: 'in' },
+      { label: 'A1', physicalPin: 55, alt: 'ADC1', role: 'adc', adc: 1, dir: 'in' },
+      { label: 'A2', physicalPin: 56, alt: 'ADC2', role: 'adc', adc: 2 },
+      { label: 'A3', physicalPin: 57, alt: 'ADC3', role: 'adc', adc: 3 },
+      { label: 'A4', physicalPin: 58, alt: 'ADC4', role: 'adc', adc: 4 },
+      { label: 'A5', physicalPin: 59, alt: 'ADC5', role: 'adc', adc: 5 },
+      { label: 'A6', physicalPin: 60, alt: 'ADC6', role: 'adc', adc: 6 },
+      { label: 'A7', physicalPin: 61, alt: 'ADC7', role: 'adc', adc: 7 },
+      { label: 'DAC0', physicalPin: 66, alt: 'DAC0', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'DAC1', physicalPin: 67, alt: 'DAC1', role: 'pwm', pwm: true },
+    ],
+    0.16,
+    0.86
+  ),
+  ...layoutEdgePins(
+    'right',
+    [
+      { label: 'D22', physicalPin: 22, alt: 'PB26', role: 'gpio' },
+      { label: 'D24', physicalPin: 24, alt: 'PA15', role: 'gpio' },
+      { label: 'D26', physicalPin: 26, alt: 'PD1', role: 'gpio' },
+      { label: 'D28', physicalPin: 28, alt: 'PD3', role: 'gpio' },
+    ],
+    0.18,
+    0.82
+  ),
+];
+
+// 20. Arduino Nano ESP32 (ESP32-S3 Nano Pinout)
+const ARDUINO_NANO_ESP32_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'D12', physicalPin: 1, alt: 'CIPO', role: 'gpio', pwm: true },
+      { label: 'D11', physicalPin: 2, alt: 'COPI', role: 'gpio', pwm: true },
+      { label: 'D10', physicalPin: 3, alt: 'CS/PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D9', physicalPin: 4, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D8', physicalPin: 5, alt: 'GPIO17', role: 'gpio', pwm: true },
+      { label: 'D7', physicalPin: 6, alt: 'GPIO10', role: 'gpio', pwm: true },
+      { label: 'D6', physicalPin: 7, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D5', physicalPin: 8, alt: 'PWM', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'D4', physicalPin: 9, alt: 'GPIO7', role: 'gpio', pwm: true },
+      { label: 'D3', physicalPin: 10, alt: 'GPIO6', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'D2', physicalPin: 11, alt: 'GPIO5', role: 'gpio', pwm: true, dir: 'in' },
+      { label: 'GND', physicalPin: 12, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'RST', physicalPin: 13, alt: 'RESET', role: 'reset' },
+    ],
+    0.07,
+    0.93
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'D13', physicalPin: 14, alt: 'LED/SCK', role: 'led', pwm: true, dir: 'out' },
+      { label: '3V3', physicalPin: 15, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'A0', physicalPin: 16, alt: 'ADC0', role: 'adc', pwm: true, adc: 0, dir: 'in' },
+      { label: 'A1', physicalPin: 17, alt: 'ADC1', role: 'adc', pwm: true, adc: 1, dir: 'in' },
+      { label: 'A2', physicalPin: 18, alt: 'ADC2', role: 'adc', pwm: true, adc: 2 },
+      { label: 'A3', physicalPin: 19, alt: 'ADC3', role: 'adc', pwm: true, adc: 3 },
+      { label: 'A4', physicalPin: 20, alt: 'SDA', role: 'adc', pwm: true, adc: 4 },
+      { label: 'A5', physicalPin: 21, alt: 'SCL', role: 'adc', pwm: true, adc: 5 },
+      { label: 'A6', physicalPin: 22, alt: 'ADC6', role: 'adc', pwm: true, adc: 6 },
+      { label: 'A7', physicalPin: 23, alt: 'ADC7', role: 'adc', pwm: true, adc: 7 },
+      { label: '5V', physicalPin: 24, alt: 'VBUS', role: 'power_rail', railV: 5 },
+      { label: 'GND2', physicalPin: 25, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'VIN', physicalPin: 26, alt: '6-21V', role: 'power_in', railV: 9 },
+    ],
+    0.07,
+    0.93
+  ),
+];
+
+// 21. STM32F411CEU6 Black Pill (40-Pin DIP Cortex-M4F 100MHz)
+const STM32_BLACKPILL_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'PB12', physicalPin: 1, alt: 'NSS2', role: 'gpio' },
+      { label: 'PB13', physicalPin: 2, alt: 'SCK2', role: 'gpio' },
+      { label: 'PB14', physicalPin: 3, alt: 'MISO2', role: 'gpio' },
+      { label: 'PB15', physicalPin: 4, alt: 'MOSI2', role: 'gpio' },
+      { label: 'PA8', physicalPin: 5, alt: 'TIM1_1', role: 'pwm', pwm: true },
+      { label: 'PA9', physicalPin: 6, alt: 'TX1', role: 'pwm', pwm: true },
+      { label: 'PA10', physicalPin: 7, alt: 'RX1', role: 'pwm', pwm: true },
+      { label: 'PA15', physicalPin: 8, alt: 'JTDI', role: 'gpio' },
+      { label: 'PB3', physicalPin: 9, alt: 'SWO', role: 'pwm', pwm: true },
+      { label: 'PB4', physicalPin: 10, alt: 'TIM3_1', role: 'pwm', pwm: true },
+      { label: 'PB5', physicalPin: 11, alt: 'TIM3_2', role: 'pwm', pwm: true },
+      { label: 'PB6', physicalPin: 12, alt: 'SCL1', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'PB7', physicalPin: 13, alt: 'SDA1', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'PB8', physicalPin: 14, alt: 'TIM4_3', role: 'pwm', pwm: true },
+      { label: 'PB9', physicalPin: 15, alt: 'TIM4_4', role: 'pwm', pwm: true },
+      { label: '5V', physicalPin: 16, alt: 'VBUS', role: 'power_in', railV: 5 },
+      { label: 'GND', physicalPin: 17, alt: '0V', role: 'gnd', railV: 0 },
+      { label: '3V3', physicalPin: 18, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+    ],
+    0.05,
+    0.95
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'VBAT', physicalPin: 19, alt: '3V_RTC', role: 'power_in', railV: 3.3 },
+      { label: 'PC13', physicalPin: 20, alt: 'LED', role: 'led', dir: 'out' },
+      { label: 'PA0', physicalPin: 21, alt: 'ADC0', role: 'adc', pwm: true, adc: 0, dir: 'in' },
+      { label: 'PA1', physicalPin: 22, alt: 'ADC1', role: 'adc', pwm: true, adc: 1, dir: 'in' },
+      { label: 'PA2', physicalPin: 23, alt: 'ADC2/TX2', role: 'adc', pwm: true, adc: 2, dir: 'in' },
+      { label: 'PA3', physicalPin: 24, alt: 'ADC3/RX2', role: 'adc', pwm: true, adc: 3, dir: 'in' },
+      { label: 'PA4', physicalPin: 25, alt: 'ADC4', role: 'adc', adc: 4 },
+      { label: 'PA5', physicalPin: 26, alt: 'ADC5/SCK', role: 'adc', adc: 5 },
+      { label: 'PA6', physicalPin: 27, alt: 'ADC6', role: 'adc', pwm: true, adc: 6 },
+      { label: 'PA7', physicalPin: 28, alt: 'ADC7', role: 'adc', pwm: true, adc: 7 },
+      { label: 'PB0', physicalPin: 29, alt: 'ADC8/TIM3', role: 'pwm', pwm: true, adc: 8, dir: 'out' },
+      { label: 'PB1', physicalPin: 30, alt: 'ADC9/TIM3', role: 'pwm', pwm: true, adc: 9, dir: 'out' },
+      { label: 'PB10', physicalPin: 31, alt: 'TIM2_3', role: 'gpio' },
+      { label: 'NRST', physicalPin: 32, alt: 'RESET', role: 'reset' },
+      { label: '3V3_B', physicalPin: 33, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'GND2', physicalPin: 34, alt: '0V', role: 'gnd', railV: 0 },
+    ],
+    0.05,
+    0.95
+  ),
+];
+
+// 22. STM32G431KB Nucleo-32 (30-Pin Motor Control Cortex-M4 170MHz)
+const STM32_NUCLEO_G431_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'PA9', physicalPin: 1, alt: 'TX1/D1', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'PA10', physicalPin: 2, alt: 'RX1/D0', role: 'gpio' },
+      { label: 'NRST', physicalPin: 3, alt: 'RESET', role: 'reset' },
+      { label: 'GND', physicalPin: 4, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'PA12', physicalPin: 5, alt: 'CAN_TX', role: 'gpio' },
+      { label: 'PB0', physicalPin: 6, alt: 'TIM3_3/D3', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'PB7', physicalPin: 7, alt: 'SDA/D4', role: 'pwm', pwm: true },
+      { label: 'PB6', physicalPin: 8, alt: 'SCL/D5', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'PB5', physicalPin: 9, alt: 'TIM3_2', role: 'gpio', pwm: true },
+      { label: 'PB4', physicalPin: 10, alt: 'TIM3_1', role: 'gpio', pwm: true },
+      { label: 'PB3', physicalPin: 11, alt: 'SWO', role: 'gpio' },
+      { label: 'PA8', physicalPin: 12, alt: 'TIM1_1/D9', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'PA11', physicalPin: 13, alt: 'CAN_RX', role: 'gpio' },
+    ],
+    0.10,
+    0.94
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'VIN', physicalPin: 14, alt: '7-12V', role: 'power_in', railV: 9 },
+      { label: 'GND2', physicalPin: 15, alt: '0V', role: 'gnd', railV: 0 },
+      { label: '5V', physicalPin: 16, alt: '+5V', role: 'power_rail', railV: 5 },
+      { label: '3V3', physicalPin: 17, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'PA0', physicalPin: 18, alt: 'ADC0/A0', role: 'adc', adc: 0, dir: 'in' },
+      { label: 'PA1', physicalPin: 19, alt: 'ADC1/A1', role: 'adc', adc: 1, dir: 'in' },
+      { label: 'PA2', physicalPin: 20, alt: 'ADC2/A7', role: 'adc', adc: 2, dir: 'in' },
+      { label: 'PA3', physicalPin: 21, alt: 'ADC3/A2', role: 'adc', adc: 3, dir: 'in' },
+      { label: 'PA4', physicalPin: 22, alt: 'DAC1/A3', role: 'adc', adc: 4 },
+      { label: 'PA5', physicalPin: 23, alt: 'ADC2/A4', role: 'adc', adc: 5 },
+      { label: 'PA6', physicalPin: 24, alt: 'ADC3/A5', role: 'adc', adc: 6 },
+      { label: 'PA7', physicalPin: 25, alt: 'TIM3_2', role: 'pwm', pwm: true },
+      { label: 'PB8', physicalPin: 26, alt: 'LD2_LED', role: 'led', pwm: true, dir: 'out' },
+    ],
+    0.10,
+    0.94
+  ),
+];
+
+// 23. STM32F407G-DISC1 Discovery (Dual-Header Cortex-M4F 168MHz + 4 LEDs)
+const STM32_DISCOVERY_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: '5V', physicalPin: 1, alt: '+5V', role: 'power_rail', railV: 5 },
+      { label: '3V3', physicalPin: 2, alt: 'VDD', role: 'power_rail', railV: 3.3 },
+      { label: 'GND', physicalPin: 3, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'NRST', physicalPin: 4, alt: 'RESET', role: 'reset' },
+      { label: 'PA0', physicalPin: 5, alt: 'B1_USER', role: 'adc', adc: 0, dir: 'in' },
+      { label: 'PA1', physicalPin: 6, alt: 'ADC1', role: 'adc', adc: 1, dir: 'in' },
+      { label: 'PA2', physicalPin: 7, alt: 'ADC2', role: 'adc', adc: 2, dir: 'in' },
+      { label: 'PA3', physicalPin: 8, alt: 'ADC3', role: 'adc', adc: 3, dir: 'in' },
+      { label: 'PA4', physicalPin: 9, alt: 'DAC1', role: 'adc', adc: 4 },
+      { label: 'PA5', physicalPin: 10, alt: 'SCK1', role: 'adc', adc: 5 },
+      { label: 'PA6', physicalPin: 11, alt: 'MISO1', role: 'adc', adc: 6 },
+      { label: 'PA7', physicalPin: 12, alt: 'MOSI1', role: 'adc', adc: 7 },
+      { label: 'PE0', physicalPin: 13, alt: 'INT1', role: 'gpio' },
+      { label: 'PE1', physicalPin: 14, alt: 'INT2', role: 'gpio' },
+    ],
+    0.18,
+    0.94
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'GND2', physicalPin: 15, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'PB0', physicalPin: 16, alt: 'ADC8', role: 'gpio', pwm: true },
+      { label: 'PB1', physicalPin: 17, alt: 'ADC9', role: 'gpio', pwm: true },
+      { label: 'PB6', physicalPin: 18, alt: 'SCL1', role: 'gpio', pwm: true },
+      { label: 'PB7', physicalPin: 19, alt: 'SDA1', role: 'gpio', pwm: true },
+      { label: 'PB10', physicalPin: 20, alt: 'TX3', role: 'gpio' },
+      { label: 'PB11', physicalPin: 21, alt: 'RX3', role: 'gpio' },
+      { label: 'PE2', physicalPin: 22, alt: 'TRACE', role: 'gpio' },
+      { label: 'PE3', physicalPin: 23, alt: 'CS_MEMS', role: 'gpio' },
+      { label: 'PD12', physicalPin: 24, alt: 'LD4_GRN', role: 'led', pwm: true, dir: 'out' },
+      { label: 'PD13', physicalPin: 25, alt: 'LD3_ORG', role: 'led', pwm: true, dir: 'out' },
+      { label: 'PD14', physicalPin: 26, alt: 'LD5_RED', role: 'led', pwm: true, dir: 'out' },
+      { label: 'PD15', physicalPin: 27, alt: 'LD6_BLU', role: 'led', pwm: true, dir: 'out' },
+    ],
+    0.18,
+    0.94
+  ),
+];
+
+// 24. STM32H743ZI Nucleo-144 (Cortex-M7 480MHz Flagship)
+const STM32_NUCLEO_H7_PINS: McuPinSpec[] = [
+  ...layoutEdgePins(
+    'top',
+    [
+      { label: 'PC13', physicalPin: 1, alt: 'B1_USER', role: 'gpio', dir: 'in' },
+      { label: 'PE9', physicalPin: 2, alt: 'TIM1_1', role: 'pwm', pwm: true, dir: 'out' },
+      { label: 'PE11', physicalPin: 3, alt: 'TIM1_2', role: 'pwm', pwm: true },
+      { label: 'PF13', physicalPin: 4, alt: 'D7', role: 'gpio' },
+      { label: 'PG0', physicalPin: 5, alt: 'FSMC', role: 'gpio' },
+      { label: 'PD12', physicalPin: 6, alt: 'TIM4_1', role: 'pwm', pwm: true },
+      { label: 'PD13', physicalPin: 7, alt: 'TIM4_2', role: 'pwm', pwm: true },
+      { label: 'PB8', physicalPin: 8, alt: 'SCL/D15', role: 'pwm', pwm: true },
+      { label: 'PB9', physicalPin: 9, alt: 'SDA/D14', role: 'pwm', pwm: true },
+      { label: 'PA5', physicalPin: 10, alt: 'D13', role: 'gpio' },
+      { label: 'PA6', physicalPin: 11, alt: 'D12', role: 'adc', adc: 6 },
+      { label: 'PA7', physicalPin: 12, alt: 'D11', role: 'adc', adc: 7 },
+      { label: 'PA3', physicalPin: 13, alt: 'ADC3/A0', role: 'adc', adc: 3, dir: 'in' },
+    ],
+    0.18,
+    0.94
+  ),
+  ...layoutEdgePins(
+    'bottom',
+    [
+      { label: 'VIN', physicalPin: 14, alt: '7-12V', role: 'power_in', railV: 9 },
+      { label: 'GND', physicalPin: 15, alt: '0V', role: 'gnd', railV: 0 },
+      { label: '5V', physicalPin: 16, alt: '+5V', role: 'power_rail', railV: 5 },
+      { label: '3V3', physicalPin: 17, alt: '3.3V', role: 'power_rail', railV: 3.3 },
+      { label: 'NRST', physicalPin: 18, alt: 'RESET', role: 'reset' },
+      { label: 'GND2', physicalPin: 19, alt: '0V', role: 'gnd', railV: 0 },
+      { label: 'PA0', physicalPin: 20, alt: 'ADC1', role: 'adc', adc: 0, dir: 'in' },
+      { label: 'PC0', physicalPin: 21, alt: 'ADC10/A1', role: 'adc', adc: 10, dir: 'in' },
+      { label: 'PC1', physicalPin: 22, alt: 'ADC11', role: 'adc', adc: 11 },
+      { label: 'PB1', physicalPin: 23, alt: 'ADC5', role: 'pwm', pwm: true },
+      { label: 'PB0', physicalPin: 24, alt: 'LD1_GRN', role: 'led', pwm: true, dir: 'out' },
+      { label: 'PB7', physicalPin: 25, alt: 'LD2_BLU', role: 'led', pwm: true, dir: 'out' },
+      { label: 'PB14', physicalPin: 26, alt: 'LD3_RED', role: 'led', pwm: true, dir: 'out' },
+    ],
+    0.18,
+    0.94
+  ),
+];
+
 export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
   esp32_devkit: finalizeBoardSpec({
     type: 'esp32_devkit',
@@ -986,6 +1569,306 @@ export const MCU_BOARD_SPECS: Record<McuBoardType, McuBoardSpec> = {
     defaultProgram:
       'GP14 = GP2\nGP15 = GP3\nGP16 = GP4 AND NOT GP26\nGP17 = TON(GP2, 1.5)\nGP25 = GP2 OR GP3 OR GP4',
     defaultFirmware: MCU_SKETCH_PRESETS.rpi_pico[0].code,
+  }),
+  esp32_c3: finalizeBoardSpec({
+    type: 'esp32_c3',
+    modelName: 'ESP32-C3 SuperMini (RISC-V)',
+    packageLabel: '16-Pin SuperMini · Wi-Fi/BLE5',
+    architecture: 'ESP32-C3 (RISC-V RV32IMC)',
+    clockMhz: 160,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [210, 102],
+    boardDimensions3D: { railW: 2.04, housingW: 1.88, housingH: 0.20, housingD: 0.94 },
+    pins: ESP32_C3_PINS,
+    inputPins: ['GPIO0', 'GPIO1', 'GPIO2', 'GPIO3'],
+    outputPins: ['GPIO4', 'GPIO5', 'GPIO6', 'GPIO7', 'GPIO8'],
+    ledPin: 'GPIO8',
+    pcbHex: '#18181B',
+    accentHex: '#38BDF8',
+    defaultProgram:
+      'GPIO4 = GPIO0\nGPIO5 = GPIO1\nGPIO6 = GPIO2 AND NOT GPIO3\nGPIO7 = TON(GPIO0, 1.5)\nGPIO8 = GPIO0 OR GPIO1',
+    defaultFirmware: MCU_SKETCH_PRESETS.esp32_c3[0].code,
+  }),
+  esp32_c6: finalizeBoardSpec({
+    type: 'esp32_c6',
+    modelName: 'ESP32-C6 DevKitC-1 (Wi-Fi 6 / Zigbee)',
+    packageLabel: '25-Pin DevKit · IEEE 802.15.4',
+    architecture: 'ESP32-C6 (RISC-V RV32IMC)',
+    clockMhz: 160,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [284, 134],
+    boardDimensions3D: { railW: 2.66, housingW: 2.48, housingH: 0.22, housingD: 1.24 },
+    pins: ESP32_C6_PINS,
+    inputPins: ['GPIO0', 'GPIO1', 'GPIO2', 'GPIO3'],
+    outputPins: ['GPIO4', 'GPIO5', 'GPIO6', 'GPIO7', 'GPIO8'],
+    ledPin: 'GPIO8',
+    pcbHex: '#0F172A',
+    accentHex: '#22D3EE',
+    defaultProgram:
+      'GPIO4 = GPIO0\nGPIO5 = GPIO1\nGPIO6 = GPIO2 AND NOT GPIO3\nGPIO7 = TON(GPIO0, 1.5)\nGPIO8 = GPIO0 OR GPIO1',
+    defaultFirmware: MCU_SKETCH_PRESETS.esp32_c6[0].code,
+  }),
+  esp32_s2: finalizeBoardSpec({
+    type: 'esp32_s2',
+    modelName: 'ESP32-S2 Mini (USB-OTG)',
+    packageLabel: '30-Pin Mini · Native USB',
+    architecture: 'Xtensa LX7 Single-Core',
+    clockMhz: 240,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [292, 132],
+    boardDimensions3D: { railW: 2.72, housingW: 2.54, housingH: 0.22, housingD: 1.22 },
+    pins: ESP32_S2_PINS,
+    inputPins: ['GPIO1', 'GPIO2', 'GPIO3', 'GPIO4'],
+    outputPins: ['GPIO5', 'GPIO7', 'GPIO9', 'GPIO11', 'GPIO15'],
+    ledPin: 'GPIO15',
+    pcbHex: '#311042',
+    accentHex: '#C084FC',
+    defaultProgram:
+      'GPIO5 = GPIO1\nGPIO7 = GPIO2\nGPIO9 = GPIO3 AND NOT GPIO4\nGPIO11 = TON(GPIO1, 1.5)\nGPIO15 = GPIO1 OR GPIO2',
+    defaultFirmware: MCU_SKETCH_PRESETS.esp32_s2[0].code,
+  }),
+  esp32_cam: finalizeBoardSpec({
+    type: 'esp32_cam',
+    modelName: 'ESP32-CAM AI-Thinker (OV2640)',
+    packageLabel: '16-Pin Camera + Flash LED',
+    architecture: 'Xtensa LX6 Dual-Core + PSRAM',
+    clockMhz: 240,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [236, 132],
+    boardDimensions3D: { railW: 2.26, housingW: 2.10, housingH: 0.24, housingD: 1.24 },
+    pins: ESP32_CAM_PINS,
+    inputPins: ['GPIO12', 'GPIO13', 'GPIO14', 'GPIO15'],
+    outputPins: ['GPIO2', 'GPIO4', 'GPIO16', 'GPIO1', 'GPIO4'],
+    ledPin: 'GPIO4',
+    pcbHex: '#111827',
+    accentHex: '#FBBF24',
+    defaultProgram:
+      'GPIO4 = GPIO12\nGPIO2 = GPIO13\nGPIO16 = GPIO14 AND NOT GPIO15\nGPIO1 = TON(GPIO12, 1.5)',
+    defaultFirmware: MCU_SKETCH_PRESETS.esp32_cam[0].code,
+  }),
+  esp8266_d1_mini: finalizeBoardSpec({
+    type: 'esp8266_d1_mini',
+    modelName: 'Wemos D1 Mini (ESP8266EX)',
+    packageLabel: '16-Pin Compact Wi-Fi Shield',
+    architecture: 'Tensilica L106 32-Bit',
+    clockMhz: 80,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [204, 114],
+    boardDimensions3D: { railW: 1.98, housingW: 1.82, housingH: 0.22, housingD: 1.04 },
+    pins: ESP8266_D1_MINI_PINS,
+    inputPins: ['D1', 'D2', 'D5', 'A0'],
+    outputPins: ['D6', 'D7', 'D8', 'D0', 'D4'],
+    ledPin: 'D4',
+    pcbHex: '#0F172A',
+    accentHex: '#38BDF8',
+    defaultProgram:
+      'D6 = D1\nD7 = D2\nD8 = D5 AND NOT A0\nD0 = TON(D1, 1.5)\nD4 = D1 OR D2',
+    defaultFirmware: MCU_SKETCH_PRESETS.esp8266_d1_mini[0].code,
+  }),
+  arduino_pro_mini: finalizeBoardSpec({
+    type: 'arduino_pro_mini',
+    modelName: 'Arduino Pro Mini 5V (ATmega328P)',
+    packageLabel: '30-Pin Ultra-Compact AVR',
+    architecture: 'AVR RISC 8-Bit',
+    clockMhz: 16,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    defaultSize: [256, 94],
+    boardDimensions3D: { railW: 2.42, housingW: 2.26, housingH: 0.18, housingD: 0.86 },
+    pins: ARDUINO_NANO_PINS,
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
+    ledPin: 'D13',
+    pcbHex: '#0369A1',
+    accentHex: '#38BDF8',
+    defaultProgram:
+      'D6 = D2\nD9 = D3\nD10 = A0 AND NOT A1\nD11 = TON(D2, 1.5)\nD13 = D2 OR D3',
+    defaultFirmware: MCU_SKETCH_PRESETS.arduino_pro_mini[0].code,
+  }),
+  arduino_leonardo: finalizeBoardSpec({
+    type: 'arduino_leonardo',
+    modelName: 'Arduino Leonardo (ATmega32U4)',
+    packageLabel: 'Uno Shield · Native USB HID',
+    architecture: 'AVR RISC 8-Bit (USB)',
+    clockMhz: 16,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    defaultSize: [304, 152],
+    boardDimensions3D: { railW: 2.94, housingW: 2.74, housingH: 0.24, housingD: 1.58 },
+    pins: ARDUINO_LEONARDO_PINS,
+    inputPins: ['D2', 'D3', 'D4', 'D5'],
+    outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
+    ledPin: 'D13',
+    pcbHex: '#0E7490',
+    accentHex: '#67E8F9',
+    defaultProgram:
+      'D6 = D2\nD9 = D3\nD10 = D4 AND NOT D5\nD11 = TON(D2, 1.5)\nD13 = D2 OR D3',
+    defaultFirmware: MCU_SKETCH_PRESETS.arduino_leonardo[0].code,
+  }),
+  arduino_micro: finalizeBoardSpec({
+    type: 'arduino_micro',
+    modelName: 'Arduino Micro (ATmega32U4)',
+    packageLabel: '26-Pin Breadboard USB HID',
+    architecture: 'AVR RISC 8-Bit (USB)',
+    clockMhz: 16,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    defaultSize: [264, 96],
+    boardDimensions3D: { railW: 2.50, housingW: 2.34, housingH: 0.20, housingD: 0.88 },
+    pins: ARDUINO_MICRO_PINS,
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D5', 'D6', 'D9', 'D10', 'D13'],
+    ledPin: 'D13',
+    pcbHex: '#0284C7',
+    accentHex: '#7DD3FC',
+    defaultProgram:
+      'D5 = D2\nD6 = D3\nD9 = A0 AND NOT A1\nD10 = TON(D2, 1.5)\nD13 = D2 OR D3',
+    defaultFirmware: MCU_SKETCH_PRESETS.arduino_micro[0].code,
+  }),
+  arduino_uno_r4: finalizeBoardSpec({
+    type: 'arduino_uno_r4',
+    modelName: 'Arduino Uno R4 WiFi (RA4M1)',
+    packageLabel: 'Uno R4 · 32-Bit + LED Matrix',
+    architecture: 'ARM Cortex-M4 + ESP32-S3',
+    clockMhz: 48,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    defaultSize: [308, 154],
+    boardDimensions3D: { railW: 2.94, housingW: 2.74, housingH: 0.24, housingD: 1.58 },
+    pins: ARDUINO_UNO_PINS,
+    inputPins: ['D2', 'D3', 'D4', 'A0'],
+    outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
+    ledPin: 'D13',
+    pcbHex: '#006669',
+    accentHex: '#5EEAD4',
+    defaultProgram:
+      'D6 = D2\nD9 = D3\nD10 = D4 AND NOT A0\nD11 = TON(D2, 1.5)\nD13 = D2 OR D3',
+    defaultFirmware: MCU_SKETCH_PRESETS.arduino_uno_r4[0].code,
+  }),
+  arduino_due: finalizeBoardSpec({
+    type: 'arduino_due',
+    modelName: 'Arduino Due (SAM3X8E 32-Bit)',
+    packageLabel: 'Extended 3.3V ARM Cortex-M3',
+    architecture: 'ARM Cortex-M3',
+    clockMhz: 84,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [360, 158],
+    boardDimensions3D: { railW: 3.52, housingW: 3.34, housingH: 0.24, housingD: 1.62 },
+    pins: ARDUINO_DUE_PINS,
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D8', 'D9', 'D10', 'DAC0', 'D13'],
+    ledPin: 'D13',
+    pcbHex: '#0F4C81',
+    accentHex: '#38BDF8',
+    defaultProgram:
+      'D8 = D2\nD9 = D3\nD10 = A0 AND NOT A1\nDAC0 = TON(D2, 1.5)\nD13 = D2 OR D3',
+    defaultFirmware: MCU_SKETCH_PRESETS.arduino_due[0].code,
+  }),
+  arduino_nano_esp32: finalizeBoardSpec({
+    type: 'arduino_nano_esp32',
+    modelName: 'Arduino Nano ESP32 (ESP32-S3)',
+    packageLabel: '26-Pin Nano IoT · Wi-Fi/BLE5',
+    architecture: 'Xtensa LX7 Dual-Core',
+    clockMhz: 240,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [272, 98],
+    boardDimensions3D: { railW: 2.58, housingW: 2.42, housingH: 0.20, housingD: 0.90 },
+    pins: ARDUINO_NANO_ESP32_PINS,
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D5', 'D6', 'D9', 'D10', 'D13'],
+    ledPin: 'D13',
+    pcbHex: '#007B83',
+    accentHex: '#2DD4BF',
+    defaultProgram:
+      'D5 = D2\nD6 = D3\nD9 = A0 AND NOT A1\nD10 = TON(D2, 1.5)\nD13 = D2 OR D3',
+    defaultFirmware: MCU_SKETCH_PRESETS.arduino_nano_esp32[0].code,
+  }),
+  stm32_blackpill: finalizeBoardSpec({
+    type: 'stm32_blackpill',
+    modelName: 'STM32F411 Black Pill (100MHz)',
+    packageLabel: '34-Pin DIP · USB-C Cortex-M4F',
+    architecture: 'ARM Cortex-M4F',
+    clockMhz: 100,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [340, 112],
+    boardDimensions3D: { railW: 3.16, housingW: 2.98, housingH: 0.20, housingD: 0.98 },
+    pins: STM32_BLACKPILL_PINS,
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PB0', 'PB1', 'PB6', 'PB7', 'PC13'],
+    ledPin: 'PC13',
+    pcbHex: '#18181B',
+    accentHex: '#38BDF8',
+    defaultProgram:
+      'PB0 = PA0\nPB1 = PA1\nPB6 = PA2 AND NOT PA3\nPB7 = TON(PA0, 1.5)\nPC13 = PA0 OR PA1',
+    defaultFirmware: MCU_SKETCH_PRESETS.stm32_blackpill[0].code,
+  }),
+  stm32_nucleo_g431: finalizeBoardSpec({
+    type: 'stm32_nucleo_g431',
+    modelName: 'STM32G431KB Nucleo-32',
+    packageLabel: 'Nucleo-32 · Motor/HRTIM 170MHz',
+    architecture: 'ARM Cortex-M4F',
+    clockMhz: 170,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [284, 128],
+    boardDimensions3D: { railW: 2.66, housingW: 2.48, housingH: 0.22, housingD: 1.18 },
+    pins: STM32_NUCLEO_G431_PINS,
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PA8', 'PA9', 'PB0', 'PB6', 'PB8'],
+    ledPin: 'PB8',
+    pcbHex: '#0F3D5E',
+    accentHex: '#22D3EE',
+    defaultProgram:
+      'PA8 = PA0\nPA9 = PA1\nPB0 = PA2 AND NOT PA3\nPB6 = TON(PA0, 1.5)\nPB8 = PA0 OR PA1',
+    defaultFirmware: MCU_SKETCH_PRESETS.stm32_nucleo_g431[0].code,
+  }),
+  stm32_discovery: finalizeBoardSpec({
+    type: 'stm32_discovery',
+    modelName: 'STM32F407G-DISC1 Discovery',
+    packageLabel: 'Discovery Kit · ST-LINK + 4 LEDs',
+    architecture: 'ARM Cortex-M4F',
+    clockMhz: 168,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [336, 168],
+    boardDimensions3D: { railW: 3.16, housingW: 2.98, housingH: 0.24, housingD: 1.72 },
+    pins: STM32_DISCOVERY_PINS,
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PD12', 'PD13', 'PD14', 'PD15', 'PD12'],
+    ledPin: 'PD12',
+    pcbHex: '#065F46',
+    accentHex: '#34D399',
+    defaultProgram:
+      'PD12 = PA0\nPD13 = PA1\nPD14 = PA2 AND NOT PA3\nPD15 = TON(PA0, 1.5)',
+    defaultFirmware: MCU_SKETCH_PRESETS.stm32_discovery[0].code,
+  }),
+  stm32_nucleo_h7: finalizeBoardSpec({
+    type: 'stm32_nucleo_h7',
+    modelName: 'STM32H743ZI Nucleo-144 (480MHz)',
+    packageLabel: 'Nucleo-144 · Cortex-M7 Ethernet',
+    architecture: 'ARM Cortex-M7F',
+    clockMhz: 480,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    defaultSize: [356, 178],
+    boardDimensions3D: { railW: 3.36, housingW: 3.18, housingH: 0.24, housingD: 1.86 },
+    pins: STM32_NUCLEO_H7_PINS,
+    inputPins: ['PC13', 'PA0', 'PA3', 'PC0'],
+    outputPins: ['PB0', 'PB7', 'PB14', 'PE9', 'PB0'],
+    ledPin: 'PB0',
+    pcbHex: '#0F3D5E',
+    accentHex: '#38BDF8',
+    defaultProgram:
+      'PB0 = PC13\nPB7 = PA0\nPB14 = PA3 AND NOT PC0\nPE9 = TON(PC13, 1.5)',
+    defaultFirmware: MCU_SKETCH_PRESETS.stm32_nucleo_h7[0].code,
   }),
 };
 

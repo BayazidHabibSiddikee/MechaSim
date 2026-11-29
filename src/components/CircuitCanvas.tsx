@@ -4,10 +4,13 @@ import {
   Cpu,
   FileCode2,
   Flame,
+  ImageDown,
   Layers,
+  Loader2,
   LocateFixed,
   Magnet,
   Maximize2,
+  Plus,
   RotateCcw,
   RotateCw,
   SlidersHorizontal,
@@ -18,6 +21,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { exportSvgElementToPng } from '../utils/exportPng';
 import {
   CircuitComponent,
   CircuitConnection,
@@ -33,10 +37,17 @@ import {
   WorldPort,
 } from '../types/circuit';
 import {
+  ComponentGeometry,
+  GroupHandleDir,
   MarqueeBounds,
+  computeGroupMinScale,
+  computeGroupScaleFromDrag,
+  computeGroupWorldBounds,
   computeMarqueeSelection,
   mergeMarqueeSelection,
   normalizeMarqueeBox,
+  rotateComponentGroup,
+  scaleComponentGroup,
 } from '../utils/marqueeSelection';
 import {
   INDUSTRIAL_SENSOR_TYPES,
@@ -60,6 +71,8 @@ import {
   buildManualOrthogonalPath,
   buildWireVisualTopology,
   findNearestPointOnConnections,
+  insertWireBendPoint,
+  removeWireBendPoint,
   snapCoord,
   snapPointToGrid,
 } from '../utils/wireRouter';
@@ -100,7 +113,9 @@ interface CircuitCanvasProps {
   gridSize?: GridSizePx;
   snapToGrid?: boolean;
   showPinLabels?: boolean;
+  circuitName?: string;
   svgRef: React.RefObject<SVGSVGElement | null>;
+  onExportPng?: () => void | Promise<void>;
   onZoomChange: (zoom: number, pan: Point) => void;
   onZoomIn?: () => void;
   onZoomOut?: () => void;
@@ -132,7 +147,23 @@ interface CircuitCanvasProps {
     oldRect: { x: number; y: number; w: number; h: number },
     newRect: { x: number; y: number; w: number; h: number }
   ) => void;
+  onTransformCompsLive?: (transforms: Record<string, ComponentGeometry>) => void;
+  onCommitCompsTransform?: (
+    origTransforms: Record<string, ComponentGeometry>,
+    nextTransforms: Record<string, ComponentGeometry>,
+    options?: {
+      statusMessage?: string;
+      mapWirePoint?: (pt: Point) => Point;
+    }
+  ) => void;
   onCreateWire: (from: WorldPort, to: WorldPort, options?: WireRouteOptions) => void;
+  onUpdateWireWaypointsLive?: (connId: string, waypoints: Point[] | undefined) => void;
+  onCommitWireWaypoints?: (
+    connId: string,
+    origWaypoints: Point[] | undefined,
+    nextWaypoints: Point[] | undefined,
+    statusMessage?: string
+  ) => void;
   onDeleteComp: (id: string) => void;
   onDeleteComps?: (ids: string[]) => void;
   onDeleteConn: (id: string) => void;
@@ -202,7 +233,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   gridSize = 20,
   snapToGrid = true,
   showPinLabels = true,
+  circuitName = 'circuit',
   svgRef,
+  onExportPng,
   onZoomChange,
   onZoomIn,
   onZoomOut,
@@ -226,7 +259,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onCommitMoves,
   onResizeCompLive,
   onCommitResize,
+  onTransformCompsLive,
+  onCommitCompsTransform,
   onCreateWire,
+  onUpdateWireWaypointsLive,
+  onCommitWireWaypoints,
   onDeleteComp,
   onDeleteComps,
   onDeleteConn,
@@ -256,6 +293,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   externalDragSymbol = null,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [exportingPng, setExportingPng] = useState(false);
   const [sensorEditorOpen, setSensorEditorOpen] = useState(false);
   const [heatLegendCollapsed, setHeatLegendCollapsed] = useState(false);
   const [heatTierFilter, setHeatTierFilter] = useState<HeatSeverity | null>(null);
@@ -267,6 +305,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     targetCompIds: string[];
     targetConnIds: string[];
     primaryCompId: string | null;
+    scenePt?: Point;
   } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const rightPanMovedRef = useRef(false);
@@ -281,6 +320,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       setHoveredHeatCompId(null);
     }
   }, [heatMapEnabled]);
+
+  const handleExportPngClick = useCallback(async () => {
+    if (exportingPng) return;
+    setExportingPng(true);
+    try {
+      if (onExportPng) {
+        await onExportPng();
+      } else if (svgRef.current) {
+        await exportSvgElementToPng(svgRef.current, circuitName);
+      }
+    } finally {
+      setExportingPng(false);
+    }
+  }, [circuitName, exportingPng, onExportPng, svgRef]);
 
   const heatAnalysis = useMemo(() => {
     if (!heatMapEnabled) {
@@ -520,11 +573,58 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     last: { x: number; y: number; w: number; h: number };
   } | null>(null);
 
+  // Multi-selection group resize & rotation box state
+  const groupResizeRef = useRef<{
+    active: boolean;
+    dir: GroupHandleDir;
+    origBounds: MarqueeBounds;
+    minScaleX: number;
+    minScaleY: number;
+    origComps: Record<string, ComponentGeometry>;
+    lastComps: Record<string, ComponentGeometry>;
+    anchor: Point;
+    scaleX: number;
+    scaleY: number;
+  } | null>(null);
+  const [groupScaleHud, setGroupScaleHud] = useState<{
+    scaleX: number;
+    scaleY: number;
+    anchor: Point;
+    bounds: MarqueeBounds;
+  } | null>(null);
+
+  const groupRotateRef = useRef<{
+    active: boolean;
+    pivot: Point;
+    origBounds: MarqueeBounds;
+    startClient: Point;
+    startAngleRad: number;
+    origComps: Record<string, ComponentGeometry>;
+    lastComps: Record<string, ComponentGeometry>;
+    lastSnappedDeg: number;
+  } | null>(null);
+  const [groupRotatePreview, setGroupRotatePreview] = useState<{
+    rawDeg: number;
+    snappedDeg: number;
+    pivot: Point;
+    origBounds: MarqueeBounds;
+  } | null>(null);
+
   // Scope wire probe drag & snap state
   const probeDragRef = useRef<{ active: boolean; probeId: string } | null>(null);
   const [probeSnapPreview, setProbeSnapPreview] = useState<{
     probeId: string;
     target: WireSnapTarget;
+  } | null>(null);
+
+  // Manual wire bend-point handle drag state
+  const wireBendDragRef = useRef<{
+    active: boolean;
+    connId: string;
+    index: number;
+    origWaypoints: Point[];
+    lastWaypoints: Point[];
+    moved: boolean;
   } | null>(null);
 
   const cancelWire = useCallback(() => {
@@ -572,6 +672,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return;
       }
       if (e.key === 'Escape') {
+        if (groupResizeRef.current?.active) {
+          e.stopImmediatePropagation();
+          const gr = groupResizeRef.current;
+          groupResizeRef.current = null;
+          setGroupScaleHud(null);
+          onTransformCompsLive?.(gr.origComps);
+          return;
+        }
+        if (groupRotateRef.current?.active) {
+          e.stopImmediatePropagation();
+          const rotSt = groupRotateRef.current;
+          groupRotateRef.current = null;
+          setGroupRotatePreview(null);
+          onTransformCompsLive?.(rotSt.origComps);
+          return;
+        }
+        if (wireBendDragRef.current?.active) {
+          e.stopImmediatePropagation();
+          const bd = wireBendDragRef.current;
+          wireBendDragRef.current = null;
+          setSnapGuide(null);
+          onUpdateWireWaypointsLive?.(bd.connId, bd.origWaypoints);
+          return;
+        }
         if (wireSessionRef.current) {
           e.stopImmediatePropagation();
           cancelWire();
@@ -588,7 +712,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [cancelWire, popLastWaypointOrCancel]);
+  }, [cancelWire, onTransformCompsLive, onUpdateWireWaypointsLive, popLastWaypointOrCancel]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -979,6 +1103,64 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
+    if (groupResizeRef.current?.active) {
+      const gr = groupResizeRef.current;
+      const targetPt =
+        snapToGrid && !e.altKey ? { x: snap(scenePt.x), y: snap(scenePt.y) } : scenePt;
+      const isCorner =
+        (gr.dir.includes('e') || gr.dir.includes('w')) &&
+        (gr.dir.includes('n') || gr.dir.includes('s'));
+      const uniform = isCorner ? !e.shiftKey : e.shiftKey;
+      const res = computeGroupScaleFromDrag(gr.origBounds, gr.dir, targetPt, {
+        uniform,
+        minScaleX: gr.minScaleX,
+        minScaleY: gr.minScaleY,
+        maxScale: 4,
+      });
+      const nextComps = scaleComponentGroup(gr.origComps, res.anchor, res.scaleX, res.scaleY);
+      gr.anchor = res.anchor;
+      gr.scaleX = res.scaleX;
+      gr.scaleY = res.scaleY;
+      gr.lastComps = nextComps;
+      setGroupScaleHud({
+        scaleX: res.scaleX,
+        scaleY: res.scaleY,
+        anchor: res.anchor,
+        bounds: res.nextBounds,
+      });
+      if (onTransformCompsLive) {
+        onTransformCompsLive(nextComps);
+      } else {
+        for (const [id, t] of Object.entries(nextComps)) {
+          onResizeCompLive(id, t.x, t.y, t.width, t.height);
+        }
+      }
+      return;
+    }
+
+    if (groupRotateRef.current?.active) {
+      const rotSt = groupRotateRef.current;
+      const curAngleRad = Math.atan2(scenePt.y - rotSt.pivot.y, scenePt.x - rotSt.pivot.x);
+      let rawDeg = ((curAngleRad - rotSt.startAngleRad) * 180) / Math.PI;
+      while (rawDeg > 180) rawDeg -= 360;
+      while (rawDeg < -180) rawDeg += 360;
+      const snappedRaw = Math.round(rawDeg / 90) * 90;
+      const snappedDeg = snappedRaw === 0 ? 0 : snappedRaw;
+      setGroupRotatePreview({
+        rawDeg,
+        snappedDeg,
+        pivot: rotSt.pivot,
+        origBounds: rotSt.origBounds,
+      });
+      if (snappedDeg !== rotSt.lastSnappedDeg) {
+        rotSt.lastSnappedDeg = snappedDeg;
+        const nextComps = rotateComponentGroup(rotSt.origComps, rotSt.pivot, snappedDeg);
+        rotSt.lastComps = nextComps;
+        onTransformCompsLive?.(nextComps);
+      }
+      return;
+    }
+
     if (resizeStateRef.current?.active) {
       const rs = resizeStateRef.current;
       const dxWorld = scenePt.x - rs.startScene.x;
@@ -1025,6 +1207,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (x !== rs.last.x || y !== rs.last.y || w !== rs.last.w || h !== rs.last.h) {
         rs.last = { x, y, w, h };
         onResizeCompLive(rs.compId, x, y, w, h);
+      }
+      return;
+    }
+
+    if (wireBendDragRef.current?.active) {
+      const bd = wireBendDragRef.current;
+      const nextPt =
+        snapToGrid && !e.altKey
+          ? snapPointToGrid(scenePt, gridSize, true)
+          : { x: Math.round(scenePt.x), y: Math.round(scenePt.y) };
+      const prevPt = bd.lastWaypoints[bd.index];
+      setSnapGuide(snapToGrid && !e.altKey ? nextPt : null);
+      if (!prevPt || prevPt.x !== nextPt.x || prevPt.y !== nextPt.y) {
+        const updated = bd.lastWaypoints.map((wp, idx) =>
+          idx === bd.index ? nextPt : wp
+        );
+        bd.lastWaypoints = updated;
+        bd.moved = true;
+        onUpdateWireWaypointsLive?.(bd.connId, updated);
       }
       return;
     }
@@ -1156,6 +1357,99 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (probeDragRef.current?.active) {
       probeDragRef.current = null;
       setProbeSnapPreview(null);
+      return;
+    }
+    if (groupResizeRef.current?.active) {
+      const gr = groupResizeRef.current;
+      groupResizeRef.current = null;
+      setGroupScaleHud(null);
+      try {
+        svgRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore release errors in synthetic environments
+      }
+      if (Math.abs(gr.scaleX - 1) > 0.001 || Math.abs(gr.scaleY - 1) > 0.001) {
+        const { anchor, scaleX, scaleY } = gr;
+        const label =
+          Math.abs(scaleX - scaleY) < 0.01
+            ? `${scaleX.toFixed(2)}×`
+            : `${scaleX.toFixed(2)}× × ${scaleY.toFixed(2)}×`;
+        const count = Object.keys(gr.origComps).length;
+        if (onCommitCompsTransform) {
+          onCommitCompsTransform(gr.origComps, gr.lastComps, {
+            statusMessage: `Scaled ${count} components (${label})`,
+            mapWirePoint: (p) => ({
+              x: anchor.x + (p.x - anchor.x) * scaleX,
+              y: anchor.y + (p.y - anchor.y) * scaleY,
+            }),
+          });
+        }
+      }
+      return;
+    }
+    if (groupRotateRef.current?.active) {
+      const rotSt = groupRotateRef.current;
+      groupRotateRef.current = null;
+      setGroupRotatePreview(null);
+      try {
+        svgRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore release errors in synthetic environments
+      }
+      const movedDist = Math.hypot(
+        e.clientX - rotSt.startClient.x,
+        e.clientY - rotSt.startClient.y
+      );
+      let finalDeg = rotSt.lastSnappedDeg;
+      let finalComps = rotSt.lastComps;
+      if (movedDist <= 4) {
+        finalDeg = e.shiftKey ? -90 : 90;
+        finalComps = rotateComponentGroup(rotSt.origComps, rotSt.pivot, finalDeg);
+      }
+      if (finalDeg !== 0) {
+        const rad = (finalDeg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const { pivot } = rotSt;
+        const count = Object.keys(rotSt.origComps).length;
+        const normDeg = ((finalDeg % 360) + 360) % 360;
+        const degLabel =
+          normDeg === 270 ? '90° CCW' : normDeg === 180 ? '180°' : '90° CW';
+        if (onCommitCompsTransform) {
+          onCommitCompsTransform(rotSt.origComps, finalComps, {
+            statusMessage: `Rotated group of ${count} components ${degLabel}`,
+            mapWirePoint: (p) => {
+              const dx = p.x - pivot.x;
+              const dy = p.y - pivot.y;
+              return {
+                x: pivot.x + dx * cos - dy * sin,
+                y: pivot.y + dx * sin + dy * cos,
+              };
+            },
+          });
+        } else {
+          onTransformCompsLive?.(finalComps);
+        }
+      }
+      return;
+    }
+    if (wireBendDragRef.current?.active) {
+      const bd = wireBendDragRef.current;
+      wireBendDragRef.current = null;
+      setSnapGuide(null);
+      try {
+        svgRef.current?.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore release errors in synthetic environments
+      }
+      if (bd.moved) {
+        onCommitWireWaypoints?.(
+          bd.connId,
+          bd.origWaypoints,
+          bd.lastWaypoints,
+          `Adjusted wire bend point #${bd.index + 1}`
+        );
+      }
       return;
     }
     if (resizeStateRef.current?.active) {
@@ -1300,6 +1594,102 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     };
   };
 
+  const handleGroupResizePointerDown = (
+    e: React.PointerEvent,
+    dir: GroupHandleDir,
+    bounds: MarqueeBounds,
+    groupComps: CircuitComponent[]
+  ) => {
+    if (e.button !== 0 || groupComps.length < 2) return;
+    e.stopPropagation();
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors in synthetic test environments
+    }
+    const origComps: Record<string, ComponentGeometry> = {};
+    for (const c of groupComps) {
+      origComps[c.id] = {
+        x: c.x,
+        y: c.y,
+        width: c.width,
+        height: c.height,
+        rotation: c.rotation || 0,
+      };
+    }
+    const { minScaleX, minScaleY } = computeGroupMinScale(groupComps);
+    groupResizeRef.current = {
+      active: true,
+      dir,
+      origBounds: { ...bounds },
+      minScaleX,
+      minScaleY,
+      origComps,
+      lastComps: origComps,
+      anchor: {
+        x: (bounds.minX + bounds.maxX) / 2,
+        y: (bounds.minY + bounds.maxY) / 2,
+      },
+      scaleX: 1,
+      scaleY: 1,
+    };
+    setGroupScaleHud({
+      scaleX: 1,
+      scaleY: 1,
+      anchor: {
+        x: (bounds.minX + bounds.maxX) / 2,
+        y: (bounds.minY + bounds.maxY) / 2,
+      },
+      bounds,
+    });
+  };
+
+  const handleGroupRotatePointerDown = (
+    e: React.PointerEvent,
+    bounds: MarqueeBounds,
+    groupComps: CircuitComponent[]
+  ) => {
+    if (e.button !== 0 || groupComps.length < 2) return;
+    e.stopPropagation();
+    try {
+      svgRef.current?.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors in synthetic test environments
+    }
+    const pivot = {
+      x: (bounds.minX + bounds.maxX) / 2,
+      y: (bounds.minY + bounds.maxY) / 2,
+    };
+    const scenePt = clientToScene(e.clientX, e.clientY);
+    const startAngleRad = Math.atan2(scenePt.y - pivot.y, scenePt.x - pivot.x);
+    const origComps: Record<string, ComponentGeometry> = {};
+    for (const c of groupComps) {
+      origComps[c.id] = {
+        x: c.x,
+        y: c.y,
+        width: c.width,
+        height: c.height,
+        rotation: c.rotation || 0,
+      };
+    }
+    groupRotateRef.current = {
+      active: true,
+      pivot,
+      origBounds: { ...bounds },
+      startClient: { x: e.clientX, y: e.clientY },
+      startAngleRad,
+      origComps,
+      lastComps: origComps,
+      lastSnappedDeg: 0,
+    };
+    setGroupRotatePreview({
+      rawDeg: 0,
+      snappedDeg: 0,
+      pivot,
+      origBounds: bounds,
+    });
+  };
+
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
@@ -1320,17 +1710,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       clientY: number,
       targetCompIds: string[],
       targetConnIds: string[],
-      primaryCompId: string | null
+      primaryCompId: string | null,
+      scenePt?: Point
     ) => {
       const rect = containerRef.current?.getBoundingClientRect();
       if (!rect) return;
       const menuW = 236;
-      const menuH = targetCompIds.length > 0 ? 270 : targetConnIds.length > 0 ? 140 : 120;
+      const menuH = targetCompIds.length > 0 ? 270 : targetConnIds.length > 0 ? 185 : 120;
       const rawX = clientX - rect.left;
       const rawY = clientY - rect.top;
       const x = Math.max(8, Math.min(rawX, Math.max(8, rect.width - menuW - 8)));
       const y = Math.max(8, Math.min(rawY, Math.max(8, rect.height - menuH - 8)));
-      setContextMenu({ x, y, targetCompIds, targetConnIds, primaryCompId });
+      setContextMenu({ x, y, targetCompIds, targetConnIds, primaryCompId, scenePt });
     },
     []
   );
@@ -1372,15 +1763,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (!inCurrentSelection) {
         applySelection([], [conn.id], []);
       }
+      const scenePt = clientToScene(e.clientX, e.clientY);
       openContextMenuAt(
         e.clientX,
         e.clientY,
         targetCompIds,
         targetConnIds,
-        targetCompIds[0] ?? null
+        targetCompIds[0] ?? null,
+        scenePt
       );
     },
-    [wireSession, activeCompIds, activeConnIds, applySelection, openContextMenuAt]
+    [wireSession, activeCompIds, activeConnIds, applySelection, clientToScene, openContextMenuAt]
   );
 
   const handleCanvasContextMenu = useCallback(
@@ -1400,6 +1793,63 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       );
     },
     [wireSession, activeCompIds, activeConnIds, selectedCompId, openContextMenuAt]
+  );
+
+  const handleAddWireBendAtPoint = useCallback(
+    (conn: CircuitConnection, scenePt: Point) => {
+      const res = insertWireBendPoint(conn, scenePt, gridSize, snapToGrid);
+      if (!res) return;
+      const origWaypoints = conn.waypoints?.length
+        ? conn.waypoints.map((p) => ({ ...p }))
+        : undefined;
+      applySelection([], [conn.id], []);
+      onCommitWireWaypoints?.(
+        conn.id,
+        origWaypoints,
+        res.waypoints,
+        `Added bend point on wire ${conn.from_port} → ${conn.to_port}`
+      );
+    },
+    [applySelection, gridSize, onCommitWireWaypoints, snapToGrid]
+  );
+
+  const handleRemoveWireBend = useCallback(
+    (conn: CircuitConnection, index: number) => {
+      if (!conn.waypoints || conn.waypoints.length === 0) return;
+      const origWaypoints = conn.waypoints.map((p) => ({ ...p }));
+      const nextWaypoints = removeWireBendPoint(conn.waypoints, index);
+      onCommitWireWaypoints?.(
+        conn.id,
+        origWaypoints,
+        nextWaypoints,
+        nextWaypoints ? 'Removed wire bend point' : 'Reset wire to automatic routing'
+      );
+    },
+    [onCommitWireWaypoints]
+  );
+
+  const handleResetWireBends = useCallback(
+    (conn: CircuitConnection) => {
+      if (!conn.waypoints || conn.waypoints.length === 0) return;
+      const origWaypoints = conn.waypoints.map((p) => ({ ...p }));
+      onCommitWireWaypoints?.(
+        conn.id,
+        origWaypoints,
+        undefined,
+        'Reset wire to automatic routing'
+      );
+    },
+    [onCommitWireWaypoints]
+  );
+
+  const handleWireDoubleClick = useCallback(
+    (e: React.MouseEvent, conn: CircuitConnection) => {
+      e.stopPropagation();
+      if (wireSession || (activeTool !== 'select' && activeTool !== 'wire')) return;
+      const scenePt = clientToScene(e.clientX, e.clientY);
+      handleAddWireBendAtPoint(conn, scenePt);
+    },
+    [activeTool, clientToScene, handleAddWireBendAtPoint, wireSession]
   );
 
   const rotateTargetComps = useCallback(
@@ -1538,6 +1988,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         selected: true,
         simMode,
         faultMessage: selectedConnFault,
+        customColor: selectedConn.color,
       })
     : null;
 
@@ -1571,6 +2022,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   }, [selectedWireSegments, marqueePreview]);
   const activeCompSet = useMemo(() => new Set(activeCompIds), [activeCompIds]);
   const activeConnSet = useMemo(() => new Set(activeConnIds), [activeConnIds]);
+
+  const selectedGroupComps = useMemo(() => {
+    if (activeCompIds.length <= 1 || marqueePreview) return [];
+    return components.filter((c) => activeCompSet.has(c.id));
+  }, [activeCompIds.length, marqueePreview, components, activeCompSet]);
+
+  const selectedGroupBounds = useMemo(
+    () => (selectedGroupComps.length > 1 ? computeGroupWorldBounds(selectedGroupComps) : null),
+    [selectedGroupComps]
+  );
 
   const externalDragScenePt = useMemo(() => {
     if (!externalDragSymbol) return null;
@@ -1721,6 +2182,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               selected: isSel || isMarqueeConn,
               simMode,
               faultMessage: faultMsg,
+              customColor: conn.color,
             });
             const isFault = visual.category === 'fault';
             const heatConn = heatMapEnabled ? heatAnalysis.connMap[conn.id] : undefined;
@@ -1766,13 +2228,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             })();
 
             return (
-              <g key={conn.id} onContextMenu={(e) => handleWireContextMenu(e, conn)}>
+              <g
+                key={conn.id}
+                data-conn-id={conn.id}
+                onContextMenu={(e) => handleWireContextMenu(e, conn)}
+              >
                 <path
                   d={d}
+                  data-testid={`wire-hit-${conn.id}`}
                   fill="none"
                   stroke="transparent"
                   strokeWidth={14}
                   className={wireSession || activeTool === 'wire' ? 'cursor-crosshair' : 'cursor-pointer'}
+                  onDoubleClick={(e) => handleWireDoubleClick(e, conn)}
                   onPointerEnter={() => setHoveredConnId(conn.id)}
                   onPointerLeave={() =>
                     setHoveredConnId((cur) => (cur === conn.id ? null : cur))
@@ -1879,6 +2347,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 )}
                 <path
                   d={d}
+                  data-testid={`wire-path-${conn.id}`}
+                  data-wire-color={conn.color ?? ''}
                   fill="none"
                   stroke={activeStrokeColor}
                   strokeWidth={
@@ -2549,6 +3019,208 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               );
             })}
 
+          {/* 5b. Unified Multi-Selection Group Resize & Rotation Box */}
+          {selectedGroupBounds && selectedGroupComps.length > 1 && !marqueePreview && (() => {
+            const visualBounds = groupRotatePreview?.origBounds ?? selectedGroupBounds;
+            const pad = 8;
+            const bx = visualBounds.minX - pad;
+            const by = visualBounds.minY - pad;
+            const bw = visualBounds.maxX - visualBounds.minX + pad * 2;
+            const bh = visualBounds.maxY - visualBounds.minY + pad * 2;
+            const midX = bx + bw / 2;
+            const midY = by + bh / 2;
+            const cornerSize = 8 / zoom;
+            const edgeSize = 7 / zoom;
+            const stemLen = 26 / zoom;
+            const rotateKnobR = 5.5 / zoom;
+            const rotTransform = groupRotatePreview
+              ? `rotate(${groupRotatePreview.rawDeg}, ${groupRotatePreview.pivot.x}, ${groupRotatePreview.pivot.y})`
+              : undefined;
+
+            const groupHandles: Array<{
+              dir: GroupHandleDir;
+              hx: number;
+              hy: number;
+              size: number;
+              cursor: string;
+              title: string;
+            }> = [
+              { dir: 'nw', hx: bx, hy: by, size: cornerSize, cursor: 'cursor-nwse-resize', title: 'Drag to scale group uniformly (Shift: free aspect)' },
+              { dir: 'n', hx: midX, hy: by, size: edgeSize, cursor: 'cursor-ns-resize', title: 'Drag to scale group vertically (Shift: uniform)' },
+              { dir: 'ne', hx: bx + bw, hy: by, size: cornerSize, cursor: 'cursor-nesw-resize', title: 'Drag to scale group uniformly (Shift: free aspect)' },
+              { dir: 'e', hx: bx + bw, hy: midY, size: edgeSize, cursor: 'cursor-ew-resize', title: 'Drag to scale group horizontally (Shift: uniform)' },
+              { dir: 'se', hx: bx + bw, hy: by + bh, size: cornerSize, cursor: 'cursor-nwse-resize', title: 'Drag to scale group uniformly (Shift: free aspect)' },
+              { dir: 's', hx: midX, hy: by + bh, size: edgeSize, cursor: 'cursor-ns-resize', title: 'Drag to scale group vertically (Shift: uniform)' },
+              { dir: 'sw', hx: bx, hy: by + bh, size: cornerSize, cursor: 'cursor-nesw-resize', title: 'Drag to scale group uniformly (Shift: free aspect)' },
+              { dir: 'w', hx: bx, hy: midY, size: edgeSize, cursor: 'cursor-ew-resize', title: 'Drag to scale group horizontally (Shift: uniform)' },
+            ];
+
+            return (
+              <g data-testid="group-transform-box">
+                <g transform={rotTransform}>
+                  <rect
+                    data-testid="group-transform-frame"
+                    x={bx}
+                    y={by}
+                    width={bw}
+                    height={bh}
+                    rx={2 / zoom}
+                    fill="rgba(2, 132, 199, 0.035)"
+                    stroke="#0284C7"
+                    strokeWidth={1.6 / zoom}
+                    strokeDasharray={`${6 / zoom} ${3 / zoom}`}
+                    pointerEvents="none"
+                  />
+
+                  {activeTool === 'select' && (
+                    <>
+                      {/* Top-Center Group Rotation Stem & Handle */}
+                      <line
+                        x1={midX}
+                        y1={by}
+                        x2={midX}
+                        y2={by - stemLen}
+                        stroke="#0284C7"
+                        strokeWidth={1.5 / zoom}
+                        pointerEvents="none"
+                      />
+                      <g
+                        data-testid="group-rotate-handle"
+                        className={groupRotatePreview ? 'cursor-grabbing' : 'cursor-grab'}
+                        onPointerDown={(e) =>
+                          handleGroupRotatePointerDown(e, selectedGroupBounds, selectedGroupComps)
+                        }
+                      >
+                        <title>Drag to rotate group around center (90° increments) · Click for 90° CW</title>
+                        <circle
+                          cx={midX}
+                          cy={by - stemLen}
+                          r={11 / zoom}
+                          fill="transparent"
+                        />
+                        <circle
+                          cx={midX}
+                          cy={by - stemLen}
+                          r={rotateKnobR}
+                          fill={groupRotatePreview ? '#0284C7' : '#FFFFFF'}
+                          stroke={groupRotatePreview ? '#FFFFFF' : '#0284C7'}
+                          strokeWidth={1.8 / zoom}
+                        />
+                        <circle
+                          cx={midX}
+                          cy={by - stemLen}
+                          r={1.8 / zoom}
+                          fill={groupRotatePreview ? '#FFFFFF' : '#0284C7'}
+                          pointerEvents="none"
+                        />
+                      </g>
+
+                      {/* 8 Corner & Edge Group Scaling Handles */}
+                      {groupHandles.map(({ dir, hx, hy, size, cursor, title }) => (
+                        <rect
+                          key={dir}
+                          data-testid={`group-resize-handle-${dir}`}
+                          x={hx - size / 2}
+                          y={hy - size / 2}
+                          width={size}
+                          height={size}
+                          rx={1.5 / zoom}
+                          fill="#0284C7"
+                          stroke="#FFFFFF"
+                          strokeWidth={1.5 / zoom}
+                          className={cursor}
+                          onPointerDown={(e) =>
+                            handleGroupResizePointerDown(
+                              e,
+                              dir,
+                              selectedGroupBounds,
+                              selectedGroupComps
+                            )
+                          }
+                        >
+                          <title>{title}</title>
+                        </rect>
+                      ))}
+                    </>
+                  )}
+                </g>
+
+                {/* Live Pivot Crosshair & Transform HUD Badge during active Scaling or Rotation */}
+                {(groupScaleHud || groupRotatePreview) && (() => {
+                  const pivotPt = groupRotatePreview
+                    ? groupRotatePreview.pivot
+                    : {
+                        x: (selectedGroupBounds.minX + selectedGroupBounds.maxX) / 2,
+                        y: (selectedGroupBounds.minY + selectedGroupBounds.maxY) / 2,
+                      };
+                  const hudText = groupRotatePreview
+                    ? `Rotate: ${groupRotatePreview.snappedDeg >= 0 ? `+${groupRotatePreview.snappedDeg}` : groupRotatePreview.snappedDeg}°`
+                    : groupScaleHud
+                      ? Math.abs(groupScaleHud.scaleX - groupScaleHud.scaleY) < 0.01
+                        ? `Scale: ${groupScaleHud.scaleX.toFixed(2)}×`
+                        : `Scale: ${groupScaleHud.scaleX.toFixed(2)}× · ${groupScaleHud.scaleY.toFixed(2)}×`
+                      : '';
+                  const hudW = Math.max(76, hudText.length * 6.4 + 14);
+                  const hudAnchorX = selectedGroupBounds.maxX + pad;
+                  const hudAnchorY = selectedGroupBounds.maxY + pad + 6 / zoom;
+                  return (
+                    <g pointerEvents="none">
+                      <line
+                        x1={pivotPt.x - 6 / zoom}
+                        y1={pivotPt.y}
+                        x2={pivotPt.x + 6 / zoom}
+                        y2={pivotPt.y}
+                        stroke="#0284C7"
+                        strokeWidth={1.3 / zoom}
+                      />
+                      <line
+                        x1={pivotPt.x}
+                        y1={pivotPt.y - 6 / zoom}
+                        x2={pivotPt.x}
+                        y2={pivotPt.y + 6 / zoom}
+                        stroke="#0284C7"
+                        strokeWidth={1.3 / zoom}
+                      />
+                      <circle
+                        cx={pivotPt.x}
+                        cy={pivotPt.y}
+                        r={2.5 / zoom}
+                        fill="#0284C7"
+                      />
+                      <g
+                        data-testid="group-transform-hud"
+                        transform={`translate(${hudAnchorX}, ${hudAnchorY}) scale(${1 / zoom})`}
+                      >
+                        <rect
+                          x={-hudW}
+                          y={0}
+                          width={hudW}
+                          height={18}
+                          rx={3}
+                          fill="#0F172A"
+                          fillOpacity={0.94}
+                          stroke="#0284C7"
+                          strokeWidth={1}
+                        />
+                        <text
+                          x={-hudW / 2}
+                          y={12}
+                          textAnchor="middle"
+                          fontSize={9.5}
+                          fontWeight={600}
+                          fontFamily="IBM Plex Mono, monospace"
+                          fill="#E0F2FE"
+                        >
+                          {hudText}
+                        </text>
+                      </g>
+                    </g>
+                  );
+                })()}
+              </g>
+            );
+          })()}
+
           {selectedComp && activeCompIds.length <= 1 && activeConnIds.length === 0 && !marqueePreview && (() => {
             const rot = selectedComp.rotation || 0;
             const cx = selectedComp.x + selectedComp.width / 2;
@@ -2594,6 +3266,79 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               </g>
             );
           })()}
+
+          {/* 5b. Selected Wire Manual Bend-Point Handles */}
+          {selectedConn &&
+            activeCompIds.length === 0 &&
+            activeConnIds.length <= 1 &&
+            !marqueePreview &&
+            !wireSession &&
+            selectedConn.waypoints &&
+            selectedConn.waypoints.length > 0 && (
+              <g data-testid="wire-bend-handles">
+                {selectedConn.waypoints.map((wp, idx) => {
+                  const handleR = 5.2 / zoom;
+                  const hitR = 11 / zoom;
+                  const strokeW = 1.8 / zoom;
+                  return (
+                    <g
+                      key={`bend_handle_${selectedConn.id}_${idx}`}
+                      data-testid={`wire-bend-handle-${idx}`}
+                      className="cursor-move"
+                      onPointerDown={(e) => {
+                        if (e.button !== 0 || spaceHeldRef.current) return;
+                        e.stopPropagation();
+                        if (e.altKey) {
+                          handleRemoveWireBend(selectedConn, idx);
+                          return;
+                        }
+                        try {
+                          svgRef.current?.setPointerCapture(e.pointerId);
+                        } catch {
+                          // Ignore capture errors in synthetic test environments
+                        }
+                        const cloned = selectedConn.waypoints!.map((p) => ({ ...p }));
+                        wireBendDragRef.current = {
+                          active: true,
+                          connId: selectedConn.id,
+                          index: idx,
+                          origWaypoints: cloned,
+                          lastWaypoints: cloned.map((p) => ({ ...p })),
+                          moved: false,
+                        };
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        handleRemoveWireBend(selectedConn, idx);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleRemoveWireBend(selectedConn, idx);
+                      }}
+                    >
+                      <title>{`Drag bend point #${idx + 1} to reroute wire · Alt+Click, Double-Click, or Right-Click to remove`}</title>
+                      <circle cx={wp.x} cy={wp.y} r={hitR} fill="transparent" />
+                      <circle
+                        cx={wp.x}
+                        cy={wp.y}
+                        r={handleR}
+                        fill="#FFFFFF"
+                        stroke="#0284C7"
+                        strokeWidth={strokeW}
+                      />
+                      <circle
+                        cx={wp.x}
+                        cy={wp.y}
+                        r={handleR * 0.4}
+                        fill="#0284C7"
+                        pointerEvents="none"
+                      />
+                    </g>
+                  );
+                })}
+              </g>
+            )}
 
           {/* 6. Active Marquee Selection Box */}
           {marqueeRect && (marqueeRect.w > 2 || marqueeRect.h > 2) && (() => {
@@ -2820,6 +3565,29 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         </div>
       )}
 
+      {/* CircuitCanvas Header Bar (top-right, keeps top-left marquee drag unobstructed) */}
+      <div
+        data-testid="circuit-canvas-header"
+        onPointerDown={(e) => e.stopPropagation()}
+        className="absolute top-3 right-3 z-20 flex items-center gap-1.5"
+      >
+        <button
+          type="button"
+          data-testid="export-png-btn"
+          onClick={handleExportPngClick}
+          disabled={exportingPng}
+          title="Export current schematic view as a high-resolution PNG image"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[11px] font-medium text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] hover:border-[var(--fs-accent-border)] shadow-lg transition-colors whitespace-nowrap cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+        >
+          {exportingPng ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--fs-accent-text)]" />
+          ) : (
+            <ImageDown className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+          )}
+          <span>{exportingPng ? 'Exporting...' : 'Export to PNG'}</span>
+        </button>
+      </div>
+
       {/* Contextual Quick Action Bar for Single Component */}
       {selectedComp && activeCompIds.length <= 1 && activeConnIds.length === 0 && !wireSession && (() => {
         const isSelectedSensor = SENSOR_TYPES.has(selectedComp.type);
@@ -2838,7 +3606,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return (
           <div
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[94%]"
+            className="absolute top-14 lg:top-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 max-w-[94%] lg:max-w-[calc(100%-340px)]"
           >
             <div className="flex items-center gap-1 px-2 py-1.5 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-xs text-[var(--fs-text-2)]">
               <span className="text-[11px] font-medium text-[var(--fs-text-2)] px-1.5 truncate max-w-[140px]">
@@ -3493,8 +4261,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       })()}
 
       {selectedConn && activeCompIds.length === 0 && activeConnIds.length <= 1 && !wireSession && (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-2.5 py-1.5 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-xs text-[var(--fs-text-2)]">
-          <span className="text-[11px] font-mono text-[var(--fs-text-2)]">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute top-14 lg:top-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-2.5 py-1.5 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-xs text-[var(--fs-text-2)] max-w-[94%] lg:max-w-[calc(100%-340px)] overflow-x-auto"
+        >
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--fs-text-2)]">
+            {selectedConn.color && (
+              <span
+                className="w-2.5 h-2.5 rounded-full border border-white/40 shrink-0"
+                style={{ backgroundColor: selectedConn.color }}
+                title={`Custom wire color: ${selectedConn.color.toUpperCase()}`}
+              />
+            )}
             Wire {selectedConn.from_port} → {selectedConn.to_port}
           </span>
           {selectedConnVisual?.telemetryText && (
@@ -3507,6 +4285,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 />
                 {selectedConnVisual.telemetryText}
               </span>
+            </>
+          )}
+          {selectedConn.waypoints && selectedConn.waypoints.length > 0 && (
+            <>
+              <div className="h-4 w-px bg-[var(--fs-border)]" />
+              <span className="text-[11px] font-mono tabular-nums text-[var(--fs-accent-text)] whitespace-nowrap">
+                {selectedConn.waypoints.length}{' '}
+                {selectedConn.waypoints.length === 1 ? 'bend' : 'bends'}
+              </span>
+              <button
+                type="button"
+                data-testid="reset-wire-bends-btn"
+                onClick={() => handleResetWireBends(selectedConn)}
+                title="Remove manual bend points and restore automatic routing"
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Route
+              </button>
             </>
           )}
           {onAddProbeOnConn && (
@@ -3741,7 +4538,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           <div
             data-testid="bulk-selection-bar"
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2.5 py-1.5 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-xs text-[var(--fs-text-2)] max-w-[94%] overflow-x-auto"
+            className="absolute top-14 lg:top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2.5 py-1.5 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-lg text-xs text-[var(--fs-text-2)] max-w-[94%] lg:max-w-[calc(100%-340px)] overflow-x-auto"
           >
             <span className="text-[11px] font-medium text-[var(--fs-text-2)] px-1 font-mono tabular-nums whitespace-nowrap shrink-0">
               {summaryParts.join(' · ')}
@@ -3922,23 +4719,59 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   </div>
                 )}
 
-                {singleConn && onAddProbeOnConn && (
+                {singleConn && (
                   <div className="py-1">
                     <button
                       type="button"
                       role="menuitem"
+                      data-testid="ctx-add-wire-bend"
                       onClick={() => {
-                        onAddProbeOnConn(
-                          singleConn.id,
-                          getPolylineMidpoint(singleConn.points) ?? { x: 200, y: 200 }
-                        );
+                        const targetPt =
+                          contextMenu.scenePt ??
+                          getPolylineMidpoint(singleConn.points) ??
+                          { x: 200, y: 200 };
+                        handleAddWireBendAtPoint(singleConn, targetPt);
                         setContextMenu(null);
                       }}
                       className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <LocateFixed className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      <span>Probe Wire</span>
+                      <Plus className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                      <span>Add Bend Point Here</span>
                     </button>
+
+                    {singleConn.waypoints && singleConn.waypoints.length > 0 && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="ctx-reset-wire-route"
+                        onClick={() => {
+                          handleResetWireBends(singleConn);
+                          setContextMenu(null);
+                        }}
+                        className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
+                        <span>Reset Auto-Route</span>
+                      </button>
+                    )}
+
+                    {onAddProbeOnConn && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          onAddProbeOnConn(
+                            singleConn.id,
+                            getPolylineMidpoint(singleConn.points) ?? { x: 200, y: 200 }
+                          );
+                          setContextMenu(null);
+                        }}
+                        className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <LocateFixed className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Probe Wire</span>
+                      </button>
+                    )}
                   </div>
                 )}
 

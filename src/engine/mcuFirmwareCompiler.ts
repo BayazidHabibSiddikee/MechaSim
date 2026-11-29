@@ -146,6 +146,73 @@ const RPI_PICO_GPIO_PINS = [
   'GP25', 'GP26', 'GP27', 'GP28',
 ] as const;
 
+const ESP32_C3_GPIO_PINS = [
+  'GPIO0', 'GPIO1', 'GPIO2', 'GPIO3', 'GPIO4', 'GPIO5', 'GPIO6', 'GPIO7',
+  'GPIO8', 'GPIO9', 'GPIO10', 'GPIO20', 'GPIO21',
+] as const;
+
+const ESP32_C6_GPIO_PINS = [
+  'GPIO0', 'GPIO1', 'GPIO2', 'GPIO3', 'GPIO4', 'GPIO5', 'GPIO6', 'GPIO7', 'GPIO8',
+  'GPIO10', 'GPIO11', 'GPIO15', 'GPIO16', 'GPIO17', 'GPIO18', 'GPIO19', 'GPIO20', 'GPIO21', 'GPIO22', 'GPIO23',
+] as const;
+
+const ESP32_S2_GPIO_PINS = [
+  'GPIO1', 'GPIO2', 'GPIO3', 'GPIO4', 'GPIO5', 'GPIO6', 'GPIO7', 'GPIO8', 'GPIO9', 'GPIO10',
+  'GPIO11', 'GPIO12', 'GPIO13', 'GPIO14', 'GPIO15', 'GPIO16', 'GPIO17', 'GPIO18',
+  'GPIO33', 'GPIO34', 'GPIO35', 'GPIO36', 'GPIO37', 'GPIO38', 'GPIO39', 'GPIO40',
+] as const;
+
+const ESP32_CAM_GPIO_PINS = [
+  'GPIO0', 'GPIO1', 'GPIO2', 'GPIO3', 'GPIO4', 'GPIO12', 'GPIO13', 'GPIO14', 'GPIO15', 'GPIO16',
+] as const;
+
+const ESP8266_D1_MINI_GPIO_PINS = [
+  'A0', 'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'RX', 'TX',
+] as const;
+
+const ARDUINO_LEONARDO_GPIO_PINS = [
+  'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13',
+  'A0', 'A1', 'A2', 'A3', 'A4', 'A5',
+] as const;
+
+const ARDUINO_MICRO_GPIO_PINS = [
+  'RX0', 'TX1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13',
+  'A0', 'A1', 'A2', 'A3', 'A4', 'A5',
+] as const;
+
+const ARDUINO_DUE_GPIO_PINS = [
+  'D0', 'D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13',
+  'D22', 'D24', 'D26', 'D28', 'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'DAC0', 'DAC1',
+] as const;
+
+const ARDUINO_NANO_ESP32_GPIO_PINS = [
+  'D2', 'D3', 'D4', 'D5', 'D6', 'D7', 'D8', 'D9', 'D10', 'D11', 'D12', 'D13',
+  'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7',
+] as const;
+
+const STM32_BLACKPILL_GPIO_PINS = [
+  'PA0', 'PA1', 'PA2', 'PA3', 'PA4', 'PA5', 'PA6', 'PA7', 'PA8', 'PA9', 'PA10', 'PA15',
+  'PB0', 'PB1', 'PB3', 'PB4', 'PB5', 'PB6', 'PB7', 'PB8', 'PB9', 'PB10', 'PB12', 'PB13', 'PB14', 'PB15',
+  'PC13',
+] as const;
+
+const STM32_NUCLEO_G431_GPIO_PINS = [
+  'PA0', 'PA1', 'PA2', 'PA3', 'PA4', 'PA5', 'PA6', 'PA7', 'PA8', 'PA9', 'PA10', 'PA11', 'PA12',
+  'PB0', 'PB3', 'PB4', 'PB5', 'PB6', 'PB7', 'PB8',
+] as const;
+
+const STM32_DISCOVERY_GPIO_PINS = [
+  'PA0', 'PA1', 'PA2', 'PA3', 'PA4', 'PA5', 'PA6', 'PA7',
+  'PB0', 'PB1', 'PB6', 'PB7', 'PB10', 'PB11',
+  'PD12', 'PD13', 'PD14', 'PD15',
+  'PE0', 'PE1', 'PE2', 'PE3',
+] as const;
+
+const STM32_NUCLEO_H7_GPIO_PINS = [
+  'PA0', 'PA3', 'PA5', 'PA6', 'PA7', 'PB0', 'PB1', 'PB7', 'PB8', 'PB9', 'PB14',
+  'PC0', 'PC1', 'PC13', 'PD12', 'PD13', 'PE9', 'PE11', 'PF13', 'PG0',
+] as const;
+
 export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
   mcu_arduino: {
     maxFlashBytes: 32256,
@@ -425,6 +492,284 @@ export const BOARD_PROFILES: Record<McuBoardType, BoardCompilerProfile> = {
       A1: 'GP27', ADC1: 'GP27',
       A2: 'GP28', ADC2: 'GP28',
       LED_BUILTIN: 'GP25',
+    }),
+  },
+  esp32_c3: {
+    maxFlashBytes: 4194304,
+    maxSramBytes: 409600,
+    baseRuntimeBytes: 18400,
+    baseSramBytes: 6400,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'GPIO8',
+    inputPins: ['GPIO0', 'GPIO1', 'GPIO2', 'GPIO3'],
+    outputPins: ['GPIO4', 'GPIO5', 'GPIO6', 'GPIO7', 'GPIO8'],
+    gpioPins: ESP32_C3_GPIO_PINS,
+    pinAliases: withIdentityAliases(ESP32_C3_GPIO_PINS, {
+      '0': 'GPIO0', '1': 'GPIO1', '2': 'GPIO2', '3': 'GPIO3', '4': 'GPIO4',
+      '5': 'GPIO5', '6': 'GPIO6', '7': 'GPIO7', '8': 'GPIO8', '9': 'GPIO9',
+      '10': 'GPIO10', '20': 'GPIO20', '21': 'GPIO21',
+      A0: 'GPIO0', A1: 'GPIO1', A2: 'GPIO2', A3: 'GPIO3',
+      SDA: 'GPIO8', SCL: 'GPIO9', RX: 'GPIO20', TX: 'GPIO21',
+      LED_BUILTIN: 'GPIO8',
+    }),
+  },
+  esp32_c6: {
+    maxFlashBytes: 8388608,
+    maxSramBytes: 524288,
+    baseRuntimeBytes: 21400,
+    baseSramBytes: 7200,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'GPIO8',
+    inputPins: ['GPIO0', 'GPIO1', 'GPIO2', 'GPIO3'],
+    outputPins: ['GPIO4', 'GPIO5', 'GPIO6', 'GPIO7', 'GPIO8'],
+    gpioPins: ESP32_C6_GPIO_PINS,
+    pinAliases: withIdentityAliases(ESP32_C6_GPIO_PINS, {
+      '0': 'GPIO0', '1': 'GPIO1', '2': 'GPIO2', '3': 'GPIO3', '4': 'GPIO4',
+      '5': 'GPIO5', '6': 'GPIO6', '7': 'GPIO7', '8': 'GPIO8',
+      '10': 'GPIO10', '11': 'GPIO11', '15': 'GPIO15', '16': 'GPIO16', '17': 'GPIO17',
+      '18': 'GPIO18', '19': 'GPIO19', '20': 'GPIO20', '21': 'GPIO21', '22': 'GPIO22', '23': 'GPIO23',
+      A0: 'GPIO0', A1: 'GPIO1', A2: 'GPIO2', A3: 'GPIO3',
+      SDA: 'GPIO6', SCL: 'GPIO7', TX: 'GPIO16', RX: 'GPIO17',
+      LED_BUILTIN: 'GPIO8', RGB_BUILTIN: 'GPIO8',
+    }),
+  },
+  esp32_s2: {
+    maxFlashBytes: 4194304,
+    maxSramBytes: 327680,
+    baseRuntimeBytes: 19600,
+    baseSramBytes: 6800,
+    adcMax: 8191,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'GPIO15',
+    inputPins: ['GPIO1', 'GPIO2', 'GPIO3', 'GPIO4'],
+    outputPins: ['GPIO5', 'GPIO7', 'GPIO9', 'GPIO11', 'GPIO15'],
+    gpioPins: ESP32_S2_GPIO_PINS,
+    pinAliases: withIdentityAliases(ESP32_S2_GPIO_PINS, {
+      '1': 'GPIO1', '2': 'GPIO2', '3': 'GPIO3', '4': 'GPIO4', '5': 'GPIO5',
+      '6': 'GPIO6', '7': 'GPIO7', '8': 'GPIO8', '9': 'GPIO9', '10': 'GPIO10',
+      '11': 'GPIO11', '12': 'GPIO12', '13': 'GPIO13', '14': 'GPIO14', '15': 'GPIO15',
+      '16': 'GPIO16', '17': 'GPIO17', '18': 'GPIO18', '33': 'GPIO33', '35': 'GPIO35',
+      A0: 'GPIO1', A1: 'GPIO2', DAC1: 'GPIO17', DAC2: 'GPIO18', LED_BUILTIN: 'GPIO15',
+    }),
+  },
+  esp32_cam: {
+    maxFlashBytes: 4194304,
+    maxSramBytes: 532480,
+    baseRuntimeBytes: 22400,
+    baseSramBytes: 8400,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'GPIO4',
+    inputPins: ['GPIO12', 'GPIO13', 'GPIO14', 'GPIO15'],
+    outputPins: ['GPIO2', 'GPIO4', 'GPIO16', 'GPIO1', 'GPIO4'],
+    gpioPins: ESP32_CAM_GPIO_PINS,
+    pinAliases: withIdentityAliases(ESP32_CAM_GPIO_PINS, {
+      '0': 'GPIO0', '1': 'GPIO1', '2': 'GPIO2', '3': 'GPIO3', '4': 'GPIO4',
+      '12': 'GPIO12', '13': 'GPIO13', '14': 'GPIO14', '15': 'GPIO15', '16': 'GPIO16',
+      FLASH_LED: 'GPIO4', LED_BUILTIN: 'GPIO4', TX: 'GPIO1', RX: 'GPIO3',
+    }),
+  },
+  esp8266_d1_mini: {
+    maxFlashBytes: 4194304,
+    maxSramBytes: 81920,
+    baseRuntimeBytes: 14200,
+    baseSramBytes: 3800,
+    adcMax: 1023,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'D4',
+    inputPins: ['D1', 'D2', 'D5', 'A0'],
+    outputPins: ['D6', 'D7', 'D8', 'D0', 'D4'],
+    gpioPins: ESP8266_D1_MINI_GPIO_PINS,
+    pinAliases: withIdentityAliases(ESP8266_D1_MINI_GPIO_PINS, {
+      '16': 'D0', '5': 'D1', '4': 'D2', '0': 'D3', '2': 'D4',
+      '14': 'D5', '12': 'D6', '13': 'D7', '15': 'D8',
+      SCL: 'D1', SDA: 'D2', LED_BUILTIN: 'D4',
+    }),
+  },
+  arduino_pro_mini: {
+    maxFlashBytes: 30720,
+    maxSramBytes: 2048,
+    baseRuntimeBytes: 1120,
+    baseSramBytes: 184,
+    adcMax: 1023,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
+    gpioPins: NANO_GPIO_PINS,
+    pinAliases: withIdentityAliases(NANO_GPIO_PINS, {
+      '0': 'RX0', '1': 'TX1', '2': 'D2', '3': 'D3', '4': 'D4', '5': 'D5',
+      '6': 'D6', '7': 'D7', '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      '14': 'A0', '15': 'A1', '16': 'A2', '17': 'A3', '18': 'A4', '19': 'A5',
+      SDA: 'A4', SCL: 'A5', LED_BUILTIN: 'D13',
+    }),
+  },
+  arduino_leonardo: {
+    maxFlashBytes: 28672,
+    maxSramBytes: 2560,
+    baseRuntimeBytes: 3480,
+    baseSramBytes: 260,
+    adcMax: 1023,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'D4', 'D5'],
+    outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
+    gpioPins: ARDUINO_LEONARDO_GPIO_PINS,
+    pinAliases: withIdentityAliases(ARDUINO_LEONARDO_GPIO_PINS, {
+      '0': 'D0', '1': 'D1', '2': 'D2', '3': 'D3', '4': 'D4', '5': 'D5',
+      '6': 'D6', '7': 'D7', '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      '18': 'A0', '19': 'A1', '20': 'A2', '21': 'A3', '22': 'A4', '23': 'A5',
+      SDA: 'D2', SCL: 'D3', LED_BUILTIN: 'D13',
+    }),
+  },
+  arduino_micro: {
+    maxFlashBytes: 28672,
+    maxSramBytes: 2560,
+    baseRuntimeBytes: 3480,
+    baseSramBytes: 260,
+    adcMax: 1023,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D5', 'D6', 'D9', 'D10', 'D13'],
+    gpioPins: ARDUINO_MICRO_GPIO_PINS,
+    pinAliases: withIdentityAliases(ARDUINO_MICRO_GPIO_PINS, {
+      '0': 'RX0', '1': 'TX1', '2': 'D2', '3': 'D3', '4': 'D4', '5': 'D5',
+      '6': 'D6', '7': 'D7', '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      SDA: 'D2', SCL: 'D3', LED_BUILTIN: 'D13',
+    }),
+  },
+  arduino_uno_r4: {
+    maxFlashBytes: 262144,
+    maxSramBytes: 32768,
+    baseRuntimeBytes: 8400,
+    baseSramBytes: 1280,
+    adcMax: 4095,
+    logicVoltage: 5,
+    logicHighThresholdV: 2.5,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'D4', 'A0'],
+    outputPins: ['D6', 'D9', 'D10', 'D11', 'D13'],
+    gpioPins: UNO_GPIO_PINS,
+    pinAliases: withIdentityAliases(UNO_GPIO_PINS, {
+      '0': 'D0', '1': 'D1', '2': 'D2', '3': 'D3', '4': 'D4', '5': 'D5',
+      '6': 'D6', '7': 'D7', '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      '14': 'A0', '15': 'A1', '16': 'A2', '17': 'A3', '18': 'A4', '19': 'A5',
+      SDA: 'A4', SCL: 'A5', DAC: 'A0', LED_BUILTIN: 'D13',
+    }),
+  },
+  arduino_due: {
+    maxFlashBytes: 524288,
+    maxSramBytes: 98304,
+    baseRuntimeBytes: 9200,
+    baseSramBytes: 1600,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D8', 'D9', 'D10', 'DAC0', 'D13'],
+    gpioPins: ARDUINO_DUE_GPIO_PINS,
+    pinAliases: withIdentityAliases(ARDUINO_DUE_GPIO_PINS, {
+      '0': 'D0', '1': 'D1', '2': 'D2', '3': 'D3', '4': 'D4', '5': 'D5',
+      '6': 'D6', '7': 'D7', '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      '22': 'D22', '24': 'D24', '26': 'D26', '28': 'D28',
+      LED_BUILTIN: 'D13',
+    }),
+  },
+  arduino_nano_esp32: {
+    maxFlashBytes: 16777216,
+    maxSramBytes: 524288,
+    baseRuntimeBytes: 21000,
+    baseSramBytes: 7200,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'D13',
+    inputPins: ['D2', 'D3', 'A0', 'A1'],
+    outputPins: ['D5', 'D6', 'D9', 'D10', 'D13'],
+    gpioPins: ARDUINO_NANO_ESP32_GPIO_PINS,
+    pinAliases: withIdentityAliases(ARDUINO_NANO_ESP32_GPIO_PINS, {
+      '2': 'D2', '3': 'D3', '4': 'D4', '5': 'D5', '6': 'D6', '7': 'D7',
+      '8': 'D8', '9': 'D9', '10': 'D10', '11': 'D11', '12': 'D12', '13': 'D13',
+      SDA: 'A4', SCL: 'A5', LED_BUILTIN: 'D13',
+    }),
+  },
+  stm32_blackpill: {
+    maxFlashBytes: 524288,
+    maxSramBytes: 131072,
+    baseRuntimeBytes: 4200,
+    baseSramBytes: 640,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'PC13',
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PB0', 'PB1', 'PB6', 'PB7', 'PC13'],
+    gpioPins: STM32_BLACKPILL_GPIO_PINS,
+    pinAliases: withIdentityAliases(STM32_BLACKPILL_GPIO_PINS, {
+      A0: 'PA0', A1: 'PA1', A2: 'PA2', A3: 'PA3', A4: 'PA4', A5: 'PA5', A6: 'PA6', A7: 'PA7',
+      SCL: 'PB6', SDA: 'PB7', LED_BUILTIN: 'PC13',
+    }),
+  },
+  stm32_nucleo_g431: {
+    maxFlashBytes: 131072,
+    maxSramBytes: 32768,
+    baseRuntimeBytes: 3900,
+    baseSramBytes: 580,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'PB8',
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PA8', 'PA9', 'PB0', 'PB6', 'PB8'],
+    gpioPins: STM32_NUCLEO_G431_GPIO_PINS,
+    pinAliases: withIdentityAliases(STM32_NUCLEO_G431_GPIO_PINS, {
+      A0: 'PA0', A1: 'PA1', A2: 'PA3', A3: 'PA4', A4: 'PA5', A5: 'PA6',
+      LD2: 'PB8', LED_BUILTIN: 'PB8',
+    }),
+  },
+  stm32_discovery: {
+    maxFlashBytes: 1048576,
+    maxSramBytes: 196608,
+    baseRuntimeBytes: 5600,
+    baseSramBytes: 1024,
+    adcMax: 4095,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'PD12',
+    inputPins: ['PA0', 'PA1', 'PA2', 'PA3'],
+    outputPins: ['PD12', 'PD13', 'PD14', 'PD15', 'PD12'],
+    gpioPins: STM32_DISCOVERY_GPIO_PINS,
+    pinAliases: withIdentityAliases(STM32_DISCOVERY_GPIO_PINS, {
+      USER_BTN: 'PA0', LED4: 'PD12', LED3: 'PD13', LED5: 'PD14', LED6: 'PD15',
+      LED_BUILTIN: 'PD12',
+    }),
+  },
+  stm32_nucleo_h7: {
+    maxFlashBytes: 2097152,
+    maxSramBytes: 1048576,
+    baseRuntimeBytes: 6800,
+    baseSramBytes: 1400,
+    adcMax: 65535,
+    logicVoltage: 3.3,
+    logicHighThresholdV: 1.8,
+    ledPin: 'PB0',
+    inputPins: ['PC13', 'PA0', 'PA3', 'PC0'],
+    outputPins: ['PB0', 'PB7', 'PB14', 'PE9', 'PB0'],
+    gpioPins: STM32_NUCLEO_H7_GPIO_PINS,
+    pinAliases: withIdentityAliases(STM32_NUCLEO_H7_GPIO_PINS, {
+      LD1: 'PB0', LD2: 'PB7', LD3: 'PB14', USER_BTN: 'PC13', LED_BUILTIN: 'PB0',
     }),
   },
 };
@@ -1080,6 +1425,367 @@ void loop() {
   int pwm = map(raw, 0, 4095, 0, 255);
   analogWrite(PB0, pwm);
   digitalWrite(PC13, pwm > 128);
+  delay(150);
+}`,
+    },
+  ],
+  esp32_c3: [
+    {
+      id: 'esp32c3_blink',
+      label: 'ESP32-C3 RISC-V GPIO Sequencer',
+      description: 'Reads GPIO0/GPIO1 and drives GPIO4/GPIO5/GPIO8 status LED',
+      filename: 'esp32_c3_ctrl.ino',
+      code: `// ESP32-C3 SuperMini (RISC-V RV32IMC @ 160MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO0, INPUT);
+  pinMode(GPIO1, INPUT);
+  pinMode(GPIO4, OUTPUT);
+  pinMode(GPIO5, OUTPUT);
+  pinMode(GPIO8, OUTPUT);
+  Serial.println("ESP32-C3 RISC-V Ready");
+}
+
+void loop() {
+  bool in0 = digitalRead(GPIO0);
+  bool in1 = digitalRead(GPIO1);
+  digitalWrite(GPIO4, in0);
+  digitalWrite(GPIO5, in1);
+  digitalWrite(GPIO8, in0 || in1);
+  delay(150);
+}`,
+    },
+  ],
+  esp32_c6: [
+    {
+      id: 'esp32c6_ctrl',
+      label: 'ESP32-C6 Wi-Fi 6 / Thread Controller',
+      description: 'Reads GPIO0/GPIO1 and drives GPIO4/GPIO5/GPIO8',
+      filename: 'esp32_c6_ctrl.ino',
+      code: `// ESP32-C6 DevKitC-1 (RISC-V Wi-Fi 6 + Zigbee)
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO0, INPUT);
+  pinMode(GPIO1, INPUT);
+  pinMode(GPIO4, OUTPUT);
+  pinMode(GPIO5, OUTPUT);
+  pinMode(GPIO8, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(GPIO4, digitalRead(GPIO0));
+  digitalWrite(GPIO5, digitalRead(GPIO1));
+  digitalWrite(GPIO8, digitalRead(GPIO0) || digitalRead(GPIO1));
+  delay(150);
+}`,
+    },
+  ],
+  esp32_s2: [
+    {
+      id: 'esp32s2_ctrl',
+      label: 'ESP32-S2 Mini USB-OTG Controller',
+      description: 'Reads GPIO1/GPIO2 and drives GPIO5/GPIO7/GPIO15 LED',
+      filename: 'esp32_s2_ctrl.ino',
+      code: `// ESP32-S2 Mini (Xtensa LX7 @ 240MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO1, INPUT);
+  pinMode(GPIO2, INPUT);
+  pinMode(GPIO5, OUTPUT);
+  pinMode(GPIO7, OUTPUT);
+  pinMode(GPIO15, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(GPIO5, digitalRead(GPIO1));
+  digitalWrite(GPIO7, digitalRead(GPIO2));
+  digitalWrite(GPIO15, digitalRead(GPIO1) || digitalRead(GPIO2));
+  delay(150);
+}`,
+    },
+  ],
+  esp32_cam: [
+    {
+      id: 'esp32cam_flash',
+      label: 'ESP32-CAM Trigger & Flash LED',
+      description: 'Triggers GPIO4 high-power flash LED from GPIO12/GPIO13',
+      filename: 'esp32_cam_trigger.ino',
+      code: `// ESP32-CAM AI-Thinker Trigger Flash
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO12, INPUT);
+  pinMode(GPIO13, INPUT);
+  pinMode(GPIO2, OUTPUT);
+  pinMode(GPIO4, OUTPUT);
+}
+
+void loop() {
+  bool cap = digitalRead(GPIO12);
+  digitalWrite(GPIO4, cap);
+  digitalWrite(GPIO2, digitalRead(GPIO13));
+  delay(150);
+}`,
+    },
+  ],
+  esp8266_d1_mini: [
+    {
+      id: 'd1mini_ctrl',
+      label: 'Wemos D1 Mini Relay Controller',
+      description: 'Reads D1/D2 and drives D6/D7 + D4 LED',
+      filename: 'd1_mini_ctrl.ino',
+      code: `// Wemos D1 Mini (ESP8266EX @ 80MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(D1, INPUT);
+  pinMode(D2, INPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D7, OUTPUT);
+  pinMode(D4, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(D6, digitalRead(D1));
+  digitalWrite(D7, digitalRead(D2));
+  digitalWrite(D4, digitalRead(D1) || digitalRead(D2));
+  delay(150);
+}`,
+    },
+  ],
+  arduino_pro_mini: [
+    {
+      id: 'promini_ctrl',
+      label: 'Pro Mini Compact Sequencer',
+      description: 'Mirrors D2/D3 onto D6/D9 and D13 LED',
+      filename: 'pro_mini_ctrl.ino',
+      code: `// Arduino Pro Mini 5V (ATmega328P)
+void setup() {
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(D6, digitalRead(D2));
+  digitalWrite(D9, digitalRead(D3));
+  digitalWrite(D13, digitalRead(D2) || digitalRead(D3));
+  delay(150);
+}`,
+    },
+  ],
+  arduino_leonardo: [
+    {
+      id: 'leonardo_hid',
+      label: 'Arduino Leonardo HID & Actuator',
+      description: 'Reads D2/D3 and drives D6/D9/D13 LED',
+      filename: 'leonardo_hid.ino',
+      code: `// Arduino Leonardo (ATmega32U4 Native USB)
+void setup() {
+  Serial.begin(115200);
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(D6, digitalRead(D2));
+  digitalWrite(D9, digitalRead(D3));
+  digitalWrite(D13, digitalRead(D2) || digitalRead(D3));
+  delay(150);
+}`,
+    },
+  ],
+  arduino_micro: [
+    {
+      id: 'micro_ctrl',
+      label: 'Arduino Micro Compact USB Controller',
+      description: 'Reads D2/D3 and drives D5/D6/D13 LED',
+      filename: 'arduino_micro.ino',
+      code: `// Arduino Micro (ATmega32U4)
+void setup() {
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D5, OUTPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(D5, digitalRead(D2));
+  digitalWrite(D6, digitalRead(D3));
+  digitalWrite(D13, digitalRead(D2) || digitalRead(D3));
+  delay(150);
+}`,
+    },
+  ],
+  arduino_uno_r4: [
+    {
+      id: 'unor4_ctrl',
+      label: 'Arduino Uno R4 WiFi (RA4M1 Cortex-M4)',
+      description: 'Drives D6/D9/D13 from D2/D3 with 48MHz 32-bit MCU',
+      filename: 'uno_r4_wifi.ino',
+      code: `// Arduino Uno R4 WiFi (Renesas RA4M1 Cortex-M4)
+void setup() {
+  Serial.begin(115200);
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(D6, digitalRead(D2));
+  digitalWrite(D9, digitalRead(D3));
+  digitalWrite(D13, digitalRead(D2) || digitalRead(D3));
+  delay(150);
+}`,
+    },
+  ],
+  arduino_due: [
+    {
+      id: 'due_ctrl',
+      label: 'Arduino Due (SAM3X8E 32-bit)',
+      description: 'Reads D2/D3 and drives D8/D9/D13 @ 3.3V',
+      filename: 'arduino_due.ino',
+      code: `// Arduino Due (AT91SAM3X8E Cortex-M3 @ 84MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(D8, digitalRead(D2));
+  digitalWrite(D9, digitalRead(D3));
+  digitalWrite(D13, digitalRead(D2) || digitalRead(D3));
+  delay(150);
+}`,
+    },
+  ],
+  arduino_nano_esp32: [
+    {
+      id: 'nano_esp32_ctrl',
+      label: 'Arduino Nano ESP32 IoT Controller',
+      description: 'Reads D2/D3 and drives D5/D6/D13 @ 240MHz',
+      filename: 'nano_esp32.ino',
+      code: `// Arduino Nano ESP32 (ESP32-S3)
+void setup() {
+  Serial.begin(115200);
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D5, OUTPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(D5, digitalRead(D2));
+  digitalWrite(D6, digitalRead(D3));
+  digitalWrite(D13, digitalRead(D2) || digitalRead(D3));
+  delay(150);
+}`,
+    },
+  ],
+  stm32_blackpill: [
+    {
+      id: 'blackpill_ctrl',
+      label: 'STM32F411 Black Pill Industrial IO',
+      description: 'Reads PA0/PA1 and drives PB0/PB1/PC13 LED @ 100MHz',
+      filename: 'blackpill_ctrl.cpp',
+      code: `// STM32F411CEU6 Black Pill (Cortex-M4F @ 100MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PC13, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(PB0, digitalRead(PA0));
+  digitalWrite(PB1, digitalRead(PA1));
+  digitalWrite(PC13, digitalRead(PA0) || digitalRead(PA1));
+  delay(150);
+}`,
+    },
+  ],
+  stm32_nucleo_g431: [
+    {
+      id: 'nucleo_g431_ctrl',
+      label: 'STM32G431KB Nucleo-32 Motor Control',
+      description: 'Reads PA0/PA1 and drives PA8/PB0/PB8 LED @ 170MHz',
+      filename: 'nucleo_g431.cpp',
+      code: `// STM32G431KB Nucleo-32 (Cortex-M4 @ 170MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PA8, OUTPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB8, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(PA8, digitalRead(PA0));
+  digitalWrite(PB0, digitalRead(PA1));
+  digitalWrite(PB8, digitalRead(PA0) || digitalRead(PA1));
+  delay(150);
+}`,
+    },
+  ],
+  stm32_discovery: [
+    {
+      id: 'stm32_disc_leds',
+      label: 'STM32F407 Discovery 4-LED Ring',
+      description: 'Drives PD12..PD15 user LEDs from PA0/PA1 inputs',
+      filename: 'discovery_f407.cpp',
+      code: `// STM32F407G-DISC1 Discovery (Cortex-M4 @ 168MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PD12, OUTPUT);
+  pinMode(PD13, OUTPUT);
+  pinMode(PD14, OUTPUT);
+  pinMode(PD15, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(PD12, digitalRead(PA0));
+  digitalWrite(PD13, digitalRead(PA1));
+  digitalWrite(PD14, digitalRead(PA0) && digitalRead(PA1));
+  delay(150);
+}`,
+    },
+  ],
+  stm32_nucleo_h7: [
+    {
+      id: 'nucleo_h7_ctrl',
+      label: 'STM32H743ZI Nucleo-144 High-Speed Loop',
+      description: 'Reads PC13/PA0 and drives PB0/PB7/PB14 LEDs @ 480MHz',
+      filename: 'nucleo_h743.cpp',
+      code: `// STM32H743ZI Nucleo-144 (Cortex-M7 @ 480MHz)
+void setup() {
+  Serial.begin(115200);
+  pinMode(PC13, INPUT);
+  pinMode(PA0, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB7, OUTPUT);
+  pinMode(PB14, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(PB0, digitalRead(PC13));
+  digitalWrite(PB7, digitalRead(PA0));
+  digitalWrite(PB14, digitalRead(PC13) || digitalRead(PA0));
   delay(150);
 }`,
     },
