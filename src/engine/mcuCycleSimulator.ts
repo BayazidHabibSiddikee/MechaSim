@@ -1084,6 +1084,54 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           state.statusFlags.T = true;
           return 0;
         }
+        if (fn.endsWith('.attach') && node.args.length >= 1) {
+          const objName = fn.slice(0, -'.attach'.length);
+          const pin = evalPinArg(node.args[0]);
+          if (pin) {
+            state.vars[`__servoPin_${objName}`] = pin;
+            state.pinModes[pin] = 'OUTPUT';
+          }
+          writeReg(24, 1);
+          return 0;
+        }
+        if (fn.endsWith('.write') && node.args.length >= 1) {
+          const objName = fn.slice(0, -'.write'.length);
+          const rawPin = state.vars[`__servoPin_${objName}`];
+          const pin = typeof rawPin === 'string' && rawPin ? rawPin : null;
+          const deg = Math.max(0, Math.min(180, toNum(evalExpr(node.args[0]))));
+          if (pin) {
+            state.analogOutputs[pin] = Number(((deg / 180) * profile.logicVoltage).toFixed(3));
+            state.outputs[pin] = deg > 0;
+            state.vars[`__servoAngle_${objName}`] = deg;
+            state.vars[`__servoPinDeg_${pin}`] = deg;
+          }
+          writeReg(24, Math.round(deg));
+          syncLogicFlags(deg);
+          return deg;
+        }
+        if (fn.endsWith('.read')) {
+          const objName = fn.slice(0, -'.read'.length);
+          const deg = toNum(state.vars[`__servoAngle_${objName}`] ?? 90);
+          writeReg(24, Math.round(deg));
+          return deg;
+        }
+        if (fn === 'tone' && node.args.length >= 1) {
+          const pin = evalPinArg(node.args[0]);
+          if (pin) {
+            state.pinModes[pin] = 'OUTPUT';
+            state.outputs[pin] = true;
+            state.analogOutputs[pin] = Number((profile.logicVoltage * 0.5).toFixed(3));
+          }
+          return 0;
+        }
+        if (fn === 'noTone' && node.args.length >= 1) {
+          const pin = evalPinArg(node.args[0]);
+          if (pin) {
+            state.outputs[pin] = false;
+            delete state.analogOutputs[pin];
+          }
+          return 0;
+        }
         return 0;
       }
     }

@@ -48,6 +48,7 @@ interface SettingsModalProps {
   settings: WorkspaceSettings;
   gridSize: GridSizePx;
   snapToGrid: boolean;
+  showPinLabels?: boolean;
   graphOpen: boolean;
   soundEnabled: boolean;
   project: FluidSimProject;
@@ -56,6 +57,7 @@ interface SettingsModalProps {
   onUpdateSettings: (updater: (prev: WorkspaceSettings) => WorkspaceSettings) => void;
   onGridSizeChange: (size: GridSizePx) => void;
   onToggleSnapToGrid: () => void;
+  onTogglePinLabels?: () => void;
   onToggleGraph: () => void;
   onToggleSound: () => void;
   onSaveCircuitFile: () => void;
@@ -72,6 +74,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   gridSize,
   snapToGrid,
+  showPinLabels = true,
   graphOpen,
   soundEnabled,
   project,
@@ -80,6 +83,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onUpdateSettings,
   onGridSizeChange,
   onToggleSnapToGrid,
+  onTogglePinLabels,
   onToggleGraph,
   onToggleSound,
   onSaveCircuitFile,
@@ -323,6 +327,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       }));
                     }}
                   />
+
+                  {onTogglePinLabels && (
+                    <ToggleRow
+                      title="Component Pin Labels (L)"
+                      subtitle="Show port names (P, T, 1, 2) near connection pins"
+                      checked={Boolean(showPinLabels)}
+                      onToggle={onTogglePinLabels}
+                    />
+                  )}
 
                   <ToggleRow
                     title="Telemetry Oscilloscope"

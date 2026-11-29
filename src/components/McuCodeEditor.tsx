@@ -8,6 +8,7 @@ interface McuCodeEditorProps {
   errors?: McuFirmwareDiagnostic[];
   onVerifyShortcut?: () => void;
   onFlashShortcut?: () => void;
+  onFormatShortcut?: () => void;
   readOnly?: boolean;
   languageLabel?: string;
 }
@@ -28,6 +29,13 @@ const C_KEYWORDS = new Set([
   'boolean',
   'char',
   'byte',
+  'uint8_t',
+  'uint16_t',
+  'uint32_t',
+  'size_t',
+  'String',
+  'Servo',
+  'LiquidCrystal',
   'const',
   'static',
   'if',
@@ -44,6 +52,13 @@ const C_KEYWORDS = new Set([
   'INPUT',
   'INPUT_PULLUP',
   'OUTPUT',
+  'LED_BUILTIN',
+  'A0',
+  'A1',
+  'A2',
+  'A3',
+  'A4',
+  'A5',
 ]);
 
 const ARDUINO_APIS = new Set([
@@ -57,6 +72,15 @@ const ARDUINO_APIS = new Set([
   'ledcWrite',
   'ledcSetup',
   'ledcAttachPin',
+  'attach',
+  'write',
+  'read',
+  'tone',
+  'noTone',
+  'pulseIn',
+  'shiftOut',
+  'attachInterrupt',
+  'digitalPinToInterrupt',
   'delay',
   'delayMicroseconds',
   'millis',
@@ -67,6 +91,9 @@ const ARDUINO_APIS = new Set([
   'max',
   'abs',
   'Serial',
+  'EEPROM',
+  'update',
+  'length',
   'begin',
   'print',
   'println',
@@ -117,6 +144,7 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
   errors = [],
   onVerifyShortcut,
   onFlashShortcut,
+  onFormatShortcut,
   readOnly = false,
   languageLabel = 'Arduino C++',
 }) => {
@@ -172,6 +200,11 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       onFlashShortcut?.();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 't') {
+      e.preventDefault();
+      onFormatShortcut?.();
       return;
     }
     if (readOnly) return;
@@ -310,7 +343,7 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
         <div className="flex items-center gap-3 text-slate-500">
           <span>{languageLabel}</span>
           <span className="text-slate-700" aria-hidden="true">·</span>
-          <span className="hidden sm:inline">Ctrl+B Verify · Ctrl+S Flash Sim</span>
+          <span className="hidden sm:inline">Ctrl+T Format · Ctrl+B Verify · Ctrl+S Upload</span>
         </div>
       </div>
     </div>

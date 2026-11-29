@@ -109,9 +109,9 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
       : phase === 'Success'
         ? 'bg-emerald-500'
         : phase === 'Validating'
-          ? 'bg-amber-400 animate-pulse'
+          ? 'bg-amber-400'
           : phase === 'Uploading'
-            ? 'bg-gradient-to-r from-sky-500 to-cyan-400'
+            ? 'bg-gradient-to-r from-[#00979D] to-cyan-400'
             : 'bg-slate-600/40';
 
   const statusBadgeClass =
@@ -152,7 +152,7 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
           <span
             className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold shrink-0 ${statusBadgeClass}`}
           >
-            {phase === 'Validating' && <ShieldCheck className="w-3 h-3 animate-pulse" />}
+            {phase === 'Validating' && <ShieldCheck className="w-3 h-3" />}
             {phase === 'Uploading' && <Loader2 className="w-3 h-3 animate-spin" />}
             {phase === 'Success' && <CheckCircle2 className="w-3 h-3" />}
             {phase === 'Error' && <AlertCircle className="w-3 h-3" />}
@@ -227,7 +227,7 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
           ) : (
             <ShieldCheck
               className={`w-3 h-3 shrink-0 ${
-                stepValidatingState === 'active' ? 'animate-pulse text-amber-300' : ''
+                stepValidatingState === 'active' ? 'text-amber-300' : ''
               }`}
             />
           )}

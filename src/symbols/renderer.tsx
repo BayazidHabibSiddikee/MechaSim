@@ -2645,6 +2645,489 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
+  // ---------- PROTEUS LOGIC, SEMICONDUCTORS, MOTORS & DISPLAYS ----------
+  if (type === 'logic_state') {
+    const high = Boolean(properties?.actuated);
+    const highV = Number(properties?.high_v ?? 5);
+    const bx = 6;
+    const bw = w - 20;
+    const by = 6;
+    const bh = h - 12;
+    return (
+      <g>
+        <line x1={bx + bw} y1={cy} x2={w} y2={cy} stroke={high ? '#EF4444' : stroke} strokeWidth={sw} />
+        <rect
+          x={bx}
+          y={by}
+          width={bw}
+          height={bh}
+          rx={5}
+          fill={high ? '#FEE2E2' : '#F1F5F9'}
+          stroke={high ? '#DC2626' : stroke}
+          strokeWidth={sw}
+        />
+        <rect
+          x={bx + 4}
+          y={by + 4}
+          width={bw - 8}
+          height={bh - 8}
+          rx={3}
+          fill={high ? '#DC2626' : '#334155'}
+        />
+        <text
+          x={bx + bw / 2}
+          y={cy + 6}
+          textAnchor="middle"
+          fontSize={16}
+          fontWeight={800}
+          fontFamily="IBM Plex Mono, monospace"
+          fill="#FFFFFF"
+        >
+          {high ? '1' : '0'}
+        </text>
+        {!thumbnail && (
+          <text
+            x={bx + bw + 6}
+            y={cy - 5}
+            textAnchor="middle"
+            fontSize={7}
+            fontWeight={700}
+            fontFamily="IBM Plex Mono, monospace"
+            fill={high ? '#DC2626' : '#64748B'}
+          >
+            {high ? `${highV}V` : '0V'}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'logic_probe') {
+    const isHi = Boolean(simState?.logicOut);
+    const isFloating = simState ? Boolean(simState.open) : true;
+    const labelChar = isFloating ? '?' : isHi ? '1' : '0';
+    const boxFill = isFloating ? '#334155' : isHi ? '#DC2626' : '#0284C7';
+    const boxStroke = isFloating ? '#64748B' : isHi ? '#EF4444' : '#38BDF8';
+    const bx = 14;
+    const bw = w - 20;
+    const by = 6;
+    const bh = h - 12;
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={bx} y2={cy} stroke={boxStroke} strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={5} fill={boxFill} stroke={boxStroke} strokeWidth={sw} />
+        <text
+          x={bx + bw / 2}
+          y={cy + 6}
+          textAnchor="middle"
+          fontSize={17}
+          fontWeight={800}
+          fontFamily="IBM Plex Mono, monospace"
+          fill="#FFFFFF"
+        >
+          {labelChar}
+        </text>
+      </g>
+    );
+  }
+
+  if (type === 'clock_generator') {
+    const running = properties?.running !== false;
+    const high = Boolean(simState?.logicOut);
+    const freqHz = Number(properties?.freq_hz ?? 2);
+    const bx = 6;
+    const bw = w - 20;
+    const by = 6;
+    const bh = h - 12;
+    return (
+      <g>
+        <line x1={bx + bw} y1={cy} x2={w} y2={cy} stroke={high ? '#10B981' : stroke} strokeWidth={sw} />
+        <rect
+          x={bx}
+          y={by}
+          width={bw}
+          height={bh}
+          rx={4}
+          fill="#0F172A"
+          stroke={high ? '#10B981' : stroke}
+          strokeWidth={sw}
+        />
+        <polyline
+          points={`${bx + 8},${cy + 5} ${bx + 15},${cy + 5} ${bx + 15},${cy - 7} ${bx + 26},${cy - 7} ${bx + 26},${cy + 5} ${bx + 36},${cy + 5} ${bx + 36},${cy - 7} ${bx + 47},${cy - 7} ${bx + 47},${cy + 5} ${bx + 54},${cy + 5}`}
+          fill="none"
+          stroke={high ? '#34D399' : running ? '#38BDF8' : '#64748B'}
+          strokeWidth={1.8}
+          strokeLinejoin="round"
+        />
+        <circle cx={bx + bw - 8} cy={by + 8} r={2.8} fill={high ? '#10B981' : running ? '#475569' : '#DC2626'} />
+        {!thumbnail && (
+          <text
+            x={bx + bw / 2}
+            y={by + bh - 4}
+            textAnchor="middle"
+            fontSize={7.5}
+            fontWeight={700}
+            fontFamily="IBM Plex Mono, monospace"
+            fill="#CBD5E1"
+          >
+            CLK {freqHz}Hz
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'npn_transistor') {
+    const on = Boolean(simState?.actuated);
+    const jx = cx - 4;
+    const activeStroke = on ? '#059669' : stroke;
+    return (
+      <g>
+        <circle
+          cx={cx + 2}
+          cy={cy}
+          r={Math.min(w, h) * 0.34}
+          fill={on ? '#ECFDF5' : '#FFFFFF'}
+          stroke={activeStroke}
+          strokeWidth={sw}
+        />
+        {/* Base lead & vertical bar */}
+        <line x1={0} y1={cy} x2={jx} y2={cy} stroke={activeStroke} strokeWidth={sw} />
+        <line x1={jx} y1={cy - 14} x2={jx} y2={cy + 14} stroke={activeStroke} strokeWidth={2.6} />
+        {/* Collector lead */}
+        <line x1={cx} y1={0} x2={cx} y2={cy - 18} stroke={activeStroke} strokeWidth={sw} />
+        <line x1={cx} y1={cy - 18} x2={jx} y2={cy - 6} stroke={activeStroke} strokeWidth={1.8} />
+        {/* Emitter lead + outward NPN arrow */}
+        <line x1={jx} y1={cy + 6} x2={cx} y2={cy + 18} stroke={activeStroke} strokeWidth={1.8} />
+        <line x1={cx} y1={cy + 18} x2={cx} y2={h} stroke={activeStroke} strokeWidth={sw} />
+        <polygon
+          points={`${cx - 1},${cy + 17} ${cx - 8},${cy + 16} ${cx - 5},${cy + 10}`}
+          fill={activeStroke}
+        />
+        {!thumbnail && (
+          <text
+            x={cx + 15}
+            y={cy + 3}
+            textAnchor="middle"
+            fontSize={7.5}
+            fontWeight={700}
+            fontFamily="IBM Plex Mono, monospace"
+            fill={on ? '#059669' : '#64748B'}
+          >
+            NPN
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'nmos_fet') {
+    const on = Boolean(simState?.actuated);
+    const gx = cx - 8;
+    const chX = cx;
+    const activeStroke = on ? '#0284C7' : stroke;
+    return (
+      <g>
+        <circle
+          cx={cx + 2}
+          cy={cy}
+          r={Math.min(w, h) * 0.34}
+          fill={on ? '#F0F9FF' : '#FFFFFF'}
+          stroke={activeStroke}
+          strokeWidth={sw}
+        />
+        {/* Insulated Gate */}
+        <line x1={0} y1={cy} x2={gx} y2={cy} stroke={activeStroke} strokeWidth={sw} />
+        <line x1={gx} y1={cy - 13} x2={gx} y2={cy + 13} stroke={activeStroke} strokeWidth={2} />
+        {/* Enhancement 3-segment vertical channel */}
+        <line x1={chX} y1={cy - 14} x2={chX} y2={cy - 6} stroke={activeStroke} strokeWidth={2.2} />
+        <line x1={chX} y1={cy - 3} x2={chX} y2={cy + 3} stroke={activeStroke} strokeWidth={2.2} />
+        <line x1={chX} y1={cy + 6} x2={chX} y2={cy + 14} stroke={activeStroke} strokeWidth={2.2} />
+        {/* Drain */}
+        <line x1={cx} y1={0} x2={cx} y2={cy - 14} stroke={activeStroke} strokeWidth={sw} />
+        <line x1={chX} y1={cy - 10} x2={cx + 14} y2={cy - 10} stroke={activeStroke} strokeWidth={1.6} />
+        <line x1={cx + 14} y1={cy - 10} x2={cx + 14} y2={cy + 10} stroke={activeStroke} strokeWidth={1.2} strokeDasharray="2 2" />
+        {/* Source + substrate arrow */}
+        <line x1={chX} y1={cy + 10} x2={cx + 14} y2={cy + 10} stroke={activeStroke} strokeWidth={1.6} />
+        <line x1={cx} y1={cy + 14} x2={cx} y2={h} stroke={activeStroke} strokeWidth={sw} />
+        <line x1={chX + 1} y1={cy} x2={cx + 14} y2={cy} stroke={activeStroke} strokeWidth={1.5} />
+        <polygon points={`${chX + 1},${cy} ${chX + 7},${cy - 3} ${chX + 7},${cy + 3}`} fill={activeStroke} />
+        {!thumbnail && (
+          <text
+            x={cx + 18}
+            y={cy + 3}
+            textAnchor="middle"
+            fontSize={7}
+            fontWeight={700}
+            fontFamily="IBM Plex Mono, monospace"
+            fill={on ? '#0284C7' : '#64748B'}
+          >
+            FET
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'optocoupler') {
+    const on = Boolean(simState?.actuated);
+    const bx = 12;
+    const bw = w - 24;
+    const by = 6;
+    const bh = h - 12;
+    const yTop = h * 0.28;
+    const yBot = h * 0.72;
+    const ledX = bx + bw * 0.28;
+    const trX = bx + bw * 0.72;
+    return (
+      <g>
+        <line x1={0} y1={yTop} x2={bx} y2={yTop} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={yBot} x2={bx} y2={yBot} stroke="#2563EB" strokeWidth={sw} />
+        <line x1={bx + bw} y1={yTop} x2={w} y2={yTop} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
+        <line x1={bx + bw} y1={yBot} x2={w} y2={yBot} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill={on ? '#ECFDF5' : '#FFFFFF'} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
+        {/* Internal LED */}
+        <line x1={bx} y1={yTop} x2={ledX} y2={yTop} stroke="#475569" strokeWidth={1.3} />
+        <line x1={bx} y1={yBot} x2={ledX} y2={yBot} stroke="#475569" strokeWidth={1.3} />
+        <line x1={ledX} y1={yTop} x2={ledX} y2={cy - 6} stroke="#475569" strokeWidth={1.3} />
+        <line x1={ledX} y1={cy + 6} x2={ledX} y2={yBot} stroke="#475569" strokeWidth={1.3} />
+        <polygon points={`${ledX - 5},${cy - 6} ${ledX + 5},${cy - 6} ${ledX},${cy + 5}`} fill={on ? '#EF4444' : '#CBD5E1'} stroke="#475569" strokeWidth={1.1} />
+        <line x1={ledX - 5} y1={cy + 5} x2={ledX + 5} y2={cy + 5} stroke="#475569" strokeWidth={1.4} />
+        {/* Optical rays */}
+        <line x1={cx - 6} y1={cy - 3} x2={cx + 6} y2={cy - 3} stroke={on ? '#F59E0B' : '#94A3B8'} strokeWidth={1.2} />
+        <polygon points={`${cx + 6},${cy - 3} ${cx + 2},${cy - 5.5} ${cx + 2},${cy - 0.5}`} fill={on ? '#F59E0B' : '#94A3B8'} />
+        <line x1={cx - 6} y1={cy + 4} x2={cx + 6} y2={cy + 4} stroke={on ? '#F59E0B' : '#94A3B8'} strokeWidth={1.2} />
+        <polygon points={`${cx + 6},${cy + 4} ${cx + 2},${cy + 1.5} ${cx + 2},${cy + 6.5}`} fill={on ? '#F59E0B' : '#94A3B8'} />
+        {/* Phototransistor */}
+        <line x1={trX} y1={cy - 10} x2={trX} y2={cy + 10} stroke={on ? '#059669' : '#475569'} strokeWidth={2} />
+        <line x1={trX} y1={cy - 5} x2={trX + 8} y2={yTop} stroke={on ? '#059669' : '#475569'} strokeWidth={1.4} />
+        <line x1={trX + 8} y1={yTop} x2={bx + bw} y2={yTop} stroke={on ? '#059669' : '#475569'} strokeWidth={1.4} />
+        <line x1={trX} y1={cy + 5} x2={trX + 8} y2={yBot} stroke={on ? '#059669' : '#475569'} strokeWidth={1.4} />
+        <line x1={trX + 8} y1={yBot} x2={bx + bw} y2={yBot} stroke={on ? '#059669' : '#475569'} strokeWidth={1.4} />
+        {!thumbnail && (
+          <text x={cx} y={by + 10} textAnchor="middle" fontSize={6.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#334155">
+            PC817
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'dc_motor') {
+    const on = Boolean(simState?.energized);
+    const rpm = simState?.speed ?? 0;
+    const angle = simState?.angle ?? 0;
+    const r = Math.min(w, h) * 0.34;
+    const rad = (angle * Math.PI) / 180;
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={cx - r - 6} y2={cy} stroke={on ? '#D97706' : stroke} strokeWidth={sw} />
+        <line x1={cx + r + 6} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        {/* Motor Brushes */}
+        <rect x={cx - r - 6} y={cy - 5} width={6} height={10} fill="#475569" />
+        <rect x={cx + r} y={cy - 5} width={6} height={10} fill="#475569" />
+        <circle
+          cx={cx}
+          cy={cy}
+          r={r}
+          fill={on ? '#FEF3C7' : '#F8FAFC'}
+          stroke={on ? '#D97706' : stroke}
+          strokeWidth={sw}
+        />
+        {/* Rotating rotor bar */}
+        <line
+          x1={cx - Math.cos(rad) * (r - 5)}
+          y1={cy - Math.sin(rad) * (r - 5)}
+          x2={cx + Math.cos(rad) * (r - 5)}
+          y2={cy + Math.sin(rad) * (r - 5)}
+          stroke={on ? '#D97706' : '#94A3B8'}
+          strokeWidth={2}
+          strokeDasharray="3 3"
+        />
+        <circle cx={cx} cy={cy} r={10} fill="#FFFFFF" stroke={on ? '#B45309' : '#64748B'} strokeWidth={1.2} />
+        <text x={cx} y={cy + 4} textAnchor="middle" fontSize={11} fontWeight={800} fontFamily="IBM Plex Mono, monospace" fill="#0F172A">
+          M
+        </text>
+        {!thumbnail && on && (
+          <text
+            x={cx}
+            y={h - 3}
+            textAnchor="middle"
+            fontSize={7.2}
+            fontWeight={700}
+            fontFamily="IBM Plex Mono, monospace"
+            fill="#B45309"
+          >
+            {rpm >= 0 ? 'CW' : 'CCW'} {Math.abs(Math.round(rpm))}RPM
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'servo_motor') {
+    const angle = simState?.angle ?? 90;
+    const powered = Boolean(simState?.energized);
+    const bx = 18;
+    const bw = w - 24;
+    const by = 10;
+    const bh = h - 20;
+    const hubX = bx + bw * 0.68;
+    const hubY = cy;
+    const hornAngleDeg = angle - 90;
+    return (
+      <g>
+        {/* 3-wire ribbon (VCC red, GND black/blue, PWM orange/yellow) */}
+        <line x1={0} y1={h * 0.22} x2={bx} y2={h * 0.22} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.5} x2={bx} y2={h * 0.5} stroke="#2563EB" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.78} x2={bx} y2={h * 0.78} stroke="#F59E0B" strokeWidth={sw} />
+        {/* Mounting tabs */}
+        <rect x={bx - 3} y={by + 8} width={bw + 6} height={bh - 16} rx={2} fill="#1D4ED8" stroke="#1E3A8A" strokeWidth={1} />
+        {/* SG90 Blue Translucent Body */}
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill="#2563EB" stroke={powered ? '#38BDF8' : stroke} strokeWidth={sw} />
+        <text x={bx + 20} y={by + 14} textAnchor="middle" fontSize={7.2} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#DBEAFE">
+          SG90
+        </text>
+        {/* Gearbox collar */}
+        <circle cx={hubX} cy={hubY} r={16} fill="#1E40AF" stroke="#60A5FA" strokeWidth={1} />
+        {/* Rotating white servo horn */}
+        <g transform={`translate(${hubX}, ${hubY}) rotate(${hornAngleDeg})`}>
+          <rect x={-4} y={-22} width={8} height={28} rx={4} fill="#F8FAFC" stroke="#334155" strokeWidth={1.2} />
+          <circle cx={0} cy={0} r={4.5} fill="#CBD5E1" stroke="#334155" strokeWidth={1} />
+          <circle cx={0} cy={-16} r={1.6} fill="#0F172A" />
+        </g>
+        {!thumbnail && (
+          <text x={bx + 22} y={by + bh - 6} textAnchor="middle" fontSize={8.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#FFFFFF">
+            {Math.round(angle)}°
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'seven_seg') {
+    const val = Math.max(0, Math.min(15, Math.floor(simState?.count ?? 0)));
+    const active = Boolean(simState?.energized);
+    const segPatterns: Record<number, number> = {
+      0: 0b0111111,
+      1: 0b0000110,
+      2: 0b1011011,
+      3: 0b1001111,
+      4: 0b1100110,
+      5: 0b1101101,
+      6: 0b1111101,
+      7: 0b0000111,
+      8: 0b1111111,
+      9: 0b1101111,
+      10: 0b1110111,
+      11: 0b1111100,
+      12: 0b0111001,
+      13: 0b1011110,
+      14: 0b1111001,
+      15: 0b1110001,
+    };
+    const mask = active ? segPatterns[val] ?? 0 : 0;
+    const rawColor = String(properties?.color ?? 'red').toLowerCase();
+    const segOnColor =
+      rawColor === 'emerald' || rawColor === 'green'
+        ? '#22C55E'
+        : rawColor === 'amber'
+          ? '#F59E0B'
+          : rawColor === 'sky' || rawColor === 'blue'
+            ? '#38BDF8'
+            : '#EF4444';
+    const segOffColor = '#1E293B';
+    const bx = 14;
+    const bw = w - 22;
+    const by = 6;
+    const bh = h - 18;
+    const sx = bx + 12;
+    const swSeg = bw - 24;
+    const syTop = by + 11;
+    const syMid = by + bh * 0.5;
+    const syBot = by + bh - 11;
+    const seg = (bit: number) => ((mask >> bit) & 1 ? segOnColor : segOffColor);
+    return (
+      <g>
+        {[0.2, 0.4, 0.6, 0.8].map((frac, idx) => (
+          <line key={idx} x1={0} y1={h * frac} x2={bx} y2={h * frac} stroke={stroke} strokeWidth={sw} />
+        ))}
+        <line x1={cx} y1={by + bh} x2={cx} y2={h} stroke="#2563EB" strokeWidth={sw} />
+        <rect x={bx} y={by} width={bw} height={bh} rx={5} fill="#090D16" stroke={active ? segOnColor : stroke} strokeWidth={sw} />
+        {/* a (bit 0) */}
+        <line x1={sx + 3} y1={syTop} x2={sx + swSeg - 3} y2={syTop} stroke={seg(0)} strokeWidth={4.5} strokeLinecap="round" />
+        {/* b (bit 1) */}
+        <line x1={sx + swSeg} y1={syTop + 3} x2={sx + swSeg} y2={syMid - 3} stroke={seg(1)} strokeWidth={4.5} strokeLinecap="round" />
+        {/* c (bit 2) */}
+        <line x1={sx + swSeg} y1={syMid + 3} x2={sx + swSeg} y2={syBot - 3} stroke={seg(2)} strokeWidth={4.5} strokeLinecap="round" />
+        {/* d (bit 3) */}
+        <line x1={sx + 3} y1={syBot} x2={sx + swSeg - 3} y2={syBot} stroke={seg(3)} strokeWidth={4.5} strokeLinecap="round" />
+        {/* e (bit 4) */}
+        <line x1={sx} y1={syMid + 3} x2={sx} y2={syBot - 3} stroke={seg(4)} strokeWidth={4.5} strokeLinecap="round" />
+        {/* f (bit 5) */}
+        <line x1={sx} y1={syTop + 3} x2={sx} y2={syMid - 3} stroke={seg(5)} strokeWidth={4.5} strokeLinecap="round" />
+        {/* g (bit 6) */}
+        <line x1={sx + 3} y1={syMid} x2={sx + swSeg - 3} y2={syMid} stroke={seg(6)} strokeWidth={4.5} strokeLinecap="round" />
+        {/* dp */}
+        <circle cx={bx + bw - 7} cy={syBot + 2} r={2.2} fill={active ? segOnColor : segOffColor} />
+      </g>
+    );
+  }
+
+  if (type === 'lcd_16x2') {
+    const on = Boolean(simState?.energized);
+    const blueBacklight = String(properties?.backlight_color ?? 'green') === 'blue';
+    const line1 = String(properties?.line1 ?? 'FluidSim Studio').slice(0, 16);
+    const line2 = String(properties?.line2 ?? 'Ready 5.0V').slice(0, 16);
+    const bx = 4;
+    const bw = w - 8;
+    const by = 4;
+    const bh = h - 18;
+    const screenBg = on ? (blueBacklight ? '#1D4ED8' : '#84CC16') : '#334155';
+    const screenFg = on ? (blueBacklight ? '#EFF6FF' : '#0F172A') : '#64748B';
+    return (
+      <g>
+        {[0.12, 0.24, 0.4, 0.52, 0.66, 0.76, 0.86, 0.94].map((frac, idx) => (
+          <line key={idx} x1={w * frac} y1={by + bh} x2={w * frac} y2={h} stroke="#D97706" strokeWidth={1.6} />
+        ))}
+        {/* Dark green PCB bezel */}
+        <rect x={bx} y={by} width={bw} height={bh} rx={4} fill="#14532D" stroke={on ? '#22C55E' : stroke} strokeWidth={sw} />
+        {/* Mounting holes */}
+        <circle cx={bx + 6} cy={by + 6} r={2.2} fill="#FCD34D" />
+        <circle cx={bx + bw - 6} cy={by + 6} r={2.2} fill="#FCD34D" />
+        {/* Metallic LCD bezel */}
+        <rect x={bx + 10} y={by + 8} width={bw - 20} height={bh - 18} rx={2} fill="#1E293B" stroke="#475569" strokeWidth={1} />
+        {/* Backlit active matrix */}
+        <rect x={bx + 15} y={by + 13} width={bw - 30} height={bh - 28} rx={1.5} fill={screenBg} />
+        <text
+          x={bx + 20}
+          y={by + 28}
+          fontSize={10.5}
+          fontWeight={700}
+          fontFamily="IBM Plex Mono, monospace"
+          fill={screenFg}
+        >
+          {on ? line1 : '                '}
+        </text>
+        <text
+          x={bx + 20}
+          y={by + 44}
+          fontSize={10.5}
+          fontWeight={700}
+          fontFamily="IBM Plex Mono, monospace"
+          fill={screenFg}
+        >
+          {on ? line2 : '     LCD OFF    '}
+        </text>
+        {!thumbnail && (
+          <text x={cx} y={by + bh - 2.5} textAnchor="middle" fontSize={6} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#BBF7D0">
+            VCC GND · RS EN · D4 D5 D6 D7
+          </text>
+        )}
+      </g>
+    );
+  }
+
   // ---------- MICROCONTROLLER BOARDS & CHIPS (ESP / STM32 / ARDUINO / ATMEGA / PICO) ----------
   if (isMcuBoardType(type)) {
     const spec = MCU_BOARD_SPECS[type];

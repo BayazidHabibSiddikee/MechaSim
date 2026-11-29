@@ -50,14 +50,16 @@ import {
   ScopeProbeMetric,
   SimMode,
   ToolId,
+  WireSegmentRef,
   WorldPort,
 } from './types/circuit';
 import { getPolylineMidpoint } from './utils/wireVisuals';
-import { findNearestPointOnConnections } from './utils/wireRouter';
+import { findNearestPointOnConnections, snapCoord } from './utils/wireRouter';
 import { PLCMemory } from './plc/types';
 import { ImportedCadModel } from './core/cad/types';
 import { CIRCUIT_PRESETS } from './presets/circuits';
 import { MCU_TYPES, SYMBOL_MAP } from './symbols/catalog';
+import { SymbolGraphic } from './symbols/renderer';
 import { soundFX } from './utils/sound';
 import {
   HardwareRealismConfig,
@@ -149,8 +151,11 @@ export function App() {
     initialCompId ? [initialCompId] : []
   );
   const [selectedConnId, setSelectedConnId] = useState<string | null>(null);
+  const [selectedConnIds, setSelectedConnIds] = useState<string[]>([]);
+  const [selectedWireSegments, setSelectedWireSegments] = useState<WireSegmentRef[]>([]);
   const [gridSize, setGridSize] = useState<GridSizePx>(settings.defaultGridSize);
   const [snapToGrid, setSnapToGrid] = useState<boolean>(settings.defaultSnapToGrid);
+  const [showPinLabels, setShowPinLabels] = useState<boolean>(settings.showPinLabels);
   const [plcEditorCompId, setPlcEditorCompId] = useState<string | null>(null);
   const [mcuEditorCompId, setMcuEditorCompId] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState(
@@ -239,6 +244,19 @@ export function App() {
   const [cadModalOpen, setCadModalOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [sensorTemplates, setSensorTemplates] = useState<Record<string, SensorTemplateOverride>>({});
+  const [symbolDragArmed, setSymbolDragArmed] = useState(false);
+  const [draggingSymbol, setDraggingSymbol] = useState<{
+    symbolId: string;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+  const pendingSymbolDragRef = useRef<{
+    symbolId: string;
+    startX: number;
+    startY: number;
+  } | null>(null);
+  const draggingSymbolRef = useRef(draggingSymbol);
+  draggingSymbolRef.current = draggingSymbol;
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -299,12 +317,47 @@ export function App() {
   const selectSingleComp = useCallback((id: string | null) => {
     setSelectedCompId(id);
     setSelectedCompIds(id ? [id] : []);
+    if (id) {
+      setSelectedConnId(null);
+      setSelectedConnIds([]);
+      setSelectedWireSegments([]);
+    }
   }, []);
 
   const selectMultiComps = useCallback((ids: string[]) => {
     setSelectedCompIds(ids);
     setSelectedCompId(ids.length > 0 ? ids[ids.length - 1] : null);
+    if (ids.length > 0) {
+      setSelectedConnId(null);
+      setSelectedConnIds([]);
+      setSelectedWireSegments([]);
+    }
   }, []);
+
+  const selectSingleConn = useCallback((id: string | null) => {
+    setSelectedConnId(id);
+    setSelectedConnIds(id ? [id] : []);
+    setSelectedWireSegments([]);
+    if (id) {
+      setSelectedCompId(null);
+      setSelectedCompIds([]);
+    }
+  }, []);
+
+  const selectMixedItems = useCallback(
+    (selection: { compIds: string[]; connIds: string[]; wireSegments?: WireSegmentRef[] }) => {
+      setSelectedCompIds(selection.compIds);
+      setSelectedCompId(
+        selection.compIds.length > 0 ? selection.compIds[selection.compIds.length - 1] : null
+      );
+      setSelectedConnIds(selection.connIds);
+      setSelectedConnId(
+        selection.connIds.length > 0 ? selection.connIds[selection.connIds.length - 1] : null
+      );
+      setSelectedWireSegments(selection.wireSegments ?? []);
+    },
+    []
+  );
 
   // 1. History & circuit editing manager (Undo/Redo + pure geometry/wire/property mutations)
   const history = useHistoryManager({
@@ -314,7 +367,7 @@ export function App() {
     },
     onStatus: setStatusMsg,
     onSelectComp: selectSingleComp,
-    onSelectConn: setSelectedConnId,
+    onSelectConn: selectSingleConn,
     onCircuitMutated: (nextComps, nextConns) => {
       simStepIfActiveRef.current(nextComps, nextConns);
       fsSyncRef.current(nextComps, nextConns);
@@ -364,8 +417,11 @@ export function App() {
     setCircuitName(data.name || 'Untitled Circuit');
     setSimMode(mode);
     setActiveDomain(inferCircuitDomain(data.components, mode));
-    selectSingleComp(data.components[0]?.id ?? null);
-    setSelectedConnId(null);
+    selectMixedItems({
+      compIds: data.components[0]?.id ? [data.components[0].id] : [],
+      connIds: [],
+      wireSegments: [],
+    });
     setPlcEditorCompId(null);
     setScopeProbes([]);
     fs.setSelectedCadId(null);
@@ -446,6 +502,134 @@ export function App() {
     [history, gridSize, snapToGrid, sensorTemplates]
   );
 
+  const symbolDragContextRef = useRef({
+    zoom: viewport.zoom,
+    pan: viewport.pan,
+    setCursorPos: viewport.setCursorPos,
+    gridSize,
+    snapToGrid,
+    viewMode,
+    handlePlaceSymbol,
+  });
+  symbolDragContextRef.current = {
+    zoom: viewport.zoom,
+    pan: viewport.pan,
+    setCursorPos: viewport.setCursorPos,
+    gridSize,
+    snapToGrid,
+    viewMode,
+    handlePlaceSymbol,
+  };
+
+  const handleStartSymbolDrag = useCallback((symbolId: string, clientX: number, clientY: number) => {
+    pendingSymbolDragRef.current = { symbolId, startX: clientX, startY: clientY };
+    setSymbolDragArmed(true);
+  }, []);
+
+  useEffect(() => {
+    if (!symbolDragArmed) return;
+
+    const cleanupDrag = () => {
+      pendingSymbolDragRef.current = null;
+      draggingSymbolRef.current = null;
+      setDraggingSymbol(null);
+      setSymbolDragArmed(false);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+
+    const updateCanvasCursor = (clientX: number, clientY: number) => {
+      const ctx = symbolDragContextRef.current;
+      if (ctx.viewMode !== '2d' && ctx.viewMode !== 'split') return;
+      const svgEl = svgRef.current;
+      if (!svgEl) return;
+      const rect = svgEl.getBoundingClientRect();
+      if (
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        const sx = (clientX - rect.left - ctx.pan.x) / ctx.zoom;
+        const sy = (clientY - rect.top - ctx.pan.y) / ctx.zoom;
+        ctx.setCursorPos({ x: Math.round(sx), y: Math.round(sy) });
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const curDrag = draggingSymbolRef.current;
+      if (!curDrag) {
+        const pending = pendingSymbolDragRef.current;
+        if (!pending) return;
+        if (Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY) <= 5) {
+          return;
+        }
+        const active = { symbolId: pending.symbolId, clientX: e.clientX, clientY: e.clientY };
+        draggingSymbolRef.current = active;
+        setDraggingSymbol(active);
+        setActiveSymbolId(pending.symbolId);
+        document.body.style.cursor = 'grabbing';
+        document.body.style.userSelect = 'none';
+        updateCanvasCursor(e.clientX, e.clientY);
+        return;
+      }
+
+      const next = { symbolId: curDrag.symbolId, clientX: e.clientX, clientY: e.clientY };
+      draggingSymbolRef.current = next;
+      setDraggingSymbol(next);
+      updateCanvasCursor(e.clientX, e.clientY);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const curDrag = draggingSymbolRef.current;
+      if (curDrag) {
+        const ctx = symbolDragContextRef.current;
+        const svgEl = svgRef.current;
+        if (svgEl && (ctx.viewMode === '2d' || ctx.viewMode === 'split')) {
+          const rect = svgEl.getBoundingClientRect();
+          if (
+            e.clientX >= rect.left &&
+            e.clientX <= rect.right &&
+            e.clientY >= rect.top &&
+            e.clientY <= rect.bottom
+          ) {
+            const sx = (e.clientX - rect.left - ctx.pan.x) / ctx.zoom;
+            const sy = (e.clientY - rect.top - ctx.pan.y) / ctx.zoom;
+            const dropPt = {
+              x: snapCoord(sx, ctx.gridSize, ctx.snapToGrid),
+              y: snapCoord(sy, ctx.gridSize, ctx.snapToGrid),
+            };
+            ctx.handlePlaceSymbol(curDrag.symbolId, dropPt, false);
+          }
+        }
+      }
+      cleanupDrag();
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && draggingSymbolRef.current) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        cleanupDrag();
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', cleanupDrag);
+    window.addEventListener('blur', cleanupDrag);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', cleanupDrag);
+      window.removeEventListener('blur', cleanupDrag);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [symbolDragArmed]);
+
   const handleCreateWire = useCallback(
     (from: WorldPort, to: WorldPort, options?: WireRouteOptions) => {
       history.createWire(from, to, gridSize, options);
@@ -455,24 +639,57 @@ export function App() {
 
   const handleDeleteComp = useCallback(
     (id: string) => {
+      const attachedConnIds = new Set(
+        presentRef.current.connections
+          .filter((c) => c.from_component === id || c.to_component === id)
+          .map((c) => c.id)
+      );
       history.deleteComp(id);
       setSelectedCompIds((prev) => prev.filter((item) => item !== id));
+      setSelectedConnIds((prev) => prev.filter((cid) => !attachedConnIds.has(cid)));
+      setSelectedWireSegments((prev) => prev.filter((s) => !attachedConnIds.has(s.connId)));
       if (selectedCompId === id) setSelectedCompId(null);
+      if (selectedConnId && attachedConnIds.has(selectedConnId)) setSelectedConnId(null);
       if (plcEditorCompId === id) setPlcEditorCompId(null);
       if (mcuEditorCompId === id) setMcuEditorCompId(null);
+      setScopeProbes((prev) =>
+        prev.map((p) => (p.connId && attachedConnIds.has(p.connId) ? { ...p, connId: null } : p))
+      );
     },
-    [history, selectedCompId, plcEditorCompId, mcuEditorCompId]
+    [history, presentRef, selectedCompId, selectedConnId, plcEditorCompId, mcuEditorCompId]
   );
 
   const handleDeleteConn = useCallback(
     (id: string) => {
       history.deleteConn(id);
+      setSelectedConnIds((prev) => prev.filter((item) => item !== id));
+      setSelectedWireSegments((prev) => prev.filter((s) => s.connId !== id));
       if (selectedConnId === id) setSelectedConnId(null);
       setScopeProbes((prev) =>
         prev.map((p) => (p.connId === id ? { ...p, connId: null } : p))
       );
     },
     [history, selectedConnId]
+  );
+
+  const handleDeleteSelection = useCallback(
+    (compIds: string[], connIds: string[]) => {
+      const compSet = new Set(compIds);
+      const removedConnSet = new Set(connIds);
+      for (const c of presentRef.current.connections) {
+        if (compSet.has(c.from_component) || compSet.has(c.to_component)) {
+          removedConnSet.add(c.id);
+        }
+      }
+      history.deleteSelection(compIds, connIds);
+      selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
+      setPlcEditorCompId((cur) => (cur && compSet.has(cur) ? null : cur));
+      setMcuEditorCompId((cur) => (cur && compSet.has(cur) ? null : cur));
+      setScopeProbes((prev) =>
+        prev.map((p) => (p.connId && removedConnSet.has(p.connId) ? { ...p, connId: null } : p))
+      );
+    },
+    [history, presentRef, selectMixedItems]
   );
 
   const resolveConnDefaultMetric = useCallback(
@@ -641,25 +858,60 @@ export function App() {
   }, []);
 
   const handleDeleteSelected = useCallback(() => {
-    if (selectedCompIds.length > 1) {
-      history.deleteComps(selectedCompIds);
-      selectSingleComp(null);
-      setPlcEditorCompId(null);
-      setMcuEditorCompId(null);
-    } else if (selectedCompId) {
-      handleDeleteComp(selectedCompId);
-    } else if (selectedConnId) {
-      handleDeleteConn(selectedConnId);
+    const compTargets =
+      selectedCompIds.length > 0 ? selectedCompIds : selectedCompId ? [selectedCompId] : [];
+    const connTargets =
+      selectedConnIds.length > 0 ? selectedConnIds : selectedConnId ? [selectedConnId] : [];
+    if (compTargets.length === 0 && connTargets.length === 0) return;
+    if (compTargets.length === 1 && connTargets.length === 0) {
+      handleDeleteComp(compTargets[0]);
+    } else if (connTargets.length === 1 && compTargets.length === 0) {
+      handleDeleteConn(connTargets[0]);
+    } else {
+      handleDeleteSelection(compTargets, connTargets);
     }
-  }, [selectedCompIds, selectedCompId, selectedConnId, history, selectSingleComp, handleDeleteComp, handleDeleteConn]);
+  }, [
+    selectedCompIds,
+    selectedCompId,
+    selectedConnIds,
+    selectedConnId,
+    handleDeleteComp,
+    handleDeleteConn,
+    handleDeleteSelection,
+  ]);
 
-  const handleRotateSelected = useCallback(() => {
-    if (selectedCompId) history.rotateComp(selectedCompId);
-  }, [selectedCompId, history]);
+  const handleRotateSelected = useCallback(
+    (deltaDeg = 90) => {
+      if (selectedCompIds.length > 1) {
+        history.rotateComps(selectedCompIds, deltaDeg);
+      } else if (selectedCompId) {
+        history.rotateComp(selectedCompId, deltaDeg);
+      }
+    },
+    [selectedCompIds, selectedCompId, history]
+  );
+
+  const handleDuplicateSelection = useCallback(
+    (compIds: string[]) => {
+      if (compIds.length === 0) return;
+      if (compIds.length === 1) {
+        history.duplicateComp(compIds[0]);
+        return;
+      }
+      const res = history.duplicateSelection(compIds);
+      if (res.compIds.length > 0) {
+        selectMixedItems({ compIds: res.compIds, connIds: res.connIds, wireSegments: [] });
+        fs.setSelectedCadId(null);
+      }
+    },
+    [history, selectMixedItems, fs]
+  );
 
   const handleDuplicateSelected = useCallback(() => {
-    if (selectedCompId) history.duplicateComp(selectedCompId);
-  }, [selectedCompId, history]);
+    const targets =
+      selectedCompIds.length > 0 ? selectedCompIds : selectedCompId ? [selectedCompId] : [];
+    handleDuplicateSelection(targets);
+  }, [selectedCompIds, selectedCompId, handleDuplicateSelection]);
 
   const handleLoadPreset = (presetId: string) => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === presetId);
@@ -780,6 +1032,13 @@ export function App() {
     if (meta) setStatusMsg(`Switched UI theme to ${meta.label}`);
   }, []);
 
+  const handleTogglePinLabels = useCallback(() => {
+    const next = !showPinLabels;
+    setShowPinLabels(next);
+    setSettings((prev) => ({ ...prev, showPinLabels: next }));
+    setStatusMsg(next ? 'Component pin labels shown' : 'Component pin labels hidden');
+  }, [showPinLabels]);
+
   const handleOpenSettings = useCallback((tab: SettingsModalTab = 'ui') => {
     setSettingsTab(tab);
     setSettingsOpen(true);
@@ -880,7 +1139,8 @@ export function App() {
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT');
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
 
       if (e.key === 'F5') {
         e.preventDefault();
@@ -916,6 +1176,18 @@ export function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         e.preventDefault();
         handleDuplicateSelected();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        const cur = presentRef.current;
+        selectMixedItems({
+          compIds: cur.components.map((c) => c.id),
+          connIds: cur.connections.map((c) => c.id),
+          wireSegments: [],
+        });
+        fs.setSelectedCadId(null);
+        setStatusMsg(
+          `Selected all (${cur.components.length} components, ${cur.connections.length} wires)`
+        );
       } else if ((e.ctrlKey || e.metaKey) && e.key === '0') {
         e.preventDefault();
         viewport.fitView();
@@ -927,8 +1199,9 @@ export function App() {
         else if (k === 'x') setActiveTool('delete');
         else if (k === 'a') setActiveTool('toggle');
         else if (k === 'g') setSnapToGrid((s) => !s);
+        else if (k === 'l') handleTogglePinLabels();
         else if (k === 'h') setHeatMapEnabled((v) => !v);
-        else if (k === 'r') handleRotateSelected();
+        else if (k === 'r') handleRotateSelected(e.shiftKey ? -90 : 90);
         else if (e.key === 'Delete' || e.key === 'Backspace') handleDeleteSelected();
         else if (e.key === 'Escape') {
           setHelpOpen(false);
@@ -937,8 +1210,7 @@ export function App() {
           setCadModalOpen(false);
           setSettingsOpen(false);
           setAddonsOpen(false);
-          selectSingleComp(null);
-          setSelectedConnId(null);
+          selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
           setPlcEditorCompId(null);
           setMcuEditorCompId(null);
           setPresetsOpen(false);
@@ -951,13 +1223,16 @@ export function App() {
   }, [
     sim,
     history,
+    presentRef,
+    fs,
     validation,
     viewport,
     handleSaveJSON,
     handleRotateSelected,
     handleDuplicateSelected,
     handleDeleteSelected,
-    selectSingleComp,
+    handleTogglePinLabels,
+    selectMixedItems,
   ]);
 
   const selectedComp = components.find((c) => c.id === selectedCompId) ?? null;
@@ -1293,7 +1568,15 @@ export function App() {
                     activeTool={activeTool}
                     onSelectTool={setActiveTool}
                     activeSymbolId={activeSymbolId}
-                    onSelectSymbol={setActiveSymbolId}
+                    onSelectSymbol={(symId) => {
+                      setActiveSymbolId(symId);
+                      const def = SYMBOL_MAP[symId];
+                      if (def && activeTool !== 'place') {
+                        setStatusMsg(`Selected ${def.shortName} — drag onto canvas to place`);
+                      }
+                    }}
+                    onStartSymbolDrag={handleStartSymbolDrag}
+                    draggingSymbolId={draggingSymbol?.symbolId ?? null}
                     activeDomain={activeDomain}
                     onSelectDomain={(dom) => {
                       setActiveDomain(dom);
@@ -1327,8 +1610,7 @@ export function App() {
                     if (viewMode === 'plc' || viewMode === 'hardware') setViewMode('2d');
                   }}
                   onSelectCad={(cadId) => {
-                    selectSingleComp(null);
-                    setSelectedConnId(null);
+                    selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
                     fs.setSelectedCadId(cadId);
                     setViewMode('3d');
                   }}
@@ -1344,8 +1626,7 @@ export function App() {
                   onImportFiles={(files, folderId) => {
                     void fs.importFilesFromDisk(files, folderId).then((res) => {
                       if (res.importedCadIds.length > 0) {
-                        selectSingleComp(null);
-                        setSelectedConnId(null);
+                        selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
                         setViewMode('3d');
                       }
                     });
@@ -1470,6 +1751,8 @@ export function App() {
                     selectedCompId={selectedCompId}
                     selectedCompIds={selectedCompIds}
                     selectedConnId={selectedConnId}
+                    selectedConnIds={selectedConnIds}
+                    selectedWireSegments={selectedWireSegments}
                     activeTool={activeTool}
                     activeSymbolId={activeSymbolId}
                     simSnapshot={sim.simSnapshot}
@@ -1479,6 +1762,7 @@ export function App() {
                     pan={viewport.pan}
                     gridSize={gridSize}
                     snapToGrid={snapToGrid}
+                    showPinLabels={showPinLabels}
                     svgRef={svgRef}
                     onZoomChange={viewport.handleZoomChange}
                     onZoomIn={viewport.zoomIn}
@@ -1486,6 +1770,7 @@ export function App() {
                     onFitView={viewport.fitView}
                     onGridSizeChange={setGridSize}
                     onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
+                    onTogglePinLabels={handleTogglePinLabels}
                     onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
                     onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
                     onPanChange={viewport.setPan}
@@ -1493,24 +1778,30 @@ export function App() {
                     onSelectComp={(id) => {
                       selectSingleComp(id);
                       if (id) {
-                        setSelectedConnId(null);
                         fs.setSelectedCadId(null);
                       }
                     }}
                     onSelectComps={(ids) => {
                       selectMultiComps(ids);
                       if (ids.length > 0) {
-                        setSelectedConnId(null);
                         fs.setSelectedCadId(null);
                       }
                     }}
                     onSelectConn={(id) => {
-                      setSelectedConnId(id);
+                      selectSingleConn(id);
                       if (id) {
-                        selectSingleComp(null);
                         fs.setSelectedCadId(null);
                       }
                     }}
+                    onSelectItems={(sel) => {
+                      selectMixedItems(sel);
+                      if (sel.compIds.length > 0 || sel.connIds.length > 0) {
+                        fs.setSelectedCadId(null);
+                      }
+                    }}
+                    onClearSelection={() =>
+                      selectMixedItems({ compIds: [], connIds: [], wireSegments: [] })
+                    }
                     onPlaceSymbol={handlePlaceSymbol}
                     onMoveCompLive={history.moveCompLive}
                     onMoveCompsLive={history.moveCompsLive}
@@ -1520,9 +1811,14 @@ export function App() {
                     onCommitResize={history.commitResize}
                     onCreateWire={handleCreateWire}
                     onDeleteComp={handleDeleteComp}
+                    onDeleteComps={(ids) => handleDeleteSelection(ids, [])}
                     onDeleteConn={handleDeleteConn}
+                    onDeleteConns={(ids) => handleDeleteSelection([], ids)}
+                    onDeleteSelection={handleDeleteSelection}
                     onRotateComp={history.rotateComp}
+                    onRotateComps={history.rotateComps}
                     onDuplicateComp={history.duplicateComp}
+                    onDuplicateSelection={(compIds) => handleDuplicateSelection(compIds)}
                     onToggleActuation={history.toggleActuation}
                     onUpdateField={history.updateField}
                     onUpdateProperty={history.updateProperty}
@@ -1540,6 +1836,14 @@ export function App() {
                     onToggleHeatMap={() => setHeatMapEnabled((v) => !v)}
                     onChangeHeatMapFocus={setHeatMapFocus}
                     validationResults={validation.validationResults}
+                    externalDragSymbol={
+                      draggingSymbol
+                        ? {
+                            ...draggingSymbol,
+                            properties: sensorTemplates[draggingSymbol.symbolId]?.defaults,
+                          }
+                        : null
+                    }
                   />
                 </div>
               )}
@@ -1555,17 +1859,17 @@ export function App() {
                     simSnapshot={sim.simSnapshot}
                     simRunning={sim.simRunning}
                     onSelectComp={(id) => {
-                      selectSingleComp(id);
                       if (id) {
-                        setSelectedConnId(null);
+                        selectSingleComp(id);
                         fs.setSelectedCadId(null);
+                      } else {
+                        selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
                       }
                     }}
                     onSelectCad={(cadId) => {
                       fs.setSelectedCadId(cadId);
                       if (cadId) {
-                        selectSingleComp(null);
-                        setSelectedConnId(null);
+                        selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
                       }
                     }}
                     onToggleActuation={history.toggleActuation}
@@ -1685,6 +1989,9 @@ export function App() {
               <PropertiesPanel
                 component={selectedComp}
                 connection={selectedConn}
+                selectedCompIds={selectedCompIds}
+                selectedConnIds={selectedConnIds}
+                selectedWireSegments={selectedWireSegments}
                 selectedCadModel={selectedCadModel}
                 allComponents={components}
                 simState={selectedComp ? sim.simSnapshot?.componentStates[selectedComp.id] : undefined}
@@ -1697,7 +2004,8 @@ export function App() {
                 onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
                 onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
                 onOpenHardwareLab={handleOpenHardwareLab}
-                onRotate={handleRotateSelected}
+                onRotate={() => handleRotateSelected(90)}
+                onDuplicate={handleDuplicateSelected}
                 onDelete={handleDeleteSelected}
                 onUpdateCadModel={fs.updateCadModel}
                 onDeleteCadModel={fs.deleteNode}
@@ -1917,12 +2225,10 @@ export function App() {
                         type="button"
                         onClick={() => {
                           if (res.connId) {
-                            setSelectedConnId(res.connId);
-                            selectSingleComp(null);
+                            selectSingleConn(res.connId);
                             validation.closeValidation();
                           } else if (res.compId) {
                             selectSingleComp(res.compId);
-                            setSelectedConnId(null);
                             validation.closeValidation();
                           }
                         }}
@@ -1996,6 +2302,7 @@ export function App() {
         settings={settings}
         gridSize={gridSize}
         snapToGrid={snapToGrid}
+        showPinLabels={showPinLabels}
         graphOpen={graphOpen}
         soundEnabled={soundEnabled}
         project={fs.project}
@@ -2004,6 +2311,7 @@ export function App() {
         onUpdateSettings={setSettings}
         onGridSizeChange={setGridSize}
         onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
+        onTogglePinLabels={handleTogglePinLabels}
         onToggleGraph={() => setGraphOpen((o) => !o)}
         onToggleSound={() => setSoundEnabled((v) => !v)}
         onSaveCircuitFile={handleSaveJSON}
@@ -2019,6 +2327,7 @@ export function App() {
           setSettings(fresh);
           setGridSize(fresh.defaultGridSize);
           setSnapToGrid(fresh.defaultSnapToGrid);
+          setShowPinLabels(fresh.showPinLabels);
           setStatusMsg('Workspace settings restored to factory defaults');
         }}
       />
@@ -2064,6 +2373,61 @@ export function App() {
           setViewMode((m) => (m === 'plc' || m === 'hardware' ? '2d' : m));
         }}
       />
+
+      {draggingSymbol && (() => {
+        const dragDef = SYMBOL_MAP[draggingSymbol.symbolId];
+        if (!dragDef) return null;
+        const canDropOnCanvas = viewMode === '2d' || viewMode === 'split';
+        const svgRect = canDropOnCanvas ? svgRef.current?.getBoundingClientRect() : undefined;
+        const overCanvas = Boolean(
+          svgRect &&
+            draggingSymbol.clientX >= svgRect.left &&
+            draggingSymbol.clientX <= svgRect.right &&
+            draggingSymbol.clientY >= svgRect.top &&
+            draggingSymbol.clientY <= svgRect.bottom
+        );
+        if (overCanvas) return null;
+        const [tw, th] = dragDef.defaultSize ?? [80, 60];
+        const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
+        const effProps = {
+          ...dragDef.defaults,
+          ...(sensorTemplates[dragDef.id]?.defaults ?? {}),
+        };
+        return (
+          <div
+            data-testid="symbol-drag-preview"
+            style={{
+              left: draggingSymbol.clientX + 14,
+              top: draggingSymbol.clientY + 14,
+            }}
+            className="fixed z-50 pointer-events-none flex items-center gap-2.5 px-2.5 py-2 rounded-md bg-[var(--fs-surface)] border border-[var(--fs-accent)] shadow-2xl"
+          >
+            <div className="w-12 h-9 bg-[#F8FAFC] rounded border border-slate-300/80 flex items-center justify-center px-1 overflow-hidden shrink-0">
+              <svg
+                viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
+                preserveAspectRatio="xMidYMid meet"
+                className="w-full h-8"
+              >
+                <SymbolGraphic
+                  type={dragDef.id}
+                  width={tw}
+                  height={th}
+                  properties={effProps}
+                  thumbnail
+                />
+              </svg>
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-[var(--fs-text-1)] whitespace-nowrap">
+                {dragDef.shortName}
+              </div>
+              <div className="text-[10px] text-[var(--fs-accent-text)] whitespace-nowrap">
+                {canDropOnCanvas ? 'Drop on canvas' : 'Switch to 2D or Split to drop'}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

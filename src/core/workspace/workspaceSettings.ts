@@ -228,6 +228,7 @@ export interface WorkspaceSettings {
   rightPanelWidth: number;
   defaultGridSize: GridSizePx;
   defaultSnapToGrid: boolean;
+  showPinLabels: boolean;
   heatMap: HeatMapConfig;
   hardwareRealism: HardwareRealismConfig;
   fileSettings: FileSettings;
@@ -310,6 +311,7 @@ export function createDefaultWorkspaceSettings(): WorkspaceSettings {
     rightPanelWidth: RIGHT_PANEL_DEFAULT,
     defaultGridSize: 20,
     defaultSnapToGrid: true,
+    showPinLabels: true,
     heatMap: createDefaultHeatMapConfig(),
     hardwareRealism: createDefaultHardwareRealismConfig(),
     fileSettings: {
@@ -380,6 +382,8 @@ export function sanitizeWorkspaceSettings(raw: unknown): WorkspaceSettings {
       : defaults.defaultGridSize,
     defaultSnapToGrid:
       typeof r.defaultSnapToGrid === 'boolean' ? r.defaultSnapToGrid : defaults.defaultSnapToGrid,
+    showPinLabels:
+      typeof r.showPinLabels === 'boolean' ? r.showPinLabels : defaults.showPinLabels,
     heatMap: {
       sensitivity: isValidHeatMapSensitivity(r.heatMap?.sensitivity)
         ? r.heatMap.sensitivity

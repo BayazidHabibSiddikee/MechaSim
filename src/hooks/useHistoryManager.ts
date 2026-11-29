@@ -92,6 +92,132 @@ function makeId(prefix: string) {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function shiftCustomWireGeometry(
+  connections: CircuitConnection[],
+  fromComps: CircuitComponent[],
+  toComps: CircuitComponent[],
+  movedIds: Set<string>
+): CircuitConnection[] {
+  if (movedIds.size < 2) return connections;
+  const fromMap = new Map(fromComps.map((c) => [c.id, c]));
+  const toMap = new Map(toComps.map((c) => [c.id, c]));
+  return connections.map((conn) => {
+    if (!movedIds.has(conn.from_component) || !movedIds.has(conn.to_component)) {
+      return conn;
+    }
+    const f1 = fromMap.get(conn.from_component);
+    const f2 = toMap.get(conn.from_component);
+    const t1 = fromMap.get(conn.to_component);
+    const t2 = toMap.get(conn.to_component);
+    if (!f1 || !f2 || !t1 || !t2) return conn;
+    const dxF = f2.x - f1.x;
+    const dyF = f2.y - f1.y;
+    const dxT = t2.x - t1.x;
+    const dyT = t2.y - t1.y;
+    if (dxF !== dxT || dyF !== dyT || (dxF === 0 && dyF === 0)) return conn;
+    return {
+      ...conn,
+      ...(conn.waypoints
+        ? { waypoints: conn.waypoints.map((p) => ({ x: p.x + dxF, y: p.y + dyF })) }
+        : {}),
+      ...(conn.from_junction
+        ? { from_junction: { x: conn.from_junction.x + dxF, y: conn.from_junction.y + dyF } }
+        : {}),
+      ...(conn.to_junction
+        ? { to_junction: { x: conn.to_junction.x + dxF, y: conn.to_junction.y + dyF } }
+        : {}),
+    };
+  });
+}
+
+/** Pure helper: removes all selected components (plus attached wires) and all selected wires atomically. */
+export function applyDeleteSelection(
+  snapshot: CircuitSnapshot,
+  compIds: string[],
+  connIds: string[]
+): { next: CircuitSnapshot; deletedComps: number; deletedConns: number } {
+  const compSet = new Set(compIds);
+  const connSet = new Set(connIds);
+  const nextComps = snapshot.components.filter((c) => !compSet.has(c.id));
+  const nextConns = snapshot.connections.filter(
+    (c) =>
+      !connSet.has(c.id) &&
+      !compSet.has(c.from_component) &&
+      !compSet.has(c.to_component)
+  );
+  return {
+    next: { components: nextComps, connections: nextConns },
+    deletedComps: snapshot.components.length - nextComps.length,
+    deletedConns: snapshot.connections.length - nextConns.length,
+  };
+}
+
+/** Pure helper: duplicates selected components and any internal connections between them. */
+export function applyDuplicateSelection(
+  snapshot: CircuitSnapshot,
+  compIds: string[],
+  offsetX = 40,
+  offsetY = 40
+): { next: CircuitSnapshot; newCompIds: string[]; newConnIds: string[] } {
+  const compSet = new Set(compIds);
+  const idMap = new Map<string, string>();
+  const copiedComps: CircuitComponent[] = [];
+  const typeCount = new Map<string, number>();
+
+  for (const c of snapshot.components) {
+    typeCount.set(c.type, (typeCount.get(c.type) ?? 0) + 1);
+  }
+
+  for (const source of snapshot.components) {
+    if (!compSet.has(source.id)) continue;
+    const def = SYMBOL_MAP[source.type];
+    const nextIdx = (typeCount.get(source.type) ?? 0) + 1;
+    typeCount.set(source.type, nextIdx);
+    const newId = makeId('c');
+    idMap.set(source.id, newId);
+    copiedComps.push({
+      ...source,
+      id: newId,
+      name: `${def?.shortName ?? source.type} ${nextIdx}`,
+      x: source.x + offsetX,
+      y: source.y + offsetY,
+      properties: { ...source.properties },
+    });
+  }
+
+  const copiedConns: CircuitConnection[] = [];
+  for (const conn of snapshot.connections) {
+    const newFrom = idMap.get(conn.from_component);
+    const newTo = idMap.get(conn.to_component);
+    if (!newFrom || !newTo) continue;
+    copiedConns.push({
+      ...conn,
+      id: makeId('w'),
+      from_component: newFrom,
+      to_component: newTo,
+      points: conn.points.map((p) => ({ x: p.x + offsetX, y: p.y + offsetY })),
+      ...(conn.waypoints
+        ? { waypoints: conn.waypoints.map((p) => ({ x: p.x + offsetX, y: p.y + offsetY })) }
+        : {}),
+      ...(conn.from_junction
+        ? { from_junction: { x: conn.from_junction.x + offsetX, y: conn.from_junction.y + offsetY } }
+        : {}),
+      ...(conn.to_junction
+        ? { to_junction: { x: conn.to_junction.x + offsetX, y: conn.to_junction.y + offsetY } }
+        : {}),
+    });
+  }
+
+  return {
+    next: {
+      components: [...snapshot.components, ...copiedComps],
+      connections: [...snapshot.connections, ...copiedConns],
+    },
+    newCompIds: copiedComps.map((c) => c.id),
+    newConnIds: copiedConns.map((c) => c.id),
+  };
+}
+
 /** Pure history state transitions (fully unit-testable without React DOM). */
 export function createHistoryState(initial: CircuitSnapshot): HistoryState {
   return {
@@ -284,11 +410,13 @@ export function useHistoryManager({
   const moveCompsLive = useCallback(
     (positions: Record<string, Point>) => {
       const { components: curComps, connections: curConns } = presentRef.current;
+      const movedIds = new Set(Object.keys(positions));
       const nextComps = curComps.map((c) => {
         const p = positions[c.id];
         return p ? { ...c, x: p.x, y: p.y } : c;
       });
-      const nextConns = rebuildConnections(nextComps, curConns);
+      const shiftedConns = shiftCustomWireGeometry(curConns, curComps, nextComps, movedIds);
+      const nextConns = rebuildConnections(nextComps, shiftedConns);
       setLive({ components: nextComps, connections: nextConns });
     },
     [setLive]
@@ -312,16 +440,20 @@ export function useHistoryManager({
   const commitMoves = useCallback(
     (origPositions: Record<string, Point>, nextPositions: Record<string, Point>) => {
       const { components: curComps, connections: curConns } = presentRef.current;
+      const origIds = new Set(Object.keys(origPositions));
+      const nextIds = new Set(Object.keys(nextPositions));
       const beforeComps = curComps.map((c) => {
         const p = origPositions[c.id];
         return p ? { ...c, x: p.x, y: p.y } : c;
       });
-      const beforeConns = rebuildConnections(beforeComps, curConns);
+      const beforeShifted = shiftCustomWireGeometry(curConns, curComps, beforeComps, origIds);
+      const beforeConns = rebuildConnections(beforeComps, beforeShifted);
       const afterComps = curComps.map((c) => {
         const p = nextPositions[c.id];
         return p ? { ...c, x: p.x, y: p.y } : c;
       });
-      const afterConns = rebuildConnections(afterComps, curConns);
+      const afterShifted = shiftCustomWireGeometry(curConns, curComps, afterComps, nextIds);
+      const afterConns = rebuildConnections(afterComps, afterShifted);
       commit(
         { components: afterComps, connections: afterConns },
         { components: beforeComps, connections: beforeConns }
@@ -485,15 +617,84 @@ export function useHistoryManager({
     [commit]
   );
 
+  const deleteConns = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const { components: curComps, connections: curConns } = presentRef.current;
+      commit({
+        components: curComps,
+        connections: curConns.filter((c) => !idSet.has(c.id)),
+      });
+      soundFX.delete();
+      callbacksRef.current.onStatus?.(
+        ids.length === 1 ? 'Deleted wire' : `Deleted ${ids.length} wires`
+      );
+    },
+    [commit]
+  );
+
+  const deleteSelection = useCallback(
+    (compIds: string[], connIds: string[]) => {
+      if (compIds.length === 0 && connIds.length === 0) return;
+      const res = applyDeleteSelection(presentRef.current, compIds, connIds);
+      if (res.deletedComps === 0 && res.deletedConns === 0) return;
+      commit(res.next);
+      soundFX.delete();
+      const parts: string[] = [];
+      if (res.deletedComps > 0) {
+        parts.push(`${res.deletedComps} ${res.deletedComps === 1 ? 'component' : 'components'}`);
+      }
+      if (res.deletedConns > 0) {
+        parts.push(`${res.deletedConns} ${res.deletedConns === 1 ? 'wire' : 'wires'}`);
+      }
+      callbacksRef.current.onStatus?.(`Deleted ${parts.join(' and ')}`);
+    },
+    [commit]
+  );
+
   const rotateComp = useCallback(
-    (id: string) => {
+    (id: string, deltaDeg = 90) => {
       const { components: curComps, connections: curConns } = presentRef.current;
       const nextComps = curComps.map((c) =>
-        c.id === id ? { ...c, rotation: ((c.rotation || 0) + 90) % 360 } : c
+        c.id === id ? { ...c, rotation: ((((c.rotation || 0) + deltaDeg) % 360) + 360) % 360 } : c
       );
       const nextConns = rebuildConnections(nextComps, curConns);
       commit({ components: nextComps, connections: nextConns });
-      callbacksRef.current.onStatus?.('Rotated component 90°');
+      const label =
+        deltaDeg === -90 || deltaDeg === 270
+          ? '90° CCW'
+          : deltaDeg === 180
+            ? '180°'
+            : '90° CW';
+      callbacksRef.current.onStatus?.(`Rotated component ${label}`);
+    },
+    [commit]
+  );
+
+  const rotateComps = useCallback(
+    (ids: string[], deltaDeg = 90) => {
+      if (ids.length === 0) return;
+      const idSet = new Set(ids);
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const nextComps = curComps.map((c) =>
+        idSet.has(c.id)
+          ? { ...c, rotation: ((((c.rotation || 0) + deltaDeg) % 360) + 360) % 360 }
+          : c
+      );
+      const nextConns = rebuildConnections(nextComps, curConns);
+      commit({ components: nextComps, connections: nextConns });
+      const label =
+        deltaDeg === -90 || deltaDeg === 270
+          ? '90° CCW'
+          : deltaDeg === 180
+            ? '180°'
+            : '90° CW';
+      callbacksRef.current.onStatus?.(
+        ids.length === 1
+          ? `Rotated component ${label}`
+          : `Rotated ${ids.length} components ${label}`
+      );
     },
     [commit]
   );
@@ -585,6 +786,26 @@ export function useHistoryManager({
     [commit]
   );
 
+  const duplicateSelection = useCallback(
+    (compIds: string[]): { compIds: string[]; connIds: string[] } => {
+      if (compIds.length === 0) return { compIds: [], connIds: [] };
+      const res = applyDuplicateSelection(presentRef.current, compIds);
+      if (res.newCompIds.length === 0) return { compIds: [], connIds: [] };
+      commit(res.next);
+      const firstComp = res.next.components.find((c) => c.id === res.newCompIds[0]);
+      soundFX.place(firstComp ? SYMBOL_MAP[firstComp.type]?.domain : undefined);
+      const parts = [
+        `${res.newCompIds.length} ${res.newCompIds.length === 1 ? 'component' : 'components'}`,
+      ];
+      if (res.newConnIds.length > 0) {
+        parts.push(`${res.newConnIds.length} ${res.newConnIds.length === 1 ? 'wire' : 'wires'}`);
+      }
+      callbacksRef.current.onStatus?.(`Duplicated ${parts.join(' and ')}`);
+      return { compIds: res.newCompIds, connIds: res.newConnIds };
+    },
+    [commit]
+  );
+
   const changeComponentType = useCallback(
     (compId: string, nextType: string) => {
       const { components: curComps, connections: curConns } = presentRef.current;
@@ -634,12 +855,16 @@ export function useHistoryManager({
     deleteComp,
     deleteComps,
     deleteConn,
+    deleteConns,
+    deleteSelection,
     rotateComp,
+    rotateComps,
     updateField,
     updateProperty,
     updateProperties,
     toggleActuation,
     duplicateComp,
+    duplicateSelection,
     changeComponentType,
   };
 }

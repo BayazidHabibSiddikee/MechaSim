@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Cpu, Eye, EyeOff, FileBox, FileCode2, Link2, RotateCw, Trash2, Usb, Zap } from 'lucide-react';
-import { CircuitComponent, CircuitConnection, ComponentFaultMode, ComponentSimState } from '../types/circuit';
+import { AlertTriangle, Copy, Cpu, Eye, EyeOff, FileBox, FileCode2, Link2, RotateCw, Trash2, Usb, Zap } from 'lucide-react';
+import {
+  CircuitComponent,
+  CircuitConnection,
+  ComponentFaultMode,
+  ComponentSimState,
+  WireSegmentRef,
+} from '../types/circuit';
 import {
   getAvailableFaultsForComponent,
   getComponentFaultMode,
@@ -37,6 +43,8 @@ import {
   MOTOR_TYPES,
   PASSIVE_TYPES,
   PRESSURE_SOURCE_TYPES,
+  PROTEUS_COMPONENT_TYPES,
+  SEMICONDUCTOR_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
   TIME_DELAY_VALVE_TYPES,
@@ -59,6 +67,9 @@ import {
 interface PropertiesPanelProps {
   component: CircuitComponent | null;
   connection: CircuitConnection | null;
+  selectedCompIds?: string[];
+  selectedConnIds?: string[];
+  selectedWireSegments?: WireSegmentRef[];
   selectedCadModel?: ImportedCadModel | null;
   allComponents?: CircuitComponent[];
   simState?: ComponentSimState;
@@ -72,6 +83,7 @@ interface PropertiesPanelProps {
   onOpenMcuIde?: (compId: string) => void;
   onOpenHardwareLab?: (compId: string) => void;
   onRotate: () => void;
+  onDuplicate?: () => void;
   onDelete: () => void;
   onUpdateCadModel?: (cadId: string, updater: (m: ImportedCadModel) => ImportedCadModel) => void;
   onDeleteCadModel?: (cadId: string) => void;
@@ -86,6 +98,9 @@ interface PropertiesPanelProps {
 export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   component,
   connection,
+  selectedCompIds = [],
+  selectedConnIds = [],
+  selectedWireSegments = [],
   selectedCadModel,
   allComponents = [],
   simState,
@@ -99,10 +114,104 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onOpenMcuIde,
   onOpenHardwareLab,
   onRotate,
+  onDuplicate,
   onDelete,
   onUpdateCadModel,
   onDeleteCadModel,
 }) => {
+  const bulkCount = selectedCompIds.length + selectedConnIds.length;
+  if (bulkCount > 1) {
+    const selectedCompsList = allComponents.filter((c) => selectedCompIds.includes(c.id));
+    const summaryParts: string[] = [];
+    if (selectedCompIds.length > 0) {
+      summaryParts.push(
+        `${selectedCompIds.length} ${selectedCompIds.length === 1 ? 'component' : 'components'}`
+      );
+    }
+    if (selectedConnIds.length > 0) {
+      summaryParts.push(
+        selectedWireSegments.length > 0
+          ? `${selectedConnIds.length} ${selectedConnIds.length === 1 ? 'wire' : 'wires'} (${selectedWireSegments.length} segments)`
+          : `${selectedConnIds.length} ${selectedConnIds.length === 1 ? 'wire' : 'wires'}`
+      );
+    }
+
+    return (
+      <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col overflow-y-auto">
+        <div className="p-3.5 border-b border-[var(--fs-border)]">
+          <h2 className="text-sm font-semibold text-[var(--fs-text-1)]">Bulk Selection</h2>
+          <div className="text-[11px] font-mono tabular-nums text-[var(--fs-text-3)] mt-0.5">
+            {summaryParts.join(' · ')}
+          </div>
+        </div>
+
+        <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2">
+          <div className="text-xs font-semibold text-[var(--fs-text-2)]">Bulk Operations</div>
+          {selectedCompIds.length > 0 && (
+            <button
+              type="button"
+              onClick={onRotate}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-md bg-[var(--fs-elevated)] border border-[var(--fs-border-strong)] text-[var(--fs-text-1)] hover:border-[var(--fs-accent)] transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <RotateCw className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+                <span>Rotate 90° CW ({selectedCompIds.length})</span>
+              </span>
+              <kbd className="font-mono text-[10px] text-[var(--fs-text-4)]">R</kbd>
+            </button>
+          )}
+          {selectedCompIds.length > 0 && onDuplicate && (
+            <button
+              type="button"
+              onClick={onDuplicate}
+              className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-md bg-[var(--fs-elevated)] border border-[var(--fs-border-strong)] text-[var(--fs-text-1)] hover:border-[var(--fs-accent)] transition-colors cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Copy className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
+                <span>Duplicate Subcircuit</span>
+              </span>
+              <kbd className="font-mono text-[10px] text-[var(--fs-text-4)]">Ctrl+D</kbd>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onDelete}
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-md bg-rose-500/15 text-[var(--fs-err-text)] border border-rose-500/35 hover:bg-rose-500/25 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete Selected ({bulkCount})</span>
+            </span>
+            <kbd className="font-mono text-[10px] opacity-75">Del</kbd>
+          </button>
+        </div>
+
+        {selectedCompsList.length > 0 && (
+          <div className="p-3.5 space-y-1.5">
+            <div className="text-xs font-semibold text-[var(--fs-text-2)]">
+              Selected Components ({selectedCompsList.length})
+            </div>
+            <div className="divide-y divide-[var(--fs-border)] border-t border-b border-[var(--fs-border)]">
+              {selectedCompsList.slice(0, 12).map((c) => (
+                <div key={c.id} className="py-1.5 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[var(--fs-text-1)] truncate">{c.name}</span>
+                  <span className="font-mono tabular-nums text-[10px] text-[var(--fs-text-4)] shrink-0">
+                    {c.rotation || 0}°
+                  </span>
+                </div>
+              ))}
+              {selectedCompsList.length > 12 && (
+                <div className="py-1.5 text-[11px] text-[var(--fs-text-3)]">
+                  +{selectedCompsList.length - 12} more components
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   if (!component && !connection && selectedCadModel && onUpdateCadModel) {
     const bbox = selectedCadModel.metadata.boundingBox;
     const t = selectedCadModel.transform;
@@ -463,10 +572,19 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       : 'Auto (DC Signal Control) — Click to Test Gate'
                     : component.type === 'ac_source' ||
                         component.type === 'three_phase_source' ||
-                        component.type === 'current_source'
+                        component.type === 'current_source' ||
+                        component.type === 'clock_generator'
                       ? props.running !== false
-                        ? 'Output Enabled — Click to Disable'
-                        : 'Output Off — Click to Enable'
+                        ? component.type === 'clock_generator'
+                          ? 'Clock Running — Click to Pause'
+                          : 'Output Enabled — Click to Disable'
+                        : component.type === 'clock_generator'
+                          ? 'Clock Paused — Click to Start'
+                          : 'Output Off — Click to Enable'
+                    : component.type === 'logic_state'
+                      ? props.actuated
+                        ? 'Logic 1 (HIGH) — Click to Toggle 0'
+                        : 'Logic 0 (LOW) — Click to Toggle 1'
                     : component.type === 'estop_nc'
                       ? props.actuated
                         ? 'Pressed (Open) — Click to Reset'
@@ -3322,6 +3440,378 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           />
         )}
 
+        {component.type === 'logic_state' && (
+          <div className="space-y-2">
+            <FieldRow label="Logic HIGH Output Level">
+              <select
+                value={Number(props.high_v ?? 5)}
+                onChange={(e) => onUpdateProperty(component.id, 'high_v', Number(e.target.value))}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value={3.3}>3.3 V (CMOS / ESP / STM32)</option>
+                <option value={5}>5.0 V (TTL / Arduino)</option>
+                <option value={12}>12.0 V (12V Logic)</option>
+                <option value={24}>24.0 V (PLC Industrial)</option>
+              </select>
+            </FieldRow>
+            <button
+              type="button"
+              onClick={() => onUpdateProperty(component.id, 'actuated', !Boolean(props.actuated))}
+              className={`w-full py-1.5 rounded text-xs font-mono font-semibold border transition-colors cursor-pointer ${
+                Boolean(props.actuated)
+                  ? 'bg-red-500/20 border-red-500/50 text-red-200 hover:bg-red-500/30'
+                  : 'bg-[var(--fs-elevated)] border-[var(--fs-border-strong)] text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
+              }`}
+            >
+              State: {Boolean(props.actuated) ? `1 (HIGH ${Number(props.high_v ?? 5)}V)` : '0 (LOW 0V)'} — Toggle
+            </button>
+          </div>
+        )}
+
+        {component.type === 'logic_probe' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="HIGH Threshold (V)"
+                value={Number(props.threshold_v ?? 2.0)}
+                min={0.5}
+                max={20}
+                step={0.1}
+                onChange={(v) => onUpdateProperty(component.id, 'threshold_v', v)}
+              />
+              <NumberRow
+                label="LOW Max (V)"
+                value={Number(props.low_max_v ?? 0.8)}
+                min={0.1}
+                max={5}
+                step={0.1}
+                onChange={(v) => onUpdateProperty(component.id, 'low_max_v', v)}
+              />
+            </div>
+            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2.5 py-1.5 text-xs font-mono tabular-nums flex items-center justify-between">
+              <span className="text-[var(--fs-text-3)]">Probe State</span>
+              <span className="font-bold text-[var(--fs-text-1)]">
+                {simState?.open ? '? Hi-Z' : simState?.logicOut ? '1 (HIGH)' : '0 (LOW)'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {component.type === 'clock_generator' && (
+          <div className="space-y-2">
+            <CheckboxRow
+              label="Clock Oscillator Enabled"
+              checked={props.running !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'running', v)}
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Frequency (Hz)"
+                value={Number(props.freq_hz ?? 2)}
+                min={0.1}
+                max={50}
+                step={0.5}
+                onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+              />
+              <NumberRow
+                label="Amplitude (V)"
+                value={Number(props.voltage ?? 5)}
+                min={1.8}
+                max={24}
+                step={0.1}
+                onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
+              />
+            </div>
+            <NumberRow
+              label="Duty Cycle (%)"
+              value={Number(props.duty_pct ?? 50)}
+              min={5}
+              max={95}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'duty_pct', v)}
+            />
+          </div>
+        )}
+
+        {component.type === 'npn_transistor' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Vbe Turn-On (V)"
+                value={Number(props.vbe_on ?? 0.7)}
+                min={0.3}
+                max={2}
+                step={0.1}
+                onChange={(v) => onUpdateProperty(component.id, 'vbe_on', v)}
+              />
+              <NumberRow
+                label="Rce On (Ω)"
+                value={Number(props.r_on ?? 1.5)}
+                min={0.1}
+                max={100}
+                step={0.5}
+                onChange={(v) => onUpdateProperty(component.id, 'r_on', v)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Rbe Input (Ω)"
+                value={Number(props.r_be ?? 1000)}
+                min={100}
+                max={50000}
+                step={100}
+                onChange={(v) => onUpdateProperty(component.id, 'r_be', v)}
+              />
+              <NumberRow
+                label="Max Ic (A)"
+                value={Number(props.max_current_a ?? 2)}
+                min={0.1}
+                max={50}
+                step={0.5}
+                onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
+              />
+            </div>
+            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1 text-[11px] font-mono tabular-nums flex items-center justify-between">
+              <span className="text-[var(--fs-text-3)]">Conduction</span>
+              <span className={simState?.actuated ? 'text-emerald-400 font-semibold' : 'text-[var(--fs-text-3)]'}>
+                {simState?.actuated ? 'SATURATED (ON)' : 'CUTOFF (OFF)'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {component.type === 'nmos_fet' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Gate Threshold Vgs (V)"
+                value={Number(props.v_th ?? 2.0)}
+                min={0.8}
+                max={10}
+                step={0.2}
+                onChange={(v) => onUpdateProperty(component.id, 'v_th', v)}
+              />
+              <NumberRow
+                label="Rds(on) (Ω)"
+                value={Number(props.r_ds_on ?? 0.2)}
+                min={0.05}
+                max={20}
+                step={0.05}
+                onChange={(v) => onUpdateProperty(component.id, 'r_ds_on', v)}
+              />
+            </div>
+            <NumberRow
+              label="Max Drain Current Id (A)"
+              value={Number(props.max_current_a ?? 10)}
+              min={0.5}
+              max={100}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
+            />
+            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1 text-[11px] font-mono tabular-nums flex items-center justify-between">
+              <span className="text-[var(--fs-text-3)]">MOSFET Channel</span>
+              <span className={simState?.actuated ? 'text-sky-400 font-semibold' : 'text-[var(--fs-text-3)]'}>
+                {simState?.actuated ? 'ENHANCED (ON)' : 'BLOCKED (OFF)'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {component.type === 'optocoupler' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="LED Vf (V)"
+                value={Number(props.vf ?? 1.2)}
+                min={0.8}
+                max={3.5}
+                step={0.1}
+                onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
+              />
+              <NumberRow
+                label="LED Series R (Ω)"
+                value={Number(props.r_led ?? 100)}
+                min={20}
+                max={2000}
+                step={10}
+                onChange={(v) => onUpdateProperty(component.id, 'r_led', v)}
+              />
+            </div>
+            <NumberRow
+              label="Phototransistor Ron (Ω)"
+              value={Number(props.r_on ?? 2.0)}
+              min={0.2}
+              max={100}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'r_on', v)}
+            />
+            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1 text-[11px] font-mono tabular-nums flex items-center justify-between">
+              <span className="text-[var(--fs-text-3)]">Isolated Output</span>
+              <span className={simState?.actuated ? 'text-emerald-400 font-semibold' : 'text-[var(--fs-text-3)]'}>
+                {simState?.actuated ? 'COUPLED (ON)' : 'ISOLATED (OFF)'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {component.type === 'dc_motor' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Armature R (Ω)"
+                value={Number(props.resistance ?? 12)}
+                min={0.5}
+                max={500}
+                step={1}
+                onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+              />
+              <NumberRow
+                label="Rated Voltage (V)"
+                value={Number(props.rated_v ?? 12)}
+                min={1}
+                max={48}
+                step={1}
+                onChange={(v) => onUpdateProperty(component.id, 'rated_v', v)}
+              />
+            </div>
+            <NumberRow
+              label="No-Load Speed (RPM)"
+              value={Number(props.max_rpm ?? 3000)}
+              min={100}
+              max={20000}
+              step={100}
+              onChange={(v) => onUpdateProperty(component.id, 'max_rpm', v)}
+            />
+            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1.5 text-[11px] font-mono tabular-nums flex items-center justify-between">
+              <span className="text-[var(--fs-text-3)]">Shaft Speed</span>
+              <span className={simState?.energized ? 'text-amber-300 font-semibold' : 'text-[var(--fs-text-3)]'}>
+                {Math.round(simState?.speed ?? 0)} RPM ({(simState?.speed ?? 0) >= 0 ? 'CW' : 'CCW'})
+              </span>
+            </div>
+          </div>
+        )}
+
+        {component.type === 'servo_motor' && (
+          <div className="space-y-2">
+            <CheckboxRow
+              label="Auto-Power VCC (5V Internal)"
+              checked={props.auto_power !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
+            />
+            <FieldRow label="PWM Logic Reference">
+              <select
+                value={Number(props.logic_v ?? 5)}
+                onChange={(e) => onUpdateProperty(component.id, 'logic_v', Number(e.target.value))}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value={5}>5.0 V (Arduino AVR)</option>
+                <option value={3.3}>3.3 V (ESP32 / STM32 / Pico)</option>
+              </select>
+            </FieldRow>
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Min Angle (°)"
+                value={Number(props.min_angle ?? 0)}
+                min={0}
+                max={90}
+                step={5}
+                onChange={(v) => onUpdateProperty(component.id, 'min_angle', v)}
+              />
+              <NumberRow
+                label="Max Angle (°)"
+                value={Number(props.max_angle ?? 180)}
+                min={90}
+                max={360}
+                step={5}
+                onChange={(v) => onUpdateProperty(component.id, 'max_angle', v)}
+              />
+            </div>
+            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1.5 text-[11px] font-mono tabular-nums flex items-center justify-between">
+              <span className="text-[var(--fs-text-3)]">Horn Position</span>
+              <span className="text-sky-300 font-semibold">{(simState?.angle ?? 90).toFixed(1)}°</span>
+            </div>
+          </div>
+        )}
+
+        {component.type === 'seven_seg' && (
+          <div className="space-y-2">
+            <FieldRow label="LED Segment Color">
+              <select
+                value={String(props.color ?? 'red')}
+                onChange={(e) => onUpdateProperty(component.id, 'color', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="red">Red (Classic Proteus)</option>
+                <option value="emerald">Emerald Green</option>
+                <option value="amber">Amber Gold</option>
+                <option value="sky">Ice Blue</option>
+              </select>
+            </FieldRow>
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Logic Threshold (V)"
+                value={Number(props.threshold_v ?? 2.0)}
+                min={0.8}
+                max={12}
+                step={0.2}
+                onChange={(v) => onUpdateProperty(component.id, 'threshold_v', v)}
+              />
+              <NumberRow
+                label="Preview Digit (-1=Pins)"
+                value={Number(props.manual_digit ?? -1)}
+                min={-1}
+                max={15}
+                step={1}
+                onChange={(v) => onUpdateProperty(component.id, 'manual_digit', v)}
+              />
+            </div>
+            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1.5 text-[11px] font-mono tabular-nums flex items-center justify-between">
+              <span className="text-[var(--fs-text-3)]">Decoded BCD/Hex</span>
+              <span className="text-red-300 font-semibold">
+                {Math.max(0, Math.min(15, Math.floor(simState?.count ?? 0))).toString(16).toUpperCase()} ({simState?.count ?? 0})
+              </span>
+            </div>
+          </div>
+        )}
+
+        {component.type === 'lcd_16x2' && (
+          <div className="space-y-2">
+            <CheckboxRow
+              label="Auto-Power Backlight (5V)"
+              checked={props.auto_power !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
+            />
+            <FieldRow label="Backlight Style">
+              <select
+                value={String(props.backlight_color ?? 'green')}
+                onChange={(e) => onUpdateProperty(component.id, 'backlight_color', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="green">Yellow-Green (LM016L)</option>
+                <option value="blue">Blue White-Text (HD44780)</option>
+              </select>
+            </FieldRow>
+            <FieldRow label="Display Row 1 (16 chars)">
+              <input
+                type="text"
+                maxLength={16}
+                value={String(props.line1 ?? 'FluidSim Studio')}
+                onChange={(e) => onUpdateProperty(component.id, 'line1', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </FieldRow>
+            <FieldRow label="Display Row 2 (16 chars)">
+              <input
+                type="text"
+                maxLength={16}
+                value={String(props.line2 ?? 'Ready 5.0V')}
+                onChange={(e) => onUpdateProperty(component.id, 'line2', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </FieldRow>
+          </div>
+        )}
+
         {INTERACTIVE_SWITCH_TYPES.has(component.type) && (
           <>
             <FieldRow label="PLC Input Map">
@@ -3374,6 +3864,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           component.type === 'capacitor' ||
           component.type === 'inductor' ||
           DIODE_TYPES.has(component.type) ||
+          SEMICONDUCTOR_TYPES.has(component.type) ||
+          component.type === 'dc_motor' ||
+          component.type === 'servo_motor' ||
           component.type === 'bridge_rectifier' ||
           component.type === 'transformer') && (() => {
           const fallbackMotorEff =
@@ -3594,6 +4087,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               component.type === 'circuit_breaker' ||
               component.type === 'buck_converter' ||
               component.type === 'ssr_module' ||
+              PROTEUS_COMPONENT_TYPES.has(component.type) ||
               component.type === 'timer' ||
               component.type === 'plc' ||
               component.type === 'plc_8i8o';

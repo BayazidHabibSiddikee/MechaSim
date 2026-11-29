@@ -1585,6 +1585,192 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaultSize: [108, 72],
     meta: { spec: '3–32V DC Control · 24–480V AC Load', wiring: 'IN+/IN- DC Gate · L1/T1 AC Switch', sensing: 'Opto-TRIAC · Zero-Cross' },
   },
+  // Proteus Interactive Logic, Semiconductors, Actuators & Displays
+  {
+    id: 'logic_state',
+    name: 'Logic State Toggle (0 / 1)',
+    shortName: 'LOGICSTATE',
+    domain: 'electrical',
+    category: 'Logic & Probes',
+    ports: [{ side: 'right', label: 'OUT' }],
+    defaults: { actuated: false, high_v: 5 },
+    defaultSize: [72, 48],
+    meta: {
+      spec: 'Proteus Interactive Source · 0V / 5V',
+      wiring: 'OUT -> Digital Gate / MCU Pin',
+      sensing: 'Click to Toggle 0 / 1',
+    },
+  },
+  {
+    id: 'logic_probe',
+    name: 'Logic Probe Big (0 / 1 / ?)',
+    shortName: 'LOGICPROBE',
+    domain: 'electrical',
+    category: 'Logic & Probes',
+    ports: [{ side: 'left', label: 'IN' }],
+    defaults: { threshold_v: 2.0, low_max_v: 0.8 },
+    defaultSize: [72, 48],
+    meta: {
+      spec: 'TTL/CMOS Indicator · HIGH >= 2.0V',
+      wiring: 'IN -> Any Logic / MCU Net',
+      sensing: '1 HIGH · 0 LOW · ? Hi-Z',
+    },
+  },
+  {
+    id: 'clock_generator',
+    name: 'Digital Clock Pulse Generator',
+    shortName: 'DCLOCK',
+    domain: 'electrical',
+    category: 'Logic & Probes',
+    ports: [{ side: 'right', label: 'CLK' }],
+    defaults: { freq_hz: 2, voltage: 5, duty_pct: 50, running: true },
+    defaultSize: [84, 54],
+    meta: {
+      spec: '0.2–20 Hz Square Pulse · 3.3–24V',
+      wiring: 'CLK -> Clock / Interrupt Input',
+      sensing: 'Programmable Duty & Frequency',
+    },
+  },
+  {
+    id: 'npn_transistor',
+    name: 'NPN BJT Transistor (2N2222 / BC547)',
+    shortName: 'NPN BJT',
+    domain: 'electrical',
+    category: 'Semiconductors',
+    ports: [
+      { side: 'left', label: 'B' },
+      { side: 'top', label: 'C' },
+      { side: 'bottom', label: 'E' },
+    ],
+    defaults: { vbe_on: 0.7, r_on: 1.5, r_be: 1000, max_current_a: 2, efficiency: 94 },
+    defaultSize: [80, 80],
+    meta: {
+      spec: 'BJT NPN Switch · Vbe >= 0.7V',
+      wiring: 'B Base · C Collector · E Emitter',
+      sensing: 'Low-Side / Driver Stage',
+    },
+  },
+  {
+    id: 'nmos_fet',
+    name: 'N-Channel Logic MOSFET (IRLZ44N)',
+    shortName: 'N-MOSFET',
+    domain: 'electrical',
+    category: 'Semiconductors',
+    ports: [
+      { side: 'left', label: 'G' },
+      { side: 'top', label: 'D' },
+      { side: 'bottom', label: 'S' },
+    ],
+    defaults: { v_th: 2.0, r_ds_on: 0.2, max_current_a: 10, efficiency: 97 },
+    defaultSize: [80, 80],
+    meta: {
+      spec: 'Logic-Level NMOS · Vgs >= 2.0V · 0.2 Ω',
+      wiring: 'G Gate · D Drain · S Source',
+      sensing: 'MCU-Driven Power MOSFET',
+    },
+  },
+  {
+    id: 'optocoupler',
+    name: 'PC817 Optocoupler / Optoisolator',
+    shortName: 'PC817 Opto',
+    domain: 'electrical',
+    category: 'Semiconductors',
+    ports: [
+      { side: 'left', label: 'A', offset: 0.28 },
+      { side: 'left', label: 'K', offset: 0.72 },
+      { side: 'right', label: 'C', offset: 0.28 },
+      { side: 'right', label: 'E', offset: 0.72 },
+    ],
+    defaults: { vf: 1.2, r_led: 100, r_on: 2.0, efficiency: 92 },
+    defaultSize: [96, 72],
+    meta: {
+      spec: 'Galvanic Opto-Isolator · Vf = 1.2V',
+      wiring: 'A/K Input LED · C/E Phototransistor',
+      sensing: 'MCU -> 24V Isolation',
+    },
+  },
+  {
+    id: 'dc_motor',
+    name: 'Brushed DC Motor (Proteus Model)',
+    shortName: 'DC Motor',
+    domain: 'electrical',
+    category: 'Motors & Servos',
+    ports: [
+      { side: 'left', label: '+' },
+      { side: 'right', label: '-' },
+    ],
+    defaults: { resistance: 12, rated_v: 12, max_rpm: 3000, efficiency: 86 },
+    defaultSize: [88, 76],
+    meta: {
+      spec: 'Bidirectional PMDC · CW / CCW',
+      wiring: '+ / - Reversible Polarity',
+      sensing: 'Live RPM & Rotor Angle',
+    },
+  },
+  {
+    id: 'servo_motor',
+    name: 'SG90 Micro Servo Motor (0°–180°)',
+    shortName: 'Servo SG90',
+    domain: 'electrical',
+    category: 'Motors & Servos',
+    ports: [
+      { side: 'left', label: 'VCC', offset: 0.22 },
+      { side: 'left', label: 'GND', offset: 0.5 },
+      { side: 'left', label: 'PWM', offset: 0.78 },
+    ],
+    defaults: { min_angle: 0, max_angle: 180, logic_v: 5, auto_power: true, efficiency: 85 },
+    defaultSize: [108, 76],
+    meta: {
+      spec: '0°–180° Positional Servo · Servo.write / PWM',
+      wiring: 'VCC (5V) · GND · PWM (MCU Pin)',
+      sensing: 'Rotating Servo Horn Angle',
+    },
+  },
+  {
+    id: 'seven_seg',
+    name: '7-Segment BCD / Hex LED Display',
+    shortName: '7-Seg BCD',
+    domain: 'electrical',
+    category: 'Displays',
+    ports: [
+      { side: 'left', label: 'D0', offset: 0.2 },
+      { side: 'left', label: 'D1', offset: 0.4 },
+      { side: 'left', label: 'D2', offset: 0.6 },
+      { side: 'left', label: 'D3', offset: 0.8 },
+      { side: 'bottom', label: 'GND' },
+    ],
+    defaults: { color: 'red', threshold_v: 2.0, manual_digit: -1 },
+    defaultSize: [88, 108],
+    meta: {
+      spec: '4-Bit BCD/Hex Decoder (0–F)',
+      wiring: 'D0 (LSB)–D3 (MSB) · GND',
+      sensing: 'Live 7-Segment LED Matrix',
+    },
+  },
+  {
+    id: 'lcd_16x2',
+    name: 'LM016L 16×2 Character LCD',
+    shortName: '16×2 LCD',
+    domain: 'electrical',
+    category: 'Displays',
+    ports: [
+      { side: 'bottom', label: 'VCC', offset: 0.12 },
+      { side: 'bottom', label: 'GND', offset: 0.24 },
+      { side: 'bottom', label: 'RS', offset: 0.4 },
+      { side: 'bottom', label: 'EN', offset: 0.52 },
+      { side: 'bottom', label: 'D4', offset: 0.66 },
+      { side: 'bottom', label: 'D5', offset: 0.76 },
+      { side: 'bottom', label: 'D6', offset: 0.86 },
+      { side: 'bottom', label: 'D7', offset: 0.94 },
+    ],
+    defaults: { line1: 'FluidSim Studio', line2: 'Ready 5.0V', backlight_color: 'green', auto_power: true },
+    defaultSize: [176, 96],
+    meta: {
+      spec: 'HD44780 4-Bit Bus · 16×2 Backlit',
+      wiring: 'VCC/GND · RS/EN · D4–D7',
+      sensing: 'Live Nibble & Text Display',
+    },
+  },
 
   // ==================== DIGITAL & CONTROL ====================
   {
@@ -2442,6 +2628,35 @@ export const ELECTRICAL_TYPES = new Set([
   'vfd_drive',
   'buck_converter',
   'ssr_module',
+  'logic_state',
+  'logic_probe',
+  'clock_generator',
+  'npn_transistor',
+  'nmos_fet',
+  'optocoupler',
+  'dc_motor',
+  'servo_motor',
+  'seven_seg',
+  'lcd_16x2',
+]);
+
+export const PROTEUS_COMPONENT_TYPES = new Set([
+  'logic_state',
+  'logic_probe',
+  'clock_generator',
+  'npn_transistor',
+  'nmos_fet',
+  'optocoupler',
+  'dc_motor',
+  'servo_motor',
+  'seven_seg',
+  'lcd_16x2',
+]);
+
+export const SEMICONDUCTOR_TYPES = new Set([
+  'npn_transistor',
+  'nmos_fet',
+  'optocoupler',
 ]);
 
 export const MCU_TYPES = new Set([
@@ -2607,7 +2822,9 @@ export function isActuatable(type: string): boolean {
     type === 'circuit_breaker' ||
     type === 'ac_source' ||
     type === 'three_phase_source' ||
-    type === 'current_source'
+    type === 'current_source' ||
+    type === 'logic_state' ||
+    type === 'clock_generator'
   );
 }
 

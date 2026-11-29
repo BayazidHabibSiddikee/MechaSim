@@ -62,6 +62,11 @@ export interface CircuitConnection {
   length_m?: number;
 }
 
+export interface WireSegmentRef {
+  connId: string;
+  segmentIndex: number;
+}
+
 export interface CircuitData {
   name?: string;
   mode?: SimMode;

@@ -462,6 +462,7 @@ export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModul
   const isCompactPlc = comp.type === 'plc_8i8o';
   const isMcu = MCU_TYPES.has(comp.type);
   const isRelayModule = comp.type === 'relay_module';
+  const isLcdDisplay = comp.type === 'lcd_16x2';
   const isPowerRail = comp.type === 'rail_24v' || comp.type === 'rail_0v';
   const isWidePowerModule =
     comp.type === 'vfd_drive' ||
@@ -476,7 +477,18 @@ export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModul
     comp.type === 'ssr_module' ||
     comp.type === 'transformer' ||
     comp.type === 'ac_source' ||
-    comp.type === 'current_source';
+    comp.type === 'current_source' ||
+    comp.type === 'seven_seg';
+  if (isLcdDisplay) {
+    return {
+      railW: 2.3,
+      housingW: 2.12,
+      housingH: 0.44,
+      housingD: 0.96,
+      topY: 0.52,
+      isGroundLug: false,
+    };
+  }
   if (isGroundLug) {
     return {
       railW: 0.58,
@@ -1245,6 +1257,16 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   vfd_drive: buildDinModulePorts,
   buck_converter: buildDinModulePorts,
   ssr_module: buildDinModulePorts,
+  logic_state: buildDinModulePorts,
+  logic_probe: buildDinModulePorts,
+  clock_generator: buildDinModulePorts,
+  npn_transistor: buildDinModulePorts,
+  nmos_fet: buildDinModulePorts,
+  optocoupler: buildDinModulePorts,
+  dc_motor: buildDinModulePorts,
+  servo_motor: buildDinModulePorts,
+  seven_seg: buildDinModulePorts,
+  lcd_16x2: buildDinModulePorts,
 
   // ---- DIGITAL & CONTROL MODULES (13) ----
   and_gate: buildDinModulePorts,

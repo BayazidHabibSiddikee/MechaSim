@@ -381,6 +381,9 @@ export function solveElectricalAndDigital(
   const ssrActive = new Map<string, boolean>();
   const diodeConducting = new Map<string, boolean>();
   const zenerBreakdown = new Map<string, boolean>();
+  const npnConducting = new Map<string, boolean>();
+  const mosfetConducting = new Map<string, boolean>();
+  const optoConducting = new Map<string, boolean>();
   const sensorEvalMap = new Map<string, IndustrialSensorEval>();
   const sensorPoweredMap = new Map<string, boolean>();
 
@@ -402,6 +405,12 @@ export function solveElectricalAndDigital(
       } else {
         diodeConducting.set(c.id, prevOn);
       }
+    } else if (c.type === 'npn_transistor') {
+      npnConducting.set(c.id, Boolean(states[c.id]?.actuated));
+    } else if (c.type === 'nmos_fet') {
+      mosfetConducting.set(c.id, Boolean(states[c.id]?.actuated));
+    } else if (c.type === 'optocoupler') {
+      optoConducting.set(c.id, Boolean(states[c.id]?.actuated));
     } else if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
       const ev = evaluateIndustrialSensor(
         c,
@@ -640,6 +649,36 @@ export function solveElectricalAndDigital(
             }
           }
         }
+      } else if (c.type === 'logic_state') {
+        register(k('OUT'));
+      } else if (c.type === 'logic_probe') {
+        register(k('IN'));
+      } else if (c.type === 'clock_generator') {
+        register(k('CLK'));
+      } else if (c.type === 'npn_transistor') {
+        register(k('B'));
+        register(k('C'));
+        register(k('E'));
+      } else if (c.type === 'nmos_fet') {
+        register(k('G'));
+        register(k('D'));
+        register(k('S'));
+      } else if (c.type === 'optocoupler') {
+        register(k('A'));
+        register(k('K'));
+        register(k('C'));
+        register(k('E'));
+      } else if (c.type === 'dc_motor') {
+        register(k('+'));
+        register(k('-'));
+      } else if (c.type === 'servo_motor') {
+        register(k('VCC'));
+        register(k('GND'));
+        register(k('PWM'));
+      } else if (c.type === 'seven_seg') {
+        for (const p of ['D0', 'D1', 'D2', 'D3', 'GND']) register(k(p));
+      } else if (c.type === 'lcd_16x2') {
+        for (const p of ['VCC', 'GND', 'RS', 'EN', 'D4', 'D5', 'D6', 'D7']) register(k(p));
       } else if (DIGITAL_TYPES.has(c.type)) {
         for (const p of ['A', 'B', 'Y', 'IN', 'OUT', 'S', 'R', 'Q', 'I1', 'I2', 'Q1', 'Q2']) {
           register(k(p));
@@ -672,6 +711,8 @@ export function solveElectricalAndDigital(
   let finalUf = new UnionFind();
   let finalBranches: LinearBranch[] = [];
   let finalClosedInternalEdges: Array<{ u: string; v: string; tag?: string }> = [];
+  let finalDrivenRoots = new Set<string>();
+  let finalBranchRoots = new Set<string>();
   let shortDetectedOnSupply = new Set<string>();
   const acInfoMap = new Map<string, { instantV: number; rmsV: number; freqHz: number; phases?: { L1: number; L2: number; L3: number } }>();
   const prevPassSecCurrent = new Map<string, number>();
@@ -882,6 +923,32 @@ export function solveElectricalAndDigital(
             fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, 24));
           }
         }
+      } else if (c.type === 'logic_state') {
+        const high = Boolean(c.properties.actuated);
+        const highV = Math.max(0.5, Number(c.properties.high_v ?? 5));
+        const r = uf.find(`${c.id}::OUT`);
+        if (!groundRoots.has(r)) {
+          if (high) {
+            fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, highV));
+          } else if (!fixedVoltage.has(r)) {
+            fixedVoltage.set(r, 0);
+          }
+        }
+      } else if (c.type === 'clock_generator') {
+        const running = c.properties.running !== false;
+        const freqHz = Math.max(0.1, Math.min(100, Number(c.properties.freq_hz ?? 2)));
+        const duty = Math.max(5, Math.min(95, Number(c.properties.duty_pct ?? 50))) / 100;
+        const highV = Math.max(0.5, Number(c.properties.voltage ?? 5));
+        const phase = ((simTimeSec * freqHz) % 1 + 1) % 1;
+        const high = running && phase < duty;
+        const r = uf.find(`${c.id}::CLK`);
+        if (!groundRoots.has(r)) {
+          if (high) {
+            fixedVoltage.set(r, Math.max(fixedVoltage.get(r) ?? 0, highV));
+          } else if (!fixedVoltage.has(r)) {
+            fixedVoltage.set(r, 0);
+          }
+        }
       } else if (MCU_TYPES.has(c.type)) {
         const spec = getMcuBoardSpec(c.type);
         if (spec) {
@@ -1055,6 +1122,8 @@ export function solveElectricalAndDigital(
         acUf.union(`${oc.id}::+`, `${oc.id}::-`);
       } else if (oc.type === 'lamp' || oc.type === 'solenoid' || oc.type === 'buzzer') {
         acUf.union(`${oc.id}::A`, `${oc.id}::K`);
+      } else if (oc.type === 'dc_motor') {
+        acUf.union(`${oc.id}::+`, `${oc.id}::-`);
       } else if (oc.type === 'relay') {
         acUf.union(`${oc.id}::A1`, `${oc.id}::A2`);
       } else if (oc.type === 'ssr_module' && ssrActive.get(oc.id)) {
@@ -1760,6 +1829,191 @@ export function solveElectricalAndDigital(
             resistanceOhm: optoR,
           });
         }
+      } else if (c.type === 'npn_transistor') {
+        const vB = finalNodeVoltage.get(`${c.id}::B`) ?? 0;
+        const vE = finalNodeVoltage.get(`${c.id}::E`) ?? 0;
+        const vbeOn = Math.max(0.2, Number(c.properties.vbe_on ?? 0.7));
+        const rBe = Math.max(50, Number(c.properties.r_be ?? 1000));
+        const rOn = Math.max(0.1, Number(c.properties.r_on ?? 1.5));
+        const baseBiased =
+          fault !== 'open_circuit' &&
+          (fault === 'short_circuit' ||
+            (pass === 0 ? Boolean(npnConducting.get(c.id)) : vB - vE >= vbeOn - 0.05));
+        npnConducting.set(c.id, baseBiased);
+        if (fault !== 'open_circuit' && (pass === 0 ? baseBiased : vB - vE >= vbeOn - 0.05)) {
+          branches.push({
+            compId: c.id,
+            kind: 'npn_be_on',
+            portA: `${c.id}::B`,
+            portB: `${c.id}::E`,
+            resistanceOhm: rBe,
+            iNorton: vbeOn / rBe,
+          });
+        } else {
+          branches.push({
+            compId: c.id,
+            kind: 'npn_be_off',
+            portA: `${c.id}::B`,
+            portB: `${c.id}::E`,
+            resistanceOhm: 1e7,
+          });
+        }
+        branches.push({
+          compId: c.id,
+          kind: baseBiased ? 'npn_ce_on' : 'npn_ce_off',
+          portA: `${c.id}::C`,
+          portB: `${c.id}::E`,
+          resistanceOhm:
+            fault === 'open_circuit'
+              ? 1e8
+              : fault === 'short_circuit'
+                ? 0.05
+                : baseBiased
+                  ? rOn
+                  : 1e7,
+        });
+      } else if (c.type === 'nmos_fet') {
+        const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+        const vS = finalNodeVoltage.get(`${c.id}::S`) ?? 0;
+        const vTh = Math.max(0.5, Number(c.properties.v_th ?? 2.0));
+        const rDsOn = Math.max(0.05, Number(c.properties.r_ds_on ?? 0.2));
+        const gateOn =
+          fault !== 'open_circuit' &&
+          (fault === 'short_circuit' ||
+            (pass === 0 ? Boolean(mosfetConducting.get(c.id)) : vG - vS >= vTh - 0.05));
+        mosfetConducting.set(c.id, gateOn);
+        branches.push({
+          compId: c.id,
+          kind: 'nmos_gs',
+          portA: `${c.id}::G`,
+          portB: `${c.id}::S`,
+          resistanceOhm: 1e7,
+        });
+        branches.push({
+          compId: c.id,
+          kind: gateOn ? 'nmos_ds_on' : 'nmos_ds_off',
+          portA: `${c.id}::D`,
+          portB: `${c.id}::S`,
+          resistanceOhm:
+            fault === 'open_circuit'
+              ? 1e8
+              : fault === 'short_circuit'
+                ? 0.05
+                : gateOn
+                  ? rDsOn
+                  : 1e7,
+        });
+      } else if (c.type === 'optocoupler') {
+        const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
+        const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
+        const vf = Math.max(0.4, Number(c.properties.vf ?? 1.2));
+        const rLed = Math.max(10, Number(c.properties.r_led ?? 100));
+        const rOn = Math.max(0.1, Number(c.properties.r_on ?? 2.0));
+        const ledOn =
+          fault !== 'open_circuit' &&
+          (pass === 0 ? Boolean(optoConducting.get(c.id)) : vA - vK >= vf - 0.05);
+        optoConducting.set(c.id, ledOn);
+        if (ledOn) {
+          branches.push({
+            compId: c.id,
+            kind: 'opto_led_on',
+            portA: `${c.id}::A`,
+            portB: `${c.id}::K`,
+            resistanceOhm: rLed,
+            iNorton: vf / rLed,
+          });
+        } else {
+          branches.push({
+            compId: c.id,
+            kind: 'opto_led_off',
+            portA: `${c.id}::A`,
+            portB: `${c.id}::K`,
+            resistanceOhm: 1e7,
+          });
+        }
+        branches.push({
+          compId: c.id,
+          kind: ledOn ? 'opto_ce_on' : 'opto_ce_off',
+          portA: `${c.id}::C`,
+          portB: `${c.id}::E`,
+          resistanceOhm:
+            fault === 'open_circuit'
+              ? 1e8
+              : fault === 'short_circuit'
+                ? 0.05
+                : ledOn
+                  ? rOn
+                  : 1e7,
+        });
+      } else if (c.type === 'dc_motor') {
+        branches.push({
+          compId: c.id,
+          kind: 'dc_motor',
+          portA: `${c.id}::+`,
+          portB: `${c.id}::-`,
+          resistanceOhm:
+            fault === 'open_circuit'
+              ? 1e8
+              : fault === 'short_circuit'
+                ? 0.05
+                : Math.max(0.5, Number(c.properties.resistance ?? 12)),
+        });
+      } else if (c.type === 'servo_motor') {
+        if (wiredPorts.has(`${c.id}::VCC`) && wiredPorts.has(`${c.id}::GND`)) {
+          branches.push({
+            compId: c.id,
+            kind: 'servo_pwr',
+            portA: `${c.id}::VCC`,
+            portB: `${c.id}::GND`,
+            resistanceOhm: 200,
+          });
+        }
+        if (wiredPorts.has(`${c.id}::PWM`) && wiredPorts.has(`${c.id}::GND`)) {
+          branches.push({
+            compId: c.id,
+            kind: 'servo_pwm',
+            portA: `${c.id}::PWM`,
+            portB: `${c.id}::GND`,
+            resistanceOhm: 100000,
+          });
+        }
+      } else if (c.type === 'seven_seg') {
+        if (wiredPorts.has(`${c.id}::GND`)) {
+          for (const p of ['D0', 'D1', 'D2', 'D3']) {
+            if (wiredPorts.has(`${c.id}::${p}`)) {
+              branches.push({
+                compId: c.id,
+                kind: 'seven_seg_in',
+                portA: `${c.id}::${p}`,
+                portB: `${c.id}::GND`,
+                resistanceOhm: 100000,
+              });
+            }
+          }
+        }
+      } else if (c.type === 'lcd_16x2') {
+        if (wiredPorts.has(`${c.id}::VCC`) && wiredPorts.has(`${c.id}::GND`)) {
+          branches.push({
+            compId: c.id,
+            kind: 'lcd_pwr',
+            portA: `${c.id}::VCC`,
+            portB: `${c.id}::GND`,
+            resistanceOhm: 150,
+          });
+        }
+        if (wiredPorts.has(`${c.id}::GND`)) {
+          for (const p of ['RS', 'EN', 'D4', 'D5', 'D6', 'D7']) {
+            if (wiredPorts.has(`${c.id}::${p}`)) {
+              branches.push({
+                compId: c.id,
+                kind: 'lcd_in',
+                portA: `${c.id}::${p}`,
+                portB: `${c.id}::GND`,
+                resistanceOhm: 100000,
+              });
+            }
+          }
+        }
       }
     }
 
@@ -2308,6 +2562,8 @@ export function solveElectricalAndDigital(
     finalUf = uf;
     finalBranches = branches;
     finalClosedInternalEdges = closedEdges;
+    finalDrivenRoots = new Set<string>(fixedVoltage.keys());
+    finalBranchRoots = new Set<string>(resAdj.keys());
     finalTxAcFreqMap.clear();
     for (const [k, v] of txAcFreqMap.entries()) finalTxAcFreqMap.set(k, v);
 
@@ -2477,6 +2733,16 @@ export function solveElectricalAndDigital(
     const drivePorts: string[] = [];
     if (c.type === 'pressure_switch' && states[c.id]?.open) {
       drivePorts.push(`${c.id}::S`);
+    } else if (c.type === 'logic_state' && Boolean(c.properties.actuated)) {
+      drivePorts.push(`${c.id}::OUT`);
+    } else if (c.type === 'clock_generator') {
+      const running = c.properties.running !== false;
+      const freqHz = Math.max(0.1, Math.min(100, Number(c.properties.freq_hz ?? 2)));
+      const duty = Math.max(5, Math.min(95, Number(c.properties.duty_pct ?? 50))) / 100;
+      const phase = ((simTimeSec * freqHz) % 1 + 1) % 1;
+      if (running && phase < duty) {
+        drivePorts.push(`${c.id}::CLK`);
+      }
     } else if (DIGITAL_TYPES.has(c.type)) {
       if (c.type === 'plc_8i8o') {
         for (const outPort of PLC_OUTPUT_PORTS) {
@@ -3140,6 +3406,224 @@ export function solveElectricalAndDigital(
         st.lossW = Number(Math.max(0, pIn - pOut).toFixed(2));
         st.powerW = st.outputPowerW;
       }
+    } else if (c.type === 'logic_state') {
+      const on = Boolean(c.properties.actuated);
+      const vOut = finalNodeVoltage.get(`${c.id}::OUT`) ?? 0;
+      const outI = Math.max(0, netOutflowA.get(finalUf.find(`${c.id}::OUT`)) ?? 0);
+      st.actuated = on;
+      st.logicOut = on;
+      st.energized = on;
+      st.voltage = Number(vOut.toFixed(2));
+      st.currentA = Number(outI.toFixed(4));
+      st.powerW = Number((vOut * outI).toFixed(3));
+    } else if (c.type === 'logic_probe') {
+      const wired = wiredPorts.has(`${c.id}::IN`);
+      const inRoot = finalUf.find(`${c.id}::IN`);
+      const vIn = finalNodeVoltage.get(`${c.id}::IN`) ?? 0;
+      const thresh = Number(c.properties.threshold_v ?? 2.0);
+      const lowMax = Number(c.properties.low_max_v ?? 0.8);
+      const hasPotentialRef = wired && (finalDrivenRoots.has(inRoot) || finalBranchRoots.has(inRoot));
+      const isHi = hasPotentialRef && vIn >= thresh;
+      const isLo = hasPotentialRef && vIn <= lowMax;
+      const isFloating = !hasPotentialRef || (!isHi && !isLo);
+      st.open = isFloating;
+      st.logicOut = isHi;
+      st.energized = isHi;
+      st.actuated = isHi;
+      st.voltage = Number(vIn.toFixed(2));
+      st.measuredValue = isFloating ? -1 : isHi ? 1 : 0;
+      st.measuredUnit = isFloating ? '?' : isHi ? 'HIGH' : 'LOW';
+    } else if (c.type === 'clock_generator') {
+      const running = c.properties.running !== false;
+      const freqHz = Math.max(0.1, Math.min(100, Number(c.properties.freq_hz ?? 2)));
+      const duty = Math.max(5, Math.min(95, Number(c.properties.duty_pct ?? 50))) / 100;
+      const phase = ((simTimeSec * freqHz) % 1 + 1) % 1;
+      const high = running && phase < duty;
+      const vOut = finalNodeVoltage.get(`${c.id}::CLK`) ?? 0;
+      const outI = Math.max(0, netOutflowA.get(finalUf.find(`${c.id}::CLK`)) ?? 0);
+      st.energized = running;
+      st.logicOut = high;
+      st.actuated = high;
+      st.freqHz = freqHz;
+      st.voltage = Number(vOut.toFixed(2));
+      st.currentA = Number(outI.toFixed(4));
+    } else if (c.type === 'npn_transistor') {
+      const vB = finalNodeVoltage.get(`${c.id}::B`) ?? 0;
+      const vC = finalNodeVoltage.get(`${c.id}::C`) ?? 0;
+      const vE = finalNodeVoltage.get(`${c.id}::E`) ?? 0;
+      const vbeOn = Math.max(0.2, Number(c.properties.vbe_on ?? 0.7));
+      const rBe = Math.max(50, Number(c.properties.r_be ?? 1000));
+      const rOn = Math.max(0.1, Number(c.properties.r_on ?? 1.5));
+      const cond = Boolean(npnConducting.get(c.id)) && fault !== 'open_circuit';
+      const iB = cond && fault !== 'short_circuit' ? Math.max(0, (vB - vE - vbeOn) / rBe) : 0;
+      const iC =
+        fault === 'short_circuit'
+          ? Math.abs(vC - vE) / 0.05
+          : cond
+            ? (vC - vE) / rOn
+            : 0;
+      const maxI = Math.max(0.1, Number(c.properties.max_current_a ?? 2));
+      st.actuated = cond;
+      st.energized = cond && (Math.abs(iC) > 0.0005 || iB > 0.0002);
+      st.voltage = Number((vC - vE).toFixed(2));
+      st.currentA = Number(Math.abs(iC).toFixed(4));
+      st.shortCircuit = fault === 'short_circuit' || Math.abs(iC) > maxI;
+      st.portVoltages = { B: vB, C: vC, E: vE };
+      setEfficiencyPower(c, st, Math.abs((vC - vE) * iC), 94);
+    } else if (c.type === 'nmos_fet') {
+      const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+      const vD = finalNodeVoltage.get(`${c.id}::D`) ?? 0;
+      const vS = finalNodeVoltage.get(`${c.id}::S`) ?? 0;
+      const rDsOn = Math.max(0.05, Number(c.properties.r_ds_on ?? 0.2));
+      const cond = Boolean(mosfetConducting.get(c.id)) && fault !== 'open_circuit';
+      const iD =
+        fault === 'short_circuit'
+          ? Math.abs(vD - vS) / 0.05
+          : cond
+            ? (vD - vS) / rDsOn
+            : 0;
+      const maxI = Math.max(0.1, Number(c.properties.max_current_a ?? 10));
+      st.actuated = cond;
+      st.energized = cond && Math.abs(iD) > 0.0005;
+      st.voltage = Number((vD - vS).toFixed(2));
+      st.currentA = Number(Math.abs(iD).toFixed(4));
+      st.shortCircuit = fault === 'short_circuit' || Math.abs(iD) > maxI;
+      st.portVoltages = { G: vG, D: vD, S: vS };
+      setEfficiencyPower(c, st, Math.abs((vD - vS) * iD), 97);
+    } else if (c.type === 'optocoupler') {
+      const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
+      const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
+      const vC = finalNodeVoltage.get(`${c.id}::C`) ?? 0;
+      const vE = finalNodeVoltage.get(`${c.id}::E`) ?? 0;
+      const vf = Math.max(0.4, Number(c.properties.vf ?? 1.2));
+      const rLed = Math.max(10, Number(c.properties.r_led ?? 100));
+      const rOn = Math.max(0.1, Number(c.properties.r_on ?? 2.0));
+      const ledOn = Boolean(optoConducting.get(c.id)) && fault !== 'open_circuit';
+      const iLed = ledOn ? Math.max(0, (vA - vK - vf) / rLed) : 0;
+      const iOut =
+        fault === 'short_circuit'
+          ? Math.abs(vC - vE) / 0.05
+          : ledOn
+            ? (vC - vE) / rOn
+            : 0;
+      st.actuated = ledOn;
+      st.energized = ledOn;
+      st.voltage = Number((vA - vK).toFixed(2));
+      st.currentA = Number(Math.abs(iOut).toFixed(4));
+      st.shortCircuit = fault === 'short_circuit';
+      st.portVoltages = { A: vA, K: vK, C: vC, E: vE };
+      setEfficiencyPower(c, st, Math.max(0, (vA - vK) * iLed) + Math.abs((vC - vE) * iOut), 92);
+    } else if (c.type === 'dc_motor') {
+      const vP = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
+      const vM = finalNodeVoltage.get(`${c.id}::-`) ?? 0;
+      const vDiff = vP - vM;
+      const rOhm =
+        fault === 'open_circuit'
+          ? 1e8
+          : fault === 'short_circuit'
+            ? 0.05
+            : Math.max(0.5, Number(c.properties.resistance ?? 12));
+      const currentA = fault === 'open_circuit' ? 0 : vDiff / rOhm;
+      const ratedV = Math.max(1, Number(c.properties.rated_v ?? 12));
+      const maxRpm = Math.max(100, Number(c.properties.max_rpm ?? 3000));
+      const resolvedMotor = applyEfficiencyMeta(c, st, 86, 0.5);
+      const rpm = fault === 'none' ? (vDiff / ratedV) * maxRpm * resolvedMotor.effectiveRatio : 0;
+      if (dt > 0) {
+        st.angle = (((st.angle ?? 0) + rpm * 6 * dt) % 360 + 360) % 360;
+      }
+      st.speed = Number(rpm.toFixed(1));
+      st.voltage = Number(vDiff.toFixed(2));
+      st.currentA = Number(Math.abs(currentA).toFixed(3));
+      st.energized = fault === 'none' && Math.abs(vDiff) >= 0.5 && Math.abs(currentA) > 0.005;
+      st.shortCircuit = fault === 'short_circuit';
+      setEfficiencyPower(c, st, Math.abs(vDiff * currentA), 86);
+    } else if (c.type === 'servo_motor') {
+      const vVcc = finalNodeVoltage.get(`${c.id}::VCC`) ?? 0;
+      const vGnd = wiredPorts.has(`${c.id}::GND`) ? finalNodeVoltage.get(`${c.id}::GND`) ?? 0 : 0;
+      const vPwm = finalNodeVoltage.get(`${c.id}::PWM`) ?? 0;
+      const powered = wiredPorts.has(`${c.id}::VCC`)
+        ? vVcc - vGnd >= 3.0
+        : c.properties.auto_power !== false;
+      const minAngle = Number(c.properties.min_angle ?? 0);
+      const maxAngle = Number(c.properties.max_angle ?? 180);
+      const pwmWired = wiredPorts.has(`${c.id}::PWM`);
+      const pwmRoot = finalUf.find(`${c.id}::PWM`);
+      let exactMcuDeg: number | null = null;
+      let refLogicV = Math.max(1, Number(c.properties.logic_v ?? 5));
+      for (const mcu of elecComps) {
+        if (!MCU_TYPES.has(mcu.type)) continue;
+        const spec = getMcuBoardSpec(mcu.type);
+        if (!spec) continue;
+        for (const pin of spec.gpioPins) {
+          if (finalUf.find(`${mcu.id}::${pin}`) === pwmRoot) {
+            refLogicV = spec.logicVoltage;
+            const rawDeg = states[mcu.id]?.mcuMemory?.vars?.[`__servoPinDeg_${pin}`];
+            if (typeof rawDeg === 'number' && Number.isFinite(rawDeg)) {
+              exactMcuDeg = rawDeg;
+            }
+          }
+        }
+      }
+      const sigV = Math.max(0, vPwm - vGnd);
+      const targetAngle =
+        !powered || !pwmWired
+          ? st.angle ?? 90
+          : exactMcuDeg !== null
+            ? Math.max(minAngle, Math.min(maxAngle, exactMcuDeg))
+            : Math.max(
+                minAngle,
+                Math.min(maxAngle, minAngle + (Math.min(refLogicV, sigV) / refLogicV) * (maxAngle - minAngle))
+              );
+      st.angle = Number(targetAngle.toFixed(1));
+      st.energized = powered && pwmWired;
+      st.voltage = Number(sigV.toFixed(2));
+      st.measuredValue = st.angle;
+      st.measuredUnit = '°';
+      st.portVoltages = { VCC: vVcc, GND: vGnd, PWM: vPwm };
+    } else if (c.type === 'seven_seg') {
+      const vGnd = wiredPorts.has(`${c.id}::GND`) ? finalNodeVoltage.get(`${c.id}::GND`) ?? 0 : 0;
+      const thresh = Number(c.properties.threshold_v ?? 2.0);
+      const d0 = (finalNodeVoltage.get(`${c.id}::D0`) ?? 0) - vGnd >= thresh;
+      const d1 = (finalNodeVoltage.get(`${c.id}::D1`) ?? 0) - vGnd >= thresh;
+      const d2 = (finalNodeVoltage.get(`${c.id}::D2`) ?? 0) - vGnd >= thresh;
+      const d3 = (finalNodeVoltage.get(`${c.id}::D3`) ?? 0) - vGnd >= thresh;
+      const manualDigit = Number(c.properties.manual_digit ?? -1);
+      const anyWired = ['D0', 'D1', 'D2', 'D3'].some((p) => wiredPorts.has(`${c.id}::${p}`));
+      const val =
+        !anyWired && manualDigit >= 0 && manualDigit <= 15
+          ? Math.floor(manualDigit)
+          : (d0 ? 1 : 0) + (d1 ? 2 : 0) + (d2 ? 4 : 0) + (d3 ? 8 : 0);
+      st.count = val;
+      st.energized = anyWired || (manualDigit >= 0 && manualDigit <= 15);
+      st.voltage = Number(
+        Math.max(
+          finalNodeVoltage.get(`${c.id}::D0`) ?? 0,
+          finalNodeVoltage.get(`${c.id}::D1`) ?? 0,
+          finalNodeVoltage.get(`${c.id}::D2`) ?? 0,
+          finalNodeVoltage.get(`${c.id}::D3`) ?? 0
+        ).toFixed(2)
+      );
+      st.portVoltages = { D0: d0 ? 1 : 0, D1: d1 ? 1 : 0, D2: d2 ? 1 : 0, D3: d3 ? 1 : 0 };
+    } else if (c.type === 'lcd_16x2') {
+      const vVcc = finalNodeVoltage.get(`${c.id}::VCC`) ?? 0;
+      const vGnd = wiredPorts.has(`${c.id}::GND`) ? finalNodeVoltage.get(`${c.id}::GND`) ?? 0 : 0;
+      const powered = wiredPorts.has(`${c.id}::VCC`)
+        ? vVcc - vGnd >= 3.0
+        : c.properties.auto_power !== false;
+      st.energized = powered;
+      st.voltage = Number(
+        (wiredPorts.has(`${c.id}::VCC`) ? Math.max(0, vVcc - vGnd) : powered ? 5.0 : 0).toFixed(2)
+      );
+      st.portVoltages = {
+        VCC: vVcc,
+        GND: vGnd,
+        RS: finalNodeVoltage.get(`${c.id}::RS`) ?? 0,
+        EN: finalNodeVoltage.get(`${c.id}::EN`) ?? 0,
+        D4: finalNodeVoltage.get(`${c.id}::D4`) ?? 0,
+        D5: finalNodeVoltage.get(`${c.id}::D5`) ?? 0,
+        D6: finalNodeVoltage.get(`${c.id}::D6`) ?? 0,
+        D7: finalNodeVoltage.get(`${c.id}::D7`) ?? 0,
+      };
     } else if (c.type === 'fuse') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;

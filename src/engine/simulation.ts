@@ -238,11 +238,20 @@ export class FluidSimEngine {
     if (
       comp.type === 'ac_source' ||
       comp.type === 'three_phase_source' ||
-      comp.type === 'current_source'
+      comp.type === 'current_source' ||
+      comp.type === 'clock_generator'
     ) {
       const nextRun = comp.properties.running === false;
       nextProps.running = nextRun;
+      if (comp.type === 'clock_generator') {
+        return { nextProps, label: nextRun ? 'CLOCK RUNNING' : 'CLOCK PAUSED' };
+      }
       return { nextProps, label: nextRun ? 'SOURCE ENABLED' : 'SOURCE STANDBY' };
+    }
+    if (comp.type === 'logic_state') {
+      const next = !Boolean(comp.properties.actuated);
+      nextProps.actuated = next;
+      return { nextProps, label: next ? 'LOGIC 1 (HIGH)' : 'LOGIC 0 (LOW)' };
     }
     if (comp.type === 'ssr_module') {
       const next = !Boolean(comp.properties.actuated);

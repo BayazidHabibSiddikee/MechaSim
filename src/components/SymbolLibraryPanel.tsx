@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   MousePointer2,
   GitBranch,
@@ -48,6 +48,8 @@ interface SymbolLibraryPanelProps {
   onSelectTool: (tool: ToolId) => void;
   activeSymbolId: string | null;
   onSelectSymbol: (symbolId: string) => void;
+  onStartSymbolDrag?: (symbolId: string, clientX: number, clientY: number) => void;
+  draggingSymbolId?: string | null;
   activeDomain: DomainMode;
   onSelectDomain?: (domain: DomainMode) => void;
   sensorTemplates?: Record<string, SensorTemplateOverride>;
@@ -128,6 +130,8 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   onSelectTool,
   activeSymbolId,
   onSelectSymbol,
+  onStartSymbolDrag,
+  draggingSymbolId = null,
   activeDomain,
   sensorTemplates,
   onUpdateSensorTemplate,
@@ -150,6 +154,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [localTemplates, setLocalTemplates] = useState<Record<string, SensorTemplateOverride>>({});
   const [editingSensorId, setEditingSensorId] = useState<string | null>(null);
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
   const isMasterMode = activeDomain === 'all';
   const effectiveTemplates = sensorTemplates ?? localTemplates;
@@ -289,13 +294,6 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
       return { id: grp.id, title: grp.title, items };
     }).filter((d) => d.items.length > 0);
   }, [isMasterMode, masterSubsystem, filteredSymbols]);
-
-  const handleDragStart = (e: React.DragEvent, sym: SymbolDefinition) => {
-    e.dataTransfer.setData('application/x-fluidsim-symbol', sym.id);
-    e.dataTransfer.setData('text/plain', sym.id);
-    e.dataTransfer.effectAllowed = 'copy';
-    onSelectSymbol(sym.id);
-  };
 
   const renderSensorEditor = () => {
     if (!editingSensorId || !SYMBOL_MAP[editingSensorId] || !SENSOR_TYPES.has(editingSensorId)) {
@@ -467,30 +465,45 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
 
   const renderSymbolCard = (rawSym: SymbolDefinition, detailedMeta = false) => {
     const sym = getEffectiveSymbol(rawSym);
-    const isSelected = activeSymbolId === sym.id && activeTool === 'place';
+    const isSelected = activeSymbolId === sym.id;
+    const isBeingDragged = draggingSymbolId === sym.id;
     const isCustom = Boolean(effectiveTemplates[sym.id]);
     const isSensorCard = SENSOR_TYPES.has(sym.id);
     const [tw, th] = sym.defaultSize ?? [80, 60];
     const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
     const tooltip = sym.meta
-      ? `${sym.name} (${sym.meta.wiring} · ${sym.meta.spec} · ${sym.meta.sensing}) — Click to place or drag onto canvas`
-      : `${sym.name} — Click to place or drag onto canvas`;
+      ? `${sym.name} (${sym.meta.wiring} · ${sym.meta.spec} · ${sym.meta.sensing}) — Drag onto canvas to place`
+      : `${sym.name} — Drag onto canvas to place`;
 
     return (
       <div key={sym.id} className="relative group">
         <button
           type="button"
-          draggable
-          onDragStart={(e) => handleDragStart(e, sym)}
-          onClick={() => {
+          data-symbol-id={sym.id}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+            onStartSymbolDrag?.(sym.id, e.clientX, e.clientY);
+          }}
+          onClick={(e) => {
+            const down = pointerDownPosRef.current;
+            pointerDownPosRef.current = null;
+            if (
+              e.detail > 0 &&
+              down &&
+              Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5
+            ) {
+              return;
+            }
             onSelectSymbol(sym.id);
-            onSelectTool('place');
           }}
           title={tooltip}
           className={`w-full flex flex-col items-center p-2 rounded-md border text-left transition-colors cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
-            isSelected
-              ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)]'
-              : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] hover:border-[var(--fs-border-strong)] hover:bg-[var(--fs-elevated-hover)]'
+            isBeingDragged
+              ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] opacity-60'
+              : isSelected
+                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)]'
+                : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] hover:border-[var(--fs-border-strong)] hover:bg-[var(--fs-elevated-hover)]'
           }`}
         >
           <div className="w-full h-11 bg-[#F8FAFC] rounded border border-slate-300/70 flex items-center justify-center mb-1.5 px-1 overflow-hidden">
@@ -593,7 +606,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
               {DOMAIN_TITLES[activeDomain]}
             </div>
             <div className="text-[10.5px] text-[var(--fs-text-4)] font-mono tabular-nums">
-              {filteredSymbols.length} {filteredSymbols.length === 1 ? 'part' : 'parts'}
+              {filteredSymbols.length} {filteredSymbols.length === 1 ? 'part' : 'parts'} · Drag to canvas
             </div>
           </div>
           {onOpenRoadmap && (
