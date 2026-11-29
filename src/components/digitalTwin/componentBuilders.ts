@@ -229,6 +229,63 @@ export function updateRigLcdReadout(
   rig.lcdTexture.needsUpdate = true;
 }
 
+export function updateRigMultiLineDisplay(
+  rig: ComponentRig3D,
+  lines: string[],
+  options: { powered: boolean; mode: 'lcd' | 'oled'; backlightColor?: string }
+): void {
+  if (!rig.lcdCanvas || !rig.lcdTexture) return;
+  const normalized = lines.map((l) => l.slice(0, 21));
+  const key = `${options.mode}|${options.powered ? 1 : 0}|${options.backlightColor ?? 'green'}|${normalized.join('\n')}`;
+  if (rig.lcdTextKey === key) return;
+  rig.lcdTextKey = key;
+
+  const ctx = rig.lcdCanvas.getContext('2d');
+  if (!ctx) return;
+  const w = rig.lcdCanvas.width;
+  const h = rig.lcdCanvas.height;
+
+  if (options.mode === 'lcd') {
+    const blue = options.backlightColor === 'blue';
+    ctx.fillStyle = options.powered ? (blue ? '#1d4ed8' : '#84cc16') : '#334155';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    ctx.fillStyle = options.powered ? (blue ? '#eff6ff' : '#0f172a') : '#64748b';
+    ctx.font = 'bold 24px monospace';
+    ctx.textAlign = 'left';
+    if (options.powered) {
+      ctx.fillText((normalized[0] ?? '').slice(0, 16), 14, 42);
+      ctx.fillText((normalized[1] ?? '').slice(0, 16), 14, 78);
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillText('LCD OFF', w / 2, 58);
+    }
+  } else {
+    ctx.fillStyle = '#09111a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = options.powered ? '#38bdf8' : '#1e293b';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, w - 4, h - 4);
+    if (options.powered) {
+      ctx.textAlign = 'left';
+      const rows = normalized.slice(0, 4);
+      rows.forEach((ln, idx) => {
+        ctx.fillStyle = idx === 0 ? '#38bdf8' : '#e0f2fe';
+        ctx.font = idx === 0 ? 'bold 18px monospace' : '16px monospace';
+        ctx.fillText(ln.slice(0, 21), 10, 22 + idx * 21);
+      });
+    } else {
+      ctx.fillStyle = '#475569';
+      ctx.font = 'bold 20px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('OLED OFF', w / 2, h / 2 + 6);
+    }
+  }
+  rig.lcdTexture.needsUpdate = true;
+}
+
 export interface ConnectionTube3D {
   connId: string;
   fromCompId: string;
@@ -2600,6 +2657,81 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     };
   }
 
+  // Dedicated 16x2 Character LCD and 128x64 I2C OLED Display Panels with Dynamic Canvas Screen
+  if (comp.type === 'lcd_16x2' || comp.type === 'oled_ssd1306') {
+    const isOled = comp.type === 'oled_ssd1306';
+    const pcbMat = new THREE.MeshStandardMaterial({
+      color: isOled ? 0x1d4ed8 : 0x14532d,
+      roughness: 0.45,
+      metalness: 0.15,
+    });
+    ownedMaterials.push(pcbMat);
+
+    const pcb = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW * 1.12, dims.housingH * 0.88, dims.housingD * 0.55),
+      pcbMat
+    );
+    pcb.position.set(0, 0.08 + dims.housingH * 0.48, 0);
+    const bezel = new THREE.Mesh(
+      new THREE.BoxGeometry(dims.housingW * 0.98, dims.housingH * 0.68, dims.housingD * 0.35),
+      mats.darkSteel
+    );
+    bezel.position.set(0, 0.08 + dims.housingH * 0.49, dims.housingD * 0.25);
+    root.add(pcb, bezel);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 96;
+    const lcdTex = new THREE.CanvasTexture(canvas);
+    lcdTex.colorSpace = THREE.SRGBColorSpace;
+    rig.lcdCanvas = canvas;
+    rig.lcdTexture = lcdTex;
+    const lcdMat = new THREE.MeshStandardMaterial({
+      map: lcdTex,
+      emissive: new THREE.Color(isOled ? 0x0f172a : 0x1e293b),
+      emissiveMap: lcdTex,
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
+      metalness: 0.08,
+    });
+    ownedMaterials.push(lcdMat);
+    const screen = new THREE.Mesh(
+      new THREE.PlaneGeometry(dims.housingW * 0.88, dims.housingH * 0.54),
+      lcdMat
+    );
+    screen.position.set(0, 0.08 + dims.housingH * 0.49, dims.housingD * 0.43);
+    root.add(screen);
+
+    const ledMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      emissive: 0x000000,
+      emissiveIntensity: 0,
+      roughness: 0.2,
+    });
+    ownedMaterials.push(ledMat);
+    rig.statusLedMat = ledMat;
+    const led = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), ledMat);
+    led.position.set(-dims.housingW * 0.44, 0.08 + dims.housingH * 0.82, dims.housingD * 0.28);
+    root.add(led);
+
+    updateRigMultiLineDisplay(
+      rig,
+      isOled
+        ? [String(comp.properties.title ?? 'OLED 128x64'), String(comp.properties.message ?? 'I2C: 0x3C Ready')]
+        : [String(comp.properties.line1 ?? 'RoboSim'), String(comp.properties.line2 ?? 'Ready 5.0V')],
+      {
+        powered: comp.properties.auto_power !== false,
+        mode: isOled ? 'oled' : 'lcd',
+        backlightColor: String(comp.properties.backlight_color ?? 'green'),
+      }
+    );
+
+    return {
+      explodeLift: 0.6,
+      selectionRadius: Math.max(0.7, dims.railW * 0.65),
+    };
+  }
+
   // Dedicated Fotek SSR-25DA Solid State Relay with 5-fin Aluminum Heatsink & Ivory Faceplate
   if (comp.type === 'ssr_module') {
     const heatsinkBase = new THREE.Mesh(
@@ -2859,6 +2991,14 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     ring.rotation.x = Math.PI / 2;
     ring.position.set(0, dims.topY + 0.12, 0);
     root.add(horn, ring);
+  } else if (comp.type === 'speaker_8ohm') {
+    const magnet = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.12, 18), mats.castIron);
+    magnet.position.set(0, dims.topY + 0.04, 0);
+    const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.15, 0.12, 22, 1, true), mats.darkSteel);
+    cone.position.set(0, dims.topY + 0.14, 0);
+    const dustCap = new THREE.Mesh(new THREE.SphereGeometry(0.08, 16, 10), ledMat);
+    dustCap.position.set(0, dims.topY + 0.12, 0);
+    root.add(magnet, cone, dustCap);
   } else {
     const ledBar = new THREE.Mesh(new THREE.BoxGeometry(dims.housingW * 0.48, 0.09, 0.08), ledMat);
     ledBar.position.set(0, 0.08 + dims.housingH * 0.72, dims.housingD / 2 + 0.015);

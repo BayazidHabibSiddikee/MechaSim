@@ -3778,6 +3778,73 @@ export function solveElectricalAndDigital(
     st.lossW = Number(loss.toFixed(2));
   };
 
+  // Helper to resolve live driving frequency (Hz) for buzzers and speakers from MCU tone(), wave sources, or properties
+  const resolveSounderFreqHz = (
+    comp: CircuitComponent,
+    posPort: string,
+    negPort: string,
+    fallbackHz: number
+  ): number => {
+    const posRoot = finalUf.find(`${comp.id}::${posPort}`);
+    const negRoot = finalUf.find(`${comp.id}::${negPort}`);
+    // 1. Check wired MCU GPIO tone(pin, freqHz)
+    for (const mcu of elecComps) {
+      if (!MCU_TYPES.has(mcu.type)) continue;
+      const mcuSt = states[mcu.id];
+      if (!mcuSt?.energized) continue;
+      const spec = getMcuBoardSpec(mcu.type);
+      if (!spec) continue;
+      const vars = mcuSt.mcuMemory?.vars;
+      if (!vars) continue;
+      for (const pin of spec.gpioPins) {
+        const pinRoot = finalUf.find(`${mcu.id}::${pin}`);
+        if (pinRoot === posRoot || pinRoot === negRoot) {
+          const tf = vars[`__toneFreq_${pin}`];
+          if (typeof tf === 'number' && Number.isFinite(tf) && tf > 0) {
+            return tf;
+          }
+        }
+      }
+    }
+    // 2. Check AC / signal generator / crystal / clock / 555 sources on the driven net
+    for (const src of elecComps) {
+      if (src.properties.running === false) continue;
+      if (src.type === 'function_generator') {
+        const rp = finalUf.find(`${src.id}::+`);
+        const rm = finalUf.find(`${src.id}::-`);
+        if (rp === posRoot || rm === posRoot || rp === negRoot || rm === negRoot) {
+          const f = Number(src.properties.freq_hz ?? 440);
+          if (Number.isFinite(f) && f > 0) return f;
+        }
+      } else if (src.type === 'ac_source') {
+        const rl = finalUf.find(`${src.id}::L`);
+        if (rl === posRoot || rl === negRoot) {
+          const f = Number(src.properties.freq_hz ?? 50);
+          if (Number.isFinite(f) && f > 0) return f;
+        }
+      } else if (src.type === 'crystal_osc') {
+        const ro = finalUf.find(`${src.id}::OUT`);
+        if (ro === posRoot || ro === negRoot) {
+          const f = Number(src.properties.freq_hz ?? 1000);
+          if (Number.isFinite(f) && f > 0) return f;
+        }
+      } else if (src.type === 'clock_generator') {
+        const rc = finalUf.find(`${src.id}::CLK`);
+        if (rc === posRoot || rc === negRoot) {
+          const f = Number(src.properties.freq_hz ?? 2);
+          if (Number.isFinite(f) && f > 0) return f;
+        }
+      } else if (src.type === 'ne555_timer' && states[src.id]?.energized) {
+        const ro = finalUf.find(`${src.id}::OUT`);
+        if (ro === posRoot || ro === negRoot) {
+          const f = Number(src.properties.freq_hz ?? 440);
+          if (Number.isFinite(f) && f > 0) return f;
+        }
+      }
+    }
+    return fallbackHz;
+  };
+
   // Write final electrical states & reactive memory updates
   for (const c of elecComps) {
     const st = states[c.id];
@@ -3802,6 +3869,10 @@ export function solveElectricalAndDigital(
       st.impedanceOhm = Number(rOhm.toFixed(2));
       st.energized = fault === 'none' && vDrop >= 3.0 && currentA > 0.005;
       st.shortCircuit = fault === 'short_circuit';
+      if (c.type === 'buzzer') {
+        const defaultBzHz = Math.max(80, Number(c.properties.freq_hz ?? 2400));
+        st.freqHz = st.energized ? resolveSounderFreqHz(c, 'A', 'K', defaultBzHz) : undefined;
+      }
       setEfficiencyPower(c, st, vDrop * currentA, c.type === 'buzzer' ? 75 : 85);
     } else if (c.type === 'solenoid') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
@@ -4531,6 +4602,10 @@ export function solveElectricalAndDigital(
       st.voltage = Number(vDiff.toFixed(2));
       st.currentA = Number(Math.abs(currentA).toFixed(3));
       st.energized = fault === 'none' && Math.abs(vDiff) >= 0.5 && Math.abs(currentA) > 0.005;
+      if (c.type === 'speaker_8ohm') {
+        const defaultSpkHz = Math.max(40, Number(c.properties.tone_hz ?? c.properties.freq_hz ?? 440));
+        st.freqHz = st.energized ? resolveSounderFreqHz(c, '+', '-', defaultSpkHz) : undefined;
+      }
       st.shortCircuit = fault === 'short_circuit';
       setEfficiencyPower(c, st, Math.abs(vDiff * currentA), 86);
     } else if (SERVO_TYPES.has(c.type) || c.type === 'bldc_motor') {
@@ -4649,6 +4724,41 @@ export function solveElectricalAndDigital(
       const powered = wiredPorts.has(`${c.id}::VCC`) ? vVcc - vGnd >= 2.8 : c.properties.auto_power !== false;
       st.energized = powered;
       st.voltage = Number((wiredPorts.has(`${c.id}::VCC`) ? Math.max(0, vVcc - vGnd) : powered ? 3.3 : 0).toFixed(2));
+      st.portVoltages = {
+        VCC: vVcc,
+        GND: vGnd,
+        SCL: finalNodeVoltage.get(`${c.id}::SCL`) ?? 0,
+        SDA: finalNodeVoltage.get(`${c.id}::SDA`) ?? 0,
+      };
+      let mcuOledLines: string[] | undefined;
+      if (powered) {
+        const busRoots = new Set<string>();
+        for (const p of ['SDA', 'SCL']) {
+          if (wiredPorts.has(`${c.id}::${p}`)) busRoots.add(finalUf.find(`${c.id}::${p}`));
+        }
+        for (const mcu of elecComps) {
+          if (!MCU_TYPES.has(mcu.type)) continue;
+          const mcuSt = states[mcu.id];
+          if (!mcuSt?.energized) continue;
+          const vars = mcuSt.mcuMemory?.vars;
+          if (!vars || vars.__oledLine0 === undefined) continue;
+          const spec = getMcuBoardSpec(mcu.type);
+          if (!spec) continue;
+          const connected =
+            busRoots.size > 0 &&
+            spec.gpioPins.some((pin) => busRoots.has(finalUf.find(`${mcu.id}::${pin}`)));
+          if (connected) {
+            mcuOledLines = [0, 1, 2, 3].map((i) => String(vars[`__oledLine${i}`] ?? '').slice(0, 21));
+            break;
+          }
+        }
+      }
+      st.displayLines = powered
+        ? mcuOledLines ?? [
+            String(c.properties.title ?? 'SSD1306').slice(0, 21),
+            String(c.properties.message ?? 'I2C 128x64').slice(0, 21),
+          ]
+        : ['OLED OFF'];
     } else if (c.type === 'rgb_led') {
       const vGnd = wiredPorts.has(`${c.id}::GND`) ? finalNodeVoltage.get(`${c.id}::GND`) ?? 0 : 0;
       const vf = Math.max(1.2, Number(c.properties.vf ?? 2.0));
@@ -4702,6 +4812,38 @@ export function solveElectricalAndDigital(
         D6: finalNodeVoltage.get(`${c.id}::D6`) ?? 0,
         D7: finalNodeVoltage.get(`${c.id}::D7`) ?? 0,
       };
+      let mcuLcdLines: string[] | undefined;
+      if (powered) {
+        const busRoots = new Set<string>();
+        for (const p of ['RS', 'EN', 'D4', 'D5', 'D6', 'D7']) {
+          if (wiredPorts.has(`${c.id}::${p}`)) busRoots.add(finalUf.find(`${c.id}::${p}`));
+        }
+        for (const mcu of elecComps) {
+          if (!MCU_TYPES.has(mcu.type)) continue;
+          const mcuSt = states[mcu.id];
+          if (!mcuSt?.energized) continue;
+          const vars = mcuSt.mcuMemory?.vars;
+          if (!vars || (vars.__lcdLine0 === undefined && vars.__lcdLine1 === undefined)) continue;
+          const spec = getMcuBoardSpec(mcu.type);
+          if (!spec) continue;
+          const connected =
+            busRoots.size > 0 &&
+            spec.gpioPins.some((pin) => busRoots.has(finalUf.find(`${mcu.id}::${pin}`)));
+          if (connected) {
+            mcuLcdLines = [
+              String(vars.__lcdLine0 ?? '').slice(0, 16),
+              String(vars.__lcdLine1 ?? '').slice(0, 16),
+            ];
+            break;
+          }
+        }
+      }
+      st.displayLines = powered
+        ? mcuLcdLines ?? [
+            String(c.properties.line1 ?? 'RoboSim').slice(0, 16),
+            String(c.properties.line2 ?? 'Ready 5.0V').slice(0, 16),
+          ]
+        : ['                ', '     LCD OFF    '];
     } else if (c.type === 'function_generator') {
       const on = c.properties.running !== false;
       const info = acInfoMap.get(c.id);

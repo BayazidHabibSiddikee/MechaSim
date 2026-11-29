@@ -422,6 +422,15 @@ export function renderDigitalIcSymbol({
 
   if (type === 'oled_ssd1306') {
     const on = Boolean(simState?.energized);
+    const rawLines = simState?.displayLines;
+    const lines =
+      rawLines && rawLines.length > 0
+        ? rawLines.slice(0, 4)
+        : [
+            String(properties?.title ?? 'SSD1306').slice(0, 20),
+            String(properties?.message ?? 'I2C 128x64').slice(0, 20),
+          ];
+    const hasMultiLine = lines.length > 2 && lines.slice(2).some((l) => l.trim().length > 0);
     return (
       <g>
         {[0.2, 0.4, 0.6, 0.8].map((f) => (
@@ -430,10 +439,32 @@ export function renderDigitalIcSymbol({
         <rect x={8} y={12} width={w - 16} height={h - 18} rx={4} fill="#1D4ED8" stroke={stroke} strokeWidth={sw} />
         <rect x={14} y={24} width={w - 28} height={h - 36} rx={2} fill="#0F172A" stroke="#334155" strokeWidth={1.2} />
         {on ? (
-          <>
-            <text x={cx} y={44} textAnchor="middle" fontSize={8.5} fontWeight={700} fontFamily={MONO} fill="#38BDF8">SSD1306</text>
-            <text x={cx} y={58} textAnchor="middle" fontSize={7.5} fontFamily={MONO} fill="#E0F2FE">I2C 128x64</text>
-          </>
+          hasMultiLine ? (
+            <>
+              {lines.map((ln, i) => (
+                <text
+                  key={i}
+                  x={18}
+                  y={34 + i * 10}
+                  fontSize={6.8}
+                  fontWeight={i === 0 ? 700 : 500}
+                  fontFamily={MONO}
+                  fill={i === 0 ? '#38BDF8' : '#E0F2FE'}
+                >
+                  {ln.slice(0, 19)}
+                </text>
+              ))}
+            </>
+          ) : (
+            <>
+              <text x={cx} y={44} textAnchor="middle" fontSize={8.2} fontWeight={700} fontFamily={MONO} fill="#38BDF8">
+                {(lines[0] ?? 'SSD1306').slice(0, 16)}
+              </text>
+              <text x={cx} y={58} textAnchor="middle" fontSize={7.2} fontFamily={MONO} fill="#E0F2FE">
+                {(lines[1] ?? '').slice(0, 18)}
+              </text>
+            </>
+          )
         ) : (
           <text x={cx} y={50} textAnchor="middle" fontSize={8} fontFamily={MONO} fill="#475569">OLED OFF</text>
         )}

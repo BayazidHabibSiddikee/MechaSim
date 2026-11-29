@@ -815,6 +815,7 @@ export class FluidSimEngine {
         mcuConsole: st.mcuConsole ? [...st.mcuConsole] : undefined,
         mcuFirmwareErrors: st.mcuFirmwareErrors ? [...st.mcuFirmwareErrors] : undefined,
         mcuDisassembly: st.mcuDisassembly ? [...st.mcuDisassembly] : undefined,
+        displayLines: st.displayLines ? [...st.displayLines] : undefined,
         mcuMemory: st.mcuMemory
           ? {
               prevInputs: { ...st.mcuMemory.prevInputs },

@@ -10,6 +10,7 @@ import {
   McuPinModeSetting,
   McuVmState,
   compileMcuFirmware,
+  handleMcuPeripheralCall,
   resolveMcuPinAlias,
 } from './mcuFirmwareCompiler';
 
@@ -1214,6 +1215,7 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           if (pin) {
             state.outputs[pin] = high;
             delete state.analogOutputs[pin];
+            delete state.vars[`__toneFreq_${pin}`];
             const outMask = profile.outputPins.reduce(
               (acc, p, idx) => (state.outputs[p] ? acc | (1 << (idx % 8)) : acc),
               0
@@ -1387,10 +1389,13 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
         }
         if (fn === 'tone' && node.args.length >= 1) {
           const pin = evalPinArg(node.args[0]);
+          const freqRaw = node.args[1] ? toNum(evalExpr(node.args[1])) : 1000;
+          const freqHz = Number.isFinite(freqRaw) && freqRaw > 0 ? Math.max(20, Math.min(20000, freqRaw)) : 1000;
           if (pin) {
             state.pinModes[pin] = 'OUTPUT';
             state.outputs[pin] = true;
             state.analogOutputs[pin] = Number((profile.logicVoltage * 0.5).toFixed(3));
+            state.vars[`__toneFreq_${pin}`] = freqHz;
           }
           return 0;
         }
@@ -1399,8 +1404,14 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           if (pin) {
             state.outputs[pin] = false;
             delete state.analogOutputs[pin];
+            delete state.vars[`__toneFreq_${pin}`];
           }
           return 0;
+        }
+        const evaluatedArgs = node.args.map((a) => evalExpr(a));
+        const peripheralRes = handleMcuPeripheralCall(fn, evaluatedArgs, state.vars);
+        if (peripheralRes.handled) {
+          return peripheralRes.result;
         }
         return 0;
       }

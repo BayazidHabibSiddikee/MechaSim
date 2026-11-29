@@ -69,6 +69,7 @@ import {
   schematicToWorldXZ,
   updateConnectionTubeFromWorldAnchors,
   updateRigLcdReadout,
+  updateRigMultiLineDisplay,
   worldXZToSchematicXY,
 } from './componentBuilders';
 import {
@@ -1880,6 +1881,27 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
             const vo = st?.voltage ?? Number(comp.properties.v_out ?? 12);
             const eff = Number(comp.properties.efficiency ?? 92);
             updateRigLcdReadout(rig, `BUCK η${eff}%`, `${vo.toFixed(1)} V`, '#22c55e');
+          } else if (rig.compType === 'lcd_16x2') {
+            const powered = st ? Boolean(st.energized) : comp.properties.auto_power !== false;
+            const lines = st?.displayLines ?? [
+              String(comp.properties.line1 ?? 'RoboSim'),
+              String(comp.properties.line2 ?? 'Ready 5.0V'),
+            ];
+            updateRigMultiLineDisplay(rig, lines, {
+              powered,
+              mode: 'lcd',
+              backlightColor: String(comp.properties.backlight_color ?? 'green'),
+            });
+          } else if (rig.compType === 'oled_ssd1306') {
+            const powered = st ? Boolean(st.energized) : comp.properties.auto_power !== false;
+            const lines = st?.displayLines ?? [
+              String(comp.properties.title ?? 'OLED 128x64'),
+              String(comp.properties.message ?? 'I2C: 0x3C Ready'),
+            ];
+            updateRigMultiLineDisplay(rig, lines, {
+              powered,
+              mode: 'oled',
+            });
           }
         }
 

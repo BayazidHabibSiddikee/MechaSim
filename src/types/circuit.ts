@@ -176,6 +176,8 @@ export interface ComponentSimState {
     cycles: number;
     text: string;
   }>;
+  /** Dynamic rendered text rows for character LCD (2 lines) or SSD1306 OLED (up to 4 lines) */
+  displayLines?: string[];
   mcuMemory?: {
     prevInputs: Record<string, boolean>;
     toggleStates: Record<string, boolean>;

@@ -2041,6 +2041,15 @@ const C_TYPE_KEYWORDS = new Set([
   'String',
   'Servo',
   'LiquidCrystal',
+  'LiquidCrystal_I2C',
+  'Adafruit_SSD1306',
+]);
+
+const OBJECT_CTOR_TYPES = new Set([
+  'Servo',
+  'LiquidCrystal',
+  'LiquidCrystal_I2C',
+  'Adafruit_SSD1306',
 ]);
 
 class FirmwareParser {
@@ -2116,6 +2125,28 @@ class FirmwareParser {
             message: `Expected identifier after type "${typeTok}"`,
           });
           this.pos++;
+          continue;
+        }
+
+        // C++ global object constructor: e.g. LiquidCrystal lcd(12, 11, 5, 4, 3, 2);
+        if (OBJECT_CTOR_TYPES.has(typeTok) && this.peek(1)?.value === '(') {
+          this.next(); // consume instance name
+          this.expect('(');
+          const args: ExprNode[] = [];
+          if (this.peek()?.value !== ')') {
+            args.push(this.parseExpression());
+            while (this.match(',')) {
+              args.push(this.parseExpression());
+            }
+          }
+          this.expect(')', 'Unclosed constructor argument list "("');
+          this.expect(';', 'Missing ";" after object declaration');
+          globalDecls.push({
+            kind: 'call',
+            callee: `__ctor.${typeTok}.${nameTok.value}`,
+            args,
+            line: nameTok.line,
+          });
           continue;
         }
 
@@ -2455,6 +2486,11 @@ class FirmwareParser {
     if (t && (t.value === '!' || t.value === '-' || t.value === '+')) {
       this.next();
       return { kind: 'unary', op: t.value, expr: this.parseUnary() };
+    }
+    if (t && t.value === '&') {
+      // Address-of pass-through (e.g. Adafruit_SSD1306 display(128, 64, &Wire, -1))
+      this.next();
+      return this.parseUnary();
     }
     if (t && (t.value === '++' || t.value === '--')) {
       this.next();
@@ -2800,6 +2836,7 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
           if (pin) {
             state.outputs[pin] = high;
             delete state.analogOutputs[pin];
+            delete state.vars[`__toneFreq_${pin}`];
           }
           return 0;
         }
@@ -2910,10 +2947,13 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         }
         if (fn === 'tone' && node.args.length >= 1) {
           const pin = evalPinArg(node.args[0]);
+          const freqRaw = node.args[1] ? toNum(evalExpr(node.args[1])) : 1000;
+          const freqHz = Number.isFinite(freqRaw) && freqRaw > 0 ? Math.max(20, Math.min(20000, freqRaw)) : 1000;
           if (pin) {
             state.pinModes[pin] = 'OUTPUT';
             state.outputs[pin] = true;
             state.analogOutputs[pin] = Number((profile.logicVoltage * 0.5).toFixed(3));
+            state.vars[`__toneFreq_${pin}`] = freqHz;
           }
           return 0;
         }
@@ -2922,8 +2962,14 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
           if (pin) {
             state.outputs[pin] = false;
             delete state.analogOutputs[pin];
+            delete state.vars[`__toneFreq_${pin}`];
           }
           return 0;
+        }
+        const evaluatedArgs = node.args.map((a) => evalExpr(a));
+        const peripheralRes = handleMcuPeripheralCall(fn, evaluatedArgs, state.vars);
+        if (peripheralRes.handled) {
+          return peripheralRes.result;
         }
         return 0;
       }
@@ -2975,4 +3021,198 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
   }
 
   return state;
+}
+
+function formatDisplayArg(
+  val: number | boolean | string | undefined,
+  prec?: number | boolean | string
+): string {
+  if (val === undefined) return '';
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    if (prec !== undefined) {
+      const decimals = Math.max(0, Math.min(6, Math.floor(Number(prec) || 0)));
+      return val.toFixed(decimals);
+    }
+    return Number.isInteger(val) ? String(val) : String(Number(val.toFixed(2)));
+  }
+  return String(val);
+}
+
+/**
+ * Shared peripheral call evaluator executed cleanly by both synchronous VM steps and
+ * cycle-accurate AVR/ARM/Xtensa worker slices. Stores live LCD/OLED screen text rows
+ * inside `state.vars` so `electricalSolver.ts` projects them onto wired `lcd_16x2` / `oled_ssd1306` panels.
+ */
+export function handleMcuPeripheralCall(
+  fn: string,
+  args: Array<number | boolean | string>,
+  vars: Record<string, number | boolean | string>
+): { handled: boolean; result: number | boolean | string } {
+  if (fn === 'String') {
+    return { handled: true, result: formatDisplayArg(args[0], args[1]) };
+  }
+
+  if (fn.startsWith('__ctor.')) {
+    const rest = fn.slice('__ctor.'.length);
+    const dot = rest.indexOf('.');
+    const clsType = dot >= 0 ? rest.slice(0, dot) : rest;
+    const objName = dot >= 0 ? rest.slice(dot + 1) : '';
+    if (objName) {
+      vars[`__objType_${objName}`] = clsType;
+    }
+    if (clsType === 'LiquidCrystal' || clsType === 'LiquidCrystal_I2C') {
+      vars.__lcdLine0 = '';
+      vars.__lcdLine1 = '';
+      vars.__lcdCol = 0;
+      vars.__lcdRow = 0;
+    } else if (clsType === 'Adafruit_SSD1306') {
+      for (let i = 0; i < 4; i++) {
+        vars[`__oledLine${i}`] = '';
+        vars[`__oledBuf${i}`] = '';
+      }
+      vars.__oledCol = 0;
+      vars.__oledRow = 0;
+    }
+    return { handled: true, result: 0 };
+  }
+
+  if (
+    fn === 'Wire.begin' ||
+    fn === 'Wire.beginTransmission' ||
+    fn === 'Wire.write' ||
+    fn === 'Wire.endTransmission'
+  ) {
+    return { handled: true, result: 0 };
+  }
+
+  const dotIdx = fn.indexOf('.');
+  if (dotIdx <= 0) return { handled: false, result: 0 };
+
+  const obj = fn.slice(0, dotIdx);
+  const method = fn.slice(dotIdx + 1);
+  if (obj === 'Serial' || obj === 'EEPROM') return { handled: false, result: 0 };
+
+  const objType = String(vars[`__objType_${obj}`] ?? '');
+  const isOled =
+    objType === 'Adafruit_SSD1306' ||
+    method === 'clearDisplay' ||
+    method === 'display' ||
+    method === 'setTextSize' ||
+    method === 'setTextColor' ||
+    /oled|ssd|disp|screen/i.test(obj);
+
+  const isLcd =
+    !isOled &&
+    (objType === 'LiquidCrystal' ||
+      objType === 'LiquidCrystal_I2C' ||
+      method === 'clear' ||
+      method === 'home' ||
+      method === 'backlight' ||
+      method === 'noBacklight' ||
+      method === 'init' ||
+      /lcd/i.test(obj));
+
+  if (isOled) {
+    if (method === 'begin') {
+      for (let i = 0; i < 4; i++) {
+        if (vars[`__oledLine${i}`] === undefined) vars[`__oledLine${i}`] = '';
+        if (vars[`__oledBuf${i}`] === undefined) vars[`__oledBuf${i}`] = '';
+      }
+      vars.__oledCol = 0;
+      vars.__oledRow = 0;
+      return { handled: true, result: 1 };
+    }
+    if (method === 'clearDisplay') {
+      for (let i = 0; i < 4; i++) vars[`__oledBuf${i}`] = '';
+      vars.__oledCol = 0;
+      vars.__oledRow = 0;
+      return { handled: true, result: 0 };
+    }
+    if (method === 'setTextSize') {
+      vars.__oledTextSize = Math.max(1, Math.floor(Number(args[0] ?? 1)));
+      return { handled: true, result: 0 };
+    }
+    if (method === 'setTextColor' || method === 'cp437' || method === 'invertDisplay') {
+      return { handled: true, result: 0 };
+    }
+    if (method === 'setCursor') {
+      const xVal = Math.max(0, Math.floor(Number(args[0] ?? 0)));
+      const yVal = Math.max(0, Math.floor(Number(args[1] ?? 0)));
+      const row = yVal === 0 ? 0 : yVal <= 3 ? yVal : yVal <= 18 ? 1 : yVal <= 35 ? 2 : 3;
+      const col = xVal >= 6 ? Math.min(20, Math.floor(xVal / 6)) : xVal;
+      vars.__oledRow = row;
+      vars.__oledCol = col;
+      return { handled: true, result: 0 };
+    }
+    if (method === 'print' || method === 'println') {
+      const row = Math.max(0, Math.min(3, Math.floor(Number(vars.__oledRow ?? 0))));
+      const col = Math.max(0, Math.min(20, Math.floor(Number(vars.__oledCol ?? 0))));
+      const txt = formatDisplayArg(args[0], args[1]);
+      const cur = String(vars[`__oledBuf${row}`] ?? '');
+      const padded = cur.padEnd(col, ' ');
+      const merged = (padded.slice(0, col) + txt + padded.slice(col + txt.length)).slice(0, 21);
+      vars[`__oledBuf${row}`] = merged;
+      vars.__oledCol = Math.min(21, col + txt.length);
+      if (method === 'println') {
+        vars.__oledRow = Math.min(3, row + 1);
+        vars.__oledCol = 0;
+      }
+      return { handled: true, result: txt.length };
+    }
+    if (method === 'display') {
+      for (let i = 0; i < 4; i++) {
+        vars[`__oledLine${i}`] = String(vars[`__oledBuf${i}`] ?? '');
+      }
+      return { handled: true, result: 0 };
+    }
+    if (method === 'drawFastHLine' || method === 'fillRect' || method === 'drawRect' || method === 'drawLine') {
+      return { handled: true, result: 0 };
+    }
+  }
+
+  if (isLcd) {
+    if (method === 'begin' || method === 'init' || method === 'backlight' || method === 'noBacklight') {
+      if (vars.__lcdLine0 === undefined) vars.__lcdLine0 = '';
+      if (vars.__lcdLine1 === undefined) vars.__lcdLine1 = '';
+      vars.__lcdRow = Number(vars.__lcdRow ?? 0);
+      vars.__lcdCol = Number(vars.__lcdCol ?? 0);
+      return { handled: true, result: 1 };
+    }
+    if (method === 'clear') {
+      vars.__lcdLine0 = '';
+      vars.__lcdLine1 = '';
+      vars.__lcdRow = 0;
+      vars.__lcdCol = 0;
+      return { handled: true, result: 0 };
+    }
+    if (method === 'home') {
+      vars.__lcdRow = 0;
+      vars.__lcdCol = 0;
+      return { handled: true, result: 0 };
+    }
+    if (method === 'setCursor') {
+      const col = Math.max(0, Math.min(15, Math.floor(Number(args[0] ?? 0))));
+      const row = Math.max(0, Math.min(1, Math.floor(Number(args[1] ?? 0))));
+      vars.__lcdCol = col;
+      vars.__lcdRow = row;
+      return { handled: true, result: 0 };
+    }
+    if (method === 'print' || method === 'println') {
+      const row = Math.max(0, Math.min(1, Math.floor(Number(vars.__lcdRow ?? 0))));
+      const col = Math.max(0, Math.min(15, Math.floor(Number(vars.__lcdCol ?? 0))));
+      const txt = formatDisplayArg(args[0], args[1]);
+      const cur = String(vars[`__lcdLine${row}`] ?? '');
+      const padded = cur.padEnd(col, ' ');
+      const merged = (padded.slice(0, col) + txt + padded.slice(col + txt.length)).slice(0, 16);
+      vars[`__lcdLine${row}`] = merged;
+      vars.__lcdCol = Math.min(16, col + txt.length);
+      if (method === 'println') {
+        vars.__lcdRow = 1;
+        vars.__lcdCol = 0;
+      }
+      return { handled: true, result: txt.length };
+    }
+  }
+
+  return { handled: false, result: 0 };
 }
