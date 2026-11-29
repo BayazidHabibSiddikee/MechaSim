@@ -47,11 +47,16 @@ export function useProjectFilesystem({
 }: UseProjectFilesystemOptions) {
   const [project, setProject] = useState<FluidSimProject>(() => createDefaultFluidSimProject());
   const [hydrated, setHydrated] = useState(false);
+  const [isAutoSaving, setIsAutoSaving] = useState(false);
   const [dirtyTabIds, setDirtyTabIds] = useState<Set<string>>(() => new Set());
   const [selectedCadId, setSelectedCadId] = useState<string | null>(null);
 
   const projectRef = useRef(project);
   projectRef.current = project;
+
+  const skipInitialPersistRef = useRef(true);
+  const autoSaveHideTimerRef = useRef<number | null>(null);
+  const autoSaveTokenRef = useRef(0);
 
   const callbacksRef = useRef({ onOpenCircuit, onStatus });
   callbacksRef.current = { onOpenCircuit, onStatus };
@@ -87,13 +92,55 @@ export function useProjectFilesystem({
     };
   }, []);
 
+  // Clean up any pending auto-save indicator timer on unmount
+  useEffect(() => {
+    return () => {
+      autoSaveTokenRef.current += 1;
+      if (autoSaveHideTimerRef.current !== null) {
+        window.clearTimeout(autoSaveHideTimerRef.current);
+        autoSaveHideTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Debounced persist to IndexedDB whenever project tree changes (honors File Settings backend & interval)
   useEffect(() => {
     if (!hydrated) return;
-    if (storageBackend === 'session' || !autoSaveEnabled) return;
+    if (storageBackend === 'session' || !autoSaveEnabled) {
+      if (autoSaveHideTimerRef.current !== null) {
+        window.clearTimeout(autoSaveHideTimerRef.current);
+        autoSaveHideTimerRef.current = null;
+      }
+      setIsAutoSaving(false);
+      return;
+    }
+    if (skipInitialPersistRef.current) {
+      skipInitialPersistRef.current = false;
+      return;
+    }
+
     const handle = window.setTimeout(() => {
-      void savePersistedProject(project);
+      const token = ++autoSaveTokenRef.current;
+      if (autoSaveHideTimerRef.current !== null) {
+        window.clearTimeout(autoSaveHideTimerRef.current);
+        autoSaveHideTimerRef.current = null;
+      }
+      setIsAutoSaving(true);
+      const startedAt = Date.now();
+
+      void savePersistedProject(project).finally(() => {
+        if (autoSaveTokenRef.current !== token) return;
+        const elapsed = Date.now() - startedAt;
+        const remaining = Math.max(0, 1200 - elapsed);
+        autoSaveHideTimerRef.current = window.setTimeout(() => {
+          if (autoSaveTokenRef.current === token) {
+            setIsAutoSaving(false);
+            autoSaveHideTimerRef.current = null;
+          }
+        }, remaining);
+      });
     }, autoSaveIntervalMs);
+
     return () => window.clearTimeout(handle);
   }, [project, hydrated, storageBackend, autoSaveEnabled, autoSaveIntervalMs]);
 
@@ -536,6 +583,7 @@ export function useProjectFilesystem({
     project,
     cadModels,
     dirtyTabIds,
+    isAutoSaving,
     selectedCadId,
     setSelectedCadId,
     openCircuitTab,

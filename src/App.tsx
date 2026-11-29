@@ -37,6 +37,7 @@ import {
   ClipboardList,
   Flame,
   Gauge,
+  Loader2,
   Usb,
 } from 'lucide-react';
 import {
@@ -1260,7 +1261,27 @@ export function App() {
           <span className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] whitespace-nowrap shrink-0">
             FluidSim Studio
           </span>
-          <div className="h-4 w-px bg-[var(--fs-border)]" />
+          <div className="h-4 w-px bg-[var(--fs-border)] shrink-0" />
+          <div className="hidden sm:flex items-center gap-2 min-w-0 max-w-[230px]">
+            <span
+              title={circuitName}
+              className="text-xs font-medium text-[var(--fs-text-2)] truncate"
+            >
+              {circuitName}
+            </span>
+            {fs.isAutoSaving && (
+              <span
+                role="status"
+                aria-live="polite"
+                data-testid="autosave-indicator"
+                className="autosave-indicator inline-flex items-center gap-1 text-[11px] text-[var(--fs-text-4)] whitespace-nowrap shrink-0"
+              >
+                <Loader2 className="w-3 h-3 animate-spin shrink-0" aria-hidden="true" />
+                <span>Auto-saving...</span>
+              </span>
+            )}
+          </div>
+          <div className="hidden sm:block h-4 w-px bg-[var(--fs-border)] shrink-0" />
 
           <div ref={presetsMenuRef} className="relative">
             <button
@@ -1619,7 +1640,13 @@ export function App() {
                   }}
                   onCreateCircuit={(name, parentId) => fs.createNewCircuitFile(name, simMode, parentId)}
                   onCreateFolder={fs.createNewFolder}
-                  onRenameNode={fs.renameNode}
+                  onRenameNode={(nodeId, newName) => {
+                    fs.renameNode(nodeId, newName);
+                    if (nodeId === fs.project.activeTabId) {
+                      const cleanName = newName.trim().replace(/\.(ct|json|fct)$/i, '');
+                      if (cleanName) setCircuitName(cleanName);
+                    }
+                  }}
                   onDuplicateNode={fs.duplicateNode}
                   onDeleteNode={fs.deleteNode}
                   onOpenCadModal={() => setCadModalOpen(true)}

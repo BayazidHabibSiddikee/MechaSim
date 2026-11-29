@@ -275,6 +275,19 @@
   animation: heatmapCriticalPulse 1.2s ease-in-out infinite;
 }
 
+@keyframes autosaveFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.autosave-indicator {
+  animation: autosaveFadeIn 160ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wire-core-transition {
     transition: none;
@@ -285,7 +298,8 @@
   .sensor-glow-aura,
   .sensor-glow-ripple,
   .sensor-beacon-pulse,
-  .heatmap-critical-pulse {
+  .heatmap-critical-pulse,
+  .autosave-indicator {
     animation: none;
   }
 }
