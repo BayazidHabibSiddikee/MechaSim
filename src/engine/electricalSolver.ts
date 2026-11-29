@@ -14,6 +14,7 @@ import {
   LINEAR_REGULATOR_TYPES,
   MCU_TYPES,
   SERVO_TYPES,
+  SYMBOL_MAP,
   findPortOnComponent,
 } from '../symbols/catalog';
 import {
@@ -256,10 +257,16 @@ export function evaluateIndustrialSensor(
   };
 }
 
-function evalAcWaveform(waveform: string, phaseRad: number): number {
+function evalAcWaveform(waveform: string, phaseRad: number, dutyPct = 50): number {
   const w = waveform.toLowerCase();
-  if (w === 'square') return Math.sin(phaseRad) >= 0 ? 1 : -1;
+  const twoPi = Math.PI * 2;
+  const frac = (((phaseRad % twoPi) + twoPi) % twoPi) / twoPi;
+  if (w === 'square') {
+    const duty = Math.max(0.05, Math.min(0.95, dutyPct / 100));
+    return frac < duty ? 1 : -1;
+  }
   if (w === 'triangle') return (2 / Math.PI) * Math.asin(Math.sin(phaseRad));
+  if (w === 'sawtooth') return frac * 2 - 1;
   return Math.sin(phaseRad);
 }
 
@@ -424,6 +431,7 @@ export function solveElectricalAndDigital(
   const npnConducting = new Map<string, boolean>();
   const mosfetConducting = new Map<string, boolean>();
   const optoConducting = new Map<string, boolean>();
+  const scrLatched = new Map<string, boolean>();
   const sensorEvalMap = new Map<string, IndustrialSensorEval>();
   const sensorPoweredMap = new Map<string, boolean>();
 
@@ -451,6 +459,8 @@ export function solveElectricalAndDigital(
       mosfetConducting.set(c.id, Boolean(states[c.id]?.actuated));
     } else if (c.type === 'optocoupler') {
       optoConducting.set(c.id, Boolean(states[c.id]?.actuated));
+    } else if (c.type === 'scr_thyristor') {
+      scrLatched.set(c.id, Boolean(states[c.id]?.actuated));
     } else if (INDUSTRIAL_SENSOR_TYPES.has(c.type)) {
       const ev = evaluateIndustrialSensor(
         c,
@@ -774,10 +784,68 @@ export function solveElectricalAndDigital(
         for (const p of ['D0', 'D1', 'D2', 'D3', 'GND']) register(k(p));
       } else if (c.type === 'lcd_16x2') {
         for (const p of ['VCC', 'GND', 'RS', 'EN', 'D4', 'D5', 'D6', 'D7']) register(k(p));
+      } else if (c.type === 'function_generator') {
+        for (const p of ['+', 'COM', '-']) register(k(p));
+      } else if (c.type === 'oscilloscope_2ch') {
+        for (const p of ['CH1', 'CH2', 'TRIG', 'GND']) register(k(p));
+      } else if (c.type === 'bode_plotter') {
+        for (const p of ['IN+', 'IN-', 'OUT+', 'OUT-']) register(k(p));
+      } else if (c.type === 'logic_analyzer' || c.type === 'word_generator') {
+        for (const p of ['D0', 'D1', 'D2', 'D3', 'CLK', 'GND']) register(k(p));
+      } else if (c.type === 'frequency_counter') {
+        register(k('IN'));
+        register(k('GND'));
+      } else if (c.type === 'voltage_probe') {
+        register(k('IN'));
+      } else if (c.type === 'current_probe') {
+        register(k('IN'));
+        register(k('OUT'));
+        uf.union(k('IN'), k('OUT'));
+      } else if (c.type === 'opamp_741') {
+        for (const p of ['IN+', 'IN-', 'V+', 'V-', 'OUT']) register(k(p));
+      } else if (c.type === 'comparator_lm339') {
+        for (const p of ['IN+', 'IN-', 'VCC', 'GND', 'OUT']) register(k(p));
+      } else if (c.type === 'inst_amp_ina128') {
+        for (const p of ['IN+', 'IN-', 'VCC', 'GND', 'REF', 'OUT']) register(k(p));
+      } else if (
+        c.type === 'vcvs_source' ||
+        c.type === 'vccs_source' ||
+        c.type === 'ccvs_source' ||
+        c.type === 'cccs_source'
+      ) {
+        for (const p of ['C+', 'C-', 'O+', 'O-']) register(k(p));
+      } else if (c.type === 'crystal_osc') {
+        for (const p of ['1', 'OUT', 'GND']) register(k(p));
+      } else if (c.type === 'njfet_transistor') {
+        for (const p of ['D', 'G', 'S']) register(k(p));
+      } else if (c.type === 'igbt_transistor') {
+        for (const p of ['C', 'G', 'E']) register(k(p));
+      } else if (c.type === 'scr_thyristor') {
+        for (const p of ['A', 'G', 'K']) register(k(p));
+      } else if (c.type === 'triac_switch') {
+        for (const p of ['MT2', 'G', 'MT1']) register(k(p));
+      } else if (c.type === 'cap_electrolytic') {
+        register(k('+'));
+        register(k('-'));
+      } else if (c.type === 'cap_variable') {
+        register(k('1'));
+        register(k('2'));
+      } else if (c.type === 'transformer_ct') {
+        for (const p of ['P1', 'P2', 'S1', 'CT', 'S2']) register(k(p));
+      } else if (c.type === 'dpdt_switch') {
+        for (const p of ['C1', 'C2', 'NO1', 'NC1', 'NO2', 'NC2']) register(k(p));
+        if (!isOpenFault) {
+          const act = Boolean(c.properties.actuated);
+          uf.union(k('C1'), act ? k('NO1') : k('NC1'));
+          uf.union(k('C2'), act ? k('NO2') : k('NC2'));
+        }
       } else if (DIGITAL_TYPES.has(c.type)) {
         for (const p of [
           'A', 'B', 'C', 'Y', 'IN', 'OUT', 'S', 'R', 'Q', 'Qn', 'I1', 'I2', 'Q1', 'Q2',
           'D', 'CLK', 'J', 'K', 'I0', 'I3', 'S0', 'S1', 'RST', 'Q0', 'Q3',
+          'VIN', 'VREF', 'GND', 'D0', 'D1', 'D2', 'D3', 'VOUT', 'LT',
+          'QA', 'QB', 'QC', 'QD', 'A0', 'A1', 'B0', 'B1', 'CIN', 'COUT',
+          'Y0', 'Y1', 'Y2', 'Y3', 'DIN',
         ]) {
           register(k(p));
         }
@@ -917,6 +985,14 @@ export function solveElectricalAndDigital(
         groundRoots.add(uf.find(`${c.id}::-`));
       } else if (c.type === 'buck_converter') {
         groundRoots.add(uf.find(`${c.id}::GND`));
+      } else if (c.type === 'function_generator') {
+        groundRoots.add(uf.find(`${c.id}::COM`));
+      } else if (c.type === 'word_generator' || c.type === 'crystal_osc') {
+        groundRoots.add(uf.find(`${c.id}::GND`));
+      } else if (c.type === 'oscilloscope_2ch' || c.type === 'logic_analyzer' || c.type === 'frequency_counter') {
+        if (wiredPorts.has(`${c.id}::GND`)) {
+          groundRoots.add(uf.find(`${c.id}::GND`));
+        }
       }
     }
 
@@ -1046,6 +1122,72 @@ export function solveElectricalAndDigital(
           } else if (!fixedVoltage.has(r)) {
             fixedVoltage.set(r, 0);
           }
+        }
+      } else if (c.type === 'function_generator') {
+        const on = c.properties.running !== false && !sourceFaultOpen;
+        const freqHz = Math.max(0.1, Number(c.properties.freq_hz ?? 2));
+        const ampV = on ? Math.max(0, Number(c.properties.amplitude_v ?? 5)) : 0;
+        const offV = on ? Number(c.properties.offset_v ?? 0) : 0;
+        const wf = String(c.properties.waveform ?? 'sine');
+        const dutyPct = Number(c.properties.duty_pct ?? 50);
+        const phaseRad = 2 * Math.PI * freqHz * simTimeSec;
+        const instV = on ? offV + ampV * evalAcWaveform(wf, phaseRad, dutyPct) : 0;
+        const rmsV = on ? (wf === 'square' ? ampV : ampV * Math.SQRT1_2) : 0;
+        acInfoMap.set(c.id, { instantV: instV, rmsV, freqHz });
+
+        const comRoot = uf.find(`${c.id}::COM`);
+        const posRoot = uf.find(`${c.id}::+`);
+        const negRoot = uf.find(`${c.id}::-`);
+        const vCom = fixedVoltage.get(comRoot) ?? 0;
+        if (on && posRoot !== comRoot) {
+          const vDrive = freqHz <= 10 ? instV : offV + rmsV;
+          fixedVoltage.set(posRoot, vCom + vDrive);
+        }
+        if (on && negRoot !== comRoot && negRoot !== posRoot) {
+          const vDrive = freqHz <= 10 ? instV : offV + rmsV;
+          fixedVoltage.set(negRoot, vCom - vDrive);
+        }
+      } else if (c.type === 'crystal_osc') {
+        const running = c.properties.running !== false && !sourceFaultOpen;
+        const freqHz = Math.max(1, Number(c.properties.freq_hz ?? 1000));
+        const highV = Math.max(0.5, Number(c.properties.voltage ?? 5));
+        const phase = ((simTimeSec * freqHz) % 1 + 1) % 1;
+        const high = running && phase < 0.5;
+        const instV = high ? highV : 0;
+        acInfoMap.set(c.id, { instantV: instV, rmsV: running ? highV * 0.5 : 0, freqHz });
+        const r = uf.find(`${c.id}::OUT`);
+        if (!groundRoots.has(r)) {
+          const vOut = running ? (freqHz <= 10 ? instV : highV * 0.5) : 0;
+          fixedVoltage.set(r, vOut);
+        }
+      } else if (c.type === 'word_generator') {
+        const running = c.properties.running !== false && !sourceFaultOpen;
+        const mode = String(c.properties.mode ?? 'counter').toLowerCase();
+        const freqHz = Math.max(0.1, Number(c.properties.freq_hz ?? 1));
+        const highV = Math.max(0.5, Number(c.properties.voltage ?? 5));
+        const stepIdx = Math.floor(simTimeSec * freqHz);
+        let word = 0;
+        if (running) {
+          if (mode === 'static') {
+            const parsed = parseInt(String(c.properties.pattern_hex ?? 'A'), 16);
+            word = Number.isFinite(parsed) ? parsed & 15 : 0xa;
+          } else if (mode === 'shift') {
+            word = 1 << (stepIdx & 3);
+          } else {
+            word = stepIdx & 15;
+          }
+        }
+        const clkPhase = ((simTimeSec * freqHz) % 1 + 1) % 1;
+        const clkHi = running && clkPhase < 0.5;
+        for (let b = 0; b < 4; b++) {
+          const r = uf.find(`${c.id}::D${b}`);
+          if (!groundRoots.has(r)) {
+            fixedVoltage.set(r, (word >> b) & 1 ? highV : 0);
+          }
+        }
+        const rClk = uf.find(`${c.id}::CLK`);
+        if (!groundRoots.has(rClk)) {
+          fixedVoltage.set(rClk, clkHi ? highV : 0);
         }
       } else if (MCU_TYPES.has(c.type)) {
         const spec = getMcuBoardSpec(c.type);
@@ -1191,6 +1333,44 @@ export function solveElectricalAndDigital(
           drive('Q1', Boolean(cnt & 2), 5);
           drive('Q2', Boolean(cnt & 4), 5);
           drive('Q3', Boolean(cnt & 8), 5);
+        } else if (c.type === 'adc_8bit') {
+          const code = (st.count ?? 0) & 15;
+          drive('D0', Boolean(code & 1), 5);
+          drive('D1', Boolean(code & 2), 5);
+          drive('D2', Boolean(code & 4), 5);
+          drive('D3', Boolean(code & 8), 5);
+        } else if (c.type === 'dac_4bit') {
+          const rOut = uf.find(`${c.id}::VOUT`);
+          if (!groundRoots.has(rOut)) {
+            fixedVoltage.set(rOut, st.voltage ?? 0);
+          }
+        } else if (c.type === 'bcd_7seg_decoder') {
+          const vHi = Math.max(1, Number(c.properties.voltage ?? 5));
+          const code = (st.count ?? 0) & 15;
+          drive('QA', Boolean(code & 1), vHi);
+          drive('QB', Boolean(code & 2), vHi);
+          drive('QC', Boolean(code & 4), vHi);
+          drive('QD', Boolean(code & 8), vHi);
+        } else if (c.type === 'adder_4bit') {
+          const vHi = Math.max(1, Number(c.properties.voltage ?? 5));
+          const sum = st.count ?? 0;
+          drive('S0', Boolean(sum & 1), vHi);
+          drive('S1', Boolean(sum & 2), vHi);
+          drive('COUT', Boolean(sum & 4), vHi);
+        } else if (c.type === 'demux_1_4') {
+          const vHi = Math.max(1, Number(c.properties.voltage ?? 5));
+          const sel = (st.count ?? 0) & 3;
+          const inHi = Boolean(st.logicOut);
+          for (let yi = 0; yi < 4; yi++) {
+            drive(`Y${yi}`, inHi && sel === yi, vHi);
+          }
+        } else if (c.type === 'shift_reg_4bit') {
+          const vHi = Math.max(1, Number(c.properties.voltage ?? 5));
+          const reg = (st.count ?? 0) & 15;
+          drive('Q0', Boolean(reg & 1), vHi);
+          drive('Q1', Boolean(reg & 2), vHi);
+          drive('Q2', Boolean(reg & 4), vHi);
+          drive('Q3', Boolean(reg & 8), vHi);
         } else if (c.type === 'timer') {
           drive('OUT', Boolean(st.logicOut));
         } else {
@@ -1241,6 +1421,84 @@ export function solveElectricalAndDigital(
                 : 0
               : Math.max(0, Math.min(vVcc - vGnd - 1.2, (vP - vM) * gain));
             fixedVoltage.set(rOut, Math.max(fixedVoltage.get(rOut) ?? 0, vGnd + vSwing));
+          }
+        } else if (c.type === 'opamp_741') {
+          const vpWired = wiredPorts.has(`${c.id}::V+`);
+          const vmWired = wiredPorts.has(`${c.id}::V-`);
+          const vPlus = vpWired ? (finalNodeVoltage.get(`${c.id}::V+`) ?? 15) : 15;
+          const vMinus = vmWired ? (finalNodeVoltage.get(`${c.id}::V-`) ?? -15) : -15;
+          const vP = finalNodeVoltage.get(`${c.id}::IN+`) ?? 0;
+          const vM = finalNodeVoltage.get(`${c.id}::IN-`) ?? 0;
+          const rOut = uf.find(`${c.id}::OUT`);
+          if (vPlus - vMinus >= 2.0 && !groundRoots.has(rOut)) {
+            const margin = Math.max(0, Number(c.properties.v_sat_margin ?? 1.2));
+            const vHi = vPlus - margin;
+            const vLo = vMinus + margin;
+            const mode = String(c.properties.mode ?? 'amplifier');
+            const gain = Math.max(1, Number(c.properties.gain ?? 10));
+            const rawOut =
+              mode === 'comparator'
+                ? vP >= vM
+                  ? vHi
+                  : vLo
+                : mode === 'buffer'
+                  ? vP
+                  : (vP - vM) * gain;
+            const clamped = Math.max(vLo, Math.min(vHi, rawOut));
+            fixedVoltage.set(rOut, clamped);
+          }
+        } else if (c.type === 'comparator_lm339') {
+          const vccWired = wiredPorts.has(`${c.id}::VCC`);
+          const vVcc = vccWired ? (finalNodeVoltage.get(`${c.id}::VCC`) ?? 5) : 5;
+          const vGnd = wiredPorts.has(`${c.id}::GND`) ? (finalNodeVoltage.get(`${c.id}::GND`) ?? 0) : 0;
+          const vP = finalNodeVoltage.get(`${c.id}::IN+`) ?? 0;
+          const vM = finalNodeVoltage.get(`${c.id}::IN-`) ?? 0;
+          const hyst = Math.max(0, Number(c.properties.hysteresis_v ?? 0.05));
+          const st = states[c.id];
+          const prevOut = Boolean(st?.logicOut);
+          let nextOut = prevOut;
+          if (!prevOut && vP - vM >= hyst) nextOut = true;
+          else if (prevOut && vM - vP >= hyst) nextOut = false;
+          if (st) st.logicOut = nextOut;
+          const rOut = uf.find(`${c.id}::OUT`);
+          if (vVcc - vGnd >= 2.0 && !groundRoots.has(rOut)) {
+            fixedVoltage.set(rOut, nextOut ? vVcc : vGnd);
+          }
+        } else if (c.type === 'inst_amp_ina128') {
+          const vVcc = wiredPorts.has(`${c.id}::VCC`) ? (finalNodeVoltage.get(`${c.id}::VCC`) ?? 15) : 15;
+          const vGnd = wiredPorts.has(`${c.id}::GND`) ? (finalNodeVoltage.get(`${c.id}::GND`) ?? 0) : 0;
+          const vRef = wiredPorts.has(`${c.id}::REF`) ? (finalNodeVoltage.get(`${c.id}::REF`) ?? vGnd) : vGnd;
+          const vP = finalNodeVoltage.get(`${c.id}::IN+`) ?? 0;
+          const vM = finalNodeVoltage.get(`${c.id}::IN-`) ?? 0;
+          const rg = Math.max(10, Number(c.properties.rg_ohm ?? 5000));
+          const gain = 1 + 50000 / rg;
+          const vOut = Math.max(vGnd, Math.min(vVcc, vRef + (vP - vM) * gain));
+          const rOut = uf.find(`${c.id}::OUT`);
+          if (!groundRoots.has(rOut)) {
+            fixedVoltage.set(rOut, vOut);
+          }
+        } else if (c.type === 'vcvs_source') {
+          const vCp = finalNodeVoltage.get(`${c.id}::C+`) ?? 0;
+          const vCm = finalNodeVoltage.get(`${c.id}::C-`) ?? 0;
+          const gain = Number(c.properties.gain ?? 2.0);
+          const rOm = uf.find(`${c.id}::O-`);
+          const rOp = uf.find(`${c.id}::O+`);
+          if (!fixedVoltage.has(rOm)) fixedVoltage.set(rOm, 0);
+          const vOm = fixedVoltage.get(rOm) ?? 0;
+          if (rOp !== rOm && !groundRoots.has(rOp)) {
+            fixedVoltage.set(rOp, vOm + gain * (vCp - vCm));
+          }
+        } else if (c.type === 'ccvs_source') {
+          const vCp = finalNodeVoltage.get(`${c.id}::C+`) ?? 0;
+          const vCm = finalNodeVoltage.get(`${c.id}::C-`) ?? 0;
+          const iCtrl = (vCp - vCm) / 0.1;
+          const rm = Number(c.properties.rm ?? 100);
+          const rOm = uf.find(`${c.id}::O-`);
+          const rOp = uf.find(`${c.id}::O+`);
+          if (!fixedVoltage.has(rOm)) fixedVoltage.set(rOm, 0);
+          const vOm = fixedVoltage.get(rOm) ?? 0;
+          if (rOp !== rOm && !groundRoots.has(rOp)) {
+            fixedVoltage.set(rOp, vOm + rm * iCtrl);
           }
         } else if (c.type === 'l298n_driver' || c.type === 'tb6612_driver') {
           const isTb = c.type === 'tb6612_driver';
@@ -1322,18 +1580,26 @@ export function solveElectricalAndDigital(
         acUf.union(`${oc.id}::1`, `${oc.id}::2`);
       } else if (oc.type === 'ammeter') {
         acUf.union(`${oc.id}::+`, `${oc.id}::-`);
+      } else if (oc.type === 'current_probe') {
+        acUf.union(`${oc.id}::IN`, `${oc.id}::OUT`);
       } else if (oc.type === 'wattmeter') {
         acUf.union(`${oc.id}::IN+`, `${oc.id}::OUT+`);
       } else if (oc.type === 'resistor' || oc.type === 'inductor' || oc.type === 'thermistor_ntc' || oc.type === 'photoresistor_ldr') {
         acUf.union(`${oc.id}::1`, `${oc.id}::2`);
       } else if (oc.type === 'spdt_switch') {
         acUf.union(`${oc.id}::COM`, Boolean(oc.properties.actuated) ? `${oc.id}::NO` : `${oc.id}::NC`);
+      } else if (oc.type === 'dpdt_switch') {
+        const act = Boolean(oc.properties.actuated);
+        acUf.union(`${oc.id}::C1`, act ? `${oc.id}::NO1` : `${oc.id}::NC1`);
+        acUf.union(`${oc.id}::C2`, act ? `${oc.id}::NO2` : `${oc.id}::NC2`);
       } else if (oc.type === 'dip_switch_4') {
         for (const idx of [1, 2, 3, 4]) {
           if (Boolean(oc.properties[`sw${idx}`])) acUf.union(`${oc.id}::${idx}A`, `${oc.id}::${idx}B`);
         }
-      } else if (oc.type === 'capacitor') {
+      } else if (oc.type === 'capacitor' || oc.type === 'cap_electrolytic') {
         acUf.union(`${oc.id}::+`, `${oc.id}::-`);
+      } else if (oc.type === 'cap_variable') {
+        acUf.union(`${oc.id}::1`, `${oc.id}::2`);
       } else if (oc.type === 'lamp' || oc.type === 'solenoid' || oc.type === 'buzzer') {
         acUf.union(`${oc.id}::A`, `${oc.id}::K`);
       } else if (oc.type === 'dc_motor' || oc.type === 'vibration_motor' || oc.type === 'speaker_8ohm') {
@@ -1422,6 +1688,16 @@ export function solveElectricalAndDigital(
         } else if (oc.type === 'ac_source' && oc.properties.running !== false) {
           const f = Math.max(0.1, Number(oc.properties.freq_hz ?? 50));
           if (f > 10 && acUf.find(`${oc.id}::L`) === compRoot) {
+            acZoneFreq = Math.max(acZoneFreq, f);
+          }
+        } else if (oc.type === 'function_generator' && oc.properties.running !== false) {
+          const f = Math.max(0.1, Number(oc.properties.freq_hz ?? 2));
+          if (f > 10 && (acUf.find(`${oc.id}::+`) === compRoot || acUf.find(`${oc.id}::-`) === compRoot)) {
+            acZoneFreq = Math.max(acZoneFreq, f);
+          }
+        } else if (oc.type === 'crystal_osc' && oc.properties.running !== false) {
+          const f = Math.max(1, Number(oc.properties.freq_hz ?? 1000));
+          if (f > 10 && acUf.find(`${oc.id}::OUT`) === compRoot) {
             acZoneFreq = Math.max(acZoneFreq, f);
           }
         } else if (oc.type === 'vfd_drive' && states[oc.id]?.energized) {
@@ -1540,18 +1816,25 @@ export function solveElectricalAndDigital(
           portB: `${c.id}::2`,
           resistanceOhm: Math.max(0.5, rTotal * wiper),
         });
-      } else if (c.type === 'capacitor') {
-        const capUf = Math.max(0.1, Number(c.properties.capacitance_uf ?? 1000));
+      } else if (c.type === 'capacitor' || c.type === 'cap_electrolytic' || c.type === 'cap_variable') {
+        const portA = c.type === 'cap_variable' ? '1' : '+';
+        const portB = c.type === 'cap_variable' ? '2' : '-';
+        const baseUf = Math.max(0.1, Number(c.properties.capacitance_uf ?? (c.type === 'cap_electrolytic' ? 470 : c.type === 'cap_variable' ? 100 : 1000)));
+        const varScale =
+          c.type === 'cap_variable'
+            ? Math.max(0.05, Math.min(1, Number(c.properties.position_pct ?? 50) / 100))
+            : 1;
+        const capUf = Math.max(0.1, baseUf * varScale);
         const capF = capUf * 1e-6;
         const esr = Math.max(0.05, Number(c.properties.esr_ohm ?? 0.2));
-        const effFreq = resolveEffectiveAcFreq(c, '+');
+        const effFreq = resolveEffectiveAcFreq(c, portA);
         if (effFreq > 0) {
           const { xcOhm, impedanceOhm } = computeCapacitiveImpedance(capUf, esr, effFreq);
           branches.push({
             compId: c.id,
             kind: 'capacitor',
-            portA: `${c.id}::+`,
-            portB: `${c.id}::-`,
+            portA: `${c.id}::${portA}`,
+            portB: `${c.id}::${portB}`,
             resistanceOhm: impedanceOhm,
             reactanceOhm: xcOhm,
             freqHz: effFreq,
@@ -1562,8 +1845,8 @@ export function solveElectricalAndDigital(
           branches.push({
             compId: c.id,
             kind: 'capacitor',
-            portA: `${c.id}::+`,
-            portB: `${c.id}::-`,
+            portA: `${c.id}::${portA}`,
+            portB: `${c.id}::${portB}`,
             resistanceOhm: rEq,
             iNorton: vPrev / rEq,
           });
@@ -2319,6 +2602,153 @@ export function solveElectricalAndDigital(
             }
           }
         }
+      } else if (c.type === 'vccs_source') {
+        const vCp = finalNodeVoltage.get(`${c.id}::C+`) ?? 0;
+        const vCm = finalNodeVoltage.get(`${c.id}::C-`) ?? 0;
+        const gm = Number(c.properties.gm ?? 0.01);
+        const iOut = gm * (vCp - vCm);
+        branches.push({
+          compId: c.id,
+          kind: 'vccs_out',
+          portA: `${c.id}::O+`,
+          portB: `${c.id}::O-`,
+          resistanceOhm: 1e6,
+          iNorton: iOut,
+        });
+      } else if (c.type === 'ccvs_source') {
+        branches.push({
+          compId: c.id,
+          kind: 'ccvs_sense',
+          portA: `${c.id}::C+`,
+          portB: `${c.id}::C-`,
+          resistanceOhm: 0.1,
+        });
+      } else if (c.type === 'cccs_source') {
+        branches.push({
+          compId: c.id,
+          kind: 'cccs_sense',
+          portA: `${c.id}::C+`,
+          portB: `${c.id}::C-`,
+          resistanceOhm: 0.1,
+        });
+        const vCp = finalNodeVoltage.get(`${c.id}::C+`) ?? 0;
+        const vCm = finalNodeVoltage.get(`${c.id}::C-`) ?? 0;
+        const iCtrl = (vCp - vCm) / 0.1;
+        const gain = Number(c.properties.gain ?? 5.0);
+        const iOut = gain * iCtrl;
+        branches.push({
+          compId: c.id,
+          kind: 'cccs_out',
+          portA: `${c.id}::O+`,
+          portB: `${c.id}::O-`,
+          resistanceOhm: 1e6,
+          iNorton: iOut,
+        });
+      } else if (c.type === 'njfet_transistor') {
+        const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+        const vS = finalNodeVoltage.get(`${c.id}::S`) ?? 0;
+        const vGs = vG - vS;
+        const vp = Math.min(-0.2, Number(c.properties.vp_v ?? -2.0));
+        const rDsOn = Math.max(1, Number(c.properties.r_ds_on ?? 120));
+        const cond = fault !== 'open_circuit' && (fault === 'short_circuit' || vGs > vp);
+        const factor = cond ? Math.max(0.05, Math.min(2, 1 - vGs / vp)) : 0;
+        const rChan =
+          fault === 'open_circuit'
+            ? 1e8
+            : fault === 'short_circuit'
+              ? 0.05
+              : cond
+                ? Math.min(1e6, rDsOn / (factor * factor))
+                : 1e7;
+        branches.push({ compId: c.id, kind: 'njfet_gs', portA: `${c.id}::G`, portB: `${c.id}::S`, resistanceOhm: 1e7 });
+        branches.push({ compId: c.id, kind: cond ? 'njfet_ds_on' : 'njfet_ds_off', portA: `${c.id}::D`, portB: `${c.id}::S`, resistanceOhm: rChan });
+      } else if (c.type === 'igbt_transistor') {
+        const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+        const vE = finalNodeVoltage.get(`${c.id}::E`) ?? 0;
+        const vTh = Math.max(0.5, Number(c.properties.v_th ?? 4.0));
+        const rOn = Math.max(0.05, Number(c.properties.r_on ?? 0.15));
+        const vceSat = Math.max(0, Number(c.properties.vce_sat ?? 1.7));
+        const gateOn = fault !== 'open_circuit' && (fault === 'short_circuit' || vG - vE >= vTh - 0.05);
+        branches.push({ compId: c.id, kind: 'igbt_ge', portA: `${c.id}::G`, portB: `${c.id}::E`, resistanceOhm: 1e7 });
+        branches.push({
+          compId: c.id,
+          kind: gateOn ? 'igbt_ce_on' : 'igbt_ce_off',
+          portA: `${c.id}::C`,
+          portB: `${c.id}::E`,
+          resistanceOhm: fault === 'open_circuit' ? 1e8 : fault === 'short_circuit' ? 0.05 : gateOn ? rOn : 1e7,
+          iNorton: gateOn && fault === 'none' ? vceSat / rOn : 0,
+        });
+      } else if (c.type === 'scr_thyristor') {
+        const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
+        const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
+        const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+        const vGt = Math.max(0.2, Number(c.properties.v_gt ?? 0.8));
+        const vOn = Math.max(0.2, Number(c.properties.v_on ?? 1.0));
+        const wasLatched = Boolean(scrLatched.get(c.id));
+        const trig = pass > 0 && vA > vK + vOn && vG - vK >= vGt;
+        const hold = wasLatched && (pass === 0 || vA > vK + 0.4);
+        const latched = fault !== 'open_circuit' && (fault === 'short_circuit' || trig || hold);
+        scrLatched.set(c.id, latched);
+        if (pass === 4 && states[c.id]) states[c.id].actuated = latched;
+        branches.push({ compId: c.id, kind: 'scr_gk', portA: `${c.id}::G`, portB: `${c.id}::K`, resistanceOhm: 1000 });
+        branches.push({
+          compId: c.id,
+          kind: latched ? 'scr_ak_on' : 'scr_ak_off',
+          portA: `${c.id}::A`,
+          portB: `${c.id}::K`,
+          resistanceOhm: fault === 'open_circuit' ? 1e8 : fault === 'short_circuit' ? 0.05 : latched ? 0.5 : 1e7,
+          iNorton: latched && fault === 'none' ? vOn / 0.5 : 0,
+        });
+      } else if (c.type === 'triac_switch') {
+        const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+        const vMt1 = finalNodeVoltage.get(`${c.id}::MT1`) ?? 0;
+        const vGt = Math.max(0.2, Number(c.properties.v_gt ?? 1.0));
+        const rOn = Math.max(0.05, Number(c.properties.r_on ?? 0.5));
+        const cond = fault !== 'open_circuit' && (fault === 'short_circuit' || Math.abs(vG - vMt1) >= vGt);
+        branches.push({ compId: c.id, kind: 'triac_g', portA: `${c.id}::G`, portB: `${c.id}::MT1`, resistanceOhm: 1000 });
+        branches.push({
+          compId: c.id,
+          kind: cond ? 'triac_on' : 'triac_off',
+          portA: `${c.id}::MT2`,
+          portB: `${c.id}::MT1`,
+          resistanceOhm: fault === 'open_circuit' ? 1e8 : fault === 'short_circuit' ? 0.05 : cond ? rOn : 1e7,
+        });
+      } else if (c.type === 'varactor_diode') {
+        const vf = Math.max(0.1, Number(c.properties.vf ?? 0.7));
+        const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
+        const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
+        const cond = vA - vK >= vf - 0.02;
+        branches.push({
+          compId: c.id,
+          kind: cond ? 'diode_on' : 'diode_off',
+          portA: `${c.id}::A`,
+          portB: `${c.id}::K`,
+          resistanceOhm: cond ? 0.5 : 1e7,
+          iNorton: cond ? vf / 0.5 : 0,
+        });
+      } else if (c.type === 'transformer_ct') {
+        const ratio = Math.max(0.01, Number(c.properties.turns_ratio ?? 0.1));
+        const vPri = (finalNodeVoltage.get(`${c.id}::P1`) ?? 0) - (finalNodeVoltage.get(`${c.id}::P2`) ?? 0);
+        const vHalf = vPri * ratio * 0.5;
+        const ctRoot = uf.find(`${c.id}::CT`);
+        const s1Root = uf.find(`${c.id}::S1`);
+        const s2Root = uf.find(`${c.id}::S2`);
+        if (!fixedVoltage.has(ctRoot)) {
+          groundRoots.add(ctRoot);
+          fixedVoltage.set(ctRoot, 0);
+        }
+        const vCt = fixedVoltage.get(ctRoot) ?? 0;
+        if (Math.abs(vHalf) > 1e-4) {
+          if (s1Root !== ctRoot) fixedVoltage.set(s1Root, vCt + vHalf);
+          if (s2Root !== ctRoot) fixedVoltage.set(s2Root, vCt - vHalf);
+        }
+        branches.push({
+          compId: c.id,
+          kind: 'transformer_ct_pri',
+          portA: `${c.id}::P1`,
+          portB: `${c.id}::P2`,
+          resistanceOhm: 1e4,
+        });
       } else if (c.type === 'lcd_16x2') {
         if (wiredPorts.has(`${c.id}::VCC`) && wiredPorts.has(`${c.id}::GND`)) {
           branches.push({
@@ -2479,6 +2909,69 @@ export function solveElectricalAndDigital(
           st.prevClk = clk;
         }
         st.logicOut = (st.count ?? 0) > 0;
+      } else if (c.type === 'adc_8bit') {
+        const vIn = netV.get(uf.find(`${c.id}::VIN`)) ?? 0;
+        const vGnd = wiredPorts.has(`${c.id}::GND`) ? (netV.get(uf.find(`${c.id}::GND`)) ?? 0) : 0;
+        const vRef = wiredPorts.has(`${c.id}::VREF`)
+          ? (netV.get(uf.find(`${c.id}::VREF`)) ?? Number(c.properties.vref_v ?? 5))
+          : Number(c.properties.vref_v ?? 5);
+        const span = Math.max(0.1, vRef - vGnd);
+        const norm = Math.max(0, Math.min(1, (vIn - vGnd) / span));
+        st.count = Math.round(norm * 15);
+        st.logicOut = st.count > 0;
+        st.energized = wiredPorts.has(`${c.id}::VIN`);
+      } else if (c.type === 'dac_4bit') {
+        const vGnd = wiredPorts.has(`${c.id}::GND`) ? (netV.get(uf.find(`${c.id}::GND`)) ?? 0) : 0;
+        const vRef = wiredPorts.has(`${c.id}::VREF`)
+          ? (netV.get(uf.find(`${c.id}::VREF`)) ?? Number(c.properties.vref_v ?? 5))
+          : Number(c.properties.vref_v ?? 5);
+        const code =
+          (isHigh(c.id, 'D0') ? 1 : 0) +
+          (isHigh(c.id, 'D1') ? 2 : 0) +
+          (isHigh(c.id, 'D2') ? 4 : 0) +
+          (isHigh(c.id, 'D3') ? 8 : 0);
+        const vOut = vGnd + Math.max(0.1, vRef - vGnd) * (code / 15);
+        st.count = code;
+        st.voltage = Number(vOut.toFixed(3));
+        st.logicOut = code > 0;
+        st.energized = code > 0;
+      } else if (c.type === 'bcd_7seg_decoder') {
+        const lt = isHigh(c.id, 'LT');
+        const val = lt
+          ? 8
+          : (isHigh(c.id, 'A') ? 1 : 0) +
+            (isHigh(c.id, 'B') ? 2 : 0) +
+            (isHigh(c.id, 'C') ? 4 : 0) +
+            (isHigh(c.id, 'D') ? 8 : 0);
+        st.count = val > 9 ? 9 : val;
+        st.logicOut = st.count > 0;
+        st.energized = true;
+      } else if (c.type === 'adder_4bit') {
+        const a = (isHigh(c.id, 'A0') ? 1 : 0) + (isHigh(c.id, 'A1') ? 2 : 0);
+        const b = (isHigh(c.id, 'B0') ? 1 : 0) + (isHigh(c.id, 'B1') ? 2 : 0);
+        const cin = isHigh(c.id, 'CIN') ? 1 : 0;
+        st.count = a + b + cin;
+        st.logicOut = st.count > 0;
+        st.energized = st.count > 0;
+      } else if (c.type === 'demux_1_4') {
+        const sel = (isHigh(c.id, 'S0') ? 1 : 0) + (isHigh(c.id, 'S1') ? 2 : 0);
+        st.count = sel;
+        st.logicOut = isHigh(c.id, 'IN');
+        st.energized = st.logicOut;
+      } else if (c.type === 'shift_reg_4bit') {
+        const rst = isHigh(c.id, 'RST');
+        const clk = isHigh(c.id, 'CLK');
+        if (rst) {
+          st.count = 0;
+        } else if (pass === 3) {
+          if (clk && !st.prevClk) {
+            const din = isHigh(c.id, 'DIN') ? 1 : 0;
+            st.count = (((st.count ?? 0) << 1) | din) & 15;
+          }
+          st.prevClk = clk;
+        }
+        st.logicOut = (st.count ?? 0) > 0;
+        st.energized = st.logicOut;
       } else if (c.type === 'sr_latch') {
         if (isHigh(c.id, 'R')) st.logicOut = false;
         else if (isHigh(c.id, 'S')) st.logicOut = true;
@@ -2846,6 +3339,10 @@ export function solveElectricalAndDigital(
         if (!Boolean(c.properties.actuated)) closedEdges.push({ u: k('1'), v: k('2') });
       } else if (c.type === 'spdt_switch') {
         closedEdges.push({ u: k('COM'), v: Boolean(c.properties.actuated) ? k('NO') : k('NC') });
+      } else if (c.type === 'dpdt_switch') {
+        const act = Boolean(c.properties.actuated);
+        closedEdges.push({ u: k('C1'), v: act ? k('NO1') : k('NC1') });
+        closedEdges.push({ u: k('C2'), v: act ? k('NO2') : k('NC2') });
       } else if (c.type === 'dip_switch_4') {
         for (const idx of [1, 2, 3, 4]) {
           if (Boolean(c.properties[`sw${idx}`])) closedEdges.push({ u: k(`${idx}A`), v: k(`${idx}B`) });
@@ -2877,6 +3374,8 @@ export function solveElectricalAndDigital(
         }
       } else if (c.type === 'ammeter') {
         closedEdges.push({ u: k('+'), v: k('-'), tag: `meter::${c.id}` });
+      } else if (c.type === 'current_probe') {
+        closedEdges.push({ u: k('IN'), v: k('OUT'), tag: `meter::${c.id}` });
       } else if (c.type === 'multimeter') {
         if (String(c.properties.meter_mode ?? 'VOLTS').toUpperCase() === 'AMPS') {
           closedEdges.push({ u: k('+'), v: k('-'), tag: `meter::${c.id}` });
@@ -3097,6 +3596,19 @@ export function solveElectricalAndDigital(
         if (!returnSinksPerNet.has(gRoot)) returnSinksPerNet.set(gRoot, []);
         returnSinksPerNet.get(gRoot)!.push(gKey);
       }
+    } else if (c.type === 'function_generator') {
+      const on = c.properties.running !== false;
+      if (on) {
+        for (const p of ['+', '-']) {
+          const pr = finalUf.find(`${c.id}::${p}`);
+          if (!activeSuppliesPerPosNet.has(pr)) activeSuppliesPerPosNet.set(pr, []);
+          activeSuppliesPerPosNet.get(pr)!.push(`${c.id}::${p}`);
+        }
+      }
+      const cKey = `${c.id}::COM`;
+      const cRoot = finalUf.find(cKey);
+      if (!returnSinksPerNet.has(cRoot)) returnSinksPerNet.set(cRoot, []);
+      returnSinksPerNet.get(cRoot)!.push(cKey);
     } else if (c.type === 'ground') {
       const gKey = `${c.id}::G`;
       const gRoot = finalUf.find(gKey);
@@ -3119,6 +3631,12 @@ export function solveElectricalAndDigital(
       drivePorts.push(`${c.id}::S`);
     } else if (c.type === 'logic_state' && Boolean(c.properties.actuated)) {
       drivePorts.push(`${c.id}::OUT`);
+    } else if (c.type === 'opamp_741' || c.type === 'comparator_lm339' || c.type === 'inst_amp_ina128' || c.type === 'opamp_lm358') {
+      drivePorts.push(`${c.id}::OUT`);
+    } else if (c.type === 'vcvs_source' || c.type === 'ccvs_source') {
+      drivePorts.push(`${c.id}::O+`);
+    } else if (c.type === 'dac_4bit') {
+      drivePorts.push(`${c.id}::VOUT`);
     } else if (c.type === 'clock_generator') {
       const running = c.properties.running !== false;
       const freqHz = Math.max(0.1, Math.min(100, Number(c.properties.freq_hz ?? 2)));
@@ -3396,14 +3914,22 @@ export function solveElectricalAndDigital(
       st.energized = Math.abs(v1 - v2) > 0.05;
       st.portVoltages = { '1': v1, W: vW, '2': v2 };
       setEfficiencyPower(c, st, Math.abs((v1 - vW) * i1W) + Math.abs((vW - v2) * iW2), effProp);
-    } else if (c.type === 'capacitor') {
-      const vP = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
-      const vM = finalNodeVoltage.get(`${c.id}::-`) ?? 0;
+    } else if (c.type === 'capacitor' || c.type === 'cap_electrolytic' || c.type === 'cap_variable') {
+      const portA = c.type === 'cap_variable' ? '1' : '+';
+      const portB = c.type === 'cap_variable' ? '2' : '-';
+      const vP = finalNodeVoltage.get(`${c.id}::${portA}`) ?? 0;
+      const vM = finalNodeVoltage.get(`${c.id}::${portB}`) ?? 0;
       const vNow = vP - vM;
-      const capF = Math.max(1e-7, Number(c.properties.capacitance_uf ?? 1000) * 1e-6);
+      const baseUf = Math.max(0.1, Number(c.properties.capacitance_uf ?? (c.type === 'cap_electrolytic' ? 470 : c.type === 'cap_variable' ? 100 : 1000)));
+      const varScale =
+        c.type === 'cap_variable'
+          ? Math.max(0.05, Math.min(1, Number(c.properties.position_pct ?? 50) / 100))
+          : 1;
+      const capF = Math.max(1e-7, baseUf * varScale * 1e-6);
       const esr = Math.max(0.05, Number(c.properties.esr_ohm ?? 0.2));
       const matchedBranch = finalBranches.find((b) => b.compId === c.id && b.kind === 'capacitor');
       const isAcReactance = matchedBranch !== undefined && matchedBranch.iNorton === undefined;
+      const ratedV = Math.max(1, Number(c.properties.rated_v ?? c.properties.voltage_rating ?? 50));
       if (isAcReactance) {
         const iCap = vNow / matchedBranch.resistanceOhm;
         const xc = matchedBranch.reactanceOhm ?? Math.sqrt(Math.max(0, matchedBranch.resistanceOhm * matchedBranch.resistanceOhm - esr * esr));
@@ -3414,7 +3940,6 @@ export function solveElectricalAndDigital(
         st.voltage = Number(Math.abs(vNow).toFixed(3));
         st.currentA = Number(Math.abs(iCap).toFixed(4));
         st.energized = Math.abs(iCap) > 0.001 || Math.abs(vNow) > 0.1;
-        const ratedV = Math.max(1, Number(c.properties.rated_v ?? 50));
         st.shortCircuit = Math.abs(vNow) * Math.SQRT2 > ratedV;
         setEfficiencyPower(c, st, Math.abs(vNow * iCap), 98);
       } else {
@@ -3430,7 +3955,6 @@ export function solveElectricalAndDigital(
         st.voltage = Number(vNow.toFixed(3));
         st.currentA = Number(Math.abs(iCap).toFixed(4));
         st.energized = Math.abs(vNow) > 0.1;
-        const ratedV = Math.max(1, Number(c.properties.rated_v ?? 50));
         st.shortCircuit = Math.abs(vNow) > ratedV;
         setEfficiencyPower(c, st, Math.abs(vNow * iCap), 98);
       }
@@ -4178,6 +4702,230 @@ export function solveElectricalAndDigital(
         D6: finalNodeVoltage.get(`${c.id}::D6`) ?? 0,
         D7: finalNodeVoltage.get(`${c.id}::D7`) ?? 0,
       };
+    } else if (c.type === 'function_generator') {
+      const on = c.properties.running !== false;
+      const info = acInfoMap.get(c.id);
+      const vPos = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
+      const iOut = on ? Math.abs(netOutflowA.get(finalUf.find(`${c.id}::+`)) ?? 0) : 0;
+      st.instantVoltage = Number((info?.instantV ?? vPos).toFixed(3));
+      st.rmsVoltage = Number((info?.rmsV ?? 0).toFixed(3));
+      st.freqHz = info?.freqHz ?? Number(c.properties.freq_hz ?? 2);
+      st.voltage = Number(vPos.toFixed(3));
+      st.currentA = Number(iOut.toFixed(4));
+      st.energized = on;
+      st.portVoltages = {
+        '+': vPos,
+        COM: finalNodeVoltage.get(`${c.id}::COM`) ?? 0,
+        '-': finalNodeVoltage.get(`${c.id}::-`) ?? 0,
+      };
+    } else if (c.type === 'oscilloscope_2ch') {
+      const vGnd = wiredPorts.has(`${c.id}::GND`) ? (finalNodeVoltage.get(`${c.id}::GND`) ?? 0) : 0;
+      const ch1 = (finalNodeVoltage.get(`${c.id}::CH1`) ?? 0) - vGnd;
+      const ch2 = (finalNodeVoltage.get(`${c.id}::CH2`) ?? 0) - vGnd;
+      const trig = (finalNodeVoltage.get(`${c.id}::TRIG`) ?? 0) - vGnd;
+      st.voltage = Number(ch1.toFixed(3));
+      st.measuredValue = st.voltage;
+      st.measuredUnit = 'V';
+      st.energized = wiredPorts.has(`${c.id}::CH1`) || wiredPorts.has(`${c.id}::CH2`);
+      st.portVoltages = { CH1: Number(ch1.toFixed(3)), CH2: Number(ch2.toFixed(3)), TRIG: Number(trig.toFixed(3)), GND: vGnd };
+    } else if (c.type === 'bode_plotter') {
+      const vIn = (finalNodeVoltage.get(`${c.id}::IN+`) ?? 0) - (finalNodeVoltage.get(`${c.id}::IN-`) ?? 0);
+      const vOut = (finalNodeVoltage.get(`${c.id}::OUT+`) ?? 0) - (finalNodeVoltage.get(`${c.id}::OUT-`) ?? 0);
+      const magIn = Math.abs(vIn);
+      const magOut = Math.abs(vOut);
+      const gainDb = magIn > 1e-4 ? 20 * Math.log10(Math.max(1e-6, magOut / magIn)) : 0;
+      st.measuredValue = Number(gainDb.toFixed(2));
+      st.measuredUnit = 'dB';
+      st.voltage = Number(vOut.toFixed(3));
+      st.energized = magIn > 1e-4 || magOut > 1e-4;
+      st.portVoltages = {
+        'IN+': finalNodeVoltage.get(`${c.id}::IN+`) ?? 0,
+        'IN-': finalNodeVoltage.get(`${c.id}::IN-`) ?? 0,
+        'OUT+': finalNodeVoltage.get(`${c.id}::OUT+`) ?? 0,
+        'OUT-': finalNodeVoltage.get(`${c.id}::OUT-`) ?? 0,
+      };
+    } else if (c.type === 'logic_analyzer') {
+      const vGnd = wiredPorts.has(`${c.id}::GND`) ? (finalNodeVoltage.get(`${c.id}::GND`) ?? 0) : 0;
+      const thresh = Number(c.properties.threshold_v ?? 2.0);
+      let word = 0;
+      const pv: Record<string, number> = { GND: vGnd };
+      for (let b = 0; b < 4; b++) {
+        const vb = (finalNodeVoltage.get(`${c.id}::D${b}`) ?? 0) - vGnd;
+        pv[`D${b}`] = Number(vb.toFixed(2));
+        if (vb >= thresh) word |= 1 << b;
+      }
+      st.count = word;
+      st.measuredValue = word;
+      st.measuredUnit = `0x${word.toString(16).toUpperCase()}`;
+      st.energized = ['D0', 'D1', 'D2', 'D3'].some((p) => wiredPorts.has(`${c.id}::${p}`));
+      st.portVoltages = pv;
+    } else if (c.type === 'word_generator') {
+      const running = c.properties.running !== false;
+      const mode = String(c.properties.mode ?? 'counter').toLowerCase();
+      const freqHz = Math.max(0.1, Number(c.properties.freq_hz ?? 1));
+      const stepIdx = Math.floor(simTimeSec * freqHz);
+      let word = 0;
+      if (running) {
+        if (mode === 'static') {
+          const parsed = parseInt(String(c.properties.pattern_hex ?? 'A'), 16);
+          word = Number.isFinite(parsed) ? parsed & 15 : 0xa;
+        } else if (mode === 'shift') {
+          word = 1 << (stepIdx & 3);
+        } else {
+          word = stepIdx & 15;
+        }
+      }
+      st.count = word;
+      st.freqHz = freqHz;
+      st.energized = running;
+      st.voltage = Number((finalNodeVoltage.get(`${c.id}::D0`) ?? 0).toFixed(2));
+      st.measuredValue = word;
+      st.measuredUnit = `0x${word.toString(16).toUpperCase()}`;
+    } else if (c.type === 'frequency_counter') {
+      const inRoot = finalUf.find(`${c.id}::IN`);
+      let detectedHz = 0;
+      for (const src of elecComps) {
+        if (src.properties.running === false) continue;
+        if (src.type === 'function_generator' && (finalUf.find(`${src.id}::+`) === inRoot || finalUf.find(`${src.id}::-`) === inRoot)) {
+          detectedHz = Math.max(detectedHz, Number(src.properties.freq_hz ?? 2));
+        } else if (src.type === 'ac_source' && finalUf.find(`${src.id}::L`) === inRoot) {
+          detectedHz = Math.max(detectedHz, Number(src.properties.freq_hz ?? 50));
+        } else if (src.type === 'crystal_osc' && finalUf.find(`${src.id}::OUT`) === inRoot) {
+          detectedHz = Math.max(detectedHz, Number(src.properties.freq_hz ?? 1000));
+        } else if (src.type === 'clock_generator' && finalUf.find(`${src.id}::CLK`) === inRoot) {
+          detectedHz = Math.max(detectedHz, Number(src.properties.freq_hz ?? 2));
+        } else if (src.type === 'word_generator' && finalUf.find(`${src.id}::CLK`) === inRoot) {
+          detectedHz = Math.max(detectedHz, Number(src.properties.freq_hz ?? 1));
+        } else if (src.type === 'ne555_timer' && finalUf.find(`${src.id}::OUT`) === inRoot) {
+          detectedHz = Math.max(detectedHz, Number(src.properties.freq_hz ?? 2));
+        }
+      }
+      st.freqHz = detectedHz;
+      st.measuredValue = detectedHz;
+      st.measuredUnit = 'Hz';
+      st.voltage = Number((finalNodeVoltage.get(`${c.id}::IN`) ?? 0).toFixed(3));
+      st.energized = detectedHz > 0;
+    } else if (c.type === 'voltage_probe') {
+      const vIn = finalNodeVoltage.get(`${c.id}::IN`) ?? 0;
+      st.voltage = Number(vIn.toFixed(3));
+      st.measuredValue = st.voltage;
+      st.measuredUnit = 'V';
+      st.energized = Math.abs(vIn) > 0.01;
+      st.portVoltages = { IN: st.voltage };
+    } else if (c.type === 'current_probe') {
+      const iSeries = internalCurrentA.get(`meter::${c.id}`) ?? 0;
+      const vNode = finalNodeVoltage.get(`${c.id}::IN`) ?? 0;
+      st.currentA = Number(iSeries.toFixed(4));
+      st.measuredValue = st.currentA;
+      st.measuredUnit = 'A';
+      st.voltage = Number(vNode.toFixed(3));
+      st.energized = iSeries > 1e-4;
+    } else if (c.type === 'opamp_741' || c.type === 'comparator_lm339' || c.type === 'inst_amp_ina128') {
+      const vOut = finalNodeVoltage.get(`${c.id}::OUT`) ?? 0;
+      st.voltage = Number(vOut.toFixed(3));
+      st.energized = Math.abs(vOut) > 0.01 || Boolean(st.logicOut);
+      st.portVoltages = {
+        'IN+': finalNodeVoltage.get(`${c.id}::IN+`) ?? 0,
+        'IN-': finalNodeVoltage.get(`${c.id}::IN-`) ?? 0,
+        OUT: vOut,
+      };
+    } else if (c.type === 'vcvs_source' || c.type === 'vccs_source' || c.type === 'ccvs_source' || c.type === 'cccs_source') {
+      const vOp = finalNodeVoltage.get(`${c.id}::O+`) ?? 0;
+      const vOm = finalNodeVoltage.get(`${c.id}::O-`) ?? 0;
+      const vCp = finalNodeVoltage.get(`${c.id}::C+`) ?? 0;
+      const vCm = finalNodeVoltage.get(`${c.id}::C-`) ?? 0;
+      const outWired = wiredPorts.has(`${c.id}::O+`) && wiredPorts.has(`${c.id}::O-`);
+      let iVal = Math.abs(netOutflowA.get(finalUf.find(`${c.id}::O+`)) ?? 0);
+      if (c.type === 'vccs_source') {
+        const gm = Number(c.properties.gm ?? 0.01);
+        iVal = outWired ? Math.abs(gm * (vCp - vCm)) : 0;
+      } else if (c.type === 'cccs_source') {
+        const gain = Number(c.properties.gain ?? 5.0);
+        const iCtrl = (vCp - vCm) / 0.1;
+        iVal = outWired ? Math.abs(gain * iCtrl) : 0;
+      }
+      st.voltage = Number((vOp - vOm).toFixed(3));
+      st.currentA = Number(iVal.toFixed(4));
+      st.energized = Math.abs(vOp - vOm) > 0.01 || Math.abs(vCp - vCm) > 0.01 || iVal > 1e-4;
+      st.portVoltages = { 'C+': vCp, 'C-': vCm, 'O+': vOp, 'O-': vOm };
+    } else if (c.type === 'crystal_osc') {
+      const running = c.properties.running !== false;
+      st.freqHz = Number(c.properties.freq_hz ?? 1000);
+      st.voltage = Number((finalNodeVoltage.get(`${c.id}::OUT`) ?? 0).toFixed(2));
+      st.energized = running;
+    } else if (c.type === 'njfet_transistor') {
+      const vD = finalNodeVoltage.get(`${c.id}::D`) ?? 0;
+      const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+      const vS = finalNodeVoltage.get(`${c.id}::S`) ?? 0;
+      const vp = Math.min(-0.2, Number(c.properties.vp_v ?? -2.0));
+      const cond = vG - vS > vp;
+      st.actuated = cond;
+      st.energized = cond && Math.abs(vD - vS) > 0.01;
+      st.voltage = Number((vD - vS).toFixed(3));
+      st.portVoltages = { D: vD, G: vG, S: vS };
+    } else if (c.type === 'igbt_transistor') {
+      const vC = finalNodeVoltage.get(`${c.id}::C`) ?? 0;
+      const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+      const vE = finalNodeVoltage.get(`${c.id}::E`) ?? 0;
+      const vTh = Math.max(0.5, Number(c.properties.v_th ?? 4.0));
+      const cond = vG - vE >= vTh - 0.05;
+      st.actuated = cond;
+      st.energized = cond;
+      st.voltage = Number((vC - vE).toFixed(3));
+      st.portVoltages = { C: vC, G: vG, E: vE };
+    } else if (c.type === 'scr_thyristor') {
+      const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
+      const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
+      const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+      const latched = Boolean(scrLatched.get(c.id));
+      st.actuated = latched;
+      st.energized = latched;
+      st.voltage = Number((vA - vK).toFixed(3));
+      st.currentA = latched ? Number(Math.max(0, (vA - vK) / 0.5).toFixed(4)) : 0;
+      st.portVoltages = { A: vA, G: vG, K: vK };
+    } else if (c.type === 'triac_switch') {
+      const v2 = finalNodeVoltage.get(`${c.id}::MT2`) ?? 0;
+      const v1 = finalNodeVoltage.get(`${c.id}::MT1`) ?? 0;
+      const vG = finalNodeVoltage.get(`${c.id}::G`) ?? 0;
+      const cond = Math.abs(vG - v1) >= Math.max(0.2, Number(c.properties.v_gt ?? 1.0));
+      st.actuated = cond;
+      st.energized = cond;
+      st.voltage = Number((v2 - v1).toFixed(3));
+      st.portVoltages = { MT2: v2, G: vG, MT1: v1 };
+    } else if (c.type === 'varactor_diode') {
+      const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
+      const vK = finalNodeVoltage.get(`${c.id}::K`) ?? 0;
+      const c0 = Math.max(1, Number(c.properties.c0_pf ?? 100));
+      const vRev = Math.max(0, vK - vA);
+      const cEffPf = c0 / Math.sqrt(1 + vRev);
+      st.voltage = Number((vA - vK).toFixed(3));
+      st.measuredValue = Number(cEffPf.toFixed(1));
+      st.measuredUnit = 'pF';
+      st.energized = Math.abs(vA - vK) > 0.05;
+    } else if (c.type === 'transformer_ct') {
+      const vP = (finalNodeVoltage.get(`${c.id}::P1`) ?? 0) - (finalNodeVoltage.get(`${c.id}::P2`) ?? 0);
+      const vS1 = finalNodeVoltage.get(`${c.id}::S1`) ?? 0;
+      const vCt = finalNodeVoltage.get(`${c.id}::CT`) ?? 0;
+      const vS2 = finalNodeVoltage.get(`${c.id}::S2`) ?? 0;
+      st.voltage = Number(Math.abs(vS1 - vS2).toFixed(3));
+      st.energized = Math.abs(vP) > 0.05;
+      st.portVoltages = { S1: vS1, CT: vCt, S2: vS2 };
+    } else if (c.type === 'dpdt_switch') {
+      const act = Boolean(c.properties.actuated);
+      st.actuated = act;
+      st.energized = Math.abs(finalNodeVoltage.get(`${c.id}::C1`) ?? 0) > 0.5 || Math.abs(finalNodeVoltage.get(`${c.id}::C2`) ?? 0) > 0.5;
+    } else if (DIGITAL_TYPES.has(c.type)) {
+      const def = SYMBOL_MAP[c.type];
+      if (def) {
+        const pv: Record<string, number> = {};
+        for (const p of def.ports) {
+          pv[p.label] = Number((finalNodeVoltage.get(`${c.id}::${p.label}`) ?? 0).toFixed(3));
+        }
+        st.portVoltages = pv;
+        if (st.voltage === undefined) {
+          st.voltage = Number(Math.max(0, ...Object.values(pv)).toFixed(3));
+        }
+      }
     } else if (c.type === 'fuse') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;

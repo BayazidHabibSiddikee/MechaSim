@@ -1393,6 +1393,45 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   hyd_temp_gauge: (c) => buildGaugePorts(c, false),
   hyd_bladder_accum: buildAccumulatorPorts,
 
+  // ---- MULTISIM VIRTUAL LAB INSTRUMENTS (8) ----
+  function_generator: buildDinModulePorts,
+  oscilloscope_2ch: buildDinModulePorts,
+  bode_plotter: buildDinModulePorts,
+  logic_analyzer: buildDinModulePorts,
+  word_generator: buildDinModulePorts,
+  frequency_counter: buildDinModulePorts,
+  voltage_probe: buildDinModulePorts,
+  current_probe: buildDinModulePorts,
+
+  // ---- MULTISIM ANALOG ICs & CONTROLLED SOURCES (8) ----
+  opamp_741: buildDinModulePorts,
+  comparator_lm339: buildDinModulePorts,
+  inst_amp_ina128: buildDinModulePorts,
+  vcvs_source: buildDinModulePorts,
+  vccs_source: buildDinModulePorts,
+  ccvs_source: buildDinModulePorts,
+  cccs_source: buildDinModulePorts,
+  crystal_osc: buildDinModulePorts,
+
+  // ---- MULTISIM POWER SEMICONDUCTORS, PASSIVES & SWITCHES (9) ----
+  njfet_transistor: buildDinModulePorts,
+  igbt_transistor: buildDinModulePorts,
+  scr_thyristor: buildDinModulePorts,
+  triac_switch: buildDinModulePorts,
+  varactor_diode: buildDinModulePorts,
+  cap_electrolytic: buildDinModulePorts,
+  cap_variable: buildDinModulePorts,
+  transformer_ct: buildDinModulePorts,
+  dpdt_switch: buildDinModulePorts,
+
+  // ---- MULTISIM MIXED-SIGNAL & DIGITAL ICs (6) ----
+  adc_8bit: buildDinModulePorts,
+  dac_4bit: buildDinModulePorts,
+  bcd_7seg_decoder: buildDinModulePorts,
+  adder_4bit: buildDinModulePorts,
+  demux_1_4: buildDinModulePorts,
+  shift_reg_4bit: buildDinModulePorts,
+
   // ---- ANNOTATIONS ----
   sticky_note: buildEmptyAnnotationPorts,
   text_label: buildEmptyAnnotationPorts,

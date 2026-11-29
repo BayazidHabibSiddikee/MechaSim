@@ -37,12 +37,12 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
     subtitle: 'Understanding the four-zone CAD workspace, domain selector, and visual themes',
     readingTime: '3 min',
     summary:
-      'FluidSim Studio is a multi-domain mechatronics engineering environment uniting Hydraulic, Pneumatic, Electrical, Digital Logic, PLC Ladder, Microcontroller Firmware, and 3D Digital Twin views inside a single synchronized workspace.',
+      'RoboSim (From Simulation to Creation) is a multi-domain mechatronics engineering environment uniting Hydraulic, Pneumatic, Electrical, Digital Logic, PLC Ladder, Microcontroller Firmware, and 3D Digital Twin views inside a single synchronized workspace.',
     sections: [
       {
-        heading: '1.1 What Is Inside FluidSim Studio',
+        heading: '1.1 What Is Inside RoboSim',
         paragraphs: [
-          'Every project in FluidSim Studio runs on real-time coupled physics solvers. Fluid lines calculate nodal pressure (bar) and volumetric flow (L/min); mechanical actuators integrate Newton’s second law (F = P · A − F_load − F_friction) at deterministic frame steps; electrical networks solve AC/DC voltages, branch currents, impedance, and breaker trips; and programmable PLC or microcontroller cores execute real scan cycles.',
+          'Every project in RoboSim runs on real-time coupled physics solvers. Fluid lines calculate nodal pressure (bar) and volumetric flow (L/min); mechanical actuators integrate Newton’s second law (F = P · A − F_load − F_friction) at deterministic frame steps; electrical networks solve AC/DC voltages, branch currents, impedance, and breaker trips; and programmable PLC or microcontroller cores execute real scan cycles.',
           'Rather than separating hydraulic design from electronics or software, you can inspect a single domain cleanly or switch to Master mode to wire 24 V relays, Arduino/ESP32 microcontrollers, PLC outputs, and hydraulic solenoids on the exact same drawing.',
         ],
       },
@@ -119,7 +119,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
         heading: '2.2 Routing Wires, Hoses & T-Junctions',
         paragraphs: [
           'You do not need to switch out of Select mode to wire: hover over any port dot until it glows green, then drag directly to a target port or onto an existing line to create an electrical or fluid T-junction.',
-          'FluidSim Studio draws solid junction dots strictly at true branch tees and renders semicircular bridge hop-overs wherever unrelated lines cross without connecting.',
+          'RoboSim draws solid junction dots strictly at true branch tees and renders semicircular bridge hop-overs wherever unrelated lines cross without connecting.',
         ],
         table: {
           columns: ['Wiring Action', 'How It Works'],
@@ -263,7 +263,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
       {
         heading: '4.3 Industrial & Proteus-Grade Embedded Sensors',
         paragraphs: [
-          'FluidSim Studio includes mechanical cylinder Limit/Reed Switches plus non-contact Proteus-style sensors whose detection thresholds react in real time when you adjust Target Distance (mm) or Ambient Values in the Properties Panel:',
+          'RoboSim includes mechanical cylinder Limit/Reed Switches plus non-contact Proteus-style sensors whose detection thresholds react in real time when you adjust Target Distance (mm) or Ambient Values in the Properties Panel:',
         ],
         table: {
           columns: ['Sensor Family', 'Physical Stimulus & Output Behavior'],
@@ -415,7 +415,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
       {
         heading: '7.2 Oscilloscope Analysis Tools',
         paragraphs: [
-          'FluidSim Studio’s Simulation Scope provides lab-grade inspection features comparable to benchtop digital storage oscilloscopes:',
+          'RoboSim’s Simulation Scope provides lab-grade inspection features comparable to benchtop digital storage oscilloscopes:',
         ],
         table: {
           columns: ['Scope Feature', 'Usage & Engineering Benefit'],
@@ -480,13 +480,13 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
       {
         heading: '8.2 Importing Custom 3D CAD Assets',
         paragraphs: [
-          'Open Import CAD in the top toolbar (or File Settings in the bottom bar) to bring in STL, OBJ, or STEP/IGES/FreeCAD/Fusion/SolidWorks assemblies. Once placed into the 3D scene, select any imported CAD model to bind Kinematic Links in the Properties Panel so mechanical parts slide or rotate directly from live cylinder strokes or hydraulic motor RPM.',
+          'Open Import CAD inside the top-right "..." → Import & Export menu (or from the Project Files panel / 3D Digital Twin toolbar) to bring in STL, OBJ, or STEP/IGES/FreeCAD/Fusion/SolidWorks assemblies. Once placed into the 3D scene, select any imported CAD model to bind Kinematic Links in the Properties Panel so mechanical parts slide or rotate directly from live cylinder strokes or hydraulic motor RPM.',
         ],
       },
       {
         heading: '8.3 Saving, Snapshots & Keyboard Reference',
         paragraphs: [
-          'FluidSim Studio saves circuits cleanly as standard .json/.ct schematic packages or unified .prj multi-sheet projects, with optional Local Folder Auto-Save and project Restore Snapshots inside Add-ons.',
+          'RoboSim saves circuits cleanly as standard .json/.ct schematic packages or unified .prj multi-sheet projects, with optional Local Folder Auto-Save and project Restore Snapshots inside Add-ons.',
         ],
         table: {
           columns: ['Shortcut', 'Action'],

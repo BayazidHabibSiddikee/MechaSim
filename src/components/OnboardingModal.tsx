@@ -40,9 +40,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onLoadPreset }
         <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--fs-border)]">
           <div className="flex items-center gap-2.5">
             <CircuitBoard className="w-5 h-5 text-[var(--fs-accent-text)]" />
-            <h1 id="onboarding-title" className="text-base font-bold text-[var(--fs-text-1)]">
-              Welcome to FluidSim Studio
-            </h1>
+            <div>
+              <h1 id="onboarding-title" className="text-base font-bold text-[var(--fs-text-1)] leading-tight">
+                Welcome to RoboSim
+              </h1>
+              <p className="text-[11px] font-medium text-[var(--fs-accent-text)]">
+                From Simulation to Creation
+              </p>
+            </div>
           </div>
           <button
             type="button"

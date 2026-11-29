@@ -203,7 +203,7 @@ export class FluidSimEngine {
       } else if (comp.type === 'circuit_breaker') {
         defaults.tripped = false;
         defaults.actuated = comp.properties.actuated !== false;
-      } else if (comp.type === 'capacitor') {
+      } else if (comp.type === 'capacitor' || comp.type === 'cap_electrolytic' || comp.type === 'cap_variable') {
         defaults.capVoltage = 0;
       } else if (comp.type === 'inductor') {
         defaults.indCurrentA = 0;
@@ -239,11 +239,14 @@ export class FluidSimEngine {
       comp.type === 'ac_source' ||
       comp.type === 'three_phase_source' ||
       comp.type === 'current_source' ||
-      comp.type === 'clock_generator'
+      comp.type === 'clock_generator' ||
+      comp.type === 'function_generator' ||
+      comp.type === 'word_generator' ||
+      comp.type === 'crystal_osc'
     ) {
       const nextRun = comp.properties.running === false;
       nextProps.running = nextRun;
-      if (comp.type === 'clock_generator') {
+      if (comp.type === 'clock_generator' || comp.type === 'crystal_osc') {
         return { nextProps, label: nextRun ? 'CLOCK RUNNING' : 'CLOCK PAUSED' };
       }
       return { nextProps, label: nextRun ? 'SOURCE ENABLED' : 'SOURCE STANDBY' };

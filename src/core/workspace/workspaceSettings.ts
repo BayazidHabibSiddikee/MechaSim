@@ -261,6 +261,21 @@ export const RIGHT_PANEL_MIN = 220;
 export const RIGHT_PANEL_MAX = 480;
 export const RIGHT_PANEL_DEFAULT = 272;
 
+export const AUTO_SAVE_INTERVAL_MIN_MS = 200;
+export const AUTO_SAVE_INTERVAL_MAX_MS = 300_000;
+export const AUTO_SAVE_INTERVAL_DEFAULT_MS = 350;
+export const AUTO_SAVE_INTERVAL_MIN_SEC = AUTO_SAVE_INTERVAL_MIN_MS / 1000;
+export const AUTO_SAVE_INTERVAL_MAX_SEC = AUTO_SAVE_INTERVAL_MAX_MS / 1000;
+
+export function clampAutoSaveIntervalMs(
+  value: unknown,
+  fallback = AUTO_SAVE_INTERVAL_DEFAULT_MS
+): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.round(Math.min(AUTO_SAVE_INTERVAL_MAX_MS, Math.max(AUTO_SAVE_INTERVAL_MIN_MS, num)));
+}
+
 const SETTINGS_STORAGE_KEY = 'fluidsim_workspace_settings_v1';
 const SNAPSHOTS_STORAGE_KEY = 'fluidsim_project_snapshots_v1';
 const MAX_SNAPSHOTS = 5;
@@ -439,9 +454,9 @@ export function sanitizeWorkspaceSettings(raw: unknown): WorkspaceSettings {
         typeof r.fileSettings?.autoSaveEnabled === 'boolean'
           ? r.fileSettings.autoSaveEnabled
           : defaults.fileSettings.autoSaveEnabled,
-      autoSaveIntervalMs: Math.min(
-        10_000,
-        Math.max(200, Number(r.fileSettings?.autoSaveIntervalMs ?? defaults.fileSettings.autoSaveIntervalMs) || 350)
+      autoSaveIntervalMs: clampAutoSaveIntervalMs(
+        r.fileSettings?.autoSaveIntervalMs,
+        defaults.fileSettings.autoSaveIntervalMs
       ),
       storageBackend: validBackends.includes(r.fileSettings?.storageBackend as StorageBackendMode)
         ? (r.fileSettings!.storageBackend as StorageBackendMode)

@@ -96,7 +96,7 @@ describe('Component Pin Labels Toggle (P, T, 1, 2)', () => {
       })
     );
 
-  it('dynamically renders pin labels P, T, 1, 2 near connection ports when showPinLabels is true', () => {
+  it('dynamically renders pin labels P, T, 1, 2 and component names when showPinLabels is true', () => {
     const html = renderCanvas(true);
 
     expect(html).toContain('data-testid="toggle-pin-labels-btn"');
@@ -106,9 +106,12 @@ describe('Component Pin Labels Toggle (P, T, 1, 2)', () => {
     expect(html).toContain('data-pin-label="T"');
     expect(html).toContain('data-pin-label="1"');
     expect(html).toContain('data-pin-label="2"');
+    expect(html).toContain('data-testid="component-name-label"');
+    expect(html).toContain('Pump 1');
+    expect(html).toContain('Switch 1');
   });
 
-  it('hides static component pin labels when showPinLabels is false while preserving component names', () => {
+  it('hides static component pin labels and component names when showPinLabels is false', () => {
     const html = renderCanvas(false);
 
     expect(html).toContain('data-testid="toggle-pin-labels-btn"');
@@ -116,8 +119,9 @@ describe('Component Pin Labels Toggle (P, T, 1, 2)', () => {
     expect(html).not.toContain('data-testid="pin-label"');
     expect(html).not.toContain('data-pin-label="P"');
     expect(html).not.toContain('data-pin-label="1"');
-    expect(html).toContain('Pump 1');
-    expect(html).toContain('Switch 1');
+    expect(html).not.toContain('data-testid="component-name-label"');
+    expect(html).not.toContain('Pump 1');
+    expect(html).not.toContain('Switch 1');
   });
 
   it('defaults, sanitizes, and persists showPinLabels in WorkspaceSettings', () => {

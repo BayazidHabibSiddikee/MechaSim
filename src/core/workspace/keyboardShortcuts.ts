@@ -276,7 +276,7 @@ export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
     actionId: 'toggle_pin_labels',
     group: 'Editing & View',
     label: 'Toggle Pin Labels',
-    description: 'Toggle component pin labels (P, T, 1, 2)',
+    description: 'Toggle component pin labels (P, T, 1, 2) & component names',
     customizable: true,
   },
   {
@@ -507,6 +507,11 @@ export function resolveTriggeredShortcut(
   // Ergonomic Backspace alias when delete_sel is default Delete
   if (bindings.delete_sel === 'delete' && exact === 'backspace') {
     return { actionId: 'delete_sel' };
+  }
+
+  // Ergonomic single-key F alias when fit_view is default Ctrl+0
+  if (bindings.fit_view === 'ctrl+0' && exact === 'f') {
+    return { actionId: 'fit_view' };
   }
 
   return null;

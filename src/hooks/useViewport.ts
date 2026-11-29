@@ -31,6 +31,9 @@ export function useViewport(
       return;
     }
     const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
     const xs = comps.map((c) => c.x);
     const ys = comps.map((c) => c.y);
     const maxXs = comps.map((c) => c.x + c.width);

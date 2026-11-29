@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Clock,
   Download,
   Flame,
   FolderInput,
@@ -16,6 +17,9 @@ import { GridSizePx } from '../types/circuit';
 import { CadUnitSystem } from '../core/cad/types';
 import { FluidSimProject } from '../core/filesystem/types';
 import {
+  AUTO_SAVE_INTERVAL_DEFAULT_MS,
+  AUTO_SAVE_INTERVAL_MAX_SEC,
+  AUTO_SAVE_INTERVAL_MIN_SEC,
   CircuitSaveFormat,
   HEAT_MAP_ELEC_CURRENT_MAX,
   HEAT_MAP_ELEC_CURRENT_MIN,
@@ -34,13 +38,14 @@ import {
   UI_THEMES,
   UiThemeId,
   WorkspaceSettings,
+  clampAutoSaveIntervalMs,
   clampHeatMapThreshold,
   createDefaultHeatMapConfig,
   isFileSystemAccessSupported,
 } from '../core/workspace/workspaceSettings';
 import { getHeatSensitivityGain, resolveHeatMapConfig } from '../utils/heatMap';
 
-export type SettingsModalTab = 'ui' | 'files' | 'panels';
+export type SettingsModalTab = 'ui' | 'files' | 'autosave' | 'panels';
 
 interface SettingsModalProps {
   open: boolean;
@@ -98,6 +103,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [hydDraft, setHydDraft] = useState<string>(String(heatMapCfg.hydraulicPressureRefBar));
   const [pneuDraft, setPneuDraft] = useState<string>(String(heatMapCfg.pneumaticPressureRefBar));
   const [elecDraft, setElecDraft] = useState<string>(String(heatMapCfg.electricalCurrentRefA));
+  const autoSaveSeconds = Number((settings.fileSettings.autoSaveIntervalMs / 1000).toFixed(2));
+  const [autoSaveSecDraft, setAutoSaveSecDraft] = useState<string>(String(autoSaveSeconds));
 
   useEffect(() => {
     if (open) setTab(initialTab);
@@ -112,6 +119,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     heatMapCfg.pneumaticPressureRefBar,
     heatMapCfg.electricalCurrentRefA,
   ]);
+
+  useEffect(() => {
+    setAutoSaveSecDraft(String(autoSaveSeconds));
+  }, [autoSaveSeconds]);
 
   useEffect(() => {
     if (!open) return;
@@ -166,11 +177,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Navigation Tabs */}
         <div className="px-5 py-2 bg-[var(--fs-surface-muted)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-1 p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded-md">
+          <div className="flex items-center gap-1 p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded-md overflow-x-auto">
             {(
               [
                 ['ui', 'Appearance & UI', Palette],
                 ['files', 'File Settings', HardDrive],
+                ['autosave', 'Auto-save', Clock],
                 ['panels', 'Panels & Layout', LayoutPanelLeft],
               ] as const
             ).map(([id, label, Icon]) => (
@@ -178,7 +190,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   tab === id
                     ? 'bg-[var(--fs-accent)] text-white'
                     : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
@@ -331,7 +343,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {onTogglePinLabels && (
                     <ToggleRow
                       title="Component Pin Labels (L)"
-                      subtitle="Show port names (P, T, 1, 2) near connection pins"
+                      subtitle="Show port names (P, T, 1, 2) and component names on the canvas"
                       checked={Boolean(showPinLabels)}
                       onToggle={onTogglePinLabels}
                     />
@@ -738,51 +750,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </p>
                 </div>
 
-                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
-                  <label className="block font-medium text-[var(--fs-text-1)]">
-                    Auto-Save Debounce Interval
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateSettings((prev) => ({
-                          ...prev,
-                          fileSettings: {
-                            ...prev.fileSettings,
-                            autoSaveEnabled: !prev.fileSettings.autoSaveEnabled,
-                          },
-                        }))
-                      }
-                      className={`px-2.5 py-1 rounded font-mono text-[11px] font-semibold cursor-pointer ${
-                        settings.fileSettings.autoSaveEnabled
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-[var(--fs-elevated)] text-[var(--fs-text-3)] border border-[var(--fs-border)]'
-                      }`}
-                    >
-                      {settings.fileSettings.autoSaveEnabled ? 'AUTO-SAVE ON' : 'MANUAL'}
-                    </button>
-                    <select
-                      aria-label="Auto-save interval"
-                      disabled={!settings.fileSettings.autoSaveEnabled}
-                      value={settings.fileSettings.autoSaveIntervalMs}
-                      onChange={(e) =>
-                        onUpdateSettings((prev) => ({
-                          ...prev,
-                          fileSettings: {
-                            ...prev.fileSettings,
-                            autoSaveIntervalMs: Number(e.target.value),
-                          },
-                        }))
-                      }
-                      className="flex-1 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs text-[var(--fs-text-1)] disabled:opacity-50 cursor-pointer"
-                    >
-                      <option value={350}>350 ms (Instant)</option>
-                      <option value={1000}>1.0 s</option>
-                      <option value={2500}>2.5 s</option>
-                      <option value={5000}>5.0 s</option>
-                    </select>
+                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-medium text-[var(--fs-text-1)]">Automatic Saving</div>
+                    <div className="text-[11px] font-mono tabular-nums text-[var(--fs-text-3)] mt-0.5">
+                      {settings.fileSettings.autoSaveEnabled
+                        ? `Enabled · every ${autoSaveSeconds} s`
+                        : 'Disabled · manual save only'}
+                    </div>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setTab('autosave')}
+                    className="px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] border border-[var(--fs-border)] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Configure
+                  </button>
                 </div>
 
                 <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5">
@@ -850,6 +833,232 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
             </>
+          )}
+
+          {tab === 'autosave' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-semibold text-[var(--fs-text-1)]">
+                    Automatic Workspace Saving
+                  </h3>
+                  <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5">
+                    Control whether circuit and project edits persist automatically and how long to wait after changes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const defaultSec = Number((AUTO_SAVE_INTERVAL_DEFAULT_MS / 1000).toFixed(2));
+                    setAutoSaveSecDraft(String(defaultSec));
+                    onUpdateSettings((prev) => ({
+                      ...prev,
+                      fileSettings: {
+                        ...prev.fileSettings,
+                        autoSaveEnabled: true,
+                        autoSaveIntervalMs: AUTO_SAVE_INTERVAL_DEFAULT_MS,
+                        autoBackupOnSave: false,
+                      },
+                    }));
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] border border-[var(--fs-border)] whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Defaults</span>
+                </button>
+              </div>
+
+              <ToggleRow
+                title="Automatic Saving"
+                subtitle="Automatically persist workspace edits to browser storage after changes"
+                checked={settings.fileSettings.autoSaveEnabled}
+                onToggle={() =>
+                  onUpdateSettings((prev) => ({
+                    ...prev,
+                    fileSettings: {
+                      ...prev.fileSettings,
+                      autoSaveEnabled: !prev.fileSettings.autoSaveEnabled,
+                    },
+                  }))
+                }
+              />
+
+              {settings.fileSettings.storageBackend === 'session' && (
+                <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border-strong)] flex items-center justify-between gap-3">
+                  <div className="text-[11px] text-[var(--fs-warn-text)]">
+                    Storage backend is currently set to Session Memory Only. Switch to IndexedDB so automatic saves persist across reloads.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings((prev) => ({
+                        ...prev,
+                        fileSettings: {
+                          ...prev.fileSettings,
+                          storageBackend: 'indexeddb',
+                        },
+                      }))
+                    }
+                    className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] border border-[var(--fs-border)] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Use IndexedDB
+                  </button>
+                </div>
+              )}
+
+              <div
+                className={`p-4 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-3 transition-opacity ${
+                  settings.fileSettings.autoSaveEnabled ? 'opacity-100' : 'opacity-60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <label
+                      htmlFor="autosave-interval-seconds"
+                      className="block font-medium text-[var(--fs-text-1)]"
+                    >
+                      Autosave Interval (seconds)
+                    </label>
+                    <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5">
+                      Wait duration after your last edit before automatically saving ({AUTO_SAVE_INTERVAL_MIN_SEC}–{AUTO_SAVE_INTERVAL_MAX_SEC} s).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <input
+                      id="autosave-interval-seconds"
+                      aria-label="Autosave Interval (seconds)"
+                      type="number"
+                      min={AUTO_SAVE_INTERVAL_MIN_SEC}
+                      max={AUTO_SAVE_INTERVAL_MAX_SEC}
+                      step={0.5}
+                      disabled={!settings.fileSettings.autoSaveEnabled}
+                      value={autoSaveSecDraft}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setAutoSaveSecDraft(raw);
+                        const sec = Number(raw);
+                        if (
+                          raw.trim() !== '' &&
+                          Number.isFinite(sec) &&
+                          sec >= AUTO_SAVE_INTERVAL_MIN_SEC &&
+                          sec <= AUTO_SAVE_INTERVAL_MAX_SEC
+                        ) {
+                          const nextMs = clampAutoSaveIntervalMs(sec * 1000);
+                          onUpdateSettings((prev) => ({
+                            ...prev,
+                            fileSettings: {
+                              ...prev.fileSettings,
+                              autoSaveIntervalMs: nextMs,
+                            },
+                          }));
+                        }
+                      }}
+                      onBlur={() => {
+                        const parsedSec = Number(autoSaveSecDraft);
+                        const nextMs = Number.isFinite(parsedSec)
+                          ? clampAutoSaveIntervalMs(parsedSec * 1000, settings.fileSettings.autoSaveIntervalMs)
+                          : settings.fileSettings.autoSaveIntervalMs;
+                        setAutoSaveSecDraft(String(Number((nextMs / 1000).toFixed(2))));
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          fileSettings: {
+                            ...prev.fileSettings,
+                            autoSaveIntervalMs: nextMs,
+                          },
+                        }));
+                      }}
+                      className="w-24 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2.5 py-1.5 font-mono tabular-nums text-xs text-[var(--fs-text-1)] text-right disabled:opacity-50"
+                    />
+                    <span className="font-mono text-[11px] text-[var(--fs-text-3)]">sec</span>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <input
+                    type="range"
+                    aria-label="Autosave interval seconds slider"
+                    min={1}
+                    max={60}
+                    step={1}
+                    disabled={!settings.fileSettings.autoSaveEnabled}
+                    value={Math.min(60, Math.max(1, Math.round(autoSaveSeconds)))}
+                    onChange={(e) => {
+                      const sec = Number(e.target.value);
+                      const nextMs = clampAutoSaveIntervalMs(sec * 1000);
+                      setAutoSaveSecDraft(String(sec));
+                      onUpdateSettings((prev) => ({
+                        ...prev,
+                        fileSettings: {
+                          ...prev.fileSettings,
+                          autoSaveIntervalMs: nextMs,
+                        },
+                      }));
+                    }}
+                    className="w-full accent-[var(--fs-accent)] cursor-pointer disabled:cursor-not-allowed"
+                  />
+                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--fs-text-4)]">
+                    <span>1 s</span>
+                    <span>15 s</span>
+                    <span>30 s</span>
+                    <span>60 s</span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {[
+                    { label: '0.35 s', ms: 350 },
+                    { label: '1 s', ms: 1000 },
+                    { label: '3 s', ms: 3000 },
+                    { label: '5 s', ms: 5000 },
+                    { label: '15 s', ms: 15000 },
+                    { label: '30 s', ms: 30000 },
+                    { label: '60 s', ms: 60000 },
+                  ].map((preset) => {
+                    const active = settings.fileSettings.autoSaveIntervalMs === preset.ms;
+                    return (
+                      <button
+                        key={preset.ms}
+                        type="button"
+                        disabled={!settings.fileSettings.autoSaveEnabled}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setAutoSaveSecDraft(String(Number((preset.ms / 1000).toFixed(2))));
+                          onUpdateSettings((prev) => ({
+                            ...prev,
+                            fileSettings: {
+                              ...prev.fileSettings,
+                              autoSaveIntervalMs: preset.ms,
+                            },
+                          }));
+                        }}
+                        className={`px-2.5 py-1 rounded font-mono tabular-nums text-[11px] border transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                          active
+                            ? 'border-[var(--fs-accent)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-medium'
+                            : 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <ToggleRow
+                title="Auto-Backup Snapshot on Manual Save"
+                subtitle="Automatically store a local revision snapshot when saving .ct files"
+                checked={settings.fileSettings.autoBackupOnSave}
+                onToggle={() =>
+                  onUpdateSettings((prev) => ({
+                    ...prev,
+                    fileSettings: {
+                      ...prev.fileSettings,
+                      autoBackupOnSave: !prev.fileSettings.autoBackupOnSave,
+                    },
+                  }))
+                }
+              />
+            </div>
           )}
 
           {tab === 'panels' && (

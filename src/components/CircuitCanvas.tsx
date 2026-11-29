@@ -2931,20 +2931,23 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 })}
 
                 {/* Component Label positioned cleanly below rotated visual bounds */}
-                <text
-                  x={cx}
-                  y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16)}
-                  textAnchor="middle"
-                  fontSize={10.5}
-                  fontWeight={500}
-                  fill={sensorStatus.shouldGlowPulse ? '#047857' : isSel ? '#0369A1' : '#334155'}
-                  stroke="#F8FAFC"
-                  strokeWidth={3.5}
-                  paintOrder="stroke"
-                  pointerEvents="none"
-                >
-                  {comp.name}
-                </text>
+                {showPinLabels && (
+                  <text
+                    data-testid="component-name-label"
+                    x={cx}
+                    y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16)}
+                    textAnchor="middle"
+                    fontSize={10.5}
+                    fontWeight={500}
+                    fill={sensorStatus.shouldGlowPulse ? '#047857' : isSel ? '#0369A1' : '#334155'}
+                    stroke="#F8FAFC"
+                    strokeWidth={3.5}
+                    paintOrder="stroke"
+                    pointerEvents="none"
+                  >
+                    {comp.name}
+                  </text>
+                )}
               </g>
             );
           })}
@@ -4406,8 +4409,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             aria-pressed={showPinLabels}
             title={
               showPinLabels
-                ? 'Hide component pin labels (P, T, 1, 2) (L)'
-                : 'Show component pin labels (P, T, 1, 2) (L)'
+                ? 'Hide component names and pin labels (P, T, 1, 2) (L)'
+                : 'Show component names and pin labels (P, T, 1, 2) (L)'
             }
             className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium shadow-lg transition-colors whitespace-nowrap cursor-pointer ${
               showPinLabels
@@ -4506,8 +4509,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 <div className="h-4 w-px bg-[var(--fs-border)] mx-0.5" />
                 <button
                   type="button"
+                  data-testid="canvas-fit-view-btn"
                   onClick={onFitView}
-                  title="Fit Circuit to Screen (Ctrl+0)"
+                  title="Fit Circuit to Screen (F / Ctrl+0)"
                   className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
@@ -4939,7 +4943,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   >
                     <span className="flex items-center gap-2 whitespace-nowrap">
                       <Tag className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
-                      <span>{showPinLabels ? 'Hide Pin Labels' : 'Show Pin Labels'}</span>
+                      <span>{showPinLabels ? 'Hide Pins & Names' : 'Show Pins & Names'}</span>
                     </span>
                     <kbd className="font-mono text-[10px] text-[var(--fs-text-4)]">L</kbd>
                   </button>

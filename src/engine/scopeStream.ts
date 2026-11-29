@@ -88,6 +88,10 @@ export function evalAcWaveNormalized(waveform: string, phaseRad: number): number
     const p = wrapped / twoPi;
     return p < 0.25 ? p * 4 : p < 0.75 ? 2 - p * 4 : p * 4 - 4;
   }
+  if (waveform === 'sawtooth') {
+    const p = wrapped / twoPi;
+    return p * 2 - 1;
+  }
   return Math.sin(wrapped);
 }
 
@@ -163,9 +167,12 @@ export function discoverScopeChannels(
     const labelName = comp.name || comp.type;
     const st = snapshot?.componentStates[comp.id];
 
-    if (comp.type === 'ac_source') {
-      const vRms = Math.max(5, Number(comp.properties.voltage ?? 24));
-      const bound = Math.max(10, Math.ceil(vRms * 1.6));
+    if (comp.type === 'ac_source' || comp.type === 'function_generator') {
+      const vRef =
+        comp.type === 'function_generator'
+          ? Math.max(5, Number(comp.properties.amplitude_v ?? 5) + Math.abs(Number(comp.properties.offset_v ?? 0)))
+          : Math.max(5, Number(comp.properties.voltage ?? 24));
+      const bound = Math.max(10, Math.ceil(vRef * 1.6));
       channels.push({
         id: `${comp.id}::instantV`,
         compId: comp.id,
@@ -185,6 +192,38 @@ export function discoverScopeChannels(
         unit: 'A',
         minRange: -5,
         maxRange: 5,
+      });
+    } else if (comp.type === 'oscilloscope_2ch') {
+      channels.push({
+        id: `${comp.id}::ch1`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'ch1',
+        label: `${labelName} · CH1 (V)`,
+        unit: 'V',
+        minRange: -20,
+        maxRange: 20,
+      });
+      channels.push({
+        id: `${comp.id}::ch2`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'ch2',
+        label: `${labelName} · CH2 (V)`,
+        unit: 'V',
+        minRange: -20,
+        maxRange: 20,
+      });
+    } else if (comp.type === 'opamp_741' || comp.type === 'opamp_lm358' || comp.type === 'inst_amp_ina128' || comp.type === 'dac_4bit') {
+      channels.push({
+        id: `${comp.id}::voltage`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'voltage',
+        label: `${labelName} · Out (V)`,
+        unit: 'V',
+        minRange: -20,
+        maxRange: 20,
       });
     } else if (comp.type === 'three_phase_source') {
       const vLL = Math.max(10, Number(comp.properties.voltage ?? 400));
@@ -234,8 +273,8 @@ export function discoverScopeChannels(
         minRange: 0,
         maxRange: 5,
       });
-    } else if (comp.type === 'capacitor') {
-      const rated = Math.max(12, Number(comp.properties.rated_v ?? 50));
+    } else if (comp.type === 'capacitor' || comp.type === 'cap_electrolytic' || comp.type === 'cap_variable') {
+      const rated = Math.max(12, Number(comp.properties.rated_v ?? comp.properties.voltage_rating ?? 50));
       channels.push({
         id: `${comp.id}::capVoltage`,
         compId: comp.id,
@@ -499,9 +538,14 @@ export function extractScopeValues(
     const st = snapshot.componentStates[comp.id];
     if (!st) continue;
 
-    if (comp.type === 'ac_source') {
+    if (comp.type === 'ac_source' || comp.type === 'function_generator') {
       out[`${comp.id}::instantV`] = st.instantVoltage ?? st.voltage ?? 0;
       out[`${comp.id}::currentA`] = st.currentA ?? 0;
+    } else if (comp.type === 'oscilloscope_2ch') {
+      out[`${comp.id}::ch1`] = st.portVoltages?.CH1 ?? st.voltage ?? 0;
+      out[`${comp.id}::ch2`] = st.portVoltages?.CH2 ?? 0;
+    } else if (comp.type === 'opamp_741' || comp.type === 'opamp_lm358' || comp.type === 'inst_amp_ina128' || comp.type === 'dac_4bit') {
+      out[`${comp.id}::voltage`] = st.voltage ?? 0;
     } else if (comp.type === 'three_phase_source') {
       out[`${comp.id}::phase_L1`] = st.phaseVoltages?.L1 ?? 0;
       out[`${comp.id}::phase_L2`] = st.phaseVoltages?.L2 ?? 0;
@@ -516,7 +560,7 @@ export function extractScopeValues(
     ) {
       out[`${comp.id}::voltage`] = st.voltage ?? 0;
       out[`${comp.id}::currentA`] = st.currentA ?? 0;
-    } else if (comp.type === 'capacitor') {
+    } else if (comp.type === 'capacitor' || comp.type === 'cap_electrolytic' || comp.type === 'cap_variable') {
       out[`${comp.id}::capVoltage`] = st.capVoltage ?? st.voltage ?? 0;
     } else if (comp.type === 'inductor') {
       out[`${comp.id}::indCurrentA`] = st.indCurrentA ?? st.currentA ?? 0;
@@ -650,6 +694,15 @@ export function pushStepFrames(
         const waveform = String(comp.properties.waveform ?? 'sine');
         const peak = waveform === 'square' ? vRms : vRms * Math.SQRT2;
         values[`${comp.id}::instantV`] = on ? peak * evalAcWaveNormalized(waveform, 2 * Math.PI * freqHz * tSub) : 0;
+      } else if (comp.type === 'function_generator') {
+        const on = comp.properties.running !== false && !st.shortCircuit;
+        const amp = on ? Math.max(0, Number(comp.properties.amplitude_v ?? 5)) : 0;
+        const offset = on ? Number(comp.properties.offset_v ?? 0) : 0;
+        const freqHz = Math.max(0.1, Number(comp.properties.freq_hz ?? 2));
+        const waveform = String(comp.properties.waveform ?? 'sine');
+        values[`${comp.id}::instantV`] = on
+          ? offset + amp * evalAcWaveNormalized(waveform, 2 * Math.PI * freqHz * tSub)
+          : 0;
       } else if (comp.type === 'three_phase_source') {
         const on = comp.properties.running !== false && !st.shortCircuit;
         const vLL = on ? Math.max(0, Number(comp.properties.voltage ?? 400)) : 0;

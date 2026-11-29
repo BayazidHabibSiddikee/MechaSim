@@ -7,13 +7,13 @@ import { getComponentPortMap3D } from '../components/digitalTwin/portMapping';
 import { createDefaultWorkspaceSettings } from '../core/workspace/workspaceSettings';
 
 describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
-  it('contains at least 200 unique functional components', () => {
-    expect(SYMBOL_LIST.length).toBeGreaterThanOrEqual(200);
+  it('contains 253 unique functional components', () => {
+    expect(SYMBOL_LIST.length).toBe(253);
     const ids = new Set(SYMBOL_LIST.map((s) => s.id));
-    expect(ids.size).toEqual(SYMBOL_LIST.length);
+    expect(ids.size).toEqual(253);
   });
 
-  it('renders all symbols cleanly without hitting fallback generic boxes', () => {
+  it('renders all 253 symbols cleanly without hitting fallback generic boxes or generic DIP boxes', () => {
     for (const sym of SYMBOL_LIST) {
       const markup = renderToStaticMarkup(
         React.createElement(SymbolGraphic, {
@@ -25,6 +25,12 @@ describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
         })
       );
       expect(markup.length).toBeGreaterThan(10);
+      const isGenericFallback =
+        markup.includes('rect x="4" y="4" width="112" height="72"') &&
+        markup.includes('text-anchor="middle" font-size="10"');
+      const isGenericDip = markup.includes('d="M 54 6 A 6 6 0 0 0 66 6"');
+      expect(isGenericFallback, `Component ${sym.id} hit generic fallback box`).toBe(false);
+      expect(isGenericDip, `Component ${sym.id} hit generic DIP placeholder`).toBe(false);
     }
   });
 
@@ -33,8 +39,11 @@ describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
       const comp = {
         id: `test_${sym.id}`,
         type: sym.id,
+        name: sym.name,
         x: 0,
         y: 0,
+        width: sym.defaultSize?.[0] ?? 100,
+        height: sym.defaultSize?.[1] ?? 80,
         rotation: 0 as const,
         properties: { ...(sym.defaults ?? {}) },
       };

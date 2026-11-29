@@ -3,9 +3,13 @@ import {
   Activity,
   AlertCircle,
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
   Binary,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Cpu,
   Download,
@@ -24,8 +28,8 @@ import {
   Trash2,
   Unplug,
   Upload,
-  Usb,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -124,7 +128,7 @@ interface HardwareLabViewProps {
 }
 
 type FirmwareSourceTab = 'sketch' | 'binary';
-type SerialViewTab = 'terminal' | 'sim' | 'plotter' | 'pins' | 'bus';
+type SerialViewTab = 'terminal' | 'sim' | 'plotter' | 'pins' | 'bus' | 'realism';
 
 const ALL_MCU_BOARD_TYPES = Object.keys(MCU_BOARD_SPECS) as McuBoardType[];
 const PLOT_COLORS = ['#38bdf8', '#34d399', '#fbbf24', '#f472b6'];
@@ -325,11 +329,33 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   serialHandleRef.current = serialHandle;
 
   const [serialViewTab, setSerialViewTab] = useState<SerialViewTab>('terminal');
+  const [bottomDrawerOpen, setBottomDrawerOpen] = useState<boolean>(true);
+  const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const [dismissedSerialHint, setDismissedSerialHint] = useState<boolean>(false);
   const [txInput, setTxInput] = useState('');
   const [hardResetting, setHardResetting] = useState(false);
   const [plotSamples, setPlotSamples] = useState<PlotSample[]>([]);
   const plotSeqRef = useRef(0);
   const [copiedCli, setCopiedCli] = useState(false);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   const selectedMcuKey = linkedMcu ? `comp:${linkedMcu.id}` : `board:${standaloneBoard}`;
   const [terminalLogsByMcu, setTerminalLogsByMcu] = useState<Record<string, SerialTerminalEntry[]>>(
@@ -1072,8 +1098,56 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
 
   const baseName = (draftFilename || 'firmware').replace(/\.[^.]+$/, '');
 
+  const handleVerifySketch = () => {
+    if (firmwareTab === 'binary') {
+      if (!externalFw) {
+        onStatus?.('Load a .bin, .hex, .uf2, or .elf file to verify.');
+        return;
+      }
+      const msg =
+        targetValidation && !targetValidation.compatible
+          ? targetValidation.warning ?? 'Target architecture mismatch.'
+          : `Verified ${externalFw.fileName} (${externalFw.sizeBytes} B) for ${spec.modelName}.`;
+      appendTerminalLog(
+        targetValidation && !targetValidation.compatible ? 'error' : 'connection',
+        'VERIFY',
+        msg
+      );
+      onStatus?.(msg);
+      return;
+    }
+
+    if (compileResult.ok && artifacts) {
+      const msg = `Sketch verified for ${spec.modelName}: ${artifacts.flashImage.length} B Flash, ${compileResult.sramBytes} B SRAM.`;
+      appendTerminalLog('connection', 'VERIFY', msg);
+      onStatus?.(msg);
+    } else {
+      const firstErr = compileResult.errors[0];
+      const msg = firstErr
+        ? `Compile error on line ${firstErr.line}: ${firstErr.message}`
+        : `Sketch has ${compileResult.errors.length} compiler error(s).`;
+      appendTerminalLog('error', 'VERIFY', msg);
+      onStatus?.(msg);
+    }
+  };
+
+  const openDrawerTab = (tab: SerialViewTab) => {
+    if (bottomDrawerOpen && serialViewTab === tab) {
+      setBottomDrawerOpen(false);
+    } else {
+      setSerialViewTab(tab);
+      setBottomDrawerOpen(true);
+    }
+  };
+
+  const showUploadProgress =
+    flashState.active || flashState.stage !== 'IDLE' || Boolean(flashState.error);
+
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden">
+    <div
+      data-testid="hardware-lab-view"
+      className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden"
+    >
       <input
         ref={sketchFileRef}
         type="file"
@@ -1089,973 +1163,842 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         className="hidden"
       />
 
-      {/* Top Target & Hardware Mode Bar */}
-      <div className="px-4 py-2.5 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-md bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center shrink-0">
-              <Usb className="w-4 h-4 text-cyan-300" />
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-[var(--fs-text-1)] flex items-center gap-2">
-                <span>Hardware Lab &amp; USB MCU Flasher</span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-cyan-500/15 border border-cyan-500/35 text-cyan-300">
-                  {meta.mcuChip}
-                </span>
-              </div>
-              <div className="text-[11px] text-[var(--fs-text-3)]">
-                Flash compiled C++ sketches or external .bin/.hex/.uf2/.elf binaries directly over USB Serial &amp; test live with ± hardware realism
-              </div>
-            </div>
+      {/* Row 1: Arduino-IDE-Style Single Action Toolbar */}
+      <div className="h-12 px-3 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 shrink-0">
+        {/* Left: Verify, Upload, Board & Port Picker */}
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={handleVerifySketch}
+            title="Verify / Compile sketch (Ctrl+B)"
+            aria-label="Verify Sketch"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-xs font-medium text-[var(--fs-text-1)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Verify</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={flashState.active || (firmwareTab === 'sketch' && !compileResult.ok)}
+            onClick={() => void handleFlashHardware()}
+            title="Upload firmware directly to connected USB board"
+            aria-label="Upload to USB Board"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+            <span>Upload</span>
+          </button>
+
+          {linkedMcu && firmwareTab === 'sketch' && (
+            <button
+              type="button"
+              disabled={!compileResult.ok}
+              onClick={() => handleFlashToSim('reboot')}
+              title={`Load sketch onto ${linkedMcu.name} in the circuit simulation`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-40 text-sky-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Play className="w-3.5 h-3.5 shrink-0" />
+              <span>Run in Sim</span>
+            </button>
+          )}
+
+          <div className="h-5 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
+
+          {/* Board Selector */}
+          <select
+            aria-label="Select Hardware Target MCU"
+            title="Select board or circuit microcontroller"
+            value={linkedMcu ? `comp:${linkedMcu.id}` : `board:${standaloneBoard}`}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.startsWith('comp:')) {
+                onSelectMcuId(v.slice(5));
+              } else {
+                onSelectMcuId(null);
+                setStandaloneBoard(v.slice(6) as McuBoardType);
+              }
+            }}
+            className="max-w-[220px] bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer truncate"
+          >
+            {mcuComponents.length > 0 && (
+              <optgroup label="Circuit MCUs">
+                {mcuComponents.map((c) => {
+                  const bSpec = isMcuBoardType(c.type) ? MCU_BOARD_SPECS[c.type] : null;
+                  return (
+                    <option key={c.id} value={`comp:${c.id}`}>
+                      {c.name} · {bSpec?.modelName ?? c.type}
+                    </option>
+                  );
+                })}
+              </optgroup>
+            )}
+            <optgroup label="Boards (Direct USB)">
+              {ALL_MCU_BOARD_TYPES.map((bt) => (
+                <option key={bt} value={`board:${bt}`}>
+                  {MCU_BOARD_SPECS[bt].modelName}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+
+          {/* USB Port Selector + Pair USB */}
+          <div className="hidden md:flex items-center gap-1.5 min-w-0">
+            <select
+              aria-label="Paired USB Serial Port"
+              title={
+                selectedPortDesc
+                  ? `Connected bridge: ${selectedPortDesc.chipName} (${selectedPortDesc.vendorName})`
+                  : 'Select a paired USB serial port'
+              }
+              value={authorizedPorts.length === 0 ? '' : String(selectedPortIdx)}
+              onChange={(e) => setSelectedPortIdx(Number(e.target.value))}
+              disabled={authorizedPorts.length === 0}
+              className="max-w-[175px] bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1.5 text-xs text-[var(--fs-text-1)] disabled:opacity-60 focus:outline-none focus:border-[var(--fs-accent)] truncate"
+            >
+              {authorizedPorts.length === 0 ? (
+                <option value="">No USB Port</option>
+              ) : (
+                authorizedPorts.map((p, i) => {
+                  const id = identifyUsbSerialDevice(p.getInfo?.());
+                  return (
+                    <option key={i} value={String(i)}>
+                      Port #{i + 1} · {id.chipName}
+                    </option>
+                  );
+                })
+              )}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => void handlePairUsbPort()}
+              disabled={!webSerialAvailable}
+              title={
+                webSerialAvailable
+                  ? 'Select a physical board connected over USB'
+                  : 'Web Serial requires desktop Chrome or Edge outside a restricted iframe'
+              }
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] disabled:opacity-45 text-xs font-medium text-[var(--fs-text-1)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span>Select Port</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5 text-[11px] text-[var(--fs-text-2)]">
-            <span className="text-[var(--fs-text-3)]">Target:</span>
-            <select
-              aria-label="Select Hardware Target MCU"
-              value={linkedMcu ? `comp:${linkedMcu.id}` : `board:${standaloneBoard}`}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v.startsWith('comp:')) {
-                  onSelectMcuId(v.slice(5));
-                } else {
-                  onSelectMcuId(null);
-                  setStandaloneBoard(v.slice(6) as McuBoardType);
-                }
-              }}
-              className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-cyan-400"
+        {/* Right: Examples, Tools Menu, Serial Monitor / Plotter Icons & Back */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <select
+            aria-label="Load Board Sketch Preset"
+            title="Load a ready-to-run starter sketch for this board"
+            value=""
+            onChange={(e) => {
+              const preset = presets.find((p) => p.id === e.target.value);
+              if (preset) {
+                setDraftCode(preset.code);
+                setDraftFilename(preset.filename);
+                setFirmwareTab('sketch');
+                setShowPinsHeader(false);
+              }
+            }}
+            className="hidden sm:block max-w-[155px] bg-[var(--fs-input)] border border-[var(--fs-border)] rounded-md px-2 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+          >
+            <option value="" disabled>
+              Examples...
+            </option>
+            {presets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+
+          {/* Tools & Export Dropdown (keeps advanced actions 1 click away) */}
+          <div ref={moreMenuRef} className="relative">
+            <button
+              type="button"
+              aria-expanded={moreMenuOpen}
+              onClick={() => setMoreMenuOpen((o) => !o)}
+              title="Open files, export compiled binaries, probe bootloader, or reset board"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-xs font-medium text-[var(--fs-text-1)] transition-colors whitespace-nowrap cursor-pointer"
             >
-              {mcuComponents.length > 0 && (
-                <optgroup label="Circuit Schematic MCUs">
-                  {mcuComponents.map((c) => {
-                    const bSpec = isMcuBoardType(c.type) ? MCU_BOARD_SPECS[c.type] : null;
-                    return (
-                      <option key={c.id} value={`comp:${c.id}`}>
-                        {c.name} ({bSpec?.modelName ?? c.type})
-                      </option>
-                    );
-                  })}
-                </optgroup>
-              )}
-              <optgroup label="Standalone Hardware Boards (Direct USB)">
-                {ALL_MCU_BOARD_TYPES.map((bt) => (
-                  <option key={bt} value={`board:${bt}`}>
-                    Standalone: {MCU_BOARD_SPECS[bt].modelName}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-          </label>
+              <Wrench className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
+              <span className="hidden xl:inline">Tools</span>
+              <ChevronDown className="w-3 h-3 text-[var(--fs-text-3)] shrink-0" />
+            </button>
+
+            {moreMenuOpen && (
+              <div className="absolute right-0 top-full mt-1.5 w-64 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1.5 text-xs">
+                <div className="px-3 py-1 text-[10.5px] font-semibold text-[var(--fs-text-4)]">
+                  Files &amp; Firmware
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sketchFileRef.current?.click();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] flex items-center gap-2 cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
+                  <span>Open Sketch (.ino / .cpp)...</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFirmwareTab('binary');
+                    setShowPinsHeader(false);
+                    binaryFileRef.current?.click();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] flex items-center gap-2 cursor-pointer"
+                >
+                  <Binary className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span>Load Binary (.bin / .hex / .uf2)...</span>
+                </button>
+
+                <div className="my-1 border-t border-[var(--fs-border)]" />
+                <div className="px-3 py-1 text-[10.5px] font-semibold text-[var(--fs-text-4)]">
+                  Board &amp; USB Actions
+                </div>
+                <button
+                  type="button"
+                  disabled={!webSerialAvailable}
+                  onClick={() => {
+                    void handlePairUsbPort();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                >
+                  <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span>Pair USB Serial Device...</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={flashState.active || !webSerialAvailable}
+                  onClick={() => {
+                    void handleProbeBootloader();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                >
+                  <Radio className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span>Probe Bootloader ({meta.bootloader})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={!webSerialAvailable}
+                  onClick={() => {
+                    void handleResetHardware();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Reset Board (DTR/RTS)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void refreshAuthorizedPorts();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] flex items-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
+                  <span>Refresh USB Ports</span>
+                </button>
+                {linkedMcu && (
+                  <button
+                    type="button"
+                    disabled={!compileResult.ok}
+                    onClick={() => {
+                      handleFlashToSim('hot');
+                      setMoreMenuOpen(false);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
+                  >
+                    <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Hot-Patch Live Sim (No Reboot)</span>
+                  </button>
+                )}
+
+                {artifacts && (
+                  <>
+                    <div className="my-1 border-t border-[var(--fs-border)]" />
+                    <div className="px-3 py-1 text-[10.5px] font-semibold text-[var(--fs-text-4)]">
+                      Export Compiled Binary
+                    </div>
+                    <div className="px-3 py-1.5 flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => downloadBlob(artifacts.intelHex, `${baseName}.hex`, 'text/plain')}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono text-[11px] cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" /> .hex
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadBlob(artifacts.flashImage, `${baseName}.bin`)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono text-[11px] cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" /> .bin
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => downloadBlob(artifacts.elfBytes, `${baseName}.elf`)}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono text-[11px] cursor-pointer"
+                      >
+                        <Download className="w-3 h-3" /> .elf
+                      </button>
+                      {artifacts.uf2Bytes && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (artifacts.uf2Bytes) downloadBlob(artifacts.uf2Bytes, `${baseName}.uf2`);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono text-[11px] cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" /> .uf2
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(meta.cliFlashHint);
+                        setCopiedCli(true);
+                        window.setTimeout(() => setCopiedCli(false), 1600);
+                      }}
+                      title={meta.cliFlashHint}
+                      className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] flex items-center gap-2 cursor-pointer"
+                    >
+                      {copiedCli ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
+                      )}
+                      <span>{copiedCli ? 'Copied CLI Command' : 'Copy CLI Flash Command'}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="h-5 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
+
+          {/* Arduino-IDE Top-Right Serial Monitor & Plotter Quick Toggles */}
+          <button
+            type="button"
+            onClick={() => openDrawerTab('terminal')}
+            aria-pressed={bottomDrawerOpen && serialViewTab === 'terminal'}
+            title="Toggle Serial Monitor"
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              bottomDrawerOpen && serialViewTab === 'terminal'
+                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <Terminal className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden lg:inline">Serial Monitor</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openDrawerTab('plotter')}
+            aria-pressed={bottomDrawerOpen && serialViewTab === 'plotter'}
+            title="Toggle Serial Plotter"
+            className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+              bottomDrawerOpen && serialViewTab === 'plotter'
+                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+          </button>
 
           {onOpenSimCanvas && (
             <button
               type="button"
               onClick={onOpenSimCanvas}
-              className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+              title="Return to 2D Circuit Schematic"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] whitespace-nowrap cursor-pointer"
             >
-              Back to 2D Schematic
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">2D Circuit</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Main 2-Column Hardware Workbench */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
-        {/* LEFT PANE (7 cols): Firmware Editor / External Binary + Build Artifacts */}
-        <div className="lg:col-span-7 min-h-0 flex flex-col border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] overflow-hidden">
-          {/* Firmware Source Mode Switcher */}
-          <div className="px-3 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1 bg-[var(--fs-input)] p-0.5 rounded border border-[var(--fs-border)]">
-              <button
-                type="button"
-                onClick={() => setFirmwareTab('sketch')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
-                  firmwareTab === 'sketch'
-                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                }`}
-              >
-                <FileCode2 className="w-3.5 h-3.5" />
-                <span>Sketch IDE (.ino / .cpp)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFirmwareTab('binary')}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium cursor-pointer transition-colors ${
-                  firmwareTab === 'binary'
-                    ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/40'
-                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                }`}
-              >
-                <Binary className="w-3.5 h-3.5" />
-                <span>Upload Binary (.bin / .hex / .uf2 / .elf)</span>
-              </button>
-            </div>
-
-            {firmwareTab === 'sketch' ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <select
-                  aria-label="Load Board Sketch Preset"
-                  value=""
-                  onChange={(e) => {
-                    const preset = presets.find((p) => p.id === e.target.value);
-                    if (preset) {
-                      setDraftCode(preset.code);
-                      setDraftFilename(preset.filename);
-                      setShowPinsHeader(false);
-                    }
-                  }}
-                  className="bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-1 text-[11px] text-[var(--fs-text-1)] focus:outline-none"
-                >
-                  <option value="" disabled>
-                    Load {spec.packageLabel} preset...
-                  </option>
-                  {presets.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => sketchFileRef.current?.click()}
-                  className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] text-[var(--fs-text-2)] cursor-pointer"
-                >
-                  <FolderOpen className="w-3 h-3" />
-                  <span>Import .ino</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowPinsHeader((v) => !v)}
-                  className={`px-2 py-1 rounded border text-[11px] font-mono cursor-pointer ${
-                    showPinsHeader
-                      ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                      : 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                  }`}
-                >
-                  include/pins.h
-                </button>
-              </div>
+      {/* Row 2: Flat Arduino-Style Sketch Tabs & Quiet Build Summary */}
+      <div className="h-9 px-3 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-1 h-full min-w-0">
+          <div
+            onClick={() => {
+              setFirmwareTab('sketch');
+              setShowPinsHeader(false);
+            }}
+            className={`h-full flex items-center gap-1.5 px-3 border-b-2 text-xs font-medium transition-colors cursor-pointer ${
+              firmwareTab === 'sketch' && !showPinsHeader
+                ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)] bg-[var(--fs-bg)]'
+                : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <FileCode2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+            {firmwareTab === 'sketch' && !showPinsHeader ? (
+              <input
+                type="text"
+                aria-label="Sketch filename"
+                value={draftFilename}
+                onChange={(e) => setDraftFilename(e.target.value)}
+                onClick={(e) => e.stopPropagation()}
+                className="w-32 bg-transparent font-mono text-xs text-[var(--fs-text-1)] focus:outline-none focus:underline"
+              />
             ) : (
-              <button
-                type="button"
-                onClick={() => binaryFileRef.current?.click()}
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-emerald-500/50 bg-emerald-500/15 hover:bg-emerald-500/25 text-xs font-medium text-emerald-200 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Choose .bin / .hex / .uf2 / .elf</span>
-              </button>
+              <span className="font-mono">{draftFilename || 'sketch.ino'}</span>
             )}
           </div>
 
-          {/* Code / Binary Workspace Body */}
-          {firmwareTab === 'sketch' ? (
-            <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <div className="flex items-center gap-2 font-mono">
-                  <span className="text-[var(--fs-text-3)]">File:</span>
-                  <input
-                    type="text"
-                    aria-label="Sketch filename"
-                    value={draftFilename}
-                    onChange={(e) => setDraftFilename(e.target.value)}
-                    className="w-40 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-0.5 text-[11px] text-[var(--fs-text-1)] focus:outline-none focus:border-cyan-400"
-                  />
-                  {compileResult.ok && artifacts ? (
-                    <span className="inline-flex items-center gap-1 text-emerald-300">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      {artifacts.flashImage.length} B Flash · SRAM {compileResult.sramBytes} B · CRC {artifacts.crc32Hex}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-rose-300">
-                      <AlertCircle className="w-3.5 h-3.5" />
-                      {compileResult.errors.length} compiler error(s)
-                    </span>
-                  )}
-                </div>
+          <button
+            type="button"
+            onClick={() => {
+              setFirmwareTab('sketch');
+              setShowPinsHeader(true);
+            }}
+            className={`h-full flex items-center gap-1.5 px-3 border-b-2 text-xs font-mono transition-colors whitespace-nowrap cursor-pointer ${
+              firmwareTab === 'sketch' && showPinsHeader
+                ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)] bg-[var(--fs-bg)]'
+                : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <span>pins.h</span>
+          </button>
 
-                <div className="flex items-center gap-1.5">
-                  {linkedMcu && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={!compileResult.ok}
-                        onClick={() => handleFlashToSim('reboot')}
-                        className="flex items-center gap-1 px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
-                      >
-                        <Play className="w-3 h-3" />
-                        <span>Flash Sim</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!compileResult.ok}
-                        onClick={() => handleFlashToSim('hot')}
-                        className="flex items-center gap-1 px-2 py-1 rounded border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 text-amber-200 text-[11px] font-medium cursor-pointer"
-                      >
-                        <Zap className="w-3 h-3" />
-                        <span>Hot-Patch</span>
-                      </button>
-                    </>
-                  )}
+          <button
+            type="button"
+            onClick={() => {
+              setFirmwareTab('binary');
+              setShowPinsHeader(false);
+            }}
+            className={`h-full flex items-center gap-1.5 px-3 border-b-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              firmwareTab === 'binary'
+                ? 'border-emerald-400 text-[var(--fs-text-1)] bg-[var(--fs-bg)]'
+                : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <Binary className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>Flash Binary</span>
+          </button>
+        </div>
+
+        {/* Unboxed Quiet Metadata (MCU chip + compile status) */}
+        <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[var(--fs-text-3)] shrink-0">
+          <span className="hidden sm:inline">{meta.mcuChip}</span>
+          <span className="hidden sm:inline text-[var(--fs-text-4)]" aria-hidden="true">·</span>
+          {firmwareTab === 'binary' ? (
+            externalFw ? (
+              <span className="text-emerald-300">
+                {externalFw.fileName} ({externalFw.sizeBytes} B)
+              </span>
+            ) : (
+              <span>No binary loaded</span>
+            )
+          ) : compileResult.ok && artifacts ? (
+            <span className="inline-flex items-center gap-1 text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                Ready · {artifacts.flashImage.length} B Flash
+              </span>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-rose-300">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{compileResult.errors.length} error(s)</span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Main Full-Width Editor Workspace */}
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {/* Optional Subtle Web Serial Notice (only if unavailable & not dismissed) */}
+        {!webSerialAvailable && !dismissedSerialHint && (
+          <div className="px-3 py-1.5 bg-[var(--fs-surface-muted)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 text-[11px] text-[var(--fs-text-3)] shrink-0">
+            <div className="flex items-center gap-2 min-w-0 truncate">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span className="truncate">
+                {restrictedIframe
+                  ? 'Direct USB flashing requires opening this app in its own Chrome or Edge tab — you can still write, verify, simulate, and export .hex/.bin files here.'
+                  : 'Direct USB flashing requires Chrome or Edge — you can still write, verify, simulate, and export .hex/.bin files here.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedSerialHint(true)}
+              aria-label="Dismiss browser notice"
+              className="p-0.5 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Single Clean Architecture Mismatch Alert (only if incompatible) */}
+        {targetValidation && !targetValidation.compatible && (
+          <div
+            role="alert"
+            className="mx-3 mt-2.5 rounded-md border border-amber-500/45 bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100 shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="truncate">
+                {targetValidation.warning}
+              </span>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              {targetValidation.recommendedBoardType &&
+                targetValidation.recommendedBoardType !== boardType && (
                   <button
                     type="button"
-                    disabled={flashState.active || !compileResult.ok}
-                    onClick={() => void handleFlashHardware()}
-                    className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
+                    onClick={() =>
+                      handleSwitchToRecommendedBoard(targetValidation.recommendedBoardType!)
+                    }
+                    className="px-2.5 py-1 rounded border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-[11px] font-medium text-amber-100 cursor-pointer"
                   >
-                    <Upload className="w-3 h-3" />
-                    <span>Flash USB Board</span>
+                    Switch to {MCU_BOARD_SPECS[targetValidation.recommendedBoardType].modelName}
                   </button>
-                </div>
-              </div>
-
-              {targetValidation && !targetValidation.compatible && (
-                <div
-                  role="alert"
-                  className="rounded-lg border border-amber-500/50 bg-amber-500/12 p-2.5 space-y-2 text-xs text-amber-100 shrink-0"
-                >
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <div className="font-semibold text-amber-200">
-                        Target Architecture Mismatch Detected
-                      </div>
-                      <div className="text-[11px] text-amber-100/90 leading-relaxed">
-                        {targetValidation.warning}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-amber-200/90 pt-0.5">
-                        <span className="px-1.5 py-0.5 rounded bg-black/30 border border-amber-500/30">
-                          Selected: {targetValidation.expectedLabel}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-black/30 border border-amber-500/30">
-                          Detected: {targetValidation.detectedLabel}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
-                    {targetValidation.recommendedBoardType &&
-                    targetValidation.recommendedBoardType !== boardType ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSwitchToRecommendedBoard(targetValidation.recommendedBoardType!)
-                        }
-                        className="px-2 py-1 rounded border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-[11px] font-medium text-amber-100 cursor-pointer"
-                      >
-                        Switch Target to {MCU_BOARD_SPECS[targetValidation.recommendedBoardType].modelName}
-                      </button>
-                    ) : (
-                      <span />
-                    )}
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={allowMismatchOverride}
-                        onChange={(e) => setAllowMismatchOverride(e.target.checked)}
-                        className="accent-amber-400"
-                      />
-                      <span>Override &amp; allow flash anyway</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex-1 min-h-[220px] flex flex-col overflow-hidden">
-                {showPinsHeader ? (
-                  <pre className="flex-1 overflow-auto rounded border border-[var(--fs-border-strong)] bg-[#080d16] p-3 font-mono text-xs leading-5 text-cyan-200">
-                    {buildPinsHeaderText(boardType)}
-                  </pre>
-                ) : (
-                  <McuCodeEditor
-                    value={draftCode}
-                    onChange={setDraftCode}
-                    errors={compileResult.errors}
-                    languageLabel={`${spec.modelName} C++`}
-                    onFlashShortcut={() => handleFlashToSim('reboot')}
-                  />
                 )}
-              </div>
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowMismatchOverride}
+                  onChange={(e) => setAllowMismatchOverride(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                <span>Allow anyway</span>
+              </label>
+            </div>
+          </div>
+        )}
 
-              {!compileResult.ok && compileResult.errors.length > 0 && (
-                <div className="max-h-24 overflow-y-auto rounded border border-rose-500/40 bg-rose-500/10 p-2 text-[11px] font-mono text-rose-200 space-y-1 shrink-0">
-                  {compileResult.errors.map((err, i) => (
-                    <div key={i}>
-                      Ln {err.line}: {err.message}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Export Compiled Machine Binaries & CLI */}
-              {artifacts && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--fs-border)] text-[11px] shrink-0">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[var(--fs-text-3)]">Export Build:</span>
-                    <button
-                      type="button"
-                      onClick={() => downloadBlob(artifacts.intelHex, `${baseName}.hex`, 'text/plain')}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono cursor-pointer"
-                    >
-                      <Download className="w-3 h-3" /> .hex
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => downloadBlob(artifacts.flashImage, `${baseName}.bin`)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono cursor-pointer"
-                    >
-                      <Download className="w-3 h-3" /> .bin
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => downloadBlob(artifacts.elfBytes, `${baseName}.elf`)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono cursor-pointer"
-                    >
-                      <Download className="w-3 h-3" /> .elf
-                    </button>
-                    {artifacts.uf2Bytes && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (artifacts.uf2Bytes) downloadBlob(artifacts.uf2Bytes, `${baseName}.uf2`);
-                        }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono cursor-pointer"
-                      >
-                        <Download className="w-3 h-3" /> .uf2
-                      </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(meta.cliFlashHint);
-                      setCopiedCli(true);
-                      window.setTimeout(() => setCopiedCli(false), 1600);
-                    }}
-                    title={meta.cliFlashHint}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] font-mono text-[10px] text-[var(--fs-text-2)] cursor-pointer"
-                  >
-                    {copiedCli ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedCli ? 'Copied CLI' : 'Copy CLI Flash Cmd'}</span>
-                  </button>
-                </div>
+        {/* Editor or Binary Flasher Body */}
+        {firmwareTab === 'sketch' ? (
+          <div className="flex-1 min-h-0 flex flex-col p-3 gap-2 overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              {showPinsHeader ? (
+                <pre className="flex-1 overflow-auto rounded-md border border-[var(--fs-border)] bg-[#080d16] p-4 font-mono text-xs leading-6 text-cyan-200">
+                  {buildPinsHeaderText(boardType)}
+                </pre>
+              ) : (
+                <McuCodeEditor
+                  value={draftCode}
+                  onChange={setDraftCode}
+                  errors={compileResult.errors}
+                  languageLabel={`${spec.modelName} C++`}
+                  onVerifyShortcut={handleVerifySketch}
+                  onFlashShortcut={() =>
+                    linkedMcu ? handleFlashToSim('reboot') : void handleFlashHardware()
+                  }
+                />
               )}
             </div>
-          ) : (
-            /* External Binary Upload Panel (.bin / .hex / .uf2 / .elf) */
-            <div className="flex-1 min-h-0 flex flex-col p-3 gap-3 overflow-y-auto">
-              <div className="rounded-lg border border-dashed border-[var(--fs-border-strong)] bg-[var(--fs-surface)] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="text-xs font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
-                    <HardDrive className="w-4 h-4 text-emerald-400" />
-                    <span>Load Compiled Firmware Image from Arduino IDE / PlatformIO / ESP-IDF</span>
+
+            {!compileResult.ok && compileResult.errors.length > 0 && (
+              <div className="max-h-24 overflow-y-auto rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-mono text-rose-200 space-y-0.5 shrink-0">
+                {compileResult.errors.map((err, i) => (
+                  <div key={i}>
+                    Line {err.line}: {err.message}
                   </div>
-                  <p className="text-[11px] text-[var(--fs-text-3)]">
-                    Supports Intel HEX (<code className="font-mono">.hex</code>), raw flash binary (<code className="font-mono">.bin</code>), RP2040/ESP32-S3 <code className="font-mono">.uf2</code>, and 32-bit <code className="font-mono">.elf</code>.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => binaryFileRef.current?.click()}
-                  className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  <span>Browse Image...</span>
-                </button>
+                ))}
               </div>
-
-              {externalFwError && (
-                <div className="rounded border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs text-rose-200 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-                  <span>{externalFwError}</span>
+            )}
+          </div>
+        ) : (
+          /* Clean External Binary Flasher Tab (.bin / .hex / .uf2 / .elf) */
+          <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
+            <div className="rounded-lg border border-dashed border-[var(--fs-border-strong)] bg-[var(--fs-surface)] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-sm font-semibold text-[var(--fs-text-1)] flex items-center gap-2">
+                  <HardDrive className="w-4 h-4 text-emerald-400" />
+                  <span>Load Compiled Firmware File</span>
                 </div>
-              )}
+                <p className="text-xs text-[var(--fs-text-3)]">
+                  Pick a <code className="font-mono">.hex</code>, <code className="font-mono">.bin</code>, <code className="font-mono">.uf2</code>, or <code className="font-mono">.elf</code> file built from Arduino IDE, PlatformIO, or ESP-IDF.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => binaryFileRef.current?.click()}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Browse File...</span>
+              </button>
+            </div>
 
-              {targetValidation && !targetValidation.compatible && (
-                <div
-                  role="alert"
-                  className="rounded-lg border border-amber-500/50 bg-amber-500/12 p-3 space-y-2 text-xs text-amber-100 shrink-0"
-                >
-                  <div className="flex items-start gap-2">
-                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <div className="font-semibold text-amber-200">
-                        Firmware Target Architecture Mismatch
-                      </div>
-                      <div className="text-[11px] text-amber-100/90 leading-relaxed">
-                        {targetValidation.warning}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-amber-200/90 pt-0.5">
-                        <span className="px-1.5 py-0.5 rounded bg-black/30 border border-amber-500/30">
-                          Selected MCU: {targetValidation.expectedLabel}
-                        </span>
-                        <span className="px-1.5 py-0.5 rounded bg-black/30 border border-amber-500/30">
-                          Firmware Arch: {targetValidation.detectedLabel}
-                          {targetValidation.detectedChipHint
-                            ? ` · ${targetValidation.detectedChipHint}`
-                            : ''}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
-                    {targetValidation.recommendedBoardType &&
-                    targetValidation.recommendedBoardType !== boardType ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSwitchToRecommendedBoard(targetValidation.recommendedBoardType!)
-                        }
-                        className="px-2.5 py-1 rounded border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-[11px] font-semibold text-amber-100 cursor-pointer"
-                      >
-                        Switch Target to {MCU_BOARD_SPECS[targetValidation.recommendedBoardType].modelName}
-                      </button>
-                    ) : (
-                      <span />
-                    )}
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={allowMismatchOverride}
-                        onChange={(e) => setAllowMismatchOverride(e.target.checked)}
-                        className="accent-amber-400"
-                      />
-                      <span>Override &amp; allow flash anyway</span>
-                    </label>
-                  </div>
-                </div>
-              )}
+            {externalFwError && (
+              <div className="rounded-md border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                <span>{externalFwError}</span>
+              </div>
+            )}
 
-              {externalFw ? (
-                <div
-                  className={`rounded-lg border p-3 space-y-3 ${
-                    targetValidation && !targetValidation.compatible
-                      ? 'border-amber-500/45 bg-amber-500/5'
-                      : 'border-emerald-500/35 bg-emerald-500/5'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-200 font-mono text-[10px] uppercase">
-                        .{externalFw.format}
-                      </span>
-                      <span className="text-xs font-semibold text-[var(--fs-text-1)] font-mono">
-                        {externalFw.fileName}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.5 rounded font-mono text-[10px] border ${
-                          targetValidation && !targetValidation.compatible
-                            ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
-                            : 'bg-cyan-500/15 border-cyan-500/35 text-cyan-200'
-                        }`}
-                      >
-                        {externalFw.detectedChipHint ?? targetValidation?.detectedLabel ?? externalFw.detectedArch}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-mono text-emerald-300">
+            {externalFw && (
+              <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-mono font-semibold text-[var(--fs-text-1)]">
+                      {externalFw.fileName}
+                    </span>
+                    <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
+                    <span className="font-mono text-[var(--fs-text-3)]">
+                      {externalFw.sizeBytes} B
+                    </span>
+                    <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
+                    <span className="font-mono text-emerald-300">
                       CRC32 {externalFw.crc32Hex}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[var(--fs-text-2)] font-mono">
-                    {externalFw.summary}
-                  </div>
-                  <div
-                    data-testid="binary-extracted-metadata"
-                    className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 rounded border border-[var(--fs-border)] bg-black/25 p-2 text-[10px] font-mono"
-                  >
-                    <div>
-                      <span className="text-[var(--fs-text-3)]">Target Platform ID: </span>
-                      <span className="text-cyan-300 font-semibold">
-                        {externalFw.metadata.targetPlatformId}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--fs-text-3)]">Detected Arch: </span>
-                      <span className="text-[var(--fs-text-1)] font-semibold uppercase">
-                        {externalFw.metadata.detectedArch}
-                      </span>
-                      <span className="text-[var(--fs-text-3)]">
-                        {' '}
-                        ({externalFw.metadata.confidence} confidence)
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--fs-text-3)]">Entry / Base: </span>
-                      <span className="text-[var(--fs-text-1)]">
-                        {externalFw.metadata.entryPointHex} @ {externalFw.metadata.baseAddressHex}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="text-[var(--fs-text-3)]">Parser Source: </span>
-                      <span className="text-[var(--fs-text-2)]">
-                        {externalFw.metadata.extractionMethod}
-                      </span>
-                    </div>
-                    {(externalFw.metadata.appName || externalFw.metadata.appVersion || externalFw.metadata.idfOrSdkVersion) && (
-                      <div className="sm:col-span-2 text-emerald-300">
-                        <span className="text-[var(--fs-text-3)]">App Descriptor: </span>
-                        {[
-                          externalFw.metadata.appName,
-                          externalFw.metadata.appVersion ? `v${externalFw.metadata.appVersion}` : undefined,
-                          externalFw.metadata.idfOrSdkVersion,
-                        ]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </div>
-                    )}
-                    <div className="sm:col-span-2 flex items-center justify-between pt-1 border-t border-[var(--fs-border)]">
-                      <span className="text-[var(--fs-text-3)]">
-                        Auto Check vs {spec.modelName}:
-                      </span>
-                      {targetValidation?.compatible ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
-                          <CheckCircle2 className="w-3 h-3" /> Verified Match
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-amber-300 font-semibold">
-                          <AlertTriangle className="w-3 h-3" /> Mismatch Detected
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--fs-border)]">
-                    <label className="flex items-center gap-2 text-[11px]">
-                      <span className="text-[var(--fs-text-3)]">Flash Address Offset:</span>
+                  <div className="flex items-center gap-2">
+                    <label className="flex items-center gap-1.5 text-xs text-[var(--fs-text-3)]">
+                      <span>Offset:</span>
                       <input
                         type="text"
                         value={customFlashOffsetHex}
                         onChange={(e) => setCustomFlashOffsetHex(e.target.value)}
-                        className="w-28 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs text-[var(--fs-text-1)]"
+                        className="w-24 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs text-[var(--fs-text-1)]"
                       />
                     </label>
                     <button
                       type="button"
                       disabled={flashState.active}
                       onClick={() => void handleFlashHardware()}
-                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded text-white text-xs font-semibold disabled:opacity-40 cursor-pointer ${
-                        targetValidation && !targetValidation.compatible && !allowMismatchOverride
-                          ? 'bg-amber-600 hover:bg-amber-500'
-                          : 'bg-emerald-600 hover:bg-emerald-500'
-                      }`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      <span>
-                        {targetValidation && !targetValidation.compatible && !allowMismatchOverride
-                          ? 'Validate & Flash'
-                          : `Flash ${externalFw.sizeBytes} B to Hardware`}
-                      </span>
+                      <span>Upload Binary</span>
                     </button>
                   </div>
                 </div>
-              ) : (
-                <div className="text-[11px] text-[var(--fs-text-3)] font-mono">
-                  No external binary loaded yet. Showing compiled sketch memory map preview below:
-                </div>
-              )}
 
-              {activeHexDump && (
-                <div className="flex-1 min-h-[160px] flex flex-col">
-                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)] mb-1 font-semibold">
-                    Flash Memory Preview (First 512 Bytes)
+                <div
+                  data-testid="binary-extracted-metadata"
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-[var(--fs-border)] text-[11px] font-mono text-[var(--fs-text-2)]"
+                >
+                  <div>
+                    <span className="text-[var(--fs-text-3)]">Target: </span>
+                    <span className="text-cyan-300">{externalFw.metadata.targetPlatformId}</span>
                   </div>
-                  <pre className="flex-1 overflow-auto rounded border border-[var(--fs-border)] bg-[#080d16] p-2.5 font-mono text-[11px] leading-4 text-slate-300">
-                    {activeHexDump}
-                  </pre>
+                  <div>
+                    <span className="text-[var(--fs-text-3)]">Arch: </span>
+                    <span className="uppercase">{externalFw.metadata.detectedArch}</span>
+                  </div>
+                  <div>
+                    <span className="text-[var(--fs-text-3)]">Base: </span>
+                    <span>{externalFw.metadata.baseAddressHex}</span>
+                  </div>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* RIGHT PANE (5 cols): USB Hardware Programmer + ± Efficiency Realism + Serial Monitor & Plotter */}
-        <div className="lg:col-span-5 min-h-0 flex flex-col overflow-y-auto bg-[var(--fs-surface)]">
-          {/* Section 1: Physical USB Connection & Bootloader */}
-          <div className="p-3 border-b border-[var(--fs-border)] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fs-text-1)]">
-                <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-                <span>USB Hardware Programmer ({meta.bootloader})</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void refreshAuthorizedPorts()}
-                title="Refresh authorized USB serial ports"
-                className="inline-flex items-center gap-1 text-[10px] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>Refresh</span>
-              </button>
-            </div>
-
-            {!webSerialAvailable && (
-              <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] text-amber-200 space-y-1">
-                <div className="flex items-center gap-1.5 font-semibold">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span>
-                    {restrictedIframe
-                      ? 'Web Serial blocked inside preview iframe'
-                      : 'Web Serial API unavailable in this browser'}
-                  </span>
-                </div>
-                <p className="text-[10px] text-amber-100/80">
-                  Open this app in desktop Chrome or Edge over localhost/HTTPS to flash directly over USB, or export <code className="font-mono">.bin/.hex</code> and run: <code className="font-mono">{meta.cliFlashHint}</code>
-                </p>
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Paired USB Serial Port"
-                value={authorizedPorts.length === 0 ? '' : String(selectedPortIdx)}
-                onChange={(e) => setSelectedPortIdx(Number(e.target.value))}
-                disabled={authorizedPorts.length === 0}
-                className="flex-1 min-w-[160px] bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)]"
-              >
-                {authorizedPorts.length === 0 ? (
-                  <option value="">No USB port paired yet</option>
-                ) : (
-                  authorizedPorts.map((p, i) => {
-                    const id = identifyUsbSerialDevice(p.getInfo?.());
-                    return (
-                      <option key={i} value={String(i)}>
-                        #{i + 1}: {id.label}
-                      </option>
-                    );
-                  })
-                )}
-              </select>
-
-              <select
-                aria-label="Serial Baud Rate"
-                value={baudRate}
-                onChange={(e) => setBaudRate(Number(e.target.value))}
-                className="w-24 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)]"
-              >
-                {[9600, 57600, 115200, 230400, 460800, 921600].map((b) => (
-                  <option key={b} value={b}>
-                    {b}
-                  </option>
-                ))}
-              </select>
-
-              <button
-                type="button"
-                onClick={() => void handlePairUsbPort()}
-                disabled={!webSerialAvailable}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-cyan-500/45 bg-cyan-500/15 hover:bg-cyan-500/25 disabled:opacity-40 text-xs font-medium text-cyan-200 cursor-pointer"
-              >
-                <Plug className="w-3.5 h-3.5" />
-                <span>Pair USB</span>
-              </button>
-            </div>
-
-            {selectedPortDesc && (
-              <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
-                Bridge: <span className="text-cyan-300">{selectedPortDesc.chipName}</span> · Vendor: {selectedPortDesc.vendorName}
-              </div>
-            )}
-
-            {targetValidation && !targetValidation.compatible && (
-              <div
-                role="alert"
-                className="rounded border border-amber-500/45 bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-amber-200 flex items-center justify-between gap-2"
-              >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span className="truncate">
-                    Arch mismatch: {targetValidation.detectedLabel} vs {spec.modelName}
-                  </span>
+            {activeHexDump && (
+              <div className="flex-1 min-h-[160px] flex flex-col">
+                <div className="text-[11px] font-medium text-[var(--fs-text-3)] mb-1">
+                  Memory Preview (First 512 Bytes)
                 </div>
-                <span className="shrink-0 font-mono text-[10px] uppercase px-1.5 py-0.5 rounded bg-black/30">
-                  {allowMismatchOverride ? 'Override On' : 'Blocked'}
-                </span>
+                <pre className="flex-1 overflow-auto rounded-md border border-[var(--fs-border)] bg-[#080d16] p-3 font-mono text-[11px] leading-5 text-slate-300">
+                  {activeHexDump}
+                </pre>
               </div>
             )}
+          </div>
+        )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              <button
-                type="button"
-                disabled={flashState.active || !webSerialAvailable}
-                onClick={() => void handleProbeBootloader()}
-                className="flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] disabled:opacity-40 text-[11px] font-medium cursor-pointer"
-              >
-                <Radio className="w-3 h-3 text-sky-400" />
-                <span>Probe MCU</span>
-              </button>
-              <button
-                type="button"
-                disabled={flashState.active || !webSerialAvailable}
-                onClick={() => void handleFlashHardware()}
-                className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
-              >
-                <Upload className="w-3 h-3" />
-                <span>Flash</span>
-              </button>
-              <button
-                type="button"
-                disabled={!webSerialAvailable}
-                onClick={() => void handleToggleSerialMonitor()}
-                className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded border text-[11px] font-medium disabled:opacity-40 cursor-pointer ${
-                  serialHandle
-                    ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
-                    : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                }`}
-              >
-                {serialHandle ? <Unplug className="w-3 h-3" /> : <Terminal className="w-3 h-3" />}
-                <span>{serialHandle ? 'Disconnect' : 'Monitor'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={!webSerialAvailable}
-                onClick={() => void handleResetHardware()}
-                className="flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] disabled:opacity-40 text-[11px] font-medium cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3 text-amber-400" />
-                <span>Reset MCU</span>
-              </button>
-            </div>
-
+        {/* Contextual Upload Progress / Bootloader Probe Strip (only shown when active or after an action) */}
+        {(showUploadProgress || probeResult) && (
+          <div className="px-3 pb-2 space-y-1.5 shrink-0">
             {probeResult && (
-              <div className="rounded border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-mono text-emerald-200">
-                Detected: {probeResult.chipDescription} ({probeResult.bootloader})
-                {probeResult.chipIdHex ? ` · ID ${probeResult.chipIdHex}` : ''}
-              </div>
-            )}
-
-            <FirmwareUploadProgress
-              targetName={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
-              targetChip={meta.mcuChip}
-              stage={flashState.stage}
-              progressPct={flashState.progressPct}
-              active={flashState.active}
-              error={flashState.error}
-              logs={flashState.logs}
-              artifactLabel={
-                firmwareTab === 'binary' && externalFw
-                  ? `${externalFw.fileName} · ${externalFw.sizeBytes} B`
-                  : artifacts
-                    ? `${draftFilename || 'sketch.ino'} · ${artifacts.flashImage.length} B`
-                    : undefined
-              }
-            />
-          </div>
-
-          {/* Section 2: Real-Life ± Hardware Efficiency System */}
-          <div className="p-3 border-b border-[var(--fs-border)] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fs-text-1)]">
-                <Gauge className="w-3.5 h-3.5 text-amber-400" />
-                <span>Real-Life ± Hardware Efficiency System</span>
-              </div>
-              <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={hardwareRealism.enabled}
-                  onChange={(e) =>
-                    onUpdateHardwareRealism({
-                      ...hardwareRealism,
-                      enabled: e.target.checked,
-                      preset: e.target.checked
-                        ? hardwareRealism.preset === 'ideal'
-                          ? 'custom'
-                          : hardwareRealism.preset
-                        : 'ideal',
-                    })
-                  }
-                  className="accent-amber-400"
-                />
-                <span className="font-medium text-[var(--fs-text-2)]">Enable ± Variance</span>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
-              {REALISM_PRESETS.map((p) => {
-                const active = hardwareRealism.preset === p.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    title={p.description}
-                    onClick={() => onUpdateHardwareRealism(buildRealismConfigFromPreset(p.id, hardwareRealism.seed))}
-                    className={`px-2 py-1 rounded border text-[10px] font-medium transition-colors cursor-pointer ${
-                      active
-                        ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
-                        : 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                    }`}
-                  >
-                    {p.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <label className="space-y-1">
-                <div className="flex justify-between font-mono text-[10px] text-[var(--fs-text-3)]">
-                  <span>Global ± Tolerance</span>
-                  <span className="text-[var(--fs-text-1)]">±{hardwareRealism.globalTolerancePct.toFixed(1)}%</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={EFFICIENCY_TOLERANCE_MAX_PCT}
-                  step={0.5}
-                  value={hardwareRealism.globalTolerancePct}
-                  onChange={(e) =>
-                    onUpdateHardwareRealism({
-                      ...hardwareRealism,
-                      enabled: true,
-                      preset: 'custom',
-                      globalTolerancePct: Number(e.target.value),
-                    })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </label>
-
-              <label className="space-y-1">
-                <div className="flex justify-between font-mono text-[10px] text-[var(--fs-text-3)]">
-                  <span>Global ± Bias Trim</span>
-                  <span className="text-[var(--fs-text-1)]">
-                    {hardwareRealism.globalBiasPct >= 0 ? '+' : ''}
-                    {hardwareRealism.globalBiasPct.toFixed(1)}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={EFFICIENCY_BIAS_MIN_PCT}
-                  max={EFFICIENCY_BIAS_MAX_PCT}
-                  step={0.5}
-                  value={hardwareRealism.globalBiasPct}
-                  onChange={(e) =>
-                    onUpdateHardwareRealism({
-                      ...hardwareRealism,
-                      enabled: true,
-                      preset: 'custom',
-                      globalBiasPct: Number(e.target.value),
-                    })
-                  }
-                  className="w-full accent-amber-400"
-                />
-              </label>
-            </div>
-
-            {/* Live Effective MCU Rail / Brownout Readout */}
-            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-input)] p-2 space-y-1.5 text-[11px] font-mono">
-              <div className="flex items-center justify-between">
-                <span className="text-[var(--fs-text-3)]">Effective η:</span>
-                <span className="text-amber-300 font-semibold">
-                  {resolvedMcuEff.effectivePct.toFixed(1)}% ({resolvedMcuEff.deltaPct >= 0 ? '+' : ''}
-                  {resolvedMcuEff.deltaPct.toFixed(1)}%)
+              <div className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-mono text-emerald-200 flex items-center justify-between gap-2">
+                <span>
+                  Detected {probeResult.chipDescription} ({probeResult.bootloader})
+                  {probeResult.chipIdHex ? ` · ID ${probeResult.chipIdHex}` : ''}
                 </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-[var(--fs-text-3)]">Logic Rail / Noise:</span>
-                <span className={predictedBrownout ? 'text-rose-300 font-semibold' : 'text-emerald-300'}>
-                  {effectiveCoreVolt.toFixed(2)}V / {spec.logicVoltage.toFixed(1)}V · ±{(resolvedMcuEff.noiseAmplitude * 100).toFixed(1)}% ADC
-                </span>
-              </div>
-
-              {predictedBrownout && (
-                <div className="rounded bg-rose-500/15 border border-rose-500/40 px-2 py-1 text-[10px] text-rose-200 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                  <span>Brownout risk: effective rail &lt; 72% of {spec.logicVoltage}V</span>
-                </div>
-              )}
-
-              {linkedMcu && (
-                <div className="pt-1 border-t border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-1">
-                  <span className="text-[10px] text-[var(--fs-text-3)] inline-flex items-center gap-1">
-                    <SlidersHorizontal className="w-3 h-3" /> {linkedMcu.name} Trim:
-                  </span>
-                  <div className="flex items-center gap-1">
-                    {[-5, -1, 0, 1, 5].map((step) => (
-                      <button
-                        key={step}
-                        type="button"
-                        onClick={() => {
-                          const nextBias =
-                            step === 0
-                              ? 0
-                              : adjustEfficiencyBias(
-                                  Number(linkedMcu.properties.efficiency_bias ?? 0),
-                                  step
-                                );
-                          onUpdateComponentProperties(linkedMcu.id, {
-                            efficiency_bias: nextBias,
-                          });
-                        }}
-                        className="px-1.5 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[10px] cursor-pointer"
-                      >
-                        {step === 0 ? '0%' : step > 0 ? `+${step}%` : `${step}%`}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Section 3: Live Test Bench (Serial Terminal, Sim Serial, Plotter, Pin Mapping, Bus Protocol Monitor) */}
-          <div className="flex-1 min-h-[240px] flex flex-col overflow-hidden">
-            <div className="px-3 py-1.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-2 shrink-0">
-              <div className="flex flex-wrap items-center gap-1">
-                {(
-                  [
-                    {
-                      id: 'terminal',
-                      label: `Serial Terminal (${activeTerminalLogs.length})`,
-                      icon: Terminal,
-                    },
-                    { id: 'sim', label: `Sim Console (${simSerialLines.length})`, icon: Cpu },
-                    { id: 'plotter', label: 'Plotter', icon: Activity },
-                    { id: 'pins', label: `Pin Mapping (${spec.gpioPins.length})`, icon: Zap },
-                    {
-                      id: 'bus',
-                      label: `Bus Protocol Monitor (${activeBusPackets.length})`,
-                      icon: Network,
-                    },
-                  ] as const
-                ).map((t) => {
-                  const Icon = t.icon;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setSerialViewTab(t.id)}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium cursor-pointer ${
-                        serialViewTab === t.id
-                          ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
-                          : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                      }`}
-                    >
-                      <Icon className="w-3 h-3" />
-                      <span>{t.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {(serialViewTab === 'sim' || serialViewTab === 'plotter') && (
                 <button
                   type="button"
-                  onClick={() => {
-                    if (serialViewTab === 'plotter') setPlotSamples([]);
-                    else if (linkedMcu) onClearMcuSerial(linkedMcu.id);
-                  }}
-                  title="Clear output"
-                  className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                  onClick={() => setProbeResult(null)}
+                  aria-label="Dismiss bootloader probe result"
+                  className="text-emerald-300/70 hover:text-emerald-100 cursor-pointer"
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              )}
-            </div>
+              </div>
+            )}
+            {showUploadProgress && (
+              <div className="relative">
+                <FirmwareUploadProgress
+                  targetName={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
+                  targetChip={meta.mcuChip}
+                  stage={flashState.stage}
+                  progressPct={flashState.progressPct}
+                  active={flashState.active}
+                  error={flashState.error}
+                  logs={flashState.logs}
+                  artifactLabel={
+                    firmwareTab === 'binary' && externalFw
+                      ? `${externalFw.fileName} · ${externalFw.sizeBytes} B`
+                      : artifacts
+                        ? `${draftFilename || 'sketch.ino'} · ${artifacts.flashImage.length} B`
+                        : undefined
+                  }
+                />
+                {!flashState.active && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFlashState((prev) => ({ ...prev, stage: 'IDLE', progressPct: 0, error: null }))
+                    }
+                    aria-label="Dismiss upload status"
+                    className="absolute right-2 top-2 p-1 rounded text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
+      {/* Bottom Collapsible Arduino-IDE Output & Serial Monitor Drawer */}
+      <div
+        data-testid="hardware-bottom-drawer"
+        className={`shrink-0 flex flex-col border-t border-[var(--fs-border-strong)] bg-[var(--fs-surface)] overflow-hidden transition-all ${
+          bottomDrawerOpen ? 'h-[36%] min-h-[210px] max-h-[52%]' : 'h-9'
+        }`}
+      >
+        {/* Drawer Header Bar */}
+        <div className="h-9 px-3 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1 h-full overflow-x-auto">
+            {(
+              [
+                {
+                  id: 'terminal',
+                  label:
+                    activeTerminalLogs.length > 0
+                      ? `Serial Monitor (${activeTerminalLogs.length})`
+                      : 'Serial Monitor',
+                  icon: Terminal,
+                },
+                { id: 'plotter', label: 'Plotter', icon: Activity },
+                { id: 'pins', label: 'Pins', icon: Zap },
+                {
+                  id: 'bus',
+                  label:
+                    activeBusPackets.length > 0
+                      ? `I2C / SPI (${activeBusPackets.length})`
+                      : 'I2C / SPI',
+                  icon: Network,
+                },
+                {
+                  id: 'realism',
+                  label: hardwareRealism.enabled ? 'Realism (ON)' : 'Realism',
+                  icon: Gauge,
+                },
+                ...(linkedMcu
+                  ? [{ id: 'sim' as const, label: 'Sim Output', icon: Cpu }]
+                  : []),
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              const isActive = bottomDrawerOpen && serialViewTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setSerialViewTab(t.id);
+                    setBottomDrawerOpen(true);
+                  }}
+                  className={`h-full inline-flex items-center gap-1.5 px-2.5 border-b-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)]'
+                      : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right Controls: Baud, Connect/Disconnect Serial, Reset & Collapse */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <select
+              aria-label="Serial Baud Rate"
+              title="Serial communication speed (baud)"
+              value={baudRate}
+              onChange={(e) => setBaudRate(Number(e.target.value))}
+              className="bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-0.5 text-[11px] font-mono tabular-nums text-[var(--fs-text-1)] cursor-pointer"
+            >
+              {[9600, 57600, 115200, 230400, 460800, 921600].map((b) => (
+                <option key={b} value={b}>
+                  {b} baud
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              disabled={!webSerialAvailable}
+              onClick={() => void handleToggleSerialMonitor()}
+              title={serialHandle ? 'Disconnect USB Serial Monitor' : 'Connect USB Serial Monitor'}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium disabled:opacity-40 whitespace-nowrap cursor-pointer ${
+                serialHandle
+                  ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+              }`}
+            >
+              {serialHandle ? <Unplug className="w-3 h-3" /> : <Plug className="w-3 h-3" />}
+              <span className="hidden sm:inline">{serialHandle ? 'Disconnect' : 'Connect'}</span>
+            </button>
+
+            {(serialViewTab === 'sim' || serialViewTab === 'plotter') && bottomDrawerOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (serialViewTab === 'plotter') setPlotSamples([]);
+                  else if (linkedMcu) onClearMcuSerial(linkedMcu.id);
+                }}
+                title="Clear output"
+                className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setBottomDrawerOpen((o) => !o)}
+              title={bottomDrawerOpen ? 'Minimize bottom panel' : 'Expand bottom panel'}
+              aria-label={bottomDrawerOpen ? 'Minimize bottom panel' : 'Expand bottom panel'}
+              className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+            >
+              {bottomDrawerOpen ? (
+                <ChevronDown className="w-4 h-4" />
+              ) : (
+                <ChevronUp className="w-4 h-4" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Drawer Body */}
+        {bottomDrawerOpen && (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {serialViewTab === 'terminal' && (
               <HardwareSerialTerminal
                 targetLabel={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
@@ -2081,14 +2024,14 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             )}
 
             {serialViewTab === 'sim' && (
-              <div className="flex-1 overflow-y-auto bg-[#080d16] p-2.5 font-mono text-[11px] leading-5 text-sky-300 space-y-0.5">
+              <div className="flex-1 overflow-y-auto bg-[#080d16] p-3 font-mono text-xs leading-5 text-sky-300 space-y-0.5">
                 {!linkedMcu ? (
                   <div className="text-slate-500">
                     Standalone mode active — place or select an MCU on the 2D schematic to stream simulated UART logs here.
                   </div>
                 ) : simSerialLines.length === 0 ? (
                   <div className="text-slate-500">
-                    No simulated serial lines yet. Press Start (F5) to run {linkedMcu.name}.
+                    No simulated serial output yet. Press Start (F5) in the top bar to run {linkedMcu.name}.
                   </div>
                 ) : (
                   simSerialLines.map((line, idx) => <div key={idx}>{line}</div>)
@@ -2097,13 +2040,13 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             )}
 
             {serialViewTab === 'plotter' && (
-              <div className="flex-1 flex flex-col p-2.5 bg-[#080d16] gap-2 overflow-hidden">
-                <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-                  <span>Multi-Channel USB Serial Plotter ({plotSamples.length} samples)</span>
-                  <div className="flex items-center gap-2">
+              <div className="flex-1 flex flex-col p-3 bg-[#080d16] gap-2 overflow-hidden">
+                <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                  <span>Serial Plotter ({plotSamples.length} samples)</span>
+                  <div className="flex items-center gap-3">
                     {PLOT_COLORS.map((col, idx) => (
-                      <span key={idx} className="inline-flex items-center gap-1">
-                        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: col }} />
+                      <span key={idx} className="inline-flex items-center gap-1.5">
+                        <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: col }} />
                         CH{idx + 1}
                       </span>
                     ))}
@@ -2111,7 +2054,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 </div>
                 {plotSamples.length < 2 ? (
                   <div className="flex-1 flex items-center justify-center text-xs font-mono text-slate-500">
-                    Stream comma-separated numbers over USB Serial (e.g. &quot;12.4, 3.28&quot;) to plot waveforms.
+                    Print comma-separated numbers over Serial (e.g. &quot;12.4, 3.28&quot;) to plot live graphs.
                   </div>
                 ) : (
                   <SerialPlotterSvg samples={plotSamples} />
@@ -2141,8 +2084,178 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 }}
               />
             )}
+
+            {serialViewTab === 'realism' && (
+              <div className="flex-1 overflow-y-auto p-4 bg-[var(--fs-surface)]">
+                <div className="max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6">
+                  {/* Left: Variance Presets & Sliders */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-[var(--fs-text-1)]">
+                        Real-World Hardware Tolerance
+                      </span>
+                      <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={hardwareRealism.enabled}
+                          onChange={(e) =>
+                            onUpdateHardwareRealism({
+                              ...hardwareRealism,
+                              enabled: e.target.checked,
+                              preset: e.target.checked
+                                ? hardwareRealism.preset === 'ideal'
+                                  ? 'custom'
+                                  : hardwareRealism.preset
+                                : 'ideal',
+                            })
+                          }
+                          className="accent-amber-400"
+                        />
+                        <span className="text-[var(--fs-text-2)]">Enable ± Variance</span>
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                      {REALISM_PRESETS.map((p) => {
+                        const active = hardwareRealism.preset === p.id;
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            title={p.description}
+                            onClick={() =>
+                              onUpdateHardwareRealism(
+                                buildRealismConfigFromPreset(p.id, hardwareRealism.seed)
+                              )
+                            }
+                            className={`px-2 py-1.5 rounded border text-xs font-medium transition-colors cursor-pointer ${
+                              active
+                                ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                                : 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            {p.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-4 pt-1">
+                      <label className="space-y-1">
+                        <div className="flex justify-between font-mono text-[11px] text-[var(--fs-text-3)] tabular-nums">
+                          <span>Tolerance</span>
+                          <span className="text-[var(--fs-text-1)]">
+                            ±{hardwareRealism.globalTolerancePct.toFixed(1)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={EFFICIENCY_TOLERANCE_MAX_PCT}
+                          step={0.5}
+                          value={hardwareRealism.globalTolerancePct}
+                          onChange={(e) =>
+                            onUpdateHardwareRealism({
+                              ...hardwareRealism,
+                              enabled: true,
+                              preset: 'custom',
+                              globalTolerancePct: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-amber-400"
+                        />
+                      </label>
+
+                      <label className="space-y-1">
+                        <div className="flex justify-between font-mono text-[11px] text-[var(--fs-text-3)] tabular-nums">
+                          <span>Bias Trim</span>
+                          <span className="text-[var(--fs-text-1)]">
+                            {hardwareRealism.globalBiasPct >= 0 ? '+' : ''}
+                            {hardwareRealism.globalBiasPct.toFixed(1)}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={EFFICIENCY_BIAS_MIN_PCT}
+                          max={EFFICIENCY_BIAS_MAX_PCT}
+                          step={0.5}
+                          value={hardwareRealism.globalBiasPct}
+                          onChange={(e) =>
+                            onUpdateHardwareRealism({
+                              ...hardwareRealism,
+                              enabled: true,
+                              preset: 'custom',
+                              globalBiasPct: Number(e.target.value),
+                            })
+                          }
+                          className="w-full accent-amber-400"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* Right: Live Board Rail & Quick Trim */}
+                  <div className="space-y-2.5 text-xs font-mono tabular-nums border-t md:border-t-0 md:border-l border-[var(--fs-border)] pt-3 md:pt-0 md:pl-6">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--fs-text-3)]">Effective Efficiency</span>
+                      <span className="text-amber-300 font-semibold">
+                        {resolvedMcuEff.effectivePct.toFixed(1)}% (
+                        {resolvedMcuEff.deltaPct >= 0 ? '+' : ''}
+                        {resolvedMcuEff.deltaPct.toFixed(1)}%)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[var(--fs-text-3)]">Logic Rail &amp; ADC Noise</span>
+                      <span className={predictedBrownout ? 'text-rose-300 font-semibold' : 'text-emerald-300'}>
+                        {effectiveCoreVolt.toFixed(2)}V / {spec.logicVoltage.toFixed(1)}V · ±
+                        {(resolvedMcuEff.noiseAmplitude * 100).toFixed(1)}%
+                      </span>
+                    </div>
+
+                    {predictedBrownout && (
+                      <div className="rounded border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-200 flex items-center gap-2 font-sans">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <span>Brownout risk: supply rail dropped below 72% of {spec.logicVoltage}V.</span>
+                      </div>
+                    )}
+
+                    {linkedMcu && (
+                      <div className="pt-2 border-t border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-[var(--fs-text-3)] inline-flex items-center gap-1.5 font-sans">
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>{linkedMcu.name} Trim</span>
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {[-5, -1, 0, 1, 5].map((step) => (
+                            <button
+                              key={step}
+                              type="button"
+                              onClick={() => {
+                                const nextBias =
+                                  step === 0
+                                    ? 0
+                                    : adjustEfficiencyBias(
+                                        Number(linkedMcu.properties.efficiency_bias ?? 0),
+                                        step
+                                      );
+                                onUpdateComponentProperties(linkedMcu.id, {
+                                  efficiency_bias: nextBias,
+                                });
+                              }}
+                              className="px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-[11px] cursor-pointer"
+                            >
+                              {step === 0 ? '0%' : step > 0 ? `+${step}%` : `${step}%`}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

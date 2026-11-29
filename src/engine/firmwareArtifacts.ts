@@ -12,7 +12,14 @@ export type McuTargetArch = 'avr' | 'arm-cortex-m' | 'xtensa';
 export type McuBootloaderProtocol =
   | 'stk500v1'
   | 'stk500v2'
+  | 'optiboot'
+  | 'caterina'
+  | 'dfu_ra4m1'
+  | 'sam_ba'
   | 'stm32_uart'
+  | 'stm32_dfu'
+  | 'stlink_v2'
+  | 'stlink_v3'
   | 'esp_slip'
   | 'rp2040_uf2';
 

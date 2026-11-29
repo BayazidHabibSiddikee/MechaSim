@@ -7,7 +7,6 @@ import {
   EyeOff,
   FileBox,
   FileCode2,
-  Link2,
   Palette,
   RotateCcw,
   RotateCw,
@@ -27,14 +26,6 @@ import {
   getAvailableFaultsForComponent,
   getComponentFaultMode,
 } from '../engine/faultSimulation';
-import {
-  EFFICIENCY_BIAS_MAX_PCT,
-  EFFICIENCY_BIAS_MIN_PCT,
-  EFFICIENCY_TOLERANCE_MAX_PCT,
-  adjustEfficiencyBias,
-  clampNumber,
-  formatEfficiencyDeltaLabel,
-} from '../engine/efficiencySystem';
 import { parseComponentTags } from '../utils/componentTags';
 import {
   CadKinematicLink,
@@ -44,7 +35,6 @@ import {
 } from '../core/cad/types';
 import {
   AC_SOURCE_TYPES,
-  BISTABLE_VALVE_TYPES,
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
   DIODE_TYPES,
@@ -57,28 +47,55 @@ import {
   MCU_TYPES,
   METER_TYPES,
   MOTOR_TYPES,
-  PASSIVE_TYPES,
   PRESSURE_SOURCE_TYPES,
-  PROTEUS_COMPONENT_TYPES,
-  SEMICONDUCTOR_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
   TIME_DELAY_VALVE_TYPES,
   VOLTAGE_SOURCE_TYPES,
   isActuatable,
-  resolveValveOperators,
 } from '../symbols/catalog';
 import { getMcuBoardSpec } from '../engine/mcuEngine';
-import {
-  computeCapacitiveImpedance,
-  computeInductiveImpedance,
-  computeTransformerScaling,
-} from '../engine/electricalSolver';
-import { PLC_DI_CHANNELS, PLC_DO_CHANNELS } from '../plc/ioMapping';
+import { computeTransformerScaling } from '../engine/electricalSolver';
 import {
   CYLINDER_MATERIAL_OPTIONS,
   resolveCylinderMaterialId,
 } from './digitalTwin/materials';
+import {
+  CheckboxRow,
+  CollapsibleSection,
+  FieldRow,
+  LiveRow,
+  NumberRow,
+} from './properties/PropertyControls';
+import { PhysicsSection, hasPhysicsFields } from './properties/PhysicsSection';
+import {
+  PlcTagsSection,
+  getPlcTagsSummaryBadge,
+  hasPlcTagsFields,
+} from './properties/PlcTagsSection';
+
+export type PropertySectionId =
+  | 'telemetry'
+  | 'basic'
+  | 'physics'
+  | 'plc_tags'
+  | 'diagnostics'
+  | 'cad_info'
+  | 'cad_transform'
+  | 'cad_kinematics'
+  | 'cad_tree';
+
+export const DEFAULT_PROPERTY_SECTION_STATE: Record<PropertySectionId, boolean> = {
+  telemetry: true,
+  basic: true,
+  physics: false,
+  plc_tags: false,
+  diagnostics: false,
+  cad_info: true,
+  cad_transform: true,
+  cad_kinematics: false,
+  cad_tree: false,
+};
 
 interface PropertiesPanelProps {
   component: CircuitComponent | null;
@@ -90,6 +107,7 @@ interface PropertiesPanelProps {
   allComponents?: CircuitComponent[];
   simState?: ComponentSimState;
   simRunning: boolean;
+  defaultExpandedSections?: Partial<Record<PropertySectionId, boolean>>;
   onUpdateField: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
   onUpdateProperty: (compId: string, key: string, value: number | string | boolean) => void;
   onUpdateProperties: (compId: string, patch: Record<string, number | string | boolean>) => void;
@@ -123,6 +141,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   allComponents = [],
   simState,
   simRunning,
+  defaultExpandedSections,
   onUpdateField,
   onUpdateProperty,
   onUpdateProperties,
@@ -139,6 +158,18 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onUpdateConnectionColor,
   onUpdateConnectionsColor,
 }) => {
+  const [expandedSections, setExpandedSections] = useState<Record<PropertySectionId, boolean>>(() => ({
+    ...DEFAULT_PROPERTY_SECTION_STATE,
+    ...defaultExpandedSections,
+  }));
+
+  const toggleSection = (sectionId: PropertySectionId) => {
+    setExpandedSections((prev) => ({
+      ...prev,
+      [sectionId]: !prev[sectionId],
+    }));
+  };
+
   const bulkCount = selectedCompIds.length + selectedConnIds.length;
   if (bulkCount > 1) {
     const selectedCompsList = allComponents.filter((c) => selectedCompIds.includes(c.id));
@@ -297,181 +328,202 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         </div>
 
         {/* CAD Geometry Metrics */}
-        <div className="p-3.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5 text-xs">
-          <div className="text-xs font-semibold text-[var(--fs-accent-text)] mb-1">CAD Geometry Info</div>
-          <LiveRow label="Triangles" value={selectedCadModel.metadata.triangleCount.toLocaleString()} />
-          <LiveRow label="B-Rep Edges" value={selectedCadModel.metadata.edgeCount.toLocaleString()} />
-          <LiveRow
-            label="Bounds (mm)"
-            value={`${bbox.size[0].toFixed(0)}×${bbox.size[1].toFixed(0)}×${bbox.size[2].toFixed(0)}`}
-          />
-          {selectedCadModel.metadata.version && (
-            <LiveRow label="Version" value={selectedCadModel.metadata.version} />
-          )}
-        </div>
+        <CollapsibleSection
+          title="CAD Geometry Info"
+          open={expandedSections.cad_info}
+          onToggle={() => toggleSection('cad_info')}
+          testId="prop-section-cad-info"
+          surfaceAlt
+        >
+          <div className="space-y-1.5 text-xs">
+            <LiveRow label="Triangles" value={selectedCadModel.metadata.triangleCount.toLocaleString()} />
+            <LiveRow label="B-Rep Edges" value={selectedCadModel.metadata.edgeCount.toLocaleString()} />
+            <LiveRow
+              label="Bounds (mm)"
+              value={`${bbox.size[0].toFixed(0)}×${bbox.size[1].toFixed(0)}×${bbox.size[2].toFixed(0)}`}
+            />
+            {selectedCadModel.metadata.version && (
+              <LiveRow label="Version" value={selectedCadModel.metadata.version} />
+            )}
+          </div>
+        </CollapsibleSection>
 
         {/* 3D Bench Transform */}
-        <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2.5">
-          <div className="text-xs font-semibold text-[var(--fs-text-2)]">3D Workbench Transform</div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {(['x', 'y', 'z'] as const).map((axis) => (
+        <CollapsibleSection
+          title="3D Workbench Transform"
+          open={expandedSections.cad_transform}
+          onToggle={() => toggleSection('cad_transform')}
+          testId="prop-section-cad-transform"
+        >
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-3 gap-1.5">
+              {(['x', 'y', 'z'] as const).map((axis) => (
+                <NumberRow
+                  key={axis}
+                  label={axis.toUpperCase()}
+                  value={Number(t[axis].toFixed(2))}
+                  min={-100}
+                  max={100}
+                  step={0.25}
+                  compact
+                  onChange={(v) =>
+                    onUpdateCadModel(selectedCadModel.id, (m) => ({
+                      ...m,
+                      transform: { ...m.transform, [axis]: v },
+                    }))
+                  }
+                />
+              ))}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
               <NumberRow
-                key={axis}
-                label={axis.toUpperCase()}
-                value={Number(t[axis].toFixed(2))}
-                min={-100}
-                max={100}
-                step={0.25}
-                compact
+                label="Rotation Y (°)"
+                value={Math.round(t.ry)}
+                min={-360}
+                max={360}
+                step={15}
                 onChange={(v) =>
                   onUpdateCadModel(selectedCadModel.id, (m) => ({
                     ...m,
-                    transform: { ...m.transform, [axis]: v },
+                    transform: { ...m.transform, ry: v },
                   }))
                 }
               />
-            ))}
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <NumberRow
-              label="Rotation Y (°)"
-              value={Math.round(t.ry)}
-              min={-360}
-              max={360}
-              step={15}
+              <NumberRow
+                label="Scale"
+                value={Number(t.scale.toFixed(2))}
+                min={0.1}
+                max={10}
+                step={0.1}
+                onChange={(v) =>
+                  onUpdateCadModel(selectedCadModel.id, (m) => ({
+                    ...m,
+                    transform: { ...m.transform, scale: Math.max(0.1, v) },
+                  }))
+                }
+              />
+            </div>
+            <FieldRow label="Unit Conversion">
+              <select
+                value={selectedCadModel.unitSystem}
+                onChange={(e) =>
+                  onUpdateCadModel(selectedCadModel.id, (m) => ({
+                    ...m,
+                    unitSystem: e.target.value as CadUnitSystem,
+                  }))
+                }
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="auto">Auto-Fit Bench</option>
+                <option value="mm">Millimeters (mm)</option>
+                <option value="cm">Centimeters (cm)</option>
+                <option value="in">Inches (in)</option>
+                <option value="m">Meters (m)</option>
+              </select>
+            </FieldRow>
+            <FieldRow label="Material Finish">
+              <select
+                value={selectedCadModel.materialFinish}
+                onChange={(e) =>
+                  onUpdateCadModel(selectedCadModel.id, (m) => ({
+                    ...m,
+                    materialFinish: e.target.value as CadMaterialFinish,
+                  }))
+                }
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="machined_steel">Machined Steel</option>
+                <option value="anodized_aluminum">Anodized Aluminum</option>
+                <option value="cast_iron">Cast Iron</option>
+                <option value="hydraulic_blue">Hydraulic Blue</option>
+                <option value="brass">Machined Brass</option>
+                <option value="cad_original">Original CAD Colors</option>
+              </select>
+            </FieldRow>
+            <CheckboxRow
+              label="CAD Edge Wireframe Overlay"
+              checked={selectedCadModel.wireframeOverlay}
               onChange={(v) =>
-                onUpdateCadModel(selectedCadModel.id, (m) => ({
-                  ...m,
-                  transform: { ...m.transform, ry: v },
-                }))
+                onUpdateCadModel(selectedCadModel.id, (m) => ({ ...m, wireframeOverlay: v }))
               }
             />
-            <NumberRow
-              label="Scale"
-              value={Number(t.scale.toFixed(2))}
-              min={0.1}
-              max={10}
-              step={0.1}
-              onChange={(v) =>
-                onUpdateCadModel(selectedCadModel.id, (m) => ({
-                  ...m,
-                  transform: { ...m.transform, scale: Math.max(0.1, v) },
-                }))
-              }
-            />
           </div>
-          <FieldRow label="Unit Conversion">
-            <select
-              value={selectedCadModel.unitSystem}
-              onChange={(e) =>
-                onUpdateCadModel(selectedCadModel.id, (m) => ({
-                  ...m,
-                  unitSystem: e.target.value as CadUnitSystem,
-                }))
-              }
-              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-            >
-              <option value="auto">Auto-Fit Bench</option>
-              <option value="mm">Millimeters (mm)</option>
-              <option value="cm">Centimeters (cm)</option>
-              <option value="in">Inches (in)</option>
-              <option value="m">Meters (m)</option>
-            </select>
-          </FieldRow>
-          <FieldRow label="Material Finish">
-            <select
-              value={selectedCadModel.materialFinish}
-              onChange={(e) =>
-                onUpdateCadModel(selectedCadModel.id, (m) => ({
-                  ...m,
-                  materialFinish: e.target.value as CadMaterialFinish,
-                }))
-              }
-              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-            >
-              <option value="machined_steel">Machined Steel</option>
-              <option value="anodized_aluminum">Anodized Aluminum</option>
-              <option value="cast_iron">Cast Iron</option>
-              <option value="hydraulic_blue">Hydraulic Blue</option>
-              <option value="brass">Machined Brass</option>
-              <option value="cad_original">Original CAD Colors</option>
-            </select>
-          </FieldRow>
-          <CheckboxRow
-            label="CAD Edge Wireframe Overlay"
-            checked={selectedCadModel.wireframeOverlay}
-            onChange={(v) =>
-              onUpdateCadModel(selectedCadModel.id, (m) => ({ ...m, wireframeOverlay: v }))
-            }
-          />
-        </div>
+        </CollapsibleSection>
 
         {/* Simulation Kinematic Coupling */}
-        <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2.5">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fs-warn-text)]">
-            <Link2 className="w-3.5 h-3.5" />
-            <span>Physics Kinematic Link</span>
+        <CollapsibleSection
+          title="Physics Kinematic Link"
+          open={expandedSections.cad_kinematics}
+          onToggle={() => toggleSection('cad_kinematics')}
+          testId="prop-section-cad-kinematics"
+        >
+          <div className="space-y-2.5">
+            <FieldRow label="Motion Coupling">
+              <select
+                value={selectedCadModel.kinematicLink}
+                onChange={(e) =>
+                  onUpdateCadModel(selectedCadModel.id, (m) => ({
+                    ...m,
+                    kinematicLink: e.target.value as CadKinematicLink,
+                  }))
+                }
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="static">Static Fixture</option>
+                <option value="cylinder_rod">Translate w/ Cylinder Rod</option>
+                <option value="motor_rotor">Spin w/ Pump / Motor</option>
+                <option value="valve_spool">Shift w/ Valve Spool</option>
+              </select>
+            </FieldRow>
+            <FieldRow label="Driven By Circuit Part">
+              <select
+                value={selectedCadModel.linkedComponentId ?? ''}
+                disabled={selectedCadModel.kinematicLink === 'static'}
+                onChange={(e) =>
+                  onUpdateCadModel(selectedCadModel.id, (m) => ({
+                    ...m,
+                    linkedComponentId: e.target.value || null,
+                  }))
+                }
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] disabled:opacity-50 focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="">None</option>
+                {allComponents.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </FieldRow>
           </div>
-          <FieldRow label="Motion Coupling">
-            <select
-              value={selectedCadModel.kinematicLink}
-              onChange={(e) =>
-                onUpdateCadModel(selectedCadModel.id, (m) => ({
-                  ...m,
-                  kinematicLink: e.target.value as CadKinematicLink,
-                }))
-              }
-              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-            >
-              <option value="static">Static Fixture</option>
-              <option value="cylinder_rod">Translate w/ Cylinder Rod</option>
-              <option value="motor_rotor">Spin w/ Pump / Motor</option>
-              <option value="valve_spool">Shift w/ Valve Spool</option>
-            </select>
-          </FieldRow>
-          <FieldRow label="Driven By Circuit Part">
-            <select
-              value={selectedCadModel.linkedComponentId ?? ''}
-              disabled={selectedCadModel.kinematicLink === 'static'}
-              onChange={(e) =>
-                onUpdateCadModel(selectedCadModel.id, (m) => ({
-                  ...m,
-                  linkedComponentId: e.target.value || null,
-                }))
-              }
-              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] disabled:opacity-50 focus:outline-none focus:border-[var(--fs-accent)]"
-            >
-              <option value="">None</option>
-              {allComponents.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </FieldRow>
-        </div>
+        </CollapsibleSection>
 
         {/* Feature / Assembly Tree */}
-        <div className="p-3.5 space-y-2">
-          <div className="text-xs font-semibold text-[var(--fs-text-2)]">
-            Assembly Tree ({selectedCadModel.assemblyTree.length})
-          </div>
-          <div className="space-y-1 text-[11px] font-mono text-[var(--fs-text-2)]">
-            {selectedCadModel.assemblyTree.slice(0, 14).map((node) => (
-              <div key={node.id} className="flex items-center justify-between gap-2 truncate">
-                <span className="truncate">{node.name}</span>
-                <span className="text-[10px] text-[var(--fs-text-4)] shrink-0">{node.type}</span>
-              </div>
-            ))}
-          </div>
-          {selectedCadModel.metadata.notes.length > 0 && (
-            <div className="pt-2 border-t border-[var(--fs-border)] text-[11px] text-[var(--fs-text-3)] space-y-1 leading-relaxed">
-              {selectedCadModel.metadata.notes.map((n, i) => (
-                <p key={i}>{n}</p>
+        <CollapsibleSection
+          title="Assembly Tree"
+          badge={`${selectedCadModel.assemblyTree.length}`}
+          open={expandedSections.cad_tree}
+          onToggle={() => toggleSection('cad_tree')}
+          testId="prop-section-cad-tree"
+        >
+          <div className="space-y-2">
+            <div className="space-y-1 text-[11px] font-mono text-[var(--fs-text-2)]">
+              {selectedCadModel.assemblyTree.slice(0, 14).map((node) => (
+                <div key={node.id} className="flex items-center justify-between gap-2 truncate">
+                  <span className="truncate">{node.name}</span>
+                  <span className="text-[10px] text-[var(--fs-text-4)] shrink-0">{node.type}</span>
+                </div>
               ))}
             </div>
-          )}
-        </div>
+            {selectedCadModel.metadata.notes.length > 0 && (
+              <div className="pt-2 border-t border-[var(--fs-border)] text-[11px] text-[var(--fs-text-3)] space-y-1 leading-relaxed">
+                {selectedCadModel.metadata.notes.map((n, i) => (
+                  <p key={i}>{n}</p>
+                ))}
+              </div>
+            )}
+          </div>
+        </CollapsibleSection>
       </div>
     );
   }
@@ -526,15 +578,26 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   if (!component) {
     return (
       <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col p-4 overflow-y-auto">
-        <h2 className="text-sm font-semibold text-[var(--fs-text-1)] mb-2">Properties</h2>
+        <h2 className="text-sm font-semibold text-[var(--fs-text-1)] mb-1.5">Inspector</h2>
         <p className="text-xs text-[var(--fs-text-3)] leading-relaxed mb-4">
-          Select a schematic component or an imported 3D CAD model to inspect parameters, kinematics, or live simulation telemetry.
+          Click any component or wire on the canvas to view live readings, adjust settings, or operate valves and switches.
         </p>
-        <div className="border-t border-[var(--fs-border)] pt-3 space-y-2 text-xs text-[var(--fs-text-3)]">
-          <div className="font-medium text-[var(--fs-text-2)]">Quick Workflow</div>
-          <p>1. Press <span className="font-mono text-[var(--fs-text-1)]">F5</span> or click Start to run physics.</p>
-          <p>2. Use <span className="font-mono text-[var(--fs-text-1)]">Project Files</span> to manage FluidSIM <span className="font-mono text-[var(--fs-text-1)]">.ct</span> / <span className="font-mono text-[var(--fs-text-1)]">.prj</span> files &amp; CAD models.</p>
-          <p>3. Click <span className="font-mono text-[var(--fs-text-1)]">Import CAD</span> for FreeCAD, Fusion 360, SolidWorks, or STEP/STL assemblies.</p>
+        <div className="border-t border-[var(--fs-border)] pt-3.5 space-y-3 text-xs">
+          <div className="font-semibold text-[var(--fs-text-2)]">Quick Start Guide</div>
+          <div className="space-y-2.5 text-[var(--fs-text-3)] leading-relaxed">
+            <div>
+              <div className="font-medium text-[var(--fs-text-1)]">1. Add Components</div>
+              <div>Search the <span className="text-[var(--fs-text-2)]">Symbols</span> panel on the left and drag any part onto the grid.</div>
+            </div>
+            <div>
+              <div className="font-medium text-[var(--fs-text-1)]">2. Connect Ports</div>
+              <div>Select <span className="font-mono text-[var(--fs-text-1)]">Wire (W)</span>, then click two port dots to draw a pipe or wire.</div>
+            </div>
+            <div>
+              <div className="font-medium text-[var(--fs-text-1)]">3. Run &amp; Interact</div>
+              <div>Click <span className="font-mono text-[var(--fs-text-1)]">Start (F5)</span> to run live physics, and click valves or switches to toggle them.</div>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -544,6 +607,17 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   const props = component.properties;
   const actuatable = isActuatable(component.type);
   const is3Pos = THREE_POS_VALVE_TYPES.has(component.type);
+  const hasPhysics = hasPhysicsFields(component.type);
+  const hasPlcTags = hasPlcTagsFields(component.type);
+  const plcSummaryBadge = hasPlcTags ? getPlcTagsSummaryBadge(component) : undefined;
+  const faultOptions = getAvailableFaultsForComponent(component.type);
+  const hasDiagnostics = faultOptions.length > 0;
+  const activeFault: ComponentFaultMode = hasDiagnostics
+    ? getComponentFaultMode(component)
+    : 'none';
+  const activeFaultMeta = hasDiagnostics
+    ? (faultOptions.find((o) => o.id === activeFault) ?? faultOptions[0])
+    : null;
 
   return (
     <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col overflow-y-auto">
@@ -633,14 +707,21 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     : component.type === 'ac_source' ||
                         component.type === 'three_phase_source' ||
                         component.type === 'current_source' ||
-                        component.type === 'clock_generator'
+                        component.type === 'clock_generator' ||
+                        component.type === 'function_generator' ||
+                        component.type === 'word_generator' ||
+                        component.type === 'crystal_osc'
                       ? props.running !== false
-                        ? component.type === 'clock_generator'
+                        ? component.type === 'clock_generator' || component.type === 'crystal_osc'
                           ? 'Clock Running — Click to Pause'
                           : 'Output Enabled — Click to Disable'
-                        : component.type === 'clock_generator'
+                        : component.type === 'clock_generator' || component.type === 'crystal_osc'
                           ? 'Clock Paused — Click to Start'
                           : 'Output Off — Click to Enable'
+                    : component.type === 'dpdt_switch'
+                      ? props.actuated
+                        ? 'Position B (NO1/NO2) — Click to Toggle'
+                        : 'Position A (NC1/NC2) — Click to Toggle'
                     : component.type === 'logic_state'
                       ? props.actuated
                         ? 'Logic 1 (HIGH) — Click to Toggle 0'
@@ -670,15 +751,17 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         )}
       </div>
 
-      {/* Live Simulation Values */}
+      {/* Live Simulation Telemetry */}
       {simState && (
-        <div className="p-3.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)]">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-semibold text-[var(--fs-accent-text)]">Live Simulation</span>
-            <span className="text-[11px] font-mono text-[var(--fs-text-4)]">
-              {simRunning ? 'Active' : 'Paused'}
-            </span>
-          </div>
+        <CollapsibleSection
+          title="Live Telemetry"
+          badge={simRunning ? 'Active' : 'Paused'}
+          badgeTone="accent"
+          open={expandedSections.telemetry}
+          onToggle={() => toggleSection('telemetry')}
+          testId="prop-section-telemetry"
+          surfaceAlt
+        >
           <div className="space-y-1.5 text-xs">
             {CYLINDER_TYPES.has(component.type) && (
               <>
@@ -740,11 +823,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
               </>
             )}
-            {component.type === 'sequence_valve' && (
+            {(component.type === 'sequence_valve' || component.type === 'hyd_counterbalance_valve') && (
               <>
                 <LiveRow label="Inlet P" value={`${(simState.portPressures.P ?? simState.pressureA ?? 0).toFixed(1)} bar`} />
                 <LiveRow label="Outlet A" value={`${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
-                <LiveRow label="Sequence State" value={simState.open ? 'Open (Above Set)' : 'Closed (Holding)'} />
+                <LiveRow
+                  label={component.type === 'hyd_counterbalance_valve' ? 'Counterbalance' : 'Sequence State'}
+                  value={simState.open ? 'Open (Above Set)' : 'Closed (Holding)'}
+                />
                 <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
               </>
             )}
@@ -761,10 +847,29 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             )}
             {GAUGE_TYPES.has(component.type) && (
               <>
-                <LiveRow label="Reading" value={`${(simState.reading ?? 0).toFixed(1)} bar`} />
+                {component.type === 'hyd_temp_gauge' ? (
+                  <LiveRow
+                    label="Oil Temperature"
+                    value={`${Number(props.oil_temp_c ?? simState.reading ?? 45).toFixed(1)} °C`}
+                  />
+                ) : (
+                  <LiveRow label="Reading" value={`${(simState.reading ?? 0).toFixed(1)} bar`} />
+                )}
                 {component.type === 'pressure_switch' && (
                   <LiveRow label="Contact" value={simState.open ? 'Triggered' : 'Open'} />
                 )}
+              </>
+            )}
+            {(component.type === 'vacuum_generator' || component.type === 'vacuum_cup') && (
+              <>
+                <LiveRow
+                  label="Vacuum Level"
+                  value={`${(simState.portPressures.A ?? simState.pressureA ?? 0).toFixed(2)} bar`}
+                />
+                <LiveRow
+                  label="Suction State"
+                  value={simState.open || (simState.pressureA ?? 0) < -0.05 ? 'Active Suction' : 'Idle'}
+                />
               </>
             )}
             {component.type === 'flow_meter' && (
@@ -777,7 +882,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <LiveRow label="Bypass Flow" value={`${(simState.reliefFlowLpm ?? 0).toFixed(1)} L/min`} />
               </>
             )}
-            {component.type === 'accumulator' && (
+            {(component.type === 'accumulator' || component.type === 'hyd_bladder_accum') && (
               <>
                 <LiveRow label="Line Pressure" value={`${(simState.pressureA ?? 0).toFixed(1)} bar`} />
                 <LiveRow label="Stored Oil" value={`${(simState.tankVolumeL ?? 0).toFixed(3)} L`} />
@@ -898,13 +1003,67 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       <span className="text-[10px] uppercase tracking-wider text-sky-300 font-semibold">
                         {component.type === 'multimeter'
                           ? `DMM · ${String(props.meter_mode ?? 'VOLTS')}`
-                          : 'Meter Readout'}
+                          : component.type === 'voltage_probe'
+                            ? `Probe ${String(props.label ?? 'V1')}`
+                            : component.type === 'current_probe'
+                              ? `Probe ${String(props.label ?? 'I1')}`
+                              : component.type === 'bode_plotter'
+                                ? 'Bode Gain'
+                                : component.type === 'frequency_counter'
+                                  ? 'Frequency'
+                                  : component.type === 'oscilloscope_2ch'
+                                    ? 'CH1 / CH2'
+                                    : component.type === 'logic_analyzer'
+                                      ? 'Logic Bus'
+                                      : 'Meter Readout'}
                       </span>
                       <span className="text-sm font-mono tabular-nums font-bold text-sky-200">
-                        {(simState.measuredValue ?? 0).toFixed(2)} {simState.measuredUnit ?? ''}
+                        {component.type === 'logic_analyzer'
+                          ? `0x${((simState.count ?? 0) & 0xf).toString(16).toUpperCase()} (${((simState.count ?? 0) & 0xf).toString(2).padStart(4, '0')})`
+                          : component.type === 'oscilloscope_2ch'
+                            ? `${(simState.portVoltages?.CH1 ?? 0).toFixed(2)}V / ${(simState.portVoltages?.CH2 ?? 0).toFixed(2)}V`
+                            : `${(simState.measuredValue ?? 0).toFixed(2)} ${simState.measuredUnit ?? ''}`}
                       </span>
                     </div>
                   </div>
+                )}
+                {component.type === 'word_generator' && (
+                  <LiveRow
+                    label="Pattern Out"
+                    value={`0x${((simState.count ?? 0) & 0xf).toString(16).toUpperCase()} (${((simState.count ?? 0) & 0xf).toString(2).padStart(4, '0')})`}
+                  />
+                )}
+                {(component.type === 'adc_8bit' ||
+                  component.type === 'bcd_7seg_decoder' ||
+                  component.type === 'adder_4bit' ||
+                  component.type === 'shift_reg_4bit') && (
+                  <LiveRow
+                    label={
+                      component.type === 'adc_8bit'
+                        ? 'Digital Code'
+                        : component.type === 'adder_4bit'
+                          ? 'Binary Sum'
+                          : component.type === 'shift_reg_4bit'
+                            ? 'Register Q3..Q0'
+                            : 'BCD Value'
+                    }
+                    value={`${simState.count ?? 0} (0b${((simState.count ?? 0) & 0xf).toString(2).padStart(4, '0')})`}
+                  />
+                )}
+                {component.type === 'dac_4bit' && (
+                  <LiveRow label="Analog VOUT" value={`${(simState.voltage ?? 0).toFixed(3)} V`} />
+                )}
+                {component.type === 'varactor_diode' && (
+                  <LiveRow
+                    label="Junction Cap"
+                    value={`${(simState.measuredValue ?? Number(props.c0_pf ?? 100)).toFixed(1)} pF`}
+                  />
+                )}
+                {(component.type === 'scr_thyristor' || component.type === 'triac_switch') && (
+                  <LiveRow
+                    label="Conduction State"
+                    value={simState.energized ? 'Latched / Conducting' : 'Blocking (Off)'}
+                  />
                 )}
                 {component.type === 'ssr_module' && (
                   <>
@@ -1041,83 +1200,83 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               </>
             )}
           </div>
-        </div>
+        </CollapsibleSection>
       )}
 
-      {/* Geometry & Identity */}
-      <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2.5">
-        <div className="text-xs font-semibold text-[var(--fs-text-2)]">Geometry</div>
-        <FieldRow label="Name">
-          <input
-            type="text"
-            value={component.name}
-            onChange={(e) => onUpdateField(component.id, 'name', e.target.value)}
-            className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-          />
-        </FieldRow>
-        <FieldRow label="Custom Tags">
-          <input
-            type="text"
-            value={String(props.custom_tags ?? '')}
-            placeholder="e.g. safety, clamp, line-a"
-            aria-label="Custom Tags"
-            onChange={(e) => onUpdateProperty(component.id, 'custom_tags', e.target.value)}
-            className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
-          />
-          {(() => {
-            const customTagList = parseComponentTags(props.custom_tags);
-            if (customTagList.length === 0) return null;
-            return (
-              <div className="text-[10.5px] font-mono text-[var(--fs-text-3)] truncate pt-0.5">
-                {customTagList.join(' · ')}
-              </div>
-            );
-          })()}
-        </FieldRow>
-        <div className="grid grid-cols-2 gap-2">
-          <NumberRow
-            label="X"
-            value={Math.round(component.x)}
-            min={-10000}
-            max={10000}
-            step={20}
-            onChange={(v) => onUpdateField(component.id, 'x', v)}
-          />
-          <NumberRow
-            label="Y"
-            value={Math.round(component.y)}
-            min={-10000}
-            max={10000}
-            step={20}
-            onChange={(v) => onUpdateField(component.id, 'y', v)}
-          />
-        </div>
-        <FieldRow label="Rotation">
-          <div className="grid grid-cols-4 gap-1">
-            {[0, 90, 180, 270].map((deg) => {
-              const normRot = (((component.rotation || 0) % 360) + 360) % 360;
+      {/* Basic Properties (Identity, Placement & Primary Settings) */}
+      <CollapsibleSection
+        title="Basic"
+        open={expandedSections.basic}
+        onToggle={() => toggleSection('basic')}
+        testId="prop-section-basic"
+      >
+        <div className="space-y-2.5">
+          <FieldRow label="Name">
+            <input
+              type="text"
+              value={component.name}
+              onChange={(e) => onUpdateField(component.id, 'name', e.target.value)}
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+            />
+          </FieldRow>
+          <FieldRow label="Custom Tags">
+            <input
+              type="text"
+              value={String(props.custom_tags ?? '')}
+              placeholder="e.g. safety, clamp, line-a"
+              aria-label="Custom Tags"
+              onChange={(e) => onUpdateProperty(component.id, 'custom_tags', e.target.value)}
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+            />
+            {(() => {
+              const customTagList = parseComponentTags(props.custom_tags);
+              if (customTagList.length === 0) return null;
               return (
-                <button
-                  key={deg}
-                  type="button"
-                  onClick={() => onUpdateField(component.id, 'rotation', deg)}
-                  className={`py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer ${
-                    normRot === deg
-                      ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] text-[var(--fs-accent-text)]'
-                      : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                  }`}
-                >
-                  {deg}°
-                </button>
+                <div className="text-[10.5px] font-mono text-[var(--fs-text-3)] truncate pt-0.5">
+                  {customTagList.join(' · ')}
+                </div>
               );
-            })}
+            })()}
+          </FieldRow>
+          <div className="grid grid-cols-2 gap-2">
+            <NumberRow
+              label="X"
+              value={Math.round(component.x)}
+              min={-10000}
+              max={10000}
+              step={20}
+              onChange={(v) => onUpdateField(component.id, 'x', v)}
+            />
+            <NumberRow
+              label="Y"
+              value={Math.round(component.y)}
+              min={-10000}
+              max={10000}
+              step={20}
+              onChange={(v) => onUpdateField(component.id, 'y', v)}
+            />
           </div>
-        </FieldRow>
-      </div>
-
-      {/* Type-Specific Parameters */}
-      <div className="p-3.5 space-y-2.5">
-        <div className="text-xs font-semibold text-[var(--fs-text-2)]">Parameters</div>
+          <FieldRow label="Rotation">
+            <div className="grid grid-cols-4 gap-1">
+              {[0, 90, 180, 270].map((deg) => {
+                const normRot = (((component.rotation || 0) % 360) + 360) % 360;
+                return (
+                  <button
+                    key={deg}
+                    type="button"
+                    onClick={() => onUpdateField(component.id, 'rotation', deg)}
+                    className={`py-1 text-[11px] font-mono rounded border transition-colors cursor-pointer ${
+                      normRot === deg
+                        ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] text-[var(--fs-accent-text)]'
+                        : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                    }`}
+                  >
+                    {deg}°
+                  </button>
+                );
+              })}
+            </div>
+          </FieldRow>
 
         {PRESSURE_SOURCE_TYPES.has(component.type) && (
           <>
@@ -1148,21 +1307,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               step={5}
               onChange={(v) => onUpdateProperty(component.id, 'flow_rate', v)}
             />
-            <FieldRow label="PLC Output Map">
-              <select
-                aria-label="PLC Output Map"
-                value={String(props.plc_output ?? '')}
-                onChange={(e) => onUpdateProperty(component.id, 'plc_output', e.target.value)}
-                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-              >
-                <option value="">Unassigned</option>
-                {PLC_DO_CHANNELS.map((pin) => (
-                  <option key={pin} value={pin}>
-                    {pin}
-                  </option>
-                ))}
-              </select>
-            </FieldRow>
           </>
         )}
 
@@ -1172,20 +1316,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             CYLINDER_MATERIAL_OPTIONS.find((m) => m.id === activeMaterialId) ??
             CYLINDER_MATERIAL_OPTIONS[0];
           const boreVal = Number(props.bore ?? 50);
-          const rodVal = Number(
-            props.rod_diameter ?? props.rodDiameter ?? Math.max(8, Math.round(boreVal * 0.4))
-          );
           return (
             <>
-              <FieldRow label="Actuator Tag (for Reed Sensors)">
-                <input
-                  type="text"
-                  value={String(props.tag ?? '')}
-                  placeholder="e.g. 1A1"
-                  onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                />
-              </FieldRow>
               <FieldRow label="3D Body Material">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
@@ -1217,16 +1349,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 step={5}
                 onChange={(v) => onUpdateProperty(component.id, 'bore', v)}
               />
-              {component.type !== 'plunger_cylinder' && (
-                <NumberRow
-                  label="Rod Diameter (mm)"
-                  value={rodVal}
-                  min={6}
-                  max={Math.max(8, Math.round(boreVal * 0.85))}
-                  step={2}
-                  onChange={(v) => onUpdateProperty(component.id, 'rod_diameter', v)}
-                />
-              )}
               <NumberRow
                 label="Stroke Length (mm)"
                 value={Number(props.stroke ?? 200)}
@@ -1245,275 +1367,59 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   onChange={(v) => onUpdateProperty(component.id, 'stages', Math.max(2, Math.min(5, Math.round(v))))}
                 />
               )}
-              {(component.type === 'cylinder_single' ||
-                component.type === 'pneu_cylinder_single' ||
-                component.type === 'plunger_cylinder') && (
-                <NumberRow
-                  label="Return Spring k (N/m)"
-                  value={Number(props.spring_k ?? 1500)}
-                  min={50}
-                  max={50000}
-                  step={100}
-                  onChange={(v) => onUpdateProperty(component.id, 'spring_k', v)}
-                />
-              )}
-              <NumberRow
-                label="Load Mass (kg)"
-                value={Number(props.mass ?? 4)}
-                min={0.5}
-                max={500}
-                step={0.5}
-                onChange={(v) => onUpdateProperty(component.id, 'mass', v)}
-              />
-              <NumberRow
-                label="External Load Force (N)"
-                value={Number(props.load_force ?? 0)}
-                min={-50000}
-                max={100000}
-                step={500}
-                onChange={(v) => onUpdateProperty(component.id, 'load_force', v)}
-              />
-              <NumberRow
-                label="Seal Friction (N)"
-                value={Number(props.friction ?? 40)}
-                min={0}
-                max={5000}
-                step={5}
-                onChange={(v) => onUpdateProperty(component.id, 'friction', v)}
-              />
             </>
           );
         })()}
 
-        {DIRECTIONAL_VALVE_TYPES.has(component.type) && (() => {
-          const ops = resolveValveOperators(component);
-          const showSolenoidA =
-            ops.leftOp === 'solenoid' || ops.leftOp === 'solenoid_pilot' || ops.leftOp === 'pilot_fluid';
-          const showSolenoidB = ops.is3Pos || ops.hasRightActuator || BISTABLE_VALVE_TYPES.has(component.type);
-          const usesLeftRoller = ops.leftOp === 'roller' || ops.leftOp === 'idle_roller';
-          const usesRightRoller = ops.rightOp === 'roller' || ops.rightOp === 'idle_roller';
-          return (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                <FieldRow label="Left Operator">
-                  <select
-                    aria-label="Left Operator"
-                    value={ops.leftOp}
-                    onChange={(e) => onUpdateProperty(component.id, 'left_operator', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="solenoid">Solenoid Coil</option>
-                    <option value="solenoid_pilot">Solenoid + Pilot</option>
-                    <option value="pushbutton">Pushbutton (Momentary)</option>
-                    <option value="lever">Hand Lever</option>
-                    <option value="detent">Lever w/ Detent</option>
-                    <option value="pedal">Foot Pedal</option>
-                    <option value="roller">Roller Lever Cam</option>
-                    <option value="idle_roller">Idle-Return Roller</option>
-                    <option value="pilot_fluid">Pneumatic / Fluid Pilot</option>
-                    <option value="none">None</option>
-                  </select>
-                </FieldRow>
-
-                <FieldRow label="Right Operator / Return">
-                  <select
-                    aria-label="Right Operator / Return"
-                    value={ops.rightOp}
-                    onChange={(e) => onUpdateProperty(component.id, 'right_operator', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="spring">Spring Return</option>
-                    <option value="spring_center">Spring Centered</option>
-                    <option value="detent">Detent Latch</option>
-                    <option value="solenoid">Solenoid Coil</option>
-                    <option value="solenoid_pilot">Solenoid + Pilot</option>
-                    <option value="pilot_fluid">Pneumatic / Fluid Pilot</option>
-                    <option value="pushbutton">Pushbutton</option>
-                    <option value="lever">Hand Lever</option>
-                    <option value="roller">Roller Lever Cam</option>
-                    <option value="idle_roller">Idle-Return Roller</option>
-                    <option value="none">None (Bistable Hold)</option>
-                  </select>
-                </FieldRow>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <FieldRow label="Valve Timer Mode">
-                  <select
-                    aria-label="Valve Timer Mode"
-                    value={ops.timerMode}
-                    onChange={(e) => onUpdateProperty(component.id, 'timer_mode', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="none">None (Instant)</option>
-                    <option value="on_delay">On-Delay (TON)</option>
-                    <option value="off_delay">Off-Delay (TOF)</option>
-                  </select>
-                </FieldRow>
-
-                {ops.timerMode !== 'none' && (
-                  <NumberRow
-                    label="Timer Delay (s)"
-                    value={ops.timerDelayS}
-                    min={0.1}
-                    max={60}
-                    step={0.1}
-                    onChange={(v) => onUpdateProperty(component.id, 'timer_delay_s', v)}
-                  />
-                )}
-              </div>
-
-              {(usesLeftRoller || usesRightRoller) && (
-                <div className="p-2 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] space-y-2">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--fs-text-3)]">
-                    Mechanical Roller / Cam Target
-                  </div>
-                  <FieldRow label="Coupled Cylinder Name">
-                    <input
-                      type="text"
-                      value={String(props.cylinder_tag ?? '')}
-                      placeholder="Auto / e.g. Double Cyl"
-                      onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
-                      className="w-full bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                    />
-                  </FieldRow>
-                  <div className="grid grid-cols-2 gap-2">
-                    {usesLeftRoller && (
-                      <NumberRow
-                        label="Left Trigger (mm)"
-                        value={Number(props.trigger_pos ?? 180)}
-                        min={0}
-                        max={2000}
-                        step={5}
-                        onChange={(v) => onUpdateProperty(component.id, 'trigger_pos', v)}
-                      />
-                    )}
-                    {usesRightRoller && (
-                      <NumberRow
-                        label="Right Trigger (mm)"
-                        value={Number(props.trigger_pos_b ?? 5)}
-                        min={0}
-                        max={2000}
-                        step={5}
-                        onChange={(v) => onUpdateProperty(component.id, 'trigger_pos_b', v)}
-                      />
-                    )}
-                    <NumberRow
-                      label="Cam Tol (±mm)"
-                      value={Number(props.tolerance ?? 12)}
-                      min={1}
-                      max={100}
-                      step={1}
-                      onChange={(v) => onUpdateProperty(component.id, 'tolerance', v)}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {showSolenoidA && (
-                <FieldRow label="Solenoid A Tag (Extend)">
-                  <input
-                    type="text"
-                    value={String(props.solenoid_a ?? '')}
-                    placeholder="e.g. Y1"
-                    onChange={(e) => onUpdateProperty(component.id, 'solenoid_a', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  />
-                </FieldRow>
-              )}
-              {showSolenoidB && (
-                <FieldRow label="Solenoid B Tag (Retract)">
-                  <input
-                    type="text"
-                    value={String(props.solenoid_b ?? '')}
-                    placeholder="e.g. Y2"
-                    onChange={(e) => onUpdateProperty(component.id, 'solenoid_b', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  />
-                </FieldRow>
-              )}
-              <div className="grid grid-cols-2 gap-2">
-                <FieldRow label="PLC Out A">
-                  <select
-                    aria-label="PLC Out A"
-                    value={String(props.plc_output ?? '')}
-                    onChange={(e) => onUpdateProperty(component.id, 'plc_output', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="">Auto (Q0.0)</option>
-                    {PLC_DO_CHANNELS.map((pin) => (
-                      <option key={pin} value={pin}>
-                        {pin}
-                      </option>
-                    ))}
-                  </select>
-                </FieldRow>
-                {showSolenoidB && (
-                  <FieldRow label="PLC Out B">
-                    <select
-                      aria-label="PLC Out B"
-                      value={String(props.plc_output_b ?? '')}
-                      onChange={(e) => onUpdateProperty(component.id, 'plc_output_b', e.target.value)}
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                    >
-                      <option value="">Auto (Q0.1)</option>
-                      {PLC_DO_CHANNELS.map((pin) => (
-                        <option key={pin} value={pin}>
-                          {pin}
-                        </option>
-                      ))}
-                    </select>
-                  </FieldRow>
-                )}
-              </div>
-              <NumberRow
-                label="Rated Flow Capacity (L/min)"
-                value={Number(props.flow_max ?? 60)}
-                min={5}
-                max={600}
-                step={5}
-                onChange={(v) => onUpdateProperty(component.id, 'flow_max', v)}
-              />
-              {THREE_POS_VALVE_TYPES.has(component.type) && (
-                <FieldRow label="Center Configuration">
-                  <select
-                    value={String(props.center_type ?? 'closed')}
-                    onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="closed">Closed Center (All Blocked)</option>
-                    <option value="open">Open Center (P, A, B → T)</option>
-                    <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
-                    <option value="float">Float Center (P Blocked, A/B → T)</option>
-                  </select>
-                </FieldRow>
-              )}
-            </>
-          );
-        })()}
-
-        {TIME_DELAY_VALVE_TYPES.has(component.type) && (
+        {DIRECTIONAL_VALVE_TYPES.has(component.type) && (
           <>
             <NumberRow
-              label="Delay Time (s)"
-              value={Number(props.delay_s ?? 2.0)}
-              min={0.1}
-              max={60}
-              step={0.1}
-              onChange={(v) => onUpdateProperty(component.id, 'delay_s', v)}
+              label="Rated Flow Capacity (L/min)"
+              value={Number(props.flow_max ?? 60)}
+              min={5}
+              max={600}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'flow_max', v)}
             />
-            <NumberRow
-              label="Pilot Threshold Z (bar)"
-              value={Number(props.pilot_pressure ?? 1.5)}
-              min={0.2}
-              max={20}
-              step={0.2}
-              onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
-            />
+            {component.type === 'hyd_proportional_valve' && (
+              <NumberRow
+                label="Proportional Command (%)"
+                value={Number(props.command_pct ?? 50)}
+                min={0}
+                max={100}
+                step={5}
+                onChange={(v) => onUpdateProperty(component.id, 'command_pct', v)}
+              />
+            )}
+            {THREE_POS_VALVE_TYPES.has(component.type) && (
+              <FieldRow label="Center Configuration">
+                <select
+                  value={String(props.center_type ?? 'closed')}
+                  onChange={(e) => onUpdateProperty(component.id, 'center_type', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="closed">Closed Center (All Blocked)</option>
+                  <option value="open">Open Center (P, A, B → T)</option>
+                  <option value="tandem">Tandem Center (P → T, A/B Locked)</option>
+                  <option value="float">Float Center (P Blocked, A/B → T)</option>
+                </select>
+              </FieldRow>
+            )}
           </>
         )}
 
-        {component.type === 'accumulator' && (
+        {TIME_DELAY_VALVE_TYPES.has(component.type) && (
+          <NumberRow
+            label="Delay Time (s)"
+            value={Number(props.delay_s ?? 2.0)}
+            min={0.1}
+            max={60}
+            step={0.1}
+            onChange={(v) => onUpdateProperty(component.id, 'delay_s', v)}
+          />
+        )}
+
+        {(component.type === 'accumulator' || component.type === 'hyd_bladder_accum') && (
           <>
             <NumberRow
               label="Gas Volume V₀ (L)"
@@ -1534,71 +1440,42 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </>
         )}
 
+        {component.type === 'hyd_temp_gauge' && (
+          <NumberRow
+            label="Oil Temperature (°C)"
+            value={Number(props.oil_temp_c ?? 45)}
+            min={-20}
+            max={140}
+            step={1}
+            onChange={(v) => onUpdateProperty(component.id, 'oil_temp_c', v)}
+          />
+        )}
+
         {(component.type === 'relief_valve' ||
           component.type === 'sequence_valve' ||
+          component.type === 'hyd_counterbalance_valve' ||
           component.type === 'pressure_reducer' ||
           component.type === 'air_service_unit' ||
           component.type === 'pressure_switch') && (
-          <>
-            <NumberRow
-              label="Set Pressure (bar)"
-              value={Number(props.set_pressure ?? 100)}
-              min={1}
-              max={400}
-              step={5}
-              onChange={(v) => onUpdateProperty(component.id, 'set_pressure', v)}
-            />
-            {component.type === 'pressure_switch' && (
-              <>
-                <NumberRow
-                  label="Hysteresis (bar)"
-                  value={Number(props.hysteresis ?? 5)}
-                  min={0.5}
-                  max={50}
-                  step={0.5}
-                  onChange={(v) => onUpdateProperty(component.id, 'hysteresis', v)}
-                />
-                <FieldRow label="PLC Input Map">
-                  <select
-                    aria-label="Pressure Switch PLC Input Map"
-                    value={String(props.plc_input ?? '')}
-                    onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="">Unassigned</option>
-                    {PLC_DI_CHANNELS.map((pin) => (
-                      <option key={pin} value={pin}>
-                        {pin}
-                      </option>
-                    ))}
-                  </select>
-                </FieldRow>
-              </>
-            )}
-          </>
+          <NumberRow
+            label="Set Pressure (bar)"
+            value={Number(props.set_pressure ?? 100)}
+            min={1}
+            max={400}
+            step={5}
+            onChange={(v) => onUpdateProperty(component.id, 'set_pressure', v)}
+          />
         )}
 
         {(component.type === 'check_valve' || component.type === 'pilot_check_valve') && (
-          <>
-            <NumberRow
-              label="Cracking Pressure (bar)"
-              value={Number(props.cracking_pressure ?? 0.5)}
-              min={0}
-              max={20}
-              step={0.1}
-              onChange={(v) => onUpdateProperty(component.id, 'cracking_pressure', v)}
-            />
-            {component.type === 'pilot_check_valve' && (
-              <NumberRow
-                label="Pilot Pressure (bar)"
-                value={Number(props.pilot_pressure ?? 2.0)}
-                min={0.2}
-                max={50}
-                step={0.5}
-                onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
-              />
-            )}
-          </>
+          <NumberRow
+            label="Cracking Pressure (bar)"
+            value={Number(props.cracking_pressure ?? 0.5)}
+            min={0}
+            max={20}
+            step={0.1}
+            onChange={(v) => onUpdateProperty(component.id, 'cracking_pressure', v)}
+          />
         )}
 
         {MOTOR_TYPES.has(component.type) && (
@@ -1729,8 +1606,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         {(component.type === 'ac_source' || component.type === 'three_phase_source') && (() => {
           const acVoltage = Number(props.voltage ?? (component.type === 'three_phase_source' ? 400 : 24));
           const acFreq = Math.max(0.5, Number(props.freq_hz ?? 50));
-          const vPeak = acVoltage * Math.SQRT2;
-          const periodMs = 1000 / acFreq;
           return (
             <>
               <CheckboxRow
@@ -1800,10 +1675,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   </select>
                 </FieldRow>
               )}
-              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--fs-text-3)] bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded px-2 py-1">
-                <span>Vpk {vPeak.toFixed(1)} V</span>
-                <span>T {periodMs >= 10 ? periodMs.toFixed(1) : periodMs.toFixed(2)} ms</span>
-              </div>
             </>
           );
         })()}
@@ -1822,14 +1693,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               max={20}
               step={0.005}
               onChange={(v) => onUpdateProperty(component.id, 'current_a', v)}
-            />
-            <NumberRow
-              label="Compliance Voltage (V)"
-              value={Number(props.compliance_v ?? 24)}
-              min={1}
-              max={120}
-              step={1}
-              onChange={(v) => onUpdateProperty(component.id, 'compliance_v', v)}
             />
           </>
         )}
@@ -1926,203 +1789,72 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </>
         )}
 
-        {component.type === 'capacitor' && (() => {
-          const capUf = Number(props.capacitance_uf ?? 1000);
-          const esr = Number(props.esr_ohm ?? 0.2);
-          const freqVal = Math.max(0, Number(props.frequency ?? 0));
-          const effFreq = freqVal > 0 ? freqVal : (simState?.freqHz ?? 0);
-          const { xcOhm, impedanceOhm } = computeCapacitiveImpedance(capUf, esr, effFreq);
-          return (
-            <>
-              <NumberRow
-                label="Capacitance (µF)"
-                value={capUf}
-                min={0.1}
-                max={100000}
-                step={50}
-                onChange={(v) => onUpdateProperty(component.id, 'capacitance_uf', v)}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <NumberRow
-                  label="Rated Voltage (V)"
-                  value={Number(props.rated_v ?? 50)}
-                  min={5}
-                  max={1000}
-                  step={5}
-                  onChange={(v) => onUpdateProperty(component.id, 'rated_v', v)}
-                />
-                <NumberRow
-                  label="ESR (Ω)"
-                  value={esr}
-                  min={0.01}
-                  max={100}
-                  step={0.1}
-                  onChange={(v) => onUpdateProperty(component.id, 'esr_ohm', v)}
-                />
-              </div>
-              <NumberRow
-                label="Frequency (Hz) · 0 = Auto/DC"
-                value={freqVal}
-                min={0}
-                max={10000}
-                step={1}
-                onChange={(v) => onUpdateProperty(component.id, 'frequency', v)}
-              />
-              <div className="flex flex-wrap gap-1">
-                {[0, 50, 60, 400].map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => onUpdateProperty(component.id, 'frequency', f)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums border transition-colors ${
-                      freqVal === f
-                        ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent)]'
-                        : 'bg-[var(--fs-surface-alt)] text-[var(--fs-text-3)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)]'
-                    }`}
-                  >
-                    {f === 0 ? 'Auto (0)' : `${f} Hz`}
-                  </button>
-                ))}
-              </div>
-              <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--fs-text-3)] bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded px-2 py-1">
-                <span>
-                  {effFreq > 0 ? `Xc ${xcOhm.toFixed(2)} Ω` : 'DC Block (Transient)'}
-                </span>
-                <span>
-                  {effFreq > 0 ? `|Z| ${impedanceOhm.toFixed(2)} Ω @ ${effFreq}Hz` : `ESR ${esr.toFixed(2)} Ω`}
-                </span>
-              </div>
-            </>
-          );
-        })()}
-
-        {component.type === 'inductor' && (() => {
-          const indMh = Number(props.inductance_mh ?? 100);
-          const dcr = Number(props.dcr_ohm ?? 2);
-          const freqVal = Math.max(0, Number(props.frequency ?? 0));
-          const effFreq = freqVal > 0 ? freqVal : (simState?.freqHz ?? 0);
-          const { xlOhm, impedanceOhm } = computeInductiveImpedance(indMh, dcr, effFreq);
-          return (
-            <>
-              <div className="grid grid-cols-2 gap-2">
-                <NumberRow
-                  label="Inductance (mH)"
-                  value={indMh}
-                  min={0.1}
-                  max={10000}
-                  step={5}
-                  onChange={(v) => onUpdateProperty(component.id, 'inductance_mh', v)}
-                />
-                <NumberRow
-                  label="Coil DCR (Ω)"
-                  value={dcr}
-                  min={0.05}
-                  max={500}
-                  step={0.5}
-                  onChange={(v) => onUpdateProperty(component.id, 'dcr_ohm', v)}
-                />
-              </div>
-              <NumberRow
-                label="Frequency (Hz) · 0 = Auto/DC"
-                value={freqVal}
-                min={0}
-                max={10000}
-                step={1}
-                onChange={(v) => onUpdateProperty(component.id, 'frequency', v)}
-              />
-              <div className="flex flex-wrap gap-1">
-                {[0, 50, 60, 400, 1000].map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => onUpdateProperty(component.id, 'frequency', f)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums border transition-colors ${
-                      freqVal === f
-                        ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent)]'
-                        : 'bg-[var(--fs-surface-alt)] text-[var(--fs-text-3)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)]'
-                    }`}
-                  >
-                    {f === 0 ? 'Auto (0)' : f >= 1000 ? `${f / 1000}kHz` : `${f} Hz`}
-                  </button>
-                ))}
-              </div>
-              <div className="rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] px-2 py-1.5 space-y-0.5 text-[10px] font-mono tabular-nums">
-                <div className="flex items-center justify-between text-[var(--fs-text-2)]">
-                  <span>XL = 2πfL: {xlOhm.toFixed(2)} Ω</span>
-                  <span>|Z|: {impedanceOhm.toFixed(2)} Ω</span>
-                </div>
-                <div className="text-[var(--fs-text-4)]">
-                  {effFreq > 0 ? `AC Impedance Model @ ${effFreq} Hz` : 'DC Transient Model (0 Hz · Z = DCR)'}
-                </div>
-              </div>
-            </>
-          );
-        })()}
-
-        {component.type === 'ideal_diode' && (
+        {component.type === 'capacitor' && (
           <>
             <NumberRow
-              label="Max Current Rating (A)"
-              value={Number(props.max_current_a ?? 20)}
+              label="Capacitance (µF)"
+              value={Number(props.capacitance_uf ?? 1000)}
               min={0.1}
-              max={500}
-              step={1}
-              onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
+              max={100000}
+              step={50}
+              onChange={(v) => onUpdateProperty(component.id, 'capacitance_uf', v)}
             />
-            <div className="rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] px-2 py-1.5 space-y-0.5 text-[10px] font-mono">
-              <div className="text-[var(--fs-text-2)] font-semibold">
-                Ideal Forward-Bias Logic (Vf = 0.0 V)
-              </div>
-              <div className="text-[var(--fs-text-4)]">
-                Conducts when Va &gt; Vk · Blocks reverse bias (Va ≤ Vk)
-              </div>
-            </div>
+            <NumberRow
+              label="Rated Voltage (V)"
+              value={Number(props.rated_v ?? 50)}
+              min={5}
+              max={1000}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'rated_v', v)}
+            />
           </>
         )}
 
+        {component.type === 'inductor' && (
+          <NumberRow
+            label="Inductance (mH)"
+            value={Number(props.inductance_mh ?? 100)}
+            min={0.1}
+            max={10000}
+            step={5}
+            onChange={(v) => onUpdateProperty(component.id, 'inductance_mh', v)}
+          />
+        )}
+
+        {component.type === 'ideal_diode' && (
+          <NumberRow
+            label="Max Current Rating (A)"
+            value={Number(props.max_current_a ?? 20)}
+            min={0.1}
+            max={500}
+            step={1}
+            onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
+          />
+        )}
+
         {(component.type === 'diode' || component.type === 'schottky_diode') && (
-          <div className="grid grid-cols-2 gap-2">
-            <NumberRow
-              label="Forward Drop Vf (V)"
-              value={Number(props.vf ?? (component.type === 'schottky_diode' ? 0.3 : 0.7))}
-              min={0}
-              max={5}
-              step={0.1}
-              onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
-            />
-            <NumberRow
-              label="Max Current (A)"
-              value={Number(props.max_current_a ?? (component.type === 'schottky_diode' ? 15 : 10))}
-              min={0.1}
-              max={200}
-              step={1}
-              onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
-            />
-          </div>
+          <NumberRow
+            label="Max Current (A)"
+            value={Number(props.max_current_a ?? (component.type === 'schottky_diode' ? 15 : 10))}
+            min={0.1}
+            max={200}
+            step={1}
+            onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
+          />
         )}
 
         {component.type === 'zener_diode' && (() => {
           const vz = Number(props.vz ?? 5.1);
           return (
             <>
-              <div className="grid grid-cols-2 gap-2">
-                <NumberRow
-                  label="Zener Voltage Vz (V)"
-                  value={vz}
-                  min={1.0}
-                  max={200}
-                  step={0.1}
-                  onChange={(v) => onUpdateProperty(component.id, 'vz', v)}
-                />
-                <NumberRow
-                  label="Forward Drop Vf (V)"
-                  value={Number(props.vf ?? 0.7)}
-                  min={0.1}
-                  max={5}
-                  step={0.1}
-                  onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
-                />
-              </div>
+              <NumberRow
+                label="Zener Voltage Vz (V)"
+                value={vz}
+                min={1.0}
+                max={200}
+                step={0.1}
+                onChange={(v) => onUpdateProperty(component.id, 'vz', v)}
+              />
               <NumberRow
                 label="Max Current (A)"
                 value={Number(props.max_current_a ?? 5)}
@@ -2165,8 +1897,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         {component.type === 'transformer' && (() => {
           const np = Math.max(1, Number(props.primary_turns ?? 100));
           const ns = Math.max(1, Number(props.secondary_turns ?? 50));
-          const eff = Number(props.efficiency ?? 100);
-          const { voltageRatio, currentRatio } = computeTransformerScaling(1, np, ns, 1, eff);
           const presets: Array<{ label: string; np: number; ns: number }> = [
             { label: '10:1 Step-Down', np: 1000, ns: 100 },
             { label: '2:1 Step-Down', np: 100, ns: 50 },
@@ -2216,15 +1946,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                     </button>
                   );
                 })}
-              </div>
-              <div className="rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] px-2 py-1.5 space-y-0.5 text-[10px] font-mono tabular-nums">
-                <div className="flex items-center justify-between text-[var(--fs-text-2)]">
-                  <span>Vs/Vp = {voltageRatio.toFixed(3)}x</span>
-                  <span>Is/Ip = {currentRatio.toFixed(3)}x</span>
-                </div>
-                <div className="text-[var(--fs-text-4)]">
-                  Ratio {np}:{ns} · Galvanic AC Isolation (P1/P2 ↔ S1/S2)
-                </div>
               </div>
             </>
           );
@@ -2332,44 +2053,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                         <option value="pulse">Smooth Pulse</option>
                       </select>
                     </FieldRow>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <NumberRow
-                      label="Forward Vf (V)"
-                      value={Number(props.vf ?? 2.0)}
-                      min={0.5}
-                      max={30}
-                      step={0.1}
-                      onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
-                    />
-                    <NumberRow
-                      label="Max Current (mA)"
-                      value={Number(props.max_current_ma ?? 20)}
-                      min={2}
-                      max={500}
-                      step={5}
-                      onChange={(v) => onUpdateProperty(component.id, 'max_current_ma', v)}
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-[var(--fs-text-4)] mr-1">Vf Preset:</span>
-                    {[
-                      { label: 'Red 1.8V', vf: 1.8 },
-                      { label: 'Grn 2.0V', vf: 2.0 },
-                      { label: 'Blu 3.2V', vf: 3.2 },
-                      { label: '24V Pilot', vf: 24.0 },
-                    ].map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => onUpdateProperty(component.id, 'vf', preset.vf)}
-                        className="px-1.5 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10px] font-mono text-[var(--fs-text-2)] cursor-pointer"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
                   </div>
 
                   {simState && (
@@ -2494,24 +2177,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {component.type === 'ssr_module' && (
           <>
-            <div className="grid grid-cols-2 gap-2">
-              <NumberRow
-                label="DC Trigger (V)"
-                value={Number(props.trigger_v ?? 3.0)}
-                min={1.0}
-                max={24}
-                step={0.5}
-                onChange={(v) => onUpdateProperty(component.id, 'trigger_v', v)}
-              />
-              <NumberRow
-                label="Gate Input (Ω)"
-                value={Number(props.resistance ?? 240)}
-                min={50}
-                max={5000}
-                step={20}
-                onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
-              />
-            </div>
+            <NumberRow
+              label="DC Trigger (V)"
+              value={Number(props.trigger_v ?? 3.0)}
+              min={1.0}
+              max={24}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'trigger_v', v)}
+            />
             <div className="flex flex-wrap gap-1">
               {[
                 { v: 2.5, label: '2.5V (3.3V MCU)' },
@@ -2533,19 +2206,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 </button>
               ))}
             </div>
-            <NumberRow
-              label="Max AC Load Rating (A)"
-              value={Number(props.max_load_a ?? 25)}
-              min={1}
-              max={100}
-              step={1}
-              onChange={(v) => onUpdateProperty(component.id, 'max_load_a', v)}
-            />
-            <CheckboxRow
-              label="Zero-Cross AC Switching"
-              checked={props.zero_cross !== false}
-              onChange={(v) => onUpdateProperty(component.id, 'zero_cross', v)}
-            />
           </>
         )}
 
@@ -2564,26 +2224,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 </select>
               </FieldRow>
             )}
-            <div className="grid grid-cols-2 gap-2">
-              <FieldRow label="Sensor Tag">
-                <input
-                  type="text"
-                  value={String(props.tag ?? 'a0')}
-                  placeholder="e.g. a0, a1"
-                  onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                />
-              </FieldRow>
-              <FieldRow label="Linked Cylinder">
-                <input
-                  type="text"
-                  value={String(props.cylinder_tag ?? '1A1')}
-                  placeholder="e.g. 1A1"
-                  onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                />
-              </FieldRow>
-            </div>
             <div className="space-y-1">
               <div className="flex justify-between text-xs">
                 <span className="text-[var(--fs-text-3)]">Trigger Position</span>
@@ -2601,39 +2241,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 className="w-full accent-sky-500 cursor-pointer"
               />
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <NumberRow
-                label="Tolerance (%)"
-                value={Math.round(Number(props.tolerance ?? 0.06) * 100)}
-                min={2}
-                max={25}
-                step={1}
-                onChange={(v) => onUpdateProperty(component.id, 'tolerance', Math.max(0.02, Math.min(0.25, v / 100)))}
-              />
-              <FieldRow label="PLC Input Map">
-                <select
-                  value={String(props.plc_input ?? '')}
-                  onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                >
-                  <option value="">Auto (a0/a1)</option>
-                  {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => (
-                    <option key={pin} value={pin}>
-                      {pin}
-                    </option>
-                  ))}
-                </select>
-              </FieldRow>
-            </div>
-            <FieldRow label="Datasheet Spec / Note">
-              <input
-                type="text"
-                value={String(props.spec_note ?? def?.meta?.spec ?? '')}
-                placeholder="e.g. 2-Wire NO · Reed"
-                onChange={(e) => onUpdateProperty(component.id, 'spec_note', e.target.value)}
-                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-2)] focus:outline-none focus:border-[var(--fs-accent)]"
-              />
-            </FieldRow>
           </>
         )}
 
@@ -2657,18 +2264,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             component.type === 'pir_sensor'
               ? 10
               : 1;
-          const isEnvSensor = component.type === 'ldr_sensor' || component.type === 'temp_sensor';
-          const defaultMinV =
-            component.type === 'laser_sensor'
-              ? 12
-              : component.type === 'ultrasonic_sensor' || component.type === 'pir_sensor'
-                ? 4.5
-                : component.type === 'ir_sensor' ||
-                    component.type === 'ldr_sensor' ||
-                    component.type === 'temp_sensor' ||
-                    component.type === 'hall_sensor'
-                  ? 3.3
-                  : 10;
           return (
             <>
               {onChangeComponentType && (
@@ -2692,37 +2287,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   </select>
                 </FieldRow>
               )}
-              <FieldRow label="Sensor Tag">
-                <input
-                  type="text"
-                  value={String(props.tag ?? 'B1')}
-                  placeholder="e.g. B1"
-                  onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                />
-              </FieldRow>
-              <div className="grid grid-cols-2 gap-2">
-                <FieldRow label="Output Stage">
-                  <select
-                    value={String(props.output_type ?? 'PNP')}
-                    onChange={(e) => onUpdateProperty(component.id, 'output_type', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="PNP">PNP (Source)</option>
-                    <option value="NPN">NPN (Sink)</option>
-                  </select>
-                </FieldRow>
-                <FieldRow label="Switching Logic">
-                  <select
-                    value={String(props.contact_mode ?? 'NO')}
-                    onChange={(e) => onUpdateProperty(component.id, 'contact_mode', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="NO">NO (Light-ON)</option>
-                    <option value="NC">NC (Dark-ON)</option>
-                  </select>
-                </FieldRow>
-              </div>
               {component.type === 'ldr_sensor' ? (
                 <>
                   <div className="grid grid-cols-2 gap-2">
@@ -2761,14 +2325,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       className="w-full accent-amber-400 cursor-pointer"
                     />
                   </div>
-                  <NumberRow
-                    label="Hysteresis (Lux)"
-                    value={Number(props.hysteresis_lux ?? 25)}
-                    min={0}
-                    max={500}
-                    step={5}
-                    onChange={(v) => onUpdateProperty(component.id, 'hysteresis_lux', v)}
-                  />
                 </>
               ) : component.type === 'temp_sensor' ? (
                 <>
@@ -2808,35 +2364,17 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       className="w-full accent-rose-500 cursor-pointer"
                     />
                   </div>
-                  <NumberRow
-                    label="Hysteresis (°C)"
-                    value={Number(props.hysteresis_c ?? 2)}
-                    min={0}
-                    max={25}
-                    step={0.5}
-                    onChange={(v) => onUpdateProperty(component.id, 'hysteresis_c', v)}
-                  />
                 </>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 gap-2">
-                    <NumberRow
-                      label="Sensing Sn (mm)"
-                      value={nomSn}
-                      min={1}
-                      max={10000}
-                      step={component.type === 'optical_sensor' || component.type === 'laser_sensor' || component.type === 'ultrasonic_sensor' || component.type === 'pir_sensor' ? 25 : 1}
-                      onChange={(v) => onUpdateProperty(component.id, 'sensing_range_mm', v)}
-                    />
-                    <NumberRow
-                      label="Target Dist (mm)"
-                      value={Number(props.target_distance_mm ?? 20)}
-                      min={0}
-                      max={15000}
-                      step={distStep}
-                      onChange={(v) => onUpdateProperty(component.id, 'target_distance_mm', v)}
-                    />
-                  </div>
+                  <NumberRow
+                    label="Target Dist (mm)"
+                    value={Number(props.target_distance_mm ?? 20)}
+                    min={0}
+                    max={15000}
+                    step={distStep}
+                    onChange={(v) => onUpdateProperty(component.id, 'target_distance_mm', v)}
+                  />
                   <div className="space-y-1">
                     <div className="flex justify-between text-[11px]">
                       <span className="text-[var(--fs-text-3)]">Sweep Target Distance</span>
@@ -2855,14 +2393,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       className="w-full accent-emerald-500 cursor-pointer"
                     />
                   </div>
-                  <NumberRow
-                    label="Hysteresis (mm)"
-                    value={Number(props.hysteresis_mm ?? 1)}
-                    min={0.1}
-                    max={500}
-                    step={0.5}
-                    onChange={(v) => onUpdateProperty(component.id, 'hysteresis_mm', v)}
-                  />
                 </>
               )}
               {component.type === 'pir_sensor' && (
@@ -2876,49 +2406,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   />
                 </label>
               )}
-              {(component.type === 'inductive_sensor' || component.type === 'capacitive_sensor') && (
-                <FieldRow label="Target Material">
-                  <select
-                    value={String(props.target_material ?? 'steel')}
-                    onChange={(e) => onUpdateProperty(component.id, 'target_material', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="steel">Steel (Fe360 · 1.0x)</option>
-                    <option value="aluminum">Aluminum (0.4x / Dielectric)</option>
-                    <option value="copper">Copper / Brass (0.35x)</option>
-                    {component.type === 'capacitive_sensor' && (
-                      <>
-                        <option value="water">Water / Liquid (1.0x)</option>
-                        <option value="wood">Wood / Paper (0.6x)</option>
-                      </>
-                    )}
-                    <option value="plastic">Plastic / PVC</option>
-                  </select>
-                </FieldRow>
-              )}
-              {component.type === 'capacitive_sensor' && (
-                <NumberRow
-                  label="Sensitivity (%)"
-                  value={Number(props.sensitivity ?? 100)}
-                  min={20}
-                  max={200}
-                  step={10}
-                  onChange={(v) => onUpdateProperty(component.id, 'sensitivity', v)}
-                />
-              )}
-              {component.type === 'optical_sensor' && (
-                <FieldRow label="Optical Mode">
-                  <select
-                    value={String(props.optical_mode ?? 'diffuse')}
-                    onChange={(e) => onUpdateProperty(component.id, 'optical_mode', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="diffuse">Diffuse Reflective</option>
-                    <option value="retroreflective">Retroreflective (2x Range)</option>
-                    <option value="thru_beam">Thru-Beam Emitter/Rx (4x)</option>
-                  </select>
-                </FieldRow>
-              )}
               {(component.type === 'laser_sensor' || component.type === 'ultrasonic_sensor') && (
                 <NumberRow
                   label="Window Setpoint (mm)"
@@ -2929,89 +2416,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   onChange={(v) => onUpdateProperty(component.id, 'setpoint_mm', v)}
                 />
               )}
-              <div className="grid grid-cols-3 gap-1.5">
-                <NumberRow
-                  label="Min V"
-                  compact
-                  value={Number(props.supply_min_v ?? defaultMinV)}
-                  min={2.5}
-                  max={48}
-                  step={0.5}
-                  onChange={(v) => onUpdateProperty(component.id, 'supply_min_v', v)}
-                />
-                <NumberRow
-                  label="Max V"
-                  compact
-                  value={Number(props.supply_max_v ?? (isEnvSensor ? 24 : 30))}
-                  min={5}
-                  max={60}
-                  step={1}
-                  onChange={(v) => onUpdateProperty(component.id, 'supply_max_v', v)}
-                />
-                <NumberRow
-                  label="Load mA"
-                  compact
-                  value={Number(props.load_max_ma ?? 200)}
-                  min={20}
-                  max={1000}
-                  step={25}
-                  onChange={(v) => onUpdateProperty(component.id, 'load_max_ma', v)}
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <FieldRow label="PLC Input Map">
-                  <select
-                    value={String(props.plc_input ?? '')}
-                    onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  >
-                    <option value="">Auto (I0.4–I0.7)</option>
-                    {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => (
-                      <option key={pin} value={pin}>
-                        {pin}
-                      </option>
-                    ))}
-                  </select>
-                </FieldRow>
-                <FieldRow label="Linked Cylinder">
-                  <input
-                    type="text"
-                    value={String(props.cylinder_tag ?? '')}
-                    placeholder="Optional (1A1)"
-                    onChange={(e) => onUpdateProperty(component.id, 'cylinder_tag', e.target.value)}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  />
-                </FieldRow>
-              </div>
-              {String(props.cylinder_tag ?? '').trim() !== '' && (
-                <div className="grid grid-cols-2 gap-2">
-                  <NumberRow
-                    label="Trigger Stroke (%)"
-                    value={Math.round(Number(props.trigger_pos ?? 0.96) * 100)}
-                    min={0}
-                    max={100}
-                    step={5}
-                    onChange={(v) => onUpdateProperty(component.id, 'trigger_pos', v / 100)}
-                  />
-                  <NumberRow
-                    label="Tolerance (%)"
-                    value={Math.round(Number(props.tolerance ?? 0.06) * 100)}
-                    min={2}
-                    max={25}
-                    step={1}
-                    onChange={(v) => onUpdateProperty(component.id, 'tolerance', Math.max(0.02, Math.min(0.25, v / 100)))}
-                  />
-                </div>
-              )}
-              <FieldRow label="Datasheet Spec / Note">
-                <input
-                  type="text"
-                  value={String(props.spec_note ?? def?.meta?.spec ?? '')}
-                  placeholder="Custom spec or sensor note"
-                  onChange={(e) => onUpdateProperty(component.id, 'spec_note', e.target.value)}
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-2)] focus:outline-none focus:border-[var(--fs-accent)]"
-                />
-              </FieldRow>
             </>
           );
         })()}
@@ -3041,23 +2445,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </FieldRow>
         )}
 
-        {component.type === 'plc_8i8o' && (
-          <div className="space-y-2">
-            {onOpenPlcEditor && (
-              <button
-                type="button"
-                onClick={() => onOpenPlcEditor(component.id)}
-                className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold bg-[var(--fs-accent-soft)] hover:opacity-90 border border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] transition-colors cursor-pointer"
-              >
-                <Cpu className="w-3.5 h-3.5" />
-                <span>Open PLC Ladder / ST Editor</span>
-              </button>
-            )}
-            <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
-              Wire inputs <span className="font-mono text-[var(--fs-text-1)]">I0.0–I0.7</span> and outputs{' '}
-              <span className="font-mono text-[var(--fs-text-1)]">Q0.0–Q0.7</span> to +24V/0V rails, reed sensors, and solenoids.
-            </p>
-          </div>
+        {component.type === 'plc_8i8o' && onOpenPlcEditor && (
+          <button
+            type="button"
+            onClick={() => onOpenPlcEditor(component.id)}
+            className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-md text-xs font-semibold bg-[var(--fs-accent-soft)] hover:opacity-90 border border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] transition-colors cursor-pointer"
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            <span>Open PLC Ladder / ST Editor</span>
+          </button>
         )}
 
         {component.type === 'sticky_note' && (
@@ -3273,59 +2669,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 </FieldRow>
               )}
 
-              {/* Live Input & Output GPIO Telemetry Grid */}
-              <div className="space-y-1.5 pt-1">
-                <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)] font-semibold">
-                  Input Pins (HIGH &ge; {spec.logicHighThresholdV}V)
-                </div>
-                <div className="grid grid-cols-2 gap-1">
-                  {spec.inputPins.map((pin) => {
-                    const high = Boolean(simState?.plcInputs?.[pin]);
-                    return (
-                      <div
-                        key={pin}
-                        className={`flex items-center justify-between px-1.5 py-0.5 rounded border text-[10px] font-mono ${
-                          high
-                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                            : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
-                        }`}
-                      >
-                        <span>{pin}</span>
-                        <span>{high ? 'HIGH' : 'LOW'}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)] font-semibold pt-1">
-                  Output GPIOs ({spec.logicVoltage}V Drive / PWM)
-                </div>
-                <div className="grid grid-cols-2 gap-1">
-                  {spec.outputPins.map((pin) => {
-                    const analogV = simState?.mcuAnalogOutputs?.[pin];
-                    const high = Boolean(simState?.plcOutputs?.[pin]);
-                    const active = high || (analogV !== undefined && analogV > 0.05);
-                    const labelV =
-                      analogV !== undefined
-                        ? `${analogV.toFixed(1)}V`
-                        : high
-                          ? `${spec.logicVoltage}V`
-                          : '0V';
-                    return (
-                      <div
-                        key={pin}
-                        className={`flex items-center justify-between px-1.5 py-0.5 rounded border text-[10px] font-mono tabular-nums ${
-                          active
-                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                            : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
-                        }`}
-                      >
-                        <span>{pin}</span>
-                        <span>{labelV}</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
             </div>
           );
         })()}
@@ -3348,14 +2691,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <option value="LOW">Active LOW (&le; 1.0V Sink)</option>
               </select>
             </FieldRow>
-            <NumberRow
-              label="Opto Input Impedance (Ω)"
-              value={Number(props.resistance ?? 240)}
-              min={80}
-              max={2000}
-              step={20}
-              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
-            />
             <div className="grid grid-cols-2 gap-1.5 pt-1">
               {(['K1', 'K2'] as const).map((ch) => {
                 const on = Boolean(simState?.plcOutputs?.[ch]);
@@ -3377,116 +2712,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </div>
         )}
 
-        {(component.type === 'solenoid' ||
-          component.type === 'relay' ||
-          component.type === 'relay_contact_no' ||
-          component.type === 'relay_contact_nc') && (
-          <FieldRow
-            label={
-              component.type === 'solenoid'
-                ? 'Solenoid Tag'
-                : component.type === 'relay'
-                  ? 'Relay Coil Tag'
-                  : 'Controlled By Relay Tag'
-            }
-          >
-            <input
-              type="text"
-              value={String(props.tag ?? (component.type === 'solenoid' ? 'Y1' : 'K1'))}
-              placeholder={component.type === 'solenoid' ? 'Y1' : 'K1'}
-              onChange={(e) => onUpdateProperty(component.id, 'tag', e.target.value)}
-              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-            />
-          </FieldRow>
-        )}
-
-        {(component.type === 'lamp' ||
-          component.type === 'led_indicator' ||
-          component.type === 'solenoid' ||
-          component.type === 'relay') && (
-          <>
-            <NumberRow
-              label="Load Resistance (Ω)"
-              value={Number(
-                props.resistance ??
-                  (component.type === 'solenoid'
-                    ? 24
-                    : component.type === 'relay'
-                      ? 120
-                      : component.type === 'led_indicator'
-                        ? 220
-                        : 48)
-              )}
-              min={1}
-              max={10000}
-              step={1}
-              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
-            />
-            {(component.type === 'solenoid' || component.type === 'relay') && (() => {
-              const rCoil = Number(props.resistance ?? (component.type === 'solenoid' ? 24 : 120));
-              const indMh = Number(props.inductance_mh ?? (component.type === 'solenoid' ? 40 : 80));
-              const freqVal = Math.max(0, Number(props.frequency ?? 0));
-              const effFreq = freqVal > 0 ? freqVal : (simState?.freqHz ?? 0);
-              const { xlOhm, impedanceOhm } = computeInductiveImpedance(indMh, rCoil, effFreq);
-              return (
-                <>
-                  <div className="grid grid-cols-2 gap-2">
-                    <NumberRow
-                      label="Coil Inductance (mH)"
-                      value={indMh}
-                      min={0}
-                      max={5000}
-                      step={5}
-                      onChange={(v) => onUpdateProperty(component.id, 'inductance_mh', v)}
-                    />
-                    <NumberRow
-                      label="Frequency (Hz)"
-                      value={freqVal}
-                      min={0}
-                      max={10000}
-                      step={1}
-                      onChange={(v) => onUpdateProperty(component.id, 'frequency', v)}
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    {[0, 50, 60, 400].map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => onUpdateProperty(component.id, 'frequency', f)}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums border transition-colors ${
-                          freqVal === f
-                            ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent)]'
-                            : 'bg-[var(--fs-surface-alt)] text-[var(--fs-text-3)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)]'
-                        }`}
-                      >
-                        {f === 0 ? 'DC (0)' : `${f} Hz`}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--fs-text-3)] bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded px-2 py-1">
-                    <span>XL {xlOhm.toFixed(2)} Ω</span>
-                    <span>|Z| {impedanceOhm.toFixed(2)} Ω</span>
-                  </div>
-                </>
-              );
-            })()}
-            <FieldRow label="PLC Output Map">
-              <select
-                aria-label="Actuator PLC Output Map"
-                value={String(props.plc_output ?? '')}
-                onChange={(e) => onUpdateProperty(component.id, 'plc_output', e.target.value)}
-                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-              >
-                <option value="">Unassigned</option>
-                {PLC_DO_CHANNELS.map((pin) => (
-                  <option key={pin} value={pin}>
-                    {pin}
-                  </option>
-                ))}
-              </select>
-            </FieldRow>
-          </>
+        {(component.type === 'solenoid' || component.type === 'relay') && (
+          <NumberRow
+            label="Load Resistance (Ω)"
+            value={Number(props.resistance ?? (component.type === 'solenoid' ? 24 : 120))}
+            min={1}
+            max={10000}
+            step={1}
+            onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+          />
         )}
 
         {component.type === 'fuse' && (
@@ -3595,42 +2829,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {component.type === 'npn_transistor' && (
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <NumberRow
-                label="Vbe Turn-On (V)"
-                value={Number(props.vbe_on ?? 0.7)}
-                min={0.3}
-                max={2}
-                step={0.1}
-                onChange={(v) => onUpdateProperty(component.id, 'vbe_on', v)}
-              />
-              <NumberRow
-                label="Rce On (Ω)"
-                value={Number(props.r_on ?? 1.5)}
-                min={0.1}
-                max={100}
-                step={0.5}
-                onChange={(v) => onUpdateProperty(component.id, 'r_on', v)}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <NumberRow
-                label="Rbe Input (Ω)"
-                value={Number(props.r_be ?? 1000)}
-                min={100}
-                max={50000}
-                step={100}
-                onChange={(v) => onUpdateProperty(component.id, 'r_be', v)}
-              />
-              <NumberRow
-                label="Max Ic (A)"
-                value={Number(props.max_current_a ?? 2)}
-                min={0.1}
-                max={50}
-                step={0.5}
-                onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
-              />
-            </div>
+            <NumberRow
+              label="Max Ic (A)"
+              value={Number(props.max_current_a ?? 2)}
+              min={0.1}
+              max={50}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'max_current_a', v)}
+            />
             <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1 text-[11px] font-mono tabular-nums flex items-center justify-between">
               <span className="text-[var(--fs-text-3)]">Conduction</span>
               <span className={simState?.actuated ? 'text-emerald-400 font-semibold' : 'text-[var(--fs-text-3)]'}>
@@ -3642,24 +2848,6 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {component.type === 'nmos_fet' && (
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <NumberRow
-                label="Gate Threshold Vgs (V)"
-                value={Number(props.v_th ?? 2.0)}
-                min={0.8}
-                max={10}
-                step={0.2}
-                onChange={(v) => onUpdateProperty(component.id, 'v_th', v)}
-              />
-              <NumberRow
-                label="Rds(on) (Ω)"
-                value={Number(props.r_ds_on ?? 0.2)}
-                min={0.05}
-                max={20}
-                step={0.05}
-                onChange={(v) => onUpdateProperty(component.id, 'r_ds_on', v)}
-              />
-            </div>
             <NumberRow
               label="Max Drain Current Id (A)"
               value={Number(props.max_current_a ?? 10)}
@@ -3678,62 +2866,24 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         )}
 
         {component.type === 'optocoupler' && (
-          <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <NumberRow
-                label="LED Vf (V)"
-                value={Number(props.vf ?? 1.2)}
-                min={0.8}
-                max={3.5}
-                step={0.1}
-                onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
-              />
-              <NumberRow
-                label="LED Series R (Ω)"
-                value={Number(props.r_led ?? 100)}
-                min={20}
-                max={2000}
-                step={10}
-                onChange={(v) => onUpdateProperty(component.id, 'r_led', v)}
-              />
-            </div>
-            <NumberRow
-              label="Phototransistor Ron (Ω)"
-              value={Number(props.r_on ?? 2.0)}
-              min={0.2}
-              max={100}
-              step={0.5}
-              onChange={(v) => onUpdateProperty(component.id, 'r_on', v)}
-            />
-            <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1 text-[11px] font-mono tabular-nums flex items-center justify-between">
-              <span className="text-[var(--fs-text-3)]">Isolated Output</span>
-              <span className={simState?.actuated ? 'text-emerald-400 font-semibold' : 'text-[var(--fs-text-3)]'}>
-                {simState?.actuated ? 'COUPLED (ON)' : 'ISOLATED (OFF)'}
-              </span>
-            </div>
+          <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1 text-[11px] font-mono tabular-nums flex items-center justify-between">
+            <span className="text-[var(--fs-text-3)]">Isolated Output</span>
+            <span className={simState?.actuated ? 'text-emerald-400 font-semibold' : 'text-[var(--fs-text-3)]'}>
+              {simState?.actuated ? 'COUPLED (ON)' : 'ISOLATED (OFF)'}
+            </span>
           </div>
         )}
 
         {component.type === 'dc_motor' && (
           <div className="space-y-2">
-            <div className="grid grid-cols-2 gap-2">
-              <NumberRow
-                label="Armature R (Ω)"
-                value={Number(props.resistance ?? 12)}
-                min={0.5}
-                max={500}
-                step={1}
-                onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
-              />
-              <NumberRow
-                label="Rated Voltage (V)"
-                value={Number(props.rated_v ?? 12)}
-                min={1}
-                max={48}
-                step={1}
-                onChange={(v) => onUpdateProperty(component.id, 'rated_v', v)}
-              />
-            </div>
+            <NumberRow
+              label="Rated Voltage (V)"
+              value={Number(props.rated_v ?? 12)}
+              min={1}
+              max={48}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'rated_v', v)}
+            />
             <NumberRow
               label="No-Load Speed (RPM)"
               value={Number(props.max_rpm ?? 3000)}
@@ -3807,24 +2957,14 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <option value="sky">Ice Blue</option>
               </select>
             </FieldRow>
-            <div className="grid grid-cols-2 gap-2">
-              <NumberRow
-                label="Logic Threshold (V)"
-                value={Number(props.threshold_v ?? 2.0)}
-                min={0.8}
-                max={12}
-                step={0.2}
-                onChange={(v) => onUpdateProperty(component.id, 'threshold_v', v)}
-              />
-              <NumberRow
-                label="Preview Digit (-1=Pins)"
-                value={Number(props.manual_digit ?? -1)}
-                min={-1}
-                max={15}
-                step={1}
-                onChange={(v) => onUpdateProperty(component.id, 'manual_digit', v)}
-              />
-            </div>
+            <NumberRow
+              label="Preview Digit (-1=Pins)"
+              value={Number(props.manual_digit ?? -1)}
+              min={-1}
+              max={15}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'manual_digit', v)}
+            />
             <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-2 py-1.5 text-[11px] font-mono tabular-nums flex items-center justify-between">
               <span className="text-[var(--fs-text-3)]">Decoded BCD/Hex</span>
               <span className="text-red-300 font-semibold">
@@ -3855,7 +2995,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <input
                 type="text"
                 maxLength={16}
-                value={String(props.line1 ?? 'FluidSim Studio')}
+                value={String(props.line1 ?? 'RoboSim')}
                 onChange={(e) => onUpdateProperty(component.id, 'line1', e.target.value)}
                 className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               />
@@ -3873,433 +3013,505 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         )}
 
         {INTERACTIVE_SWITCH_TYPES.has(component.type) && (
+          <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
+            {component.type === 'estop_nc'
+              ? 'Normally-closed latching emergency stop. Use the button above or double-click on the canvas to press or twist-reset.'
+              : component.type === 'switch_push_nc'
+                ? 'Normally-closed pushbutton contact. Opens the circuit while actuated.'
+                : 'Manual electrical contact. Click the toggle button above or double-click on the canvas to change state.'}
+          </p>
+        )}
+
+        {/* Multisim Virtual Instruments, Analog ICs, SPICE Sources, Power Semis & Mixed-Signal ICs */}
+        {component.type === 'function_generator' && (
           <>
-            <FieldRow label="PLC Input Map">
+            <FieldRow label="Waveform">
               <select
-                aria-label="Switch PLC Input Map"
-                value={String(props.plc_input ?? '')}
-                onChange={(e) => onUpdateProperty(component.id, 'plc_input', e.target.value)}
-                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                value={String(props.waveform ?? 'sine')}
+                onChange={(e) => onUpdateProperty(component.id, 'waveform', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               >
-                <option value="">Auto ({component.type === 'estop_nc' ? 'I0.1' : 'I0.0'})</option>
-                {PLC_DI_CHANNELS.map((pin) => (
-                  <option key={pin} value={pin}>
-                    {pin}
-                  </option>
-                ))}
+                <option value="sine">Sine Wave</option>
+                <option value="square">Square Wave</option>
+                <option value="triangle">Triangle Wave</option>
+                <option value="sawtooth">Sawtooth Ramp</option>
               </select>
             </FieldRow>
-            <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
-              {component.type === 'estop_nc'
-                ? 'Normally-closed latching emergency stop. Use the button above or double-click on the canvas to press or twist-reset.'
-                : component.type === 'switch_push_nc'
-                  ? 'Normally-closed pushbutton contact. Opens the circuit while actuated.'
-                  : 'Manual electrical contact. Click the toggle button above or double-click on the canvas to change state.'}
-            </p>
+            <NumberRow
+              label="Frequency (Hz)"
+              value={Number(props.freq_hz ?? 2)}
+              min={0.1}
+              max={100000}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+            />
+            <NumberRow
+              label="Amplitude (Vpk)"
+              value={Number(props.amplitude_v ?? 5)}
+              min={0.1}
+              max={100}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'amplitude_v', v)}
+            />
+            <NumberRow
+              label="DC Offset (V)"
+              value={Number(props.offset_v ?? 0)}
+              min={-50}
+              max={50}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'offset_v', v)}
+            />
+            <NumberRow
+              label="Duty Cycle (%)"
+              value={Number(props.duty_pct ?? 50)}
+              min={5}
+              max={95}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'duty_pct', v)}
+            />
           </>
         )}
 
-        {/* Universal Motor, MCU, Sensor & Device ± Efficiency (η) Control */}
-        {(MOTOR_TYPES.has(component.type) ||
-          CYLINDER_TYPES.has(component.type) ||
-          PRESSURE_SOURCE_TYPES.has(component.type) ||
-          AC_SOURCE_TYPES.has(component.type) ||
-          MCU_TYPES.has(component.type) ||
-          INDUSTRIAL_SENSOR_TYPES.has(component.type) ||
-          component.type === 'dc_supply' ||
-          component.type === 'battery' ||
-          component.type === 'rail_24v' ||
-          component.type === 'current_source' ||
-          component.type === 'buck_converter' ||
-          component.type === 'ssr_module' ||
-          component.type === 'relay_module' ||
-          component.type === 'circuit_breaker' ||
-          component.type === 'lamp' ||
-          component.type === 'led_indicator' ||
-          component.type === 'buzzer' ||
-          component.type === 'solenoid' ||
-          component.type === 'relay' ||
-          component.type === 'resistor' ||
-          component.type === 'potentiometer' ||
-          component.type === 'capacitor' ||
-          component.type === 'inductor' ||
-          DIODE_TYPES.has(component.type) ||
-          SEMICONDUCTOR_TYPES.has(component.type) ||
-          component.type === 'dc_motor' ||
-          component.type === 'servo_motor' ||
-          component.type === 'bridge_rectifier' ||
-          component.type === 'transformer') && (() => {
-          const fallbackMotorEff =
-            props.vol_eff !== undefined || props.mech_eff !== undefined
-              ? Math.round(Number(props.vol_eff ?? 0.92) * Number(props.mech_eff ?? 0.9) * 100)
-              : 85;
-          const defaultNominal = MOTOR_TYPES.has(component.type)
-            ? fallbackMotorEff
-            : MCU_TYPES.has(component.type)
-              ? 90
-              : INDUSTRIAL_SENSOR_TYPES.has(component.type)
-                ? 94
-                : def?.defaults.efficiency ?? 90;
-          const currentEff = Math.max(
-            10,
-            Math.min(100, Math.round(Number(props.efficiency ?? defaultNominal)))
-          );
-          const currentBias = clampNumber(
-            Number(props.efficiency_bias ?? 0),
-            EFFICIENCY_BIAS_MIN_PCT,
-            EFFICIENCY_BIAS_MAX_PCT
-          );
-          const currentTol = clampNumber(
-            Number(props.efficiency_tolerance ?? 0),
-            0,
-            EFFICIENCY_TOLERANCE_MAX_PCT
-          );
-          const liveEff = simState?.efficiencyPct;
-          const liveDelta = simState?.efficiencyDeltaPct;
-          const applyEfficiency = (nextEff: number) => {
-            const clamped = Math.max(10, Math.min(100, Math.round(nextEff)));
-            if (MOTOR_TYPES.has(component.type)) {
-              const factor = Number(Math.sqrt(clamped / 100).toFixed(3));
-              onUpdateProperties(component.id, {
-                efficiency: clamped,
-                vol_eff: factor,
-                mech_eff: factor,
-              });
-            } else if (PRESSURE_SOURCE_TYPES.has(component.type)) {
-              onUpdateProperties(component.id, {
-                efficiency: clamped,
-                volumetric_efficiency: Number((clamped / 100).toFixed(3)),
-              });
-            } else {
-              onUpdateProperty(component.id, 'efficiency', clamped);
-            }
-          };
-          return (
-            <div className="pt-2 mt-2 border-t border-[var(--fs-border)] space-y-2">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-[var(--fs-accent-text)]">Device Efficiency (±η)</span>
-                <div className="flex items-center gap-1.5 font-mono tabular-nums">
-                  {liveDelta !== undefined && Math.abs(liveDelta) >= 0.05 && (
-                    <span
-                      className={`px-1 py-0.25 rounded text-[10px] font-semibold border ${
-                        liveDelta < 0
-                          ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                          : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                      }`}
-                    >
-                      Δ {liveDelta >= 0 ? '+' : ''}{liveDelta.toFixed(1)}%
-                    </span>
-                  )}
-                  <span className="font-semibold text-[var(--fs-text-1)]">
-                    {liveEff !== undefined ? `${liveEff.toFixed(1)}%` : `${currentEff}%`}
-                  </span>
-                </div>
+        {component.type === 'oscilloscope_2ch' && (
+          <>
+            <NumberRow
+              label="Timebase (ms/div)"
+              value={Number(props.timebase_ms ?? 10)}
+              min={0.1}
+              max={1000}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'timebase_ms', v)}
+            />
+            <NumberRow
+              label="CH1 Scale (V/div)"
+              value={Number(props.ch1_scale_v ?? 5)}
+              min={0.1}
+              max={100}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'ch1_scale_v', v)}
+            />
+            <NumberRow
+              label="CH2 Scale (V/div)"
+              value={Number(props.ch2_scale_v ?? 5)}
+              min={0.1}
+              max={100}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'ch2_scale_v', v)}
+            />
+            <NumberRow
+              label="Trigger Level (V)"
+              value={Number(props.trig_level_v ?? 1)}
+              min={-50}
+              max={50}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'trig_level_v', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'bode_plotter' && (
+          <>
+            <FieldRow label="Plot Mode">
+              <select
+                value={String(props.mode ?? 'magnitude')}
+                onChange={(e) => onUpdateProperty(component.id, 'mode', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="magnitude">Magnitude (dB)</option>
+                <option value="phase">Phase (deg)</option>
+              </select>
+            </FieldRow>
+            <NumberRow
+              label="Start Freq (Hz)"
+              value={Number(props.f_start_hz ?? 1)}
+              min={0.1}
+              max={100000}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'f_start_hz', v)}
+            />
+            <NumberRow
+              label="Stop Freq (Hz)"
+              value={Number(props.f_stop_hz ?? 100000)}
+              min={1}
+              max={10000000}
+              step={100}
+              onChange={(v) => onUpdateProperty(component.id, 'f_stop_hz', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'logic_analyzer' && (
+          <NumberRow
+            label="Logic Threshold (V)"
+            value={Number(props.threshold_v ?? 2.0)}
+            min={0.5}
+            max={12}
+            step={0.1}
+            onChange={(v) => onUpdateProperty(component.id, 'threshold_v', v)}
+          />
+        )}
+
+        {component.type === 'word_generator' && (
+          <>
+            <FieldRow label="Pattern Mode">
+              <select
+                value={String(props.mode ?? 'counter')}
+                onChange={(e) => onUpdateProperty(component.id, 'mode', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="counter">Up Counter (0..F)</option>
+                <option value="shift">Shift Ring</option>
+                <option value="static">Static Hex Word</option>
+              </select>
+            </FieldRow>
+            <FieldRow label="Hex Word (0–F)">
+              <input
+                type="text"
+                maxLength={2}
+                value={String(props.pattern_hex ?? 'A')}
+                onChange={(e) =>
+                  onUpdateProperty(component.id, 'pattern_hex', e.target.value.toUpperCase())
+                }
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </FieldRow>
+            <NumberRow
+              label="Clock Rate (Hz)"
+              value={Number(props.freq_hz ?? 1)}
+              min={0.1}
+              max={1000}
+              step={0.5}
+              onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+            />
+            <NumberRow
+              label="Logic HIGH (V)"
+              value={Number(props.voltage ?? 5)}
+              min={1.8}
+              max={24}
+              step={0.1}
+              onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'frequency_counter' && (
+          <NumberRow
+            label="Trigger Level (V)"
+            value={Number(props.trigger_v ?? 0.5)}
+            min={-20}
+            max={20}
+            step={0.1}
+            onChange={(v) => onUpdateProperty(component.id, 'trigger_v', v)}
+          />
+        )}
+
+        {(component.type === 'voltage_probe' || component.type === 'current_probe') && (
+          <FieldRow label="Probe Tag">
+            <input
+              type="text"
+              maxLength={8}
+              value={String(props.label ?? (component.type === 'voltage_probe' ? 'V1' : 'I1'))}
+              onChange={(e) => onUpdateProperty(component.id, 'label', e.target.value)}
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+            />
+          </FieldRow>
+        )}
+
+        {component.type === 'opamp_741' && (
+          <>
+            <FieldRow label="Topology Mode">
+              <select
+                value={String(props.mode ?? 'amplifier')}
+                onChange={(e) => onUpdateProperty(component.id, 'mode', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="amplifier">Differential Amplifier</option>
+                <option value="follower">Unity Voltage Follower</option>
+                <option value="comparator">Open-Loop Comparator</option>
+              </select>
+            </FieldRow>
+            <NumberRow
+              label="Closed-Loop Gain (V/V)"
+              value={Number(props.gain ?? 10)}
+              min={0.1}
+              max={10000}
+              step={1}
+              onChange={(v) => onUpdateProperty(component.id, 'gain', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'comparator_lm339' && (
+          <NumberRow
+            label="Hysteresis (V)"
+            value={Number(props.hysteresis_v ?? 0.05)}
+            min={0}
+            max={2}
+            step={0.01}
+            onChange={(v) => onUpdateProperty(component.id, 'hysteresis_v', v)}
+          />
+        )}
+
+        {component.type === 'inst_amp_ina128' && (
+          <>
+            <NumberRow
+              label="Gain Resistor Rg (Ω)"
+              value={Number(props.rg_ohm ?? 5000)}
+              min={50}
+              max={500000}
+              step={100}
+              onChange={(v) => onUpdateProperty(component.id, 'rg_ohm', v)}
+            />
+            <div className="text-[11px] font-mono text-[var(--fs-text-4)]">
+              Computed Gain G = 1 + 50kΩ/Rg = {(1 + 50000 / Math.max(50, Number(props.rg_ohm ?? 5000))).toFixed(2)}×
+            </div>
+          </>
+        )}
+
+        {component.type === 'vcvs_source' && (
+          <NumberRow
+            label="Voltage Gain E (V/V)"
+            value={Number(props.gain ?? 2.0)}
+            min={-1000}
+            max={1000}
+            step={0.5}
+            onChange={(v) => onUpdateProperty(component.id, 'gain', v)}
+          />
+        )}
+
+        {component.type === 'vccs_source' && (
+          <NumberRow
+            label="Transconductance gm (S)"
+            value={Number(props.gm ?? 0.01)}
+            min={0.0001}
+            max={10}
+            step={0.005}
+            onChange={(v) => onUpdateProperty(component.id, 'gm', v)}
+          />
+        )}
+
+        {component.type === 'ccvs_source' && (
+          <NumberRow
+            label="Transresistance Rm (Ω)"
+            value={Number(props.rm ?? 100)}
+            min={0.1}
+            max={100000}
+            step={10}
+            onChange={(v) => onUpdateProperty(component.id, 'rm', v)}
+          />
+        )}
+
+        {component.type === 'cccs_source' && (
+          <NumberRow
+            label="Current Gain F (A/A)"
+            value={Number(props.gain ?? 5.0)}
+            min={0.1}
+            max={1000}
+            step={0.5}
+            onChange={(v) => onUpdateProperty(component.id, 'gain', v)}
+          />
+        )}
+
+        {component.type === 'crystal_osc' && (
+          <>
+            <NumberRow
+              label="Frequency (Hz)"
+              value={Number(props.freq_hz ?? 1000)}
+              min={1}
+              max={100000000}
+              step={100}
+              onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+            />
+            <NumberRow
+              label="Output Amplitude (V)"
+              value={Number(props.voltage ?? 5)}
+              min={1.8}
+              max={15}
+              step={0.1}
+              onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'cap_electrolytic' && (
+          <>
+            <NumberRow
+              label="Capacitance (µF)"
+              value={Number(props.capacitance_uf ?? 470)}
+              min={1}
+              max={100000}
+              step={10}
+              onChange={(v) => onUpdateProperty(component.id, 'capacitance_uf', v)}
+            />
+            <NumberRow
+              label="Voltage Rating (V)"
+              value={Number(props.voltage_rating ?? 50)}
+              min={6.3}
+              max={450}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'voltage_rating', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'cap_variable' && (
+          <>
+            <NumberRow
+              label="Max Capacitance (µF)"
+              value={Number(props.capacitance_uf ?? 100)}
+              min={0.1}
+              max={10000}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'capacitance_uf', v)}
+            />
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[var(--fs-text-2)]">Tuning Rotor</span>
+                <span className="font-mono tabular-nums text-[var(--fs-accent-text)]">
+                  {Math.round(Number(props.position_pct ?? 50))}%
+                </span>
               </div>
+              <input
+                type="range"
+                min={5}
+                max={100}
+                step={5}
+                value={Number(props.position_pct ?? 50)}
+                onChange={(e) => onUpdateProperty(component.id, 'position_pct', Number(e.target.value))}
+                className="w-full accent-sky-500 cursor-pointer"
+              />
+            </div>
+          </>
+        )}
 
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  aria-label="Device Efficiency (%)"
-                  min={10}
-                  max={100}
-                  step={1}
-                  value={currentEff}
-                  onChange={(e) => applyEfficiency(Number(e.target.value))}
-                  className="flex-1 accent-emerald-500 cursor-pointer"
-                />
-                <input
-                  type="number"
-                  aria-label="Efficiency Percentage"
-                  min={10}
-                  max={100}
-                  step={1}
-                  value={currentEff}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    if (Number.isFinite(n) && n >= 10 && n <= 100) applyEfficiency(n);
-                  }}
-                  className="w-14 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                />
-              </div>
+        {component.type === 'transformer_ct' && (
+          <NumberRow
+            label="Turns Ratio (Ns/Np)"
+            value={Number(props.turns_ratio ?? 0.1)}
+            min={0.01}
+            max={10}
+            step={0.05}
+            onChange={(v) => onUpdateProperty(component.id, 'turns_ratio', v)}
+          />
+        )}
 
-              {/* ± Calibration Bias Trim & Random Variance */}
-              <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2 space-y-1.5">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="text-[var(--fs-text-3)] font-medium">± Calibration Trim</span>
-                  <span
-                    className={`font-mono tabular-nums font-semibold ${
-                      currentBias < 0
-                        ? 'text-amber-300'
-                        : currentBias > 0
-                          ? 'text-emerald-300'
-                          : 'text-[var(--fs-text-2)]'
-                    }`}
-                  >
-                    {currentBias >= 0 ? '+' : ''}{currentBias.toFixed(1)}%
-                  </span>
-                </div>
-                <div className="grid grid-cols-5 gap-1">
-                  {([-5, -1, 0, 1, 5] as const).map((stepDelta) => (
-                    <button
-                      key={stepDelta}
-                      type="button"
-                      onClick={() => {
-                        const next = stepDelta === 0 ? 0 : adjustEfficiencyBias(currentBias, stepDelta);
-                        onUpdateProperty(component.id, 'efficiency_bias', next);
-                      }}
-                      className={`py-0.5 rounded text-[10px] font-mono tabular-nums border transition-colors cursor-pointer ${
-                        stepDelta === 0 && currentBias === 0
-                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] text-[var(--fs-accent-text)]'
-                          : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
-                      }`}
-                    >
-                      {stepDelta === 0 ? '0%' : stepDelta > 0 ? `+${stepDelta}%` : `${stepDelta}%`}
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="range"
-                  aria-label="Efficiency Calibration Bias (%)"
-                  min={EFFICIENCY_BIAS_MIN_PCT}
-                  max={EFFICIENCY_BIAS_MAX_PCT}
-                  step={0.5}
-                  value={currentBias}
-                  onChange={(e) => onUpdateProperty(component.id, 'efficiency_bias', Number(e.target.value))}
-                  className="w-full accent-sky-500 cursor-pointer"
-                />
+        {(component.type === 'adc_8bit' || component.type === 'dac_4bit') && (
+          <NumberRow
+            label="Reference Vref (V)"
+            value={Number(props.vref_v ?? 5.0)}
+            min={1.0}
+            max={24}
+            step={0.5}
+            onChange={(v) => onUpdateProperty(component.id, 'vref_v', v)}
+          />
+        )}
 
-                <div className="flex items-center justify-between text-[10px] pt-0.5">
-                  <span className="text-[var(--fs-text-3)] font-medium">± Real-Life Tolerance</span>
-                  <span className="font-mono tabular-nums text-[var(--fs-text-1)]">±{currentTol.toFixed(1)}%</span>
-                </div>
-                <input
-                  type="range"
-                  aria-label="Device Efficiency Tolerance (±%)"
-                  min={0}
-                  max={EFFICIENCY_TOLERANCE_MAX_PCT}
-                  step={0.5}
-                  value={currentTol}
-                  onChange={(e) => onUpdateProperty(component.id, 'efficiency_tolerance', Number(e.target.value))}
-                  className="w-full accent-amber-500 cursor-pointer"
-                />
-              </div>
+        {(component.type === 'bcd_7seg_decoder' ||
+          component.type === 'adder_4bit' ||
+          component.type === 'demux_1_4' ||
+          component.type === 'shift_reg_4bit') && (
+          <NumberRow
+            label="Logic Supply (V)"
+            value={Number(props.voltage ?? 5)}
+            min={1.8}
+            max={15}
+            step={0.1}
+            onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
+          />
+        )}
 
-              {simState && (simState.inputPowerW !== undefined || simState.outputPowerW !== undefined) && (
-                <div className="grid grid-cols-3 gap-1 text-[10px] font-mono tabular-nums bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded p-1.5">
-                  <div>
-                    <div className="text-[var(--fs-text-4)]">IN</div>
-                    <div className="text-[var(--fs-text-1)]">{(simState.inputPowerW ?? 0).toFixed(1)}W</div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--fs-text-4)]">OUT</div>
-                    <div className="text-emerald-400">{(simState.outputPowerW ?? 0).toFixed(1)}W</div>
-                  </div>
-                  <div>
-                    <div className="text-[var(--fs-text-4)]">LOSS</div>
-                    <div className="text-amber-400">{(simState.lossW ?? 0).toFixed(1)}W</div>
-                  </div>
-                </div>
+        </div>
+      </CollapsibleSection>
+
+      {/* Physics & Calibration (±η) */}
+      {hasPhysics && (
+        <CollapsibleSection
+          title="Physics"
+          open={expandedSections.physics}
+          onToggle={() => toggleSection('physics')}
+          testId="prop-section-physics"
+        >
+          <PhysicsSection
+            component={component}
+            def={def}
+            simState={simState}
+            onUpdateProperty={onUpdateProperty}
+            onUpdateProperties={onUpdateProperties}
+          />
+        </CollapsibleSection>
+      )}
+
+      {/* PLC Tags & Channel Mapping */}
+      {hasPlcTags && (
+        <CollapsibleSection
+          title="PLC Tags"
+          badge={plcSummaryBadge}
+          open={expandedSections.plc_tags}
+          onToggle={() => toggleSection('plc_tags')}
+          testId="prop-section-plc-tags"
+        >
+          <PlcTagsSection
+            component={component}
+            simState={simState}
+            onUpdateProperty={onUpdateProperty}
+          />
+        </CollapsibleSection>
+      )}
+
+      {/* Diagnostics & Fault Simulation */}
+      {hasDiagnostics && activeFaultMeta && (
+        <CollapsibleSection
+          title="Diagnostics"
+          badge={activeFault !== 'none' ? 'Fault Active' : undefined}
+          badgeTone={activeFault !== 'none' ? 'danger' : 'muted'}
+          open={expandedSections.diagnostics}
+          onToggle={() => toggleSection('diagnostics')}
+          testId="prop-section-diagnostics"
+        >
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-[var(--fs-text-1)]">
+                Diagnostic Fault Simulation
+              </span>
+              {activeFault !== 'none' && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateProperty(component.id, 'fault_mode', 'none')}
+                  className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/15 text-red-300 hover:bg-red-500/25 cursor-pointer"
+                >
+                  Clear Fault
+                </button>
               )}
             </div>
-          );
-        })()}
-
-        {(() => {
-          const faultOptions = getAvailableFaultsForComponent(component.type);
-          if (faultOptions.length === 0) {
-            const hasParams =
-              PRESSURE_SOURCE_TYPES.has(component.type) ||
-              CYLINDER_TYPES.has(component.type) ||
-              MOTOR_TYPES.has(component.type) ||
-              GAUGE_TYPES.has(component.type) ||
-              METER_TYPES.has(component.type) ||
-              PASSIVE_TYPES.has(component.type) ||
-              AC_SOURCE_TYPES.has(component.type) ||
-              INTERACTIVE_SWITCH_TYPES.has(component.type) ||
-              LIMIT_SWITCH_TYPES.has(component.type) ||
-              INDUSTRIAL_SENSOR_TYPES.has(component.type) ||
-              DIRECTIONAL_VALVE_TYPES.has(component.type) ||
-              TIME_DELAY_VALVE_TYPES.has(component.type) ||
-              MCU_TYPES.has(component.type) ||
-              component.type === 'relief_valve' ||
-              component.type === 'sequence_valve' ||
-              component.type === 'pressure_reducer' ||
-              component.type === 'air_service_unit' ||
-              component.type === 'check_valve' ||
-              component.type === 'pilot_check_valve' ||
-              component.type === 'tank' ||
-              component.type === 'throttle' ||
-              component.type === 'one_way_flow_control' ||
-              component.type === 'accumulator' ||
-              component.type === 'dc_supply' ||
-              component.type === 'battery' ||
-              component.type === 'rail_24v' ||
-              component.type === 'current_source' ||
-              component.type === 'lamp' ||
-              component.type === 'led_indicator' ||
-              component.type === 'buzzer' ||
-              component.type === 'solenoid' ||
-              component.type === 'relay' ||
-              component.type === 'relay_module' ||
-              component.type === 'relay_contact_no' ||
-              component.type === 'relay_contact_nc' ||
-              component.type === 'fuse' ||
-              component.type === 'circuit_breaker' ||
-              component.type === 'buck_converter' ||
-              component.type === 'ssr_module' ||
-              PROTEUS_COMPONENT_TYPES.has(component.type) ||
-              component.type === 'timer' ||
-              component.type === 'plc' ||
-              component.type === 'plc_8i8o';
-            if (!hasParams) {
-              return (
-                <p className="text-xs text-[var(--fs-text-4)]">
-                  No configurable parameters for this component.
-                </p>
-              );
-            }
-            return null;
-          }
-
-          const activeFault: ComponentFaultMode = getComponentFaultMode(component);
-          const activeMeta = faultOptions.find((o) => o.id === activeFault) ?? faultOptions[0];
-          return (
-            <div className="pt-2.5 mt-2.5 border-t border-[var(--fs-border)] space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-[var(--fs-text-1)]">
-                  Diagnostic Fault Simulation
-                </span>
-                {activeFault !== 'none' && (
-                  <button
-                    type="button"
-                    onClick={() => onUpdateProperty(component.id, 'fault_mode', 'none')}
-                    className="text-[10px] font-medium px-1.5 py-0.5 rounded border border-red-500/40 bg-red-500/15 text-red-300 hover:bg-red-500/25 cursor-pointer"
-                  >
-                    Clear Fault
-                  </button>
-                )}
-              </div>
-              <select
-                aria-label="Diagnostic Fault Simulation"
-                value={activeFault}
-                onChange={(e) => onUpdateProperty(component.id, 'fault_mode', e.target.value)}
-                className={`w-full bg-[var(--fs-input)] border rounded px-2 py-1.5 text-xs focus:outline-none ${
-                  activeFault !== 'none'
-                    ? 'border-red-500/70 text-red-200 focus:border-red-400'
-                    : 'border-[var(--fs-border-strong)] text-[var(--fs-text-1)] focus:border-[var(--fs-accent)]'
-                }`}
-              >
-                {faultOptions.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              <p
-                className={`text-[11px] leading-snug ${
-                  activeFault !== 'none' ? 'text-amber-300' : 'text-[var(--fs-text-4)]'
-                }`}
-              >
-                {activeMeta.description}
-              </p>
-            </div>
-          );
-        })()}
-      </div>
+            <select
+              aria-label="Diagnostic Fault Simulation"
+              value={activeFault}
+              onChange={(e) => onUpdateProperty(component.id, 'fault_mode', e.target.value)}
+              className={`w-full bg-[var(--fs-input)] border rounded px-2 py-1.5 text-xs focus:outline-none ${
+                activeFault !== 'none'
+                  ? 'border-red-500/70 text-red-200 focus:border-red-400'
+                  : 'border-[var(--fs-border-strong)] text-[var(--fs-text-1)] focus:border-[var(--fs-accent)]'
+              }`}
+            >
+              {faultOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <p
+              className={`text-[11px] leading-snug ${
+                activeFault !== 'none' ? 'text-amber-300' : 'text-[var(--fs-text-4)]'
+              }`}
+            >
+              {activeFaultMeta.description}
+            </p>
+          </div>
+        </CollapsibleSection>
+      )}
     </div>
   );
 };
-
-const FieldRow: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <label className="block space-y-1">
-    <span className="text-[11px] text-[var(--fs-text-3)]">{label}</span>
-    {children}
-  </label>
-);
-
-const NumberRow: React.FC<{
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  compact?: boolean;
-  onChange: (v: number) => void;
-}> = ({ label, value, min, max, step = 1, compact = false, onChange }) => {
-  const [draft, setDraft] = useState(String(value));
-  const [focused, setFocused] = useState(false);
-
-  useEffect(() => {
-    if (!focused) {
-      setDraft(String(value));
-    }
-  }, [value, focused]);
-
-  return (
-    <FieldRow label={label}>
-      <input
-        type="number"
-        value={focused ? draft : String(value)}
-        min={min}
-        max={max}
-        step={step}
-        onFocus={() => {
-          setFocused(true);
-          setDraft(String(value));
-        }}
-        onBlur={() => {
-          setFocused(false);
-          const trimmed = draft.trim();
-          if (trimmed === '' || trimmed === '-') {
-            setDraft(String(value));
-            return;
-          }
-          const parsed = Number(trimmed);
-          if (!Number.isNaN(parsed)) {
-            onChange(Math.min(max, Math.max(min, parsed)));
-          } else {
-            setDraft(String(value));
-          }
-        }}
-        onChange={(e) => {
-          const next = e.target.value;
-          setDraft(next);
-          if (next.trim() === '' || next === '-') return;
-          const parsed = Number(next);
-          if (!Number.isNaN(parsed)) {
-            onChange(parsed);
-          }
-        }}
-        className={`w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded ${
-          compact ? 'px-1.5' : 'px-2'
-        } py-1 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]`}
-      />
-    </FieldRow>
-  );
-};
-
-const CheckboxRow: React.FC<{
-  label: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
-}> = ({ label, checked, onChange }) => (
-  <label className="flex items-center justify-between py-1 cursor-pointer">
-    <span className="text-xs text-[var(--fs-text-2)]">{label}</span>
-    <input
-      type="checkbox"
-      checked={checked}
-      onChange={(e) => onChange(e.target.checked)}
-      className="w-4 h-4 accent-sky-500 rounded cursor-pointer"
-    />
-  </label>
-);
-
-const LiveRow: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="flex items-center justify-between">
-    <span className="text-[var(--fs-text-3)]">{label}</span>
-    <span className="font-mono tabular-nums font-medium text-[var(--fs-text-1)]">{value}</span>
-  </div>
-);
 
 const WireColorControl: React.FC<{
   label?: string;

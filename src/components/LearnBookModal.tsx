@@ -72,7 +72,7 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
     >
       <div
         role="dialog"
-        aria-label="FluidSim Studio Handbook"
+        aria-label="RoboSim Handbook"
         className="w-full max-w-5xl h-[88vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -84,7 +84,7 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[var(--fs-text-1)] truncate">
-                FluidSim Studio Handbook — Engineering &amp; Platform Guide
+                RoboSim Handbook — From Simulation to Creation
               </h2>
               <p className="text-[11px] text-[var(--fs-text-3)] truncate">
                 A structured manual covering every solver, instrument, controller, and workflow inside the platform

@@ -63,7 +63,14 @@ interface SymbolLibraryPanelProps {
   onToggleFavoriteSymbol?: (symbolId: string) => void;
 }
 
-type MasterSubsystem = 'all' | 'electrical' | 'sensors' | 'digital' | 'pneumatic' | 'hydraulic';
+type MasterSubsystem =
+  | 'all'
+  | 'instruments'
+  | 'electrical'
+  | 'sensors'
+  | 'digital'
+  | 'pneumatic'
+  | 'hydraulic';
 
 const TOOLS: Array<{
   id: ToolId;
@@ -76,11 +83,12 @@ const TOOLS: Array<{
   { id: 'wire', label: 'Wire', shortcut: 'W', tip: 'Click two ports to route a wire', Icon: GitBranch },
   { id: 'place', label: 'Place', shortcut: 'P', tip: 'Click canvas to place chosen symbol', Icon: PlusSquare },
   { id: 'delete', label: 'Delete', shortcut: 'X', tip: 'Click any component or wire to remove', Icon: Trash2 },
-  { id: 'toggle', label: 'Actuate', shortcut: 'A', tip: 'Click a directional valve, switch, or sensor to toggle', Icon: Zap },
+  { id: 'toggle', label: 'Actuate', shortcut: 'A', tip: 'Click a valve, switch, or source to toggle', Icon: Zap },
 ];
 
 const MASTER_SUBSYSTEM_TABS: Array<{ id: MasterSubsystem; label: string }> = [
-  { id: 'all', label: 'Grouped' },
+  { id: 'all', label: 'All' },
+  { id: 'instruments', label: 'Instruments' },
   { id: 'electrical', label: 'Elec' },
   { id: 'sensors', label: 'Sensors' },
   { id: 'digital', label: 'PLC / MCU' },
@@ -91,9 +99,9 @@ const MASTER_SUBSYSTEM_TABS: Array<{ id: MasterSubsystem; label: string }> = [
 const DOMAIN_TITLES: Record<DomainMode, string> = {
   hydraulic: 'Hydraulic System',
   pneumatic: 'Pneumatic System',
-  electrical: 'Electrical & Electronics',
+  electrical: 'Electronics',
   digital: 'PLC, MCU & Digital Logic',
-  all: 'Master · All Systems',
+  all: 'All Systems',
 };
 
 const MASTER_GROUPS: Array<{
@@ -102,9 +110,15 @@ const MASTER_GROUPS: Array<{
   match: (s: SymbolDefinition) => boolean;
 }> = [
   {
+    id: 'instruments',
+    title: 'Virtual Instruments',
+    match: (s) => s.category === 'Instruments',
+  },
+  {
     id: 'electrical',
-    title: 'Electrical & Power',
-    match: (s) => s.domain === 'electrical' && s.category !== 'Sensors',
+    title: 'Electrical & Analog ICs',
+    match: (s) =>
+      s.domain === 'electrical' && s.category !== 'Sensors' && s.category !== 'Instruments',
   },
   {
     id: 'sensors',
@@ -151,6 +165,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [masterSubsystem, setMasterSubsystem] = useState<MasterSubsystem>('all');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
+    instruments: true,
     electrical: true,
     sensors: false,
     digital: false,
@@ -654,6 +669,9 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             );
           })}
         </div>
+        <p className="mt-2 text-[11px] text-[var(--fs-text-4)] truncate">
+          {TOOLS.find((t) => t.id === activeTool)?.tip}
+        </p>
       </div>
 
       {/* Mode-Scoped Symbol Library Header + Search */}
@@ -709,17 +727,10 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
+            data-testid="symbol-library-search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder={
-              activeDomain === 'hydraulic'
-                ? 'Search pumps, valves, cylinders...'
-                : activeDomain === 'pneumatic'
-                  ? 'Search air supply, 5/2, cylinders...'
-                  : activeDomain === 'electrical'
-                    ? 'Search power, IR/PIR, MCU, PLC...'
-                    : 'Search inside all systems...'
-            }
+            placeholder="Search by name or type..."
             aria-label="Search symbols"
             className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
           />
@@ -735,63 +746,65 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           )}
         </div>
 
-        {/* Custom Tag Filter Bar — search/filter components by user-assigned tags */}
-        <div className="space-y-1.5">
-          <div className="relative">
-            <Tag className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={tagFilter}
-              onChange={(e) => setTagFilter(e.target.value)}
-              placeholder="Filter by custom tag..."
-              aria-label="Filter components by tag"
-              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
-            />
-            {tagFilter && (
-              <button
-                type="button"
-                onClick={() => setTagFilter('')}
-                aria-label="Clear tag filter"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
+        {/* Custom Tag Filter Bar — shown only when components have custom tags or tag filter is active */}
+        {(availableCustomTags.length > 0 || tagFilter.length > 0) && (
+          <div className="space-y-1.5">
+            <div className="relative">
+              <Tag className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={tagFilter}
+                onChange={(e) => setTagFilter(e.target.value)}
+                placeholder="Filter by custom tag..."
+                aria-label="Filter components by tag"
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+              {tagFilter && (
+                <button
+                  type="button"
+                  onClick={() => setTagFilter('')}
+                  aria-label="Clear tag filter"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            {availableCustomTags.length > 0 && (
+              <div
+                role="group"
+                aria-label="Custom tag filters"
+                className="flex flex-wrap gap-1"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                {availableCustomTags.map(({ tag, count }) => {
+                  const active = activeTagQuery.toLowerCase() === tag.toLowerCase();
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setTagFilter(active ? '' : tag)}
+                      className={`px-2 py-0.5 text-[10.5px] font-mono rounded transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[var(--fs-accent)] text-white font-medium'
+                          : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
+                      }`}
+                    >
+                      {tag} ({count})
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
-          {availableCustomTags.length > 0 && (
-            <div
-              role="group"
-              aria-label="Custom tag filters"
-              className="flex flex-wrap gap-1"
-            >
-              {availableCustomTags.map(({ tag, count }) => {
-                const active = activeTagQuery.toLowerCase() === tag.toLowerCase();
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setTagFilter(active ? '' : tag)}
-                    className={`px-2 py-0.5 text-[10.5px] font-mono rounded transition-colors cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'bg-[var(--fs-accent)] text-white font-medium'
-                        : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
-                    }`}
-                  >
-                    {tag} ({count})
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        )}
 
         {/* Subsystem Filter Bar — ONLY shown in Master (All Systems) mode so single-domain modes stay clean */}
         {isMasterMode && (
           <div
             role="group"
             aria-label="Master subsystem filter"
-            className="grid grid-cols-3 gap-1 p-0.5 bg-[var(--fs-input)] rounded-md border border-[var(--fs-border)]"
+            className="flex flex-wrap gap-1 p-1 bg-[var(--fs-input)] rounded-md border border-[var(--fs-border)]"
           >
             {MASTER_SUBSYSTEM_TABS.map((tab) => {
               const active = masterSubsystem === tab.id;
@@ -804,7 +817,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
                     setMasterSubsystem(tab.id);
                     setSelectedCategory('All');
                   }}
-                  className={`py-1 px-1.5 text-[11px] font-medium rounded transition-colors truncate cursor-pointer ${
+                  className={`py-0.5 px-2 text-[11px] font-medium rounded transition-colors truncate cursor-pointer ${
                     active
                       ? 'bg-[var(--fs-accent)] text-white'
                       : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'

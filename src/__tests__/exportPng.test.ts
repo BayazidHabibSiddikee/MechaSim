@@ -125,11 +125,15 @@ describe('CircuitCanvas Export to PNG & Header Integration', () => {
     expect(html).toContain('top-14 lg:top-3');
   });
 
-  it('renders App with both active circuit header and CircuitCanvas Export to PNG button cleanly', () => {
+  it('renders App with RoboSim branding, motto, Electronics mode label, and CircuitCanvas Export to PNG button cleanly', () => {
     installMockWindow();
     const html = renderToStaticMarkup(React.createElement(App));
 
-    expect(html).toContain('FluidSim Studio');
+    expect(html).toContain('RoboSim');
+    expect(html).toContain('From Simulation to Creation');
+    expect(html).toContain('>Electronics</option>');
+    expect(html).not.toContain('Electronics / Multisim');
+    expect(html).not.toContain('Electronics &amp; Multisim');
     expect(html).toContain('Examples');
     expect(html).toContain('data-testid="circuit-canvas"');
     expect(html).toContain('data-testid="circuit-canvas-header"');

@@ -99,6 +99,34 @@ describe('Drag-and-Drop Symbol Placement & Canvas Rotation', () => {
     const appHtml = renderToStaticMarkup(React.createElement(App));
     expect(appHtml).toContain('data-testid="circuit-canvas"');
     expect(appHtml).toContain('Drag to canvas');
+    expect(appHtml).toContain('data-testid="symbol-library-search"');
+    expect(appHtml).toContain('Search by name or type...');
+    expect(appHtml).toContain('data-testid="header-fit-view-btn"');
+    expect(appHtml).toContain('data-testid="canvas-fit-view-btn"');
+    expect(appHtml).toContain('data-testid="header-more-menu-btn"');
+    expect(appHtml).toContain('data-testid="status-bar-clock"');
+    expect(appHtml).toMatch(/data-testid="status-bar-clock"[^>]*>\d{2}:\d{2}:\d{2}<\/time>/);
+  });
+
+  it('renders unified search bar, starred favorites filter, and concise tool hint in SymbolLibraryPanel', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(SymbolLibraryPanel, {
+        activeTool: 'wire',
+        onSelectTool: () => {},
+        activeSymbolId: 'gear_pump',
+        onSelectSymbol: () => {},
+        onStartSymbolDrag: () => {},
+        draggingSymbolId: null,
+        activeDomain: 'hydraulic',
+        favoriteSymbolIds: ['gear_pump'],
+      })
+    );
+
+    expect(html).toContain('data-testid="symbol-library-search"');
+    expect(html).toContain('Search by name or type...');
+    expect(html).toContain('data-testid="favorites-filter-btn"');
+    expect(html).toContain('data-favorite-btn="gear_pump"');
+    expect(html).toContain('Click two ports to route a wire');
   });
 });
 

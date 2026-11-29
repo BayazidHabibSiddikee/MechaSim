@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  AUTO_SAVE_INTERVAL_MAX_MS,
+  AUTO_SAVE_INTERVAL_MIN_MS,
   FILE_SYSTEM_ADDONS,
   HEAT_MAP_ELEC_CURRENT_MAX,
   HEAT_MAP_ELEC_CURRENT_MIN,
@@ -15,6 +17,7 @@ import {
   RIGHT_PANEL_MIN,
   UI_THEMES,
   buildAcceptStringFromAddons,
+  clampAutoSaveIntervalMs,
   clampPanelWidth,
   createDefaultEnabledAddons,
   createDefaultHeatMapConfig,
@@ -29,6 +32,10 @@ import {
 } from '../core/workspace/workspaceSettings';
 import { createDefaultFluidSimProject } from '../core/filesystem/projectStore';
 import { parseCtFile } from '../core/filesystem/ctFormat';
+import {
+  DEFAULT_KEYBINDINGS,
+  resolveTriggeredShortcut,
+} from '../core/workspace/keyboardShortcuts';
 
 function installMockWindowStorage() {
   const store = new Map<string, string>();
@@ -241,6 +248,84 @@ Name=P1
       hydraulicPressureRefBar: 90,
       pneumaticPressureRefBar: 5.0,
       electricalCurrentRefA: 8.5,
+    });
+  });
+
+  it('persists Automatic Saving toggle and multi-second Autosave Interval in localStorage with clamping', () => {
+    installMockWindowStorage();
+
+    expect(clampAutoSaveIntervalMs(50)).toBe(AUTO_SAVE_INTERVAL_MIN_MS);
+    expect(clampAutoSaveIntervalMs(999_999)).toBe(AUTO_SAVE_INTERVAL_MAX_MS);
+    expect(clampAutoSaveIntervalMs(45_000)).toBe(45_000);
+
+    const base = createDefaultWorkspaceSettings();
+    saveWorkspaceSettings({
+      ...base,
+      fileSettings: {
+        ...base.fileSettings,
+        autoSaveEnabled: false,
+        autoSaveIntervalMs: 30_000,
+      },
+    });
+
+    const loaded = loadWorkspaceSettings();
+    expect(loaded.fileSettings.autoSaveEnabled).toBe(false);
+    expect(loaded.fileSettings.autoSaveIntervalMs).toBe(30_000);
+
+    const sanitizedHigh = sanitizeWorkspaceSettings({
+      fileSettings: {
+        autoSaveEnabled: true,
+        autoSaveIntervalMs: 999_999,
+      },
+    });
+    expect(sanitizedHigh.fileSettings.autoSaveEnabled).toBe(true);
+    expect(sanitizedHigh.fileSettings.autoSaveIntervalMs).toBe(AUTO_SAVE_INTERVAL_MAX_MS);
+  });
+
+  it('sanitizes and persists favoriteSymbols cleanly in localStorage', () => {
+    installMockWindowStorage();
+
+    const sanitized = sanitizeWorkspaceSettings({
+      favoriteSymbols: ['gear_pump', ' gear_pump ', '', 123, 'tank'] as unknown as string[],
+    });
+    expect(sanitized.favoriteSymbols).toEqual(['gear_pump', 'tank']);
+
+    const base = createDefaultWorkspaceSettings();
+    saveWorkspaceSettings({ ...base, favoriteSymbols: ['gear_pump', 'valve_4_3'] });
+    const loaded = loadWorkspaceSettings();
+    expect(loaded.favoriteSymbols).toEqual(['gear_pump', 'valve_4_3']);
+  });
+
+  it('sanitizes, persists, and resolves customizable keyboard shortcuts including Fit View', () => {
+    installMockWindowStorage();
+
+    const sanitized = sanitizeWorkspaceSettings({
+      keybindings: {
+        fit_view: 'ctrl+9',
+        open_shortcuts: '',
+      },
+    });
+    expect(sanitized.keybindings.fit_view).toBe('ctrl+9');
+    expect(sanitized.keybindings.open_shortcuts).toBe(DEFAULT_KEYBINDINGS.open_shortcuts);
+
+    const makeKeyEvt = (key: string, mods: { ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean } = {}) =>
+      ({
+        key,
+        ctrlKey: Boolean(mods.ctrlKey),
+        metaKey: false,
+        shiftKey: Boolean(mods.shiftKey),
+        altKey: Boolean(mods.altKey),
+      }) as KeyboardEvent;
+
+    expect(resolveTriggeredShortcut(makeKeyEvt('f'), DEFAULT_KEYBINDINGS)).toEqual({
+      actionId: 'fit_view',
+    });
+    expect(resolveTriggeredShortcut(makeKeyEvt('0', { ctrlKey: true }), DEFAULT_KEYBINDINGS)).toEqual({
+      actionId: 'fit_view',
+    });
+    expect(resolveTriggeredShortcut(makeKeyEvt('r', { shiftKey: true }), DEFAULT_KEYBINDINGS)).toEqual({
+      actionId: 'rotate_cw',
+      shiftVariant: true,
     });
   });
 });

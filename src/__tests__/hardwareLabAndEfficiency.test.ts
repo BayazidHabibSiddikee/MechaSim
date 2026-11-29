@@ -48,6 +48,7 @@ import {
   BusProtocolMonitor,
   filterBusPackets,
 } from '../components/BusProtocolMonitor';
+import { HardwareLabView } from '../components/HardwareLabView';
 import {
   createBusDecoderState,
   decodeWaveformBurst,
@@ -891,5 +892,35 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
     expect(html).toContain('0x3C');
     expect(html).toContain('0x00 0xAF');
     expect(html).toContain('MOSI: 0x9F 0x41');
+  });
+
+  it('renders HardwareLabView with Arduino-IDE-style toolbar, flat sketch tabs, and collapsible bottom drawer', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HardwareLabView, {
+        components: [],
+        connections: [],
+        simSnapshot: null,
+        simRunning: false,
+        selectedMcuId: null,
+        hardwareRealism: createDefaultHardwareRealismConfig(),
+        onSelectMcuId: () => {},
+        onUpdateComponentProperties: () => {},
+        onUploadMcuFirmware: () => {},
+        onClearMcuSerial: () => {},
+        onUpdateHardwareRealism: () => {},
+        onOpenSimCanvas: () => {},
+      })
+    );
+
+    expect(html).toContain('data-testid="hardware-lab-view"');
+    expect(html).toContain('aria-label="Verify Sketch"');
+    expect(html).toContain('aria-label="Upload to USB Board"');
+    expect(html).toContain('aria-label="Select Hardware Target MCU"');
+    expect(html).toContain('aria-label="Paired USB Serial Port"');
+    expect(html).toContain('pins.h');
+    expect(html).toContain('Flash Binary');
+    expect(html).toContain('data-testid="hardware-bottom-drawer"');
+    expect(html).toContain('Serial Monitor');
+    expect(html).toContain('Realism');
   });
 });

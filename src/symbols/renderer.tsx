@@ -9,6 +9,9 @@ import {
   SERVO_TYPES,
   EXTRA_3WIRE_SENSOR_TYPES,
 } from './catalog';
+import { renderMultisimSymbol } from './multisimRenderer';
+import { renderIsoFluidSymbol } from './isoFluidRenderer';
+import { renderDigitalIcSymbol } from './digitalIcRenderer';
 
 interface SymbolRendererProps {
   type: string;
@@ -3082,7 +3085,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   if (type === 'lcd_16x2') {
     const on = Boolean(simState?.energized);
     const blueBacklight = String(properties?.backlight_color ?? 'green') === 'blue';
-    const line1 = String(properties?.line1 ?? 'FluidSim Studio').slice(0, 16);
+    const line1 = String(properties?.line1 ?? 'RoboSim').slice(0, 16);
     const line2 = String(properties?.line2 ?? 'Ready 5.0V').slice(0, 16);
     const bx = 4;
     const bw = w - 8;
@@ -4042,6 +4045,48 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
       </g>
     );
   }
+
+  const isoFluidGraphic = renderIsoFluidSymbol({
+    type,
+    w,
+    h,
+    cx,
+    cy,
+    sw,
+    stroke,
+    simState,
+    properties,
+    thumbnail,
+  });
+  if (isoFluidGraphic) return isoFluidGraphic;
+
+  const digitalIcGraphic = renderDigitalIcSymbol({
+    type,
+    w,
+    h,
+    cx,
+    cy,
+    sw,
+    stroke,
+    simState,
+    properties,
+    thumbnail,
+  });
+  if (digitalIcGraphic) return digitalIcGraphic;
+
+  const multisimGraphic = renderMultisimSymbol({
+    type,
+    w,
+    h,
+    cx,
+    cy,
+    sw,
+    stroke,
+    simState,
+    properties,
+    thumbnail,
+  });
+  if (multisimGraphic) return multisimGraphic;
 
   // Fallback box
   return (
