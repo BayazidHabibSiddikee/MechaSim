@@ -15,6 +15,7 @@ import {
   PRESSURE_SOURCE_TYPES,
 } from '../symbols/catalog';
 import { getMcuBoardSpec } from './mcuEngine';
+import { simulatePvInverter } from './pvInverterAnalysis';
 
 export interface ScopeChannelOption {
   id: string;
@@ -194,6 +195,12 @@ export function discoverScopeChannels(
         maxRange: 5,
       });
     } else if (comp.type === 'oscilloscope_2ch') {
+      const hasPv = components.some(
+        (c) => c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
+      );
+      const bound = hasPv
+        ? Math.max(480, Math.ceil(Math.max(Math.abs(st?.portVoltages?.CH1 ?? 0), Math.abs(st?.voltage ?? 400)) * 1.2))
+        : Math.max(20, Math.ceil(Math.max(Math.abs(st?.portVoltages?.CH1 ?? 0), Math.abs(st?.portVoltages?.CH2 ?? 0)) * 1.35));
       channels.push({
         id: `${comp.id}::ch1`,
         compId: comp.id,
@@ -201,8 +208,8 @@ export function discoverScopeChannels(
         field: 'ch1',
         label: `${labelName} · CH1 (V)`,
         unit: 'V',
-        minRange: -20,
-        maxRange: 20,
+        minRange: -bound,
+        maxRange: bound,
       });
       channels.push({
         id: `${comp.id}::ch2`,
@@ -211,8 +218,8 @@ export function discoverScopeChannels(
         field: 'ch2',
         label: `${labelName} · CH2 (V)`,
         unit: 'V',
-        minRange: -20,
-        maxRange: 20,
+        minRange: -bound,
+        maxRange: bound,
       });
     } else if (comp.type === 'opamp_741' || comp.type === 'opamp_lm358' || comp.type === 'inst_amp_ina128' || comp.type === 'dac_4bit') {
       channels.push({
@@ -248,31 +255,85 @@ export function discoverScopeChannels(
       comp.type === 'buck_converter' ||
       comp.type === 'vfd_drive'
     ) {
-      const vRef = Math.max(
-        5,
-        Number(comp.properties.v_out ?? comp.properties.voltage ?? 24)
-      );
-      const isVfd = comp.type === 'vfd_drive';
-      channels.push({
-        id: `${comp.id}::voltage`,
-        compId: comp.id,
-        compName: labelName,
-        field: 'voltage',
-        label: `${labelName} · ${isVfd ? 'Out Wave (V)' : 'Voltage (V)'}`,
-        unit: 'V',
-        minRange: isVfd ? -Math.ceil(vRef * 1.6) : 0,
-        maxRange: Math.ceil(vRef * (isVfd ? 1.6 : 1.25)),
-      });
-      channels.push({
-        id: `${comp.id}::currentA`,
-        compId: comp.id,
-        compName: labelName,
-        field: 'currentA',
-        label: `${labelName} · Current (A)`,
-        unit: 'A',
-        minRange: 0,
-        maxRange: 5,
-      });
+      const isSpwmPv =
+        comp.type === 'vfd_drive' &&
+        String(comp.properties.inverter_mode ?? '') === 'spwm_full_bridge';
+      if (isSpwmPv) {
+        const vBound = Math.max(450, Math.ceil(Number(st?.pvInverterMetrics?.vdc ?? comp.properties.dc_bus_v ?? 400) * 1.15));
+        channels.push({
+          id: `${comp.id}::vInv`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'vInv',
+          label: `${labelName} · Vinv Pre-Filter (V)`,
+          unit: 'V',
+          minRange: -vBound,
+          maxRange: vBound,
+        });
+        channels.push({
+          id: `${comp.id}::voltage`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'voltage',
+          label: `${labelName} · Vo Load Voltage (V)`,
+          unit: 'V',
+          minRange: -vBound,
+          maxRange: vBound,
+        });
+        channels.push({
+          id: `${comp.id}::currentA`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'currentA',
+          label: `${labelName} · Iload Current (A)`,
+          unit: 'A',
+          minRange: -20,
+          maxRange: 20,
+        });
+        for (const [gKey, gDesc] of [
+          ['g1', 'G1 Gate Q1 (V)'],
+          ['g4', 'G4 Gate Q4 (V)'],
+          ['g3', 'G3 Gate Q3 (V)'],
+          ['g2', 'G2 Gate Q2 (V)'],
+        ] as const) {
+          channels.push({
+            id: `${comp.id}::${gKey}`,
+            compId: comp.id,
+            compName: labelName,
+            field: gKey,
+            label: `${labelName} · ${gDesc}`,
+            unit: 'V',
+            minRange: -1,
+            maxRange: 17,
+          });
+        }
+      } else {
+        const vRef = Math.max(
+          5,
+          Number(comp.properties.v_out ?? comp.properties.voltage ?? 24)
+        );
+        const isVfd = comp.type === 'vfd_drive';
+        channels.push({
+          id: `${comp.id}::voltage`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'voltage',
+          label: `${labelName} · ${isVfd ? 'Out Wave (V)' : 'Voltage (V)'}`,
+          unit: 'V',
+          minRange: isVfd ? -Math.ceil(vRef * 1.6) : 0,
+          maxRange: Math.ceil(vRef * (isVfd ? 1.6 : 1.25)),
+        });
+        channels.push({
+          id: `${comp.id}::currentA`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'currentA',
+          label: `${labelName} · Current (A)`,
+          unit: 'A',
+          minRange: 0,
+          maxRange: 5,
+        });
+      }
     } else if (comp.type === 'capacitor' || comp.type === 'cap_electrolytic' || comp.type === 'cap_variable') {
       const rated = Math.max(12, Number(comp.properties.rated_v ?? comp.properties.voltage_rating ?? 50));
       channels.push({
@@ -558,8 +619,38 @@ export function extractScopeValues(
       comp.type === 'buck_converter' ||
       comp.type === 'vfd_drive'
     ) {
-      out[`${comp.id}::voltage`] = st.voltage ?? 0;
-      out[`${comp.id}::currentA`] = st.currentA ?? 0;
+      if (comp.type === 'vfd_drive' && st.pvInverterMetrics) {
+        const pm = st.pvInverterMetrics;
+        const pvRes = simulatePvInverter({
+          vdc: pm.vdc,
+          f1Hz: pm.f1Hz,
+          fsHz: pm.fsHz,
+          deadTimeUs: pm.deadTimeUs,
+          ma: pm.ma,
+          scheme: pm.scheme,
+          filterEnabled: pm.filterEnabled,
+          filterCConnected: pm.filterCConnected,
+          loadOpen: pm.loadOpen,
+          filterL_mH: pm.filterL_mH,
+          filterC_uF: pm.filterC_uF,
+          loadMode: pm.loadMode,
+          loadA_R_ohm: pm.loadMode === 'A' ? pm.loadR_ohm : 26.45,
+          loadB_R_ohm: pm.loadMode === 'B' ? pm.loadR_ohm : 20,
+          loadB_L_mH: pm.loadMode === 'B' ? pm.loadL_mH : 35,
+          tSimSec: pm.tSimSec,
+        });
+        const pt = pvRes.sampleAtTime(snapshot.time);
+        out[`${comp.id}::vInv`] = pt.vInv;
+        out[`${comp.id}::voltage`] = pt.vOut;
+        out[`${comp.id}::currentA`] = pt.iLoad;
+        out[`${comp.id}::g1`] = pt.g1;
+        out[`${comp.id}::g4`] = pt.g4;
+        out[`${comp.id}::g3`] = pt.g3;
+        out[`${comp.id}::g2`] = pt.g2;
+      } else {
+        out[`${comp.id}::voltage`] = st.voltage ?? 0;
+        out[`${comp.id}::currentA`] = st.currentA ?? 0;
+      }
     } else if (comp.type === 'capacitor' || comp.type === 'cap_electrolytic' || comp.type === 'cap_variable') {
       out[`${comp.id}::capVoltage`] = st.capVoltage ?? st.voltage ?? 0;
     } else if (comp.type === 'inductor') {
@@ -667,7 +758,42 @@ export function pushStepFrames(
     }
   }
 
-  const effectiveSubs = prevSnapshot && snapshot.time > prevSnapshot.time ? Math.max(1, subSamples) : 1;
+  // Pre-resolve any cached SPWM PV inverter waveform tables for high-rate sub-cycle trace synthesis
+  const pvWaveformByComp = new Map<string, ReturnType<typeof simulatePvInverter>>();
+  for (const c of components) {
+    const st = snapshot.componentStates[c.id];
+    if (c.type === 'vfd_drive' && st?.pvInverterMetrics) {
+      const pm = st.pvInverterMetrics;
+      pvWaveformByComp.set(
+        c.id,
+        simulatePvInverter({
+          vdc: pm.vdc,
+          f1Hz: pm.f1Hz,
+          fsHz: pm.fsHz,
+          deadTimeUs: pm.deadTimeUs,
+          ma: pm.ma,
+          scheme: pm.scheme,
+          filterEnabled: pm.filterEnabled,
+          filterCConnected: pm.filterCConnected,
+          loadOpen: pm.loadOpen,
+          filterL_mH: pm.filterL_mH,
+          filterC_uF: pm.filterC_uF,
+          loadMode: pm.loadMode,
+          loadA_R_ohm: pm.loadMode === 'A' ? pm.loadR_ohm : 26.45,
+          loadB_R_ohm: pm.loadMode === 'B' ? pm.loadR_ohm : 20,
+          loadB_L_mH: pm.loadMode === 'B' ? pm.loadL_mH : 35,
+          tSimSec: pm.tSimSec,
+        })
+      );
+    }
+  }
+  const primaryPvRes = pvWaveformByComp.values().next().value ?? null;
+
+  const hasSpwmPv = pvWaveformByComp.size > 0;
+  const effectiveSubs =
+    prevSnapshot && snapshot.time > prevSnapshot.time
+      ? Math.max(1, hasSpwmPv ? Math.max(subSamples, 800) : subSamples)
+      : 1;
   const tStart = prevSnapshot ? prevSnapshot.time : Math.max(0, snapshot.time - dt);
   const stepSpan = Math.max(1e-5, snapshot.time - tStart);
 
@@ -682,7 +808,7 @@ export function pushStepFrames(
       values[key] = a + (b - a) * frac;
     }
 
-    // Analytical high-frequency waveforms for AC, 3-Phase, VFD & Full-Wave Bridge Rectifiers
+    // Analytical high-frequency waveforms for AC, 3-Phase, VFD, SPWM PV Inverter & Bridge Rectifiers
     for (const comp of components) {
       const st = snapshot.componentStates[comp.id];
       if (!st) continue;
@@ -713,10 +839,26 @@ export function pushStepFrames(
         values[`${comp.id}::phase_L2`] = on ? vPhasePeak * Math.sin(base - (2 * Math.PI) / 3) : 0;
         values[`${comp.id}::phase_L3`] = on ? vPhasePeak * Math.sin(base - (4 * Math.PI) / 3) : 0;
       } else if (comp.type === 'vfd_drive') {
-        const on = Boolean(st.energized);
-        const vRms = on ? Math.max(0, st.rmsVoltage ?? Number(comp.properties.voltage ?? 230)) : 0;
-        const freqHz = Math.max(0.5, st.freqHz ?? Number(comp.properties.freq_hz ?? 50));
-        values[`${comp.id}::voltage`] = on ? vRms * Math.SQRT2 * Math.sin(2 * Math.PI * freqHz * tSub) : 0;
+        const pvRes = pvWaveformByComp.get(comp.id);
+        if (pvRes) {
+          const pt = pvRes.sampleAtTime(tSub);
+          values[`${comp.id}::vInv`] = pt.vInv;
+          values[`${comp.id}::voltage`] = pt.vOut;
+          values[`${comp.id}::currentA`] = pt.iLoad;
+          values[`${comp.id}::g1`] = pt.g1;
+          values[`${comp.id}::g4`] = pt.g4;
+          values[`${comp.id}::g3`] = pt.g3;
+          values[`${comp.id}::g2`] = pt.g2;
+        } else {
+          const on = Boolean(st.energized);
+          const vRms = on ? Math.max(0, st.rmsVoltage ?? Number(comp.properties.voltage ?? 230)) : 0;
+          const freqHz = Math.max(0.5, st.freqHz ?? Number(comp.properties.freq_hz ?? 50));
+          values[`${comp.id}::voltage`] = on ? vRms * Math.SQRT2 * Math.sin(2 * Math.PI * freqHz * tSub) : 0;
+        }
+      } else if (comp.type === 'oscilloscope_2ch' && primaryPvRes && st.energized) {
+        const pt = primaryPvRes.sampleAtTime(tSub);
+        values[`${comp.id}::ch1`] = pt.vInv;
+        values[`${comp.id}::ch2`] = pt.vOut;
       } else if (comp.type === 'bridge_rectifier' && activeMainsAc && activeMainsAc.freqHz > 10) {
         const baseOut = st.voltage ?? 0;
         if (baseOut > 0.2) {

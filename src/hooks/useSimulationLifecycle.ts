@@ -137,7 +137,7 @@ export function useSimulationLifecycle({
   const [displacementHistory, setDisplacementHistory] = useState<DisplacementStepPoint[]>([]);
 
   const engineRef = useRef<FluidSimEngine>(new FluidSimEngine());
-  const scopeBufferRef = useRef<ScopeRingBuffer>(new ScopeRingBuffer(2400));
+  const scopeBufferRef = useRef<ScopeRingBuffer>(new ScopeRingBuffer(4800));
   const prevScopeSnapRef = useRef<SimulationSnapshot | null>(null);
   const scopeSubscribersRef = useRef<Set<() => void>>(new Set());
   const compsRef = useRef(components);

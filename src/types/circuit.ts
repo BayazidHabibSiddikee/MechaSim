@@ -154,6 +154,8 @@ export interface ComponentSimState {
   logicOut?: boolean;
   portVoltages?: Record<string, number>;
   portLogic?: Record<string, boolean>;
+  /** Single-phase SPWM PV inverter harmonic & compliance telemetry */
+  pvInverterMetrics?: PvInverterMetrics;
   timerAcc?: number;
   count?: number;
   prevClk?: boolean;
@@ -272,4 +274,82 @@ export interface ValidationResult {
   message: string;
   compId?: string;
   connId?: string;
+}
+
+export interface PvInverterDominantHarmonic {
+  freqHz: number;
+  order: number | null;
+  vInvRms: number;
+  vOutRms: number;
+}
+
+export interface HarmonicSpectrumPoint {
+  order: number;
+  freqHz: number;
+  vInvRms: number;
+  vInvPct: number;
+  vOutRms: number;
+  vOutPct: number;
+  iLoadRms: number;
+  iLoadPct: number;
+}
+
+export interface PvInverterMetrics {
+  scheme: 'unipolar' | 'bipolar';
+  vdc: number;
+  f1Hz: number;
+  fsHz: number;
+  deadTimeUs: number;
+  ma: number;
+  maIdealFor230V: number;
+  filterEnabled: boolean;
+  filterCConnected?: boolean;
+  loadOpen?: boolean;
+  filterL_mH: number;
+  filterC_uF: number;
+  fcHz: number;
+  loadMode: 'A' | 'B';
+  loadLabel: string;
+  loadR_ohm: number;
+  loadL_mH: number;
+  tSimSec: number;
+  solverStepUs: number;
+  tWinStartSec: number;
+  tWinEndSec: number;
+  fftWindowCycles: number;
+  fftSampleRateHz: number;
+  fftSize: number;
+  fftHarmonicRange: number;
+  vInvRms: number;
+  vInvFundRms: number;
+  vInvThdPct: number;
+  vInvH3Rms: number;
+  vInvH5Rms: number;
+  vInvH3Pct: number;
+  vInvH5Pct: number;
+  vOutRms: number;
+  vOutFundRms: number;
+  vOutThdPct: number;
+  vOutThd50Pct: number;
+  vOutH3Rms: number;
+  vOutH5Rms: number;
+  vOutH3Pct: number;
+  vOutH5Pct: number;
+  iLoadRms: number;
+  iLoadFundRms: number;
+  iLoadPk: number;
+  iLoadThdPct: number;
+  pLoadW: number;
+  switchRatingV: number;
+  switchRatingA: number;
+  safetyMarginPct: number;
+  vSwitchReqV: number;
+  iSwitchReqA: number;
+  switchVoltageOk: boolean;
+  switchCurrentOk: boolean;
+  targetVoltageOk: boolean;
+  targetThdOk: boolean;
+  targetH3Ok: boolean;
+  allTargetsMet: boolean;
+  dominantHarmonics: PvInverterDominantHarmonic[];
 }

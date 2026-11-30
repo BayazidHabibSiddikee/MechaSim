@@ -1329,8 +1329,8 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'capacitor',
-    name: 'Electrolytic Filter Capacitor',
-    shortName: 'Capacitor',
+    name: 'Non-Polarized Film Capacitor',
+    shortName: 'Film Cap',
     domain: 'electrical',
     category: 'Passives',
     ports: [
@@ -1339,7 +1339,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { capacitance_uf: 1000, rated_v: 50, esr_ohm: 0.2, frequency: 0, efficiency: 98 },
     defaultSize: [80, 52],
-    meta: { spec: 'Xc = 1/(2πfC) · I = C·dV/dt', wiring: '+ Anode -> - Return', sensing: 'DC Storage & AC Reactance' },
+    meta: { spec: 'Xc = 1/(2πfC) · Non-Polarized AC/DC', wiring: 'Terminal 1 <-> Terminal 2', sensing: 'LC Filter & AC Reactance' },
   },
   {
     id: 'inductor',
@@ -4917,6 +4917,21 @@ export function findPortOnComponent(comp: CircuitComponent, portRef: string): Wo
   if (!ports.length) return null;
   const byLabel = ports.find((p) => p.label === portRef);
   if (byLabel) return byLabel;
+  if (comp.type === 'vfd_drive') {
+    const aliasMap: Record<string, string> = { 'DC+': 'L1', 'DC-': 'N', EN: 'IN' };
+    const mapped = aliasMap[portRef];
+    if (mapped) {
+      const hit = ports.find((p) => p.label === mapped);
+      if (hit) return hit;
+    }
+  } else if (comp.type === 'capacitor') {
+    const aliasMap: Record<string, string> = { '1': '+', '2': '-' };
+    const mapped = aliasMap[portRef];
+    if (mapped) {
+      const hit = ports.find((p) => p.label === mapped);
+      if (hit) return hit;
+    }
+  }
   const byKey = ports.find((p) => p.key === portRef);
   if (byKey) return byKey;
   const bySide = ports.filter((p) => p.side === portRef);

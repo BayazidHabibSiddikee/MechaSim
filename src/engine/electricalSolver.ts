@@ -34,6 +34,11 @@ import {
 import type { McuCycleInstanceSnapshot, McuPatchMode } from './mcuCycleSimulator';
 import { getComponentFaultMode } from './faultSimulation';
 import { HardwareRealismConfig, resolveComponentEfficiency } from './efficiencySystem';
+import {
+  extractPvInverterConfigFromCircuit,
+  simulatePvInverter,
+  type PvInverterAnalysisResult,
+} from './pvInverterAnalysis';
 
 class UnionFind {
   private parent = new Map<string, string>();
@@ -57,8 +62,6 @@ class UnionFind {
     if (ra !== rb) this.parent.set(ra, rb);
   }
 }
-
-const DIGITAL_HIGH_THRESHOLD_V = 12;
 
 const INDUCTIVE_MATERIAL_FACTOR: Record<string, number> = {
   steel: 1.0,
@@ -881,6 +884,7 @@ export function solveElectricalAndDigital(
   let finalBranchRoots = new Set<string>();
   let shortDetectedOnSupply = new Set<string>();
   const acInfoMap = new Map<string, { instantV: number; rmsV: number; freqHz: number; phases?: { L1: number; L2: number; L3: number } }>();
+  const pvInverterMap = new Map<string, PvInverterAnalysisResult>();
   const prevPassSecCurrent = new Map<string, number>();
   const finalTxAcFreqMap = new Map<string, number>();
   const dtEff = dt > 0 ? dt : 0.02;
@@ -2220,32 +2224,76 @@ export function solveElectricalAndDigital(
         const vIn = finalNodeVoltage.get(`${c.id}::IN`) ?? 0;
         const powered = l1Wired ? Math.abs(vL1 - vN) >= 12 : c.properties.auto_power !== false;
         const runEnabled = inWired ? vIn - vN >= 3.0 : true;
-        if (powered) {
-          branches.push({
-            compId: c.id,
-            kind: 'vfd_in',
-            portA: `${c.id}::L1`,
-            portB: `${c.id}::N`,
-            resistanceOhm: runEnabled ? 120 : 2500,
-          });
-        }
-        if (powered && runEnabled) {
-          const vBase = Math.max(1, Number(c.properties.voltage ?? 230));
-          const freq = Math.max(1, Math.min(200, Number(c.properties.freq_hz ?? 50)));
-          const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? 96) / 100));
-          // V/f scalar drive output scaled gently by efficiency
-          const vOutRms = vBase * Math.min(1, freq / 50) * Math.sqrt(eta);
-          const phaseRad = 2 * Math.PI * freq * simTimeSec;
-          const vInst = vOutRms * Math.SQRT2 * Math.sin(phaseRad);
-          const vDrive = freq <= 10 ? vInst : vOutRms;
-          const rV = uf.find(`${c.id}::V`);
-          const rU = uf.find(`${c.id}::U`);
-          groundRoots.add(rV);
-          fixedVoltage.set(rV, 0);
-          if (rU !== rV) {
-            fixedVoltage.set(rU, vDrive);
+        const isSpwmPv = String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge';
+
+        if (isSpwmPv) {
+          if (powered && runEnabled) {
+            const pvCfg = extractPvInverterConfigFromCircuit(c, elecComps, (k) => uf.find(k));
+            if (l1Wired) {
+              const l1Root = uf.find(`${c.id}::L1`);
+              for (const sup of elecComps) {
+                if ((sup.type === 'dc_supply' || sup.type === 'battery') && uf.find(`${sup.id}::+`) === l1Root) {
+                  if (shortDetectedOnSupply.has(sup.id)) pvCfg.vdc = 0;
+                }
+              }
+            }
+            const pvRes = simulatePvInverter(pvCfg);
+            pvInverterMap.set(c.id, pvRes);
+            const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? 96) / 100));
+            const rInRefl =
+              pvRes.metrics.vdc > 12 && pvRes.metrics.pLoadW > 1
+                ? Math.min(5000, Math.max(5, (pvRes.metrics.vdc * pvRes.metrics.vdc) / (pvRes.metrics.pLoadW / eta)))
+                : 2500;
+            branches.push({
+              compId: c.id,
+              kind: 'vfd_in',
+              portA: `${c.id}::L1`,
+              portB: `${c.id}::N`,
+              resistanceOhm: rInRefl,
+            });
+            const rV = uf.find(`${c.id}::V`);
+            const rU = uf.find(`${c.id}::U`);
+            groundRoots.add(rV);
+            fixedVoltage.set(rV, 0);
+            if (rU !== rV && pvRes.metrics.vdc > 12) {
+              fixedVoltage.set(rU, pvRes.metrics.vInvRms);
+            }
+            acInfoMap.set(c.id, {
+              instantV: pvRes.sampleAtTime(simTimeSec).vOut,
+              rmsV: pvRes.metrics.vOutRms,
+              freqHz: pvRes.metrics.f1Hz,
+            });
+          } else {
+            pvInverterMap.delete(c.id);
           }
-          acInfoMap.set(c.id, { instantV: vInst, rmsV: vOutRms, freqHz: freq });
+        } else {
+          if (powered) {
+            branches.push({
+              compId: c.id,
+              kind: 'vfd_in',
+              portA: `${c.id}::L1`,
+              portB: `${c.id}::N`,
+              resistanceOhm: runEnabled ? 120 : 2500,
+            });
+          }
+          if (powered && runEnabled) {
+            const vBase = Math.max(1, Number(c.properties.voltage ?? 230));
+            const freq = Math.max(1, Math.min(200, Number(c.properties.freq_hz ?? 50)));
+            const eta = Math.max(0.1, Math.min(1, Number(c.properties.efficiency ?? 96) / 100));
+            // V/f scalar drive output scaled gently by efficiency
+            const vOutRms = vBase * Math.min(1, freq / 50) * Math.sqrt(eta);
+            const phaseRad = 2 * Math.PI * freq * simTimeSec;
+            const vInst = vOutRms * Math.SQRT2 * Math.sin(phaseRad);
+            const vDrive = freq <= 10 ? vInst : vOutRms;
+            const rV = uf.find(`${c.id}::V`);
+            const rU = uf.find(`${c.id}::U`);
+            groundRoots.add(rV);
+            fixedVoltage.set(rV, 0);
+            if (rU !== rV) {
+              fixedVoltage.set(rU, vDrive);
+            }
+            acInfoMap.set(c.id, { instantV: vInst, rmsV: vOutRms, freqHz: freq });
+          }
         }
       } else if (c.type === 'ssr_module') {
         branches.push({
@@ -4154,32 +4202,35 @@ export function solveElectricalAndDigital(
         st.instantVoltage = 0;
       }
     } else if (c.type === 'voltmeter') {
-      const vP = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
-      const vM = finalNodeVoltage.get(`${c.id}::-`) ?? 0;
-      const vDiff = vP - vM;
+      const bothWired = wiredPorts.has(`${c.id}::+`) && wiredPorts.has(`${c.id}::-`);
+      const vP = bothWired ? (finalNodeVoltage.get(`${c.id}::+`) ?? 0) : 0;
+      const vM = bothWired ? (finalNodeVoltage.get(`${c.id}::-`) ?? 0) : 0;
+      const vDiff = bothWired ? vP - vM : 0;
       st.voltage = Number(vDiff.toFixed(2));
       st.currentA = 0;
       st.measuredValue = st.voltage;
       st.measuredUnit = 'V';
       st.reading = st.voltage;
-      st.energized = Math.abs(vDiff) >= 0.05;
+      st.energized = bothWired && Math.abs(vDiff) >= 0.05;
       st.portVoltages = { '+': vP, '-': vM };
     } else if (c.type === 'ammeter') {
-      const iLoop = internalCurrentA.get(`meter::${c.id}`) ?? 0;
-      const vLine = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
+      const bothWired = wiredPorts.has(`${c.id}::+`) && wiredPorts.has(`${c.id}::-`);
+      const iLoop = bothWired ? (internalCurrentA.get(`meter::${c.id}`) ?? 0) : 0;
+      const vLine = bothWired ? (finalNodeVoltage.get(`${c.id}::+`) ?? 0) : 0;
       st.voltage = Number(vLine.toFixed(2));
       st.currentA = Number(iLoop.toFixed(3));
       st.measuredValue = st.currentA;
       st.measuredUnit = 'A';
       st.reading = st.currentA;
-      st.energized = iLoop > 0.0005;
+      st.energized = bothWired && iLoop > 0.0005;
     } else if (c.type === 'multimeter') {
       const mmMode = String(c.properties.meter_mode ?? 'VOLTS').toUpperCase();
-      const vP = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
-      const vM = finalNodeVoltage.get(`${c.id}::-`) ?? 0;
-      const vDiff = vP - vM;
+      const bothWired = wiredPorts.has(`${c.id}::+`) && wiredPorts.has(`${c.id}::-`);
+      const vP = bothWired ? (finalNodeVoltage.get(`${c.id}::+`) ?? 0) : 0;
+      const vM = bothWired ? (finalNodeVoltage.get(`${c.id}::-`) ?? 0) : 0;
+      const vDiff = bothWired ? vP - vM : 0;
       if (mmMode === 'AMPS') {
-        const iLoop = internalCurrentA.get(`meter::${c.id}`) ?? 0;
+        const iLoop = bothWired ? (internalCurrentA.get(`meter::${c.id}`) ?? 0) : 0;
         st.currentA = Number(iLoop.toFixed(3));
         st.voltage = Number(vP.toFixed(2));
         st.measuredValue = st.currentA;
@@ -4187,12 +4238,12 @@ export function solveElectricalAndDigital(
       } else if (mmMode === 'OHMS') {
         const iProbe = 0.001;
         const rEst = Math.abs(vDiff) / iProbe;
-        st.measuredValue = Math.abs(vDiff) < 99 ? Number(rEst.toFixed(1)) : 999999;
-        st.measuredUnit = Math.abs(vDiff) < 99 ? 'Ω' : 'OL';
+        st.measuredValue = bothWired && Math.abs(vDiff) < 99 ? Number(rEst.toFixed(1)) : 999999;
+        st.measuredUnit = bothWired && Math.abs(vDiff) < 99 ? 'Ω' : 'OL';
         st.voltage = Number(vDiff.toFixed(2));
       } else if (mmMode === 'POWER') {
         const pRoot = finalUf.find(`${c.id}::+`);
-        const pI = Math.abs(netOutflowA.get(pRoot) ?? 0);
+        const pI = bothWired ? Math.abs(netOutflowA.get(pRoot) ?? 0) : 0;
         const pW = Math.abs(vDiff) * pI;
         st.measuredValue = Number(pW.toFixed(2));
         st.measuredUnit = 'W';
@@ -4204,13 +4255,17 @@ export function solveElectricalAndDigital(
         st.measuredUnit = 'V';
       }
       st.reading = st.measuredValue;
-      st.energized = Math.abs(st.measuredValue ?? 0) > 0.001;
+      st.energized = bothWired && Math.abs(Number(st.measuredValue ?? 0)) > 0.001;
       st.portVoltages = { '+': vP, '-': vM };
     } else if (c.type === 'wattmeter') {
-      const vIn = finalNodeVoltage.get(`${c.id}::IN+`) ?? 0;
-      const vGnd = finalNodeVoltage.get(`${c.id}::GND`) ?? 0;
-      const vDiff = Math.abs(vIn - vGnd);
-      const iPass = internalCurrentA.get(`meter::${c.id}`) ?? 0;
+      const allWired =
+        wiredPorts.has(`${c.id}::IN+`) &&
+        wiredPorts.has(`${c.id}::OUT+`) &&
+        wiredPorts.has(`${c.id}::GND`);
+      const vIn = allWired ? (finalNodeVoltage.get(`${c.id}::IN+`) ?? 0) : 0;
+      const vGnd = allWired ? (finalNodeVoltage.get(`${c.id}::GND`) ?? 0) : 0;
+      const vDiff = allWired ? Math.abs(vIn - vGnd) : 0;
+      const iPass = allWired ? (internalCurrentA.get(`meter::${c.id}`) ?? 0) : 0;
       const pActive = vDiff * iPass;
       st.voltage = Number(vDiff.toFixed(2));
       st.currentA = Number(iPass.toFixed(3));
@@ -4218,7 +4273,7 @@ export function solveElectricalAndDigital(
       st.measuredValue = st.powerW;
       st.measuredUnit = 'W';
       st.reading = st.powerW;
-      st.energized = pActive > 0.01;
+      st.energized = allWired && pActive > 0.01;
     } else if (c.type === 'circuit_breaker') {
       const v1 = finalNodeVoltage.get(`${c.id}::1`) ?? 0;
       const v2 = finalNodeVoltage.get(`${c.id}::2`) ?? 0;
@@ -4234,24 +4289,44 @@ export function solveElectricalAndDigital(
       st.energized = st.actuated && st.voltage >= 3.0;
       setEfficiencyPower(c, st, st.voltage * iFlow, 99);
     } else if (c.type === 'vfd_drive') {
-      const info = acInfoMap.get(c.id);
-      const uRoot = finalUf.find(`${c.id}::U`);
-      const outI = Math.max(0, netOutflowA.get(uRoot) ?? 0);
-      const outV = info?.rmsV ?? 0;
-      const outW = outV * outI;
-      const resolvedVfd = applyEfficiencyMeta(c, st, 96, 0.5);
-      const eta = resolvedVfd.effectiveRatio;
-      const inW = outW > 0 ? outW / eta : 0;
-      st.voltage = Number(outV.toFixed(1));
-      st.currentA = Number(outI.toFixed(3));
-      st.rmsVoltage = info?.rmsV ?? 0;
-      st.instantVoltage = info?.instantV ?? 0;
-      st.freqHz = info?.freqHz ?? Number(c.properties.freq_hz ?? 50);
-      st.energized = outV > 1;
-      st.outputPowerW = Number(outW.toFixed(2));
-      st.inputPowerW = Number(inW.toFixed(2));
-      st.lossW = Number(Math.max(0, inW - outW).toFixed(2));
-      st.powerW = st.outputPowerW;
+      const pvRes = pvInverterMap.get(c.id);
+      if (pvRes) {
+        const m = pvRes.metrics;
+        const resolvedVfd = applyEfficiencyMeta(c, st, Number(c.properties.efficiency ?? 96), 0.7);
+        const eta = resolvedVfd.effectiveRatio;
+        const inW = m.pLoadW > 0 ? m.pLoadW / eta : 0;
+        st.pvInverterMetrics = m;
+        st.voltage = m.vOutRms;
+        st.currentA = m.iLoadRms;
+        st.rmsVoltage = m.vOutRms;
+        st.instantVoltage = Number(pvRes.sampleAtTime(simTimeSec).vOut.toFixed(2));
+        st.freqHz = m.f1Hz;
+        st.energized = m.vdc > 12;
+        st.outputPowerW = m.pLoadW;
+        st.inputPowerW = Number(inW.toFixed(2));
+        st.lossW = Number(Math.max(0, inW - m.pLoadW).toFixed(2));
+        st.powerW = m.pLoadW;
+      } else {
+        const info = acInfoMap.get(c.id);
+        const uRoot = finalUf.find(`${c.id}::U`);
+        const outI = Math.max(0, netOutflowA.get(uRoot) ?? 0);
+        const outV = info?.rmsV ?? 0;
+        const outW = outV * outI;
+        const resolvedVfd = applyEfficiencyMeta(c, st, 96, 0.5);
+        const eta = resolvedVfd.effectiveRatio;
+        const inW = outW > 0 ? outW / eta : 0;
+        st.pvInverterMetrics = undefined;
+        st.voltage = Number(outV.toFixed(1));
+        st.currentA = Number(outI.toFixed(3));
+        st.rmsVoltage = info?.rmsV ?? 0;
+        st.instantVoltage = info?.instantV ?? 0;
+        st.freqHz = info?.freqHz ?? Number(c.properties.freq_hz ?? 50);
+        st.energized = outV > 1;
+        st.outputPowerW = Number(outW.toFixed(2));
+        st.inputPowerW = Number(inW.toFixed(2));
+        st.lossW = Number(Math.max(0, inW - outW).toFixed(2));
+        st.powerW = st.outputPowerW;
+      }
     } else if (c.type === 'buck_converter') {
       const vIn = (finalNodeVoltage.get(`${c.id}::IN+`) ?? 0) - (finalNodeVoltage.get(`${c.id}::GND`) ?? 0);
       const vOut = (finalNodeVoltage.get(`${c.id}::OUT+`) ?? 0) - (finalNodeVoltage.get(`${c.id}::GND`) ?? 0);
@@ -4957,13 +5032,14 @@ export function solveElectricalAndDigital(
       st.energized = Math.abs(vIn) > 0.01;
       st.portVoltages = { IN: st.voltage };
     } else if (c.type === 'current_probe') {
-      const iSeries = internalCurrentA.get(`meter::${c.id}`) ?? 0;
-      const vNode = finalNodeVoltage.get(`${c.id}::IN`) ?? 0;
+      const bothWired = wiredPorts.has(`${c.id}::IN`) && wiredPorts.has(`${c.id}::OUT`);
+      const iSeries = bothWired ? (internalCurrentA.get(`meter::${c.id}`) ?? 0) : 0;
+      const vNode = bothWired ? (finalNodeVoltage.get(`${c.id}::IN`) ?? 0) : 0;
       st.currentA = Number(iSeries.toFixed(4));
       st.measuredValue = st.currentA;
       st.measuredUnit = 'A';
       st.voltage = Number(vNode.toFixed(3));
-      st.energized = iSeries > 1e-4;
+      st.energized = bothWired && iSeries > 1e-4;
     } else if (c.type === 'opamp_741' || c.type === 'comparator_lm339' || c.type === 'inst_amp_ina128') {
       const vOut = finalNodeVoltage.get(`${c.id}::OUT`) ?? 0;
       st.voltage = Number(vOut.toFixed(3));
@@ -5082,6 +5158,185 @@ export function solveElectricalAndDigital(
       st.voltage = 0;
       st.currentA = Number(gReturnI.toFixed(3));
       st.energized = false;
+    }
+  }
+
+  // Stamp exact sub-microsecond SPWM PV inverter AC RMS voltages, currents, power & Bode filter gain onto verified connected instruments
+  if (pvInverterMap.size > 0) {
+    for (const [vsiId, pvRes] of pvInverterMap.entries()) {
+      const m = pvRes.metrics;
+      if (m.vdc <= 12) continue;
+
+      const uRoot = finalUf.find(`${vsiId}::U`);
+      const vRoot = finalUf.find(`${vsiId}::V`);
+
+      // Resolve true post-filter hot root via DPDT switch + series Lf inductor (using wire/switch/meter UF)
+      let outRoot = uRoot;
+      const dpdtSw = elecComps.find(
+        (dc) =>
+          dc.type === 'dpdt_switch' &&
+          (finalUf.find(`${dc.id}::C1`) === uRoot || `${dc.id} ${dc.name}`.toLowerCase().includes('filter'))
+      );
+      if (dpdtSw) {
+        if (finalUf.find(`${dpdtSw.id}::C1`) !== uRoot) {
+          outRoot = '__BROKEN__';
+        } else if (Boolean(dpdtSw.properties.actuated)) {
+          const no1Root = finalUf.find(`${dpdtSw.id}::NO1`);
+          const filterLf = elecComps.find(
+            (ic) =>
+              ic.type === 'inductor' &&
+              (Number(ic.properties.inductance_mh ?? 100) <= 10 ||
+                `${ic.id} ${ic.name}`.toLowerCase().includes('lf') ||
+                `${ic.id} ${ic.name}`.toLowerCase().includes('filter'))
+          );
+          if (filterLf) {
+            const r1 = finalUf.find(`${filterLf.id}::1`);
+            const r2 = finalUf.find(`${filterLf.id}::2`);
+            outRoot = r1 === no1Root && r2 !== no1Root ? r2 : r2 === no1Root && r1 !== no1Root ? r1 : '__BROKEN__';
+          } else {
+            outRoot = no1Root;
+          }
+        } else {
+          outRoot = finalUf.find(`${dpdtSw.id}::NC1`);
+        }
+      } else if (m.filterEnabled) {
+        const filterLf = elecComps.find(
+          (ic) =>
+            ic.type === 'inductor' &&
+            (Number(ic.properties.inductance_mh ?? 100) <= 10 ||
+              `${ic.id} ${ic.name}`.toLowerCase().includes('lf') ||
+              `${ic.id} ${ic.name}`.toLowerCase().includes('filter'))
+        );
+        if (filterLf) {
+          const r1 = finalUf.find(`${filterLf.id}::1`);
+          const r2 = finalUf.find(`${filterLf.id}::2`);
+          outRoot = r1 === uRoot && r2 !== uRoot ? r2 : r2 === uRoot && r1 !== uRoot ? r1 : '__BROKEN__';
+        }
+      }
+
+      const loadBranchRoots = new Set<string>();
+      if (outRoot !== '__BROKEN__') {
+        loadBranchRoots.add(outRoot);
+        for (const sw of elecComps) {
+          if (sw.type === 'spdt_switch' && finalUf.find(`${sw.id}::COM`) === outRoot) {
+            loadBranchRoots.add(
+              finalUf.find(`${sw.id}::${Boolean(sw.properties.actuated) ? 'NO' : 'NC'}`)
+            );
+          }
+        }
+      }
+
+      const inst = pvRes.sampleAtTime(simTimeSec);
+
+      for (const c of elecComps) {
+        const st = states[c.id];
+        if (!st) continue;
+        if (c.type === 'voltmeter') {
+          const bothWired = wiredPorts.has(`${c.id}::+`) && wiredPorts.has(`${c.id}::-`);
+          if (!bothWired) continue;
+          const rP = finalUf.find(`${c.id}::+`);
+          const rM = finalUf.find(`${c.id}::-`);
+          if (rM === vRoot) {
+            if (loadBranchRoots.has(rP)) {
+              st.voltage = m.vOutRms;
+              st.rmsVoltage = m.vOutRms;
+              st.measuredValue = m.vOutRms;
+              st.energized = m.vOutRms >= 0.5;
+              st.portVoltages = { '+': m.vOutRms, '-': 0 };
+            } else if (rP === uRoot) {
+              st.voltage = m.vInvRms;
+              st.rmsVoltage = m.vInvRms;
+              st.measuredValue = m.vInvRms;
+              st.energized = m.vInvRms >= 0.5;
+              st.portVoltages = { '+': m.vInvRms, '-': 0 };
+            }
+          }
+        } else if (c.type === 'voltage_probe') {
+          if (!wiredPorts.has(`${c.id}::IN`)) continue;
+          const rIn = finalUf.find(`${c.id}::IN`);
+          if (rIn === uRoot && (m.filterEnabled || rIn !== outRoot)) {
+            st.voltage = m.vInvRms;
+            st.rmsVoltage = m.vInvRms;
+            st.measuredValue = m.vInvRms;
+            st.energized = m.vInvRms >= 0.5;
+            st.portVoltages = { IN: m.vInvRms };
+          } else if (loadBranchRoots.has(rIn)) {
+            st.voltage = m.vOutRms;
+            st.rmsVoltage = m.vOutRms;
+            st.measuredValue = m.vOutRms;
+            st.energized = m.vOutRms >= 0.5;
+            st.portVoltages = { IN: m.vOutRms };
+          }
+        } else if (c.type === 'ammeter' || c.type === 'current_probe') {
+          const pPort = c.type === 'ammeter' ? '+' : 'IN';
+          const nPort = c.type === 'ammeter' ? '-' : 'OUT';
+          const bothWired = wiredPorts.has(`${c.id}::${pPort}`) && wiredPorts.has(`${c.id}::${nPort}`);
+          const mnaCurrent = internalCurrentA.get(`meter::${c.id}`) ?? 0;
+          const rIn = finalUf.find(`${c.id}::${pPort}`);
+          if (bothWired && mnaCurrent > 1e-5 && (loadBranchRoots.has(rIn) || rIn === vRoot)) {
+            st.currentA = m.iLoadRms;
+            st.measuredValue = m.iLoadRms;
+            st.reading = m.iLoadRms;
+            st.voltage = m.vOutRms;
+            st.energized = m.iLoadRms > 0.001;
+          }
+        } else if (c.type === 'wattmeter') {
+          const allWired =
+            wiredPorts.has(`${c.id}::IN+`) &&
+            wiredPorts.has(`${c.id}::OUT+`) &&
+            wiredPorts.has(`${c.id}::GND`);
+          const mnaCurrent = internalCurrentA.get(`meter::${c.id}`) ?? 0;
+          const rIn = finalUf.find(`${c.id}::IN+`);
+          const rG = finalUf.find(`${c.id}::GND`);
+          if (allWired && mnaCurrent > 1e-5 && loadBranchRoots.has(rIn) && rG === vRoot) {
+            st.voltage = m.vOutRms;
+            st.currentA = m.iLoadRms;
+            st.powerW = m.pLoadW;
+            st.measuredValue = m.pLoadW;
+            st.reading = m.pLoadW;
+            st.energized = m.pLoadW > 0.1;
+          }
+        } else if (c.type === 'oscilloscope_2ch') {
+          const gndWired = wiredPorts.has(`${c.id}::GND`) && finalUf.find(`${c.id}::GND`) === vRoot;
+          if (!gndWired) continue;
+          const ch1Root = wiredPorts.has(`${c.id}::CH1`) ? finalUf.find(`${c.id}::CH1`) : '__OPEN__';
+          const ch2Root = wiredPorts.has(`${c.id}::CH2`) ? finalUf.find(`${c.id}::CH2`) : '__OPEN__';
+          if (ch1Root === uRoot || loadBranchRoots.has(ch1Root) || ch2Root === uRoot || loadBranchRoots.has(ch2Root)) {
+            const ch1Val = ch1Root === uRoot ? inst.vInv : loadBranchRoots.has(ch1Root) ? inst.vOut : 0;
+            const ch2Val = loadBranchRoots.has(ch2Root) ? inst.vOut : ch2Root === uRoot ? inst.vInv : 0;
+            st.portVoltages = {
+              ...(st.portVoltages ?? {}),
+              CH1: Number(ch1Val.toFixed(2)),
+              CH2: Number(ch2Val.toFixed(2)),
+            };
+            st.voltage = Number(ch1Val.toFixed(2));
+            st.measuredValue = loadBranchRoots.has(ch2Root) ? m.vOutRms : m.vInvRms;
+            st.energized = m.vdc > 12;
+          }
+        } else if (c.type === 'bode_plotter') {
+          const allWired =
+            wiredPorts.has(`${c.id}::IN+`) &&
+            wiredPorts.has(`${c.id}::IN-`) &&
+            wiredPorts.has(`${c.id}::OUT+`) &&
+            wiredPorts.has(`${c.id}::OUT-`);
+          if (!allWired) continue;
+          const inP = finalUf.find(`${c.id}::IN+`);
+          const inM = finalUf.find(`${c.id}::IN-`);
+          const outP = finalUf.find(`${c.id}::OUT+`);
+          const outM = finalUf.find(`${c.id}::OUT-`);
+          if (inP === uRoot && inM === vRoot && loadBranchRoots.has(outP) && outM === vRoot) {
+            const thdAttenDb =
+              m.filterEnabled && m.vInvThdPct > 0.1 && m.vOutThdPct > 0.01
+                ? 20 * Math.log10(m.vOutThdPct / m.vInvThdPct)
+                : 0;
+            st.measuredValue = Number(thdAttenDb.toFixed(2));
+            st.measuredUnit = 'dB';
+            st.voltage = m.vOutRms;
+            st.freqHz = m.fcHz;
+            st.energized = m.vdc > 12;
+          }
+        }
+      }
     }
   }
 

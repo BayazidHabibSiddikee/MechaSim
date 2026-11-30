@@ -2161,13 +2161,13 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const uf = Number(properties?.capacitance_uf ?? 1000);
     const vCap = simState?.voltage ?? 0;
     const charged = Math.abs(vCap) > 0.5;
+    const plateCol = charged ? '#0284C7' : stroke;
     return (
       <g>
-        <line x1={0} y1={cy} x2={cx - 5} y2={cy} stroke={charged ? '#0284C7' : stroke} strokeWidth={sw} />
-        <line x1={cx + 5} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
-        <line x1={cx - 5} y1={cy - 13} x2={cx - 5} y2={cy + 13} stroke={charged ? '#0284C7' : stroke} strokeWidth={2.5} />
-        <path d={`M ${cx + 6} ${cy - 13} Q ${cx + 2} ${cy} ${cx + 6} ${cy + 13}`} fill="none" stroke={stroke} strokeWidth={2.2} />
-        <text x={cx - 12} y={cy - 7} fontSize={8.5} fontWeight={700} fill="#DC2626">+</text>
+        <line x1={0} y1={cy} x2={cx - 4.5} y2={cy} stroke={plateCol} strokeWidth={sw} />
+        <line x1={cx + 4.5} y1={cy} x2={w} y2={cy} stroke={plateCol} strokeWidth={sw} />
+        <line x1={cx - 4.5} y1={cy - 13} x2={cx - 4.5} y2={cy + 13} stroke={plateCol} strokeWidth={2.4} />
+        <line x1={cx + 4.5} y1={cy - 13} x2={cx + 4.5} y2={cy + 13} stroke={plateCol} strokeWidth={2.4} />
         {!thumbnail && (
           <text x={cx} y={h - 3} textAnchor="middle" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#475569">
             {uf}µF {charged ? `(${vCap.toFixed(1)}V)` : ''}
@@ -2488,10 +2488,91 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   if (type === 'vfd_drive') {
     const on = Boolean(simState?.energized);
     const freq = Number(properties?.freq_hz ?? 50);
+    const isSpwmPv = String(properties?.inverter_mode ?? '') === 'spwm_full_bridge';
     const bx = 14;
     const bw = w - 28;
     const by = 6;
     const bh = h - 12;
+
+    if (isSpwmPv) {
+      const scheme = String(properties?.spwm_scheme ?? 'unipolar').toUpperCase() === 'BIPOLAR' ? 'BIPOLAR' : 'UNIPOLAR';
+      const pvM = simState?.pvInverterMetrics;
+      const vOutTxt = pvM ? `${pvM.vOutRms.toFixed(1)}V` : on ? `${(simState?.rmsVoltage ?? 230).toFixed(1)}V` : 'OFF';
+      const thdTxt = pvM ? `THD ${pvM.vOutThdPct.toFixed(1)}%` : `${Number(properties?.fs_khz ?? 10)}kHz`;
+      const xL1 = bx + bw * 0.28;
+      const xL2 = bx + bw * 0.72;
+      const yTop = by + 17;
+      const yBot = by + bh - 18;
+      const yMid = (yTop + yBot) * 0.5;
+      return (
+        <g>
+          {/* DC Link Inputs (DC+, DC-, EN) */}
+          <line x1={0} y1={h * 0.25} x2={bx} y2={h * 0.25} stroke="#DC2626" strokeWidth={sw} />
+          <line x1={0} y1={h * 0.55} x2={bx} y2={h * 0.55} stroke="#2563EB" strokeWidth={sw} />
+          <line x1={0} y1={h * 0.85} x2={bx} y2={h * 0.85} stroke="#10B981" strokeWidth={sw} />
+          {/* AC Bridge Outputs (U = +AC, V = Return) */}
+          <line x1={bx + bw} y1={h * 0.3} x2={w} y2={h * 0.3} stroke={on ? '#F59E0B' : stroke} strokeWidth={sw} />
+          <line x1={bx + bw} y1={h * 0.7} x2={w} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />
+          {/* Inverter Housing */}
+          <rect x={bx} y={by} width={bw} height={bh} rx={4} fill="#0F172A" stroke={on ? '#38BDF8' : stroke} strokeWidth={sw} />
+          {/* Top/Bottom DC rails */}
+          <line x1={bx + 8} y1={yTop} x2={bx + bw - 8} y2={yTop} stroke="#EF4444" strokeWidth={1.1} />
+          <line x1={bx + 8} y1={yBot} x2={bx + bw - 8} y2={yBot} stroke="#3B82F6" strokeWidth={1.1} />
+          {/* Leg A (Q1/Q4) & Leg B (Q3/Q2) vertical trunks */}
+          <line x1={xL1} y1={yTop} x2={xL1} y2={yBot} stroke="#64748B" strokeWidth={1} />
+          <line x1={xL2} y1={yTop} x2={xL2} y2={yBot} stroke="#64748B" strokeWidth={1} />
+          {/* 4 Switches + anti-parallel diodes D1..D4 + gate drivers G1..G4 */}
+          {[
+            { x: xL1, y: yTop + 12, q: 'Q1', g: 'G1' },
+            { x: xL1, y: yBot - 12, q: 'Q4', g: 'G4' },
+            { x: xL2, y: yTop + 12, q: 'Q3', g: 'G3' },
+            { x: xL2, y: yBot - 12, q: 'Q2', g: 'G2' },
+          ].map((swCell) => (
+            <g key={swCell.q}>
+              {/* Gate driver stub */}
+              <line x1={swCell.x - 13} y1={swCell.y} x2={swCell.x - 6} y2={swCell.y} stroke="#22C55E" strokeWidth={1} />
+              <rect
+                x={swCell.x - 6}
+                y={swCell.y - 5}
+                width={12}
+                height={10}
+                rx={1.5}
+                fill={on ? '#0EA5E9' : '#334155'}
+                stroke="#E2E8F0"
+                strokeWidth={0.8}
+              />
+              {!thumbnail && (
+                <>
+                  <text x={swCell.x - 15} y={swCell.y + 2.5} textAnchor="end" fontSize={5.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#86EFAC">
+                    {swCell.g}
+                  </text>
+                  <text x={swCell.x} y={swCell.y + 2.3} textAnchor="middle" fontSize={5.6} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#FFFFFF">
+                    {swCell.q}
+                  </text>
+                </>
+              )}
+              <polygon
+                points={`${swCell.x + 8},${swCell.y + 3} ${swCell.x + 12},${swCell.y + 3} ${swCell.x + 10},${swCell.y - 3}`}
+                fill={on ? '#F59E0B' : '#94A3B8'}
+              />
+            </g>
+          ))}
+          {/* Midpoint bridge taps */}
+          <circle cx={xL1} cy={yMid} r={2} fill="#F59E0B" />
+          <circle cx={xL2} cy={yMid} r={2} fill="#94A3B8" />
+          {/* Header & Telemetry Readout */}
+          <text x={cx} y={by + 11} textAnchor="middle" fontSize={7.0} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#38BDF8">
+            1Φ VSI · {scheme}
+          </text>
+          {!thumbnail && (
+            <text x={cx} y={by + bh - 5} textAnchor="middle" fontSize={7.0} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={on ? '#34D399' : '#94A3B8'}>
+              {vOutTxt} · {thdTxt}
+            </text>
+          )}
+        </g>
+      );
+    }
+
     const dialAngle = ((Math.min(120, Math.max(1, freq)) / 120) * 260 - 130) * (Math.PI / 180);
     const dialX = bx + bw * 0.72;
     const dialY = by + bh * 0.64;

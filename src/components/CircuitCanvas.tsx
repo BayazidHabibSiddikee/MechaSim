@@ -2954,53 +2954,81 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         stroke="#FFFFFF"
                         strokeWidth={isMcuBoard ? 1.0 : 1.3}
                       />
-                      {showPortLabel && (
-                        <text
-                          data-testid="pin-label"
-                          data-pin-label={port.label}
-                          x={labelX}
-                          y={labelY}
-                          textAnchor={labelAnchor}
-                          fontSize={isMcuBoard ? 8.5 : isPlcPin ? 8 : 9}
-                          fontWeight={600}
-                          fontFamily="IBM Plex Mono, monospace"
-                          fill={
-                            isHovered || isStart || isDetectingSensorPort
-                              ? '#047857'
-                              : isPressurizedPort
-                                ? '#0369A1'
-                                : '#475569'
-                          }
-                          stroke="#F8FAFC"
-                          strokeWidth={2.5}
-                          paintOrder="stroke"
-                          pointerEvents="none"
-                        >
-                          {port.label}
-                        </text>
-                      )}
+                      {showPortLabel && (() => {
+                        let displayPinLabel = port.label;
+                        if (comp.type === 'vfd_drive' && String(comp.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
+                          if (port.label === 'L1') displayPinLabel = 'DC+';
+                          else if (port.label === 'N') displayPinLabel = 'DC-';
+                          else if (port.label === 'IN') displayPinLabel = 'EN';
+                        } else if (comp.type === 'capacitor') {
+                          if (port.label === '+') displayPinLabel = '1';
+                          else if (port.label === '-') displayPinLabel = '2';
+                        }
+                        return (
+                          <text
+                            data-testid="pin-label"
+                            data-pin-label={displayPinLabel}
+                            x={labelX}
+                            y={labelY}
+                            textAnchor={labelAnchor}
+                            fontSize={isMcuBoard ? 8.5 : isPlcPin ? 8 : 9}
+                            fontWeight={600}
+                            fontFamily="IBM Plex Mono, monospace"
+                            fill={
+                              isHovered || isStart || isDetectingSensorPort
+                                ? '#047857'
+                                : isPressurizedPort
+                                  ? '#0369A1'
+                                  : '#475569'
+                            }
+                            stroke="#F8FAFC"
+                            strokeWidth={2.5}
+                            paintOrder="stroke"
+                            pointerEvents="none"
+                          >
+                            {displayPinLabel}
+                          </text>
+                        );
+                      })()}
                     </g>
                   );
                 })}
 
-                {/* Component Label positioned cleanly below rotated visual bounds */}
-                {showPinLabels && (
-                  <text
-                    data-testid="component-name-label"
-                    x={cx}
-                    y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16)}
-                    textAnchor="middle"
-                    fontSize={10.5}
-                    fontWeight={500}
-                    fill={sensorStatus.shouldGlowPulse ? '#047857' : isSel ? '#0369A1' : '#334155'}
-                    stroke="#F8FAFC"
-                    strokeWidth={3.5}
-                    paintOrder="stroke"
-                    pointerEvents="none"
-                  >
-                    {comp.name}
-                  </text>
-                )}
+                {/* Component Label positioned cleanly below rotated visual bounds (avoiding bottom port labels) */}
+                {showPinLabels && (() => {
+                  const rotSteps = ((Math.round(rot / 90) % 4) + 4) % 4;
+                  const sideOrder: Array<'top' | 'right' | 'bottom' | 'left'> = ['top', 'right', 'bottom', 'left'];
+                  const hasBottomPin = ports.some((pt) => {
+                    const si = sideOrder.indexOf(pt.side);
+                    const ws = si >= 0 ? sideOrder[(si + rotSteps) % 4] : pt.side;
+                    return ws === 'bottom';
+                  });
+                  const nameOffsetY =
+                    comp.type === 'plc_8i8o'
+                      ? 25
+                      : MCU_TYPES.has(comp.type)
+                        ? 21
+                        : hasBottomPin
+                          ? 25
+                          : 16;
+                  return (
+                    <text
+                      data-testid="component-name-label"
+                      x={cx}
+                      y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + nameOffsetY}
+                      textAnchor="middle"
+                      fontSize={10.5}
+                      fontWeight={500}
+                      fill={sensorStatus.shouldGlowPulse ? '#047857' : isSel ? '#0369A1' : '#334155'}
+                      stroke="#F8FAFC"
+                      strokeWidth={3.5}
+                      paintOrder="stroke"
+                      pointerEvents="none"
+                    >
+                      {comp.name}
+                    </text>
+                  );
+                })()}
               </g>
             );
           })}

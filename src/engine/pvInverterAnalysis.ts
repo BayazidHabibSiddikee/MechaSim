@@ -1,0 +1,1594 @@
+import type {
+  CircuitComponent,
+  CircuitConnection,
+  HarmonicSpectrumPoint,
+  PvInverterDominantHarmonic,
+  PvInverterMetrics,
+} from '../types/circuit';
+
+export type SpwmScheme = 'unipolar' | 'bipolar';
+
+export interface PvInverterConfig {
+  vdc: number;
+  f1Hz: number;
+  fsHz: number;
+  deadTimeUs: number;
+  ma: number;
+  scheme: SpwmScheme;
+  filterEnabled: boolean;
+  /** True when shunt Cf capacitor is physically wired in shunt across post-Lf and V return */
+  filterCConnected?: boolean;
+  /** True when the active load branch is disconnected/open-circuit */
+  loadOpen?: boolean;
+  filterL_mH: number;
+  filterC_uF: number;
+  filterDcrOhm: number;
+  filterEsrOhm: number;
+  loadMode: 'A' | 'B';
+  loadA_R_ohm: number;
+  loadB_R_ohm: number;
+  loadB_L_mH: number;
+  tSimSec: number;
+  fftWindowCycles: number;
+  fftSampleRateHz: number;
+  maxHarmonicOrder: number;
+  switchRatingV: number;
+  switchRatingA: number;
+  safetyMarginPct: number;
+}
+
+export interface PvInverterSamplePoint {
+  vInv: number;
+  vOut: number;
+  iLoad: number;
+  g1: number;
+  g2: number;
+  g3: number;
+  g4: number;
+}
+
+export interface PvWaveformPreviewPoint {
+  tMs: number;
+  vInv: number;
+  vOut: number;
+  iLoad: number;
+}
+
+export interface PvGatePulsePoint {
+  tUs: number;
+  vInv: number;
+  g1: number;
+  g4: number;
+  g3: number;
+  g2: number;
+}
+
+export interface PvInverterAnalysisResult {
+  config: PvInverterConfig;
+  metrics: PvInverterMetrics;
+  tWinStartSec: number;
+  tWinSpanSec: number;
+  fftSize: number;
+  vInvSamples: Float64Array;
+  vOutSamples: Float64Array;
+  iLoadSamples: Float64Array;
+  harmonicSpectrum: HarmonicSpectrumPoint[];
+  waveformPreview: PvWaveformPreviewPoint[];
+  gatePulsePreview: PvGatePulsePoint[];
+  sampleAtTime: (tSec: number) => PvInverterSamplePoint;
+}
+
+export const DEFAULT_PV_INVERTER_CONFIG: PvInverterConfig = {
+  vdc: 400,
+  f1Hz: 50,
+  fsHz: 10000,
+  deadTimeUs: 2,
+  ma: (Math.SQRT2 * 230) / 400, // ~0.81317
+  scheme: 'unipolar',
+  filterEnabled: true,
+  filterCConnected: true,
+  loadOpen: false,
+  filterL_mH: 2,
+  filterC_uF: 1 / (Math.pow(2 * Math.PI * 1000, 2) * 0.002) * 1e6, // ~12.6651 µF for fc = 1 kHz
+  filterDcrOhm: 0.05,
+  filterEsrOhm: 0.05,
+  loadMode: 'A',
+  loadA_R_ohm: 26.45,
+  loadB_R_ohm: 20,
+  loadB_L_mH: 35,
+  tSimSec: 0.3,
+  fftWindowCycles: 5,
+  fftSampleRateHz: 81920,
+  maxHarmonicOrder: 250,
+  switchRatingV: 600,
+  switchRatingA: 20,
+  safetyMarginPct: 20,
+};
+
+function radix2FftInPlace(re: Float64Array, im: Float64Array): void {
+  const n = re.length;
+  let j = 0;
+  for (let i = 1; i < n; i++) {
+    let bit = n >> 1;
+    while (j & bit) {
+      j ^= bit;
+      bit >>= 1;
+    }
+    j ^= bit;
+    if (i < j) {
+      const tr = re[i];
+      const ti = im[i];
+      re[i] = re[j];
+      im[i] = im[j];
+      re[j] = tr;
+      im[j] = ti;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const half = len >> 1;
+    const ang = (-2 * Math.PI) / len;
+    const wCos = Math.cos(ang);
+    const wSin = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let curCos = 1;
+      let curSin = 0;
+      for (let k = 0; k < half; k++) {
+        const uIdx = i + k;
+        const vIdx = uIdx + half;
+        const tRe = re[vIdx] * curCos - im[vIdx] * curSin;
+        const tIm = re[vIdx] * curSin + im[vIdx] * curCos;
+        re[vIdx] = re[uIdx] - tRe;
+        im[vIdx] = im[uIdx] - tIm;
+        re[uIdx] += tRe;
+        im[uIdx] += tIm;
+        const nextCos = curCos * wCos - curSin * wSin;
+        curSin = curCos * wSin + curSin * wCos;
+        curCos = nextCos;
+      }
+    }
+  }
+}
+
+/**
+ * Exact N-point DFT for both power-of-2 sizes (direct Radix-2 FFT) and arbitrary integer lengths
+ * via Bluestein's Chirp-Z Transform so user-specified sampling frequency & cycle counts never suffer window leakage.
+ */
+export function exactDftReal(samples: Float64Array): { re: Float64Array; im: Float64Array } {
+  const n = samples.length;
+  if (n === 0) return { re: new Float64Array(0), im: new Float64Array(0) };
+
+  if ((n & (n - 1)) === 0) {
+    const re = new Float64Array(n);
+    const im = new Float64Array(n);
+    re.set(samples);
+    radix2FftInPlace(re, im);
+    return { re, im };
+  }
+
+  let m = 1;
+  while (m < 2 * n - 1) m <<= 1;
+
+  const aRe = new Float64Array(m);
+  const aIm = new Float64Array(m);
+  const bRe = new Float64Array(m);
+  const bIm = new Float64Array(m);
+
+  const cosTable = new Float64Array(n);
+  const sinTable = new Float64Array(n);
+  for (let k = 0; k < n; k++) {
+    const angle = (Math.PI * ((k * k) % (2 * n))) / n;
+    cosTable[k] = Math.cos(angle);
+    sinTable[k] = Math.sin(angle);
+  }
+
+  for (let k = 0; k < n; k++) {
+    const x = samples[k];
+    aRe[k] = x * cosTable[k];
+    aIm[k] = -x * sinTable[k];
+    bRe[k] = cosTable[k];
+    bIm[k] = sinTable[k];
+    if (k > 0) {
+      bRe[m - k] = cosTable[k];
+      bIm[m - k] = sinTable[k];
+    }
+  }
+
+  radix2FftInPlace(aRe, aIm);
+  radix2FftInPlace(bRe, bIm);
+
+  // Convolution in frequency domain + IFFT via conjugate trick
+  const cRe = new Float64Array(m);
+  const cIm = new Float64Array(m);
+  for (let i = 0; i < m; i++) {
+    const pr = aRe[i] * bRe[i] - aIm[i] * bIm[i];
+    const pi = aRe[i] * bIm[i] + aIm[i] * bRe[i];
+    cRe[i] = pr;
+    cIm[i] = -pi; // conjugate for inverse FFT
+  }
+  radix2FftInPlace(cRe, cIm);
+
+  const outRe = new Float64Array(n);
+  const outIm = new Float64Array(n);
+  const invM = 1 / m;
+  for (let k = 0; k < n; k++) {
+    const convRe = cRe[k] * invM;
+    const convIm = -cIm[k] * invM;
+    outRe[k] = convRe * cosTable[k] + convIm * sinTable[k];
+    outIm[k] = convIm * cosTable[k] - convRe * sinTable[k];
+  }
+  return { re: outRe, im: outIm };
+}
+
+export function computeLcCutoffHz(lMh: number, cUf: number): number {
+  const lH = Math.max(1e-9, lMh * 1e-3);
+  const cF = Math.max(1e-12, cUf * 1e-6);
+  return 1 / (2 * Math.PI * Math.sqrt(lH * cF));
+}
+
+export function computeCapacitanceUfForCutoff(lMh: number, fcHz: number): number {
+  const lH = Math.max(1e-9, lMh * 1e-3);
+  const w = 2 * Math.PI * Math.max(1, fcHz);
+  return (1 / (w * w * lH)) * 1e6;
+}
+
+const analysisCache = new Map<string, PvInverterAnalysisResult>();
+const MAX_CACHE_ENTRIES = 64;
+
+function normalizeConfig(partial?: Partial<PvInverterConfig>): PvInverterConfig {
+  const raw = { ...DEFAULT_PV_INVERTER_CONFIG, ...partial };
+  return {
+    vdc: Math.max(0, Number.isFinite(raw.vdc) ? raw.vdc : 400),
+    f1Hz: Math.max(1, Math.min(400, Number.isFinite(raw.f1Hz) ? raw.f1Hz : 50)),
+    fsHz: Math.max(500, Math.min(50000, Number.isFinite(raw.fsHz) ? raw.fsHz : 10000)),
+    deadTimeUs: Math.max(0, Math.min(20, Number.isFinite(raw.deadTimeUs) ? raw.deadTimeUs : 2)),
+    ma: Math.max(0.05, Math.min(1.5, Number.isFinite(raw.ma) ? raw.ma : DEFAULT_PV_INVERTER_CONFIG.ma)),
+    scheme: raw.scheme === 'bipolar' ? 'bipolar' : 'unipolar',
+    filterEnabled: Boolean(raw.filterEnabled),
+    filterCConnected: raw.filterCConnected !== false,
+    loadOpen: Boolean(raw.loadOpen),
+    filterL_mH: Math.max(0.05, Number.isFinite(raw.filterL_mH) ? raw.filterL_mH : 2),
+    filterC_uF: Math.max(0.05, Number.isFinite(raw.filterC_uF) ? raw.filterC_uF : 12.6651),
+    filterDcrOhm: Math.max(0.001, Number.isFinite(raw.filterDcrOhm) ? raw.filterDcrOhm : 0.05),
+    filterEsrOhm: Math.max(0.001, Number.isFinite(raw.filterEsrOhm) ? raw.filterEsrOhm : 0.05),
+    loadMode: raw.loadMode === 'B' ? 'B' : 'A',
+    loadA_R_ohm: Math.max(0.5, Number.isFinite(raw.loadA_R_ohm) ? raw.loadA_R_ohm : 26.45),
+    loadB_R_ohm: Math.max(0.5, Number.isFinite(raw.loadB_R_ohm) ? raw.loadB_R_ohm : 20),
+    loadB_L_mH: Math.max(0.05, Number.isFinite(raw.loadB_L_mH) ? raw.loadB_L_mH : 35),
+    tSimSec: Math.max(0.1, Math.min(2.0, Number.isFinite(raw.tSimSec) ? raw.tSimSec : 0.3)),
+    fftWindowCycles: Math.max(
+      1,
+      Math.min(25, Math.round(Number.isFinite(raw.fftWindowCycles) ? raw.fftWindowCycles : 5))
+    ),
+    fftSampleRateHz: Math.max(
+      2000,
+      Math.min(200000, Number.isFinite(raw.fftSampleRateHz) ? raw.fftSampleRateHz : 81920)
+    ),
+    maxHarmonicOrder: Math.max(
+      5,
+      Math.min(500, Math.round(Number.isFinite(raw.maxHarmonicOrder) ? raw.maxHarmonicOrder : 250))
+    ),
+    switchRatingV: Math.max(50, Number.isFinite(raw.switchRatingV) ? raw.switchRatingV : 600),
+    switchRatingA: Math.max(1, Number.isFinite(raw.switchRatingA) ? raw.switchRatingA : 20),
+    safetyMarginPct: Math.max(0, Math.min(100, Number.isFinite(raw.safetyMarginPct) ? raw.safetyMarginPct : 20)),
+  };
+}
+
+function buildConfigKey(c: PvInverterConfig): string {
+  return [
+    c.vdc.toFixed(3),
+    c.f1Hz.toFixed(3),
+    c.fsHz.toFixed(1),
+    c.deadTimeUs.toFixed(3),
+    c.ma.toFixed(5),
+    c.scheme,
+    c.filterEnabled ? '1' : '0',
+    c.filterCConnected !== false ? '1' : '0',
+    c.loadOpen ? '1' : '0',
+    c.filterL_mH.toFixed(4),
+    c.filterC_uF.toFixed(4),
+    c.filterDcrOhm.toFixed(4),
+    c.filterEsrOhm.toFixed(4),
+    c.loadMode,
+    c.loadA_R_ohm.toFixed(4),
+    c.loadB_R_ohm.toFixed(4),
+    c.loadB_L_mH.toFixed(4),
+    c.tSimSec.toFixed(4),
+    c.fftWindowCycles,
+    c.fftSampleRateHz.toFixed(1),
+    c.maxHarmonicOrder,
+    c.switchRatingV.toFixed(1),
+    c.switchRatingA.toFixed(1),
+    c.safetyMarginPct.toFixed(1),
+  ].join('|');
+}
+
+/**
+ * Pure TypeScript sub-microsecond time-domain solver & N-cycle coherent DFT analyzer
+ * for a 1-Phase Full-Bridge SPWM PV Inverter (Unipolar/Bipolar, dead time td, LC filter, Load A/B).
+ */
+export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInverterAnalysisResult {
+  const cfg = normalizeConfig(partial);
+  const key = buildConfigKey(cfg);
+  const cached = analysisCache.get(key);
+  if (cached) return cached;
+
+  const {
+    vdc,
+    f1Hz,
+    fsHz,
+    deadTimeUs,
+    ma,
+    scheme,
+    filterEnabled,
+    filterL_mH,
+    filterC_uF,
+    filterDcrOhm,
+    filterEsrOhm,
+    loadMode,
+    loadA_R_ohm,
+    loadB_R_ohm,
+    loadB_L_mH,
+    tSimSec,
+    fftWindowCycles,
+    fftSampleRateHz,
+    maxHarmonicOrder,
+    switchRatingV,
+    switchRatingA,
+    safetyMarginPct,
+  } = cfg;
+  const filterCConnected = cfg.filterCConnected !== false;
+  const loadOpen = Boolean(cfg.loadOpen);
+
+  const tWinSpan = fftWindowCycles / f1Hz; // e.g., 0.10 s for 5 cycles @ 50 Hz
+  const tSimEff = Math.max(tSimSec, tWinSpan + 2 / f1Hz);
+  const tWinStart = tSimEff - tWinSpan;
+
+  // Strictly <= 0.5 µs time step so 2 µs dead time and 10 kHz PWM transitions resolve cleanly
+  const dt = 0.5e-6;
+  const totalSteps = Math.round(tSimEff / dt);
+  const tdSec = deadTimeUs * 1e-6;
+
+  const Lf = filterL_mH * 1e-3;
+  const Cf = filterC_uF * 1e-6;
+  const dcr = filterDcrOhm;
+  const esr = filterEsrOhm;
+  const Ra = loadA_R_ohm;
+  const Rb = loadB_R_ohm;
+  const Lb = loadB_L_mH * 1e-3;
+  const invLf = 1 / Lf;
+  const invCf = 1 / Cf;
+  const invLb = 1 / Lb;
+  const loadAEsrDenom = 1 + esr / Ra;
+
+  const fftSize = Math.max(64, Math.min(32768, Math.round(fftSampleRateHz * tWinSpan)));
+  const sampleRateHz = fftSize / tWinSpan;
+  const vInvSamples = new Float64Array(fftSize);
+  const vOutSamples = new Float64Array(fftSize);
+  const iLoadSamples = new Float64Array(fftSize);
+  let nextSampleIdx = 0;
+
+  // High-resolution 4-switching-cycle gate pulse & Vinv capture window (around peak modulation)
+  const gateWindowStart = tWinStart + 0.25 / f1Hz;
+  const gateWindowCycles = Math.max(2, Math.min(4, Math.round(fsHz / 2500)));
+  const gateWindowEnd = gateWindowStart + gateWindowCycles / fsHz;
+  const gatePulsePreview: PvGatePulsePoint[] = [];
+
+  // Dynamic states
+  let iL = 0; // Filter inductor current (A)
+  let vC = 0; // Filter capacitor voltage (V)
+  let iLoad = 0; // Load current (A)
+
+  // Dead-time leg timers
+  const w1 = 2 * Math.PI * f1Hz;
+  let prevCmdA = false;
+  let prevCmdB = scheme === 'bipolar';
+  let legATimer = 0;
+  let legBTimer = 0;
+
+  // Steady-state full-resolution metrics over final 5 cycles
+  let winCount = 0;
+  let sumVInvSq = 0;
+  let sumVOutSq = 0;
+  let sumILoadSq = 0;
+  let sumPower = 0;
+  let maxILoadAbs = 0;
+
+  const evalBridgeVoltage = (
+    t: number,
+    iBridge: number,
+    advanceTimers: boolean
+  ): { vInv: number; deadOpen: boolean; g1: number; g4: number; g3: number; g2: number } => {
+    const p = (t * fsHz) % 1;
+    const vTri = p < 0.25 ? 4 * p : p < 0.75 ? 2 - 4 * p : 4 * p - 4;
+    const vRefA = ma * Math.sin(w1 * t);
+    const cmdA = vRefA >= vTri;
+    const cmdB = scheme === 'bipolar' ? !cmdA : -vRefA >= vTri;
+
+    if (advanceTimers) {
+      if (cmdA !== prevCmdA) {
+        legATimer = tdSec;
+        prevCmdA = cmdA;
+      } else if (legATimer > 0) {
+        legATimer = Math.max(0, legATimer - dt);
+      }
+
+      if (cmdB !== prevCmdB) {
+        legBTimer = tdSec;
+        prevCmdB = cmdB;
+      } else if (legBTimer > 0) {
+        legBTimer = Math.max(0, legBTimer - dt);
+      }
+    }
+
+    const deadA = legATimer > 1e-12;
+    const deadB = legBTimer > 1e-12;
+    const activeEnable = vdc > 12;
+    const g1 = activeEnable && !deadA && cmdA ? 15 : 0;
+    const g4 = activeEnable && !deadA && !cmdA ? 15 : 0;
+    const g3 = activeEnable && !deadB && cmdB ? 15 : 0;
+    const g2 = activeEnable && !deadB && !cmdB ? 15 : 0;
+
+    let poleA: 0 | 1 | -1; // -1 = high-Z
+    if (deadA) {
+      poleA = iBridge > 1e-4 ? 0 : iBridge < -1e-4 ? 1 : -1;
+    } else {
+      poleA = cmdA ? 1 : 0;
+    }
+
+    let poleB: 0 | 1 | -1;
+    if (deadB) {
+      // Current leaving Leg B is -iBridge
+      poleB = iBridge < -1e-4 ? 0 : iBridge > 1e-4 ? 1 : -1;
+    } else {
+      poleB = cmdB ? 1 : 0;
+    }
+
+    if (poleA === -1 || poleB === -1) {
+      return { vInv: 0, deadOpen: true, g1, g4, g3, g2 };
+    }
+    return { vInv: (poleA - poleB) * vdc, deadOpen: false, g1, g4, g3, g2 };
+  };
+
+  for (let step = 0; step <= totalSteps; step++) {
+    const t = step * dt;
+    const iBr = filterEnabled ? iL : iLoad;
+    const bridge = evalBridgeVoltage(t, iBr, true);
+    let vInv = bridge.vInv;
+    let vOut = 0;
+
+    if (loadOpen) {
+      if (filterEnabled && filterCConnected) {
+        // Unloaded LC filter tank (no load current)
+        const vO1 = vC + esr * iL;
+        const vBridgeEff = bridge.deadOpen ? vO1 : vInv;
+        const k1IL = (vBridgeEff - dcr * iL - vO1) * invLf;
+        const k1VC = iL * invCf;
+
+        const iLPred = iL + dt * k1IL;
+        const vCPred = vC + dt * k1VC;
+        const vO2 = vCPred + esr * iLPred;
+        const k2IL = (vBridgeEff - dcr * iLPred - vO2) * invLf;
+        const k2VC = iLPred * invCf;
+
+        iL += 0.5 * dt * (k1IL + k2IL);
+        vC += 0.5 * dt * (k1VC + k2VC);
+        vOut = vC + esr * iL;
+        iLoad = 0;
+        vInv = bridge.deadOpen ? vOut : vInv;
+      } else {
+        // Completely open AC load circuit (no filter cap or bypassed)
+        iL = 0;
+        iLoad = 0;
+        vInv = bridge.deadOpen ? 0 : vInv;
+        vOut = filterEnabled ? vInv : 0;
+      }
+    } else if (filterEnabled && filterCConnected) {
+      if (loadMode === 'A') {
+        const vO1 = (vC + esr * iL) / loadAEsrDenom;
+        const vBridgeEff = bridge.deadOpen ? vO1 : vInv;
+        const k1IL = (vBridgeEff - dcr * iL - vO1) * invLf;
+        const k1VC = (iL - vO1 / Ra) * invCf;
+
+        const iLPred = iL + dt * k1IL;
+        const vCPred = vC + dt * k1VC;
+        const vO2 = (vCPred + esr * iLPred) / loadAEsrDenom;
+        const k2IL = (vBridgeEff - dcr * iLPred - vO2) * invLf;
+        const k2VC = (iLPred - vO2 / Ra) * invCf;
+
+        iL += 0.5 * dt * (k1IL + k2IL);
+        vC += 0.5 * dt * (k1VC + k2VC);
+        vOut = (vC + esr * iL) / loadAEsrDenom;
+        iLoad = vOut / Ra;
+        vInv = bridge.deadOpen ? vOut : vInv;
+      } else {
+        const vO1 = vC + esr * (iL - iLoad);
+        const vBridgeEff = bridge.deadOpen ? vO1 : vInv;
+        const k1IL = (vBridgeEff - dcr * iL - vO1) * invLf;
+        const k1VC = (iL - iLoad) * invCf;
+        const k1ILoad = (vO1 - Rb * iLoad) * invLb;
+
+        const iLPred = iL + dt * k1IL;
+        const vCPred = vC + dt * k1VC;
+        const iLoadPred = iLoad + dt * k1ILoad;
+        const vO2 = vCPred + esr * (iLPred - iLoadPred);
+        const k2IL = (vBridgeEff - dcr * iLPred - vO2) * invLf;
+        const k2VC = (iLPred - iLoadPred) * invCf;
+        const k2ILoad = (vO2 - Rb * iLoadPred) * invLb;
+
+        iL += 0.5 * dt * (k1IL + k2IL);
+        vC += 0.5 * dt * (k1VC + k2VC);
+        iLoad += 0.5 * dt * (k1ILoad + k2ILoad);
+        vOut = vC + esr * (iL - iLoad);
+        vInv = bridge.deadOpen ? vOut : vInv;
+      }
+    } else if (filterEnabled && !filterCConnected) {
+      // Series Lf inductor present, but shunt Cf is missing/open (e.g. wired in series with voltmeter)
+      if (loadMode === 'A') {
+        const rTot = dcr + Ra;
+        const vBridgeEff = bridge.deadOpen ? rTot * iL : vInv;
+        const k1 = (vBridgeEff - rTot * iL) * invLf;
+        const iPred = iL + dt * k1;
+        const k2 = (vBridgeEff - rTot * iPred) * invLf;
+        iL += 0.5 * dt * (k1 + k2);
+        iLoad = iL;
+        vInv = bridge.deadOpen ? rTot * iL : vInv;
+        vOut = iLoad * Ra;
+      } else {
+        const lTot = Lf + Lb;
+        const rTot = dcr + Rb;
+        const vBridgeEff = bridge.deadOpen ? rTot * iL : vInv;
+        const k1 = (vBridgeEff - rTot * iL) / lTot;
+        const iPred = iL + dt * k1;
+        const k2 = (vBridgeEff - rTot * iPred) / lTot;
+        iL += 0.5 * dt * (k1 + k2);
+        iLoad = iL;
+        vInv = bridge.deadOpen ? rTot * iL : vInv;
+        vOut = iLoad * Rb + Lb * (0.5 * (k1 + k2));
+      }
+    } else {
+      // Unfiltered bypass mode: vOut == vInv directly across load
+      if (loadMode === 'A') {
+        vInv = bridge.deadOpen ? 0 : vInv;
+        vOut = vInv;
+        iLoad = vOut / Ra;
+      } else {
+        const vBridgeEff = bridge.deadOpen ? Rb * iLoad : vInv;
+        const k1 = (vBridgeEff - Rb * iLoad) * invLb;
+        const iPred = iLoad + dt * k1;
+        const k2 = (vBridgeEff - Rb * iPred) * invLb;
+        iLoad += 0.5 * dt * (k1 + k2);
+        vInv = bridge.deadOpen ? Rb * iLoad : vInv;
+        vOut = vInv;
+      }
+    }
+
+    if (t >= gateWindowStart - 1e-12 && t <= gateWindowEnd + 1e-12) {
+      gatePulsePreview.push({
+        tUs: Number(((t - gateWindowStart) * 1e6).toFixed(1)),
+        vInv: Number(vInv.toFixed(1)),
+        g1: bridge.g1,
+        g4: bridge.g4,
+        g3: bridge.g3,
+        g2: bridge.g2,
+      });
+    }
+
+    if (t >= tWinStart - 1e-12) {
+      winCount++;
+      sumVInvSq += vInv * vInv;
+      sumVOutSq += vOut * vOut;
+      sumILoadSq += iLoad * iLoad;
+      sumPower += vOut * iLoad;
+      const absI = Math.abs(iLoad);
+      if (absI > maxILoadAbs) maxILoadAbs = absI;
+
+      while (nextSampleIdx < fftSize) {
+        const tTarget = tWinStart + (nextSampleIdx / fftSize) * tWinSpan;
+        if (t + 0.5 * dt >= tTarget) {
+          vInvSamples[nextSampleIdx] = vInv;
+          vOutSamples[nextSampleIdx] = vOut;
+          iLoadSamples[nextSampleIdx] = iLoad;
+          nextSampleIdx++;
+        } else {
+          break;
+        }
+      }
+    }
+  }
+
+  // Exact rectangular-window coherent DFT across the final N fundamental cycles
+  const analyzeSpectrum = (samples: Float64Array, totalTrueRms: number) => {
+    const { re, im } = exactDftReal(samples);
+
+    const half = fftSize >> 1;
+    const rmsBins = new Float64Array(half + 1);
+    const scale = Math.SQRT2 / fftSize; // peak = 2/N -> RMS = sqrt(2)/N
+    for (let k = 1; k <= half; k++) {
+      rmsBins[k] = Math.hypot(re[k], im[k]) * scale;
+    }
+
+    const h1Bin = fftWindowCycles; // k = N_cycles -> f1
+    const h3Bin = fftWindowCycles * 3; // k = 3*N_cycles -> 3*f1
+    const h5Bin = fftWindowCycles * 5; // k = 5*N_cycles -> 5*f1
+
+    const fundRms = h1Bin <= half ? rmsBins[h1Bin] : 0;
+    const h3Rms = h3Bin <= half ? rmsBins[h3Bin] : 0;
+    const h5Rms = h5Bin <= half ? rmsBins[h5Bin] : 0;
+
+    const h3Pct = fundRms > 1e-6 ? (h3Rms / fundRms) * 100 : 0;
+    const h5Pct = fundRms > 1e-6 ? (h5Rms / fundRms) * 100 : 0;
+
+    // Total THD across captured bandwidth up to Nyquist
+    const thdTotalPct =
+      fundRms > 1e-6
+        ? (Math.sqrt(Math.max(0, totalTrueRms * totalTrueRms - fundRms * fundRms)) / fundRms) * 100
+        : 0;
+
+    // Harmonic THD up to configured maxHarmonicOrder (capped by Nyquist)
+    const maxOrderEff = Math.min(maxHarmonicOrder, Math.floor(half / fftWindowCycles));
+    let sumSqRange = 0;
+    for (let h = 2; h <= maxOrderEff; h++) {
+      const k = fftWindowCycles * h;
+      if (k <= half) sumSqRange += rmsBins[k] * rmsBins[k];
+    }
+    const thdRangePct = fundRms > 1e-6 ? (Math.sqrt(sumSqRange) / fundRms) * 100 : 0;
+
+    return {
+      rmsBins,
+      fundRms,
+      h3Rms,
+      h5Rms,
+      h3Pct,
+      h5Pct,
+      thdTotalPct,
+      thd50Pct: thdRangePct,
+      maxOrderEff,
+    };
+  };
+
+  const nWin = Math.max(1, winCount);
+  const vInvRms = Math.sqrt(sumVInvSq / nWin);
+  const vOutRms = Math.sqrt(sumVOutSq / nWin);
+  const iLoadRms = Math.sqrt(sumILoadSq / nWin);
+  const pLoadW = sumPower / nWin;
+
+  const invSpec = analyzeSpectrum(vInvSamples, vInvRms);
+  const outSpec = analyzeSpectrum(vOutSamples, vOutRms);
+  const iSpec = analyzeSpectrum(iLoadSamples, iLoadRms);
+
+  // Full integer harmonic spectrum array (h = 1 .. min(maxHarmonicOrder, Nyquist))
+  const maxSpectrumOrder = Math.min(invSpec.maxOrderEff, outSpec.maxOrderEff);
+  const harmonicSpectrum: HarmonicSpectrumPoint[] = [];
+  for (let h = 1; h <= maxSpectrumOrder; h++) {
+    const k = fftWindowCycles * h;
+    const vInvBin = invSpec.rmsBins[k] ?? 0;
+    const vOutBin = outSpec.rmsBins[k] ?? 0;
+    const iLoadBin = iSpec.rmsBins[k] ?? 0;
+    harmonicSpectrum.push({
+      order: h,
+      freqHz: Number((h * f1Hz).toFixed(2)),
+      vInvRms: Number(vInvBin.toFixed(3)),
+      vInvPct: Number((invSpec.fundRms > 1e-6 ? (vInvBin / invSpec.fundRms) * 100 : 0).toFixed(3)),
+      vOutRms: Number(vOutBin.toFixed(3)),
+      vOutPct: Number((outSpec.fundRms > 1e-6 ? (vOutBin / outSpec.fundRms) * 100 : 0).toFixed(3)),
+      iLoadRms: Number(iLoadBin.toFixed(4)),
+      iLoadPct: Number((iSpec.fundRms > 1e-6 ? (iLoadBin / iSpec.fundRms) * 100 : 0).toFixed(3)),
+    });
+  }
+
+  // Top dominant spectral components from pre-filter or post-filter spectrum
+  const df = f1Hz / fftWindowCycles;
+  const halfBins = fftSize >> 1;
+  const rankedBins: Array<{ k: number; score: number }> = [];
+  const maxBinForRange = Math.min(halfBins, maxHarmonicOrder * fftWindowCycles);
+  for (let k = 1; k <= maxBinForRange; k++) {
+    const score = Math.max(invSpec.rmsBins[k], outSpec.rmsBins[k]);
+    if (score > 0.25) rankedBins.push({ k, score });
+  }
+  rankedBins.sort((a, b) => b.score - a.score);
+  const dominantHarmonics: PvInverterDominantHarmonic[] = rankedBins.slice(0, 10).map((item) => {
+    const order = item.k % fftWindowCycles === 0 ? item.k / fftWindowCycles : null;
+    return {
+      freqHz: Number((item.k * df).toFixed(1)),
+      order,
+      vInvRms: Number(invSpec.rmsBins[item.k].toFixed(2)),
+      vOutRms: Number(outSpec.rmsBins[item.k].toFixed(2)),
+    };
+  });
+
+  // High-density 1-cycle steady-state time-domain preview (~1600 points -> 8 pts/carrier cycle, zero PWM aliasing!)
+  const previewCycles = 1;
+  const previewSamplesLimit = Math.min(fftSize, Math.max(1, Math.round((previewCycles / fftWindowCycles) * fftSize)));
+  const previewCount = Math.min(previewSamplesLimit, 1600);
+  const waveformPreview: PvWaveformPreviewPoint[] = [];
+  for (let i = 0; i < previewCount; i++) {
+    const sIdx = Math.min(
+      fftSize - 1,
+      Math.floor((i / Math.max(1, previewCount - 1)) * (previewSamplesLimit - 1))
+    );
+    const tMs = ((sIdx / fftSize) * tWinSpan) * 1000;
+    waveformPreview.push({
+      tMs: Number(tMs.toFixed(3)),
+      vInv: Number(vInvSamples[sIdx].toFixed(2)),
+      vOut: Number(vOutSamples[sIdx].toFixed(2)),
+      iLoad: Number(iLoadSamples[sIdx].toFixed(3)),
+    });
+  }
+
+  const fcHz = computeLcCutoffHz(filterL_mH, filterC_uF);
+  const maIdealFor230V = vdc > 1 ? (Math.SQRT2 * 230) / vdc : 0;
+  const marginMult = 1 + safetyMarginPct / 100;
+  const vSwitchReqV = vdc * marginMult;
+  const iSwitchReqA = maxILoadAbs * marginMult;
+  const switchVoltageOk = vdc > 0 && vSwitchReqV <= switchRatingV;
+  const switchCurrentOk = loadOpen ? true : maxILoadAbs > 0 && iSwitchReqA <= switchRatingA;
+
+  const targetVoltageOk = vOutRms >= 230 * 0.95 && vOutRms <= 230 * 1.05;
+  const targetThdOk = outSpec.thdTotalPct < 5.0;
+  const targetH3Ok = outSpec.h3Pct < 1.0;
+
+  const metrics: PvInverterMetrics = {
+    scheme,
+    vdc: Number(vdc.toFixed(1)),
+    f1Hz,
+    fsHz,
+    deadTimeUs,
+    ma: Number(ma.toFixed(4)),
+    maIdealFor230V: Number(maIdealFor230V.toFixed(4)),
+    filterEnabled,
+    filterCConnected,
+    loadOpen,
+    filterL_mH: Number(filterL_mH.toFixed(3)),
+    filterC_uF: Number(filterC_uF.toFixed(3)),
+    fcHz: Number(fcHz.toFixed(1)),
+    loadMode,
+    loadLabel: loadOpen
+      ? `Load ${loadMode} (Open Circuit)`
+      : loadMode === 'A'
+        ? `Load A (${loadA_R_ohm} Ω Resistive)`
+        : `Load B (${loadB_R_ohm} Ω + ${loadB_L_mH} mH R-L)`,
+    loadR_ohm: loadMode === 'A' ? loadA_R_ohm : loadB_R_ohm,
+    loadL_mH: loadMode === 'A' ? 0 : loadB_L_mH,
+    tSimSec: Number(tSimEff.toFixed(3)),
+    solverStepUs: Number((dt * 1e6).toFixed(2)),
+    tWinStartSec: Number(tWinStart.toFixed(4)),
+    tWinEndSec: Number(tSimEff.toFixed(4)),
+    fftWindowCycles,
+    fftSampleRateHz: Number(sampleRateHz.toFixed(1)),
+    fftSize,
+    fftHarmonicRange: maxSpectrumOrder,
+    vInvRms: Number(vInvRms.toFixed(2)),
+    vInvFundRms: Number(invSpec.fundRms.toFixed(2)),
+    vInvThdPct: Number(invSpec.thdTotalPct.toFixed(2)),
+    vInvH3Rms: Number(invSpec.h3Rms.toFixed(2)),
+    vInvH5Rms: Number(invSpec.h5Rms.toFixed(2)),
+    vInvH3Pct: Number(invSpec.h3Pct.toFixed(2)),
+    vInvH5Pct: Number(invSpec.h5Pct.toFixed(2)),
+    vOutRms: Number(vOutRms.toFixed(2)),
+    vOutFundRms: Number(outSpec.fundRms.toFixed(2)),
+    vOutThdPct: Number(outSpec.thdTotalPct.toFixed(2)),
+    vOutThd50Pct: Number(outSpec.thd50Pct.toFixed(2)),
+    vOutH3Rms: Number(outSpec.h3Rms.toFixed(2)),
+    vOutH5Rms: Number(outSpec.h5Rms.toFixed(2)),
+    vOutH3Pct: Number(outSpec.h3Pct.toFixed(2)),
+    vOutH5Pct: Number(outSpec.h5Pct.toFixed(2)),
+    iLoadRms: Number(iLoadRms.toFixed(3)),
+    iLoadFundRms: Number(iSpec.fundRms.toFixed(3)),
+    iLoadPk: Number(maxILoadAbs.toFixed(3)),
+    iLoadThdPct: Number(iSpec.thdTotalPct.toFixed(2)),
+    pLoadW: Number(pLoadW.toFixed(1)),
+    switchRatingV,
+    switchRatingA,
+    safetyMarginPct,
+    vSwitchReqV: Number(vSwitchReqV.toFixed(1)),
+    iSwitchReqA: Number(iSwitchReqA.toFixed(2)),
+    switchVoltageOk,
+    switchCurrentOk,
+    targetVoltageOk,
+    targetThdOk,
+    targetH3Ok,
+    allTargetsMet: targetVoltageOk && targetThdOk && targetH3Ok,
+    dominantHarmonics,
+  };
+
+  const sampleAtTime = (tSec: number): PvInverterSamplePoint => {
+    if (vdc <= 12) return { vInv: 0, vOut: 0, iLoad: 0, g1: 0, g4: 0, g3: 0, g2: 0 };
+    const phaseT = ((tSec % tWinSpan) + tWinSpan) % tWinSpan;
+    const idx = Math.min(fftSize - 1, Math.max(0, Math.floor((phaseT / tWinSpan) * fftSize)));
+
+    // Instantaneous gate signals G1..G4 with analytical td edge blanking
+    const evalGateAt = (tq: number) => {
+      const pq = ((tq * fsHz) % 1 + 1) % 1;
+      const tri = pq < 0.25 ? 4 * pq : pq < 0.75 ? 2 - 4 * pq : 4 * pq - 4;
+      const refA = ma * Math.sin(w1 * tq);
+      const cA = refA >= tri;
+      const cB = scheme === 'bipolar' ? !cA : -refA >= tri;
+      return { cA, cB };
+    };
+    const nowG = evalGateAt(tSec);
+    const prevG = tdSec > 0 ? evalGateAt(Math.max(0, tSec - tdSec)) : nowG;
+    const deadA = tdSec > 0 && nowG.cA !== prevG.cA;
+    const deadB = tdSec > 0 && nowG.cB !== prevG.cB;
+
+    return {
+      vInv: vInvSamples[idx],
+      vOut: vOutSamples[idx],
+      iLoad: iLoadSamples[idx],
+      g1: !deadA && nowG.cA ? 15 : 0,
+      g4: !deadA && !nowG.cA ? 15 : 0,
+      g3: !deadB && nowG.cB ? 15 : 0,
+      g2: !deadB && !nowG.cB ? 15 : 0,
+    };
+  };
+
+  const result: PvInverterAnalysisResult = {
+    config: cfg,
+    metrics,
+    tWinStartSec: tWinStart,
+    tWinSpanSec: tWinSpan,
+    fftSize,
+    vInvSamples,
+    vOutSamples,
+    iLoadSamples,
+    harmonicSpectrum,
+    waveformPreview,
+    gatePulsePreview,
+    sampleAtTime,
+  };
+
+  if (analysisCache.size >= MAX_CACHE_ENTRIES) {
+    const firstKey = analysisCache.keys().next().value;
+    if (firstKey !== undefined) analysisCache.delete(firstKey);
+  }
+  analysisCache.set(key, result);
+  return result;
+}
+
+export function clearPvInverterCache(): void {
+  analysisCache.clear();
+}
+
+/**
+ * Inspects schematic topology around an SPWM full-bridge VSI (`vfd_drive` with `inverter_mode === 'spwm_full_bridge'`)
+ * so changing the DC supply voltage, DPDT filter bypass switch, SPDT load selector switch,
+ * inductor/capacitor/resistor values, or inverter modulation settings drives exact physics.
+ */
+export function extractPvInverterConfigFromCircuit(
+  vsiComp: CircuitComponent,
+  allElecComps: CircuitComponent[],
+  findRoot: (portKey: string) => string
+): PvInverterConfig {
+  const props = vsiComp.properties;
+  const f1Hz = Math.max(1, Math.min(400, Number(props.freq_hz ?? 50)));
+  const fsHz = Math.max(500, Math.min(50000, Number(props.fs_khz ?? 10) * 1000));
+  const deadTimeUs = Math.max(0, Math.min(20, Number(props.dead_time_us ?? 2)));
+  const scheme: SpwmScheme =
+    String(props.spwm_scheme ?? 'unipolar').toLowerCase() === 'bipolar' ? 'bipolar' : 'unipolar';
+
+  // 1. Resolve DC link voltage from a properly connected dc_supply / battery across L1 (DC+) & N (DC-)
+  const l1Root = findRoot(`${vsiComp.id}::L1`);
+  const nRoot = findRoot(`${vsiComp.id}::N`);
+  const l1Wired = l1Root !== `${vsiComp.id}::L1`;
+  const nWired = nRoot !== `${vsiComp.id}::N`;
+  let vdc = 0;
+  let foundSupply = false;
+  if (l1Wired && nWired && l1Root !== nRoot) {
+    for (const c of allElecComps) {
+      if (c.type !== 'dc_supply' && c.type !== 'battery') continue;
+      const pRoot = findRoot(`${c.id}::+`);
+      const mRoot = findRoot(`${c.id}::-`);
+      if (pRoot === l1Root && mRoot === nRoot) {
+        foundSupply = true;
+        vdc = c.properties.running === false ? 0 : Math.max(0, Number(c.properties.voltage ?? 400));
+        break;
+      }
+    }
+  } else if (!l1Wired && !nWired && props.auto_power !== false) {
+    // Standalone VSI without wired DC pins falls back to configured DC bus parameter
+    vdc = Number(props.dc_bus_v ?? 400);
+    foundSupply = true;
+  }
+  if (!foundSupply) {
+    vdc = 0;
+  }
+
+  // 2. Discover filter components (filter inductor, filter capacitor) & bypass state
+  const uRoot = findRoot(`${vsiComp.id}::U`);
+  const vRoot = findRoot(`${vsiComp.id}::V`);
+
+  let dpdtFilterSwitch: CircuitComponent | undefined;
+  let spdtLoadSwitch: CircuitComponent | undefined;
+  let filterInductor: CircuitComponent | undefined;
+  let filterCapacitor: CircuitComponent | undefined;
+  let loadARes: CircuitComponent | undefined;
+  let loadBRes: CircuitComponent | undefined;
+  let loadBInd: CircuitComponent | undefined;
+
+  for (const c of allElecComps) {
+    const nm = `${c.id} ${c.name}`.toLowerCase();
+    if (c.type === 'dpdt_switch') {
+      if (!dpdtFilterSwitch || findRoot(`${c.id}::C1`) === uRoot || nm.includes('filter')) {
+        dpdtFilterSwitch = c;
+      }
+    } else if (c.type === 'spdt_switch') {
+      if (!spdtLoadSwitch || nm.includes('load')) {
+        spdtLoadSwitch = c;
+      }
+    } else if (c.type === 'inductor') {
+      const indMh = Number(c.properties.inductance_mh ?? 100);
+      if (nm.includes('filter') || nm.includes('lf') || indMh <= 10) {
+        filterInductor = c;
+      } else {
+        loadBInd = c;
+      }
+    } else if (c.type === 'capacitor') {
+      if (!filterCapacitor || nm.includes('filter') || nm.includes('cf')) {
+        filterCapacitor = c;
+      }
+    } else if (c.type === 'resistor') {
+      const rVal = Number(c.properties.resistance ?? 100);
+      if (nm.includes('load_a') || nm.includes('load a') || Math.abs(rVal - 26.45) < 1) {
+        loadARes = c;
+      } else if (nm.includes('load_b') || nm.includes('load b') || Math.abs(rVal - 20) < 1) {
+        loadBRes = c;
+      }
+    }
+  }
+
+  // 3. Verify Stage 3 LC Filter path (findRoot uses wire + switch + series-meter UnionFind, NOT resistors/inductors/voltmeters)
+  const filterSwitchOn = dpdtFilterSwitch ? Boolean(dpdtFilterSwitch.properties.actuated) : props.filter_enabled !== false;
+  let filterEnabled = filterSwitchOn;
+  let filterCConnected = false;
+  let postFilterHotRoot = uRoot;
+
+  if (dpdtFilterSwitch) {
+    const c1Root = findRoot(`${dpdtFilterSwitch.id}::C1`);
+    if (c1Root !== uRoot) {
+      postFilterHotRoot = '__BROKEN__';
+    } else if (filterSwitchOn) {
+      const no1Root = findRoot(`${dpdtFilterSwitch.id}::NO1`);
+      if (filterInductor) {
+        const lf1 = findRoot(`${filterInductor.id}::1`);
+        const lf2 = findRoot(`${filterInductor.id}::2`);
+        if (lf1 === no1Root && lf2 !== no1Root) {
+          postFilterHotRoot = lf2;
+        } else if (lf2 === no1Root && lf1 !== no1Root) {
+          postFilterHotRoot = lf1;
+        } else {
+          // Lf missing or shorted across itself
+          postFilterHotRoot = '__BROKEN__';
+          filterEnabled = false;
+        }
+      } else {
+        postFilterHotRoot = no1Root;
+      }
+    } else {
+      // Bypass mode (NC1)
+      postFilterHotRoot = findRoot(`${dpdtFilterSwitch.id}::NC1`);
+      filterEnabled = false;
+    }
+  } else if (filterEnabled && filterInductor) {
+    const lf1 = findRoot(`${filterInductor.id}::1`);
+    const lf2 = findRoot(`${filterInductor.id}::2`);
+    if (lf1 === uRoot && lf2 !== uRoot) postFilterHotRoot = lf2;
+    else if (lf2 === uRoot && lf1 !== uRoot) postFilterHotRoot = lf1;
+    else {
+      postFilterHotRoot = '__BROKEN__';
+      filterEnabled = false;
+    }
+  }
+
+  if (filterEnabled && filterCapacitor && postFilterHotRoot !== '__BROKEN__') {
+    const capPRoot = findRoot(`${filterCapacitor.id}::+`);
+    const capMRoot = findRoot(`${filterCapacitor.id}::-`);
+    // Cf is in valid shunt ONLY if one terminal touches postFilterHotRoot AND the other touches vRoot
+    // (NOT wired in series with a 10 MOhm voltmeter, which is not unioned in wire/switch UF!)
+    filterCConnected =
+      (capPRoot === postFilterHotRoot && capMRoot === vRoot) ||
+      (capMRoot === postFilterHotRoot && capPRoot === vRoot);
+  } else {
+    filterCConnected = false;
+  }
+
+  // Determine active Load Mode (A vs B) from SPDT switch or active load branch on V root
+  let loadMode: 'A' | 'B' = String(props.load_mode ?? 'A').toUpperCase() === 'B' ? 'B' : 'A';
+  if (spdtLoadSwitch) {
+    loadMode = Boolean(spdtLoadSwitch.properties.actuated) ? 'B' : 'A';
+  } else if (loadBInd && !loadARes) {
+    loadMode = 'B';
+  }
+
+  // 4. Verify closed-loop continuity of the selected load back to V return
+  let loadOpen = false;
+  if (postFilterHotRoot === '__BROKEN__' || uRoot === vRoot || postFilterHotRoot === vRoot) {
+    loadOpen = true;
+  } else if (spdtLoadSwitch) {
+    const spdtComRoot = findRoot(`${spdtLoadSwitch.id}::COM`);
+    const activeThrowRoot = findRoot(`${spdtLoadSwitch.id}::${loadMode === 'B' ? 'NO' : 'NC'}`);
+    if (spdtComRoot !== postFilterHotRoot) {
+      loadOpen = true;
+    } else if (loadMode === 'A') {
+      if (loadARes) {
+        const r1 = findRoot(`${loadARes.id}::1`);
+        const r2 = findRoot(`${loadARes.id}::2`);
+        const closedA = (r1 === activeThrowRoot && r2 === vRoot) || (r2 === activeThrowRoot && r1 === vRoot);
+        if (!closedA) loadOpen = true;
+      } else {
+        loadOpen = true;
+      }
+    } else if (loadBRes && loadBInd) {
+      const rb1 = findRoot(`${loadBRes.id}::1`);
+      const rb2 = findRoot(`${loadBRes.id}::2`);
+      const lb1 = findRoot(`${loadBInd.id}::1`);
+      const lb2 = findRoot(`${loadBInd.id}::2`);
+      const closedB =
+        (rb1 === activeThrowRoot && ((lb1 === rb2 && lb2 === vRoot) || (lb2 === rb2 && lb1 === vRoot))) ||
+        (rb2 === activeThrowRoot && ((lb1 === rb1 && lb2 === vRoot) || (lb2 === rb1 && lb1 === vRoot))) ||
+        (lb1 === activeThrowRoot && ((rb1 === lb2 && rb2 === vRoot) || (rb2 === lb2 && rb1 === vRoot))) ||
+        (lb2 === activeThrowRoot && ((rb1 === lb1 && rb2 === vRoot) || (rb2 === lb1 && rb1 === vRoot)));
+      if (!closedB) loadOpen = true;
+    } else {
+      loadOpen = true;
+    }
+  } else if (loadMode === 'A' && loadARes) {
+    const r1 = findRoot(`${loadARes.id}::1`);
+    const r2 = findRoot(`${loadARes.id}::2`);
+    if (!((r1 === postFilterHotRoot && r2 === vRoot) || (r2 === postFilterHotRoot && r1 === vRoot))) loadOpen = true;
+  }
+
+  const filterL_mH = filterInductor
+    ? Math.max(0.05, Number(filterInductor.properties.inductance_mh ?? 2))
+    : Math.max(0.05, Number(props.filter_l_mh ?? 2));
+  const filterC_uF = filterCapacitor
+    ? Math.max(0.05, Number(filterCapacitor.properties.capacitance_uf ?? DEFAULT_PV_INVERTER_CONFIG.filterC_uF))
+    : Math.max(0.05, Number(props.filter_c_uf ?? DEFAULT_PV_INVERTER_CONFIG.filterC_uF));
+  const filterDcrOhm = filterInductor
+    ? Math.max(0.001, Number(filterInductor.properties.dcr_ohm ?? 0.05))
+    : 0.05;
+  const filterEsrOhm = filterCapacitor
+    ? Math.max(0.001, Number(filterCapacitor.properties.esr_ohm ?? 0.05))
+    : 0.05;
+
+  const loadA_R_ohm = loadARes
+    ? Math.max(0.5, Number(loadARes.properties.resistance ?? 26.45))
+    : 26.45;
+  const loadB_R_ohm = loadBRes
+    ? Math.max(0.5, Number(loadBRes.properties.resistance ?? 20))
+    : 20;
+  const loadB_L_mH = loadBInd
+    ? Math.max(0.05, Number(loadBInd.properties.inductance_mh ?? 35))
+    : 35;
+
+  const ma = Number(props.mod_index ?? DEFAULT_PV_INVERTER_CONFIG.ma);
+  const tSimSec = Math.max(0.15, Number(props.t_sim_s ?? 0.3));
+
+  return normalizeConfig({
+    vdc,
+    f1Hz,
+    fsHz,
+    deadTimeUs,
+    ma,
+    scheme,
+    filterEnabled,
+    filterCConnected,
+    loadOpen,
+    filterL_mH,
+    filterC_uF,
+    filterDcrOhm,
+    filterEsrOhm,
+    loadMode,
+    loadA_R_ohm,
+    loadB_R_ohm,
+    loadB_L_mH,
+    tSimSec,
+    switchRatingV: Number(props.switch_rating_v ?? 600),
+    switchRatingA: Number(props.switch_rating_a ?? 20),
+    safetyMarginPct: Number(props.safety_margin_pct ?? 20),
+  });
+}
+
+export interface PowerFftSettings {
+  f1Hz: number;
+  fftWindowCycles: number;
+  fftSampleRateHz: number;
+  maxHarmonicOrder: number;
+  tSimSec: number;
+}
+
+export interface CircuitPowerHarmonicReport {
+  hasPowerStage: boolean;
+  topologyKind: 'pv_inverter' | 'diode_rectifier' | 'ac_converter' | 'none';
+  topologyLabel: string;
+  extractedPvConfig?: PvInverterConfig;
+  metrics?: PvInverterMetrics;
+  harmonicSpectrum: HarmonicSpectrumPoint[];
+  waveformPreview: PvWaveformPreviewPoint[];
+  gatePulsePreview?: PvGatePulsePoint[];
+  fftSettings: PowerFftSettings & {
+    fftSize: number;
+    effectiveSampleRateHz: number;
+    freqResolutionHz: number;
+    solverStepUs: number;
+    tWinStartSec: number;
+    tWinEndSec: number;
+    maxOrderEvaluated: number;
+  };
+  summary: {
+    sourceLabel: string;
+    loadLabel: string;
+    vPrimaryRms: number;
+    vSecondaryRms: number;
+    vFundRms: number;
+    iLoadRms: number;
+    iLoadPk: number;
+    pLoadW: number;
+    thdPrimaryPct: number;
+    thdSecondaryPct: number;
+    thdCurrentPct: number;
+    h3Pct: number;
+    h5Pct: number;
+  };
+  note?: string;
+}
+
+function buildQuickElectricalFindRoot(
+  components: CircuitComponent[],
+  connections: CircuitConnection[]
+): (portKey: string) => string {
+  const parent = new Map<string, string>();
+  const find = (k: string): string => {
+    let p = parent.get(k);
+    if (p === undefined) {
+      parent.set(k, k);
+      return k;
+    }
+    while (p !== parent.get(p)) {
+      p = parent.get(p)!;
+    }
+    let cur = k;
+    while (cur !== p) {
+      const nxt = parent.get(cur)!;
+      parent.set(cur, p);
+      cur = nxt;
+    }
+    return p;
+  };
+  const union = (a: string, b: string) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  };
+
+  for (const c of components) {
+    if (c.type === 'ammeter' || c.type === 'current_probe') {
+      union(`${c.id}::${c.type === 'ammeter' ? '+' : 'IN'}`, `${c.id}::${c.type === 'ammeter' ? '-' : 'OUT'}`);
+    } else if (c.type === 'wattmeter') {
+      union(`${c.id}::IN+`, `${c.id}::OUT+`);
+    } else if (c.type === 'circuit_breaker' && c.properties.actuated !== false) {
+      union(`${c.id}::1`, `${c.id}::2`);
+    } else if (c.type === 'fuse') {
+      union(`${c.id}::1`, `${c.id}::2`);
+    } else if (c.type === 'spdt_switch') {
+      union(`${c.id}::COM`, `${c.id}::${Boolean(c.properties.actuated) ? 'NO' : 'NC'}`);
+    } else if (c.type === 'dpdt_switch') {
+      const act = Boolean(c.properties.actuated);
+      union(`${c.id}::C1`, `${c.id}::${act ? 'NO1' : 'NC1'}`);
+      union(`${c.id}::C2`, `${c.id}::${act ? 'NO2' : 'NC2'}`);
+    } else if (c.type === 'switch_toggle' || c.type === 'switch_push') {
+      if (Boolean(c.properties.actuated)) union(`${c.id}::1`, `${c.id}::2`);
+    } else if (c.type === 'switch_push_nc' || c.type === 'estop_nc') {
+      if (!Boolean(c.properties.actuated)) union(`${c.id}::1`, `${c.id}::2`);
+    }
+  }
+  for (const conn of connections) {
+    union(`${conn.from_component}::${conn.from_port}`, `${conn.to_component}::${conn.to_port}`);
+  }
+  return find;
+}
+
+/**
+ * Unified pure-TS harmonic analyzer for ANY selected schematic circuit:
+ * - SPWM Single-Phase PV Full-Bridge Inverter (`pv_single_phase_inverter` or active PV circuit)
+ * - Full-Wave Diode Bridge Rectifier + RC Filter (`ac_rectifier_scope_lab`)
+ * - AC / VFD / Function-Generator Converter circuits
+ */
+export function analyzeCircuitPowerHarmonics(
+  components: CircuitComponent[],
+  connections: CircuitConnection[],
+  fftInput: Partial<PowerFftSettings>,
+  pvOverrides?: Partial<PvInverterConfig>
+): CircuitPowerHarmonicReport {
+  const f1Req = Math.max(1, Math.min(400, Number(fftInput.f1Hz ?? 50)));
+  const cyclesReq = Math.max(1, Math.min(25, Math.round(Number(fftInput.fftWindowCycles ?? 5))));
+  const fsFftReq = Math.max(2000, Math.min(200000, Number(fftInput.fftSampleRateHz ?? 81920)));
+  const maxOrderReq = Math.max(5, Math.min(500, Math.round(Number(fftInput.maxHarmonicOrder ?? 250))));
+  const tSimReq = Math.max(0.1, Math.min(2.0, Number(fftInput.tSimSec ?? 0.3)));
+
+  const findRoot = buildQuickElectricalFindRoot(components, connections);
+
+  // 1. Check for SPWM Full-Bridge PV Inverter
+  const spwmVsi = components.find(
+    (c) => c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
+  );
+  if (spwmVsi) {
+    const extracted = extractPvInverterConfigFromCircuit(spwmVsi, components, findRoot);
+    const merged: PvInverterConfig = normalizeConfig({
+      ...extracted,
+      ...pvOverrides,
+      f1Hz: fftInput.f1Hz ?? pvOverrides?.f1Hz ?? extracted.f1Hz,
+      fftWindowCycles: cyclesReq,
+      fftSampleRateHz: fsFftReq,
+      maxHarmonicOrder: maxOrderReq,
+      tSimSec: tSimReq,
+    });
+    const res = simulatePvInverter(merged);
+    const m = res.metrics;
+    return {
+      hasPowerStage: true,
+      topologyKind: 'pv_inverter',
+      topologyLabel: `1-Φ Full-Bridge PV Inverter (${m.scheme === 'unipolar' ? 'Unipolar' : 'Bipolar'} SPWM)`,
+      extractedPvConfig: extracted,
+      metrics: m,
+      harmonicSpectrum: res.harmonicSpectrum,
+      waveformPreview: res.waveformPreview,
+      gatePulsePreview: res.gatePulsePreview,
+      fftSettings: {
+        f1Hz: m.f1Hz,
+        fftWindowCycles: m.fftWindowCycles,
+        fftSampleRateHz: m.fftSampleRateHz,
+        maxHarmonicOrder: maxOrderReq,
+        tSimSec: m.tSimSec,
+        fftSize: m.fftSize,
+        effectiveSampleRateHz: m.fftSampleRateHz,
+        freqResolutionHz: Number((m.f1Hz / m.fftWindowCycles).toFixed(3)),
+        solverStepUs: m.solverStepUs,
+        tWinStartSec: m.tWinStartSec,
+        tWinEndSec: m.tWinEndSec,
+        maxOrderEvaluated: m.fftHarmonicRange,
+      },
+      summary: {
+        sourceLabel: `PV DC Link ${m.vdc.toFixed(0)} V`,
+        loadLabel: m.loadLabel,
+        vPrimaryRms: m.vInvRms,
+        vSecondaryRms: m.vOutRms,
+        vFundRms: m.vOutFundRms,
+        iLoadRms: m.iLoadRms,
+        iLoadPk: m.iLoadPk,
+        pLoadW: m.pLoadW,
+        thdPrimaryPct: m.vInvThdPct,
+        thdSecondaryPct: m.vOutThdPct,
+        thdCurrentPct: m.iLoadThdPct,
+        h3Pct: m.vOutH3Pct,
+        h5Pct: m.vOutH5Pct,
+      },
+    };
+  }
+
+  // 2. Check for AC Source + Bridge Rectifier (e.g., AC Rectifier & Scope Lab)
+  const acSrc = components.find((c) => c.type === 'ac_source');
+  const bridge = components.find((c) => c.type === 'bridge_rectifier');
+  if (acSrc && bridge) {
+    const vAcRms = acSrc.properties.running === false ? 0 : Math.max(0.1, Number(acSrc.properties.voltage ?? 24));
+    const f1 = Math.max(1, Math.min(400, Number(fftInput.f1Hz ?? acSrc.properties.freq_hz ?? 50)));
+    const vf = Math.max(0.2, Number(bridge.properties.vf ?? 1.4));
+    const filterCap = components.find((c) => c.type === 'capacitor' || c.type === 'cap_electrolytic');
+    const cUf = filterCap ? Math.max(1, Number(filterCap.properties.capacitance_uf ?? 1000)) : 10;
+    const resComp = components.find((c) => c.type === 'resistor');
+    const rLoad = resComp ? Math.max(1, Number(resComp.properties.resistance ?? 100)) : 100;
+
+    const tWinSpan = cyclesReq / f1;
+    const tSimEff = Math.max(tSimReq, tWinSpan + 4 / f1);
+    const tWinStart = tSimEff - tWinSpan;
+    const dt = 10e-6; // 10 µs solves diode rectifier + RC cleanly
+    const totalSteps = Math.round(tSimEff / dt);
+    const fftSize = Math.max(64, Math.min(16384, Math.round(fsFftReq * tWinSpan)));
+    const effectiveFs = fftSize / tWinSpan;
+
+    const vAcSamples = new Float64Array(fftSize);
+    const vDcSamples = new Float64Array(fftSize);
+    const iAcSamples = new Float64Array(fftSize);
+
+    const vAcPk = vAcRms * Math.SQRT2;
+    const C = cUf * 1e-6;
+    const rSrc = 0.25; // transformer winding + diode bulk ESR
+    let vCap = 0;
+    let nextIdx = 0;
+    let sumVAcSq = 0;
+    let sumVDcSq = 0;
+    let sumIAcSq = 0;
+    let sumPower = 0;
+    let maxIPk = 0;
+    let winCount = 0;
+
+    for (let s = 0; s <= totalSteps; s++) {
+      const t = s * dt;
+      const vAc = vAcPk * Math.sin(2 * Math.PI * f1 * t);
+      const absV = Math.abs(vAc);
+      const iDiode = absV > vCap + vf ? (absV - vf - vCap) / rSrc : 0;
+      const iLoadOut = vCap / rLoad;
+      const dv = (iDiode - iLoadOut) / C;
+      vCap = Math.max(0, vCap + dv * dt);
+      const iAc = vAc >= 0 ? iDiode : -iDiode;
+
+      if (t >= tWinStart - 1e-12) {
+        winCount++;
+        sumVAcSq += vAc * vAc;
+        sumVDcSq += vCap * vCap;
+        sumIAcSq += iAc * iAc;
+        sumPower += vCap * iLoadOut;
+        if (Math.abs(iAc) > maxIPk) maxIPk = Math.abs(iAc);
+        while (nextIdx < fftSize) {
+          const tTarget = tWinStart + (nextIdx / fftSize) * tWinSpan;
+          if (t + 0.5 * dt >= tTarget) {
+            vAcSamples[nextIdx] = vAc;
+            vDcSamples[nextIdx] = vCap;
+            iAcSamples[nextIdx] = iAc;
+            nextIdx++;
+          } else {
+            break;
+          }
+        }
+      }
+    }
+
+    const acDft = exactDftReal(vAcSamples);
+    const dcDft = exactDftReal(vDcSamples);
+    const iDft = exactDftReal(iAcSamples);
+    const half = fftSize >> 1;
+    const scale = Math.SQRT2 / fftSize;
+
+    const iFundRms = Math.hypot(iDft.re[cyclesReq] ?? 0, iDft.im[cyclesReq] ?? 0) * scale;
+    const vAcFundRms = Math.hypot(acDft.re[cyclesReq] ?? 0, acDft.im[cyclesReq] ?? 0) * scale;
+    const vDcMean = (dcDft.re[0] ?? 0) / fftSize;
+    const vDcFundRms = Math.max(vDcMean, Math.hypot(dcDft.re[cyclesReq] ?? 0, dcDft.im[cyclesReq] ?? 0) * scale);
+
+    const nWin = Math.max(1, winCount);
+    const vPrimaryRms = Math.sqrt(sumVAcSq / nWin);
+    const vSecondaryRms = Math.sqrt(sumVDcSq / nWin);
+    const iLineRms = Math.sqrt(sumIAcSq / nWin);
+    const pLoadW = sumPower / nWin;
+
+    const thdI = iFundRms > 1e-6 ? (Math.sqrt(Math.max(0, iLineRms * iLineRms - iFundRms * iFundRms)) / iFundRms) * 100 : 0;
+    const thdAc = vAcFundRms > 1e-6 ? (Math.sqrt(Math.max(0, vPrimaryRms * vPrimaryRms - vAcFundRms * vAcFundRms)) / vAcFundRms) * 100 : 0;
+    const rippleAcRms = Math.sqrt(Math.max(0, vSecondaryRms * vSecondaryRms - vDcMean * vDcMean));
+    const ripplePct = vDcMean > 1e-4 ? (rippleAcRms / vDcMean) * 100 : 0;
+
+    const maxOrderEff = Math.min(maxOrderReq, Math.floor(half / cyclesReq));
+    const harmonicSpectrum: HarmonicSpectrumPoint[] = [];
+    for (let h = 1; h <= maxOrderEff; h++) {
+      const k = cyclesReq * h;
+      const v1 = Math.hypot(acDft.re[k] ?? 0, acDft.im[k] ?? 0) * scale;
+      const v2 = Math.hypot(dcDft.re[k] ?? 0, dcDft.im[k] ?? 0) * scale;
+      const i1 = Math.hypot(iDft.re[k] ?? 0, iDft.im[k] ?? 0) * scale;
+      harmonicSpectrum.push({
+        order: h,
+        freqHz: Number((h * f1).toFixed(2)),
+        vInvRms: Number(v1.toFixed(3)),
+        vInvPct: Number((vAcFundRms > 1e-6 ? (v1 / vAcFundRms) * 100 : 0).toFixed(3)),
+        vOutRms: Number(v2.toFixed(3)),
+        vOutPct: Number((vDcFundRms > 1e-6 ? (v2 / vDcFundRms) * 100 : 0).toFixed(3)),
+        iLoadRms: Number(i1.toFixed(4)),
+        iLoadPct: Number((iFundRms > 1e-6 ? (i1 / iFundRms) * 100 : 0).toFixed(3)),
+      });
+    }
+
+    const previewCount = Math.min(360, fftSize);
+    const previewLimit = Math.min(fftSize, Math.max(1, Math.round((Math.min(2, cyclesReq) / cyclesReq) * fftSize)));
+    const waveformPreview: PvWaveformPreviewPoint[] = [];
+    for (let i = 0; i < previewCount; i++) {
+      const idx = Math.min(fftSize - 1, Math.floor((i / Math.max(1, previewCount - 1)) * (previewLimit - 1)));
+      waveformPreview.push({
+        tMs: Number((((idx / fftSize) * tWinSpan) * 1000).toFixed(3)),
+        vInv: Number(vAcSamples[idx].toFixed(2)),
+        vOut: Number(vDcSamples[idx].toFixed(2)),
+        iLoad: Number(iAcSamples[idx].toFixed(3)),
+      });
+    }
+
+    const h3Pt = harmonicSpectrum[2];
+    const h5Pt = harmonicSpectrum[4];
+
+    return {
+      hasPowerStage: true,
+      topologyKind: 'diode_rectifier',
+      topologyLabel: '1-Φ Graetz Diode Bridge Rectifier + Filter',
+      harmonicSpectrum,
+      waveformPreview,
+      fftSettings: {
+        f1Hz: f1,
+        fftWindowCycles: cyclesReq,
+        fftSampleRateHz: Number(effectiveFs.toFixed(1)),
+        maxHarmonicOrder: maxOrderReq,
+        tSimSec: Number(tSimEff.toFixed(3)),
+        fftSize,
+        effectiveSampleRateHz: Number(effectiveFs.toFixed(1)),
+        freqResolutionHz: Number((f1 / cyclesReq).toFixed(3)),
+        solverStepUs: 10,
+        tWinStartSec: Number(tWinStart.toFixed(4)),
+        tWinEndSec: Number(tSimEff.toFixed(4)),
+        maxOrderEvaluated: maxOrderEff,
+      },
+      summary: {
+        sourceLabel: `${vAcRms.toFixed(1)} Vrms @ ${f1} Hz AC`,
+        loadLabel: `C=${cUf}µF · R=${rLoad}Ω`,
+        vPrimaryRms: Number(vPrimaryRms.toFixed(2)),
+        vSecondaryRms: Number(vSecondaryRms.toFixed(2)),
+        vFundRms: Number(vDcMean.toFixed(2)),
+        iLoadRms: Number(iLineRms.toFixed(3)),
+        iLoadPk: Number(maxIPk.toFixed(3)),
+        pLoadW: Number(pLoadW.toFixed(1)),
+        thdPrimaryPct: Number(thdAc.toFixed(2)),
+        thdSecondaryPct: Number(ripplePct.toFixed(2)),
+        thdCurrentPct: Number(thdI.toFixed(2)),
+        h3Pct: h3Pt?.iLoadPct ?? 0,
+        h5Pct: h5Pt?.iLoadPct ?? 0,
+      },
+      note: 'Bridge rectifier AC line current exhibits high odd harmonic distortion (H3, H5, H7...) due to pulsed capacitor charging near the AC peak; DC output shows 2·f1 (100 Hz) ripple.',
+    };
+  }
+
+  // 3. General AC / VFD / Function Generator Circuit
+  const genSrc =
+    components.find((c) => c.type === 'vfd_drive') ??
+    components.find((c) => c.type === 'ac_source') ??
+    components.find((c) => c.type === 'three_phase_source') ??
+    components.find((c) => c.type === 'function_generator');
+
+  if (genSrc) {
+    const f1 = Math.max(1, Math.min(400, Number(fftInput.f1Hz ?? genSrc.properties.freq_hz ?? 50)));
+    const waveform = String(genSrc.properties.waveform ?? (genSrc.type === 'vfd_drive' ? 'sine' : 'sine')).toLowerCase();
+    const vRms =
+      genSrc.type === 'function_generator'
+        ? Math.max(0.1, Number(genSrc.properties.amplitude_v ?? 5) / Math.SQRT2)
+        : Math.max(0.1, Number(genSrc.properties.voltage ?? 24));
+    const vPk = waveform === 'square' ? vRms : vRms * Math.SQRT2;
+    const rComp = components.find((c) => c.type === 'resistor');
+    const rVal = rComp ? Math.max(1, Number(rComp.properties.resistance ?? 100)) : 100;
+
+    const tWinSpan = cyclesReq / f1;
+    const fftSize = Math.max(64, Math.min(16384, Math.round(fsFftReq * tWinSpan)));
+    const effectiveFs = fftSize / tWinSpan;
+    const vSamples = new Float64Array(fftSize);
+    const iSamples = new Float64Array(fftSize);
+
+    let sumVSq = 0;
+    let sumISq = 0;
+    let maxIPk = 0;
+    for (let n = 0; n < fftSize; n++) {
+      const phase = ((n / fftSize) * cyclesReq) % 1;
+      let val = 0;
+      if (waveform === 'square') {
+        val = phase < 0.5 ? vPk : -vPk;
+      } else if (waveform === 'triangle') {
+        val = vPk * (phase < 0.25 ? 4 * phase : phase < 0.75 ? 2 - 4 * phase : 4 * phase - 4);
+      } else if (waveform === 'sawtooth') {
+        val = vPk * (2 * phase - 1);
+      } else {
+        val = vPk * Math.sin(2 * Math.PI * phase);
+      }
+      const cur = val / rVal;
+      vSamples[n] = val;
+      iSamples[n] = cur;
+      sumVSq += val * val;
+      sumISq += cur * cur;
+      if (Math.abs(cur) > maxIPk) maxIPk = Math.abs(cur);
+    }
+
+    const vDft = exactDftReal(vSamples);
+    const iDft = exactDftReal(iSamples);
+    const half = fftSize >> 1;
+    const scale = Math.SQRT2 / fftSize;
+    const vFundRms = Math.hypot(vDft.re[cyclesReq] ?? 0, vDft.im[cyclesReq] ?? 0) * scale;
+    const iFundRms = Math.hypot(iDft.re[cyclesReq] ?? 0, iDft.im[cyclesReq] ?? 0) * scale;
+    const vTrueRms = Math.sqrt(sumVSq / fftSize);
+    const iTrueRms = Math.sqrt(sumISq / fftSize);
+    const thdV = vFundRms > 1e-6 ? (Math.sqrt(Math.max(0, vTrueRms * vTrueRms - vFundRms * vFundRms)) / vFundRms) * 100 : 0;
+    const thdI = iFundRms > 1e-6 ? (Math.sqrt(Math.max(0, iTrueRms * iTrueRms - iFundRms * iFundRms)) / iFundRms) * 100 : 0;
+
+    const maxOrderEff = Math.min(maxOrderReq, Math.floor(half / cyclesReq));
+    const harmonicSpectrum: HarmonicSpectrumPoint[] = [];
+    for (let h = 1; h <= maxOrderEff; h++) {
+      const k = cyclesReq * h;
+      const vBin = Math.hypot(vDft.re[k] ?? 0, vDft.im[k] ?? 0) * scale;
+      const iBin = Math.hypot(iDft.re[k] ?? 0, iDft.im[k] ?? 0) * scale;
+      harmonicSpectrum.push({
+        order: h,
+        freqHz: Number((h * f1).toFixed(2)),
+        vInvRms: Number(vBin.toFixed(3)),
+        vInvPct: Number((vFundRms > 1e-6 ? (vBin / vFundRms) * 100 : 0).toFixed(3)),
+        vOutRms: Number(vBin.toFixed(3)),
+        vOutPct: Number((vFundRms > 1e-6 ? (vBin / vFundRms) * 100 : 0).toFixed(3)),
+        iLoadRms: Number(iBin.toFixed(4)),
+        iLoadPct: Number((iFundRms > 1e-6 ? (iBin / iFundRms) * 100 : 0).toFixed(3)),
+      });
+    }
+
+    const previewCount = Math.min(360, fftSize);
+    const previewLimit = Math.min(fftSize, Math.max(1, Math.round((Math.min(2, cyclesReq) / cyclesReq) * fftSize)));
+    const waveformPreview: PvWaveformPreviewPoint[] = [];
+    for (let i = 0; i < previewCount; i++) {
+      const idx = Math.min(fftSize - 1, Math.floor((i / Math.max(1, previewCount - 1)) * (previewLimit - 1)));
+      waveformPreview.push({
+        tMs: Number((((idx / fftSize) * tWinSpan) * 1000).toFixed(3)),
+        vInv: Number(vSamples[idx].toFixed(2)),
+        vOut: Number(vSamples[idx].toFixed(2)),
+        iLoad: Number(iSamples[idx].toFixed(3)),
+      });
+    }
+
+    return {
+      hasPowerStage: true,
+      topologyKind: 'ac_converter',
+      topologyLabel: `${genSrc.name} (${waveform.toUpperCase()} @ ${f1} Hz)`,
+      harmonicSpectrum,
+      waveformPreview,
+      fftSettings: {
+        f1Hz: f1,
+        fftWindowCycles: cyclesReq,
+        fftSampleRateHz: Number(effectiveFs.toFixed(1)),
+        maxHarmonicOrder: maxOrderReq,
+        tSimSec: tSimReq,
+        fftSize,
+        effectiveSampleRateHz: Number(effectiveFs.toFixed(1)),
+        freqResolutionHz: Number((f1 / cyclesReq).toFixed(3)),
+        solverStepUs: Number(((tWinSpan / fftSize) * 1e6).toFixed(2)),
+        tWinStartSec: 0,
+        tWinEndSec: Number(tWinSpan.toFixed(4)),
+        maxOrderEvaluated: maxOrderEff,
+      },
+      summary: {
+        sourceLabel: `${genSrc.name} (${vRms.toFixed(1)} Vrms)`,
+        loadLabel: `R=${rVal}Ω`,
+        vPrimaryRms: Number(vTrueRms.toFixed(2)),
+        vSecondaryRms: Number(vTrueRms.toFixed(2)),
+        vFundRms: Number(vFundRms.toFixed(2)),
+        iLoadRms: Number(iTrueRms.toFixed(3)),
+        iLoadPk: Number(maxIPk.toFixed(3)),
+        pLoadW: Number((vTrueRms * iTrueRms).toFixed(1)),
+        thdPrimaryPct: Number(thdV.toFixed(2)),
+        thdSecondaryPct: Number(thdV.toFixed(2)),
+        thdCurrentPct: Number(thdI.toFixed(2)),
+        h3Pct: harmonicSpectrum[2]?.vOutPct ?? 0,
+        h5Pct: harmonicSpectrum[4]?.vOutPct ?? 0,
+      },
+    };
+  }
+
+  return {
+    hasPowerStage: false,
+    topologyKind: 'none',
+    topologyLabel: 'No AC / Power Electronics stage found in active schematic',
+    harmonicSpectrum: [],
+    waveformPreview: [],
+    fftSettings: {
+      f1Hz: f1Req,
+      fftWindowCycles: cyclesReq,
+      fftSampleRateHz: fsFftReq,
+      maxHarmonicOrder: maxOrderReq,
+      tSimSec: tSimReq,
+      fftSize: 0,
+      effectiveSampleRateHz: fsFftReq,
+      freqResolutionHz: Number((f1Req / cyclesReq).toFixed(3)),
+      solverStepUs: 1,
+      tWinStartSec: 0,
+      tWinEndSec: tSimReq,
+      maxOrderEvaluated: 0,
+    },
+    summary: {
+      sourceLabel: 'None',
+      loadLabel: 'None',
+      vPrimaryRms: 0,
+      vSecondaryRms: 0,
+      vFundRms: 0,
+      iLoadRms: 0,
+      iLoadPk: 0,
+      pLoadW: 0,
+      thdPrimaryPct: 0,
+      thdSecondaryPct: 0,
+      thdCurrentPct: 0,
+      h3Pct: 0,
+      h5Pct: 0,
+    },
+    note: 'Select the "Single-Phase PV Inverter (SPWM & Harmonics)" or "AC Rectifier, Filter & Scope Lab" example from the circuit selector on the left.',
+  };
+}

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   Copy,
   Cpu,
   Eye,
@@ -118,6 +119,7 @@ interface PropertiesPanelProps {
   onOpenPlcEditor?: (compId: string) => void;
   onOpenMcuIde?: (compId: string) => void;
   onOpenHardwareLab?: (compId: string) => void;
+  onOpenPowerAnalysis?: () => void;
   onRotate: () => void;
   onDuplicate?: () => void;
   onDelete: () => void;
@@ -152,6 +154,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onOpenPlcEditor,
   onOpenMcuIde,
   onOpenHardwareLab,
+  onOpenPowerAnalysis,
   onRotate,
   onDuplicate,
   onDelete,
@@ -734,6 +737,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                       ? props.actuated
                         ? 'Position B (NO1/NO2) — Click to Toggle'
                         : 'Position A (NC1/NC2) — Click to Toggle'
+                    : component.type === 'spdt_switch'
+                      ? props.actuated
+                        ? 'Position B (NO) — Click to Toggle'
+                        : 'Position A (NC) — Click to Toggle'
                     : component.type === 'logic_state'
                       ? props.actuated
                         ? 'Logic 1 (HIGH) — Click to Toggle 0'
@@ -1599,7 +1606,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
             />
             <div className="flex flex-wrap gap-1">
-              {[5, 12, 24, 48, 110].map((v) => (
+              {[5, 12, 24, 48, 320, 400].map((v) => (
                 <button
                   key={v}
                   type="button"
@@ -1758,7 +1765,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               value={Number(props.resistance ?? 100)}
               min={0.1}
               max={1000000}
-              step={10}
+              step={0.5}
               onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
             />
             <NumberRow
@@ -1810,7 +1817,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               value={Number(props.capacitance_uf ?? 1000)}
               min={0.1}
               max={100000}
-              step={50}
+              step={0.5}
               onChange={(v) => onUpdateProperty(component.id, 'capacitance_uf', v)}
             />
             <NumberRow
@@ -1828,9 +1835,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           <NumberRow
             label="Inductance (mH)"
             value={Number(props.inductance_mh ?? 100)}
-            min={0.1}
+            min={0.05}
             max={10000}
-            step={5}
+            step={0.5}
             onChange={(v) => onUpdateProperty(component.id, 'inductance_mh', v)}
           />
         )}
@@ -2232,39 +2239,159 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         )}
 
         {component.type === 'vfd_drive' && (
-          <>
-            <CheckboxRow
-              label="Auto-Power Logic Stage"
-              checked={props.auto_power !== false}
-              onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
-            />
-            <div className="space-y-1">
-              <div className="flex justify-between text-xs">
-                <span className="text-[var(--fs-text-3)]">Drive Output Frequency</span>
-                <span className="font-mono tabular-nums text-[var(--fs-text-1)]">
-                  {Number(props.freq_hz ?? 50).toFixed(1)} Hz
-                </span>
+          String(props.inverter_mode ?? '') === 'spwm_full_bridge' ? (
+            <div className="space-y-2.5">
+              <FieldRow label="SPWM Modulation Scheme">
+                <div className="grid grid-cols-2 gap-1 p-0.5 bg-[var(--fs-input)] rounded border border-[var(--fs-border-strong)]">
+                  {(['unipolar', 'bipolar'] as const).map((schemeOpt) => {
+                    const active = String(props.spwm_scheme ?? 'unipolar').toLowerCase() === schemeOpt;
+                    return (
+                      <button
+                        key={schemeOpt}
+                        type="button"
+                        onClick={() => onUpdateProperty(component.id, 'spwm_scheme', schemeOpt)}
+                        className={`py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-sky-600 text-white'
+                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                        }`}
+                      >
+                        {schemeOpt === 'unipolar' ? 'Unipolar' : 'Bipolar'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </FieldRow>
+
+              <div className="grid grid-cols-2 gap-2">
+                <NumberRow
+                  label="Fundamental f1 (Hz)"
+                  value={Number(props.freq_hz ?? 50)}
+                  min={10}
+                  max={400}
+                  step={1}
+                  onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+                />
+                <NumberRow
+                  label="Carrier fs (kHz)"
+                  value={Number(props.fs_khz ?? 10)}
+                  min={1}
+                  max={25}
+                  step={0.5}
+                  onChange={(v) => onUpdateProperty(component.id, 'fs_khz', v)}
+                />
               </div>
-              <input
-                type="range"
-                aria-label="VFD Frequency"
-                min={1}
-                max={120}
-                step={1}
-                value={Number(props.freq_hz ?? 50)}
-                onChange={(e) => onUpdateProperty(component.id, 'freq_hz', Number(e.target.value))}
-                className="w-full accent-emerald-500 cursor-pointer"
-              />
+
+              <div className="grid grid-cols-2 gap-2">
+                <NumberRow
+                  label="Modulation ma"
+                  value={Number(props.mod_index ?? 0.8132)}
+                  min={0.1}
+                  max={1.2}
+                  step={0.01}
+                  onChange={(v) => onUpdateProperty(component.id, 'mod_index', v)}
+                />
+                <NumberRow
+                  label="Dead Time td (µs)"
+                  value={Number(props.dead_time_us ?? 2)}
+                  min={0}
+                  max={10}
+                  step={0.5}
+                  onChange={(v) => onUpdateProperty(component.id, 'dead_time_us', v)}
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => onUpdateProperty(component.id, 'mod_index', Number(((Math.SQRT2 * 230) / 400).toFixed(4)))}
+                  className="px-1.5 py-0.5 rounded text-[10px] font-mono border bg-[var(--fs-surface-alt)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:border-[var(--fs-accent)] cursor-pointer"
+                >
+                  ma=0.8132 (Ideal 400V)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdateProperty(component.id, 'mod_index', 0.865)}
+                  className="px-1.5 py-0.5 rounded text-[10px] font-mono border bg-[var(--fs-surface-alt)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:border-[var(--fs-accent)] cursor-pointer"
+                >
+                  ma=0.865 (td-Comp)
+                </button>
+              </div>
+
+              {simState?.pvInverterMetrics && (() => {
+                const m = simState.pvInverterMetrics;
+                return (
+                  <div className="rounded border border-sky-500/35 bg-sky-950/20 p-2 space-y-1.5 text-[11px] font-mono tabular-nums">
+                    <div className="flex items-center justify-between border-b border-sky-500/20 pb-1">
+                      <span className="text-[10px] font-sans font-semibold uppercase tracking-wide text-sky-300">
+                        5-Cycle FFT Analysis ({m.fftWindowCycles} cyc · T≥{m.tSimSec}s)
+                      </span>
+                      <span className={m.allTargetsMet ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                        {m.allTargetsMet ? 'TARGETS OK' : 'CHECK TARGETS'}
+                      </span>
+                    </div>
+                    <LiveRow label="Config" value={`${m.scheme.toUpperCase()} · ${m.filterEnabled ? `LC fc=${m.fcHz}Hz` : 'UNFILTERED'}`} />
+                    <LiveRow label="Load / Vdc" value={`${m.loadMode === 'A' ? 'Load A (26.45Ω)' : 'Load B (R-L)'} @ ${m.vdc}V`} />
+                    <LiveRow label="Pre-Filter Vinv" value={`${m.vInvRms} Vrms (THD ${m.vInvThdPct}%)`} />
+                    <LiveRow label="Output Vo,rms" value={`${m.vOutRms} V (V1=${m.vOutFundRms}V)`} />
+                    <LiveRow label="Output THDv" value={`${m.vOutThdPct}% (≤50th: ${m.vOutThd50Pct}%)`} />
+                    <LiveRow label="H3 / H5 Ratios" value={`V3/V1=${m.vOutH3Pct}% · V5/V1=${m.vOutH5Pct}%`} />
+                    <LiveRow label="Current & Power" value={`Irms=${m.iLoadRms}A · Ipk=${m.iLoadPk}A · ${m.pLoadW}W`} />
+                    <LiveRow
+                      label="600V/20A (+20%)"
+                      value={`${m.vSwitchReqV}V ${m.switchVoltageOk ? '✓' : '✗'} · ${m.iSwitchReqA}A ${m.switchCurrentOk ? '✓' : '✗'}`}
+                    />
+                  </div>
+                );
+              })()}
+
+              {onOpenPowerAnalysis && (
+                <button
+                  type="button"
+                  data-testid="props-open-power-analysis-btn"
+                  onClick={onOpenPowerAnalysis}
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-xs font-medium text-sky-300 cursor-pointer"
+                >
+                  <BarChart3 className="w-3.5 h-3.5" />
+                  <span>Open Harmonic Spectrum Analyzer</span>
+                </button>
+              )}
             </div>
-            <NumberRow
-              label="Nominal V/f Output (V)"
-              value={Number(props.voltage ?? 230)}
-              min={12}
-              max={690}
-              step={5}
-              onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
-            />
-          </>
+          ) : (
+            <>
+              <CheckboxRow
+                label="Auto-Power Logic Stage"
+                checked={props.auto_power !== false}
+                onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
+              />
+              <div className="space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-[var(--fs-text-3)]">Drive Output Frequency</span>
+                  <span className="font-mono tabular-nums text-[var(--fs-text-1)]">
+                    {Number(props.freq_hz ?? 50).toFixed(1)} Hz
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  aria-label="VFD Frequency"
+                  min={1}
+                  max={120}
+                  step={1}
+                  value={Number(props.freq_hz ?? 50)}
+                  onChange={(e) => onUpdateProperty(component.id, 'freq_hz', Number(e.target.value))}
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+              <NumberRow
+                label="Nominal V/f Output (V)"
+                value={Number(props.voltage ?? 230)}
+                min={12}
+                max={690}
+                step={5}
+                onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
+              />
+            </>
+          )
         )}
 
         {component.type === 'buck_converter' && (
