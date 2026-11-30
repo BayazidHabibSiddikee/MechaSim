@@ -52,11 +52,8 @@ export function evaluateCylinderLimitSwitches(
     const targetTag = normalize(sw.properties.cylinder_tag);
     const matchedCyl =
       (targetTag
-        ? cylinders.find(
-            (cyl) =>
-              normalize(cyl.properties.tag) === targetTag ||
-              normalize(cyl.name).includes(targetTag)
-          )
+        ? cylinders.find((cyl) => normalize(cyl.properties.tag) === targetTag) ??
+          cylinders.find((cyl) => normalize(cyl.name).includes(targetTag))
         : undefined) ?? cylinders[0];
 
     if (!matchedCyl) continue;
@@ -89,11 +86,8 @@ export function evaluateValveRollerSignal(
   const targetTag = normalize(valve.properties.cylinder_tag);
   const matchedCyl =
     (targetTag
-      ? cylinders.find(
-          (cyl) =>
-            normalize(cyl.properties.tag) === targetTag ||
-            normalize(cyl.name).includes(targetTag)
-        )
+      ? cylinders.find((cyl) => normalize(cyl.properties.tag) === targetTag) ??
+        cylinders.find((cyl) => normalize(cyl.name).includes(targetTag))
       : undefined) ?? cylinders[0];
 
   if (!matchedCyl) return { leftCam: false, rightCam: false };

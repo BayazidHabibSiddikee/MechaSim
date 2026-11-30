@@ -126,6 +126,7 @@ import {
   SpicePcbWorkbenchTab,
 } from './components/SpicePcbWorkbenchModal';
 import { EcadInteropModal, EcadInteropTab } from './components/EcadInteropModal';
+import { PowerElectronicsModal } from './components/PowerElectronicsModal';
 import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
 import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
@@ -259,6 +260,7 @@ export function App() {
   const [partsListOpen, setPartsListOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
   const [spicePcbOpen, setSpicePcbOpen] = useState(false);
+  const [powerFftOpen, setPowerFftOpen] = useState(false);
   const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('spice');
   const [ecadBridgeOpen, setEcadBridgeOpen] = useState(false);
   const [ecadBridgeTab, setEcadBridgeTab] = useState<EcadInteropTab>('export');
@@ -1700,6 +1702,21 @@ export function App() {
               <Activity className="w-3.5 h-3.5 shrink-0" />
               <span>SPICE / PCB</span>
             </button>
+            <button
+              type="button"
+              data-testid="header-open-power-fft-btn"
+              onClick={() => setPowerFftOpen(true)}
+              aria-pressed={powerFftOpen}
+              title="Power Electronics SPWM Inverter & Harmonic Spectrum FFT Analyzer"
+              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                powerFftOpen
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <span>Power FFT</span>
+            </button>
           </div>
 
           {/* Group 3: Canvas Edit & Domain Mode */}
@@ -2143,6 +2160,7 @@ export function App() {
                     onDeleteConn={handleDeleteConn}
                     onDeleteConns={(ids) => handleDeleteSelection([], ids)}
                     onDeleteSelection={handleDeleteSelection}
+                    onUpdateConnectionZIndex={history.updateConnectionZIndex}
                     onRotateComp={history.rotateComp}
                     onRotateComps={history.rotateComps}
                     onDuplicateComp={history.duplicateComp}
@@ -2333,6 +2351,7 @@ export function App() {
                 selectedWireSegments={selectedWireSegments}
                 selectedCadModel={selectedCadModel}
                 allComponents={components}
+                allConnections={connections}
                 simState={selectedComp ? sim.simSnapshot?.componentStates[selectedComp.id] : undefined}
                 simRunning={sim.simRunning}
                 onUpdateField={history.updateField}
@@ -2350,6 +2369,7 @@ export function App() {
                 onDeleteCadModel={fs.deleteNode}
                 onUpdateConnectionColor={history.updateConnectionColor}
                 onUpdateConnectionsColor={history.updateConnectionsColor}
+                onUpdateConnectionZIndex={history.updateConnectionZIndex}
               />
             </aside>
           </>
@@ -2750,6 +2770,49 @@ export function App() {
         components={components}
         connections={connections}
         onClose={() => setSpicePcbOpen(false)}
+        onStatus={setStatusMsg}
+      />
+      <PowerElectronicsModal
+        open={powerFftOpen}
+        circuitName={circuitName}
+        components={components}
+        connections={connections}
+        onClose={() => setPowerFftOpen(false)}
+        onLoadPreset={handleLoadPreset}
+        onApplyPvOverrides={(patch) => {
+          const nextComps = components.map((c) => {
+            if (c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
+              return {
+                ...c,
+                properties: {
+                  ...c.properties,
+                  freq_hz: patch.f1Hz,
+                  fs_khz: patch.fsKhz,
+                  dead_time_us: patch.deadTimeUs,
+                  dead_time_comp: Boolean(patch.deadTimeComp),
+                  mod_index: patch.ma,
+                  spwm_scheme: patch.scheme,
+                  filter_enabled: patch.filterEnabled,
+                  load_mode: patch.loadMode,
+                },
+              };
+            }
+            if (c.type === 'dc_supply' && c.id === 'pv_dc') {
+              return { ...c, properties: { ...c.properties, voltage: patch.vdc } };
+            }
+            if (c.type === 'dpdt_switch' && c.id === 'sw_filter') {
+              return { ...c, properties: { ...c.properties, actuated: patch.filterEnabled } };
+            }
+            if (c.type === 'spdt_switch' && c.id === 'sw_load') {
+              return { ...c, properties: { ...c.properties, actuated: patch.loadMode === 'B' } };
+            }
+            return c;
+          });
+          history.commit({ components: nextComps, connections });
+          setStatusMsg(
+            `Applied PV inverter params (Vdc=${patch.vdc}V, ma=${patch.ma}, ${patch.scheme.toUpperCase()})`
+          );
+        }}
         onStatus={setStatusMsg}
       />
       <EcadInteropModal

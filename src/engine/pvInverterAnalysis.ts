@@ -13,6 +13,8 @@ export interface PvInverterConfig {
   f1Hz: number;
   fsHz: number;
   deadTimeUs: number;
+  /** Optional current-sign dead-time pulse-width compensation (Q5) */
+  deadTimeComp?: boolean;
   ma: number;
   scheme: SpwmScheme;
   filterEnabled: boolean;
@@ -83,6 +85,7 @@ export const DEFAULT_PV_INVERTER_CONFIG: PvInverterConfig = {
   f1Hz: 50,
   fsHz: 10000,
   deadTimeUs: 2,
+  deadTimeComp: false,
   ma: (Math.SQRT2 * 230) / 400, // ~0.81317
   scheme: 'unipolar',
   filterEnabled: true,
@@ -241,6 +244,7 @@ function normalizeConfig(partial?: Partial<PvInverterConfig>): PvInverterConfig 
     f1Hz: Math.max(1, Math.min(400, Number.isFinite(raw.f1Hz) ? raw.f1Hz : 50)),
     fsHz: Math.max(500, Math.min(50000, Number.isFinite(raw.fsHz) ? raw.fsHz : 10000)),
     deadTimeUs: Math.max(0, Math.min(20, Number.isFinite(raw.deadTimeUs) ? raw.deadTimeUs : 2)),
+    deadTimeComp: Boolean(raw.deadTimeComp),
     ma: Math.max(0.05, Math.min(1.5, Number.isFinite(raw.ma) ? raw.ma : DEFAULT_PV_INVERTER_CONFIG.ma)),
     scheme: raw.scheme === 'bipolar' ? 'bipolar' : 'unipolar',
     filterEnabled: Boolean(raw.filterEnabled),
@@ -279,6 +283,7 @@ function buildConfigKey(c: PvInverterConfig): string {
     c.f1Hz.toFixed(3),
     c.fsHz.toFixed(1),
     c.deadTimeUs.toFixed(3),
+    c.deadTimeComp ? '1' : '0',
     c.ma.toFixed(5),
     c.scheme,
     c.filterEnabled ? '1' : '0',
@@ -338,6 +343,7 @@ export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInver
   } = cfg;
   const filterCConnected = cfg.filterCConnected !== false;
   const loadOpen = Boolean(cfg.loadOpen);
+  const deadTimeComp = Boolean(cfg.deadTimeComp);
 
   const tWinSpan = fftWindowCycles / f1Hz; // e.g., 0.10 s for 5 cycles @ 50 Hz
   const tSimEff = Math.max(tSimSec, tWinSpan + 2 / f1Hz);
@@ -400,7 +406,12 @@ export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInver
   ): { vInv: number; deadOpen: boolean; g1: number; g4: number; g3: number; g2: number } => {
     const p = (t * fsHz) % 1;
     const vTri = p < 0.25 ? 4 * p : p < 0.75 ? 2 - 4 * p : 4 * p - 4;
-    const vRefA = ma * Math.sin(w1 * t);
+    const rawRefA = ma * Math.sin(w1 * t);
+    const compShift =
+      deadTimeComp && tdSec > 0 && vdc > 12 && Math.abs(iBridge) > 1e-4
+        ? (iBridge > 0 ? 1 : -1) * (2 * fsHz * tdSec)
+        : 0;
+    const vRefA = Math.max(-0.99, Math.min(0.99, rawRefA + compShift));
     const cmdA = vRefA >= vTri;
     const cmdB = scheme === 'bipolar' ? !cmdA : -vRefA >= vTri;
 
@@ -733,6 +744,7 @@ export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInver
     f1Hz,
     fsHz,
     deadTimeUs,
+    deadTimeComp,
     ma: Number(ma.toFixed(4)),
     maIdealFor230V: Number(maIdealFor230V.toFixed(4)),
     filterEnabled,
@@ -1067,6 +1079,7 @@ export function extractPvInverterConfigFromCircuit(
     f1Hz,
     fsHz,
     deadTimeUs,
+    deadTimeComp: Boolean(props.dead_time_comp),
     ma,
     scheme,
     filterEnabled,

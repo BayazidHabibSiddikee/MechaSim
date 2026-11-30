@@ -1,5 +1,12 @@
 import { CircuitComponent, DomainMode, Point, PortDef, PortSide, WorldPort } from '../types/circuit';
-import { DEFAULT_PLC_PROGRAM, PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
+import {
+  DEFAULT_PLC_PROGRAM,
+  MTE3205_PLC_PROGRAM,
+  PLC_16_INPUT_PORTS,
+  PLC_16_OUTPUT_PORTS,
+  PLC_INPUT_PORTS,
+  PLC_OUTPUT_PORTS,
+} from '../engine/plcEngine';
 import { MCU_BOARD_SPECS } from '../engine/mcuEngine';
 import { routeOrthogonalWireAvoidObstacles } from '../utils/wireRouter';
 
@@ -1920,6 +1927,34 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { program: DEFAULT_PLC_PROGRAM, auto_power: true },
     defaultSize: [280, 100],
+  },
+  {
+    id: 'plc_16i16o',
+    name: 'Industrial PLC (16 DI / 16 DO)',
+    shortName: 'PLC 16I/16O',
+    domain: 'digital',
+    category: 'Controllers',
+    ports: [
+      { side: 'left', label: '24V', offset: 0.3 },
+      { side: 'left', label: '0V', offset: 0.7 },
+      ...PLC_16_INPUT_PORTS.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: 0.06 + idx * (0.88 / 15),
+      })),
+      ...PLC_16_OUTPUT_PORTS.map((lbl, idx) => ({
+        side: 'bottom' as PortSide,
+        label: lbl,
+        offset: 0.06 + idx * (0.88 / 15),
+      })),
+    ],
+    defaults: { program: MTE3205_PLC_PROGRAM, auto_power: true },
+    defaultSize: [440, 112],
+    meta: {
+      spec: '16 DI (I0.0–I1.7) · 16 DO (Q0.0–Q1.7) · SET/RESET/TON/CTU',
+      wiring: 'Top: 24V DI · Bottom: 24V DO · Left: 24V/0V',
+      sensing: 'IEC 61131-3 Multi-Cylinder PLC',
+    },
   },
   {
     id: 'esp32_devkit',
@@ -4704,6 +4739,7 @@ export const DIGITAL_TYPES = new Set([
   ...EXTRA_DIGITAL_LOGIC_TYPES,
   'plc',
   'plc_8i8o',
+  'plc_16i16o',
   ...MCU_TYPES,
 ]);
 
@@ -4918,7 +4954,13 @@ export function findPortOnComponent(comp: CircuitComponent, portRef: string): Wo
   const byLabel = ports.find((p) => p.label === portRef);
   if (byLabel) return byLabel;
   if (comp.type === 'vfd_drive') {
-    const aliasMap: Record<string, string> = { 'DC+': 'L1', 'DC-': 'N', EN: 'IN' };
+    const aliasMap: Record<string, string> = {
+      '+Vdc': 'L1',
+      '-Vdc': 'N',
+      'DC+': 'L1',
+      'DC-': 'N',
+      EN: 'IN',
+    };
     const mapped = aliasMap[portRef];
     if (mapped) {
       const hit = ports.find((p) => p.label === mapped);

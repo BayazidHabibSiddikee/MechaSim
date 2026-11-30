@@ -170,6 +170,7 @@ interface CircuitCanvasProps {
   onDeleteConn: (id: string) => void;
   onDeleteConns?: (ids: string[]) => void;
   onDeleteSelection?: (compIds: string[], connIds: string[]) => void;
+  onUpdateConnectionZIndex?: (connId: string, zIndex: number) => void;
   onRotateComp?: (id: string, deltaDeg?: number) => void;
   onRotateComps?: (ids: string[], deltaDeg?: number) => void;
   onDuplicateComp?: (id: string) => void;
@@ -270,6 +271,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onDeleteConn,
   onDeleteConns,
   onDeleteSelection,
+  onUpdateConnectionZIndex,
   onRotateComp,
   onRotateComps,
   onDuplicateComp,
@@ -1555,7 +1557,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     e.stopPropagation();
     if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
       onOpenMcuIde(comp.id);
-    } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
+    } else if ((comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') && onOpenPlcEditor) {
       onOpenPlcEditor(comp.id);
     } else if (isActuatable(comp.type)) {
       onToggleActuation(comp.id);
@@ -1842,6 +1844,33 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     },
     [onCommitWireWaypoints]
   );
+
+  const handleBringWireToFront = useCallback(
+    (conn: CircuitConnection) => {
+      const maxZ = connections.reduce((max, c) => Math.max(max, c.zIndex || 0), 0);
+      onUpdateConnectionZIndex?.(conn.id, maxZ + 1);
+    },
+    [connections, onUpdateConnectionZIndex]
+  );
+
+  const handleSendWireToBack = useCallback(
+    (conn: CircuitConnection) => {
+      const minZ = connections.reduce((min, c) => Math.min(min, c.zIndex || 0), 0);
+      onUpdateConnectionZIndex?.(conn.id, minZ - 1);
+    },
+    [connections, onUpdateConnectionZIndex]
+  );
+
+  const handleResetWireZIndex = useCallback(
+    (conn: CircuitConnection) => {
+      onUpdateConnectionZIndex?.(conn.id, 0);
+    },
+    [onUpdateConnectionZIndex]
+  );
+
+  const sortedConnections = useMemo(() => {
+    return [...connections].sort((a, b) => (a.zIndex || 0) - (b.zIndex || 0));
+  }, [connections]);
 
   const handleWireDoubleClick = useCallback(
     (e: React.MouseEvent, conn: CircuitConnection) => {
@@ -2168,7 +2197,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           })()}
 
           {/* 1. Connections / Wires (Obstacle-Avoided + Semicircular Jump-Over Bridge Arcs + Dynamic State/Intensity Visuals) */}
-          {connections.map((conn) => {
+          {sortedConnections.map((conn) => {
             if (conn.points.length < 2) return null;
             const d =
               wireTopology.pathByConnId[conn.id] ||
@@ -2885,7 +2914,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   const rotSteps = ((Math.round(rot / 90) % 4) + 4) % 4;
                   const worldSide = sideIdx >= 0 ? sideOrder[(sideIdx + rotSteps) % 4] : port.side;
                   const isMcuBoard = MCU_TYPES.has(comp.type);
-                  const isPlcPin = comp.type === 'plc_8i8o' && (worldSide === 'top' || worldSide === 'bottom');
+                  const isPlcPin =
+                    (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') &&
+                    (worldSide === 'top' || worldSide === 'bottom');
                   const isDenseTopBotPin = (isPlcPin || isMcuBoard) && (worldSide === 'top' || worldSide === 'bottom');
                   const showPortLabel = showPinLabels
                     ? !isMcuBoard || isHovered || isStart || isDetectingSensorPort
@@ -2957,8 +2988,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       {showPortLabel && (() => {
                         let displayPinLabel = port.label;
                         if (comp.type === 'vfd_drive' && String(comp.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
-                          if (port.label === 'L1') displayPinLabel = 'DC+';
-                          else if (port.label === 'N') displayPinLabel = 'DC-';
+                          if (port.label === 'L1') displayPinLabel = '+Vdc';
+                          else if (port.label === 'N') displayPinLabel = '-Vdc';
                           else if (port.label === 'IN') displayPinLabel = 'EN';
                         } else if (comp.type === 'capacitor') {
                           if (port.label === '+') displayPinLabel = '1';
@@ -2994,8 +3025,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   );
                 })}
 
-                {/* Component Label positioned cleanly below rotated visual bounds (avoiding bottom port labels) */}
-                {showPinLabels && (() => {
+                {/* Component Label positioned cleanly below rotated visual bounds (avoiding bottom port labels & excluding annotations) */}
+                {showPinLabels && comp.type !== 'text_label' && comp.type !== 'sticky_note' && (() => {
                   const rotSteps = ((Math.round(rot / 90) % 4) + 4) % 4;
                   const sideOrder: Array<'top' | 'right' | 'bottom' | 'left'> = ['top', 'right', 'bottom', 'left'];
                   const hasBottomPin = ports.some((pt) => {
@@ -3004,7 +3035,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     return ws === 'bottom';
                   });
                   const nameOffsetY =
-                    comp.type === 'plc_8i8o'
+                    comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o'
                       ? 25
                       : MCU_TYPES.has(comp.type)
                         ? 21
@@ -3786,7 +3817,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 </button>
               )}
 
-              {selectedComp.type === 'plc_8i8o' && onOpenPlcEditor && (
+              {(selectedComp.type === 'plc_8i8o' || selectedComp.type === 'plc_16i16o') && onOpenPlcEditor && (
                 <button
                   type="button"
                   onClick={() => onOpenPlcEditor(selectedComp.id)}
@@ -4862,6 +4893,51 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         <span>Probe Wire</span>
                       </button>
                     )}
+
+                    {onUpdateConnectionZIndex && (
+                      <div className="py-1 border-t border-[var(--fs-border)]">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="ctx-wire-bring-front"
+                          onClick={() => {
+                            handleBringWireToFront(singleConn);
+                            setContextMenu(null);
+                          }}
+                          className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Layers className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                          <span>Bring Wire to Front</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="ctx-wire-send-back"
+                          onClick={() => {
+                            handleSendWireToBack(singleConn);
+                            setContextMenu(null);
+                          }}
+                          className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Layers className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0 opacity-75" />
+                          <span>Send Wire to Back</span>
+                        </button>
+                        {(singleConn.zIndex || 0) !== 0 && (
+                          <button
+                            type="button"
+                            role="menuitem"
+                            data-testid="ctx-wire-reset-zindex"
+                            onClick={() => {
+                              handleResetWireZIndex(singleConn);
+                              setContextMenu(null);
+                            }}
+                            className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap text-[var(--fs-text-3)]"
+                          >
+                            <span>Reset Wire Depth (Z=0)</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -4897,7 +4973,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       </button>
                     )}
 
-                    {primaryComp.type === 'plc_8i8o' && onOpenPlcEditor && (
+                    {(primaryComp.type === 'plc_8i8o' || primaryComp.type === 'plc_16i16o') && onOpenPlcEditor && (
                       <button
                         type="button"
                         role="menuitem"

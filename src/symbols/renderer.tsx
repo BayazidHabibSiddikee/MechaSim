@@ -1,6 +1,11 @@
 import React, { useId } from 'react';
 import { ComponentSimState } from '../types/circuit';
-import { PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
+import {
+  PLC_16_INPUT_PORTS,
+  PLC_16_OUTPUT_PORTS,
+  PLC_INPUT_PORTS,
+  PLC_OUTPUT_PORTS,
+} from '../engine/plcEngine';
 import { MCU_BOARD_SPECS, isMcuBoardType } from '../engine/mcuEngine';
 import {
   ValveOperatorType,
@@ -1330,7 +1335,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           y1={cy}
           x2={isNC ? w * 0.75 : w * 0.72}
           y2={isNC ? (closed ? cy - 5 : cy + 9) : closed ? cy : cy - 12}
-          stroke={isEstop && !closed ? '#DC2626' : closed ? STROKE_ACTUATED : stroke}
+          stroke={isEstop && !closed ? '#DC2626' : !isNC && closed ? STROKE_ACTUATED : stroke}
           strokeWidth={2.2}
           strokeLinecap="round"
         />
@@ -1385,7 +1390,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           </g>
         )}
         {isRelayContact && !thumbnail && (
-          <text x={cx} y={cy - 14} textAnchor="middle" fontSize={9} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill={closed ? STROKE_ACTUATED : '#475569'}>
+          <text x={cx} y={cy - 14} textAnchor="middle" fontSize={9} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill={!isNC && closed ? STROKE_ACTUATED : '#475569'}>
             {String(properties?.tag ?? 'K1')}
           </text>
         )}
@@ -3983,14 +3988,20 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
-  // ---------- COMPACT INDUSTRIAL PLC (8 DI / 8 DO) ----------
-  if (type === 'plc_8i8o') {
+  // ---------- COMPACT INDUSTRIAL PLC (8 DI / 8 DO & 16 DI / 16 DO) ----------
+  if (type === 'plc_8i8o' || type === 'plc_16i16o') {
+    const is16 = type === 'plc_16i16o';
+    const inPorts = is16 ? PLC_16_INPUT_PORTS : PLC_INPUT_PORTS;
+    const outPorts = is16 ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
     const powered = simState?.energized !== false;
-    const padX = Math.max(8, w * 0.036);
+    const padX = Math.max(8, w * (is16 ? 0.025 : 0.036));
     const padY = Math.max(8, h * 0.12);
     const bw = w - padX * 2;
     const bh = h - padY * 2;
     const headerH = bh * 0.32;
+    const startOff = is16 ? 0.06 : 0.1;
+    const spanOff = is16 ? 0.88 : 0.8;
+    const denom = Math.max(1, inPorts.length - 1);
     return (
       <g>
         {/* Power terminal stems */}
@@ -4011,9 +4022,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         {/* Header stripe */}
         <rect x={padX + 1} y={padY + 1} width={bw - 2} height={headerH} rx={3} fill="#1E293B" />
 
-        {/* Input stems + live LEDs (I0.0..I0.7) */}
-        {PLC_INPUT_PORTS.map((lbl, idx) => {
-          const px = w * (0.1 + idx * (0.8 / 7));
+        {/* Input stems + live LEDs */}
+        {inPorts.map((lbl, idx) => {
+          const px = w * (startOff + idx * (spanOff / denom));
           const active = Boolean(simState?.plcInputs?.[lbl]);
           return (
             <g key={lbl}>
@@ -4021,7 +4032,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               <circle
                 cx={px}
                 cy={padY + headerH * 0.52}
-                r={thumbnail ? 2.4 : 3.2}
+                r={thumbnail ? 2.1 : is16 ? 2.8 : 3.2}
                 fill={active ? '#10B981' : '#64748B'}
                 stroke="#0F172A"
                 strokeWidth={0.8}
@@ -4030,9 +4041,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           );
         })}
 
-        {/* Output stems + live LEDs (Q0.0..Q0.7) */}
-        {PLC_OUTPUT_PORTS.map((lbl, idx) => {
-          const px = w * (0.1 + idx * (0.8 / 7));
+        {/* Output stems + live LEDs */}
+        {outPorts.map((lbl, idx) => {
+          const px = w * (startOff + idx * (spanOff / denom));
           const active = Boolean(simState?.plcOutputs?.[lbl]);
           return (
             <g key={lbl}>
@@ -4040,7 +4051,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               <circle
                 cx={px}
                 cy={padY + bh - headerH * 0.48}
-                r={thumbnail ? 2.4 : 3.2}
+                r={thumbnail ? 2.1 : is16 ? 2.8 : 3.2}
                 fill={active ? '#F59E0B' : '#CBD5E1'}
                 stroke="#475569"
                 strokeWidth={0.8}
@@ -4061,7 +4072,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               fontFamily="IBM Plex Mono, monospace"
               fill="#0F172A"
             >
-              PLC 8I/8O · RUN
+              {is16 ? 'PLC 16I/16O · RUN' : 'PLC 8I/8O · RUN'}
             </text>
           </>
         )}

@@ -62,6 +62,8 @@ export interface CircuitConnection {
   length_m?: number;
   /** Optional user-defined #RRGGBB wire color for schematic organization */
   color?: string;
+  /** Optional z-index layer order for wire segments to resolve overlapping visual conflicts */
+  zIndex?: number;
 }
 
 export interface WireSegmentRef {
@@ -300,6 +302,7 @@ export interface PvInverterMetrics {
   f1Hz: number;
   fsHz: number;
   deadTimeUs: number;
+  deadTimeComp?: boolean;
   ma: number;
   maIdealFor230V: number;
   filterEnabled: boolean;

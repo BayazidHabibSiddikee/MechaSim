@@ -51,7 +51,7 @@ export function buildDisplacementStepPoint(
       stepPoint[`lim_${comp.id}`] = st.actuated ? 1 : 0;
     } else if (INDUSTRIAL_SENSOR_TYPES.has(comp.type)) {
       stepPoint[`sen_${comp.id}`] = st.energized || st.actuated ? 1 : 0;
-    } else if (comp.type === 'plc_8i8o') {
+    } else if (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') {
       const ins = st.plcInputs ?? {};
       const outs = st.plcOutputs ?? {};
       for (const key of LADDER_INPUT_PINS) {

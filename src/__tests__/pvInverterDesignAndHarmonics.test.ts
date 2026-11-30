@@ -334,4 +334,91 @@ describe('Single-Phase PV Inverter Design & Harmonic Analysis (MTE 3201)', () =>
     expect(mOpenCf.filterCConnected).toBe(false);
     expect(mOpenCf.vOutThdPct).toBeGreaterThan(5);
   });
+
+  it('Q5 active dead-time compensation restores Vo ≈ 230V and V3/V1 < 1% at td = 2µs, ma = 0.8132', () => {
+    const compRes = simulatePvInverter({
+      vdc: 400,
+      f1Hz: 50,
+      fsHz: 10000,
+      deadTimeUs: 2,
+      deadTimeComp: true,
+      ma: (Math.SQRT2 * 230) / 400,
+      scheme: 'unipolar',
+      filterEnabled: true,
+      loadMode: 'A',
+      tSimSec: 0.3,
+    });
+
+    expect(compRes.metrics.deadTimeComp).toBe(true);
+    expect(compRes.metrics.vOutRms).toBeGreaterThanOrEqual(226);
+    expect(compRes.metrics.vOutRms).toBeLessThanOrEqual(234);
+    expect(compRes.metrics.vOutThdPct).toBeLessThan(5);
+    expect(compRes.metrics.vOutH3Pct).toBeLessThan(1.0);
+    expect(compRes.metrics.targetVoltageOk).toBe(true);
+    expect(compRes.metrics.targetThdOk).toBe(true);
+    expect(compRes.metrics.targetH3Ok).toBe(true);
+    expect(compRes.metrics.allTargetsMet).toBe(true);
+
+    // End-to-end circuit simulation honors dead_time_comp: true on vsi_bridge
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter')!;
+    const comps: CircuitComponent[] = structuredClone(preset.data.components);
+    const vsi = comps.find((c) => c.id === 'vsi_bridge')!;
+    vsi.properties.mod_index = 0.8132;
+    vsi.properties.dead_time_comp = true;
+    const engine = new FluidSimEngine();
+    const snap = engine.step(comps, preset.data.connections);
+    const m = snap.componentStates.vsi_bridge?.pvInverterMetrics!;
+    expect(m.deadTimeComp).toBe(true);
+    expect(m.vOutRms).toBeGreaterThanOrEqual(226);
+    expect(m.vOutRms).toBeLessThanOrEqual(234);
+    expect(m.vOutH3Pct).toBeLessThan(1.0);
+    expect(m.allTargetsMet).toBe(true);
+  });
+
+  it('keeps Cf vertical shunt, consistent 12.67µF labels, and zero orthogonal wire/body/label crossings', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter')!;
+    const { components, connections } = preset.data;
+
+    // Consistent 12.67µF labeling across Stage 3 header, Cf component name, and design note
+    const cf = components.find((c) => c.id === 'cf_cap')!;
+    const stage3 = components.find((c) => c.id === 'lbl_stage3')!;
+    const note = components.find((c) => c.id === 'pv_note')!;
+    expect(cf.rotation).toBe(90);
+    expect(cf.name).toContain('12.67µF');
+    expect(String(stage3.properties.text)).toContain('12.67µF');
+    expect(String(note.properties.text)).toContain('12.67µF');
+
+    const getBox = (c: CircuitComponent) => {
+      const rot = (((c.rotation || 0) % 360) + 360) % 360;
+      const w = rot === 90 || rot === 270 ? c.height : c.width;
+      const h = rot === 90 || rot === 270 ? c.width : c.height;
+      const cx = c.x + c.width / 2;
+      const cy = c.y + c.height / 2;
+      return { x1: cx - w / 2, y1: cy - h / 2, x2: cx + w / 2, y2: cy + h / 2 };
+    };
+
+    for (const conn of connections) {
+      const pts = conn.points || [];
+      expect(pts.length).toBeGreaterThanOrEqual(2);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const isOrtho = Math.abs(a.x - b.x) <= 1 || Math.abs(a.y - b.y) <= 1;
+        expect(isOrtho, `Non-orthogonal segment in ${conn.id}`).toBe(true);
+
+        const sx1 = Math.min(a.x, b.x);
+        const sx2 = Math.max(a.x, b.x);
+        const sy1 = Math.min(a.y, b.y);
+        const sy2 = Math.max(a.y, b.y);
+        for (const c of components) {
+          if (c.id === conn.from_component || c.id === conn.to_component) continue;
+          if (c.type === 'text_label' || c.type === 'sticky_note') continue;
+          const box = getBox(c);
+          const crossesBody = sx2 > box.x1 + 2 && sx1 < box.x2 - 2 && sy2 > box.y1 + 2 && sy1 < box.y2 - 2;
+          expect(crossesBody, `Wire ${conn.id} crosses body of ${c.id}`).toBe(false);
+        }
+      }
+    }
+  });
 });
+

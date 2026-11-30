@@ -105,7 +105,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
           color: CYL_COLORS[cyls.length % CYL_COLORS.length],
         });
       }
-      if (c.type === 'plc_8i8o') {
+      if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
         hasSchematicPlc = true;
       }
     }
@@ -139,7 +139,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
       }
     }
     for (const c of components) {
-      if (c.type === 'plc_8i8o' && digs.length < 6) {
+      if ((c.type === 'plc_8i8o' || c.type === 'plc_16i16o') && digs.length < 6) {
         for (const pin of ['Q0.0', 'Q0.1', 'I0.0', 'I0.1']) {
           if (digs.length < 6) {
             digs.push({

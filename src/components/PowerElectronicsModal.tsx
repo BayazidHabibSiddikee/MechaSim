@@ -44,6 +44,7 @@ export interface PvCircuitApplyPatch {
   f1Hz: number;
   fsKhz: number;
   deadTimeUs: number;
+  deadTimeComp?: boolean;
   ma: number;
   scheme: SpwmScheme;
   filterEnabled: boolean;
@@ -314,6 +315,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       f1Hz: effectivePv.f1Hz,
       fsKhz: Number((effectivePv.fsHz / 1000).toFixed(2)),
       deadTimeUs: effectivePv.deadTimeUs,
+      deadTimeComp: Boolean(effectivePv.deadTimeComp),
       ma: Number(effectivePv.ma.toFixed(4)),
       scheme: effectivePv.scheme,
       filterEnabled: effectivePv.filterEnabled,
@@ -763,6 +765,22 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     className="px-1.5 py-0.5 rounded text-[10px] font-mono border bg-[var(--fs-input)] border-[var(--fs-border)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
                   >
                     ma=0.865
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPvOverride((p) => ({
+                        ...p,
+                        deadTimeComp: !(p.deadTimeComp ?? effectivePv.deadTimeComp),
+                      }))
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono border cursor-pointer ${
+                      effectivePv.deadTimeComp
+                        ? 'bg-emerald-600/25 border-emerald-500 text-emerald-300'
+                        : 'bg-[var(--fs-input)] border-[var(--fs-border)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                    }`}
+                  >
+                    td-Comp: {effectivePv.deadTimeComp ? 'ON' : 'OFF'}
                   </button>
                 </div>
 

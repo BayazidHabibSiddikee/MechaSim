@@ -81,16 +81,16 @@ export function getKiCadPinWorldPos(
   };
 }
 
-/** Procedural 8-DI / 8-DO PLC block aligned strictly to 2.54 mm grid */
-function buildPlc8i8oKiCadSymbol(): KiCadSymbolDef {
+/** Procedural 8/16-DI / 8/16-DO PLC block aligned strictly to 2.54 mm grid */
+function buildPlc8i8oKiCadSymbol(ioCount: 8 | 16 = 8): KiCadSymbolDef {
   const pins: KiCadPinDef[] = [];
   const halfW = 10.16; // 8 grid units wide (20.32 mm)
-  const topY = 12.7;
+  const topY = ioCount === 16 ? 22.86 : 12.7;
 
   pins.push(
     {
       portId: '24V',
-      number: '17',
+      number: String(ioCount * 2 + 1),
       name: '+24V',
       x: 0,
       y: topY + 2.54,
@@ -100,7 +100,7 @@ function buildPlc8i8oKiCadSymbol(): KiCadSymbolDef {
     },
     {
       portId: '0V',
-      number: '18',
+      number: String(ioCount * 2 + 2),
       name: '0V',
       x: 0,
       y: -topY - 2.54,
@@ -110,12 +110,14 @@ function buildPlc8i8oKiCadSymbol(): KiCadSymbolDef {
     }
   );
 
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < ioCount; i++) {
     const y = Number((topY - 2.54 - i * 2.54).toFixed(4));
+    const byte = Math.floor(i / 8);
+    const bit = i % 8;
     pins.push({
-      portId: `I0.${i}`,
+      portId: `I${byte}.${bit}`,
       number: String(i + 1),
-      name: `I0.${i}`,
+      name: `I${byte}.${bit}`,
       x: -halfW - 2.54,
       y,
       angle: 0,
@@ -123,9 +125,9 @@ function buildPlc8i8oKiCadSymbol(): KiCadSymbolDef {
       elecType: 'input',
     });
     pins.push({
-      portId: `Q0.${i}`,
-      number: String(i + 9),
-      name: `Q0.${i}`,
+      portId: `Q${byte}.${bit}`,
+      number: String(i + ioCount + 1),
+      name: `Q${byte}.${bit}`,
       x: halfW + 2.54,
       y,
       angle: 180,
@@ -135,7 +137,7 @@ function buildPlc8i8oKiCadSymbol(): KiCadSymbolDef {
   }
 
   return {
-    libId: 'FluidSim:PLC_8I8O',
+    libId: ioCount === 16 ? 'FluidSim:PLC_16I16O' : 'FluidSim:PLC_8I8O',
     refPrefix: 'PLC',
     graphicsSExpr: `(rectangle (start ${-halfW} ${topY}) (end ${halfW} ${-topY}) (stroke (width 0.254) (type default)) (fill (type background)))`,
     pins,
@@ -410,7 +412,8 @@ export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
       { portId: 'S', number: '3', name: 'S', x: 2.54, y: -5.08, angle: 90, length: 2.54, elecType: 'passive' },
     ],
   },
-  plc_8i8o: buildPlc8i8oKiCadSymbol(),
+  plc_8i8o: buildPlc8i8oKiCadSymbol(8),
+  plc_16i16o: buildPlc8i8oKiCadSymbol(16),
 };
 
 /**
@@ -834,6 +837,7 @@ const KICAD_LIBID_TO_ROBOSIM: Record<string, string> = {
   'FluidSim:Relay_Contact_NC': 'relay_contact_nc',
   'FluidSim:Indicator_Lamp': 'lamp',
   'FluidSim:PLC_8I8O': 'plc_8i8o',
+  'FluidSim:PLC_16I16O': 'plc_16i16o',
 };
 
 function mapKiCadLibIdToRoboSimType(libId: string): string {
@@ -841,6 +845,7 @@ function mapKiCadLibIdToRoboSimType(libId: string): string {
   const short = libId.includes(':') ? libId.split(':')[1] : libId;
   if (SYMBOL_MAP[short]) return short;
   const lower = libId.toLowerCase();
+  if (lower.includes('plc_16') || lower.includes('16i16o')) return 'plc_16i16o';
   if (lower.includes('plc')) return 'plc_8i8o';
   if (lower.includes('solenoid')) return 'solenoid';
   if (lower.includes('relay')) return 'relay';

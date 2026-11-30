@@ -250,7 +250,29 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(v3FailHtml).toContain('Spec Limit Exceeded:');
     expect(v3FailHtml).toContain('≤ 5% PASS');
     expect(v3FailHtml).toContain('V3 &gt; 1% FAIL');
+    expect(v3FailHtml).toContain('td-Comp: OFF');
     expect(v3FailHtml).toContain('text-red-400');
+
+    // 4. Enabling active dead-time compensation (dead_time_comp: true) at td=2us, ma=0.8132 passes all targets
+    const compPassComps = pvPreset.data.components.map((c) =>
+      c.id === 'vsi_bridge'
+        ? { ...c, properties: { ...c.properties, dead_time_us: 2, mod_index: 0.8132, dead_time_comp: true } }
+        : c
+    );
+    const compPassHtml = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: `${pvPreset.title} (Compensated)`,
+        components: compPassComps,
+        connections: pvPreset.data.connections,
+        onClose: noop,
+        onLoadPreset: noop,
+      })
+    );
+    expect(compPassHtml).toContain('Assignment Spec Targets Met:');
+    expect(compPassHtml).toContain('V3 ≤ 1% OK');
+    expect(compPassHtml).toContain('td-Comp: ON');
+    expect(compPassHtml).not.toContain('Spec Limit Exceeded:');
   });
 
   it('App header exposes Power FFT trigger button', () => {

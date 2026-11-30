@@ -1,0 +1,287 @@
+1. What Was Wrong in Your RoboSim Schematic (Fix These Before Your Viva)Your previous RoboSim layout has six electrical and labeling bugs that conflict with the MTE 3201 specification:LC filter capacitor (Cf) wired in series instead of shunt: Cf (12.665 µF) sat directly in the lower return line in series with the load and voltmeter. In a low-pass LC filter, $L_f = 2\,\text{mH}$ goes in series on the upper rail, and $C_f = 12.67\,\mu\text{F}$ must connect vertically in parallel (shunt) across the output terminals after $L_f$.Voltmeters wired improperly: The Vdc Bus Meter had its + terminal on the negative DC- ground rail and its - terminal floating, while the Vo voltmeter was wired in series with Cf and the load selector. Both voltmeters must connect in parallel across their rails.Load B wired in parallel/open instead of series R–L: RB = 20 Ω and LB = 35 mH were joined at pin 2 while pin 1 of LB was left floating. Load B must be a series branch ($R_B$ followed directly by $L_B$) between the selector NO output and the return rail.Wrong DC-input pin labels on the VSI block: The full-bridge inverter DC input terminals were labeled L1, N, IN (AC mains labels) instead of +Vdc and -Vdc.Output voltage reading failed the target (216.3 V vs. 230 V ± 5%): 216.3 V is $-5.96\%$ below $230\,\text{V}$, falling outside the required $[218.5\,\text{V},\, 241.5\,\text{V}]$ band (caused by uncompensated $2\,\mu\text{s}$ dead-time voltage drop plus filter wiring).Overlapping labels and inconsistent rounding: Redundant Stage 1–4 Label placeholders collided with the Vo badge, bottom component labels overlapped wires, and the header stated 12.67 µF while the part stated 12.665 µF.   2. Complete Analytical Solutions & Report Content (Q1 – Q5)System SpecificationsRated Power & Output: $P_o = 2\,\text{kW}$, $V_{o,\text{rms}} = 230\,\text{V}_{\text{rms}}$ ($\pm 5\% \Rightarrow 218.5\text{–}241.5\,\text{V}$), $f_1 = 50\,\text{Hz}$DC Link: Nominal $V_{dc} = 400\,\text{V}$ (operating range $320\,\text{V} \le V_{dc} \le 400\,\text{V}$)Switching: $f_s = 10\,\text{kHz}$ ($m_f = f_s / f_1 = 200$), dead time $t_d = 2\,\mu\text{s}$Loads: Load A: $R_A = 26.45\,\Omega$; Load B: $R_B = 20\,\Omega$ in series with $L_B = 35\,\text{mH}$ ($X_{L_B} = 2\pi(50)(0.035) = 11.00\,\Omega$, $\vert{}Z_B\vert{} = \sqrt{20^2 + 11.00^2} = 22.82\,\Omega$, $\text{PF} = 0.876$ lagging)Post-Filter Targets: $V_o = 230\,\text{V}_{\text{rms}} \pm 5\%$, $THD_v < 5\%$, and $V_3 / V_1 < 1\%$Simulation Window: $T_{\text{sim}} = 0.30\,\text{s}$ ($15$ fundamental cycles); steady-state FFT analyzed over the final 5 cycles ($t \in [0.20\,\text{s},\, 0.30\,\text{s}]$)   Q1: System Diagram, Modulation Index ($m_a$), and Switch Rating CheckUse the corrected diagram above for the Q1 labeled schematic showing the PV array, DC link ($V_{dc}$, $C_{dc}$), full-bridge VSI ($Q_1\text{–}Q_4$ with anti-parallel diodes $D_1\text{–}D_4$), LC filter ($L_f, C_f$), and Load A / Load B.   1. Modulation Index ($m_a$) at $V_{dc} = 400\,\text{V}$:$$m_a = \frac{\sqrt{2}\,V_{o,\text{rms}}}{V_{dc}} = \frac{\sqrt{2} \times 230}{400} = \frac{325.27}{400} = \mathbf{0.8132}$$Since $m_a = 0.8132 < 1$, the inverter operates in the linear modulation region, avoiding overmodulation low-order harmonics.2. Suitability of a $600\,\text{V}$, $20\,\text{A}$ Switch (with $20\%$ Safety Margin, Load A at $230\,\text{V}_{\text{rms}}$):Voltage Stress: In a full-bridge VSI, each switch blocks the maximum DC-link voltage $V_{sw,\max} = V_{dc,\max} = 400\,\text{V}$.$$V_{\text{req}} = 1.20 \times 400\,\text{V} = \mathbf{480\,\text{V}} < 600\,\text{V} \quad (\text{PASS — } 50\% \text{ actual margin})$$Current Stress (Load A, $R_A = 26.45\,\Omega$):$$I_{o,\text{rms}} = \frac{230}{26.45} = 8.696\,\text{A} \quad (P_o = 230 \times 8.696 = 2000\,\text{W})$$$$I_{sw,\text{pk}} = I_{o,\text{pk}} = \sqrt{2} \times 8.696 = \mathbf{12.30\,\text{A}}$$$$I_{\text{req}} = 1.20 \times 12.30\,\text{A} = \mathbf{14.76\,\text{A}} < 20\,\text{A} \quad (\text{PASS — } 62.6\% \text{ actual margin})$$(Extra note for Viva: even under Load B, $I_{B,\text{pk}} = \frac{230\sqrt{2}}{22.82} = 14.25\,\text{A}$ and $1.20 \times 14.25 = 17.10\,\text{A} < 20\,\text{A}$.)Conclusion: A $600\,\text{V}$, $20\,\text{A}$ switch is suitable with the required $20\%$ safety margin.Q2: Unipolar SPWM Gate Pulses & Unfiltered Waveforms (Loads A & B)Unipolar SPWM Logic: Leg A ($Q_1, Q_4$) compares $+v_{\text{ref}} = m_a\sin(2\pi f_1 t)$ against a $10\,\text{kHz}$ triangular carrier $v_{\text{tri}}(t)$, while Leg B ($Q_3, Q_2$) compares $-v_{\text{ref}} = -m_a\sin(2\pi f_1 t)$ against the same carrier. A $t_d = 2\,\mu\text{s}$ turn-on delay is applied to every complementary rising edge ($Q_1/Q_4$ and $Q_3/Q_2$) to prevent DC-bus shoot-through.Unfiltered Inverter Voltage ($v_{\text{inv}}$): Switches strictly between $+400\,\text{V}$ and $0\,\text{V}$ during the positive half-cycle and between $0\,\text{V}$ and $-400\,\text{V}$ during the negative half-cycle (3-level waveform), doubling the effective output ripple frequency to $2f_s = 20\,\text{kHz}$.Why Load B Current Is Much Smoother Than Load A Current:For Load A ($R_A = 26.45\,\Omega$), current strictly follows $i_A(t) = v_{\text{inv}}(t)/R_A$, jumping discontinuously between $0\,\text{A}$ and $\pm 15.12\,\text{A}$ at $20\,\text{kHz}$.For Load B ($R_B = 20\,\Omega, L_B = 35\,\text{mH}$), the inductor opposes rapid current changes ($v_L = L\frac{di}{dt}$). Its reactance increases linearly with frequency ($X_L = 2\pi f L_B$): at $50\,\text{Hz}$ it is only $11.0\,\Omega$ (letting the fundamental current flow cleanly), whereas at the $20\,\text{kHz}$ switching ripple frequency it rises to $4{,}398\,\Omega$ ($\approx 220 \times R_B$). Thus, the R–L load naturally behaves as a first-order low-pass filter with cutoff $f_{c,\text{load}} = \frac{R_B}{2\pi L_B} = \mathbf{90.9\,\text{Hz}}$, strongly suppressing high-frequency switching ripple into a smooth lagging sinusoid.Q3: Bipolar vs. Unipolar SPWM FFT Comparison (Load A, Unfiltered)Explicit FFT Settings (Required by Guideline 5):   Fixed solver step / sample time: $\Delta t = 1\,\mu\text{s}$ ($f_{\text{sample}} = 1\,\text{MHz}$, so $t_d = 2\,\mu\text{s}$ is exactly 2 samples)Simulation duration: $T_{\text{sim}} = 0.30\,\text{s}$; steady-state FFT window: $t \in [0.20\,\text{s},\, 0.30\,\text{s}]$ ($N = 100{,}000$ samples, exact $5$ fundamental cycles, zero spectral leakage, $\Delta f = 10\,\text{Hz}$)Fundamental frequency: $f_1 = 50\,\text{Hz}$; harmonic evaluation range: up to $50\,\text{kHz}$ ($h = 1000$) to capture both $f_s = 10\,\text{kHz}$ and $2f_s = 20\,\text{kHz}$ sidebands.Analytical Baseline (Verify Exact Simulated Values With Script Below):Metric (Load A, Unfiltered)Bipolar SPWM (fs​=10kHz)Unipolar SPWM (fs​=10kHz)Engineering ReasonOutput Levels2-level ($\pm 400\,\text{V}$)3-level ($+400, 0, -400\,\text{V}$)Zero-voltage state cuts $\Delta V$ in halfFirst Dominant Harmonic Band$f_s = 10\,\text{kHz}$ ($f_s \pm 2f_1$)$2f_s = 20\,\text{kHz}$ ($2f_s \pm f_1$)Odd carrier harmonics cancel in unipolarTotal RMS Voltage (Ideal)$V_{dc} = 400.0\,\text{V}$$V_{dc}\sqrt{\frac{2m_a}{\pi}} = 287.8\,\text{V}$Lower ripple energy in unipolarTheoretical $V_{1,\text{rms}}$ (Ideal)$230.0\,\text{V}$$230.0\,\text{V}$Note: $t_d = 2\,\mu\text{s}$ lowers $V_1$ and adds small $V_3, V_5$Unfiltered $THD_v$ (up to $50\,\text{kHz}$)$\approx 142\%$$\approx 75\%$Unipolar cuts unfiltered $THD_v$ nearly in halfLower-THD Method: Unipolar SPWM achieves substantially lower $THD_v$ ($\sim 75\%$ vs. $\sim 142\%$ unfiltered) and pushes switching sidebands up from $10\,\text{kHz}$ to $20\,\text{kHz}$, making LC filtering $4\times$ more effective.Problems Caused by Harmonics (State 1–2 clearly): Excessive voltage/current harmonics cause additional copper ($I^2R$) and iron core (eddy-current/hysteresis) losses leading to overheating in transformers and AC motors, as well as electromagnetic interference (EMI), torque pulsations, and nuisance tripping of protective relays.Q4: LC Filter Design & Before/After Filtering ComparisonCapacitor Calculation ($L = 2\,\text{mH}$, $f_c = 1\,\text{kHz}$):$$f_c = \frac{1}{2\pi\sqrt{LC}} \implies C = \frac{1}{(2\pi f_c)^2 L}$$$$C = \frac{1}{(2\pi \times 1000)^2 \times (2 \times 10^{-3})} = \frac{1}{78{,}956.84} = 12.665 \times 10^{-6}\,\text{F} \approx \mathbf{12.67\,\mu\text{F}}$$Filter Behavior & Resonance Check: Placing $f_c = 1\,\text{kHz}$ gives a decade-plus separation above the fundamental ($f_c = 20 f_1$) and well below the effective switching frequency ($2f_s / f_c = 20$).At $f_1 = 50\,\text{Hz}$: $X_L = 0.628\,\Omega$, $X_C = 251.3\,\Omega \implies$ negligible fundamental drop (minor $+0.25\%$ capacitive boost on Load A).At $2f_s = 20\,\text{kHz}$: attenuation is $\vert{}H(j2\pi \cdot 20\,\text{kHz})\vert{} \approx \frac{1}{(20/1)^2 - 1} = \frac{1}{399} \approx \mathbf{-52\,\text{dB}}$ ($99.75\%$ reduction of switching ripple).Before vs. After Filtering: Unfiltered output voltage is a high-frequency $20\,\text{kHz}$ PWM pulse train ($THD_v \approx 75\%$). After inserting the LC filter, the output voltage becomes a clean $50\,\text{Hz}$ sine wave with $THD_v$ dropping well below $5\%$ for both Load A and Load B.Q5: Final Performance Check ($V_{dc} = 400\,\text{V}$ & $V_{dc} = 320\,\text{V}$) + Critical Dead-Time InsightDead-Time Effect (Must Discuss for Guideline 6 & 11): With continuous inductor current after the LC filter, a $2\,\mu\text{s}$ dead time across two legs at $10\,\text{kHz}$ creates a square-wave error voltage opposing current flow of average magnitude $\Delta V = 2 f_s t_d V_{dc} = 2(10^4)(2\times 10^{-6})(400) = 16\,\text{V}$. Its Fourier components are:   Fundamental voltage drop: $\Delta V_{1,\text{rms}} = \frac{4}{\pi\sqrt{2}}\Delta V \approx \mathbf{14.4\,\text{V}_{\text{rms}}}$ (which drops an open-loop $m_a = 0.8132$ output from $230\,\text{V}$ down to $\sim 216\,\text{V}$—exactly what your RoboSim meter showed!).Dead-time 3rd harmonic: $\Delta V_{3,\text{rms}} = \frac{1}{3}\Delta V_{1,\text{rms}} \approx 4.8\,\text{V}_{\text{rms}} \implies V_3/V_1 \approx 2.2\%$ if dead time is uncompensated!Practical Fix (Mention & Show Both in Report): Applying simple dead-time compensation (or closed-loop PI voltage control adjusting $m_a$ slightly upward to $\sim 0.86$ at $400\,\text{V}$) restores $V_{o,\text{rms}} \approx 230\,\text{V}$ and pushes $V_3/V_1$ below $1\%$.Low DC-Link Check ($V_{dc} = 320\,\text{V}$, Load A):At fixed open-loop $m_a = 0.8132$: $V_{o,\text{rms}} \approx \frac{0.8132 \times 320}{\sqrt{2}} = \mathbf{184.0\,\text{V}_{\text{rms}}}$ (or $\sim 173\,\text{V}_{\text{rms}}$ with uncompensated dead time) — FAILS the $230\,\text{V} \pm 5\%$ ($218.5\text{–}241.5\,\text{V}$) target by $\sim 20\%$.Even at maximum linear modulation ($m_a = 1.0$): $V_{o,\text{rms},\max} = \frac{320}{\sqrt{2}} = 226.3\,\text{V}_{\text{rms}}$ (barely meets target without dead-time loss, fails once dead-time and filter drops are included).Conclusion for Q5: At $V_{dc} = 400\,\text{V}$, the LC-filtered unipolar inverter meets the $THD_v < 5\%$ target easily, while strict compliance with $V_o = 230\,\text{V} \pm 5\%$ and $V_3/V_1 < 1\%$ requires dead-time compensation. At $V_{dc} = 320\,\text{V}$ with fixed $m_a$, the voltage target is NOT met, demonstrating why residential PV inverters require a closed-loop DC–DC boost converter or dynamic $m_a$ regulation.3. Executable Python Simulation Script (Run Now for Exact Numbers & Report Plots)Save this as pv_inverter_sim.py and run python3 pv_inverter_sim.py. In a few seconds it executes the full $0.30\,\text{s}$ time-domain differential equations with exact $2\,\mu\text{s}$ dead time, prints every table value for Q2, Q3, Q4, Q5, and saves crisp 300-DPI PNG plots ready for your report and Google Classroom ZIP archive.   Pythonimport numpy as np
+import matplotlib.pyplot as plt
+
+# ======================== 1. ASSIGNMENT PARAMETERS ========================
+F1 = 50.0               # Fundamental frequency (Hz)
+FS = 10_000.0           # Carrier frequency (Hz)
+TD = 2e-6               # Dead time (s)
+VDC_NOM = 400.0         # Nominal DC link (V)
+VDC_MIN = 320.0         # Minimum DC link (V)
+VO_TARGET = 230.0       # Target output RMS (V)
+MA_NOM = np.sqrt(2) * VO_TARGET / VDC_NOM  # 0.81317
+
+RA = 26.45              # Load A resistance (Ohm)
+RB = 20.0               # Load B resistance (Ohm)
+LB = 35e-3              # Load B inductance (H)
+
+LF = 2e-3               # LC filter inductance (H)
+FC = 1000.0             # LC filter cutoff (Hz)
+CF = 1.0 / ((2.0 * np.pi * FC) ** 2 * LF)  # 12.6651 uF
+
+TSIM = 0.30             # Total simulation time (s) -> 15 fundamental cycles
+DT = 1e-6               # Fixed sample step (1 us -> fs_sample = 1 MHz)
+T_SS_START = 0.20       # Final 5 cycles window: 0.20s to 0.30s (exact 100 ms)
+
+
+# ======================== 2. GATE PULSE GENERATOR =========================
+def apply_deadtime(cmd: np.ndarray, td_steps: int) -> np.ndarray:
+    """Delays rising edges by td_steps samples; falling edges stay instant."""
+    out = cmd.copy()
+    for k in range(1, td_steps + 1):
+        out[k:] &= cmd[:-k]
+    out[:td_steps] = False
+    return out
+
+
+def generate_gates(t: np.ndarray, ma: float, mode: str = "unipolar", td: float = TD):
+    # Symmetric triangular carrier in [-1, 1] at FS
+    phase = (t * FS) % 1.0
+    v_tri = 4.0 * np.abs(phase - 0.5) - 1.0
+    v_ref = ma * np.sin(2.0 * np.pi * F1 * t)
+
+    sa_ideal = v_ref >= v_tri
+    if mode == "unipolar":
+        sb_ideal = (-v_ref) >= v_tri
+    elif mode == "bipolar":
+        sb_ideal = ~sa_ideal
+    else:
+        raise ValueError("mode must be 'unipolar' or 'bipolar'")
+
+    td_steps = int(round(td / DT))
+    g1 = apply_deadtime(sa_ideal, td_steps)
+    g4 = apply_deadtime(~sa_ideal, td_steps)
+    g3 = apply_deadtime(sb_ideal, td_steps)
+    g2 = apply_deadtime(~sb_ideal, td_steps)
+    return g1, g4, g3, g2, v_ref, v_tri
+
+
+# ======================== 3. TIME-DOMAIN SOLVERS ==========================
+def sim_unfiltered_load_a(t, vdc, g1, g4, g3, g2):
+    """Unfiltered purely resistive load A (i = 0 during open dead-time states)."""
+    v_inv = np.zeros_like(t)
+    v_inv[g1 & g2] = vdc
+    v_inv[g3 & g4] = -vdc
+    i_load = v_inv / RA
+    return v_inv, i_load
+
+
+def sim_unfiltered_load_b(t, vdc, g1, g4, g3, g2):
+    """Unfiltered R-L Load B with exact anti-parallel diode clamping during dead time."""
+    n = len(t)
+    v_inv = np.zeros(n)
+    i_load = np.zeros(n)
+    i = 0.0
+    for k in range(n):
+        # Leg A pole voltage
+        if g1[k]:
+            va = vdc
+        elif g4[k]:
+            va = 0.0
+        else:
+            va = 0.0 if i > 0.0 else (vdc if i < 0.0 else 0.5 * vdc)
+        # Leg B pole voltage (current leaving leg B is -i)
+        if g3[k]:
+            vb = vdc
+        elif g2[k]:
+            vb = 0.0
+        else:
+            vb = vdc if i > 0.0 else (0.0 if i < 0.0 else 0.5 * vdc)
+
+        v = va - vb
+        v_inv[k] = v
+        i_load[k] = i
+        i += DT * (v - RB * i) / LB
+    return v_inv, i_load
+
+
+def sim_filtered(t, vdc, g1, g4, g3, g2, load_type: str = "A"):
+    """LC-filtered VSI with Load A (R) or Load B (series R-L) and diode clamping."""
+    n = len(t)
+    v_inv = np.zeros(n)
+    v_out = np.zeros(n)
+    i_load = np.zeros(n)
+    i_l = 0.0
+    v_c = 0.0
+    i_b = 0.0
+
+    for k in range(n):
+        if g1[k]:
+            va = vdc
+        elif g4[k]:
+            va = 0.0
+        else:
+            va = 0.0 if i_l >= 0.0 else vdc
+
+        if g3[k]:
+            vb = vdc
+        elif g2[k]:
+            vb = 0.0
+        else:
+            vb = vdc if i_l >= 0.0 else 0.0
+
+        v = va - vb
+        v_inv[k] = v
+        v_out[k] = v_c
+
+        if load_type == "A":
+            i_o = v_c / RA
+            i_load[k] = i_o
+            i_l += DT * (v - v_c) / LF
+            v_c += DT * (i_l - i_o) / CF
+        else:
+            i_load[k] = i_b
+            i_l += DT * (v - v_c) / LF
+            v_c += DT * (i_l - i_b) / CF
+            i_b += DT * (v_c - RB * i_b) / LB
+
+    return v_inv, v_out, i_load
+
+
+# ======================== 4. STEADY-STATE FFT ENGINE ======================
+def analyze_fft(t: np.ndarray, sig: np.ndarray, f_max: float = 50_000.0):
+    mask = t >= T_SS_START
+    w = sig[mask]
+    n = len(w)
+    spec = np.fft.rfft(w)
+    freqs = np.fft.rfftfreq(n, d=DT)
+    rms_mag = np.sqrt(2.0) * np.abs(spec) / n
+    rms_mag[0] = np.abs(spec[0]) / n
+
+    # Exact integer bin lookup (df = 10 Hz -> 50 Hz is bin 5)
+    df = freqs[1] - freqs[0]
+    b1 = int(round(F1 / df))
+    b3 = int(round(3 * F1 / df))
+    b5 = int(round(5 * F1 / df))
+
+    v1 = rms_mag[b1]
+    v3 = rms_mag[b3]
+    v5 = rms_mag[b5]
+    v_rms_total = np.sqrt(np.mean(w ** 2))
+
+    # THD up to f_max (excluding DC and fundamental)
+    band = (freqs > F1 * 1.5) & (freqs <= f_max)
+    thd_band = np.sqrt(np.sum(rms_mag[band] ** 2)) / v1 * 100.0
+    thd_total = np.sqrt(max(0.0, v_rms_total ** 2 - v1 ** 2)) / v1 * 100.0
+
+    return {
+        "V_rms": v_rms_total,
+        "V1_rms": v1,
+        "V3_rms": v3,
+        "V3_pct": 100.0 * v3 / v1,
+        "V5_rms": v5,
+        "V5_pct": 100.0 * v5 / v1,
+        "THD_50k": thd_band,
+        "THD_all": thd_total,
+        "freqs": freqs,
+        "rms_mag": rms_mag,
+    }
+
+
+# ======================== 5. RUN ALL ASSIGNMENT CASES =====================
+def main():
+    t = np.arange(0.0, TSIM, DT)
+    print(f"Analytical: ma = {MA_NOM:.4f}, C = {CF*1e6:.4f} uF, N = {len(t)} samples")
+
+    # Gates at nominal Vdc=400V, td=2us
+    g1_u, g4_u, g3_u, g2_u, vref, vtri = generate_gates(t, MA_NOM, "unipolar", TD)
+    g1_b, g4_b, g3_b, g2_b, _, _ = generate_gates(t, MA_NOM, "bipolar", TD)
+
+    # Q2 & Q3: Unfiltered runs
+    vinv_uA, i_uA = sim_unfiltered_load_a(t, VDC_NOM, g1_u, g4_u, g3_u, g2_u)
+    vinv_uB, i_uB = sim_unfiltered_load_b(t, VDC_NOM, g1_u, g4_u, g3_u, g2_u)
+    vinv_bA, _ = sim_unfiltered_load_a(t, VDC_NOM, g1_b, g4_b, g3_b, g2_b)
+
+    fft_bA = analyze_fft(t, vinv_bA)
+    fft_uA = analyze_fft(t, vinv_uA)
+    fft_uB = analyze_fft(t, vinv_uB)
+
+    # Q4 & Q5: Filtered Unipolar runs (Vdc = 400V, Loads A & B)
+    _, vo_fA, io_fA = sim_filtered(t, VDC_NOM, g1_u, g4_u, g3_u, g2_u, "A")
+    _, vo_fB, io_fB = sim_filtered(t, VDC_NOM, g1_u, g4_u, g3_u, g2_u, "B")
+    fft_fA = analyze_fft(t, vo_fA)
+    fft_fB = analyze_fft(t, vo_fB)
+
+    # Ideal no-dead-time reference (for Guideline 6 comparison!)
+    g1_0, g4_0, g3_0, g2_0, _, _ = generate_gates(t, MA_NOM, "unipolar", 0.0)
+    _, vo_fA_ideal, io_fA_ideal = sim_filtered(t, VDC_NOM, g1_0, g4_0, g3_0, g2_0, "A")
+    fft_fA_ideal = analyze_fft(t, vo_fA_ideal)
+
+    # Q5: Low DC link Vdc = 320V, Load A (fixed ma = 0.8132)
+    _, vo_320A, io_320A = sim_filtered(t, VDC_MIN, g1_u, g4_u, g3_u, g2_u, "A")
+    fft_320A = analyze_fft(t, vo_320A)
+
+    ss = t >= T_SS_START
+    print("\n================ Q3: BIPOLAR vs UNIPOLAR (LOAD A, UNFILTERED) ================")
+    for label, res in [("Bipolar ", fft_bA), ("Unipolar", fft_uA)]:
+        print(f"{label} | V_rms={res['V_rms']:6.2f} V | V1_rms={res['V1_rms']:6.2f} V | "
+              f"V3={res['V3_rms']:5.2f} V ({res['V3_pct']:.2f}%) | "
+              f"V5={res['V5_rms']:5.2f} V ({res['V5_pct']:.2f}%) | "
+              f"THD(50k)={res['THD_50k']:6.2f}% | THD(all)={res['THD_all']:6.2f}%")
+
+    print("\n================ Q4 & Q5: FILTERED PERFORMANCE (UNIPOLAR) ====================")
+    rows = [
+        ("400V Load A (td=2us)", fft_fA, np.max(np.abs(io_fA[ss]))),
+        ("400V Load B (td=2us)", fft_fB, np.max(np.abs(io_fB[ss]))),
+        ("400V Load A (td=0us)", fft_fA_ideal, np.max(np.abs(io_fA_ideal[ss]))),
+        ("320V Load A (td=2us)", fft_320A, np.max(np.abs(io_320A[ss]))),
+    ]
+    for label, res, ipk in rows:
+        print(f"{label:22s} | Vo_rms={res['V_rms']:6.2f} V | V1={res['V1_rms']:6.2f} V | "
+              f"THD={res['THD_50k']:5.2f}% | V3/V1={res['V3_pct']:4.2f}% | Ipk={ipk:5.2f} A")
+
+    # ======================== 6. SAVE REPORT PLOTS ============================
+    # Plot 1 (Q2): Gate pulses zoomed around 0.205s showing 2us dead time
+    z = (t >= 0.2050) & (t <= 0.2052)
+    fig, ax = plt.subplots(3, 1, figsize=(9, 6), sharex=True)
+    ax[0].plot(t[z]*1e3, vref[z], label="+v_ref")
+    ax[0].plot(t[z]*1e3, -vref[z], "--", label="-v_ref")
+    ax[0].plot(t[z]*1e3, vtri[z], color="gray", lw=0.9, label="Carrier (10 kHz)")
+    ax[0].set_ylabel("Amplitude"); ax[0].legend(loc="upper right"); ax[0].grid(True)
+    ax[0].set_title("Q2: Unipolar SPWM Reference/Carrier & Complementary Gate Pulses (td = 2 us)")
+    ax[1].step(t[z]*1e3, g1_u[z], where="post", label="Q1 (Leg A Top)")
+    ax[1].step(t[z]*1e3, g4_u[z] - 1.3, where="post", label="Q4 (Leg A Bottom, offset)")
+    ax[1].set_ylabel("Leg A"); ax[1].legend(loc="upper right"); ax[1].grid(True)
+    ax[2].step(t[z]*1e3, g3_u[z], where="post", label="Q3 (Leg B Top)")
+    ax[2].step(t[z]*1e3, g2_u[z] - 1.3, where="post", label="Q2 (Leg B Bottom, offset)")
+    ax[2].set_ylabel("Leg B"); ax[2].set_xlabel("Time (ms)"); ax[2].legend(loc="upper right"); ax[2].grid(True)
+    plt.tight_layout(); plt.savefig("fig_Q2_gate_pulses.png", dpi=300)
+
+    # Plot 2 (Q2): Unfiltered voltage & Load A vs Load B currents (2 cycles)
+    w2 = (t >= 0.26) & (t <= 0.30)
+    fig, ax = plt.subplots(3, 1, figsize=(9, 7), sharex=True)
+    ax[0].plot(t[w2]*1e3, vinv_uA[w2], lw=0.4)
+    ax[0].set_ylabel("V_inv (V)"); ax[0].set_title("Q2: Unfiltered Unipolar Inverter Voltage & Load Currents (Vdc=400V)"); ax[0].grid(True)
+    ax[1].plot(t[w2]*1e3, i_uA[w2], lw=0.4, color="tab:orange")
+    ax[1].set_ylabel("I_LoadA (A)"); ax[1].grid(True)
+    ax[2].plot(t[w2]*1e3, i_uB[w2], lw=1.1, color="tab:green")
+    ax[2].set_ylabel("I_LoadB (A)"); ax[2].set_xlabel("Time (ms)"); ax[2].grid(True)
+    plt.tight_layout(); plt.savefig("fig_Q2_unfiltered_waveforms.png", dpi=300)
+
+    # Plot 3 (Q3): FFT Comparison Bipolar vs Unipolar (0 - 30 kHz)
+    f_mask = fft_bA["freqs"] <= 30_000
+    fig, ax = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
+    ax[0].plot(fft_bA["freqs"][f_mask]/1e3, fft_bA["rms_mag"][f_mask], lw=0.9, color="tab:red")
+    ax[0].set_title(f"Q3: Bipolar SPWM FFT (Load A, Unfiltered) — THD = {fft_bA['THD_50k']:.1f}%")
+    ax[0].set_ylabel("V_rms (V)"); ax[0].grid(True)
+    ax[1].plot(fft_uA["freqs"][f_mask]/1e3, fft_uA["rms_mag"][f_mask], lw=0.9, color="tab:blue")
+    ax[1].set_title(f"Q3: Unipolar SPWM FFT (Load A, Unfiltered) — THD = {fft_uA['THD_50k']:.1f}%")
+    ax[1].set_ylabel("V_rms (V)"); ax[1].set_xlabel("Frequency (kHz)"); ax[1].grid(True)
+    plt.tight_layout(); plt.savefig("fig_Q3_fft_comparison.png", dpi=300)
+
+    # Plot 4 (Q4 & Q5): Filtered output voltage & current (Loads A & B)
+    fig, ax = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
+    ax[0].plot(t[w2]*1e3, vo_fA[w2], label=f"Load A: Vo={fft_fA['V_rms']:.1f}V, THD={fft_fA['THD_50k']:.2f}%")
+    ax[0].plot(t[w2]*1e3, vo_fB[w2], "--", label=f"Load B: Vo={fft_fB['V_rms']:.1f}V, THD={fft_fB['THD_50k']:.2f}%")
+    ax[0].set_ylabel("Output Voltage Vo (V)"); ax[0].set_title("Q4/Q5: Post-LC-Filter Output Voltage & Current (Vdc=400V, L=2mH, C=12.67uF)")
+    ax[0].legend(); ax[0].grid(True)
+    ax[1].plot(t[w2]*1e3, io_fA[w2], label="Load A Current (Resistive, in-phase)")
+    ax[1].plot(t[w2]*1e3, io_fB[w2], "--", label="Load B Current (R-L, lagging 28.8 deg)")
+    ax[1].set_ylabel("Load Current (A)"); ax[1].set_xlabel("Time (ms)"); ax[1].legend(); ax[1].grid(True)
+    plt.tight_layout(); plt.savefig("fig_Q4_Q5_filtered_waveforms.png", dpi=300)
+
+    print("\nSaved: fig_Q2_gate_pulses.png, fig_Q2_unfiltered_waveforms.png, fig_Q3_fft_comparison.png, fig_Q4_Q5_filtered_waveforms.png")
+
+
+if __name__ == "__main__":
+    main()
+4. Fast Report Structure Checklist & Board Viva PrepFollow this exact section order to hit every mandatory guideline item without losing formatting marks:Title Page & Student Info (RUET, Dept. of MTE, MTE 3201, your Name, Roll, Series, Submission Date)Problem Statement (Summarize the $2\,\text{kW}$, $230\,\text{V}_{\text{rms}}$, $50\,\text{Hz}$, $320\text{–}400\,\text{V}$ DC-link PV inverter requirements and targets)Inverter Topology (Insert the corrected schematic image from above; briefly explain the 4 switches $Q_1\text{–}Q_4$ and why anti-parallel diodes $D_1\text{–}D_4$ are mandatory for reactive/inductive freewheeling current on Load B)Analytical Design (Paste the Q1 $m_a$, switch rating check, Load A/B impedance calculations, and Q4 $C = 12.67\,\mu\text{F}$ derivation)Simulation Methodology (State your tool, fixed step $\Delta t = 1\,\mu\text{s}$, $f_{\text{sample}} = 1\,\text{MHz}$, $T_{\text{sim}} = 0.30\,\text{s}$, final 5-cycle window $0.20\text{–}0.30\,\text{s}$, $\Delta f = 10\,\text{Hz}$, and $0\text{–}50\,\text{kHz}$ harmonic range)Results (Insert the 4 generated PNG figures and the exact summary tables printed by the Python script for Q2–Q5)Discussion (Compare calculated vs. simulated values—specifically explain dead-time voltage drop, dead-time 3rd/5th harmonic injection, why R–L current is smoother, why unipolar halves THD, and why $V_{dc} = 320\,\text{V}$ fails at fixed $m_a$)Conclusion (State target pass/fail clearly and recommend closed-loop voltage regulation + dead-time compensation)References (Cite M. H. Rashid, Power Electronics: Circuits, Devices, and Applications; N. Mohan et al., Power Electronics: Converters, Applications, and Design; IEEE Std 519-2022 for harmonic limits)Google Classroom ZIP Check: Include PDF report + pv_inverter_sim.py + generated PNG figures + RoboSim project file in one .zip archive   Top 4 Board Viva Questions You Will Likely GetWhy is $2\,\mu\text{s}$ dead time needed, and what side effect did it cause? It prevents top and bottom switches in the same leg from conducting simultaneously (shoot-through short circuit across $400\,\text{V}$). Its side effect is losing volt-seconds during switching transitions, dropping $V_{1,\text{rms}}$ by $\sim 14\,\text{V}$ and injecting low-order odd harmonics ($3\text{rd}, 5\text{th}$).Why did we pick $f_c = 1\,\text{kHz}$ for the LC filter instead of $100\,\text{Hz}$ or $10\,\text{kHz}$? $1\,\text{kHz}$ sits cleanly between $f_1 = 50\,\text{Hz}$ (so minimal fundamental drop or phase shift) and $2f_s = 20\,\text{kHz}$ (giving $-52\,\text{dB}$ switching attenuation) without requiring a huge, expensive inductor/capacitor.Why does Load B still draw smooth current even before the LC filter? Its $35\,\text{mH}$ inductance presents $4.4\,\text{k}\Omega$ impedance at $20\,\text{kHz}$, giving an inherent $90.9\,\text{Hz}$ low-pass cutoff.How would you fix the $V_{dc} = 320\,\text{V}$ voltage drop in a real rooftop PV inverter? Add a front-end MPPT DC–DC boost converter to regulate $V_{dc}$ at $400\,\text{V}$ regardless of irradiance, paired with closed-loop SPWM modulation control.

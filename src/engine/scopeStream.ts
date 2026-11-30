@@ -464,6 +464,7 @@ export function discoverScopeChannels(
       LIMIT_SWITCH_TYPES.has(comp.type) ||
       MCU_TYPES.has(comp.type) ||
       comp.type === 'plc_8i8o' ||
+      comp.type === 'plc_16i16o' ||
       comp.type === 'plc'
     ) {
       channels.push({
@@ -686,13 +687,14 @@ export function extractScopeValues(
       LIMIT_SWITCH_TYPES.has(comp.type) ||
       MCU_TYPES.has(comp.type) ||
       comp.type === 'plc_8i8o' ||
+      comp.type === 'plc_16i16o' ||
       comp.type === 'plc'
     ) {
       const mcuOutActive =
         MCU_TYPES.has(comp.type) &&
         Object.values(st.plcOutputs ?? {}).some(Boolean);
       const plcOutActive =
-        comp.type === 'plc_8i8o' &&
+        (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') &&
         Object.values(st.plcOutputs ?? {}).some(Boolean);
       const high =
         Boolean(st.energized) ||

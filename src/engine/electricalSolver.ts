@@ -19,6 +19,8 @@ import {
 } from '../symbols/catalog';
 import {
   DEFAULT_PLC_PROGRAM,
+  PLC_16_INPUT_PORTS,
+  PLC_16_OUTPUT_PORTS,
   PLC_INPUT_PORTS,
   PLC_OUTPUT_PORTS,
   PlcScanMemory,
@@ -165,11 +167,9 @@ export function evaluateIndustrialSensor(
     const cylTag = String(props.cylinder_tag ?? '').trim().toUpperCase();
     if (cylTag) {
       const cylinders = allComponents.filter((c) => CYLINDER_TYPES.has(c.type));
-      const matched = cylinders.find(
-        (cyl) =>
-          String(cyl.properties.tag ?? '').trim().toUpperCase() === cylTag ||
-          cyl.name.trim().toUpperCase().includes(cylTag)
-      );
+      const matched =
+        cylinders.find((cyl) => String(cyl.properties.tag ?? '').trim().toUpperCase() === cylTag) ??
+        cylinders.find((cyl) => cyl.name.trim().toUpperCase().includes(cylTag));
       if (matched) {
         const pos = Math.max(0, Math.min(1, states[matched.id]?.position ?? 0));
         const triggerPos = Math.max(0, Math.min(1, Number(props.trigger_pos ?? 0.96)));
@@ -677,11 +677,13 @@ export function solveElectricalAndDigital(
         if (modState?.ch2) uf.union(k('COM2'), k('NO2'));
       } else if (c.type === 'pressure_switch') {
         register(k('S'));
-      } else if (c.type === 'plc_8i8o') {
+      } else if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
         register(k('24V'));
         register(k('0V'));
-        for (const p of PLC_INPUT_PORTS) register(k(p));
-        for (const p of PLC_OUTPUT_PORTS) register(k(p));
+        const inPorts = c.type === 'plc_16i16o' ? PLC_16_INPUT_PORTS : PLC_INPUT_PORTS;
+        const outPorts = c.type === 'plc_16i16o' ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+        for (const p of inPorts) register(k(p));
+        for (const p of outPorts) register(k(p));
       } else if (MCU_TYPES.has(c.type)) {
         const spec = getMcuBoardSpec(c.type);
         if (spec) {
@@ -1275,8 +1277,9 @@ export function solveElectricalAndDigital(
             fixedVoltage.set(r, 0);
           }
         };
-        if (c.type === 'plc_8i8o') {
-          for (const outPort of PLC_OUTPUT_PORTS) {
+        if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
+          const outPorts = c.type === 'plc_16i16o' ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+          for (const outPort of outPorts) {
             drive(outPort, Boolean(st.plcOutputs?.[outPort]), 24);
           }
         } else if (MCU_TYPES.has(c.type)) {
@@ -3038,13 +3041,16 @@ export function solveElectricalAndDigital(
         const i1 = isHigh(c.id, 'I1');
         const i2 = isHigh(c.id, 'I2');
         st.logicOut = logicMode === 'OR' ? i1 || i2 : logicMode === 'XOR' ? i1 !== i2 : i1 && i2;
-      } else if (c.type === 'plc_8i8o') {
+      } else if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
+        const is16 = c.type === 'plc_16i16o';
+        const inPorts = is16 ? PLC_16_INPUT_PORTS : PLC_INPUT_PORTS;
+        const outPorts = is16 ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
         const v24Wired = elecConns.some((ec) => ec.u === `${c.id}::24V` || ec.v === `${c.id}::24V`);
         const v24 = netV.get(uf.find(`${c.id}::24V`)) ?? 0;
         const v0 = netV.get(uf.find(`${c.id}::0V`)) ?? 0;
         const powered = v24Wired ? v24 - v0 >= 15 : c.properties.auto_power !== false;
         const inputVoltages: Record<string, number> = {};
-        for (const p of PLC_INPUT_PORTS) {
+        for (const p of inPorts) {
           inputVoltages[p] = netV.get(uf.find(`${c.id}::${p}`)) ?? 0;
         }
         const prevMem: PlcScanMemory | undefined = st.plcInputs
@@ -3064,7 +3070,9 @@ export function solveElectricalAndDigital(
           prevMem,
           dt,
           powered,
-          pass === 3 && dt > 0
+          pass === 3 && dt > 0,
+          inPorts,
+          outPorts
         );
         st.plcInputs = nextMem.inputs;
         st.plcOutputs = nextMem.outputs;
@@ -3694,8 +3702,9 @@ export function solveElectricalAndDigital(
         drivePorts.push(`${c.id}::CLK`);
       }
     } else if (DIGITAL_TYPES.has(c.type)) {
-      if (c.type === 'plc_8i8o') {
-        for (const outPort of PLC_OUTPUT_PORTS) {
+      if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
+        const outPorts = c.type === 'plc_16i16o' ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+        for (const outPort of outPorts) {
           if (states[c.id]?.plcOutputs?.[outPort]) drivePorts.push(`${c.id}::${outPort}`);
         }
       } else if (MCU_TYPES.has(c.type)) {

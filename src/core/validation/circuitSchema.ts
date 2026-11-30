@@ -256,6 +256,14 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       errors.push(`${prefix}.color must be a valid hex color string (e.g. "#ef4444")`);
       return;
     }
+    let zIndex: number | undefined;
+    if (item.zIndex !== undefined) {
+      if (typeof item.zIndex !== 'number' || !Number.isFinite(item.zIndex)) {
+        errors.push(`${prefix}.zIndex must be a finite number`);
+        return;
+      }
+      zIndex = item.zIndex;
+    }
 
     connIds.add(id);
     const parsedConn: CircuitConnection = {
@@ -270,6 +278,7 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
     if (from_junction) parsedConn.from_junction = from_junction;
     if (to_junction) parsedConn.to_junction = to_junction;
     if (parsedColor) parsedConn.color = parsedColor;
+    if (zIndex !== undefined && zIndex !== 0) parsedConn.zIndex = zIndex;
     connections.push(parsedConn);
   });
 

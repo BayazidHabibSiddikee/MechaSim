@@ -52,10 +52,10 @@ function wire(
 }
 
 describe('253-Tool Catalog & Multisim Replacement Suite', () => {
-  it('contains exactly 253 unique components & instruments in SYMBOL_LIST', () => {
-    expect(SYMBOL_LIST.length).toBe(253);
+  it('contains exactly 254 unique components & instruments in SYMBOL_LIST', () => {
+    expect(SYMBOL_LIST.length).toBe(254);
     const ids = new Set(SYMBOL_LIST.map((s) => s.id));
-    expect(ids.size).toBe(253);
+    expect(ids.size).toBe(254);
   });
 
   it('solves Function Generator + Frequency Counter + Voltage/Current Probes via Ohm’s Law', () => {

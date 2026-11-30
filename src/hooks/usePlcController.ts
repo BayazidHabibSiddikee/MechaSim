@@ -29,7 +29,7 @@ export function usePlcController({
 }: UsePlcControllerOptions) {
   const engineRef = useRef<PLCEngine | null>(null);
   if (!engineRef.current) {
-    engineRef.current = new PLCEngine(8, 8);
+    engineRef.current = new PLCEngine(16, 16);
   }
 
   const [program, setProgram] = useState<PLCProgram>(() => PLC_TEMPLATES[0].program);

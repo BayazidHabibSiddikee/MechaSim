@@ -21,6 +21,14 @@ export const PLC_DI_CHANNELS = [
   'I0.5',
   'I0.6',
   'I0.7',
+  'I1.0',
+  'I1.1',
+  'I1.2',
+  'I1.3',
+  'I1.4',
+  'I1.5',
+  'I1.6',
+  'I1.7',
 ] as const;
 
 export const PLC_DO_CHANNELS = [
@@ -32,6 +40,14 @@ export const PLC_DO_CHANNELS = [
   'Q0.5',
   'Q0.6',
   'Q0.7',
+  'Q1.0',
+  'Q1.1',
+  'Q1.2',
+  'Q1.3',
+  'Q1.4',
+  'Q1.5',
+  'Q1.6',
+  'Q1.7',
 ] as const;
 
 export const PLC_MARKER_CHANNELS = [
@@ -43,6 +59,14 @@ export const PLC_MARKER_CHANNELS = [
   'M0.5',
   'M0.6',
   'M0.7',
+  'M1.0',
+  'M1.1',
+  'M1.2',
+  'M1.3',
+  'M1.4',
+  'M1.5',
+  'M1.6',
+  'M1.7',
 ] as const;
 
 export type PhysicalIoDirection = 'DI' | 'DO';

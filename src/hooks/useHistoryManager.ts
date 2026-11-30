@@ -169,6 +169,22 @@ export function applyConnectionColor(
   });
 }
 
+/** Pure helper: sets or updates z-index layer order on a connection. */
+export function applyConnectionZIndex(
+  connections: CircuitConnection[],
+  connId: string,
+  newZIndex: number
+): CircuitConnection[] {
+  return connections.map((conn) => {
+    if (conn.id !== connId) return conn;
+    if (newZIndex === 0) {
+      const { zIndex: _removed, ...rest } = conn;
+      return rest;
+    }
+    return { ...conn, zIndex: newZIndex };
+  });
+}
+
 /** Pure helper: applies position, size, and rotation transforms to matching components. */
 export function applyComponentTransforms(
   components: CircuitComponent[],
@@ -745,6 +761,18 @@ export function useHistoryManager({
     [updateConnectionsColor]
   );
 
+  const updateConnectionZIndex = useCallback(
+    (connId: string, zIndex: number) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const nextConns = applyConnectionZIndex(curConns, connId, zIndex);
+      const snapshot = { components: curComps, connections: nextConns };
+      commit(snapshot);
+      callbacksRef.current.onStatus?.(`Set wire Z-index to ${zIndex}`);
+      callbacksRef.current.onCircuitMutated?.(curComps, nextConns);
+    },
+    [commit]
+  );
+
   const deleteComp = useCallback(
     (id: string) => {
       const { components: curComps, connections: curConns } = presentRef.current;
@@ -1031,6 +1059,7 @@ export function useHistoryManager({
     commitWireWaypoints,
     updateConnectionColor,
     updateConnectionsColor,
+    updateConnectionZIndex,
     deleteComp,
     deleteComps,
     deleteConn,
