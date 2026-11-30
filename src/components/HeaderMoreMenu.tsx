@@ -59,7 +59,7 @@ export interface HeaderMoreMenuProps {
   onToggleLogs: () => void;
   onOpenPartsList: () => void;
   onOpenCadModal: () => void;
-  onOpenSpiceWorkbench?: (tab: 'spice' | 'montecarlo' | 'pcb') => void;
+  onOpenSpiceWorkbench?: (tab: 'spice' | 'montecarlo' | 'pcb' | 'inverter') => void;
   onOpenEcadBridge?: (tab: 'export' | 'import' | 'matrix') => void;
   onExportLogs: () => void;
   onExportSvg: () => void;
@@ -323,6 +323,21 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                         <span>Monte Carlo Yield Analysis</span>
                       </span>
                       <span className="font-mono text-[10px] text-[var(--fs-text-4)]">3σ</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="more-action-spwm-inverter"
+                      onClick={() => {
+                        onOpenSpiceWorkbench('inverter');
+                        onCloseMenu();
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <AudioWaveform className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span>2 MHz SPWM Inverter (RK4)</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">0.5µs</span>
                     </button>
                   </>
                 )}

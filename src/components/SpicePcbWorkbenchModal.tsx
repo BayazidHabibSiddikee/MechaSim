@@ -38,8 +38,13 @@ import {
   downloadTextArtifact,
   exportDomSvgElement,
 } from '../utils/graphExport';
+import { InverterSimConfig, InverterSimResult } from '../engine/inverterTypes';
+import {
+  createDefaultInverterSimConfig,
+  runInverterSimulation,
+} from '../engine/spwmInverterSolver';
 
-export type SpicePcbWorkbenchTab = 'spice' | 'montecarlo' | 'pcb';
+export type SpicePcbWorkbenchTab = 'spice' | 'montecarlo' | 'pcb' | 'inverter';
 
 export interface SpicePcbWorkbenchModalProps {
   open: boolean;
@@ -112,6 +117,13 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const mcEnvelopeSvgRef = React.useRef<SVGSVGElement | null>(null);
   const mcHistSvgRef = React.useRef<SVGSVGElement | null>(null);
   const pcbSvgRef = React.useRef<SVGSVGElement | null>(null);
+  const invSteadySvgRef = React.useRef<SVGSVGElement | null>(null);
+  const invGateSvgRef = React.useRef<SVGSVGElement | null>(null);
+
+  // 4. SPWM H-Bridge Inverter (2 MHz RK4 + Dead-Time + LC Filter) state
+  const [invConfig, setInvConfig] = useState<InverterSimConfig>(() =>
+    createDefaultInverterSimConfig()
+  );
 
   // Sync initialTab when prop changes
   React.useEffect(() => {
@@ -143,6 +155,11 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     () => exportGerberBundle(pcbLayout),
     [pcbLayout]
   );
+
+  const invResult = useMemo<InverterSimResult | null>(() => {
+    if (!open || activeTab !== 'inverter') return null;
+    return runInverterSimulation(invConfig);
+  }, [open, activeTab, invConfig]);
 
   if (!open) return null;
 
@@ -222,6 +239,20 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
             >
               <Layers className="w-3.5 h-3.5" />
               <span>3. Ultiboard PCB &amp; Gerber</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="workbench-tab-inverter"
+              onClick={() => setActiveTab('inverter')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+                activeTab === 'inverter'
+                  ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)]'
+                  : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)]'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>4. 2 MHz SPWM Inverter (RK4)</span>
             </button>
 
             <button
@@ -1241,6 +1272,385 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
             </div>
           </div>
         )}
+
+        {/* ===================================================================== */}
+        {/* TAB 4: 2 MHz RK4 SPWM H-BRIDGE INVERTER + DEAD-TIME + LC FILTER       */}
+        {/* ===================================================================== */}
+        {activeTab === 'inverter' && invResult && (
+          <div
+            data-testid="workbench-panel-inverter"
+            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+          >
+            {/* Left Parameter & Assignment Preset Controls */}
+            <div className="w-full lg:w-76 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mb-1.5">
+                  Assignment Quick Presets (dt = 0.5 µs)
+                </div>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="inverter-preset-q1-ideal"
+                    onClick={() =>
+                      setInvConfig({
+                        ...createDefaultInverterSimConfig(),
+                        deadTimeSec: 0,
+                        filterEnabled: true,
+                      })
+                    }
+                    className="text-left p-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <div className="font-semibold">Q1 Ideal Unipolar (td = 0 µs, Load A)</div>
+                    <div className="text-[10.5px] text-[var(--fs-text-3)]">
+                      ma = 0.8132 · Vo ≈ 230 Vrms · P ≈ 2000 W
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="inverter-preset-q2-deadtime"
+                    onClick={() =>
+                      setInvConfig({
+                        ...createDefaultInverterSimConfig(),
+                        deadTimeSec: 2e-6,
+                        filterEnabled: true,
+                      })
+                    }
+                    className="text-left p-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <div className="font-semibold">Q2–Q4 Baseline (td = 2 µs, ma = 0.8132)</div>
+                    <div className="text-[10.5px] text-[var(--fs-text-3)]">
+                      Shows ~14.4 Vrms dead-time drop (Vo ≈ 215.6 Vrms)
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="inverter-preset-q3-unfiltered-rl"
+                    onClick={() =>
+                      setInvConfig({
+                        ...createDefaultInverterSimConfig(),
+                        filterEnabled: false,
+                        load: { name: 'Load B (Inductive R-L)', rOhm: 20, lHenry: 0.035 },
+                      })
+                    }
+                    className="text-left p-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <div className="font-semibold">Q3 Unfiltered Load B (R=20Ω, L=35mH)</div>
+                    <div className="text-[10.5px] text-[var(--fs-text-3)]">
+                      LC filter bypassed · Inductive load current smoothing
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="inverter-preset-q5-compensated"
+                    onClick={() =>
+                      setInvConfig({
+                        ...createDefaultInverterSimConfig(),
+                        ma: 0.865,
+                        deadTimeSec: 2e-6,
+                        filterEnabled: true,
+                      })
+                    }
+                    className="text-left p-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <div className="font-semibold">Q5 Dead-Time Compensated (ma = 0.865)</div>
+                    <div className="text-[10.5px] text-[var(--fs-text-3)]">
+                      Recovers 230 Vrms ±5% compliance with 2 µs dead time
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-[var(--fs-border)] space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
+                  H-Bridge &amp; SPWM Parameters
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">DC Bus V_dc (V)</span>
+                    <select
+                      value={invConfig.vdc}
+                      onChange={(e) =>
+                        setInvConfig((p) => ({ ...p, vdc: Number(e.target.value) }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                    >
+                      <option value={400}>400 V (Nominal)</option>
+                      <option value={320}>320 V (Q5 PV Drop)</option>
+                      <option value={450}>450 V (High Bus)</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">Modulation m_a</span>
+                    <input
+                      type="number"
+                      step={0.01}
+                      min={0.1}
+                      max={1.15}
+                      value={invConfig.ma}
+                      onChange={(e) =>
+                        setInvConfig((p) => ({
+                          ...p,
+                          ma: Math.max(0.1, Math.min(1.2, Number(e.target.value) || 0.8132)),
+                        }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">PWM Scheme</span>
+                    <select
+                      value={invConfig.pwmMode}
+                      onChange={(e) =>
+                        setInvConfig((p) => ({
+                          ...p,
+                          pwmMode: e.target.value as 'unipolar' | 'bipolar',
+                        }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
+                    >
+                      <option value="unipolar">Unipolar (3-Level)</option>
+                      <option value="bipolar">Bipolar (2-Level)</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">Dead Time t_d</span>
+                    <select
+                      value={invConfig.deadTimeSec}
+                      onChange={(e) =>
+                        setInvConfig((p) => ({ ...p, deadTimeSec: Number(e.target.value) }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                    >
+                      <option value={0}>0 µs (Ideal)</option>
+                      <option value={2e-6}>2.0 µs (4 ticks)</option>
+                      <option value={4e-6}>4.0 µs (8 ticks)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">LC Output Filter</span>
+                    <select
+                      value={invConfig.filterEnabled ? 'on' : 'off'}
+                      onChange={(e) =>
+                        setInvConfig((p) => ({ ...p, filterEnabled: e.target.value === 'on' }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
+                    >
+                      <option value="on">Enabled (2mH / 12.665µF)</option>
+                      <option value="off">Bypassed (Unfiltered)</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">Load Profile</span>
+                    <select
+                      value={invConfig.load.lHenry > 0 ? 'B' : 'A'}
+                      onChange={(e) =>
+                        setInvConfig((p) => ({
+                          ...p,
+                          load:
+                            e.target.value === 'B'
+                              ? { name: 'Load B (R=20Ω, L=35mH)', rOhm: 20, lHenry: 0.035 }
+                              : { name: 'Load A (R=26.45Ω, L=0H)', rOhm: 26.45, lHenry: 0 },
+                        }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
+                    >
+                      <option value="A">Load A (26.45 Ω)</option>
+                      <option value="B">Load B (20 Ω + 35 mH)</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              {/* Analytical Dead-Time Physics Card */}
+              <div className="pt-2 border-t border-[var(--fs-border)] space-y-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-accent-text)]">
+                  Analytical Dead-Time Voltage Drop
+                </div>
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2.5 text-[11px] space-y-1 leading-relaxed">
+                  <div className="font-mono text-[10.5px]">
+                    ΔV_avg = 2·f_s·t_d·V_dc ={' '}
+                    <strong>
+                      {(2 * invConfig.fCarrierHz * invConfig.deadTimeSec * invConfig.vdc).toFixed(1)}{' '}
+                      V
+                    </strong>
+                  </div>
+                  <div className="font-mono text-[10.5px]">
+                    ΔV_1,rms ≈ (4 / π√2)·ΔV_avg ={' '}
+                    <strong className="text-amber-400">
+                      -{invResult.harmonics.deadTimeDropAnalyticalVrms.toFixed(1)} V_rms
+                    </strong>
+                  </div>
+                  <p className="text-[10.5px] text-[var(--fs-text-3)]">
+                    Antiparallel diodes clamp pole voltage opposing i_inv during the 4-tick (2 µs) blanking interval, subtracting ~14.4 V_rms and injecting 3rd-harmonic distortion.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Right Telemetry KPIs + Steady-State & 300 us Gate-Zoom Plots */}
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] text-[var(--fs-text-3)]">Output V_o,rms</div>
+                  <div
+                    className={`text-base font-bold font-mono tabular-nums ${
+                      invResult.metrics.vOutRms >= 218.5 && invResult.metrics.vOutRms <= 241.5
+                        ? 'text-[var(--fs-ok-text)]'
+                        : 'text-[var(--fs-warn-text)]'
+                    }`}
+                  >
+                    {invResult.metrics.vOutRms.toFixed(2)} V
+                  </div>
+                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
+                    V_1 = {invResult.harmonics.fundamentalV1Rms} V
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] text-[var(--fs-text-3)]">Load Current I_o</div>
+                  <div className="text-base font-bold font-mono tabular-nums">
+                    {invResult.metrics.iLoadRms.toFixed(2)} A_rms
+                  </div>
+                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
+                    Peak: {invResult.metrics.iLoadPeak.toFixed(2)} A
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] text-[var(--fs-text-3)]">Active Power P</div>
+                  <div className="text-base font-bold font-mono tabular-nums text-[var(--fs-accent-text)]">
+                    {invResult.metrics.pActiveW.toFixed(1)} W
+                  </div>
+                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
+                    PF = {invResult.metrics.powerFactor.toFixed(3)}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] text-[var(--fs-text-3)]">3rd Harmonic V_3/V_1</div>
+                  <div className="text-base font-bold font-mono tabular-nums">
+                    {invResult.harmonics.v3ToV1Pct}%
+                  </div>
+                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
+                    V_3 = {invResult.harmonics.thirdHarmonicV3Rms} V_rms
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] text-[var(--fs-text-3)]">Voltage THD</div>
+                  <div className="text-base font-bold font-mono tabular-nums">
+                    {invResult.harmonics.thdPct}%
+                  </div>
+                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
+                    V_inv = {invResult.metrics.vInvRms.toFixed(1)} V_rms
+                  </div>
+                </div>
+              </div>
+
+              {/* Plot 1: Final Steady-State Vo(t) and Io(t) Waveform */}
+              <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold">
+                    Steady-State Output Voltage V_o(t) &amp; Load Current I_o(t) (2 MHz RK4 · Final 2 Cycles Shown)
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="inverter-steady-export-svg-btn"
+                      onClick={() => {
+                        if (invSteadySvgRef.current) {
+                          exportDomSvgElement(
+                            invSteadySvgRef.current,
+                            `${cleanBoardName}_spwm_steady.svg`,
+                            'svg'
+                          );
+                          onStatus?.('Exported SPWM steady-state waveform SVG');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3 h-3 text-sky-400" />
+                      <span>SVG</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="inverter-steady-export-png-btn"
+                      onClick={() => {
+                        if (invSteadySvgRef.current) {
+                          exportDomSvgElement(
+                            invSteadySvgRef.current,
+                            `${cleanBoardName}_spwm_steady.png`,
+                            'png'
+                          );
+                          onStatus?.('Exported SPWM steady-state waveform PNG');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3 h-3 text-emerald-400" />
+                      <span>PNG</span>
+                    </button>
+                  </div>
+                </div>
+                <InverterSteadySvgGraph svgRef={invSteadySvgRef} result={invResult} />
+              </div>
+
+              {/* Plot 2: 300 us High-Resolution Carrier, Gate Pulses (G1, G4, G3, G2) & Bridge V_inv Zoom */}
+              <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold">
+                    300 µs Gate-Pulse &amp; Dead-Time Zoom (10 kHz Carrier, G1/G4/G3/G2 &amp; V_inv)
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="inverter-gate-export-svg-btn"
+                      onClick={() => {
+                        if (invGateSvgRef.current) {
+                          exportDomSvgElement(
+                            invGateSvgRef.current,
+                            `${cleanBoardName}_spwm_gate_zoom.svg`,
+                            'svg'
+                          );
+                          onStatus?.('Exported SPWM 300us gate-pulse zoom SVG');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3 h-3 text-sky-400" />
+                      <span>SVG</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="inverter-gate-export-png-btn"
+                      onClick={() => {
+                        if (invGateSvgRef.current) {
+                          exportDomSvgElement(
+                            invGateSvgRef.current,
+                            `${cleanBoardName}_spwm_gate_zoom.png`,
+                            'png'
+                          );
+                          onStatus?.('Exported SPWM 300us gate-pulse zoom PNG');
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3 h-3 text-emerald-400" />
+                      <span>PNG</span>
+                    </button>
+                  </div>
+                </div>
+                <InverterGateZoomSvgGraph svgRef={invGateSvgRef} result={invResult} />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -1665,3 +2075,235 @@ const UltiboardPcbSvgCanvas: React.FC<{
     </svg>
   );
 };
+
+const InverterSteadySvgGraph: React.FC<{
+  svgRef?: React.RefObject<SVGSVGElement | null>;
+  result: InverterSimResult;
+}> = ({ svgRef, result }) => {
+  const width = 460;
+  const height = 210;
+  const padL = 34;
+  const padR = 30;
+  const padT = 16;
+  const padB = 26;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  const { vInv, vOut, iLoad, dtSec } = result.steady;
+  const totalSamples = vOut.length;
+  // Plot the final 2 fundamental cycles (0.04 s at 50 Hz) for high visual clarity
+  const twoCyclesSamples = Math.min(
+    totalSamples,
+    Math.max(100, Math.round((2 / result.config.fFundamentalHz) / dtSec))
+  );
+  const startIdx = Math.max(0, totalSamples - twoCyclesSamples);
+  const maxPoints = 640;
+  const stride = Math.max(1, Math.floor(twoCyclesSamples / maxPoints));
+
+  const vPeakScale = Math.max(420, result.config.vdc * 1.08);
+  const iPeakScale = Math.max(15, result.metrics.iLoadPeak * 1.25);
+  const midY = padT + plotH / 2;
+
+  const vInvPts: string[] = [];
+  const vOutPts: string[] = [];
+  const iLoadPts: string[] = [];
+
+  for (let offset = 0; offset < twoCyclesSamples; offset += stride) {
+    const idx = startIdx + offset;
+    const x = padL + (offset / Math.max(1, twoCyclesSamples - 1)) * plotW;
+    const yVinv = midY - (vInv[idx] / vPeakScale) * (plotH * 0.44);
+    const yVout = midY - (vOut[idx] / vPeakScale) * (plotH * 0.44);
+    const yIload = midY - (iLoad[idx] / iPeakScale) * (plotH * 0.42);
+    vInvPts.push(`${x.toFixed(1)},${yVinv.toFixed(1)}`);
+    vOutPts.push(`${x.toFixed(1)},${yVout.toFixed(1)}`);
+    iLoadPts.push(`${x.toFixed(1)},${yIload.toFixed(1)}`);
+  }
+
+  return (
+    <svg
+      ref={svgRef}
+      data-testid="inverter-steady-svg"
+      viewBox={`0 0 ${width} ${height}`}
+      className="w-full flex-1 rounded border border-slate-800 bg-[#070c15]"
+    >
+      {/* Zero axis and +/- reference rails */}
+      <line x1={padL} y1={midY} x2={width - padR} y2={midY} stroke="#1e293b" strokeWidth="1" />
+      <line
+        x1={padL}
+        y1={midY - (325.27 / vPeakScale) * (plotH * 0.44)}
+        x2={width - padR}
+        y2={midY - (325.27 / vPeakScale) * (plotH * 0.44)}
+        stroke="#1e293b"
+        strokeDasharray="3 3"
+        strokeWidth="0.8"
+      />
+      <line
+        x1={padL}
+        y1={midY + (325.27 / vPeakScale) * (plotH * 0.44)}
+        x2={width - padR}
+        y2={midY + (325.27 / vPeakScale) * (plotH * 0.44)}
+        stroke="#1e293b"
+        strokeDasharray="3 3"
+        strokeWidth="0.8"
+      />
+
+      {/* Raw switched bridge v_inv(t) envelope */}
+      <polyline
+        fill="none"
+        stroke="rgba(148, 163, 184, 0.25)"
+        strokeWidth="0.8"
+        points={vInvPts.join(' ')}
+      />
+
+      {/* Filtered output voltage v_out(t) */}
+      <polyline
+        fill="none"
+        stroke="#fbbf24"
+        strokeWidth="1.9"
+        points={vOutPts.join(' ')}
+      />
+
+      {/* Load current i_load(t) */}
+      <polyline
+        fill="none"
+        stroke="#38bdf8"
+        strokeWidth="1.6"
+        points={iLoadPts.join(' ')}
+      />
+
+      {/* Left Voltage Axis Labels */}
+      <text x={padL - 4} y={padT + 8} textAnchor="end" fill="#fbbf24" fontSize="8.5" fontFamily="monospace">
+        +{Math.round(vPeakScale)}V
+      </text>
+      <text x={padL - 4} y={midY + 3} textAnchor="end" fill="#64748b" fontSize="8.5" fontFamily="monospace">
+        0V
+      </text>
+      <text x={padL - 4} y={padT + plotH} textAnchor="end" fill="#fbbf24" fontSize="8.5" fontFamily="monospace">
+        -{Math.round(vPeakScale)}V
+      </text>
+
+      {/* Right Current Axis Labels */}
+      <text x={width - padR + 4} y={padT + 8} textAnchor="start" fill="#38bdf8" fontSize="8.5" fontFamily="monospace">
+        +{iPeakScale.toFixed(1)}A
+      </text>
+      <text x={width - padR + 4} y={padT + plotH} textAnchor="start" fill="#38bdf8" fontSize="8.5" fontFamily="monospace">
+        -{iPeakScale.toFixed(1)}A
+      </text>
+
+      {/* Legend */}
+      <text x={padL + 6} y={height - 8} fill="#fbbf24" fontSize="9" fontFamily="monospace">
+        ━ v_out ({result.metrics.vOutRms.toFixed(1)} Vrms)
+      </text>
+      <text x={padL + 150} y={height - 8} fill="#38bdf8" fontSize="9" fontFamily="monospace">
+        ━ i_load ({result.metrics.iLoadRms.toFixed(2)} Arms, PF={result.metrics.powerFactor.toFixed(3)})
+      </text>
+    </svg>
+  );
+};
+
+const InverterGateZoomSvgGraph: React.FC<{
+  svgRef?: React.RefObject<SVGSVGElement | null>;
+  result: InverterSimResult;
+}> = ({ svgRef, result }) => {
+  const width = 460;
+  const height = 210;
+  const padL = 34;
+  const padR = 16;
+  const padT = 14;
+  const padB = 22;
+  const plotW = width - padL - padR;
+
+  const { tSec, vRef, vTri, g1, g4, g3, g2, vInv } = result.gateZoom;
+  const n = Math.max(1, tSec.length);
+
+  // Carrier & Sine Ref band (top 52px)
+  const carrierMidY = padT + 24;
+  const carrierAmpY = 20;
+
+  const vRefPts: string[] = [];
+  const vTriPts: string[] = [];
+  const g1Pts: string[] = [];
+  const g4Pts: string[] = [];
+  const g3Pts: string[] = [];
+  const g2Pts: string[] = [];
+  const vInvPts: string[] = [];
+
+  const g1BaseY = 82;
+  const g4BaseY = 104;
+  const g3BaseY = 126;
+  const g2BaseY = 148;
+  const gateHighH = 12;
+
+  const vInvMidY = 176;
+  const vInvAmpH = 14;
+  const vdc = Math.max(1, result.config.vdc);
+
+  for (let i = 0; i < n; i++) {
+    const x = padL + (i / Math.max(1, n - 1)) * plotW;
+    const yRef = carrierMidY - vRef[i] * carrierAmpY;
+    const yTri = carrierMidY - vTri[i] * carrierAmpY;
+    vRefPts.push(`${x.toFixed(1)},${yRef.toFixed(1)}`);
+    vTriPts.push(`${x.toFixed(1)},${yTri.toFixed(1)}`);
+
+    g1Pts.push(`${x.toFixed(1)},${(g1BaseY - g1[i] * gateHighH).toFixed(1)}`);
+    g4Pts.push(`${x.toFixed(1)},${(g4BaseY - g4[i] * gateHighH).toFixed(1)}`);
+    g3Pts.push(`${x.toFixed(1)},${(g3BaseY - g3[i] * gateHighH).toFixed(1)}`);
+    g2Pts.push(`${x.toFixed(1)},${(g2BaseY - g2[i] * gateHighH).toFixed(1)}`);
+
+    const yVinv = vInvMidY - (vInv[i] / vdc) * vInvAmpH;
+    vInvPts.push(`${x.toFixed(1)},${yVinv.toFixed(1)}`);
+  }
+
+  const windowUs = n > 1 ? Math.round((tSec[n - 1] - tSec[0]) * 1e6) : 300;
+
+  return (
+    <svg
+      ref={svgRef}
+      data-testid="inverter-gate-zoom-svg"
+      viewBox={`0 0 ${width} ${height}`}
+      className="w-full flex-1 rounded border border-slate-800 bg-[#070c15]"
+    >
+      {/* Carrier / Reference band */}
+      <line x1={padL} y1={carrierMidY} x2={width - padR} y2={carrierMidY} stroke="#1e293b" strokeWidth="0.8" />
+      <polyline fill="none" stroke="#64748b" strokeWidth="1.1" points={vTriPts.join(' ')} />
+      <polyline fill="none" stroke="#f59e0b" strokeWidth="1.6" points={vRefPts.join(' ')} />
+      <text x={padL - 4} y={carrierMidY + 3} textAnchor="end" fill="#f59e0b" fontSize="8.5" fontFamily="monospace">
+        Ref/Tri
+      </text>
+
+      {/* 4 Gate Pulse Logic Channels showing 2 µs (4-tick) Dead-Time Blanking */}
+      <polyline fill="none" stroke="#34d399" strokeWidth="1.4" points={g1Pts.join(' ')} />
+      <text x={padL - 4} y={g1BaseY - 2} textAnchor="end" fill="#34d399" fontSize="8.5" fontFamily="monospace">
+        G1(A+)
+      </text>
+
+      <polyline fill="none" stroke="#10b981" strokeWidth="1.4" points={g4Pts.join(' ')} />
+      <text x={padL - 4} y={g4BaseY - 2} textAnchor="end" fill="#10b981" fontSize="8.5" fontFamily="monospace">
+        G4(A-)
+      </text>
+
+      <polyline fill="none" stroke="#38bdf8" strokeWidth="1.4" points={g3Pts.join(' ')} />
+      <text x={padL - 4} y={g3BaseY - 2} textAnchor="end" fill="#38bdf8" fontSize="8.5" fontFamily="monospace">
+        G3(B+)
+      </text>
+
+      <polyline fill="none" stroke="#818cf8" strokeWidth="1.4" points={g2Pts.join(' ')} />
+      <text x={padL - 4} y={g2BaseY - 2} textAnchor="end" fill="#818cf8" fontSize="8.5" fontFamily="monospace">
+        G2(B-)
+      </text>
+
+      {/* Switched H-Bridge Voltage v_inv */}
+      <line x1={padL} y1={vInvMidY} x2={width - padR} y2={vInvMidY} stroke="#1e293b" strokeWidth="0.8" />
+      <polyline fill="none" stroke="#fbbf24" strokeWidth="1.4" points={vInvPts.join(' ')} />
+      <text x={padL - 4} y={vInvMidY + 3} textAnchor="end" fill="#fbbf24" fontSize="8.5" fontFamily="monospace">
+        v_inv
+      </text>
+
+      {/* Bottom Time Window Caption */}
+      <text x={padL + 4} y={height - 6} fill="#94a3b8" fontSize="8.5" fontFamily="monospace">
+        Window: {windowUs} µs ({n} samples @ 0.5 µs/step) · Dead-Time td = {(result.config.deadTimeSec * 1e6).toFixed(1)} µs ({Math.round(result.config.deadTimeSec / result.config.dtSec)} ticks)
+      </text>
+    </svg>
+  );
+};
+
