@@ -125,6 +125,7 @@ import {
   SpicePcbWorkbenchModal,
   SpicePcbWorkbenchTab,
 } from './components/SpicePcbWorkbenchModal';
+import { EcadInteropModal, EcadInteropTab } from './components/EcadInteropModal';
 import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
 import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
@@ -259,6 +260,8 @@ export function App() {
   const [cadModalOpen, setCadModalOpen] = useState(false);
   const [spicePcbOpen, setSpicePcbOpen] = useState(false);
   const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('spice');
+  const [ecadBridgeOpen, setEcadBridgeOpen] = useState(false);
+  const [ecadBridgeTab, setEcadBridgeTab] = useState<EcadInteropTab>('export');
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -1791,6 +1794,10 @@ export function App() {
                 setSpicePcbTab(tab);
                 setSpicePcbOpen(true);
               }}
+              onOpenEcadBridge={(tab) => {
+                setEcadBridgeTab(tab);
+                setEcadBridgeOpen(true);
+              }}
               onExportLogs={handleExportLogs}
               onExportSvg={handleExportSVG}
               onExportPng={() => void handleExportPng()}
@@ -2743,6 +2750,40 @@ export function App() {
         components={components}
         connections={connections}
         onClose={() => setSpicePcbOpen(false)}
+        onStatus={setStatusMsg}
+      />
+      <EcadInteropModal
+        open={ecadBridgeOpen}
+        initialTab={ecadBridgeTab}
+        circuitName={circuitName}
+        components={components}
+        connections={connections}
+        onClose={() => setEcadBridgeOpen(false)}
+        onImportCircuit={(importedCircuit, sourceLabel) => {
+          sim.resetSim(true);
+          const rebuilt = rebuildConnections(
+            importedCircuit.components,
+            importedCircuit.connections,
+            gridSize
+          );
+          history.commit({
+            components: importedCircuit.components,
+            connections: rebuilt,
+          });
+          setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
+          setSimMode('electrical');
+          setActiveDomain('electrical');
+          setSelectedCompId(importedCircuit.components[0]?.id ?? null);
+          setSelectedCompIds(
+            importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
+          );
+          setSelectedConnId(null);
+          setViewMode('2d');
+          soundFX.toggle();
+          setStatusMsg(
+            `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
+          );
+        }}
         onStatus={setStatusMsg}
       />
 

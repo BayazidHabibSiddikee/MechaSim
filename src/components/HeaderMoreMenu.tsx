@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Activity,
+  ArrowDownUp,
   AudioWaveform,
   BookOpen,
   ChevronDown,
@@ -59,6 +60,7 @@ export interface HeaderMoreMenuProps {
   onOpenPartsList: () => void;
   onOpenCadModal: () => void;
   onOpenSpiceWorkbench?: (tab: 'spice' | 'montecarlo' | 'pcb') => void;
+  onOpenEcadBridge?: (tab: 'export' | 'import' | 'matrix') => void;
   onExportLogs: () => void;
   onExportSvg: () => void;
   onExportPng: () => void;
@@ -96,6 +98,7 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
   onOpenPartsList,
   onOpenCadModal,
   onOpenSpiceWorkbench,
+  onOpenEcadBridge,
   onExportLogs,
   onExportSvg,
   onExportPng,
@@ -381,6 +384,23 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                       <span>Ultiboard PCB &amp; Gerber</span>
                     </span>
                     <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.gbr</span>
+                  </button>
+                )}
+                {onOpenEcadBridge && (
+                  <button
+                    type="button"
+                    data-testid="more-action-ecad-bridge"
+                    onClick={() => {
+                      onCloseMenu();
+                      onOpenEcadBridge('export');
+                    }}
+                    className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ArrowDownUp className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span>KiCad / Multisim / Proteus</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ECAD</span>
                   </button>
                 )}
                 <button

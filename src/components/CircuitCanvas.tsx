@@ -78,6 +78,7 @@ import {
 } from '../utils/wireRouter';
 import {
   computeConnectionVisualProfile,
+  computePolylineFlowMarkers,
   getPolylineMidpoint,
 } from '../utils/wireVisuals';
 import {
@@ -2204,28 +2205,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               4 +
               Math.max(visual.intensity, heatConn ? heatConn.score * 1.15 : 0) * 3 +
               (isHovered ? 1.2 : 0);
+            const geometricMidpoint = getPolylineMidpoint(conn.points);
             const midpoint =
               isFault || (isHovered && !wireSession && (visual.telemetryText || heatConn?.badgeText))
-                ? getPolylineMidpoint(conn.points)
+                ? geometricMidpoint
                 : null;
-            const flowChevron = (() => {
-              if (!simRunning || !visual.shouldAnimateFlow || conn.points.length < 2) return null;
-              let bestLen = 0;
-              let bestMid = conn.points[0];
-              let bestAngle = 0;
-              for (let i = 1; i < conn.points.length; i++) {
-                const a = conn.points[i - 1];
-                const b = conn.points[i];
-                const len = Math.hypot(b.x - a.x, b.y - a.y);
-                if (len > bestLen) {
-                  bestLen = len;
-                  bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-                  bestAngle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
-                }
-              }
-              if (bestLen < 24) return null;
-              return { x: bestMid.x, y: bestMid.y, angle: bestAngle };
-            })();
+            const flowMarkers =
+              simRunning && visual.shouldAnimateFlow
+                ? computePolylineFlowMarkers(conn.points, 4)
+                : [];
 
             return (
               <g
@@ -2362,33 +2350,98 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   pointerEvents="none"
                 />
                 {simRunning && visual.shouldAnimateFlow && (
-                  <path
-                    d={d}
-                    fill="none"
-                    stroke={visual.pulseStroke}
-                    strokeWidth={Math.max(1.4, visual.strokeWidth * 0.6)}
-                    strokeDasharray={visual.dashArray}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    className="wire-flow-active"
-                    style={
-                      {
-                        '--wire-flow-duration': `${visual.flowDurationSec}s`,
-                      } as React.CSSProperties
-                    }
-                    pointerEvents="none"
-                  />
+                  <>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={visual.pulseStroke}
+                      strokeWidth={Math.max(1.5, visual.strokeWidth * 0.65)}
+                      strokeDasharray={visual.dashArray}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      className="wire-flow-active"
+                      style={
+                        {
+                          '--wire-flow-duration': `${visual.flowDurationSec}s`,
+                        } as React.CSSProperties
+                      }
+                      pointerEvents="none"
+                    />
+                    <path
+                      d={d}
+                      data-testid={`wire-electron-stream-${conn.id}`}
+                      fill="none"
+                      stroke={visual.electronPacketColor}
+                      strokeWidth={Math.max(2.2, visual.strokeWidth * 0.92)}
+                      strokeDasharray={visual.electronPacketDashArray}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      className="wire-electron-packets"
+                      style={
+                        {
+                          '--wire-flow-duration': `${(visual.flowDurationSec * 1.15).toFixed(2)}s`,
+                        } as React.CSSProperties
+                      }
+                      pointerEvents="none"
+                    />
+                  </>
                 )}
-                {flowChevron && (
-                  <polygon
-                    points="-4.2,-3.2 5,0 -4.2,3.2"
-                    transform={`translate(${flowChevron.x}, ${flowChevron.y}) rotate(${flowChevron.angle})`}
-                    fill={visual.pulseStroke}
-                    stroke="#0F172A"
-                    strokeWidth={0.9}
+                {flowMarkers.map((mk, mIdx) => (
+                  <g
+                    key={`flow_mk_${conn.id}_${mIdx}`}
+                    data-testid="wire-flow-chevron"
+                    transform={`translate(${mk.x}, ${mk.y}) rotate(${mk.angle})`}
                     pointerEvents="none"
-                  />
-                )}
+                  >
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={5.4}
+                      fill={visual.baseStroke}
+                      fillOpacity={0.28}
+                    />
+                    <polygon
+                      points="-4.4,-3.4 5.4,0 -4.4,3.4 -2.2,0"
+                      fill={visual.pulseStroke}
+                      stroke="#0F172A"
+                      strokeWidth={0.95}
+                    />
+                  </g>
+                ))}
+                {simRunning &&
+                  visual.shouldAnimateFlow &&
+                  visual.currentBadgeText &&
+                  !midpoint &&
+                  geometricMidpoint && (
+                    <g
+                      data-testid={`wire-current-flow-badge-${conn.id}`}
+                      transform={`translate(${geometricMidpoint.x}, ${geometricMidpoint.y - 11})`}
+                      pointerEvents="none"
+                    >
+                      <rect
+                        x={-23}
+                        y={-7.5}
+                        width={46}
+                        height={13}
+                        rx={6.5}
+                        fill="#0F172A"
+                        fillOpacity={0.88}
+                        stroke={visual.baseStroke}
+                        strokeWidth={0.95}
+                      />
+                      <text
+                        x={0}
+                        y={1.5}
+                        textAnchor="middle"
+                        fontSize={7.2}
+                        fontFamily="IBM Plex Mono, monospace"
+                        fontWeight={700}
+                        fill={visual.pulseStroke}
+                      >
+                        {visual.currentBadgeText}
+                      </text>
+                    </g>
+                  )}
                 {highlightedSegs &&
                   Array.from(highlightedSegs).map((segIdx) => {
                     const segA = conn.points[segIdx];

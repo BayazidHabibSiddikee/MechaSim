@@ -52,6 +52,14 @@ import {
   updateFftPeakHold,
   valueToScopeLaneY,
 } from '../engine/scopeStream';
+import {
+  ScopeExportChannelDescriptor,
+  buildOscilloscopeSvg,
+  downloadTextArtifact,
+  exportCanvasGraphToPng,
+  exportSvgStringToPng,
+  sanitizeExportSlug,
+} from '../utils/graphExport';
 
 export interface SimulationScopeProps {
   open: boolean;
@@ -1328,6 +1336,71 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const buildActiveScopeSvgMarkup = (): { svg: string; slug: string } | null => {
+    const base = holding && frozenFrames ? frozenFrames : getScopeFrames();
+    const frames = maybeAugmentMathFrames(base);
+    if (frames.length === 0) return null;
+
+    const descriptors: ScopeExportChannelDescriptor[] = [];
+    effectiveSlots.forEach((slot, idx) => {
+      if (!slot.enabled || !slot.channelId) return;
+      const meta = effectiveChannelMap.get(slot.channelId);
+      descriptors.push({
+        slotName: TRACE_NAMES[idx],
+        channelId: slot.channelId,
+        label: meta?.label ?? TRACE_NAMES[idx],
+        unit: meta?.unit ?? '',
+        color: TRACE_COLORS[idx],
+      });
+    });
+
+    if (descriptors.length === 0) return null;
+    const tEnd = frames[frames.length - 1].t;
+    const tStart = Math.max(frames[0].t, tEnd - windowSec);
+    const windowSlice = frames.filter((f) => f.t >= tStart - 0.005);
+    const svg = buildOscilloscopeSvg({
+      title: `RoboSim 4-Channel Oscilloscope (${timebase.label} · ${layoutMode.toUpperCase()})`,
+      layoutMode,
+      frames: windowSlice.length > 0 ? windowSlice : frames,
+      channels: descriptors,
+      fftResult,
+      fftYScale,
+    });
+    const slug = sanitizeExportSlug(
+      activeChannelMeta?.label ?? TRACE_NAMES[selectedSlotIdx] ?? 'waveform'
+    );
+    return { svg, slug };
+  };
+
+  const handleExportSvg = () => {
+    const built = buildActiveScopeSvgMarkup();
+    if (!built) return;
+    downloadTextArtifact(
+      built.svg,
+      `robosim-oscilloscope-${built.slug}.svg`,
+      'image/svg+xml;charset=utf-8'
+    );
+  };
+
+  const handleExportPng = () => {
+    const slug = sanitizeExportSlug(
+      activeChannelMeta?.label ?? TRACE_NAMES[selectedSlotIdx] ?? 'waveform'
+    );
+    if (canvasRef.current && canvasRef.current.width > 0 && canvasRef.current.height > 0) {
+      exportCanvasGraphToPng(
+        canvasRef.current,
+        `robosim-oscilloscope-${slug}.png`,
+        `RoboSim 4-Channel Oscilloscope (${timebase.label})`,
+        `${TRACE_NAMES[selectedSlotIdx]} · ${activeChannelMeta?.label ?? 'Waveform Capture'}`
+      );
+      return;
+    }
+    const built = buildActiveScopeSvgMarkup();
+    if (built) {
+      exportSvgStringToPng(built.svg, `robosim-oscilloscope-${built.slug}.png`);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -1698,6 +1771,32 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
           >
             <Download className="w-3 h-3" />
             <span>Export to CSV</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="scope-export-svg-btn"
+            onClick={handleExportSvg}
+            disabled={!activeChannelHasSamples}
+            aria-label="Export oscilloscope graph to SVG"
+            title="Export oscilloscope waveform graph as publication-ready vector SVG"
+            className="flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] text-[11px] font-medium whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <Download className="w-3 h-3 text-sky-400" />
+            <span>SVG</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="scope-export-png-btn"
+            onClick={handleExportPng}
+            disabled={!activeChannelHasSamples}
+            aria-label="Export oscilloscope graph to PNG"
+            title="Export oscilloscope screen capture as high-DPI PNG image"
+            className="flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] text-[11px] font-medium whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <Download className="w-3 h-3 text-emerald-400" />
+            <span>PNG</span>
           </button>
 
           <button

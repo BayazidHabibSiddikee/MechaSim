@@ -32,6 +32,12 @@ import {
   createDefaultPcbBoardConfig,
   exportGerberBundle,
 } from '../engine/ultiboardPcbEngine';
+import {
+  buildMonteCarloCsv,
+  buildSpiceSweepCsv,
+  downloadTextArtifact,
+  exportDomSvgElement,
+} from '../utils/graphExport';
 
 export type SpicePcbWorkbenchTab = 'spice' | 'montecarlo' | 'pcb';
 
@@ -101,6 +107,11 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const [showSilkscreen, setShowSilkscreen] = useState(true);
   const [showVias, setShowVias] = useState(true);
   const [selectedGerberIdx, setSelectedGerberIdx] = useState(0);
+
+  const spiceSvgRef = React.useRef<SVGSVGElement | null>(null);
+  const mcEnvelopeSvgRef = React.useRef<SVGSVGElement | null>(null);
+  const mcHistSvgRef = React.useRef<SVGSVGElement | null>(null);
+  const pcbSvgRef = React.useRef<SVGSVGElement | null>(null);
 
   // Sync initialTab when prop changes
   React.useEffect(() => {
@@ -467,36 +478,98 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </div>
                 </div>
 
-                {spiceConfig.mode === 'ac_rf' && (
-                  <div className="flex items-center gap-1 bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded-md p-0.5 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => setSecondaryMetricView('phase_or_ic')}
-                      className={`px-2 py-1 rounded cursor-pointer ${
-                        secondaryMetricView === 'phase_or_ic'
-                          ? 'bg-[var(--fs-accent)] text-white font-semibold'
-                          : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                      }`}
-                    >
-                      Bode Phase (°)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSecondaryMetricView('s11_rf')}
-                      className={`px-2 py-1 rounded cursor-pointer ${
-                        secondaryMetricView === 's11_rf'
-                          ? 'bg-[var(--fs-accent)] text-white font-semibold'
-                          : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                      }`}
-                    >
-                      RF Return Loss S11 (dB)
-                    </button>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {spiceConfig.mode === 'ac_rf' && (
+                    <div className="flex items-center gap-1 bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded-md p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setSecondaryMetricView('phase_or_ic')}
+                        className={`px-2 py-1 rounded cursor-pointer ${
+                          secondaryMetricView === 'phase_or_ic'
+                            ? 'bg-[var(--fs-accent)] text-white font-semibold'
+                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                        }`}
+                      >
+                        Bode Phase (°)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSecondaryMetricView('s11_rf')}
+                        className={`px-2 py-1 rounded cursor-pointer ${
+                          secondaryMetricView === 's11_rf'
+                            ? 'bg-[var(--fs-accent)] text-white font-semibold'
+                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                        }`}
+                      >
+                        RF Return Loss S11 (dB)
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="spice-export-svg-btn"
+                    onClick={() => {
+                      if (spiceSvgRef.current) {
+                        exportDomSvgElement(
+                          spiceSvgRef.current,
+                          `${cleanBoardName}_spice_${spiceConfig.mode}.svg`,
+                          'svg'
+                        );
+                        onStatus?.(`Exported SPICE sweep graph SVG`);
+                      }
+                    }}
+                    title="Export SPICE sweep graph as vector SVG"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3 h-3 text-sky-400" />
+                    <span>SVG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="spice-export-png-btn"
+                    onClick={() => {
+                      if (spiceSvgRef.current) {
+                        exportDomSvgElement(
+                          spiceSvgRef.current,
+                          `${cleanBoardName}_spice_${spiceConfig.mode}.png`,
+                          'png'
+                        );
+                        onStatus?.(`Exported SPICE sweep graph PNG`);
+                      }
+                    }}
+                    title="Export SPICE sweep graph as high-DPI PNG"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3 h-3 text-emerald-400" />
+                    <span>PNG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="spice-export-csv-btn"
+                    onClick={() => {
+                      const csv = buildSpiceSweepCsv(spiceResult);
+                      downloadTextArtifact(
+                        csv,
+                        `${cleanBoardName}_spice_${spiceConfig.mode}.csv`,
+                        'text/csv;charset=utf-8'
+                      );
+                      onStatus?.(`Exported SPICE sweep telemetry CSV`);
+                    }}
+                    title="Export SPICE family traces to CSV"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3 h-3 text-amber-400" />
+                    <span>CSV</span>
+                  </button>
+                </div>
               </div>
 
               {/* SVG Multi-Trace Parameter Sweep Graph */}
               <SpiceSweepSvgGraph
+                svgRef={spiceSvgRef}
                 result={spiceResult}
                 showRfS11={spiceConfig.mode === 'ac_rf' && secondaryMetricView === 's11_rf'}
               />
@@ -768,17 +841,96 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               {/* Dual Chart Row: Envelope Curve + Statistical Histogram */}
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 flex-1 min-h-[260px]">
                 <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
-                  <div className="text-xs font-bold mb-1">
-                    Monte Carlo Min / Max / ±1σ Response Envelope ({mcResult.config.runs} Runs)
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="text-xs font-bold">
+                      Monte Carlo Min / Max / ±1σ Response Envelope ({mcResult.config.runs} Runs)
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid="mc-export-svg-btn"
+                        onClick={() => {
+                          if (mcEnvelopeSvgRef.current) {
+                            exportDomSvgElement(
+                              mcEnvelopeSvgRef.current,
+                              `${cleanBoardName}_montecarlo_envelope.svg`,
+                              'svg'
+                            );
+                            onStatus?.(`Exported Monte Carlo envelope SVG`);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-sky-400" />
+                        <span>SVG</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="mc-export-png-btn"
+                        onClick={() => {
+                          if (mcEnvelopeSvgRef.current) {
+                            exportDomSvgElement(
+                              mcEnvelopeSvgRef.current,
+                              `${cleanBoardName}_montecarlo_envelope.png`,
+                              'png'
+                            );
+                            onStatus?.(`Exported Monte Carlo envelope PNG`);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-emerald-400" />
+                        <span>PNG</span>
+                      </button>
+                    </div>
                   </div>
-                  <MonteCarloEnvelopeSvg result={mcResult} />
+                  <MonteCarloEnvelopeSvg svgRef={mcEnvelopeSvgRef} result={mcResult} />
                 </div>
 
                 <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
-                  <div className="text-xs font-bold mb-1">
-                    {mcResult.metricName} Distribution Histogram ({mcResult.metricUnit})
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="text-xs font-bold">
+                      {mcResult.metricName} Distribution Histogram ({mcResult.metricUnit})
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid="mc-hist-export-svg-btn"
+                        onClick={() => {
+                          if (mcHistSvgRef.current) {
+                            exportDomSvgElement(
+                              mcHistSvgRef.current,
+                              `${cleanBoardName}_montecarlo_histogram.svg`,
+                              'svg'
+                            );
+                            onStatus?.(`Exported Monte Carlo histogram SVG`);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-sky-400" />
+                        <span>SVG</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="mc-export-csv-btn"
+                        onClick={() => {
+                          const csv = buildMonteCarloCsv(mcResult);
+                          downloadTextArtifact(
+                            csv,
+                            `${cleanBoardName}_montecarlo_yield.csv`,
+                            'text/csv;charset=utf-8'
+                          );
+                          onStatus?.(`Exported Monte Carlo statistical trials CSV`);
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-amber-400" />
+                        <span>CSV</span>
+                      </button>
+                    </div>
                   </div>
-                  <MonteCarloHistogramSvg result={mcResult} />
+                  <MonteCarloHistogramSvg svgRef={mcHistSvgRef} result={mcResult} />
                 </div>
               </div>
             </div>
@@ -1049,6 +1201,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               {/* 2D PCB Artwork Canvas */}
               <div className="flex-1 min-h-[280px] rounded-lg border border-[var(--fs-border-strong)] bg-[#050d09] p-3 flex items-center justify-center overflow-hidden">
                 <UltiboardPcbSvgCanvas
+                  svgRef={pcbSvgRef}
                   layout={pcbLayout}
                   showTopCopper={showTopCopper}
                   showBottomCopper={showBottomCopper}
@@ -1098,9 +1251,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
  * ============================================================================ */
 
 const SpiceSweepSvgGraph: React.FC<{
+  svgRef?: React.RefObject<SVGSVGElement | null>;
   result: ReturnType<typeof runSpiceParameterSweep>;
   showRfS11: boolean;
-}> = ({ result, showRfS11 }) => {
+}> = ({ svgRef, result, showRfS11 }) => {
   const width = 720;
   const height = 270;
   const padL = 52;
@@ -1150,6 +1304,7 @@ const SpiceSweepSvgGraph: React.FC<{
 
   return (
     <svg
+      ref={svgRef}
       data-testid="spice-sweep-svg-graph"
       viewBox={`0 0 ${width} ${height}`}
       className="w-full h-64 rounded-lg border border-slate-800 bg-[#070c15]"
@@ -1236,8 +1391,9 @@ const SpiceSweepSvgGraph: React.FC<{
 };
 
 const MonteCarloEnvelopeSvg: React.FC<{
+  svgRef?: React.RefObject<SVGSVGElement | null>;
   result: ReturnType<typeof runMonteCarloAnalysis>;
-}> = ({ result }) => {
+}> = ({ svgRef, result }) => {
   const width = 460;
   const height = 210;
   const pad = 28;
@@ -1273,6 +1429,7 @@ const MonteCarloEnvelopeSvg: React.FC<{
 
   return (
     <svg
+      ref={svgRef}
       data-testid="monte-carlo-envelope-svg"
       viewBox={`0 0 ${width} ${height}`}
       className="w-full flex-1 rounded border border-slate-800 bg-[#070c15]"
@@ -1287,8 +1444,9 @@ const MonteCarloEnvelopeSvg: React.FC<{
 };
 
 const MonteCarloHistogramSvg: React.FC<{
+  svgRef?: React.RefObject<SVGSVGElement | null>;
   result: ReturnType<typeof runMonteCarloAnalysis>;
-}> = ({ result }) => {
+}> = ({ svgRef, result }) => {
   const width = 460;
   const height = 210;
   const padL = 32;
@@ -1304,6 +1462,7 @@ const MonteCarloHistogramSvg: React.FC<{
 
   return (
     <svg
+      ref={svgRef}
       data-testid="monte-carlo-histogram-svg"
       viewBox={`0 0 ${width} ${height}`}
       className="w-full flex-1 rounded border border-slate-800 bg-[#070c15]"
@@ -1355,18 +1514,20 @@ const MonteCarloHistogramSvg: React.FC<{
 };
 
 const UltiboardPcbSvgCanvas: React.FC<{
+  svgRef?: React.RefObject<SVGSVGElement | null>;
   layout: ReturnType<typeof buildPcbLayoutFromCircuit>;
   showTopCopper: boolean;
   showBottomCopper: boolean;
   showSilkscreen: boolean;
   showVias: boolean;
-}> = ({ layout, showTopCopper, showBottomCopper, showSilkscreen, showVias }) => {
+}> = ({ svgRef, layout, showTopCopper, showBottomCopper, showSilkscreen, showVias }) => {
   const margin = 8;
   const vbW = layout.config.widthMm + margin * 2;
   const vbH = layout.config.heightMm + margin * 2;
 
   return (
     <svg
+      ref={svgRef}
       data-testid="ultiboard-pcb-svg-canvas"
       viewBox={`${-margin} ${-margin} ${vbW} ${vbH}`}
       className="w-full h-full max-h-[380px]"

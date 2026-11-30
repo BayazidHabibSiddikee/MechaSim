@@ -9,20 +9,34 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon.svg', 'favicon.ico', 'apple-touch-icon.png'],
+      includeAssets: ['icon.svg', 'manifest.json', 'favicon.ico', 'apple-touch-icon.png'],
       manifest: {
+        id: '/',
         name: 'RoboSim — From Simulation to Creation',
         short_name: 'RoboSim',
         description:
-          'Multi-domain Hydraulic, Pneumatic, Electronics, 3D Digital Twin, PLC & C++ MCU Mechatronics Simulator for Windows, Linux, and Apple.',
+          'Multi-domain Hydraulic, Pneumatic, Electronics, Analog/RF SPICE, Ultiboard PCB, 3D Digital Twin, PLC & C++ MCU Mechatronics Simulator for Windows, Linux, and macOS.',
         theme_color: '#ffffff',
         background_color: '#ffffff',
         display: 'standalone',
+        display_override: ['window-controls-overlay', 'standalone'],
         orientation: 'any',
         scope: '/',
         start_url: '/',
         categories: ['education', 'productivity', 'utilities', 'developer tools'],
         icons: [
+          {
+            src: 'icon.svg',
+            sizes: 'any',
+            type: 'image/svg+xml',
+            purpose: 'any',
+          },
+          {
+            src: 'icon.svg',
+            sizes: '512x512',
+            type: 'image/svg+xml',
+            purpose: 'maskable',
+          },
           {
             src: 'pwa-192x192.png',
             sizes: '192x192',
@@ -40,12 +54,6 @@ export default defineConfig({
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
-          },
-          {
-            src: 'icon.svg',
-            sizes: 'any',
-            type: 'image/svg+xml',
-            purpose: 'any',
           },
         ],
       },

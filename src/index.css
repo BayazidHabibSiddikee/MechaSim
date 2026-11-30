@@ -186,6 +186,15 @@
   }
 }
 
+@keyframes electronPacketFlow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 .wire-core-transition {
   transition:
     stroke 260ms ease,
@@ -195,6 +204,10 @@
 
 .wire-flow-active {
   animation: flowDash var(--wire-flow-duration, 0.7s) linear infinite;
+}
+
+.wire-electron-packets {
+  animation: electronPacketFlow var(--wire-flow-duration, 0.7s) linear infinite;
 }
 
 .wire-intensity-pulse {

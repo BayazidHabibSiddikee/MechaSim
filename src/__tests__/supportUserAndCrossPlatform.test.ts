@@ -102,13 +102,101 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     expect(html).toContain(AUTHOR_EMAIL);
   });
 
-  it('renders custom RoboSimLogoIcon SVG and PWAInstallButton cleanly', () => {
+  it('renders custom RoboSimLogoIcon SVG with mechatronic gear, PCB traces, actuator & waveform and PWAInstallButton cleanly', () => {
     const svgHtml = renderToStaticMarkup(React.createElement(RoboSimLogoIcon, { size: 32 }));
     expect(svgHtml).toContain('data-testid="robosim-app-icon"');
     expect(svgHtml).toContain('RoboSim Application Icon');
+    expect(svgHtml).toContain('viewBox="0 0 512 512"');
+    expect(svgHtml).toContain('rx="112"');
 
     const pwaHtml = renderToStaticMarkup(React.createElement(PWAInstallButton));
     expect(pwaHtml).toContain('data-testid="pwa-install-btn"');
     expect(pwaHtml).toContain('Install for Windows, Linux &amp; Apple');
   });
+
+  it('exports vector SVG and CSV graphs for Oscilloscope, Pressure/Flow Telemetry, Displacement-Step, SPICE Sweeps, and Monte Carlo', async () => {
+    const {
+      buildDisplacementStepSvg,
+      buildMonteCarloCsv,
+      buildMultiChannelScopeCsv,
+      buildOscilloscopeSvg,
+      buildSpiceSweepCsv,
+      buildTelemetryPressureFlowSvg,
+    } = await import('../utils/graphExport');
+    const {
+      createDefaultMonteCarloConfig,
+      createDefaultSpiceSweepConfig,
+      runMonteCarloAnalysis,
+      runSpiceParameterSweep,
+    } = await import('../engine/spiceSweepAndMonteCarlo');
+
+    const sampleFrames = [
+      { t: 0.0, values: { ch1: 0, ch2: 24 } },
+      { t: 0.1, values: { ch1: 12, ch2: 18 } },
+      { t: 0.2, values: { ch1: 24, ch2: 6 } },
+    ];
+    const channels = [
+      {
+        slotName: 'CH1',
+        channelId: 'ch1',
+        label: 'Solenoid Y1 Voltage',
+        unit: 'V',
+        color: '#22c55e',
+      },
+      {
+        slotName: 'CH2',
+        channelId: 'ch2',
+        label: 'Cap Voltage',
+        unit: 'V',
+        color: '#38bdf8',
+      },
+    ];
+
+    const scopeSvg = buildOscilloscopeSvg({
+      title: 'RoboSim Oscilloscope Capture',
+      layoutMode: 'overlay',
+      frames: sampleFrames,
+      channels,
+    });
+    expect(scopeSvg).toContain('<svg');
+    expect(scopeSvg).toContain('Solenoid Y1 Voltage');
+    expect(scopeSvg).toContain('<polyline');
+
+    const scopeCsv = buildMultiChannelScopeCsv(sampleFrames, channels);
+    expect(scopeCsv).toContain('time_s,"CH1 Solenoid Y1 Voltage (V)","CH2 Cap Voltage (V)"');
+
+    const telemetrySvg = buildTelemetryPressureFlowSvg(
+      'Cylinder A1',
+      [
+        { t: 0, pressure: 10, pressureB: 2, flow: 5 },
+        { t: 0.5, pressure: 65, pressureB: 8, flow: 28 },
+      ],
+      true
+    );
+    expect(telemetrySvg).toContain('<svg');
+    expect(telemetrySvg).toContain('Cylinder A1');
+
+    const dispSvg = buildDisplacementStepSvg(
+      [
+        { t: 0, cyl_1: 0, sol_1: 0 },
+        { t: 0.5, cyl_1: 100, sol_1: 1 },
+      ],
+      [{ key: 'cyl_1', label: 'A1 Stroke', color: '#38bdf8' }],
+      [{ key: 'sol_1', label: 'Coil Y1', color: '#f59e0b' }]
+    );
+    expect(dispSvg).toContain('<svg');
+    expect(dispSvg).toContain('A1 Stroke');
+    expect(dispSvg).toContain('Coil Y1');
+
+    const spiceRes = runSpiceParameterSweep([], [], createDefaultSpiceSweepConfig());
+    const spiceCsv = buildSpiceSweepCsv(spiceRes);
+    expect(spiceCsv).toContain('trace_id,trace_label');
+    expect(spiceCsv).toContain('S11_dB,S21_dB');
+
+    const mcRes = runMonteCarloAnalysis([], [], createDefaultMonteCarloConfig());
+    const mcCsv = buildMonteCarloCsv(mcRes);
+    expect(mcCsv).toContain('# RoboSim Monte Carlo Statistical Tolerance & Yield Report');
+    expect(mcCsv).toContain('x_value,nominal_y,mean_y,min_y,max_y');
+  });
 });
+

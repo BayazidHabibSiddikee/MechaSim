@@ -12,6 +12,12 @@ export type ConnectionVisualCategory =
   | 'electrical_surge'
   | 'digital_high';
 
+export interface WireFlowMarker {
+  x: number;
+  y: number;
+  angle: number;
+}
+
 export interface ConnectionVisualProfile {
   category: ConnectionVisualCategory;
   /** Compact discrete state key used to detect visual transitions when state changes */
@@ -24,6 +30,10 @@ export interface ConnectionVisualProfile {
   baseStroke: string;
   /** Moving dash tracer color along the energized/flowing line */
   pulseStroke: string;
+  /** Bright glowing electron/fluid charge packet color */
+  electronPacketColor: string;
+  /** Dash pattern for glowing charge carrier dots (sums to 24 or 48 to loop cleanly) */
+  electronPacketDashArray: string;
   /** Soft halo stroke color behind active wires */
   haloStroke: string;
   /** Base opacity of the halo pulse (scales with intensity) */
@@ -42,6 +52,8 @@ export interface ConnectionVisualProfile {
   dashArray: string;
   /** Compact human-readable live telemetry string when simulated */
   telemetryText: string | null;
+  /** Ultra-compact inline current/flow pill label shown on active flowing wires */
+  currentBadgeText: string | null;
 }
 
 function clamp01(v: number): number {
@@ -125,9 +137,15 @@ const ELECTRICAL_CURRENT_STOPS: ReadonlyArray<readonly [number, string]> = [
   [1.0, '#DC2626'], // High-current / near-fault surge
 ];
 
+function formatCompactCurrentLabel(currentA: number): string {
+  if (currentA <= 0.005) return '0 mA';
+  if (currentA < 0.1) return `${Math.round(currentA * 1000)} mA`;
+  return `${currentA.toFixed(2)} A`;
+}
+
 /**
- * Derives dynamic color, stroke thickness, pulse cycle speed, and flow dash velocity
- * from live fluid pressure/flow or electrical current/voltage telemetry.
+ * Derives dynamic color, stroke thickness, pulse cycle speed, electron packet tracers,
+ * and flow dash velocity from live fluid pressure/flow or electrical current/voltage telemetry.
  */
 export function computeConnectionVisualProfile(
   connState: ConnectionSimState | undefined,
@@ -160,6 +178,8 @@ export function computeConnectionVisualProfile(
       flowRatio: 0,
       baseStroke: '#EF4444',
       pulseStroke: '#FECACA',
+      electronPacketColor: '#FEE2E2',
+      electronPacketDashArray: '2 22',
       haloStroke: '#DC2626',
       haloOpacity: selected ? 0.45 : 0.34,
       strokeWidth: selected ? 3.4 : 2.8,
@@ -169,6 +189,7 @@ export function computeConnectionVisualProfile(
       pulseDurationSec: 0.9,
       dashArray: '7 5',
       telemetryText: isMedium ? 'FAULT: FLUID MISMATCH' : 'FAULT: PIPE/WIRE MISMATCH',
+      currentBadgeText: 'FAULT',
     };
   }
 
@@ -180,6 +201,8 @@ export function computeConnectionVisualProfile(
       flowRatio: 0,
       baseStroke: selected ? '#0284C7' : '#334155',
       pulseStroke: '#7DD3FC',
+      electronPacketColor: '#FFFFFF',
+      electronPacketDashArray: '2 22',
       haloStroke: '#0284C7',
       haloOpacity: selected ? 0.2 : 0,
       strokeWidth: selected ? 2.8 : 1.9,
@@ -189,6 +212,7 @@ export function computeConnectionVisualProfile(
       pulseDurationSec: 2.0,
       dashArray: '8 5',
       telemetryText: null,
+      currentBadgeText: null,
     });
   }
 
@@ -229,6 +253,8 @@ export function computeConnectionVisualProfile(
         flowRatio,
         baseStroke,
         pulseStroke,
+        electronPacketColor: '#F0F9FF',
+        electronPacketDashArray: '2.5 21.5',
         haloStroke,
         haloOpacity: Number((0.16 + intensity * 0.24).toFixed(2)),
         strokeWidth: Number(((selected ? 3.1 : 2.5) + intensity * 0.85).toFixed(2)),
@@ -238,6 +264,7 @@ export function computeConnectionVisualProfile(
         pulseDurationSec,
         dashArray: '10 6',
         telemetryText: `${pressureBar.toFixed(1)} bar · ${flowLpm.toFixed(1)} L/min`,
+        currentBadgeText: connState.flowing ? `${flowLpm.toFixed(1)} L/m` : `${pressureBar.toFixed(0)} bar`,
       });
     }
 
@@ -250,6 +277,8 @@ export function computeConnectionVisualProfile(
         flowRatio,
         baseStroke: selected ? '#0284C7' : '#0D9488',
         pulseStroke: '#99F6E4',
+        electronPacketColor: '#CCFBF1',
+        electronPacketDashArray: '2.2 21.8',
         haloStroke: '#14B8A6',
         haloOpacity: Number((0.12 + flowRatio * 0.16).toFixed(2)),
         strokeWidth: selected ? 2.8 : 2.35,
@@ -259,6 +288,7 @@ export function computeConnectionVisualProfile(
         pulseDurationSec: 1.7,
         dashArray: '8 6',
         telemetryText: `${pressureBar.toFixed(1)} bar · ${flowLpm.toFixed(1)} L/min`,
+        currentBadgeText: `${flowLpm.toFixed(1)} L/m`,
       });
     }
 
@@ -269,6 +299,8 @@ export function computeConnectionVisualProfile(
       flowRatio: 0,
       baseStroke: selected ? '#0284C7' : '#334155',
       pulseStroke: '#7DD3FC',
+      electronPacketColor: '#E0F2FE',
+      electronPacketDashArray: '2 22',
       haloStroke: '#0284C7',
       haloOpacity: selected ? 0.18 : 0,
       strokeWidth: selected ? 2.8 : 1.9,
@@ -278,6 +310,7 @@ export function computeConnectionVisualProfile(
       pulseDurationSec: 2.0,
       dashArray: '10 6',
       telemetryText: `${pressureBar.toFixed(1)} bar · 0.0 L/min`,
+      currentBadgeText: null,
     });
   }
 
@@ -291,6 +324,8 @@ export function computeConnectionVisualProfile(
         flowRatio: 0.55,
         baseStroke: selected ? '#047857' : '#059669',
         pulseStroke: '#A7F3D0',
+        electronPacketColor: '#ECFDF5',
+        electronPacketDashArray: '2.4 21.6',
         haloStroke: '#10B981',
         haloOpacity: 0.26,
         strokeWidth: selected ? 2.9 : 2.5,
@@ -300,6 +335,7 @@ export function computeConnectionVisualProfile(
         pulseDurationSec: 1.25,
         dashArray: '5 6',
         telemetryText: 'LOGIC HIGH (24V)',
+        currentBadgeText: 'HIGH',
       });
     }
 
@@ -310,6 +346,8 @@ export function computeConnectionVisualProfile(
       flowRatio: 0,
       baseStroke: selected ? '#0284C7' : '#334155',
       pulseStroke: '#A7F3D0',
+      electronPacketColor: '#ECFDF5',
+      electronPacketDashArray: '2 22',
       haloStroke: '#10B981',
       haloOpacity: selected ? 0.18 : 0,
       strokeWidth: selected ? 2.8 : 1.9,
@@ -319,6 +357,7 @@ export function computeConnectionVisualProfile(
       pulseDurationSec: 2.0,
       dashArray: '5 6',
       telemetryText: 'LOGIC LOW (0V)',
+      currentBadgeText: null,
     });
   }
 
@@ -359,6 +398,8 @@ export function computeConnectionVisualProfile(
       flowRatio,
       baseStroke,
       pulseStroke,
+      electronPacketColor: isSurge ? '#FFF1F2' : '#FFFFFF',
+      electronPacketDashArray: isSurge ? '3 13' : '2.4 21.6',
       haloStroke: baseStroke,
       haloOpacity: Number((0.15 + intensity * 0.28).toFixed(2)),
       strokeWidth: Number(((selected ? 3.0 : 2.4) + intensity * 0.9).toFixed(2)),
@@ -368,6 +409,7 @@ export function computeConnectionVisualProfile(
       pulseDurationSec,
       dashArray: isSurge ? '10 5' : '6 7',
       telemetryText: `${connState.energized ? '24V' : '0V'} · ${currentA.toFixed(2)} A`,
+      currentBadgeText: hasCurrent ? formatCompactCurrentLabel(currentA) : null,
     });
   }
 
@@ -378,6 +420,8 @@ export function computeConnectionVisualProfile(
     flowRatio: 0,
     baseStroke: selected ? '#0284C7' : '#334155',
     pulseStroke: '#FEF08A',
+    electronPacketColor: '#FFFFFF',
+    electronPacketDashArray: '2 22',
     haloStroke: '#D97706',
     haloOpacity: selected ? 0.18 : 0,
     strokeWidth: selected ? 2.8 : 1.9,
@@ -387,6 +431,7 @@ export function computeConnectionVisualProfile(
     pulseDurationSec: 2.0,
     dashArray: '6 7',
     telemetryText: '0V · 0.00 A',
+    currentBadgeText: null,
   });
 }
 
@@ -425,3 +470,64 @@ export function getPolylineMidpoint(points: ReadonlyArray<{ x: number; y: number
   return { x: last.x, y: last.y };
 }
 
+/**
+ * Computes evenly spaced directional flow chevron markers along a wire polyline
+ * so long or multi-segment wires clearly show current/fluid flow direction.
+ */
+export function computePolylineFlowMarkers(
+  points: ReadonlyArray<{ x: number; y: number }>,
+  maxMarkers = 4
+): WireFlowMarker[] {
+  if (points.length < 2) return [];
+
+  let totalLen = 0;
+  const segs: Array<{
+    ax: number;
+    ay: number;
+    bx: number;
+    by: number;
+    len: number;
+    angle: number;
+  }> = [];
+
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1];
+    const b = points[i];
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    if (len > 1e-3) {
+      segs.push({
+        ax: a.x,
+        ay: a.y,
+        bx: b.x,
+        by: b.y,
+        len,
+        angle: (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI,
+      });
+      totalLen += len;
+    }
+  }
+
+  if (totalLen < 24 || segs.length === 0) return [];
+
+  const markerCount = Math.max(1, Math.min(maxMarkers, Math.floor(totalLen / 110) + 1));
+  const markers: WireFlowMarker[] = [];
+
+  for (let m = 1; m <= markerCount; m++) {
+    const targetDist = (m / (markerCount + 1)) * totalLen;
+    let acc = 0;
+    for (const seg of segs) {
+      if (acc + seg.len >= targetDist) {
+        const localRatio = (targetDist - acc) / seg.len;
+        markers.push({
+          x: Number((seg.ax + (seg.bx - seg.ax) * localRatio).toFixed(1)),
+          y: Number((seg.ay + (seg.by - seg.ay) * localRatio).toFixed(1)),
+          angle: Number(seg.angle.toFixed(1)),
+        });
+        break;
+      }
+      acc += seg.len;
+    }
+  }
+
+  return markers;
+}
