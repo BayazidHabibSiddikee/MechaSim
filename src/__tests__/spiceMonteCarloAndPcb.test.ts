@@ -1,0 +1,328 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
+import {
+  createDefaultMonteCarloConfig,
+  createDefaultSpiceSweepConfig,
+  extractAnalogParametersFromCircuit,
+  generateSpiceNetlist,
+  getSweptParameterMetadata,
+  runMonteCarloAnalysis,
+  runSpiceParameterSweep,
+} from '../engine/spiceSweepAndMonteCarlo';
+import {
+  buildPcbLayoutFromCircuit,
+  createDefaultPcbBoardConfig,
+  exportGerberBundle,
+  runPcbDrc,
+} from '../engine/ultiboardPcbEngine';
+import { SpicePcbWorkbenchModal } from '../components/SpicePcbWorkbenchModal';
+import { CircuitComponent, CircuitConnection } from '../types/circuit';
+
+const SAMPLE_ANALOG_COMPONENTS: CircuitComponent[] = [
+  {
+    id: 'v1',
+    type: 'dc_supply',
+    name: 'V1',
+    x: 80,
+    y: 120,
+    width: 56,
+    height: 56,
+    rotation: 0,
+    properties: { voltage: 12 },
+  },
+  {
+    id: 'q1',
+    type: 'npn_transistor',
+    name: 'Q1',
+    x: 240,
+    y: 160,
+    width: 64,
+    height: 64,
+    rotation: 0,
+    properties: { beta: 180 },
+  },
+  {
+    id: 'r1',
+    type: 'resistor',
+    name: 'R1',
+    x: 240,
+    y: 80,
+    width: 64,
+    height: 32,
+    rotation: 0,
+    properties: { resistance: 2200 },
+  },
+  {
+    id: 'c1',
+    type: 'capacitor',
+    name: 'C1',
+    x: 340,
+    y: 160,
+    width: 56,
+    height: 44,
+    rotation: 0,
+    properties: { capacitance: 0.47 },
+  },
+  {
+    id: 'l1',
+    type: 'inductor',
+    name: 'L1',
+    x: 160,
+    y: 160,
+    width: 64,
+    height: 36,
+    rotation: 0,
+    properties: { inductance: 4.7 },
+  },
+];
+
+const SAMPLE_ANALOG_CONNECTIONS: CircuitConnection[] = [
+  {
+    id: 'w1',
+    from_component: 'v1',
+    from_port: 'pos',
+    to_component: 'r1',
+    to_port: 'p1',
+    points: [],
+  },
+  {
+    id: 'w2',
+    from_component: 'r1',
+    from_port: 'p2',
+    to_component: 'q1',
+    to_port: 'C',
+    points: [],
+  },
+  {
+    id: 'w3',
+    from_component: 'l1',
+    from_port: 'p2',
+    to_component: 'q1',
+    to_port: 'B',
+    points: [],
+  },
+  {
+    id: 'w4',
+    from_component: 'q1',
+    from_port: 'C',
+    to_component: 'c1',
+    to_port: 'p1',
+    points: [],
+  },
+];
+
+describe('Transistor-Level Analog/RF SPICE Parameter Sweeps', () => {
+  it('extracts analog parameters and generates a valid Berkeley SPICE3f5 .cir netlist', () => {
+    const extracted = extractAnalogParametersFromCircuit(SAMPLE_ANALOG_COMPONENTS);
+    expect(extracted.baseResistanceOhm).toBe(2200);
+    expect(extracted.baseCapacitanceUf).toBe(0.47);
+    expect(extracted.baseInductanceMh).toBe(4.7);
+    expect(extracted.bjtBeta).toBe(180);
+    expect(extracted.supplyVoltageV).toBe(12);
+    expect(extracted.transistorCount).toBe(1);
+    expect(extracted.passiveCount).toBe(3);
+
+    const cfg = createDefaultSpiceSweepConfig();
+    const netlist = generateSpiceNetlist(
+      SAMPLE_ANALOG_COMPONENTS,
+      SAMPLE_ANALOG_CONNECTIONS,
+      cfg
+    );
+    expect(netlist).toContain('* RoboSim SPICE3f5 / RF Analog Deck');
+    expect(netlist).toContain('.MODEL QMOD_NPN NPN(');
+    expect(netlist).toContain('BF=180');
+    expect(netlist).toContain('.AC DEC 20');
+    expect(netlist).toContain('.END');
+  });
+
+  it('computes multi-trace AC / RF Bode magnitude, phase, S11, S21, and VSWR sweeps', () => {
+    const cfg = {
+      ...createDefaultSpiceSweepConfig(),
+      mode: 'ac_rf' as const,
+      sweptParameter: 'bjt_beta' as const,
+      sweepStepCount: 4,
+      pointsPerTrace: 40,
+    };
+    const meta = getSweptParameterMetadata(cfg.sweptParameter);
+    expect(meta.unit).toBe('hFE');
+
+    const result = runSpiceParameterSweep(
+      SAMPLE_ANALOG_COMPONENTS,
+      SAMPLE_ANALOG_CONNECTIONS,
+      cfg
+    );
+    expect(result.traces.length).toBe(4);
+    expect(result.traces[0].points.length).toBe(40);
+    expect(result.traces[0].metrics.resonantFreqHz).toBeGreaterThan(100);
+    expect(result.traces[0].metrics.bandwidth3dBHz).toBeGreaterThan(100);
+    expect(Number.isFinite(result.traces[0].metrics.peakGainDb)).toBe(true);
+    expect(result.traces[0].metrics.minS11Db).toBeLessThan(0);
+
+    // Sweeping parameter generates distinct trace parameter values
+    expect(result.traces[0].paramValue).toBeLessThan(result.traces[3].paramValue);
+  });
+
+  it('computes non-linear Ebers-Moll DC transfer and stepped Transistor I-V curve tracer sweeps', () => {
+    const dcCfg = {
+      ...createDefaultSpiceSweepConfig(),
+      mode: 'dc_transfer' as const,
+      sweptParameter: 'temp_c' as const,
+      sweepStepCount: 3,
+      pointsPerTrace: 25,
+    };
+    const dcResult = runSpiceParameterSweep(
+      SAMPLE_ANALOG_COMPONENTS,
+      SAMPLE_ANALOG_CONNECTIONS,
+      dcCfg
+    );
+    expect(dcResult.traces.length).toBe(3);
+    // At Vin = 0V, transistor is near cutoff so Vout > Vout(Vin=12V)
+    const nominalPts = dcResult.traces[1].points;
+    expect(nominalPts[0].yPrimary).toBeGreaterThan(nominalPts[nominalPts.length - 1].yPrimary);
+
+    const ivCfg = {
+      ...createDefaultSpiceSweepConfig(),
+      mode: 'transistor_iv' as const,
+      sweepStepCount: 4,
+      pointsPerTrace: 30,
+    };
+    const ivResult = runSpiceParameterSweep(
+      SAMPLE_ANALOG_COMPONENTS,
+      SAMPLE_ANALOG_CONNECTIONS,
+      ivCfg
+    );
+    expect(ivResult.traces.length).toBe(4);
+    // Higher base drive trace has higher collector current in active region
+    const lowDriveIc = ivResult.traces[0].points[25].yPrimary;
+    const highDriveIc = ivResult.traces[3].points[25].yPrimary;
+    expect(highDriveIc).toBeGreaterThan(lowDriveIc);
+  });
+});
+
+describe('Monte Carlo Statistical Tolerance & Yield Analysis', () => {
+  it('runs deterministic seeded Monte Carlo trials with histogram, envelope, Cpk, and sensitivity ranking', () => {
+    const mcCfg = {
+      ...createDefaultMonteCarloConfig(),
+      runs: 60,
+      seed: 1337,
+      distribution: 'gaussian' as const,
+      analysisMode: 'dc_transfer' as const,
+    };
+    const runA = runMonteCarloAnalysis(
+      SAMPLE_ANALOG_COMPONENTS,
+      SAMPLE_ANALOG_CONNECTIONS,
+      mcCfg
+    );
+    const runB = runMonteCarloAnalysis(
+      SAMPLE_ANALOG_COMPONENTS,
+      SAMPLE_ANALOG_CONNECTIONS,
+      mcCfg
+    );
+
+    // Deterministic reproducibility with identical seed
+    expect(runA.meanMetric).toBeCloseTo(runB.meanMetric, 8);
+    expect(runA.stdDevMetric).toBeCloseTo(runB.stdDevMetric, 8);
+    expect(runA.yieldPct).toBeCloseTo(runB.yieldPct, 8);
+
+    expect(runA.runMetrics.length).toBe(60);
+    expect(runA.histogram.length).toBe(10);
+    expect(runA.envelope.length).toBe(48);
+    expect(runA.stdDevMetric).toBeGreaterThan(0);
+    expect(runA.cpk).toBeGreaterThanOrEqual(0);
+    expect(runA.sensitivities.length).toBe(4);
+
+    // Envelope min <= mean <= max at every x-axis point
+    for (const pt of runA.envelope) {
+      expect(pt.minY).toBeLessThanOrEqual(pt.meanY + 1e-6);
+      expect(pt.maxY).toBeGreaterThanOrEqual(pt.meanY - 1e-6);
+    }
+  });
+});
+
+describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', () => {
+  it('places IPC footprints, auto-routes 2-layer copper traces with vias, passes DRC, and exports RS-274X Gerbers', () => {
+    const preset =
+      CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
+    const boardCfg = createDefaultPcbBoardConfig('MCU_Hydraulic_Press_PCB');
+
+    const layout = buildPcbLayoutFromCircuit(
+      preset.data.components,
+      preset.data.connections,
+      boardCfg
+    );
+    expect(layout.footprints.length).toBe(preset.data.components.length);
+    expect(layout.traces.length).toBeGreaterThan(0);
+    expect(layout.mountingHoles.length).toBe(4);
+
+    const layersUsed = new Set(layout.traces.map((t) => t.layer));
+    expect(layersUsed.has('F.Cu') || layersUsed.has('B.Cu')).toBe(true);
+
+    const drc = runPcbDrc(layout);
+    expect(drc.routedNetCount).toBe(drc.totalNetCount);
+    expect(drc.totalTraceLengthMm).toBeGreaterThan(0);
+    expect(drc.passed).toBe(true);
+
+    const gerbers = exportGerberBundle(layout);
+    expect(gerbers.length).toBe(7);
+
+    const gtl = gerbers.find((g) => g.filename.endsWith('.GTL'));
+    const gbl = gerbers.find((g) => g.filename.endsWith('.GBL'));
+    const drl = gerbers.find((g) => g.filename.endsWith('.DRL'));
+    const cpl = gerbers.find((g) => g.filename.endsWith('.csv'));
+
+    expect(gtl?.content).toContain('%FSLAX24Y24*%');
+    expect(gtl?.content).toContain('M02*');
+    expect(gbl?.content).toContain('Bottom Copper (B.Cu)');
+    expect(drl?.content).toContain('M48');
+    expect(drl?.content).toContain('M30');
+    expect(cpl?.content).toContain('Designator,Component,Package,Mid X (mm),Mid Y (mm),Layer,Rotation');
+  });
+});
+
+describe('SpicePcbWorkbenchModal UI Rendering', () => {
+  it('renders SPICE Sweeps, Monte Carlo Yield, and Ultiboard PCB & Gerber tabs cleanly', () => {
+    const spiceHtml = renderToStaticMarkup(
+      React.createElement(SpicePcbWorkbenchModal, {
+        open: true,
+        initialTab: 'spice',
+        circuitName: 'RF Test Bench',
+        components: SAMPLE_ANALOG_COMPONENTS,
+        connections: SAMPLE_ANALOG_CONNECTIONS,
+        onClose: () => {},
+      })
+    );
+    expect(spiceHtml).toContain('spice-pcb-workbench-modal');
+    expect(spiceHtml).toContain('spice-sweep-svg-graph');
+    expect(spiceHtml).toContain('AC Small-Signal');
+
+    const mcHtml = renderToStaticMarkup(
+      React.createElement(SpicePcbWorkbenchModal, {
+        open: true,
+        initialTab: 'montecarlo',
+        circuitName: 'RF Test Bench',
+        components: SAMPLE_ANALOG_COMPONENTS,
+        connections: SAMPLE_ANALOG_CONNECTIONS,
+        onClose: () => {},
+      })
+    );
+    expect(mcHtml).toContain('monte-carlo-envelope-svg');
+    expect(mcHtml).toContain('monte-carlo-histogram-svg');
+    expect(mcHtml).toContain('Manufacturing Yield');
+
+    const pcbHtml = renderToStaticMarkup(
+      React.createElement(SpicePcbWorkbenchModal, {
+        open: true,
+        initialTab: 'pcb',
+        circuitName: 'RF Test Bench',
+        components: SAMPLE_ANALOG_COMPONENTS,
+        connections: SAMPLE_ANALOG_CONNECTIONS,
+        onClose: () => {},
+      })
+    );
+    expect(pcbHtml).toContain('ultiboard-pcb-svg-canvas');
+    expect(pcbHtml).toContain('pcb-drc-status-card');
+    expect(pcbHtml).toContain('Export Complete Gerber CAM Bundle');
+  });
+});

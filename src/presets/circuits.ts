@@ -1483,5 +1483,962 @@ void loop() {
       ]
     ),
   },
+  {
+    id: 'mcu_hydraulic_lcd_press',
+    title: 'Arduino Hydraulic Press + 16×2 LCD',
+    subtitle: 'Arduino Uno Firmware + Reed Sensors -> 24V Hydraulic Press, Buzzer & Live 16×2 LCD',
+    mode: 'hydraulic',
+    recommendedDomain: 'digital',
+    data: buildWiredCircuit(
+      'Arduino Hydraulic Press + 16×2 LCD',
+      'hydraulic',
+      [
+        {
+          id: 'hp_24v',
+          type: 'dc_supply',
+          name: '24V Industrial Supply',
+          x: 40,
+          y: 340,
+          width: 72,
+          height: 68,
+          rotation: 0,
+          properties: { running: true, voltage: 24 },
+        },
+        {
+          id: 'hp_mcb',
+          type: 'circuit_breaker',
+          name: 'MCB 6A Protection',
+          x: 140,
+          y: 348,
+          width: 72,
+          height: 48,
+          rotation: 0,
+          properties: { actuated: true, rating_a: 6 },
+        },
+        {
+          id: 'hp_sw_run',
+          type: 'switch_toggle',
+          name: 'Auto Press Cycle (D2)',
+          x: 60,
+          y: 60,
+          width: 76,
+          height: 44,
+          rotation: 0,
+          properties: { actuated: true },
+        },
+        {
+          id: 'hp_ls_home',
+          type: 'limit_switch_no',
+          name: 'Home Reed a0 (D3)',
+          x: 180,
+          y: 60,
+          width: 76,
+          height: 48,
+          rotation: 0,
+          properties: { cylinder_tag: '1A1', trigger_pos: 0.04, tolerance: 0.08 },
+        },
+        {
+          id: 'hp_ls_ext',
+          type: 'limit_switch_no',
+          name: 'Extended Reed a1 (D4)',
+          x: 300,
+          y: 60,
+          width: 76,
+          height: 48,
+          rotation: 0,
+          properties: { cylinder_tag: '1A1', trigger_pos: 0.95, tolerance: 0.08 },
+        },
+        {
+          id: 'hp_uno',
+          type: 'mcu_arduino',
+          name: 'Arduino Uno Press MCU',
+          x: 120,
+          y: 160,
+          width: 220,
+          height: 132,
+          rotation: 0,
+          properties: {
+            mode: 'firmware',
+            auto_power: true,
+            firmware_revision: 1,
+            uploaded_firmware: `#include <LiquidCrystal.h>
+LiquidCrystal lcd(12, 11, 7, 6, 5, 4);
+int cycles = 0;
+int dir = 1;
+
+void setup() {
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D4, INPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D10, OUTPUT);
+  lcd.begin(16, 2);
+  lcd.setCursor(0, 0);
+  lcd.print("HYD PRESS: INIT ");
+}
+
+void loop() {
+  int runSw = digitalRead(D2);
+  int atHome = digitalRead(D3);
+  int atExt = digitalRead(D4);
+
+  if (runSw == HIGH) {
+    if (atExt == HIGH && dir == 1) {
+      dir = 0;
+      cycles = cycles + 1;
+      tone(D10, 2400);
+    } else if (atHome == HIGH && dir == 0) {
+      dir = 1;
+      noTone(D10);
+    }
+    digitalWrite(D8, dir == 1 ? HIGH : LOW);
+    digitalWrite(D9, HIGH);
+    lcd.setCursor(0, 0);
+    if (atExt == HIGH) {
+      lcd.print("1A1:EXT  150bar ");
+    } else if (atHome == HIGH) {
+      lcd.print("1A1:HOME 150bar ");
+    } else if (dir == 1) {
+      lcd.print("1A1:PRESSING >> ");
+    } else {
+      lcd.print("1A1:RETRACT  << ");
+    }
+    lcd.setCursor(0, 1);
+    lcd.print("CYC:" + String(cycles) + " Y1:" + (dir == 1 ? "ON " : "OFF"));
+  } else {
+    digitalWrite(D8, LOW);
+    digitalWrite(D9, LOW);
+    noTone(D10);
+    lcd.setCursor(0, 0);
+    lcd.print("HYD PRESS: IDLE ");
+    lcd.setCursor(0, 1);
+    lcd.print("D2=START CYC:" + String(cycles));
+  }
+  delay(40);
+}`,
+          },
+        },
+        {
+          id: 'hp_lcd',
+          type: 'lcd_16x2',
+          name: 'Press Telemetry LCD',
+          x: 410,
+          y: 50,
+          width: 176,
+          height: 96,
+          rotation: 0,
+          properties: {
+            line1: '1A1:PRESSING >> ',
+            line2: 'CYC:0 Y1:ON     ',
+            backlight_color: 'green',
+            auto_power: true,
+          },
+        },
+        {
+          id: 'hp_buz',
+          type: 'buzzer',
+          name: 'Stroke Alarm Buzzer',
+          x: 430,
+          y: 190,
+          width: 68,
+          height: 54,
+          rotation: 0,
+          properties: { resistance: 120, freq_hz: 2400, sound_pattern: 'pulse' },
+        },
+        {
+          id: 'hp_rmod',
+          type: 'relay_module',
+          name: '2-Ch Opto-Relay',
+          x: 240,
+          y: 340,
+          width: 144,
+          height: 108,
+          rotation: 0,
+          properties: { trigger_level: 'HIGH', resistance: 240, auto_power: true },
+        },
+        {
+          id: 'hp_sol',
+          type: 'solenoid',
+          name: 'Press Solenoid Y1',
+          x: 430,
+          y: 330,
+          width: 76,
+          height: 52,
+          rotation: 0,
+          properties: { tag: 'Y1', resistance: 24 },
+        },
+        {
+          id: 'hp_lamp',
+          type: 'lamp',
+          name: 'Cycle Active Lamp',
+          x: 436,
+          y: 404,
+          width: 64,
+          height: 56,
+          rotation: 0,
+          properties: { color: '#22c55e', resistance: 48 },
+        },
+        {
+          id: 'hp_gnd',
+          type: 'ground',
+          name: '0V Reference',
+          x: 540,
+          y: 412,
+          width: 48,
+          height: 48,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'hp_cyl',
+          type: 'cylinder_double',
+          name: 'Hydraulic Press Cylinder 1A1',
+          x: 650,
+          y: 80,
+          width: 140,
+          height: 64,
+          rotation: 0,
+          properties: { tag: '1A1', bore: 50, stroke: 200, rod_diameter: 20, mass: 4 },
+        },
+        {
+          id: 'hp_val',
+          type: 'valve_4_2',
+          name: '4/2 Press Valve (Y1)',
+          x: 666,
+          y: 220,
+          width: 108,
+          height: 56,
+          rotation: 0,
+          properties: { actuated: false, valve_pos: 0, actuation: 'solenoid', solenoid_a: 'Y1' },
+        },
+        {
+          id: 'hp_pump',
+          type: 'gear_pump',
+          name: 'Hydraulic Pump (150 bar)',
+          x: 630,
+          y: 370,
+          width: 72,
+          height: 64,
+          rotation: 0,
+          properties: { running: true, pressure_max: 150, flow_rate: 35, rpm: 1500 },
+        },
+        {
+          id: 'hp_gauge',
+          type: 'pressure_gauge',
+          name: 'Line Gauge',
+          x: 790,
+          y: 280,
+          width: 56,
+          height: 56,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'hp_tank',
+          type: 'tank',
+          name: 'Hydraulic Tank',
+          x: 740,
+          y: 382,
+          width: 72,
+          height: 52,
+          rotation: 0,
+          properties: { volume: 60 },
+        },
+      ],
+      [
+        // Arduino 5V Rail -> Run Switch & Cylinder Reed Switches -> D2, D3, D4
+        ['hp_uno', '5V', 'hp_sw_run', '1'],
+        ['hp_sw_run', '2', 'hp_uno', 'D2'],
+        ['hp_uno', '5V', 'hp_ls_home', '1'],
+        ['hp_ls_home', '2', 'hp_uno', 'D3'],
+        ['hp_uno', '5V', 'hp_ls_ext', '1'],
+        ['hp_ls_ext', '2', 'hp_uno', 'D4'],
+        // Arduino -> 16x2 Character LCD (4-bit HD44780 Bus)
+        ['hp_uno', '5V', 'hp_lcd', 'VCC'],
+        ['hp_uno', 'GND', 'hp_lcd', 'GND'],
+        ['hp_uno', 'D12', 'hp_lcd', 'RS'],
+        ['hp_uno', 'D11', 'hp_lcd', 'EN'],
+        ['hp_uno', 'D7', 'hp_lcd', 'D4'],
+        ['hp_uno', 'D6', 'hp_lcd', 'D5'],
+        // Arduino D10 PWM Tone -> Piezo Alarm Buzzer
+        ['hp_uno', 'D10', 'hp_buz', 'A'],
+        ['hp_buz', 'K', 'hp_gnd', 'G'],
+        // Arduino D8/D9 -> 2-Ch Opto-Relay Module
+        ['hp_uno', '5V', 'hp_rmod', 'VCC'],
+        ['hp_uno', 'GND', 'hp_rmod', 'GND'],
+        ['hp_uno', 'D8', 'hp_rmod', 'IN1'],
+        ['hp_uno', 'D9', 'hp_rmod', 'IN2'],
+        ['hp_uno', 'GND', 'hp_gnd', 'G'],
+        // 24V Supply -> MCB -> Relay Contacts -> Valve Solenoid Y1 & Status Lamp
+        ['hp_24v', '+', 'hp_mcb', '1'],
+        ['hp_mcb', '2', 'hp_rmod', 'COM1'],
+        ['hp_mcb', '2', 'hp_rmod', 'COM2'],
+        ['hp_rmod', 'NO1', 'hp_sol', 'A'],
+        ['hp_sol', 'K', 'hp_gnd', 'G'],
+        ['hp_rmod', 'NO2', 'hp_lamp', 'A'],
+        ['hp_lamp', 'K', 'hp_gnd', 'G'],
+        ['hp_24v', '-', 'hp_gnd', 'G'],
+        // Hydraulic Power Stage
+        ['hp_pump', 'P', 'hp_val', 'P'],
+        ['hp_pump', 'P', 'hp_gauge', 'P'],
+        ['hp_val', 'A', 'hp_cyl', 'A'],
+        ['hp_val', 'B', 'hp_cyl', 'B'],
+        ['hp_val', 'T', 'hp_tank', 'T'],
+      ]
+    ),
+  },
+  {
+    id: 'mcu_pneumatic_oled_sorter',
+    title: 'ESP32 Pneumatic Sorter + I²C OLED',
+    subtitle: 'ESP32 Firmware + Limit Sensors -> 5/2 Pneumatic Cylinder, 8Ω Speaker & Live OLED',
+    mode: 'pneumatic',
+    recommendedDomain: 'pneumatic',
+    data: buildWiredCircuit(
+      'ESP32 Pneumatic Sorter + I²C OLED',
+      'pneumatic',
+      [
+        {
+          id: 'ps_24v',
+          type: 'dc_supply',
+          name: '24V DC Rail',
+          x: 40,
+          y: 340,
+          width: 72,
+          height: 68,
+          rotation: 0,
+          properties: { running: true, voltage: 24 },
+        },
+        {
+          id: 'ps_fuse',
+          type: 'fuse',
+          name: 'Fuse 5A',
+          x: 140,
+          y: 352,
+          width: 68,
+          height: 40,
+          rotation: 0,
+          properties: { rating_a: 5 },
+        },
+        {
+          id: 'ps_sw_auto',
+          type: 'switch_toggle',
+          name: 'Auto Sort Enable (GPIO4)',
+          x: 60,
+          y: 60,
+          width: 76,
+          height: 44,
+          rotation: 0,
+          properties: { actuated: true },
+        },
+        {
+          id: 'ps_ls_home',
+          type: 'limit_switch_no',
+          name: 'Retracted Sensor b0 (GPIO5)',
+          x: 180,
+          y: 60,
+          width: 76,
+          height: 48,
+          rotation: 0,
+          properties: { cylinder_tag: '2A1', trigger_pos: 0.04, tolerance: 0.08 },
+        },
+        {
+          id: 'ps_ls_ext',
+          type: 'limit_switch_no',
+          name: 'Extended Sensor b1 (GPIO13)',
+          x: 300,
+          y: 60,
+          width: 76,
+          height: 48,
+          rotation: 0,
+          properties: { cylinder_tag: '2A1', trigger_pos: 0.95, tolerance: 0.08 },
+        },
+        {
+          id: 'ps_esp32',
+          type: 'esp32_devkit',
+          name: 'ESP32 Pneumatic Controller',
+          x: 130,
+          y: 160,
+          width: 210,
+          height: 128,
+          rotation: 0,
+          properties: {
+            mode: 'firmware',
+            auto_power: true,
+            firmware_revision: 1,
+            uploaded_firmware: `#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+int sortedCount = 0;
+int pushOut = 1;
+
+void setup() {
+  pinMode(4, INPUT);
+  pinMode(5, INPUT);
+  pinMode(13, INPUT);
+  pinMode(12, OUTPUT);
+  pinMode(18, OUTPUT);
+  pinMode(19, OUTPUT);
+  Wire.begin();
+  display.begin(2, 60);
+}
+
+void loop() {
+  int autoEn = digitalRead(4);
+  int atHome = digitalRead(5);
+  int atExt = digitalRead(13);
+
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.println("ESP32 PNEU SORTER");
+
+  if (autoEn == HIGH) {
+    if (atExt == HIGH && pushOut == 1) {
+      pushOut = 0;
+      sortedCount = sortedCount + 1;
+      tone(19, 660);
+    } else if (atHome == HIGH && pushOut == 0) {
+      pushOut = 1;
+      noTone(19);
+    }
+    digitalWrite(12, pushOut == 1 ? HIGH : LOW);
+    digitalWrite(18, HIGH);
+
+    display.setCursor(0, 16);
+    if (atExt == HIGH) {
+      display.println("2A1: EXTENDED 6bar");
+    } else if (atHome == HIGH) {
+      display.println("2A1: HOME     6bar");
+    } else if (pushOut == 1) {
+      display.println("2A1: EJECTING >>");
+    } else {
+      display.println("2A1: RETURN   <<");
+    }
+    display.setCursor(0, 32);
+    display.println("VALVE Y2: " + String(pushOut == 1 ? "ACTIVE" : "SPRING"));
+    display.setCursor(0, 48);
+    display.println("SORTED: " + String(sortedCount) + " PCS");
+  } else {
+    digitalWrite(12, LOW);
+    digitalWrite(18, LOW);
+    noTone(19);
+    display.setCursor(0, 16);
+    display.println("STATUS: STANDBY");
+    display.setCursor(0, 32);
+    display.println("FRL LINE: 6.0 BAR");
+    display.setCursor(0, 48);
+    display.println("SORTED: " + String(sortedCount) + " PCS");
+  }
+  display.display();
+  delay(40);
+}`,
+          },
+        },
+        {
+          id: 'ps_oled',
+          type: 'oled_ssd1306',
+          name: 'I²C OLED Telemetry (0x3C)',
+          x: 420,
+          y: 56,
+          width: 128,
+          height: 90,
+          rotation: 0,
+          properties: {
+            title: 'ESP32 PNEU SORTER',
+            message: '2A1: EJECTING >>',
+            auto_power: true,
+          },
+        },
+        {
+          id: 'ps_spk',
+          type: 'speaker_8ohm',
+          name: 'Sort Chime Speaker 8Ω',
+          x: 430,
+          y: 184,
+          width: 82,
+          height: 70,
+          rotation: 0,
+          properties: { resistance: 8, rated_w: 2, tone_hz: 660, waveform: 'triangle', sound_pattern: 'steady' },
+        },
+        {
+          id: 'ps_rmod',
+          type: 'relay_module',
+          name: '2-Ch Opto-Relay',
+          x: 240,
+          y: 340,
+          width: 144,
+          height: 108,
+          rotation: 0,
+          properties: { trigger_level: 'HIGH', resistance: 240, auto_power: true },
+        },
+        {
+          id: 'ps_sol',
+          type: 'solenoid',
+          name: '5/2 Solenoid Y2',
+          x: 430,
+          y: 330,
+          width: 76,
+          height: 52,
+          rotation: 0,
+          properties: { tag: 'Y2', resistance: 24 },
+        },
+        {
+          id: 'ps_lamp',
+          type: 'lamp',
+          name: 'Sorter Run Lamp',
+          x: 436,
+          y: 404,
+          width: 64,
+          height: 56,
+          rotation: 0,
+          properties: { color: '#38bdf8', resistance: 48 },
+        },
+        {
+          id: 'ps_gnd',
+          type: 'ground',
+          name: '0V Reference',
+          x: 540,
+          y: 412,
+          width: 48,
+          height: 48,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'ps_cyl',
+          type: 'pneu_cylinder_double',
+          name: 'Pneumatic Pusher 2A1',
+          x: 650,
+          y: 80,
+          width: 132,
+          height: 60,
+          rotation: 0,
+          properties: { tag: '2A1', bore: 40, stroke: 150, rod_diameter: 16, mass: 1.5 },
+        },
+        {
+          id: 'ps_val',
+          type: 'valve_5_2',
+          name: '5/2 Pneumatic Solenoid Valve (Y2)',
+          x: 660,
+          y: 220,
+          width: 112,
+          height: 56,
+          rotation: 0,
+          properties: { actuated: false, valve_pos: 0, actuation: 'solenoid', solenoid_a: 'Y2' },
+        },
+        {
+          id: 'ps_comp',
+          type: 'compressor',
+          name: 'Air Compressor (6 bar)',
+          x: 590,
+          y: 380,
+          width: 68,
+          height: 60,
+          rotation: 0,
+          properties: { running: true, pressure_max: 6, flow_rate: 500 },
+        },
+        {
+          id: 'ps_frl',
+          type: 'air_service_unit',
+          name: 'FRL Service Unit (6 bar)',
+          x: 680,
+          y: 382,
+          width: 96,
+          height: 56,
+          rotation: 0,
+          properties: { set_pressure: 6 },
+        },
+        {
+          id: 'ps_sil1',
+          type: 'silencer',
+          name: 'Exhaust Silencer R/S',
+          x: 800,
+          y: 310,
+          width: 56,
+          height: 48,
+          rotation: 0,
+          properties: {},
+        },
+      ],
+      [
+        // ESP32 3V3 -> Auto Switch & Pneumatic Cylinder Reed Switches -> GPIO4, GPIO5, GPIO13
+        ['ps_esp32', '3V3', 'ps_sw_auto', '1'],
+        ['ps_sw_auto', '2', 'ps_esp32', 'GPIO4'],
+        ['ps_esp32', '3V3', 'ps_ls_home', '1'],
+        ['ps_ls_home', '2', 'ps_esp32', 'GPIO5'],
+        ['ps_esp32', '3V3', 'ps_ls_ext', '1'],
+        ['ps_ls_ext', '2', 'ps_esp32', 'GPIO13'],
+        // ESP32 I2C Bus (GPIO22 SCL, GPIO21 SDA) -> SSD1306 128x64 OLED Display
+        ['ps_esp32', '3V3', 'ps_oled', 'VCC'],
+        ['ps_esp32', 'GND', 'ps_oled', 'GND'],
+        ['ps_esp32', 'GPIO22', 'ps_oled', 'SCL'],
+        ['ps_esp32', 'GPIO21', 'ps_oled', 'SDA'],
+        // ESP32 GPIO19 Tone Output -> 8-Ohm Dynamic Audio Speaker
+        ['ps_esp32', 'GPIO19', 'ps_spk', '+'],
+        ['ps_spk', '-', 'ps_gnd', 'G'],
+        // ESP32 GPIO12/GPIO18 -> 2-Ch Opto-Relay Driver
+        ['ps_esp32', '5V', 'ps_rmod', 'VCC'],
+        ['ps_esp32', 'GND', 'ps_rmod', 'GND'],
+        ['ps_esp32', 'GPIO12', 'ps_rmod', 'IN1'],
+        ['ps_esp32', 'GPIO18', 'ps_rmod', 'IN2'],
+        ['ps_esp32', 'GND', 'ps_gnd', 'G'],
+        // 24V Supply -> Fuse -> Relay Contacts -> 5/2 Solenoid Y2 & Status Lamp
+        ['ps_24v', '+', 'ps_fuse', '1'],
+        ['ps_fuse', '2', 'ps_rmod', 'COM1'],
+        ['ps_fuse', '2', 'ps_rmod', 'COM2'],
+        ['ps_rmod', 'NO1', 'ps_sol', 'A'],
+        ['ps_sol', 'K', 'ps_gnd', 'G'],
+        ['ps_rmod', 'NO2', 'ps_lamp', 'A'],
+        ['ps_lamp', 'K', 'ps_gnd', 'G'],
+        ['ps_24v', '-', 'ps_gnd', 'G'],
+        // Pneumatic Power Stage: Compressor -> FRL -> 5/2 Valve -> Double-Acting Pneumatic Cylinder & Silencer
+        ['ps_comp', 'P', 'ps_frl', 'P'],
+        ['ps_frl', 'A', 'ps_val', 'P'],
+        ['ps_val', 'A', 'ps_cyl', 'A'],
+        ['ps_val', 'B', 'ps_cyl', 'B'],
+        ['ps_val', 'R', 'ps_sil1', 'T'],
+        ['ps_val', 'S', 'ps_sil1', 'T'],
+      ]
+    ),
+  },
+  {
+    id: 'mcu_electro_fluid_fault_monitor',
+    title: 'MCU Electro-Fluid Telemetry & Alarm',
+    subtitle: 'Arduino Uno + Dual LCD/OLED + Buzzer & Speaker -> Hydraulic Clamp & Fault Alarm',
+    mode: 'hydraulic',
+    recommendedDomain: 'electrical',
+    data: buildWiredCircuit(
+      'MCU Electro-Fluid Telemetry & Alarm',
+      'hydraulic',
+      [
+        {
+          id: 'ef_24v',
+          type: 'dc_supply',
+          name: '24V Main Bus',
+          x: 40,
+          y: 350,
+          width: 72,
+          height: 68,
+          rotation: 0,
+          properties: { running: true, voltage: 24 },
+        },
+        {
+          id: 'ef_mcb',
+          type: 'circuit_breaker',
+          name: 'Main Breaker 6A',
+          x: 140,
+          y: 358,
+          width: 72,
+          height: 48,
+          rotation: 0,
+          properties: { actuated: true, rating_a: 6 },
+        },
+        {
+          id: 'ef_sw_clamp',
+          type: 'switch_toggle',
+          name: 'Clamp Command (D2)',
+          x: 60,
+          y: 56,
+          width: 76,
+          height: 44,
+          rotation: 0,
+          properties: { actuated: true },
+        },
+        {
+          id: 'ef_sw_alarm',
+          type: 'switch_toggle',
+          name: 'Overload Siren Test (D3)',
+          x: 180,
+          y: 56,
+          width: 76,
+          height: 44,
+          rotation: 0,
+          properties: { actuated: false },
+        },
+        {
+          id: 'ef_ls_locked',
+          type: 'limit_switch_no',
+          name: 'Clamp Locked Reed (D4)',
+          x: 300,
+          y: 56,
+          width: 76,
+          height: 48,
+          rotation: 0,
+          properties: { cylinder_tag: '3A1', trigger_pos: 0.94, tolerance: 0.08 },
+        },
+        {
+          id: 'ef_uno',
+          type: 'mcu_arduino',
+          name: 'Arduino Supervisory MCU',
+          x: 110,
+          y: 160,
+          width: 220,
+          height: 132,
+          rotation: 0,
+          properties: {
+            mode: 'firmware',
+            auto_power: true,
+            firmware_revision: 1,
+            uploaded_firmware: `#include <LiquidCrystal.h>
+#include <Adafruit_SSD1306.h>
+LiquidCrystal lcd(12, 11, 7, 6, 5, 4);
+Adafruit_SSD1306 oled(128, 64, &Wire, -1);
+
+void setup() {
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(D4, INPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D10, OUTPUT);
+  lcd.begin(16, 2);
+  oled.begin(2, 60);
+}
+
+void loop() {
+  int clampCmd = digitalRead(D2);
+  int alarmSw = digitalRead(D3);
+  int locked = digitalRead(D4);
+
+  oled.clearDisplay();
+  oled.setCursor(0, 0);
+  oled.println("DIAGNOSTIC MONITOR");
+
+  if (alarmSw == HIGH) {
+    digitalWrite(D8, LOW);
+    tone(D10, 2800);
+    tone(D9, 520);
+    lcd.setCursor(0, 0);
+    lcd.print("!! FAULT ALARM!!");
+    lcd.setCursor(0, 1);
+    lcd.print("Y3 TRIP  0.0 bar");
+    oled.setCursor(0, 16);
+    oled.println("FAULT: OVERPRESSURE");
+    oled.setCursor(0, 32);
+    oled.println("CLAMP 3A1: RELEASED");
+    oled.setCursor(0, 48);
+    oled.println("BUZZER: 2800Hz SIREN");
+  } else if (clampCmd == HIGH) {
+    digitalWrite(D8, HIGH);
+    if (locked == HIGH) {
+      noTone(D10);
+      tone(D9, 880);
+      lcd.setCursor(0, 0);
+      lcd.print("3A1:CLAMP LOCKED");
+      lcd.setCursor(0, 1);
+      lcd.print("P:140bar  Y3:ON ");
+      oled.setCursor(0, 16);
+      oled.println("STATE: LOCKED 100%");
+      oled.setCursor(0, 32);
+      oled.println("PRESSURE: 140.0 BAR");
+      oled.setCursor(0, 48);
+      oled.println("SPEAKER: 880Hz OK");
+    } else {
+      noTone(D10);
+      noTone(D9);
+      lcd.setCursor(0, 0);
+      lcd.print("3A1:CLOSING  >> ");
+      lcd.setCursor(0, 1);
+      lcd.print("P:140bar  Y3:ON ");
+      oled.setCursor(0, 16);
+      oled.println("STATE: CLOSING >>");
+      oled.setCursor(0, 32);
+      oled.println("VALVE Y3: ENERGIZED");
+      oled.setCursor(0, 48);
+      oled.println("AUDIO: STANDBY");
+    }
+  } else {
+    digitalWrite(D8, LOW);
+    noTone(D10);
+    noTone(D9);
+    lcd.setCursor(0, 0);
+    lcd.print("3A1:UNCLAMPED   ");
+    lcd.setCursor(0, 1);
+    lcd.print("P:0.0bar  Y3:OFF");
+    oled.setCursor(0, 16);
+    oled.println("STATE: UNCLAMPED");
+    oled.setCursor(0, 32);
+    oled.println("VALVE Y3: OFF");
+    oled.setCursor(0, 48);
+    oled.println("AUDIO: MUTE");
+  }
+  oled.display();
+  delay(40);
+}`,
+          },
+        },
+        {
+          id: 'ef_lcd',
+          type: 'lcd_16x2',
+          name: 'Operator 16×2 LCD',
+          x: 400,
+          y: 44,
+          width: 176,
+          height: 96,
+          rotation: 0,
+          properties: {
+            line1: '3A1:CLOSING  >> ',
+            line2: 'P:140bar  Y3:ON ',
+            backlight_color: 'blue',
+            auto_power: true,
+          },
+        },
+        {
+          id: 'ef_oled',
+          type: 'oled_ssd1306',
+          name: 'Diagnostic OLED Screen',
+          x: 410,
+          y: 162,
+          width: 128,
+          height: 86,
+          rotation: 0,
+          properties: {
+            title: 'DIAGNOSTIC MONITOR',
+            message: 'STATE: CLOSING >>',
+            auto_power: true,
+          },
+        },
+        {
+          id: 'ef_buz',
+          type: 'buzzer',
+          name: 'Fault Siren Buzzer',
+          x: 560,
+          y: 160,
+          width: 68,
+          height: 54,
+          rotation: 0,
+          properties: { resistance: 120, freq_hz: 2800, sound_pattern: 'siren' },
+        },
+        {
+          id: 'ef_spk',
+          type: 'speaker_8ohm',
+          name: 'Lock Confirm Speaker',
+          x: 556,
+          y: 234,
+          width: 82,
+          height: 70,
+          rotation: 0,
+          properties: { resistance: 8, rated_w: 2, tone_hz: 880, waveform: 'sine', sound_pattern: 'chirp' },
+        },
+        {
+          id: 'ef_rmod',
+          type: 'relay_module',
+          name: 'Clamp Relay Driver',
+          x: 240,
+          y: 350,
+          width: 144,
+          height: 108,
+          rotation: 0,
+          properties: { trigger_level: 'HIGH', resistance: 240, auto_power: true },
+        },
+        {
+          id: 'ef_sol',
+          type: 'solenoid',
+          name: 'Clamp Solenoid Y3',
+          x: 430,
+          y: 350,
+          width: 76,
+          height: 52,
+          rotation: 0,
+          properties: { tag: 'Y3', resistance: 24 },
+        },
+        {
+          id: 'ef_gnd',
+          type: 'ground',
+          name: '0V Reference',
+          x: 540,
+          y: 412,
+          width: 48,
+          height: 48,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'ef_cyl',
+          type: 'cylinder_double',
+          name: 'Hydraulic Clamp 3A1',
+          x: 670,
+          y: 80,
+          width: 140,
+          height: 64,
+          rotation: 0,
+          properties: { tag: '3A1', bore: 50, stroke: 180, rod_diameter: 20, mass: 3.5 },
+        },
+        {
+          id: 'ef_val',
+          type: 'valve_4_2',
+          name: '4/2 Clamp Valve (Y3)',
+          x: 686,
+          y: 220,
+          width: 108,
+          height: 56,
+          rotation: 0,
+          properties: { actuated: false, valve_pos: 0, actuation: 'solenoid', solenoid_a: 'Y3' },
+        },
+        {
+          id: 'ef_pump',
+          type: 'gear_pump',
+          name: 'Hydraulic Pump (140 bar)',
+          x: 650,
+          y: 370,
+          width: 72,
+          height: 64,
+          rotation: 0,
+          properties: { running: true, pressure_max: 140, flow_rate: 32, rpm: 1500 },
+        },
+        {
+          id: 'ef_tank',
+          type: 'tank',
+          name: 'Reservoir',
+          x: 760,
+          y: 382,
+          width: 72,
+          height: 52,
+          rotation: 0,
+          properties: { volume: 50 },
+        },
+      ],
+      [
+        ['ef_uno', '5V', 'ef_sw_clamp', '1'],
+        ['ef_sw_clamp', '2', 'ef_uno', 'D2'],
+        ['ef_uno', '5V', 'ef_sw_alarm', '1'],
+        ['ef_sw_alarm', '2', 'ef_uno', 'D3'],
+        ['ef_uno', '5V', 'ef_ls_locked', '1'],
+        ['ef_ls_locked', '2', 'ef_uno', 'D4'],
+        // Dual Screens: 16x2 LCD + I2C OLED
+        ['ef_uno', '5V', 'ef_lcd', 'VCC'],
+        ['ef_uno', 'GND', 'ef_lcd', 'GND'],
+        ['ef_uno', 'D12', 'ef_lcd', 'RS'],
+        ['ef_uno', 'D11', 'ef_lcd', 'EN'],
+        ['ef_uno', 'D7', 'ef_lcd', 'D4'],
+        ['ef_uno', 'D6', 'ef_lcd', 'D5'],
+        ['ef_uno', '5V', 'ef_oled', 'VCC'],
+        ['ef_uno', 'GND', 'ef_oled', 'GND'],
+        ['ef_uno', 'A5', 'ef_oled', 'SCL'],
+        ['ef_uno', 'A4', 'ef_oled', 'SDA'],
+        // Dual Acoustic Transducers: Buzzer (D10) & 8-Ohm Speaker (D9)
+        ['ef_uno', 'D10', 'ef_buz', 'A'],
+        ['ef_buz', 'K', 'ef_gnd', 'G'],
+        ['ef_uno', 'D9', 'ef_spk', '+'],
+        ['ef_spk', '-', 'ef_gnd', 'G'],
+        // Relay & 24V Power Stage
+        ['ef_uno', '5V', 'ef_rmod', 'VCC'],
+        ['ef_uno', 'GND', 'ef_rmod', 'GND'],
+        ['ef_uno', 'D8', 'ef_rmod', 'IN1'],
+        ['ef_uno', 'GND', 'ef_gnd', 'G'],
+        ['ef_24v', '+', 'ef_mcb', '1'],
+        ['ef_mcb', '2', 'ef_rmod', 'COM1'],
+        ['ef_rmod', 'NO1', 'ef_sol', 'A'],
+        ['ef_sol', 'K', 'ef_gnd', 'G'],
+        ['ef_24v', '-', 'ef_gnd', 'G'],
+        // Hydraulic Clamp Stage
+        ['ef_pump', 'P', 'ef_val', 'P'],
+        ['ef_val', 'A', 'ef_cyl', 'A'],
+        ['ef_val', 'B', 'ef_cyl', 'B'],
+        ['ef_val', 'T', 'ef_tank', 'T'],
+      ]
+    ),
+  },
 ];
+
 

@@ -95,7 +95,7 @@ describe('Workspace Settings, Resizable Panels, 5 UI Themes & File System Add-on
       },
     });
 
-    expect(sanitized.uiTheme).toBe('dark');
+    expect(sanitized.uiTheme).toBe('white');
     expect(sanitized.leftPanelOpen).toBe(false);
     expect(sanitized.leftPanelWidth).toBe(LEFT_PANEL_MIN);
     expect(sanitized.rightPanelWidth).toBe(RIGHT_PANEL_MAX);
@@ -328,4 +328,10 @@ Name=P1
       shiftVariant: true,
     });
   });
+
+  it('uses White Paper ("white") as the default UI theme on fresh workspace settings', () => {
+    const defaults = createDefaultWorkspaceSettings();
+    expect(defaults.uiTheme).toBe('white');
+  });
 });
+

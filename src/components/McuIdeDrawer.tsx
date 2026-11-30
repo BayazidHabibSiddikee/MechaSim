@@ -135,12 +135,12 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
   const spec = boardType ? MCU_BOARD_SPECS[boardType] : null;
   const presets = boardType ? MCU_SKETCH_PRESETS[boardType] : [];
 
-  const savedCode = String(
-    component?.properties.uploaded_firmware ?? spec?.defaultFirmware ?? ''
-  );
-  const savedFilename = String(
-    component?.properties.firmware_filename ?? presets[0]?.filename ?? 'sketch.ino'
-  );
+  const rawSavedCode = String(component?.properties.uploaded_firmware ?? '');
+  const savedCode =
+    rawSavedCode.trim().length > 0 ? rawSavedCode : String(spec?.defaultFirmware ?? '');
+  const rawSavedFilename = String(component?.properties.firmware_filename ?? '').trim();
+  const savedFilename =
+    rawSavedFilename.length > 0 ? rawSavedFilename : String(presets[0]?.filename ?? 'sketch.ino');
   const savedRevision = Number(component?.properties.firmware_revision ?? 1);
   const mcuMode = String(component?.properties.mode ?? 'follow');
   const cpuHalted = Boolean(simState?.mcuMemory?.halted ?? component?.properties.cpu_halted);
@@ -206,10 +206,8 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
   // Sync draft when switching to a different MCU component or external firmware revision change
   useEffect(() => {
     if (!component || !boardType) return;
-    setDraftCode(String(component.properties.uploaded_firmware ?? spec?.defaultFirmware ?? ''));
-    setDraftFilename(
-      String(component.properties.firmware_filename ?? presets[0]?.filename ?? 'sketch.ino')
-    );
+    setDraftCode(savedCode);
+    setDraftFilename(savedFilename);
     setDirty(false);
     setActiveEditorTab('source');
     setFlashingState({
@@ -220,7 +218,7 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
       error: null,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [component?.id, savedRevision]);
+  }, [component?.id, savedRevision, savedCode]);
 
   // Sync default baud rate when MCU executes Serial.begin(...)
   const detectedSerialBaud = simState?.mcuMemory?.serialBaud ?? 0;

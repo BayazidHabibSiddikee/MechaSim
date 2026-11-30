@@ -326,7 +326,7 @@ export function clampHeatMapThreshold(
 
 export function createDefaultWorkspaceSettings(): WorkspaceSettings {
   return {
-    uiTheme: 'dark',
+    uiTheme: 'white',
     leftPanelOpen: true,
     leftPanelWidth: LEFT_PANEL_DEFAULT,
     rightPanelOpen: true,

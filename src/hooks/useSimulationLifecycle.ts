@@ -312,6 +312,7 @@ export function useSimulationLifecycle({
       notifyScopeSubscribers();
       setSimSnapshot(snap);
       recordTelemetrySample(snap, true);
+      soundFX.checkElectricalFailures(snap, compsRef.current);
       setSimRunning(true);
       onStatus('Simulation running — click valves/switches with Actuate (A) or double-click');
     }
@@ -328,6 +329,7 @@ export function useSimulationLifecycle({
     notifyScopeSubscribers();
     setSimSnapshot(snap);
     recordTelemetrySample(snap, true);
+    soundFX.checkElectricalFailures(snap, compsRef.current);
     onStatus(`Stepped to t = ${snap.time.toFixed(2)}s`);
   }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
@@ -345,6 +347,7 @@ export function useSimulationLifecycle({
       notifyScopeSubscribers();
       setSimSnapshot(snap);
       recordTelemetrySample(snap);
+      soundFX.checkElectricalFailures(snap, nextComps);
     },
     [recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]
   );

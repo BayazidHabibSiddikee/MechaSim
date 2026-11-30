@@ -12,6 +12,7 @@ import {
   RotateCw,
   Trash2,
   Usb,
+  Volume2,
   Zap,
 } from 'lucide-react';
 import {
@@ -22,6 +23,7 @@ import {
   WireSegmentRef,
 } from '../types/circuit';
 import { WIRE_COLOR_PRESETS, normalizeHexColor } from '../utils/wireVisuals';
+import { SounderPattern, soundFX } from '../utils/sound';
 import {
   getAvailableFaultsForComponent,
   getComponentFaultMode,
@@ -2095,23 +2097,112 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         })()}
 
         {component.type === 'buzzer' && (
-          <div className="grid grid-cols-2 gap-2">
-            <NumberRow
-              label="Impedance (Ω)"
-              value={Number(props.resistance ?? 120)}
-              min={8}
-              max={2000}
-              step={10}
-              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
-            />
-            <NumberRow
-              label="Tone Freq (Hz)"
-              value={Number(props.freq_hz ?? 2400)}
-              min={200}
-              max={8000}
-              step={100}
-              onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
-            />
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Impedance (Ω)"
+                value={Number(props.resistance ?? 120)}
+                min={8}
+                max={2000}
+                step={10}
+                onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+              />
+              <NumberRow
+                label="Tone Freq (Hz)"
+                value={Number(props.freq_hz ?? 2400)}
+                min={200}
+                max={8000}
+                step={100}
+                onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+              />
+            </div>
+            <FieldRow label="Alarm Sound Pattern">
+              <select
+                value={String(props.sound_pattern ?? 'steady')}
+                onChange={(e) => onUpdateProperty(component.id, 'sound_pattern', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="steady">Steady Piezo Tone</option>
+                <option value="pulse">Intermittent Pulse (4 Hz)</option>
+                <option value="chirp">Double-Chirp Annunciator</option>
+                <option value="siren">Emergency Sweep Siren</option>
+              </select>
+            </FieldRow>
+            <button
+              type="button"
+              onClick={() =>
+                soundFX.playBuzzerTest(
+                  Number(simState?.freqHz ?? props.freq_hz ?? 2400),
+                  String(props.sound_pattern ?? 'steady') as SounderPattern
+                )
+              }
+              className="w-full py-1.5 px-2.5 rounded border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-medium text-amber-300 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              Test Buzzer Audio ({Math.round(Number(simState?.freqHz ?? props.freq_hz ?? 2400))} Hz)
+            </button>
+          </div>
+        )}
+
+        {component.type === 'speaker_8ohm' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Impedance (Ω)"
+                value={Number(props.resistance ?? 8)}
+                min={2}
+                max={64}
+                step={2}
+                onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+              />
+              <NumberRow
+                label="Tone Freq (Hz)"
+                value={Number(props.tone_hz ?? 440)}
+                min={40}
+                max={8000}
+                step={20}
+                onChange={(v) => onUpdateProperty(component.id, 'tone_hz', v)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <FieldRow label="Waveform">
+                <select
+                  value={String(props.waveform ?? 'triangle')}
+                  onChange={(e) => onUpdateProperty(component.id, 'waveform', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="triangle">Triangle (Warm Cone)</option>
+                  <option value="sine">Sine (Pure Tone)</option>
+                  <option value="square">Square (MCU PWM / Chime)</option>
+                  <option value="sawtooth">Sawtooth (Synth Horn)</option>
+                </select>
+              </FieldRow>
+              <FieldRow label="Pattern">
+                <select
+                  value={String(props.sound_pattern ?? 'steady')}
+                  onChange={(e) => onUpdateProperty(component.id, 'sound_pattern', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="steady">Continuous</option>
+                  <option value="pulse">Pulse Beep</option>
+                  <option value="chirp">Chirp Alert</option>
+                  <option value="siren">Siren Sweep</option>
+                </select>
+              </FieldRow>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                soundFX.playSpeakerTest(
+                  Number(simState?.freqHz ?? props.tone_hz ?? 440),
+                  String(props.waveform ?? 'triangle') as OscillatorType
+                )
+              }
+              className="w-full py-1.5 px-2.5 rounded border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-xs font-medium text-sky-300 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              Test Speaker Audio ({Math.round(Number(simState?.freqHz ?? props.tone_hz ?? 440))} Hz)
+            </button>
           </div>
         )}
 
@@ -3003,7 +3094,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <option value="blue">Blue White-Text (HD44780)</option>
               </select>
             </FieldRow>
-            <FieldRow label="Display Row 1 (16 chars)">
+            <FieldRow label="Default Row 1 (16 chars)">
               <input
                 type="text"
                 maxLength={16}
@@ -3012,7 +3103,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               />
             </FieldRow>
-            <FieldRow label="Display Row 2 (16 chars)">
+            <FieldRow label="Default Row 2 (16 chars)">
               <input
                 type="text"
                 maxLength={16}
@@ -3021,6 +3112,55 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               />
             </FieldRow>
+            {simState?.displayLines && (
+              <div className="rounded border border-emerald-500/40 bg-[#0d1f12] px-2.5 py-2 font-mono text-xs text-lime-300 space-y-0.5">
+                <div className="text-[10px] uppercase tracking-wider text-emerald-400/80 mb-1">
+                  Live MCU Screen Output
+                </div>
+                <div className="whitespace-pre">{(simState.displayLines[0] ?? '').padEnd(16, ' ')}</div>
+                <div className="whitespace-pre">{(simState.displayLines[1] ?? '').padEnd(16, ' ')}</div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {component.type === 'oled_ssd1306' && (
+          <div className="space-y-2">
+            <CheckboxRow
+              label="Auto-Power Logic (3.3V)"
+              checked={props.auto_power !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
+            />
+            <FieldRow label="Header Title (Row 1)">
+              <input
+                type="text"
+                maxLength={21}
+                value={String(props.title ?? 'OLED 128x64')}
+                onChange={(e) => onUpdateProperty(component.id, 'title', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </FieldRow>
+            <FieldRow label="Status Line (Row 2)">
+              <input
+                type="text"
+                maxLength={21}
+                value={String(props.message ?? 'I2C: 0x3C Ready')}
+                onChange={(e) => onUpdateProperty(component.id, 'message', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </FieldRow>
+            {simState?.displayLines && (
+              <div className="rounded border border-sky-500/40 bg-[#09131f] px-2.5 py-2 font-mono text-xs text-sky-200 space-y-0.5">
+                <div className="text-[10px] uppercase tracking-wider text-sky-400/80 mb-1">
+                  Live I²C OLED 128×64 Output
+                </div>
+                {simState.displayLines.slice(0, 4).map((ln, idx) => (
+                  <div key={idx} className={`whitespace-pre ${idx === 0 ? 'text-sky-300 font-semibold' : ''}`}>
+                    {ln}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

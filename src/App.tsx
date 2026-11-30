@@ -121,6 +121,11 @@ import { LearnBookModal } from './components/LearnBookModal';
 import { PartsListModal } from './components/PartsListModal';
 import { HardwareLabView } from './components/HardwareLabView';
 import { HeaderMoreMenu, MoreSubmenuId } from './components/HeaderMoreMenu';
+import {
+  SpicePcbWorkbenchModal,
+  SpicePcbWorkbenchTab,
+} from './components/SpicePcbWorkbenchModal';
+import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
 import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
 import { exportSvgElementToPng } from './utils/exportPng';
@@ -252,6 +257,8 @@ export function App() {
   const [learnOpen, setLearnOpen] = useState(false);
   const [partsListOpen, setPartsListOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
+  const [spicePcbOpen, setSpicePcbOpen] = useState(false);
+  const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('spice');
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -477,11 +484,15 @@ export function App() {
     setCircuitName(data.name || 'Untitled Circuit');
     setSimMode(mode);
     setActiveDomain(inferCircuitDomain(data.components, mode));
+    const firstMcu = data.components.find((c) => MCU_TYPES.has(c.type));
+    const initialSelectedId = firstMcu?.id ?? data.components[0]?.id;
     selectMixedItems({
-      compIds: data.components[0]?.id ? [data.components[0].id] : [],
+      compIds: initialSelectedId ? [initialSelectedId] : [],
       connIds: [],
       wireSegments: [],
     });
+    setHardwareTargetId(firstMcu?.id ?? null);
+    setMcuEditorCompId((prev) => (prev ? (firstMcu?.id ?? null) : null));
     setPlcEditorCompId(null);
     setScopeProbes([]);
     fs.setSelectedCadId(null);
@@ -1179,6 +1190,11 @@ export function App() {
         const currentSelected = presentRef.current.components.find((c) => c.id === selectedCompId);
         if (currentSelected && MCU_TYPES.has(currentSelected.type)) {
           setHardwareTargetId(currentSelected.id);
+        } else {
+          const firstMcu = presentRef.current.components.find((c) => MCU_TYPES.has(c.type));
+          if (firstMcu) {
+            setHardwareTargetId(firstMcu.id);
+          }
         }
       }
       const { snapshot, nextState } = enterHardwareWorkspaceContext(
@@ -1461,6 +1477,7 @@ export function App() {
       <header className="h-11 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-3 flex items-center justify-between gap-2 select-none">
         {/* Left: Brand Lockup & Active File Name */}
         <div className="flex items-center gap-2 min-w-0">
+          <RoboSimLogoIcon className="w-7 h-7 shrink-0 rounded-md shadow-sm" size={28} />
           <div className="flex flex-col leading-none shrink-0">
             <span className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] whitespace-nowrap">
               RoboSim
@@ -1655,12 +1672,30 @@ export function App() {
               title="Full-Screen Hardware IDE, Flasher & Live Experiment Workbench"
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                 viewMode === 'hardware'
-                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/50'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
             >
               <Usb className="w-3.5 h-3.5 shrink-0" />
               <span>Hardware</span>
+            </button>
+            <button
+              type="button"
+              data-testid="header-open-spice-pcb-btn"
+              onClick={() => {
+                setSpicePcbTab('spice');
+                setSpicePcbOpen(true);
+              }}
+              aria-pressed={spicePcbOpen}
+              title="Transistor-Level Analog/RF SPICE Parameter Sweeps, Monte Carlo Yield Analysis & Ultiboard Gerber PCB Layout"
+              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                spicePcbOpen
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <span>SPICE / PCB</span>
             </button>
           </div>
 
@@ -1752,6 +1787,10 @@ export function App() {
               onToggleLogs={() => setLogsOpen((o) => !o)}
               onOpenPartsList={() => setPartsListOpen(true)}
               onOpenCadModal={() => setCadModalOpen(true)}
+              onOpenSpiceWorkbench={(tab) => {
+                setSpicePcbTab(tab);
+                setSpicePcbOpen(true);
+              }}
               onExportLogs={handleExportLogs}
               onExportSvg={handleExportSVG}
               onExportPng={() => void handleExportPng()}
@@ -2006,6 +2045,9 @@ export function App() {
               onHardResetMcu={(compId) => sim.hardResetMcu(compId)}
               onUpdateHardwareRealism={handleUpdateHardwareRealism}
               onOpenSimCanvas={handleReturnFromHardware}
+              onToggleSimRunning={sim.toggleSim}
+              onLoadCircuitPreset={handleLoadPreset}
+              onOpenFullIde={(compId) => setMcuEditorCompId(compId)}
               onStatus={setStatusMsg}
             />
           ) : (
@@ -2693,6 +2735,15 @@ export function App() {
           setSelectedConnId(null);
           setViewMode((m) => (m === 'plc' || m === 'hardware' ? '2d' : m));
         }}
+      />
+      <SpicePcbWorkbenchModal
+        open={spicePcbOpen}
+        initialTab={spicePcbTab}
+        circuitName={circuitName}
+        components={components}
+        connections={connections}
+        onClose={() => setSpicePcbOpen(false)}
+        onStatus={setStatusMsg}
       />
 
       {draggingSymbol && (() => {

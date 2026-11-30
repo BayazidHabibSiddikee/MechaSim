@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=RoboSim
+GenericName=Mechatronics & Circuit Simulator
+Comment=From Simulation to Creation — Hydraulic, Pneumatic, Electronics, 3D Digital Twin & MCU Simulator
+Exec=./run.sh
+Icon=robosim
+Terminal=false
+Categories=Development;Engineering;Electronics;Robotics;Science;Education;
+Keywords=RoboSim;Hydraulic;Pneumatic;Electronics;Arduino;PLC;Multisim;Simulation;
+StartupWMClass=RoboSim

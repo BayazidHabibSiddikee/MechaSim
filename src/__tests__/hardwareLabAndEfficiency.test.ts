@@ -49,6 +49,8 @@ import {
   filterBusPackets,
 } from '../components/BusProtocolMonitor';
 import { HardwareLabView } from '../components/HardwareLabView';
+import { McuIdeDrawer } from '../components/McuIdeDrawer';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   createBusDecoderState,
   decodeWaveformBurst,
@@ -922,5 +924,65 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
     expect(html).toContain('data-testid="hardware-bottom-drawer"');
     expect(html).toContain('Serial Monitor');
     expect(html).toContain('Realism');
+  });
+
+  it('auto-links the circuit MCU and renders non-empty firmware + live LCD/OLED telemetry when opening MCU example circuits in HardwareLabView and McuIdeDrawer', () => {
+    const exampleIds = [
+      'mcu_hydraulic_lcd_press',
+      'mcu_pneumatic_oled_sorter',
+      'mcu_electro_fluid_fault_monitor',
+      'esp32_relay_hydraulic',
+      'arduino_opto_relay_lab',
+    ] as const;
+
+    for (const presetId of exampleIds) {
+      const preset = CIRCUIT_PRESETS.find((p) => p.id === presetId);
+      expect(preset).toBeDefined();
+
+      // Even when selectedMcuId is null (e.g. components[0] is a 24V DC supply),
+      // HardwareLabView must auto-link the circuit's MCU component and show its C++ code!
+      const html = renderToStaticMarkup(
+        React.createElement(HardwareLabView, {
+          components: preset!.data.components,
+          connections: preset!.data.connections,
+          simSnapshot: null,
+          simRunning: false,
+          selectedMcuId: null,
+          hardwareRealism: createDefaultHardwareRealismConfig(),
+          onSelectMcuId: () => {},
+          onUpdateComponentProperties: () => {},
+          onUploadMcuFirmware: () => {},
+          onClearMcuSerial: () => {},
+          onUpdateHardwareRealism: () => {},
+          onOpenSimCanvas: () => {},
+          onToggleSimRunning: () => {},
+          onLoadCircuitPreset: () => {},
+          onOpenFullIde: () => {},
+        })
+      );
+
+      expect(html).toContain('data-testid="hardware-linked-circuit-bar"');
+      expect(html).toContain('Linked Circuit MCU:');
+      expect(html).toContain('Run in Sim');
+      expect(html).toContain('void setup()');
+      expect(html).toContain('void loop()');
+      expect(html).toContain('min-h-[240px]');
+
+      // Verify McuIdeDrawer also renders non-empty C++ firmware for the example's MCU
+      const mcuComp = preset!.data.components.find((c) => c.type in MCU_BOARD_SPECS);
+      expect(mcuComp).toBeDefined();
+      const drawerHtml = renderToStaticMarkup(
+        React.createElement(McuIdeDrawer, {
+          component: mcuComp!,
+          simState: undefined,
+          simRunning: false,
+          onUploadFirmware: () => {},
+          onClearSerial: () => {},
+          onClose: () => {},
+        })
+      );
+      expect(drawerHtml).toContain('void setup()');
+      expect(drawerHtml).toContain('void loop()');
+    }
   });
 });

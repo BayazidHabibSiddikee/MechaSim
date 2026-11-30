@@ -5,7 +5,9 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  CircuitBoard,
   ClipboardList,
+  Coffee,
   Download,
   FileBox,
   Flame,
@@ -17,6 +19,7 @@ import {
   Puzzle,
   Save,
   Settings,
+  Sigma,
   StepForward,
   Terminal,
   Volume2,
@@ -55,12 +58,13 @@ export interface HeaderMoreMenuProps {
   onToggleLogs: () => void;
   onOpenPartsList: () => void;
   onOpenCadModal: () => void;
+  onOpenSpiceWorkbench?: (tab: 'spice' | 'montecarlo' | 'pcb') => void;
   onExportLogs: () => void;
   onExportSvg: () => void;
   onExportPng: () => void;
   onExportPrj: () => void;
   onChangeTheme: (theme: UiThemeId) => void;
-  onOpenSettings: (tab: 'ui' | 'files') => void;
+  onOpenSettings: (tab: 'ui' | 'files' | 'support') => void;
   onOpenAddons: () => void;
   enabledAddonsCount: number;
   soundEnabled: boolean;
@@ -91,6 +95,7 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
   onToggleLogs,
   onOpenPartsList,
   onOpenCadModal,
+  onOpenSpiceWorkbench,
   onExportLogs,
   onExportSvg,
   onExportPng,
@@ -284,6 +289,40 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                   <ClipboardList className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
                   <span>Parts List / BOM</span>
                 </button>
+                {onOpenSpiceWorkbench && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="more-action-spice-sweeps"
+                      onClick={() => {
+                        onOpenSpiceWorkbench('spice');
+                        onCloseMenu();
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Activity className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                        <span>SPICE Analog/RF Sweeps</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.cir</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="more-action-monte-carlo"
+                      onClick={() => {
+                        onOpenSpiceWorkbench('montecarlo');
+                        onCloseMenu();
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Sigma className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                        <span>Monte Carlo Yield Analysis</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">3σ</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -327,6 +366,23 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                   </span>
                   <span className="font-mono text-[10px] text-[var(--fs-text-4)]">3D</span>
                 </button>
+                {onOpenSpiceWorkbench && (
+                  <button
+                    type="button"
+                    data-testid="more-action-ultiboard-pcb"
+                    onClick={() => {
+                      onCloseMenu();
+                      onOpenSpiceWorkbench('pcb');
+                    }}
+                    className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="flex items-center gap-2">
+                      <CircuitBoard className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <span>Ultiboard PCB &amp; Gerber</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.gbr</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="more-action-export-logs"
@@ -498,6 +554,18 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
           >
             <Settings className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
             <span>Settings</span>
+          </button>
+          <button
+            type="button"
+            data-testid="more-action-support-user"
+            onClick={() => {
+              onCloseMenu();
+              onOpenSettings('support');
+            }}
+            className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+          >
+            <Coffee className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>Support User &amp; Report Bug</span>
           </button>
           <button
             type="button"
