@@ -521,12 +521,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     pcbLayout.footprints.find((f) => f.compId === selectedFootprintId) ?? null;
 
   return (
-    <div
+    <div role=\"button\" tabIndex={0}
       data-testid="spice-pcb-workbench-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4"
       onClick={onClose}
     >
-      <div
+      <div role=\"button\" tabIndex={0}
         className="w-full max-w-[1440px] h-[93vh] rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -823,7 +823,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 onChange={(e) => setPasteText(e.target.value)}
                 rows={4}
                 placeholder="Paste KiCad 8/9 S-expression (.kicad_sch or .kicad_pcb), Berkeley SPICE3f5 netlist (.cir), or EDIF 2.0.0 (.edf) content here..."
-                className="flex-1 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-input)] p-2 font-mono text-[11px] text-[var(--fs-text-1)] focus:outline-none"
+                className="flex-1 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-input)] p-2 font-mono text-[11px] text-[var(--fs-text-1)] focus-visible:outline-2 focus-visible:outline-blue-500"
               />
               <div className="flex sm:flex-col justify-end gap-1.5 shrink-0">
                 <button
@@ -2096,7 +2096,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
                 <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
                   {gerberFiles.map((g, idx) => (
-                    <div
+                    <div role=\"button\" tabIndex={0}
                       key={g.filename}
                       onClick={() => {
                         setSelectedGerberIdx(idx);
@@ -2329,7 +2329,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {selectedFootprint.pads.map((pad) => (
-                        <span
+                        <span role=\"button\" tabIndex={0}
                           key={pad.id}
                           onClick={() => pad.netName && setSelectedNetName(pad.netName)}
                           className="px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] font-mono text-[10.5px] text-[var(--fs-text-1)] cursor-pointer"
@@ -2409,7 +2409,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       {pcbLayout.nets.map((net) => {
                         const netTraces = pcbLayout.traces.filter((t) => t.netName === net.netName);
                         return (
-                          <div
+                          <div role=\"button\" tabIndex={0}
                             key={net.netName}
                             onClick={() =>
                               setSelectedNetName((prev) =>

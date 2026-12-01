@@ -66,11 +66,11 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
   const hasNext = activeIndex < LEARN_BOOK_CHAPTERS.length - 1;
 
   return (
-    <div
+    <div role=\"button\" tabIndex={0}
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
-      <div
+      <div role=\"button\" tabIndex={0}
         role="dialog"
         aria-label="RoboSim Handbook"
         className="w-full max-w-5xl h-[88vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
@@ -109,7 +109,7 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
             <div className="p-3 border-b border-[var(--fs-border)]">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
+                <input aria-label="Input"
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}

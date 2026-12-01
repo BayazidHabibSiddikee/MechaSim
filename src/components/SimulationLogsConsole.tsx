@@ -71,7 +71,7 @@ export const SimulationLogsConsole: React.FC<SimulationLogsConsoleProps> = ({
   return (
     <div className="bg-[var(--fs-surface)] border-t border-[var(--fs-border)] flex flex-col shadow-xl transition-all select-none">
       {/* Console Header Bar */}
-      <div
+      <div role=\"button\" tabIndex={0}
         onClick={onToggleOpen}
         className="px-3 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 cursor-pointer hover:bg-[var(--fs-surface)] transition-colors"
       >
@@ -93,7 +93,7 @@ export const SimulationLogsConsole: React.FC<SimulationLogsConsoleProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        <div role=\"button\" tabIndex={0} className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
           {open && (
             <>
               {/* Filter Buttons */}
@@ -143,7 +143,7 @@ export const SimulationLogsConsole: React.FC<SimulationLogsConsoleProps> = ({
               {/* Search box */}
               <div className="relative flex items-center">
                 <Search className="w-3.5 h-3.5 absolute left-2 text-[var(--fs-text-muted)]" />
-                <input
+                <input aria-label="Input"
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}

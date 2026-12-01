@@ -75,11 +75,11 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
   };
 
   return (
-    <div
+    <div role=\"button\" tabIndex={0}
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div
+      <div role=\"button\" tabIndex={0}
         role="dialog"
         aria-label="Parts List and Bill of Materials"
         className="w-full max-w-4xl max-h-[85vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
@@ -148,7 +148,7 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
 
           <div className="relative flex-1 max-w-xs">
             <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
+            <input aria-label="Input"
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}

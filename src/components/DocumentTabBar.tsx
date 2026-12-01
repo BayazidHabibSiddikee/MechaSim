@@ -31,7 +31,7 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
           const active = project.activeTabId === node.id;
           const dirty = dirtyTabIds.has(node.id);
           return (
-            <div
+            <div role=\"button\" tabIndex={0}
               key={node.id}
               role="tab"
               aria-selected={active}

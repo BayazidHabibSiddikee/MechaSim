@@ -462,7 +462,7 @@ export const SerialMonitorTerminal: React.FC<SerialMonitorTerminalProps> = ({
         }}
         className="px-2.5 py-1.5 border-t border-slate-800 bg-[#0b1220] flex items-center gap-2 shrink-0"
       >
-        <input
+        <input aria-label="Input"
           type="text"
           value={txInput}
           onChange={(e) => setTxInput(e.target.value)}

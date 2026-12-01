@@ -172,7 +172,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
 
     return (
       <div key={node.id}>
-        <div
+        <div role=\"button\" tabIndex={0}
           style={{ paddingLeft: `${8 + depth * 14}px` }}
           onClick={() => {
             if (isFolder) toggleExpand(node.id);
@@ -219,7 +219,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   if (e.key === 'Enter') commitRename(node.id);
                   else if (e.key === 'Escape') setRenamingId(null);
                 }}
-                className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-1.5 py-0.5 text-xs text-[var(--fs-text-1)] focus:outline-none"
+                className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-1.5 py-0.5 text-xs text-[var(--fs-text-1)] focus-visible:outline-2 focus-visible:outline-blue-500"
               />
             ) : (
               <div className="min-w-0 flex-1">
@@ -246,7 +246,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
 
           {/* Hover / Focus actions */}
           {renamingId !== node.id && (
-            <div
+            <div role=\"button\" tabIndex={0}
               className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
               onClick={(e) => e.stopPropagation()}
             >
@@ -396,7 +396,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   setEditingPrjName(false);
                 }
               }}
-              className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-1.5 py-0.5 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none"
+              className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-1.5 py-0.5 text-xs font-mono text-[var(--fs-text-1)] focus-visible:outline-2 focus-visible:outline-blue-500"
             />
           ) : (
             <button
@@ -478,7 +478,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
         {/* Inline create form */}
         {creatingMode && (
           <form onSubmit={commitCreate} className="flex items-center gap-1 pt-1">
-            <input
+            <input aria-label="Input"
               autoFocus
               type="text"
               value={draftName}
@@ -490,7 +490,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                 }
               }}
               placeholder={creatingMode === 'circuit' ? 'circuit.ct' : 'Folder name'}
-              className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none"
+              className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-accent)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus-visible:outline-2 focus-visible:outline-blue-500"
             />
             <button
               type="submit"

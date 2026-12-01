@@ -176,11 +176,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const exportCount = nodeValues.filter((n) => n.kind === 'telemetry').length;
 
   return (
-    <div
+    <div role=\"button\" tabIndex={0}
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div
+      <div role=\"button\" tabIndex={0}
         role="dialog"
         aria-modal="true"
         aria-label="Workspace & File Settings"

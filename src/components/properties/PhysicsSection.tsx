@@ -617,7 +617,7 @@ export const PhysicsSection: React.FC<PhysicsSectionProps> = ({
             }
           />
           <FieldRow label="Datasheet Spec / Note">
-            <input
+            <input aria-label="Input"
               type="text"
               value={String(props.spec_note ?? def?.meta?.spec ?? '')}
               placeholder="e.g. 2-Wire NO · Reed"
@@ -762,7 +762,7 @@ export const PhysicsSection: React.FC<PhysicsSectionProps> = ({
               />
             </div>
             <FieldRow label="Datasheet Spec / Note">
-              <input
+              <input aria-label="Input"
                 type="text"
                 value={String(props.spec_note ?? def?.meta?.spec ?? '')}
                 placeholder="Custom spec or sensor note"

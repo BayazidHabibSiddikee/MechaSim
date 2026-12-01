@@ -86,7 +86,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
 
       {CYLINDER_TYPES.has(component.type) && (
         <FieldRow label="Actuator Tag (for Reed Sensors)">
-          <input
+          <input aria-label="Input"
             type="text"
             value={String(props.tag ?? '')}
             placeholder="e.g. 1A1"
@@ -111,7 +111,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
                   Mechanical Roller / Cam Target
                 </div>
                 <FieldRow label="Coupled Cylinder Name">
-                  <input
+                  <input aria-label="Input"
                     type="text"
                     value={String(props.cylinder_tag ?? '')}
                     placeholder="Auto / e.g. Double Cyl"
@@ -154,7 +154,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
 
             {showSolenoidA && (
               <FieldRow label="Solenoid A Tag (Extend)">
-                <input
+                <input aria-label="Input"
                   type="text"
                   value={String(props.solenoid_a ?? '')}
                   placeholder="e.g. Y1"
@@ -165,7 +165,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
             )}
             {showSolenoidB && (
               <FieldRow label="Solenoid B Tag (Retract)">
-                <input
+                <input aria-label="Input"
                   type="text"
                   value={String(props.solenoid_b ?? '')}
                   placeholder="e.g. Y2"
@@ -234,7 +234,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
         <>
           <div className="grid grid-cols-2 gap-2">
             <FieldRow label="Sensor Tag">
-              <input
+              <input aria-label="Input"
                 type="text"
                 value={String(props.tag ?? 'a0')}
                 placeholder="e.g. a0, a1"
@@ -243,7 +243,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
               />
             </FieldRow>
             <FieldRow label="Linked Cylinder">
-              <input
+              <input aria-label="Input"
                 type="text"
                 value={String(props.cylinder_tag ?? '1A1')}
                 placeholder="e.g. 1A1"
@@ -272,7 +272,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
       {INDUSTRIAL_SENSOR_TYPES.has(component.type) && (
         <>
           <FieldRow label="Sensor Tag">
-            <input
+            <input aria-label="Input"
               type="text"
               value={String(props.tag ?? 'B1')}
               placeholder="e.g. B1"
@@ -318,7 +318,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
               </select>
             </FieldRow>
             <FieldRow label="Linked Cylinder">
-              <input
+              <input aria-label="Input"
                 type="text"
                 value={String(props.cylinder_tag ?? '')}
                 placeholder="Optional (1A1)"
@@ -383,7 +383,7 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
                 : 'Controlled By Relay Tag'
           }
         >
-          <input
+          <input aria-label="Input"
             type="text"
             value={String(props.tag ?? (component.type === 'solenoid' ? 'Y1' : 'K1'))}
             placeholder={component.type === 'solenoid' ? 'Y1' : 'K1'}

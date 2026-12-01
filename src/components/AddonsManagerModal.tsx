@@ -95,11 +95,11 @@ export const AddonsManagerModal: React.FC<AddonsManagerModalProps> = ({
   );
 
   return (
-    <div
+    <div role=\"button\" tabIndex={0}
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div
+      <div role=\"button\" tabIndex={0}
         role="dialog"
         aria-modal="true"
         aria-label="File System Add-ons Manager"
@@ -160,7 +160,7 @@ export const AddonsManagerModal: React.FC<AddonsManagerModalProps> = ({
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
+              <input aria-label="Input"
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}

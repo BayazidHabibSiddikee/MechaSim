@@ -701,7 +701,7 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
                   setUploadTarget(next);
                   setSerialSource(next);
                 }}
-                className="bg-transparent text-xs font-mono text-cyan-300 focus:outline-none cursor-pointer pr-1"
+                className="bg-transparent text-xs font-mono text-cyan-300 focus-visible:outline-2 focus-visible:outline-blue-500 cursor-pointer pr-1"
               >
                 <option value="sim" className="bg-[#161B24] text-slate-100">
                   Sim: {component.name} ({spec.architecture})
@@ -716,7 +716,7 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
                 aria-label="Serial Baud Rate"
                 value={targetBaud}
                 onChange={(e) => setTargetBaud(Number(e.target.value))}
-                className="hidden sm:inline bg-transparent text-[11px] font-mono tabular-nums text-slate-300 focus:outline-none cursor-pointer"
+                className="hidden sm:inline bg-transparent text-[11px] font-mono tabular-nums text-slate-300 focus-visible:outline-2 focus-visible:outline-blue-500 cursor-pointer"
               >
                 <option value={9600} className="bg-[#161B24]">9600 baud</option>
                 <option value={57600} className="bg-[#161B24]">57600 baud</option>

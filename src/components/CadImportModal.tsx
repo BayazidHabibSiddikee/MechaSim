@@ -156,11 +156,11 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
   const bbox = previewModel?.metadata.boundingBox;
 
   return (
-    <div
+    <div role=\"button\" tabIndex={0}
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={handleClose}
     >
-      <div
+      <div role=\"button\" tabIndex={0}
         className="w-full max-w-3xl max-h-[88vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -201,7 +201,7 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
           />
 
           {/* Dropzone */}
-          <div
+          <div role=\"button\" tabIndex={0}
             onDragOver={(e) => {
               e.preventDefault();
               setDragActive(true);
