@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeConnectionVisualProfile,
-  computePolylineFlowMarkers,
   getPolylineMidpoint,
   interpolateHexColor,
 } from '../utils/wireVisuals';
@@ -42,7 +41,6 @@ describe('wireVisuals', () => {
     expect(idle.shouldAnimateFlow).toBe(false);
     expect(idle.shouldPulseAura).toBe(false);
     expect(idle.telemetryText).toBeNull();
-    expect(idle.currentBadgeText).toBeNull();
 
     const selectedIdle = computeConnectionVisualProfile(undefined, { selected: true });
     expect(selectedIdle.baseStroke).toBe('#0284C7');
@@ -69,8 +67,6 @@ describe('wireVisuals', () => {
     expect(highP.stateKey).toBe('fluid_high');
     expect(lowP.stateKey).toBe('fluid_pressurized');
     expect(highP.telemetryText).toBe('145.0 bar · 36.0 L/min');
-    expect(highP.currentBadgeText).toBe('36.0 L/m');
-    expect(highP.electronPacketColor).toBe('#F0F9FF');
   });
 
   it('scales pneumatic pressures against 8 bar and flags overpressure alerts', () => {
@@ -105,23 +101,15 @@ describe('wireVisuals', () => {
     expect(drain.baseStroke).toBe('#0D9488');
     expect(drain.shouldAnimateFlow).toBe(true);
     expect(drain.shouldPulseAura).toBe(false);
-    expect(drain.currentBadgeText).toBe('18.0 L/m');
   });
 
-  it('scales electrical wire color, thickness, pulse, electron packet stream, and current badge across load levels', () => {
+  it('scales electrical wire color, thickness, pulse, and current dash speed across load levels', () => {
     const standby = computeConnectionVisualProfile({
       domain: 'electrical',
       pressureBar: 0,
       energized: true,
       flowing: false,
       currentA: 0,
-    });
-    const smallLoad = computeConnectionVisualProfile({
-      domain: 'electrical',
-      pressureBar: 0,
-      energized: true,
-      flowing: true,
-      currentA: 0.042,
     });
     const normalLoad = computeConnectionVisualProfile({
       domain: 'electrical',
@@ -149,11 +137,8 @@ describe('wireVisuals', () => {
     expect(standby.shouldAnimateFlow).toBe(false);
     expect(standby.shouldPulseAura).toBe(true);
 
-    expect(smallLoad.currentBadgeText).toBe('42 mA');
     expect(normalLoad.stateKey).toBe('electrical_flowing');
     expect(normalLoad.shouldAnimateFlow).toBe(true);
-    expect(normalLoad.currentBadgeText).toBe('0.45 A');
-    expect(normalLoad.electronPacketColor).toBe('#FFFFFF');
 
     expect(heavyLoad.category).toBe('electrical_heavy');
     expect(heavyLoad.stateKey).toBe('electrical_heavy');
@@ -166,7 +151,6 @@ describe('wireVisuals', () => {
     expect(surge.stateKey).toBe('electrical_surge');
     expect(surge.baseStroke).toBe('#DC2626');
     expect(surge.telemetryText).toBe('24V · 4.20 A');
-    expect(surge.currentBadgeText).toBe('4.20 A');
   });
 
   it('supports digital HIGH/LOW logic wire state transitions', () => {
@@ -193,19 +177,5 @@ describe('wireVisuals', () => {
     expect(high.shouldAnimateFlow).toBe(true);
     expect(high.shouldPulseAura).toBe(true);
     expect(high.telemetryText).toBe('LOGIC HIGH (24V)');
-    expect(high.currentBadgeText).toBe('HIGH');
-  });
-
-  it('computes evenly spaced directional flow chevron markers along polylines', () => {
-    expect(computePolylineFlowMarkers([{ x: 0, y: 0 }, { x: 20, y: 0 }])).toEqual([]);
-    const markers = computePolylineFlowMarkers([
-      { x: 0, y: 0 },
-      { x: 200, y: 0 },
-      { x: 200, y: 200 },
-    ], 4);
-    expect(markers.length).toBeGreaterThanOrEqual(2);
-    expect(markers[0].angle).toBeCloseTo(0, 2);
-    expect(markers[markers.length - 1].angle).toBeCloseTo(90, 2);
   });
 });
-

@@ -222,31 +222,54 @@ export function extractAnalogParametersFromCircuit(
   for (const c of components) {
     const t = c.type;
     const p = c.properties ?? {};
-    if (t === 'dc_supply' || t === 'battery' || t === 'ac_source' || t === 'function_generator') {
+    if (
+      t === 'dc_supply' ||
+      t === 'battery' ||
+      t === 'ac_source' ||
+      t === 'function_generator' ||
+      t === 'rail_24v'
+    ) {
       sourceCount += 1;
-      const v = Number(p.voltage ?? p.amplitude ?? 12);
+      const defaultV = t === 'rail_24v' ? 24 : 12;
+      const v = Number(p.voltage ?? p.voltage_rms ?? p.amplitude_v ?? p.amplitude ?? defaultV);
       if (Number.isFinite(v) && v > 0) supplyVoltageV = v;
-    } else if (t === 'resistor' || t === 'potentiometer') {
+    } else if (t === 'resistor' || t === 'potentiometer' || t === 'thermistor' || t === 'ldr') {
       passiveCount += 1;
-      const r = Number(p.resistance ?? 1000);
+      const r = Number(p.resistance_ohm ?? p.resistance ?? 1000);
       if (Number.isFinite(r) && r > 0) baseResistanceOhm = r;
-    } else if (t === 'capacitor') {
+    } else if (t === 'capacitor' || t === 'cap_electrolytic') {
       passiveCount += 1;
-      const cap = Number(p.capacitance ?? 1);
+      const cap = Number(p.capacitance_uf ?? p.capacitance ?? 1);
       if (Number.isFinite(cap) && cap > 0) baseCapacitanceUf = cap;
     } else if (t === 'inductor') {
       passiveCount += 1;
-      const ind = Number(p.inductance ?? 10);
+      const ind = Number(p.inductance_mh ?? p.inductance ?? 10);
       if (Number.isFinite(ind) && ind > 0) baseInductanceMh = ind;
-    } else if (t === 'npn_transistor' || t === 'pnp_transistor') {
+    } else if (
+      t === 'npn_transistor' ||
+      t === 'pnp_transistor' ||
+      t === 'bjt_npn' ||
+      t === 'bjt_pnp'
+    ) {
       transistorCount += 1;
       const beta = Number(p.beta ?? p.hfe ?? 180);
       if (Number.isFinite(beta) && beta > 10) bjtBeta = beta;
-    } else if (t === 'nmos_transistor' || t === 'pmos_transistor') {
+    } else if (
+      t === 'nmos_transistor' ||
+      t === 'pmos_transistor' ||
+      t === 'nmos_fet' ||
+      t === 'pmos_fet' ||
+      t === 'igbt'
+    ) {
       transistorCount += 1;
-      const vth = Number(p.vth ?? p.threshold_voltage ?? 1.8);
+      const vth = Number(p.vth ?? p.vgs_th ?? p.threshold_voltage ?? 1.8);
       if (Number.isFinite(vth) && vth > 0.2) mosfetVthV = vth;
-    } else if (t === 'op_amp') {
+    } else if (
+      t === 'op_amp' ||
+      t === 'opamp_lm358' ||
+      t === 'opamp_741' ||
+      t === 'comparator_lm393'
+    ) {
       transistorCount += 1;
     }
   }
@@ -292,19 +315,71 @@ export function generateSpiceNetlist(
     `* --- Component Netlist (${components.length} components, ${connections.length} nets) ---`,
   ];
 
-  // Build simple node numbers per component port from connections
-  const portToNode = new Map<string, string>();
-  connections.forEach((conn, idx) => {
-    const netName = `N${String(idx + 1).padStart(3, '0')}`;
+  // True disjoint-set Union-Find across all wired ports
+  const ufParent = new Map<string, string>();
+  const ufFind = (k: string): string => {
+    const p = ufParent.get(k);
+    if (!p || p === k) {
+      ufParent.set(k, k);
+      return k;
+    }
+    const r = ufFind(p);
+    ufParent.set(k, r);
+    return r;
+  };
+  const ufUnion = (a: string, b: string) => {
+    const ra = ufFind(a);
+    const rb = ufFind(b);
+    if (ra !== rb) ufParent.set(rb, ra);
+  };
+
+  for (const conn of connections) {
     const kFrom = `${conn.from_component}:${conn.from_port}`;
     const kTo = `${conn.to_component}:${conn.to_port}`;
-    const existing = portToNode.get(kFrom) ?? portToNode.get(kTo) ?? netName;
-    portToNode.set(kFrom, existing);
-    portToNode.set(kTo, existing);
-  });
+    ufUnion(kFrom, kTo);
+  }
 
-  const nodeOf = (compId: string, port: string, fallback: string) =>
-    portToNode.get(`${compId}:${port}`) ?? fallback;
+  // Identify ground / 0V reference roots so any connected net resolves to SPICE node '0'
+  const groundRoots = new Set<string>();
+  const compById = new Map(components.map((c) => [c.id, c]));
+  for (const key of ufParent.keys()) {
+    const sepIdx = key.indexOf(':');
+    const compId = key.slice(0, sepIdx);
+    const port = key.slice(sepIdx + 1).toUpperCase();
+    const comp = compById.get(compId);
+    if (
+      comp &&
+      (comp.type === 'ground' ||
+        comp.type === 'rail_0v' ||
+        ((comp.type === 'dc_supply' || comp.type === 'battery' || comp.type === 'function_generator') &&
+          (port === '-' || port === 'NEG' || port === 'GND')) ||
+        (comp.type === 'ac_source' && port === 'N'))
+    ) {
+      groundRoots.add(ufFind(key));
+    }
+  }
+
+  const rootToNode = new Map<string, string>();
+  let nextNetId = 1;
+  for (const key of ufParent.keys()) {
+    const root = ufFind(key);
+    if (rootToNode.has(root)) continue;
+    if (groundRoots.has(root)) {
+      rootToNode.set(root, '0');
+    } else {
+      rootToNode.set(root, `N${String(nextNetId++).padStart(3, '0')}`);
+    }
+  }
+
+  const nodeOfAny = (compId: string, candidatePorts: string[], fallback: string): string => {
+    for (const port of candidatePorts) {
+      const k = `${compId}:${port}`;
+      if (ufParent.has(k)) {
+        return rootToNode.get(ufFind(k)) ?? fallback;
+      }
+    }
+    return fallback;
+  };
 
   let hasExplicitSpiceDevices = false;
 
@@ -316,65 +391,107 @@ export function generateSpiceNetlist(
       case 'battery': {
         hasExplicitSpiceDevices = true;
         const v = Number(p.voltage ?? 12);
-        lines.push(`V${num} ${nodeOf(c.id, 'pos', 'VCC')} 0 DC ${v}`);
+        lines.push(
+          `V${num} ${nodeOfAny(c.id, ['+', 'pos', 'V+', 'OUT'], 'VCC')} ${nodeOfAny(c.id, ['-', 'neg', 'GND'], '0')} DC ${v}`
+        );
+        break;
+      }
+      case 'rail_24v': {
+        hasExplicitSpiceDevices = true;
+        const v = Number(p.voltage ?? 24);
+        lines.push(`V_RAIL${num} ${nodeOfAny(c.id, ['T1', '+', 'OUT'], 'VCC')} 0 DC ${v}`);
         break;
       }
       case 'ac_source':
       case 'function_generator': {
         hasExplicitSpiceDevices = true;
-        const amp = Number(p.amplitude ?? p.voltage ?? 5);
-        const freq = Number(p.frequency ?? 1000);
-        lines.push(`V_AC${num} ${nodeOf(c.id, 'pos', 'VIN')} 0 AC 1 SIN(0 ${amp} ${freq})`);
+        const amp = Number(p.amplitude_v ?? p.amplitude ?? p.voltage_rms ?? p.voltage ?? 5);
+        const freq = Number(p.freq_hz ?? p.frequency_hz ?? p.frequency ?? 1000);
+        lines.push(
+          `V_AC${num} ${nodeOfAny(c.id, ['+', 'L', 'pos', 'OUT'], 'VIN')} ${nodeOfAny(c.id, ['-', 'N', 'neg', 'GND'], '0')} AC 1 SIN(0 ${amp} ${freq})`
+        );
         break;
       }
       case 'resistor':
-      case 'potentiometer': {
+      case 'potentiometer':
+      case 'thermistor':
+      case 'ldr': {
         hasExplicitSpiceDevices = true;
-        const r = Number(p.resistance ?? 1000);
-        lines.push(`R${num} ${nodeOf(c.id, 'p1', 'VIN')} ${nodeOf(c.id, 'p2', 'VOUT')} ${r}`);
+        const r = Number(p.resistance_ohm ?? p.resistance ?? 1000);
+        lines.push(
+          `R${num} ${nodeOfAny(c.id, ['1', 'p1', 'A', 'IN'], 'VIN')} ${nodeOfAny(c.id, ['2', 'p2', 'B', 'OUT', 'W'], 'VOUT')} ${r}`
+        );
         break;
       }
-      case 'capacitor': {
+      case 'capacitor':
+      case 'cap_electrolytic': {
         hasExplicitSpiceDevices = true;
-        const capUf = Number(p.capacitance ?? 1);
-        lines.push(`C${num} ${nodeOf(c.id, 'p1', 'VOUT')} ${nodeOf(c.id, 'p2', '0')} ${capUf}u`);
+        const capUf = Number(p.capacitance_uf ?? p.capacitance ?? 1);
+        lines.push(
+          `C${num} ${nodeOfAny(c.id, ['+', '1', 'p1'], 'VOUT')} ${nodeOfAny(c.id, ['-', '2', 'p2'], '0')} ${capUf}u`
+        );
         break;
       }
       case 'inductor': {
         hasExplicitSpiceDevices = true;
-        const indMh = Number(p.inductance ?? 10);
-        lines.push(`L${num} ${nodeOf(c.id, 'p1', 'VIN')} ${nodeOf(c.id, 'p2', 'VOUT')} ${indMh}m`);
+        const indMh = Number(p.inductance_mh ?? p.inductance ?? 10);
+        lines.push(
+          `L${num} ${nodeOfAny(c.id, ['1', 'p1'], 'VIN')} ${nodeOfAny(c.id, ['2', 'p2'], 'VOUT')} ${indMh}m`
+        );
+        break;
+      }
+      case 'solenoid': {
+        hasExplicitSpiceDevices = true;
+        const nA = nodeOfAny(c.id, ['A1', '1', 'p1'], 'VIN');
+        const nB = nodeOfAny(c.id, ['A2', '2', 'p2'], '0');
+        const nMid = `N_SOL${num}`;
+        const rCoil = Number(p.resistance_ohm ?? p.coil_resistance ?? 120);
+        lines.push(`R_SOL${num} ${nA} ${nMid} ${rCoil}`);
+        lines.push(`L_SOL${num} ${nMid} ${nB} 100m`);
         break;
       }
       case 'npn_transistor':
-      case 'pnp_transistor': {
+      case 'pnp_transistor':
+      case 'bjt_npn':
+      case 'bjt_pnp': {
         hasExplicitSpiceDevices = true;
-        const model = c.type === 'pnp_transistor' ? 'QMOD_PNP' : 'QMOD_NPN';
+        const model =
+          c.type === 'pnp_transistor' || c.type === 'bjt_pnp' ? 'QMOD_PNP' : 'QMOD_NPN';
         lines.push(
-          `Q${num} ${nodeOf(c.id, 'C', 'VOUT')} ${nodeOf(c.id, 'B', 'VIN')} ${nodeOf(c.id, 'E', '0')} ${model}`
+          `Q${num} ${nodeOfAny(c.id, ['C'], 'VOUT')} ${nodeOfAny(c.id, ['B'], 'VIN')} ${nodeOfAny(c.id, ['E'], '0')} ${model}`
         );
         break;
       }
       case 'nmos_transistor':
-      case 'pmos_transistor': {
+      case 'pmos_transistor':
+      case 'nmos_fet':
+      case 'pmos_fet': {
         hasExplicitSpiceDevices = true;
-        const model = c.type === 'pmos_transistor' ? 'MMOD_PMOS' : 'MMOD_NMOS';
+        const model =
+          c.type === 'pmos_transistor' || c.type === 'pmos_fet' ? 'MMOD_PMOS' : 'MMOD_NMOS';
         lines.push(
-          `M${num} ${nodeOf(c.id, 'D', 'VOUT')} ${nodeOf(c.id, 'G', 'VIN')} ${nodeOf(c.id, 'S', '0')} 0 ${model} W=100u L=1u`
+          `M${num} ${nodeOfAny(c.id, ['D'], 'VOUT')} ${nodeOfAny(c.id, ['G'], 'VIN')} ${nodeOfAny(c.id, ['S'], '0')} 0 ${model} W=100u L=1u`
         );
         break;
       }
       case 'diode':
       case 'zener_diode':
+      case 'schottky_diode':
+      case 'ideal_diode':
       case 'led_indicator': {
         hasExplicitSpiceDevices = true;
-        lines.push(`D${num} ${nodeOf(c.id, 'A', 'VIN')} ${nodeOf(c.id, 'K', '0')} DMOD_1N4148`);
+        lines.push(
+          `D${num} ${nodeOfAny(c.id, ['A', '+', '1'], 'VIN')} ${nodeOfAny(c.id, ['K', '-', '2'], '0')} DMOD_1N4148`
+        );
         break;
       }
-      case 'op_amp': {
+      case 'op_amp':
+      case 'opamp_lm358':
+      case 'opamp_741':
+      case 'comparator_lm393': {
         hasExplicitSpiceDevices = true;
         lines.push(
-          `E_OP${num} ${nodeOf(c.id, 'OUT', 'VOUT')} 0 ${nodeOf(c.id, 'IN+', 'VIN')} ${nodeOf(c.id, 'IN-', 'VFB')} 1e5`
+          `E_OP${num} ${nodeOfAny(c.id, ['OUT', 'Y'], 'VOUT')} 0 ${nodeOfAny(c.id, ['IN+', '+'], 'VIN')} ${nodeOfAny(c.id, ['IN-', '-'], 'VFB')} 1e5`
         );
         break;
       }

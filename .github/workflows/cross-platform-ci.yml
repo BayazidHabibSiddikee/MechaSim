@@ -1,0 +1,37 @@
+name: Cross-Platform Compatibility (Windows, Linux, Apple)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  cross-platform-verify:
+    name: Build & Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: TypeScript type check
+        run: npm run lint
+
+      - name: Run physics & UI test suite
+        run: npm test
+
+      - name: Build cross-platform bundle
+        run: npm run build

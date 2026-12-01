@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FluidSim Studio",
+  "version": "1.0.0",
+  "identifier": "io.github.bayazidhabibsiddikee.fluidsim",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "FluidSim Studio — Mechatronics & Circuit Digital Twin",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1024,
+        "minHeight": 680,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "../icons/fluidsim-rounded.png",
+      "../icons/fluidsim.png",
+      "../icons/fluidsim.ico"
+    ],
+    "category": "Education",
+    "shortDescription": "Cross-platform hydraulic, pneumatic, electrical, MCU & 3D simulator",
+    "longDescription": "FluidSim Studio unifies ISO 1219 hydraulic and pneumatic simulation, electrical circuits, IEC 61131-3 PLC ladder logic, Arduino/ESP32/STM32 firmware execution, and a live 3D Digital Twin across Linux, Windows, and macOS.",
+    "linux": {
+      "deb": {
+        "depends": []
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "10.15"
+    }
+  }
+}

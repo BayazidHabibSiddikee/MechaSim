@@ -24,7 +24,7 @@ export class PLCEngine {
   private readonly inputCount: number;
   private readonly outputCount: number;
 
-  constructor(inputCount = 16, outputCount = 16) {
+  constructor(inputCount = 8, outputCount = 8) {
     this.inputCount = inputCount;
     this.outputCount = outputCount;
     this.memory = this.createEmptyMemory();
@@ -40,9 +40,9 @@ export class PLCEngine {
     const I: Record<string, boolean> = {};
     const Q: Record<string, boolean> = {};
     const M: Record<string, boolean> = {};
-    for (let i = 0; i < this.inputCount; i++) I[`I${Math.floor(i / 8)}.${i % 8}`] = false;
-    for (let i = 0; i < this.outputCount; i++) Q[`Q${Math.floor(i / 8)}.${i % 8}`] = false;
-    for (let i = 0; i < 16; i++) M[`M${Math.floor(i / 8)}.${i % 8}`] = false;
+    for (let i = 0; i < this.inputCount; i++) I[`I0.${i}`] = false;
+    for (let i = 0; i < this.outputCount; i++) Q[`Q0.${i}`] = false;
+    for (let i = 0; i < 8; i++) M[`M0.${i}`] = false;
     return { I, Q, M, T: {}, C: {}, edges: {} };
   }
 

@@ -513,12 +513,4 @@ describe('WorldPortAnchorTracker (src/components/digitalTwin/DigitalTwinView.tsx
     expect(Math.abs(CAMERA_PRESETS.front.pos[0])).toBeLessThan(1e-4);
     expect(CAMERA_PRESETS.top.pos[1]).toBeGreaterThan(10);
   });
-
-  it('omits glowing statusLedMat on NC buttons and NC relay contacts in 3D assemblies', () => {
-    const mats = createHeadlessMaterials();
-    for (const ncType of ['switch_push_nc', 'estop_nc', 'relay_contact_nc'] as const) {
-      const rig = buildComponentAssembly3D(makeComp(`nc_${ncType}`, ncType), 0, 0, mats);
-      expect(rig.statusLedMat, `${ncType} should not expose a glowing statusLedMat`).toBeUndefined();
-    }
-  });
 });

@@ -141,6 +141,26 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       }
     }
 
+    let groupId: string | undefined;
+    if (item.groupId !== undefined) {
+      if (typeof item.groupId !== 'string' || item.groupId.trim().length === 0) {
+        errors.push(`${prefix} ("${id}").groupId must be a non-empty string`);
+        return;
+      }
+      groupId = item.groupId.trim();
+    }
+
+    let groupName: string | undefined;
+    if (item.groupName !== undefined) {
+      if (typeof item.groupName !== 'string') {
+        errors.push(`${prefix} ("${id}").groupName must be a string`);
+        return;
+      }
+      if (item.groupName.trim().length > 0) {
+        groupName = item.groupName.trim();
+      }
+    }
+
     const comp: CircuitComponent = {
       id,
       type,
@@ -151,6 +171,8 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       height: item.height,
       rotation,
       properties,
+      ...(groupId ? { groupId } : {}),
+      ...(groupName ? { groupName } : {}),
     };
 
     components.push(comp);
@@ -256,14 +278,6 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       errors.push(`${prefix}.color must be a valid hex color string (e.g. "#ef4444")`);
       return;
     }
-    let zIndex: number | undefined;
-    if (item.zIndex !== undefined) {
-      if (typeof item.zIndex !== 'number' || !Number.isFinite(item.zIndex)) {
-        errors.push(`${prefix}.zIndex must be a finite number`);
-        return;
-      }
-      zIndex = item.zIndex;
-    }
 
     connIds.add(id);
     const parsedConn: CircuitConnection = {
@@ -278,7 +292,6 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
     if (from_junction) parsedConn.from_junction = from_junction;
     if (to_junction) parsedConn.to_junction = to_junction;
     if (parsedColor) parsedConn.color = parsedColor;
-    if (zIndex !== undefined && zIndex !== 0) parsedConn.zIndex = zIndex;
     connections.push(parsedConn);
   });
 

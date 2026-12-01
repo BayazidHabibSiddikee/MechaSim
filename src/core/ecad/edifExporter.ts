@@ -99,24 +99,22 @@ function rotationToEdifOrientation(deg: number): EdifOrientation {
   return 'R0';
 }
 
-/** Procedural 8/16-DI / 8/16-DO PLC block aligned strictly to 100-mil (10-unit) pin spacing */
-function buildPlcEdifSymbol(ioCount: 8 | 16 = 8): EdifSymbolDef {
+/** Procedural 8-DI / 8-DO PLC block aligned strictly to 100-mil (10-unit) pin spacing */
+function buildPlcEdifSymbol(): EdifSymbolDef {
   const pins: EdifPinDef[] = [];
   const halfW = 40; // 400 mil half-width
-  const topY = ioCount === 16 ? 90 : 50;
+  const topY = 50; // 500 mil half-height
 
   pins.push(
     { portId: '24V', name: 'P24V', x: 0, y: topY + 10, bodyX: 0, bodyY: topY, direction: 'INOUT' },
     { portId: '0V', name: 'P0V', x: 0, y: -topY - 10, bodyX: 0, bodyY: -topY, direction: 'INOUT' }
   );
 
-  for (let i = 0; i < ioCount; i++) {
+  for (let i = 0; i < 8; i++) {
     const y = topY - 10 - i * 10;
-    const byte = Math.floor(i / 8);
-    const bit = i % 8;
     pins.push({
-      portId: `I${byte}.${bit}`,
-      name: `I${byte}.${bit}`,
+      portId: `I0.${i}`,
+      name: `I0.${i}`,
       x: -halfW - 10,
       y,
       bodyX: -halfW,
@@ -124,8 +122,8 @@ function buildPlcEdifSymbol(ioCount: 8 | 16 = 8): EdifSymbolDef {
       direction: 'INPUT',
     });
     pins.push({
-      portId: `Q${byte}.${bit}`,
-      name: `Q${byte}.${bit}`,
+      portId: `Q0.${i}`,
+      name: `Q0.${i}`,
       x: halfW + 10,
       y,
       bodyX: halfW,
@@ -135,7 +133,7 @@ function buildPlcEdifSymbol(ioCount: 8 | 16 = 8): EdifSymbolDef {
   }
 
   return {
-    cellName: ioCount === 16 ? 'PLC_16I16O' : 'PLC_8I8O',
+    cellName: 'PLC_8I8O',
     refPrefix: 'PLC',
     bounds: [-halfW, -topY, halfW, topY],
     graphicsSExpr: `(figure SYMBOL (rectangle (pt ${-halfW} ${-topY}) (pt ${halfW} ${topY})))`,
@@ -338,8 +336,7 @@ export const EDIF_SYMBOLS: Record<string, EdifSymbolDef> = {
       { portId: 'S', name: 'S', x: 10, y: -20, bodyX: 10, bodyY: -10, direction: 'INOUT' },
     ],
   },
-  plc_8i8o: buildPlcEdifSymbol(8),
-  plc_16i16o: buildPlcEdifSymbol(16),
+  plc_8i8o: buildPlcEdifSymbol(),
 };
 
 /** Procedurally creates a 100-mil-aligned EDIF cell for any remaining electrical catalog part */
@@ -649,7 +646,6 @@ const EDIF_CELL_TO_ROBOSIM: Record<string, string> = {
   NPN_BJT: 'npn_transistor',
   NMOS_FET: 'nmos_fet',
   PLC_8I8O: 'plc_8i8o',
-  PLC_16I16O: 'plc_16i16o',
 };
 
 function extractEdifIdentifier(node: SExprNode | undefined): string {

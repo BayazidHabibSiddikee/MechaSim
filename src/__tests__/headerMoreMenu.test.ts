@@ -90,6 +90,8 @@ describe('Simplified Header & Categorized "..." Sub-Menus', () => {
     expect(html).toContain('Import &amp; Export');
     expect(html).toContain('data-testid="more-submenu-workspace-btn"');
     expect(html).toContain('Workspace &amp; Add-ons');
+    expect(html).toContain('data-testid="more-action-share-link"');
+    expect(html).toContain('Share Circuit Link');
     expect(html).toContain('Settings');
     expect(html).toContain('Learn Handbook');
     expect(html).toContain('Help &amp; Shortcuts');
@@ -131,5 +133,34 @@ describe('Simplified Header & Categorized "..." Sub-Menus', () => {
     expect(wsHtml).toContain('File &amp; Auto-Save Settings');
     expect(wsHtml).toContain('Add-ons Manager');
     expect(wsHtml).toContain('Sound Effects');
+  });
+
+  it('encodes, builds, extracts, decodes, and schema-validates shareable circuit links', async () => {
+    const { CIRCUIT_PRESETS } = await import('../presets/circuits');
+    const {
+      buildShareableCircuitUrl,
+      decodeCircuitFromShareParam,
+      extractShareParamFromUrl,
+    } = await import('../utils/circuitShareLink');
+
+    const sample = CIRCUIT_PRESETS[0].data;
+    const url = buildShareableCircuitUrl(sample, 'https://fluidsim.example/app');
+    expect(url.startsWith('https://fluidsim.example/app#circuit=z1.')).toBe(true);
+
+    const token = extractShareParamFromUrl(url);
+    expect(token).toBeTruthy();
+
+    const decoded = decodeCircuitFromShareParam(token!);
+    expect(decoded.ok).toBe(true);
+    if (decoded.ok) {
+      expect(decoded.data.name).toBe(sample.name);
+      expect(decoded.data.mode).toBe(sample.mode);
+      expect(decoded.data.components.length).toBe(sample.components.length);
+      expect(decoded.data.connections.length).toBe(sample.connections.length);
+    }
+
+    // Rejects invalid / corrupted tokens cleanly
+    const bad = decodeCircuitFromShareParam('z1.not_valid_compressed_data');
+    expect(bad.ok).toBe(false);
   });
 });

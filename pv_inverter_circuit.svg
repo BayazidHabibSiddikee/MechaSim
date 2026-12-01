@@ -1,0 +1,57 @@
+<svg width="800" height="600" xmlns="http://www.w3.org/2000/svg"></svg><defs><marker markerWidth="10" markerHeight="10" refX="0" refY="3" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L0,6 L9,3 z" fill="#000"/></marker></defs>
+<line x1="50" y1="30" x2="150" y2="30" stroke="#000" stroke-width="1"/>
+<circle cx="140" cy="30" r="8" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="140" y="45" text-anchor="middle" class="label">Cdc</text>
+<g transform="translate(50,30)"><line x1="0" y1="0" x2="0" y2="50" stroke="#000" stroke-width="2"/><text x="0" y="65" class="label">Vdc</text></g>
+<g transform="translate(200,20)"><use xlink:href="#switch" width="20" height="6"/><text x="10" y="-5" class="label">Q1</text></g>
+<g transform="translate(200,70)"><use xlink:href="#switch" width="20" height="6" transform="rotate(180)"/><text x="10" y="-5" class="label">Q4</text></g>
+<g transform="translate(400,20)"><use xlink:href="#switch" width="20" height="6"/><text x="10" y="-5" class="label">Q3</text></g>
+<g transform="translate(400,70)"><use xlink:href="#switch" width="20" height="6" transform="rotate(180)"/><text x="10" y="-5" class="label">Q2</text></g>
+<g transform="translate(180,15)"><use xlink:href="#diode" width="25" height="10"/><text x="5" y="15" class="label">D1</text></g>
+<g transform="translate(180,75)"><use xlink:href="#diode" width="25" height="10" transform="rotate(180)"/><text x="5" y="15" class="label">D4</text></g>
+<g transform="translate(380,15)"><use xlink:href="#diode" width="25" height="10"/><text x="5" y="15" class="label">D3</text></g>
+<g transform="translate(380,75)"><use xlink:href="#diode" width="25" height="10" transform="rotate(180)"/><text x="5" y="15" class="label">D2</text></g>
+<line x1="50" y1="30" x2="150" y2="30" stroke="#000" stroke-width="1"/>
+<circle cx="140" cy="30" r="8" fill="#fff" stroke="#000" stroke-width="1"/>
+<text x="140" y="45" text-anchor="middle" class="label">Cdc</text>
+<line x1="400" y1="40" x2="500" y2="40" stroke="#000" stroke-width="2"/>
+<line x1="400" y1="60" x2="500" y2="60" stroke="#000" stroke-width="2"/>
+<path d="M500 L600 40" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="550" y="25" class="label">Lf = 2 mH</text>
+<line x1="560" y1="0" x2="560" y2="80" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="580" y="5" class="label">Cf = 12.67 µF</text>
+<line x1="560" y1="80" x2="560" y2="120" stroke="#000" stroke-width="2"/>
+<circle cx="560" cy="100" r="6" fill="#f00"/>
+<text x="560" y="135" text-anchor="middle" class="label">Vo</text>
+<line x1="560" y1="130" x2="720" y2="130" stroke="#000" stroke-width="2"/>
+<rect x="700" y="110" width="40" height="30" fill="#f5f5f5" stroke="#000" stroke-width="1"/>
+<text x="720" y="120" class="label">Ra = 26.45 Ω</text>
+<text x="720" y="135" class="label">Load A</text>
+<line x1="560" y1="180" x2="720" y2="180" stroke="#000" stroke-width="2"/>
+<rect x="620" y="155" width="30" height="20" fill="#f5f5f5" stroke="#000" stroke-width="1"/>
+<text x="635" y="165" class="label">Rb = 20 Ω</text>
+<path d="M635 L635 30 M635 L665 30 M665 L665 60 M635 L635 60" stroke="#000" stroke-width="2"/>
+<text x="720" y="175" class="label">Lb = 35 mH</text>
+<text x="720" y="190" class="label">Load B</text>
+<line x1="720" y1="200" x2="100" y2="200" stroke="#000" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="80" y="215" class="label">Ground (DC-)</text>
+<line x1="30" y1="10" x2="50" y2="10" stroke="#000" stroke-width="2"/>
+<line x1="50" y1="10" x2="50" y2="30" stroke="#000" stroke-width="1"/>
+<line x1="50" y1="30" x2="70" y2="30" stroke="#000" stroke-width="1"/>
+<line x1="70" y1="30" x2="70" y2="50" stroke="#000" stroke-width="1"/>
+<text x="40" y="55" class="label">Vdc Bus</text>
+<line x1="550" y1="80" x2="580" y2="80" stroke="#000" stroke-width="1" stroke-dasharray="5,3"/>
+<line x1="580" y1="80" x2="580" y2="100" stroke="#000" stroke-width="1"/>
+<line x1="580" y1="100" x2="560" y2="100" stroke="#000" stroke-width="1"/>
+<text x="570" y="95" class="label">Vo</text>
+<g transform="translate(200,85)"><text x="0" y="0" class="label">g1(Q1)</text></g>
+<g transform="translate(400,85)"><text x="0" y="0" class="label">g3(Q3)</text></g>
+<g transform="translate(10,550)"><rect x="0" y="0" width="200" height="80" fill="#f0f0f0" stroke="#000" stroke-width="1"/>
+<text x="10" y="20" class="title">PV Inverter System</text>
+<text x="10" y="40" class="label">Full-bridge VSI (Q1-Q4)</text>
+<text x="10" y="55" class="label">LC Filter (Lf=2mH, Cf=12.67µF)</text>
+<text x="10" y="65" class="label">Load A: Ra=26.45 Ω</text>
+<text x="10" y="75" class="label">Load B: Rb=20 Ω + Lb=35 mH</text>
+</g>
+<text x="400" y="30" text-anchor="middle" class="title">PV Inverter with LC Filter Circuit</text>
+</svg>

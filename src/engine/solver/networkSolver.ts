@@ -25,9 +25,7 @@ export interface FluidBranch {
   compType: string;
   netU: number;
   netV: number;
-  kind: 'orifice' | 'check' | 'relief' | 'reducer' | 'sequence' | 'motor' | 'pipe' | 'quick_exhaust';
-  /** Third net (exhaust R) for quick_exhaust valves */
-  netR?: number;
+  kind: 'orifice' | 'check' | 'relief' | 'reducer' | 'sequence' | 'motor' | 'pipe';
   /** Flow coefficient Kv in L/min / sqrt(bar) */
   kv: number;
   /** Cracking pressure (bar) for check valves or set pressure (bar) for relief/reducer */
@@ -325,11 +323,6 @@ export function buildHydraulicTopology(
         isDrainNet[nid] = 1;
         tankNetIds.set(c.id, nid);
       }
-    } else if (c.type === 'quick_exhaust') {
-      const nidR = getNet(c.id, 'R');
-      if (nidR >= 0 && netPortCount[nidR] <= 1) {
-        isDrainNet[nidR] = 1;
-      }
     } else if (c.type === 'accumulator' || c.type === 'hyd_bladder_accum') {
       const nid = getNet(c.id, 'P');
       if (nid >= 0) {
@@ -598,21 +591,8 @@ export function buildHydraulicTopology(
       addOrifice(c.id, c.type, 'P', 'T', valveKv * 0.8, false);
       addOrifice(c.id, c.type, 'A', 'T', valveKv * 0.6, true);
     } else if (c.type === 'quick_exhaust') {
-      const netP = getNet(c.id, 'P');
-      const netA = getNet(c.id, 'A');
-      const netR = getNet(c.id, 'R');
-      if (netP >= 0 && netA >= 0 && netP !== netA) {
-        branches.push({
-          compId: c.id,
-          compType: c.type,
-          netU: netP,
-          netV: netA,
-          netR,
-          kind: 'quick_exhaust',
-          kv: valveKv,
-          bidirectional: false,
-        });
-      }
+      addOrifice(c.id, c.type, 'P', 'A', valveKv, false);
+      addOrifice(c.id, c.type, 'A', 'R', valveKv * 1.5, false);
     } else if (MOTOR_TYPES.has(c.type)) {
       const isBi = c.type === 'motor_bi' || c.type === 'pneu_rotary_actuator';
       const uLbl = isBi ? 'A' : 'P';

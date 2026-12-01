@@ -323,6 +323,95 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
     );
     expect(pcbHtml).toContain('ultiboard-pcb-svg-canvas');
     expect(pcbHtml).toContain('pcb-drc-status-card');
+    expect(pcbHtml).toContain('pcb-export-svg-btn');
+    expect(pcbHtml).toContain('pcb-export-png-btn');
+    expect(pcbHtml).toContain('pcb-exclude-fluid-toggle');
+    expect(pcbHtml).toContain('pcb-import-kicad-btn');
+    expect(pcbHtml).toContain('pcb-export-kicad-pcb-btn');
     expect(pcbHtml).toContain('Export Complete Gerber CAM Bundle');
+
+    // Unified header & SPICE tab KiCad import/export controls
+    expect(spiceHtml).toContain('workbench-import-kicad-btn');
+    expect(spiceHtml).toContain('spice-import-kicad-btn');
+    expect(spiceHtml).toContain('spice-export-kicad-sch-btn');
+
+    // Bode phase dashed traces render when AC/RF mode is active with default phase view
+    expect(spiceHtml).toContain('spice-phase-trace-');
+    expect(spiceHtml).toContain('Phase (°)');
+  });
+
+  it('extracts real catalog properties, merges multi-hop ground nets to node 0, and filters fluid parts on PCB', () => {
+    const realCatalogComps: CircuitComponent[] = [
+      { id: 'v1', type: 'dc_supply', name: '24V PSU', x: 0, y: 0, width: 60, height: 60, rotation: 0, properties: { voltage: 24 } },
+      { id: 'r1', type: 'resistor', name: 'R1', x: 100, y: 0, width: 60, height: 30, rotation: 0, properties: { resistance_ohm: 4700 } },
+      { id: 'c1', type: 'cap_electrolytic', name: 'C1', x: 200, y: 0, width: 50, height: 40, rotation: 0, properties: { capacitance_uf: 22 } },
+      { id: 'm1', type: 'nmos_fet', name: 'M1', x: 300, y: 0, width: 60, height: 60, rotation: 0, properties: { vgs_th: 2.5 } },
+      { id: 'mcu1', type: 'mcu_arduino', name: 'Uno', x: 400, y: 0, width: 120, height: 90, rotation: 0, properties: {} },
+      { id: 'gnd1', type: 'ground', name: 'GND', x: 0, y: 120, width: 32, height: 32, rotation: 0, properties: {} },
+      { id: 'cyl1', type: 'double_acting_cylinder', name: 'Cyl A', x: 500, y: 0, width: 120, height: 50, rotation: 0, properties: {} },
+    ];
+    const realConns: CircuitConnection[] = [
+      { id: 'w1', from_component: 'v1', from_port: '+', to_component: 'r1', to_port: '1', points: [] },
+      { id: 'w2', from_component: 'r1', from_port: '2', to_component: 'c1', to_port: '+', points: [] },
+      { id: 'w3', from_component: 'c1', from_port: '-', to_component: 'm1', to_port: 'S', points: [] },
+      { id: 'w4', from_component: 'm1', from_port: 'S', to_component: 'gnd1', to_port: 'G', points: [] },
+    ];
+
+    const netlist = generateSpiceNetlist(realCatalogComps, realConns);
+    expect(netlist).toContain('DC 24');
+    expect(netlist).toContain('4700');
+    expect(netlist).toContain('22u');
+    expect(netlist).toContain('MMOD_NMOS');
+    expect(netlist).toContain('VTO=2.5');
+    // Multi-hop ground net (c1:- -> m1:S -> gnd1:G) must resolve to SPICE reference node 0
+    expect(netlist).toMatch(/C3 N\d+ 0 22u/);
+
+    // PCB engine maps real catalog MCU (DIP-28) & MOSFET (TO-220) and filters fluid parts when requested
+    const pcbFiltered = buildPcbLayoutFromCircuit(realCatalogComps, realConns, {
+      excludeFluidComponents: true,
+    });
+    expect(pcbFiltered.filteredFluidCount).toBe(1);
+    expect(pcbFiltered.usingSyntheticFallback).toBe(false);
+    expect(pcbFiltered.footprints.length).toBe(realCatalogComps.length - 1);
+    expect(pcbFiltered.footprints.find((f) => f.compId === 'mcu1')?.packageStyle).toBe('DIP-28');
+    expect(pcbFiltered.footprints.find((f) => f.compId === 'm1')?.packageStyle).toBe('TO-220');
+    expect(pcbFiltered.drc.passed).toBe(true);
+  });
+
+  it('synthesizes routed 2-layer copper traces and quick-load preset bar when active canvas has only fluid components', () => {
+    const fluidOnlyComps: CircuitComponent[] = [
+      { id: 'c1', type: 'compressor', name: 'Comp', x: 0, y: 0, width: 60, height: 60, rotation: 0, properties: {} },
+      { id: 'c2', type: 'double_acting_cylinder', name: 'Cyl', x: 120, y: 0, width: 100, height: 50, rotation: 0, properties: {} },
+    ];
+    const fluidOnlyConns: CircuitConnection[] = [
+      { id: 'f1', from_component: 'c1', from_port: 'OUT', to_component: 'c2', to_port: 'A', points: [] },
+    ];
+
+    const pcbFallback = buildPcbLayoutFromCircuit(fluidOnlyComps, fluidOnlyConns, {
+      excludeFluidComponents: true,
+    });
+    expect(pcbFallback.usingSyntheticFallback).toBe(true);
+    expect(pcbFallback.filteredFluidCount).toBe(2);
+    expect(pcbFallback.footprints.length).toBeGreaterThan(0);
+    expect(pcbFallback.nets.length).toBeGreaterThan(0);
+    expect(pcbFallback.traces.length).toBeGreaterThan(0);
+    expect(pcbFallback.drc.passed).toBe(true);
+
+    const fluidHtml = renderToStaticMarkup(
+      React.createElement(SpicePcbWorkbenchModal, {
+        open: true,
+        initialTab: 'pcb',
+        circuitName: 'Pneumatic Only Circuit',
+        components: fluidOnlyComps,
+        connections: fluidOnlyConns,
+        onClose: () => {},
+      })
+    );
+    expect(fluidHtml).toContain('workbench-fluid-fallback-notice');
+    expect(fluidHtml).toContain('quick-load-esp32-circuit-btn');
+    expect(fluidHtml).toContain('quick-load-kicad-pcb-btn');
+    expect(fluidHtml).toContain('workbench-quick-load-toggle-btn');
   });
 });
+
+

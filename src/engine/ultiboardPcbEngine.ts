@@ -1,4 +1,5 @@
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
+import { SYMBOL_MAP } from '../symbols/catalog';
 
 export type PcbCopperLayer = 'F.Cu' | 'B.Cu';
 export type PcbPackageStyle =
@@ -98,6 +99,7 @@ export interface PcbBoardConfig {
   viaDrillMm: number;
   preferSmdPassives: boolean;
   routingAngleMode: '45deg' | 'orthogonal';
+  excludeFluidComponents?: boolean;
 }
 
 export interface PcbLayoutResult {
@@ -112,6 +114,8 @@ export interface PcbLayoutResult {
   vias: PcbVia[];
   mountingHoles: PcbMountingHole[];
   drc: PcbDrcReport;
+  filteredFluidCount?: number;
+  usingSyntheticFallback?: boolean;
 }
 
 export interface GerberFileArtifact {
@@ -120,6 +124,30 @@ export interface GerberFileArtifact {
   format: 'RS-274X' | 'Excellon' | 'CSV';
   content: string;
   sizeBytes: number;
+}
+
+export function isFluidOnlyComponent(comp: CircuitComponent): boolean {
+  const sym = SYMBOL_MAP[comp.type];
+  if (sym) {
+    return sym.domain === 'hydraulic' || sym.domain === 'pneumatic';
+  }
+  const t = comp.type.toLowerCase();
+  return (
+    t.startsWith('pneu_') ||
+    t.startsWith('hyd_') ||
+    t.includes('cylinder') ||
+    t.includes('valve') ||
+    t.includes('pump') ||
+    t === 'tank' ||
+    t === 'reservoir' ||
+    t === 'compressor' ||
+    t === 'accumulator' ||
+    t === 'silencer' ||
+    t === 'muffler' ||
+    t === 'manifold' ||
+    t === 'pressure_gauge' ||
+    t === 'flow_meter'
+  );
 }
 
 export function createDefaultPcbBoardConfig(boardName = 'RoboSim_Mechatronics_PCB'): PcbBoardConfig {
@@ -135,7 +163,14 @@ export function createDefaultPcbBoardConfig(boardName = 'RoboSim_Mechatronics_PC
     viaDrillMm: 0.45,
     preferSmdPassives: false,
     routingAngleMode: '45deg',
+    excludeFluidComponents: false,
   };
+}
+
+function getCatalogPorts(compType: string): string[] {
+  const sym = SYMBOL_MAP[compType];
+  if (!sym || !sym.ports || sym.ports.length === 0) return [];
+  return sym.ports.map((p) => p.label);
 }
 
 function classifyPackageForComponent(
@@ -149,23 +184,36 @@ function classifyPackageForComponent(
   pinDefs: Array<{ portLabel: string; dx: number; dy: number; drill: number; w: number; h: number; shape: 'circle' | 'rect' | 'oval' }>;
 } {
   const t = comp.type;
+  const catalogPorts = getCatalogPorts(t);
+
   if (
+    t === 'mcu_arduino' ||
     t === 'arduino_uno' ||
     t === 'arduino_nano' ||
     t === 'arduino_mega' ||
     t === 'esp32_devkit' ||
+    t === 'esp32_s3' ||
+    t === 'esp8266_nodemcu' ||
+    t === 'stm32_nucleo' ||
     t === 'stm32_bluepill' ||
+    t === 'rpi_pico' ||
     t === 'rp2040_pico' ||
+    t === 'plc_8i8o' ||
     t === 'plc_controller'
   ) {
-    const ports = ['5V', '3V3', 'VCC', 'GND', 'D2', 'D3', 'D4', 'D7', 'D8', 'D9', 'D12', 'D13', 'A0', 'A1', 'GPIO2', 'GPIO4', 'GPIO12', 'GPIO18', 'GPIO21', 'GPIO22', 'SDA', 'SCL'];
-    const pinDefs = ports.slice(0, 14).map((lbl, idx) => {
-      const col = idx < 7 ? -7.62 : 7.62;
-      const row = ((idx % 7) - 3) * 2.54;
+    const fallbackPorts = [
+      '5V', '3V3', 'VCC', 'GND', 'D2', 'D3', 'D4', 'D7', 'D8', 'D9', 'D12', 'D13', 'A0', 'A1',
+      'GPIO2', 'GPIO4', 'GPIO12', 'GPIO18', 'GPIO21', 'GPIO22', 'SDA', 'SCL',
+    ];
+    const ports = (catalogPorts.length >= 4 ? catalogPorts : fallbackPorts).slice(0, 16);
+    const half = Math.ceil(ports.length / 2);
+    const pinDefs = ports.map((lbl, idx) => {
+      const col = idx < half ? -7.62 : 7.62;
+      const row = ((idx % half) - (half - 1) / 2) * 2.54;
       return {
         portLabel: lbl,
         dx: col,
-        dy: row,
+        dy: Number(row.toFixed(2)),
         drill: 0.9,
         w: 1.6,
         h: 1.6,
@@ -176,16 +224,20 @@ function classifyPackageForComponent(
       style: 'DIP-28',
       prefix: 'U',
       bodyW: 20.0,
-      bodyH: 20.5,
+      bodyH: Math.max(18.0, Number((half * 2.54 + 3.2).toFixed(1))),
       pinDefs,
     };
   }
 
   if (t === 'lcd_1602') {
-    const ports = ['VSS', 'VDD', 'RS', 'EN', 'D4', 'D5', 'D6', 'D7', 'IN', 'GND'];
-    const pinDefs = ports.slice(0, 8).map((lbl, idx) => ({
+    const ports = (
+      catalogPorts.length >= 4
+        ? catalogPorts
+        : ['VSS', 'VDD', 'RS', 'EN', 'D4', 'D5', 'D6', 'D7', 'IN', 'GND']
+    ).slice(0, 8);
+    const pinDefs = ports.map((lbl, idx) => ({
       portLabel: lbl,
-      dx: (idx - 3.5) * 2.54,
+      dx: Number(((idx - (ports.length - 1) / 2) * 2.54).toFixed(2)),
       dy: -4.0,
       drill: 0.9,
       w: 1.6,
@@ -201,11 +253,11 @@ function classifyPackageForComponent(
     };
   }
 
-  if (t === 'oled_display') {
-    const ports = ['VCC', 'GND', 'SCL', 'SDA'];
+  if (t === 'oled_display' || t === 'oled_ssd1306') {
+    const ports = (catalogPorts.length >= 2 ? catalogPorts : ['VCC', 'GND', 'SCL', 'SDA']).slice(0, 6);
     const pinDefs = ports.map((lbl, idx) => ({
       portLabel: lbl,
-      dx: (idx - 1.5) * 2.54,
+      dx: Number(((idx - (ports.length - 1) / 2) * 2.54).toFixed(2)),
       dy: -3.5,
       drill: 0.9,
       w: 1.6,
@@ -223,14 +275,26 @@ function classifyPackageForComponent(
 
   if (
     t === 'op_amp' ||
+    t === 'opamp_lm358' ||
+    t === 'opamp_741' ||
+    t === 'comparator_lm393' ||
     t === 'timer_555' ||
+    t === 'ne555_timer' ||
     t === 'optocoupler' ||
+    t === 'h_bridge_l298n' ||
+    t === 'shift_register_595' ||
+    t === 'adc_12bit' ||
+    t === 'dac_12bit' ||
     t.startsWith('logic_') ||
+    t.startsWith('gate_') ||
     t === 'sr_latch' ||
     t === 'd_flipflop' ||
     t === 'counter'
   ) {
-    const ports = ['IN+', 'IN-', 'VCC', 'GND', 'OUT', 'A', 'B', 'Y'];
+    const basePorts =
+      catalogPorts.length >= 2 ? catalogPorts.slice(0, 8) : ['IN+', 'IN-', 'VCC', 'GND', 'OUT', 'A', 'B', 'Y'];
+    const ports = [...basePorts];
+    while (ports.length < 8) ports.push(`NC${ports.length + 1}`);
     const pinDefs = ports.map((lbl, idx) => {
       const col = idx < 4 ? -3.81 : 3.81;
       const row = ((idx % 4) - 1.5) * 2.54;
@@ -256,17 +320,26 @@ function classifyPackageForComponent(
   if (
     t === 'npn_transistor' ||
     t === 'pnp_transistor' ||
+    t === 'bjt_npn' ||
+    t === 'bjt_pnp' ||
     t === 'nmos_transistor' ||
     t === 'pmos_transistor' ||
+    t === 'nmos_fet' ||
+    t === 'pmos_fet' ||
+    t === 'igbt' ||
     t === 'thyristor' ||
-    t === 'voltage_regulator'
+    t === 'scr_thyristor' ||
+    t === 'triac' ||
+    t === 'voltage_regulator' ||
+    t === 'ldo_regulator'
   ) {
-    const ports =
-      t === 'nmos_transistor' || t === 'pmos_transistor'
+    const fallbackPorts =
+      t === 'nmos_transistor' || t === 'pmos_transistor' || t === 'nmos_fet' || t === 'pmos_fet'
         ? ['G', 'D', 'S']
-        : t === 'voltage_regulator'
+        : t === 'voltage_regulator' || t === 'ldo_regulator'
           ? ['IN', 'GND', 'OUT']
           : ['B', 'C', 'E'];
+    const ports = (catalogPorts.length >= 3 ? catalogPorts.slice(0, 3) : fallbackPorts);
     const pinDefs = ports.map((lbl, idx) => ({
       portLabel: lbl,
       dx: (idx - 1) * 2.54,
@@ -278,15 +351,17 @@ function classifyPackageForComponent(
     }));
     return {
       style: 'TO-220',
-      prefix: 'Q',
+      prefix: t === 'voltage_regulator' || t === 'ldo_regulator' ? 'U' : 'Q',
       bodyW: 10.5,
       bodyH: 8.5,
       pinDefs,
     };
   }
 
-  if (t === 'relay' || t === 'contactor') {
-    const ports = ['A1', 'A2', 'COM', 'NO', 'NC'];
+  if (t === 'relay' || t === 'relay_spdt' || t === 'relay_dpdt' || t === 'contactor') {
+    const fallbackPorts = ['A1', 'A2', 'COM', 'NO', 'NC'];
+    const ports = catalogPorts.length >= 4 ? catalogPorts.slice(0, 5) : fallbackPorts;
+    while (ports.length < 5) ports.push(fallbackPorts[ports.length] ?? `P${ports.length + 1}`);
     const pinDefs = [
       { portLabel: ports[0], dx: -5.08, dy: -2.54, drill: 1.0, w: 1.8, h: 1.8, shape: 'rect' as const },
       { portLabel: ports[1], dx: -5.08, dy: 2.54, drill: 1.0, w: 1.8, h: 1.8, shape: 'circle' as const },
@@ -305,25 +380,40 @@ function classifyPackageForComponent(
 
   if (
     t === 'resistor' ||
+    t === 'potentiometer' ||
+    t === 'thermistor' ||
+    t === 'ldr' ||
     t === 'capacitor' ||
+    t === 'cap_electrolytic' ||
     t === 'inductor' ||
     t === 'diode' ||
     t === 'zener_diode' ||
+    t === 'schottky_diode' ||
+    t === 'ideal_diode' ||
+    t === 'photodiode' ||
     t === 'led_indicator' ||
     t === 'fuse'
   ) {
     const prefix =
-      t === 'resistor'
+      t === 'resistor' || t === 'potentiometer' || t === 'thermistor' || t === 'ldr'
         ? 'R'
-        : t === 'capacitor'
+        : t === 'capacitor' || t === 'cap_electrolytic'
           ? 'C'
           : t === 'inductor'
             ? 'L'
             : t === 'fuse'
               ? 'F'
               : 'D';
-    const ports =
-      t === 'diode' || t === 'zener_diode' || t === 'led_indicator' ? ['A', 'K'] : ['p1', 'p2'];
+    const fallbackPorts =
+      t === 'diode' ||
+      t === 'zener_diode' ||
+      t === 'schottky_diode' ||
+      t === 'ideal_diode' ||
+      t === 'photodiode' ||
+      t === 'led_indicator'
+        ? ['A', 'K']
+        : ['p1', 'p2'];
+    const ports = catalogPorts.length >= 2 ? catalogPorts.slice(0, 2) : fallbackPorts;
     if (preferSmdPassives) {
       return {
         style: 'SMD-0805',
@@ -350,19 +440,29 @@ function classifyPackageForComponent(
 
   // Default 2-pin industrial terminal block for power supplies, sensors, solenoids, switches, actuators
   const prefix =
-    t === 'dc_supply' || t === 'battery' || t === 'ac_source'
+    t === 'dc_supply' || t === 'battery' || t === 'ac_source' || t === 'rail_24v' || t === 'rail_0v'
       ? 'J'
       : t === 'buzzer' || t === 'speaker'
         ? 'LS'
-        : 'X';
+        : t === 'solenoid' || t === 'relay_coil'
+          ? 'Y'
+          : 'X';
+  const fallbackPorts =
+    t === 'dc_supply' || t === 'battery' ? ['+', '-'] : t === 'ground' ? ['G', 'GND'] : ['p1', 'p2'];
+  const ports =
+    catalogPorts.length >= 2
+      ? catalogPorts.slice(0, 2)
+      : catalogPorts.length === 1
+        ? [catalogPorts[0], 'GND']
+        : fallbackPorts;
   return {
     style: 'TERM-2',
     prefix,
     bodyW: 10.0,
     bodyH: 7.2,
     pinDefs: [
-      { portLabel: 'p1', dx: -2.54, dy: 0, drill: 1.1, w: 2.0, h: 2.0, shape: 'rect' },
-      { portLabel: 'p2', dx: 2.54, dy: 0, drill: 1.1, w: 2.0, h: 2.0, shape: 'circle' },
+      { portLabel: ports[0], dx: -2.54, dy: 0, drill: 1.1, w: 2.0, h: 2.0, shape: 'rect' },
+      { portLabel: ports[1], dx: 2.54, dy: 0, drill: 1.1, w: 2.0, h: 2.0, shape: 'circle' },
     ],
   };
 }
@@ -381,10 +481,16 @@ export function buildPcbLayoutFromCircuit(
     ...rawConfig,
   };
 
-  // Fallback synthetic components if canvas is empty so PCB preview is always populated
+  const fluidComponentsCount = components.filter(isFluidOnlyComponent).length;
+  const candidateComponents = config.excludeFluidComponents
+    ? components.filter((c) => !isFluidOnlyComponent(c))
+    : components;
+  const filteredFluidCount = config.excludeFluidComponents ? fluidComponentsCount : 0;
+
+  // Fallback synthetic components if canvas is empty (or all parts were filtered out) so PCB preview is always populated
   const effectiveComponents: CircuitComponent[] =
-    components.length > 0
-      ? components
+    candidateComponents.length > 0
+      ? candidateComponents
       : [
           {
             id: 'pcb_vcc',
@@ -454,8 +560,8 @@ export function buildPcbLayoutFromCircuit(
           },
         ];
 
-  // Auto-place components on a structured grid inside the board courtyard
-  const cols = Math.max(2, Math.min(4, Math.ceil(Math.sqrt(effectiveComponents.length))));
+  // Auto-place components on a structured grid inside the board courtyard with edge-safe clamping
+  const cols = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(effectiveComponents.length * (config.widthMm / Math.max(40, config.heightMm))))));
   const rows = Math.max(1, Math.ceil(effectiveComponents.length / cols));
   const marginMm = 14;
   const usableW = Math.max(40, config.widthMm - marginMm * 2);
@@ -474,9 +580,19 @@ export function buildPcbLayoutFromCircuit(
 
     const rawX = marginMm + (col + 0.5) * cellW;
     const rawY = marginMm + (row + 0.5) * cellH;
-    // Snap footprint center to 1.27 mm half-pitch grid
-    const xMm = Number((Math.round(rawX / 1.27) * 1.27).toFixed(2));
-    const yMm = Number((Math.round(rawY / 1.27) * 1.27).toFixed(2));
+    // Compute max pad offset so clamping guarantees >= 2.2mm pad-to-edge clearance
+    const maxPadDx = pkg.pinDefs.reduce((m, pd) => Math.max(m, Math.abs(pd.dx)), 0);
+    const maxPadDy = pkg.pinDefs.reduce((m, pd) => Math.max(m, Math.abs(pd.dy)), 0);
+    const minCenterX = Math.min(config.widthMm / 2, maxPadDx + 2.54);
+    const maxCenterX = Math.max(config.widthMm / 2, config.widthMm - maxPadDx - 2.54);
+    const minCenterY = Math.min(config.heightMm / 2, maxPadDy + 2.54);
+    const maxCenterY = Math.max(config.heightMm / 2, config.heightMm - maxPadDy - 2.54);
+
+    // Snap footprint center to 1.27 mm half-pitch grid, clamped inside safe keep-in zone
+    const snappedX = Math.round(rawX / 1.27) * 1.27;
+    const snappedY = Math.round(rawY / 1.27) * 1.27;
+    const xMm = Number(Math.max(minCenterX, Math.min(maxCenterX, snappedX)).toFixed(2));
+    const yMm = Number(Math.max(minCenterY, Math.min(maxCenterY, snappedY)).toFixed(2));
 
     const pads: PcbPad[] = pkg.pinDefs.map((pd, pIdx) => ({
       id: `${comp.id}:pad_${pIdx + 1}`,
@@ -515,13 +631,24 @@ export function buildPcbLayoutFromCircuit(
     }
   }
 
+  const PORT_ALIAS_GROUPS: string[][] = [
+    ['1', 'p1', '+', 'pos', 'a', 'a1', 'in', 't1', 'l'],
+    ['2', 'p2', '-', 'neg', 'k', 'a2', 'out', 'n'],
+    ['g', 'gnd', '0v', 'vss'],
+    ['vcc', '5v', '3v3', 'vdd', '+24v', '24v'],
+  ];
+
   const resolvePadForPort = (compId: string, portLabel: string, fallbackIdx = 0): PcbPad | null => {
     const fp = fpByCompId.get(compId);
     if (!fp || fp.pads.length === 0) return null;
-    const exact = fp.pads.find(
-      (p) => p.portLabel.toLowerCase() === portLabel.toLowerCase()
-    );
+    const target = portLabel.trim().toLowerCase();
+    const exact = fp.pads.find((p) => p.portLabel.trim().toLowerCase() === target);
     if (exact) return exact;
+    const aliasGroup = PORT_ALIAS_GROUPS.find((grp) => grp.includes(target));
+    if (aliasGroup) {
+      const aliased = fp.pads.find((p) => aliasGroup.includes(p.portLabel.trim().toLowerCase()));
+      if (aliased) return aliased;
+    }
     return fp.pads[fallbackIdx % fp.pads.length];
   };
 
@@ -540,8 +667,12 @@ export function buildPcbLayoutFromCircuit(
     if (ra !== rb) parent.set(rb, ra);
   };
 
-  if (connections.length > 0) {
-    connections.forEach((conn, idx) => {
+  const validConnections = connections.filter(
+    (conn) => fpByCompId.has(conn.from_component) && fpByCompId.has(conn.to_component)
+  );
+
+  if (validConnections.length > 0) {
+    validConnections.forEach((conn, idx) => {
       const pA = resolvePadForPort(conn.from_component, conn.from_port, idx);
       const pB = resolvePadForPort(conn.to_component, conn.to_port, idx + 1);
       if (pA && pB && pA.id !== pB.id) {
@@ -727,6 +858,8 @@ export function buildPcbLayoutFromCircuit(
     vias,
     mountingHoles,
     drc,
+    filteredFluidCount,
+    usingSyntheticFallback: candidateComponents.length === 0,
   };
 }
 

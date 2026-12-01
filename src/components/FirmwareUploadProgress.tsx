@@ -116,25 +116,25 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
 
   const statusBadgeClass =
     phase === 'Error'
-      ? 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)]'
+      ? 'border-rose-500/40 bg-rose-500/15 text-rose-200'
       : phase === 'Success'
-        ? 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
+        ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
         : phase === 'Validating'
-          ? 'border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] text-[var(--fs-warn-text)]'
+          ? 'border-amber-500/40 bg-amber-500/15 text-amber-200'
           : phase === 'Uploading'
-            ? 'border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
+            ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
             : 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-3)]';
 
   const stepChipClass = (state: 'pending' | 'active' | 'done' | 'error') => {
     switch (state) {
       case 'done':
-        return 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)] font-semibold';
+        return 'border-emerald-500/45 bg-emerald-500/15 text-emerald-200';
       case 'active':
         return phase === 'Validating'
-          ? 'border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] text-[var(--fs-warn-text)] font-bold'
-          : 'border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-bold';
+          ? 'border-amber-400/60 bg-amber-500/20 text-amber-100'
+          : 'border-cyan-400/60 bg-cyan-500/20 text-cyan-100';
       case 'error':
-        return 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)] font-semibold';
+        return 'border-rose-500/60 bg-rose-500/20 text-rose-200';
       default:
         return 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-3)]';
     }
@@ -181,13 +181,13 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
           <span
             className={
               phase === 'Success'
-                ? 'text-[var(--fs-ok-text)] font-semibold'
+                ? 'text-emerald-300 font-semibold'
                 : phase === 'Error'
-                  ? 'text-[var(--fs-err-text)] font-semibold'
+                  ? 'text-rose-300 font-semibold'
                   : phase === 'Uploading'
-                    ? 'text-[var(--fs-accent-text)] font-semibold'
+                    ? 'text-cyan-300 font-semibold'
                     : phase === 'Validating'
-                      ? 'text-[var(--fs-warn-text)] font-semibold'
+                      ? 'text-amber-300 font-semibold'
                       : 'text-[var(--fs-text-3)]'
             }
           >
@@ -221,13 +221,13 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
           )}`}
         >
           {stepValidatingState === 'done' ? (
-            <CheckCircle2 className="w-3 h-3 text-[var(--fs-ok-text)] shrink-0" />
+            <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
           ) : stepValidatingState === 'error' ? (
-            <AlertCircle className="w-3 h-3 text-[var(--fs-err-text)] shrink-0" />
+            <AlertCircle className="w-3 h-3 text-rose-400 shrink-0" />
           ) : (
             <ShieldCheck
               className={`w-3 h-3 shrink-0 ${
-                stepValidatingState === 'active' ? 'text-[var(--fs-warn-text)]' : ''
+                stepValidatingState === 'active' ? 'text-amber-300' : ''
               }`}
             />
           )}
@@ -248,11 +248,11 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
           )}`}
         >
           {stepUploadingState === 'done' ? (
-            <CheckCircle2 className="w-3 h-3 text-[var(--fs-ok-text)] shrink-0" />
+            <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
           ) : stepUploadingState === 'error' ? (
-            <AlertCircle className="w-3 h-3 text-[var(--fs-err-text)] shrink-0" />
+            <AlertCircle className="w-3 h-3 text-rose-400 shrink-0" />
           ) : stepUploadingState === 'active' ? (
-            <Loader2 className="w-3 h-3 animate-spin text-[var(--fs-accent-text)] shrink-0" />
+            <Loader2 className="w-3 h-3 animate-spin text-cyan-300 shrink-0" />
           ) : (
             <Upload className="w-3 h-3 shrink-0" />
           )}
@@ -274,7 +274,7 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
         >
           <CheckCircle2
             className={`w-3 h-3 shrink-0 ${
-              stepSuccessState === 'done' ? 'text-[var(--fs-ok-text)]' : ''
+              stepSuccessState === 'done' ? 'text-emerald-400' : ''
             }`}
           />
           <span>Success</span>
@@ -284,7 +284,7 @@ export const FirmwareUploadProgress: React.FC<FirmwareUploadProgressProps> = ({
       {error && (
         <div
           role="alert"
-          className="rounded border border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] px-2 py-1 text-[11px] text-[var(--fs-err-text)] font-mono"
+          className="rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-200 font-mono"
         >
           {error}
         </div>

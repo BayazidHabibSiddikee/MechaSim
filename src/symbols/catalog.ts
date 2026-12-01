@@ -1,12 +1,5 @@
 import { CircuitComponent, DomainMode, Point, PortDef, PortSide, WorldPort } from '../types/circuit';
-import {
-  DEFAULT_PLC_PROGRAM,
-  MTE3205_PLC_PROGRAM,
-  PLC_16_INPUT_PORTS,
-  PLC_16_OUTPUT_PORTS,
-  PLC_INPUT_PORTS,
-  PLC_OUTPUT_PORTS,
-} from '../engine/plcEngine';
+import { DEFAULT_PLC_PROGRAM, PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
 import { MCU_BOARD_SPECS } from '../engine/mcuEngine';
 import { routeOrthogonalWireAvoidObstacles } from '../utils/wireRouter';
 
@@ -1336,8 +1329,8 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'capacitor',
-    name: 'Non-Polarized Film Capacitor',
-    shortName: 'Film Cap',
+    name: 'Electrolytic Filter Capacitor',
+    shortName: 'Capacitor',
     domain: 'electrical',
     category: 'Passives',
     ports: [
@@ -1346,7 +1339,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { capacitance_uf: 1000, rated_v: 50, esr_ohm: 0.2, frequency: 0, efficiency: 98 },
     defaultSize: [80, 52],
-    meta: { spec: 'Xc = 1/(2πfC) · Non-Polarized AC/DC', wiring: 'Terminal 1 <-> Terminal 2', sensing: 'LC Filter & AC Reactance' },
+    meta: { spec: 'Xc = 1/(2πfC) · I = C·dV/dt', wiring: '+ Anode -> - Return', sensing: 'DC Storage & AC Reactance' },
   },
   {
     id: 'inductor',
@@ -1927,34 +1920,6 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { program: DEFAULT_PLC_PROGRAM, auto_power: true },
     defaultSize: [280, 100],
-  },
-  {
-    id: 'plc_16i16o',
-    name: 'Industrial PLC (16 DI / 16 DO)',
-    shortName: 'PLC 16I/16O',
-    domain: 'digital',
-    category: 'Controllers',
-    ports: [
-      { side: 'left', label: '24V', offset: 0.3 },
-      { side: 'left', label: '0V', offset: 0.7 },
-      ...PLC_16_INPUT_PORTS.map((lbl, idx) => ({
-        side: 'top' as PortSide,
-        label: lbl,
-        offset: 0.06 + idx * (0.88 / 15),
-      })),
-      ...PLC_16_OUTPUT_PORTS.map((lbl, idx) => ({
-        side: 'bottom' as PortSide,
-        label: lbl,
-        offset: 0.06 + idx * (0.88 / 15),
-      })),
-    ],
-    defaults: { program: MTE3205_PLC_PROGRAM, auto_power: true },
-    defaultSize: [440, 112],
-    meta: {
-      spec: '16 DI (I0.0–I1.7) · 16 DO (Q0.0–Q1.7) · SET/RESET/TON/CTU',
-      wiring: 'Top: 24V DI · Bottom: 24V DO · Left: 24V/0V',
-      sensing: 'IEC 61131-3 Multi-Cylinder PLC',
-    },
   },
   {
     id: 'esp32_devkit',
@@ -3491,22 +3456,20 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'text_label',
-    name: 'Text Box / Canvas Label',
-    shortName: 'Text Box',
+    name: 'Free-Text Canvas Label',
+    shortName: 'Text Label',
     domain: 'all',
     category: 'Annotations',
     ports: [],
     defaults: {
-      text: 'Text Box',
+      text: 'Circuit Section Title',
       font_size: 14,
       text_color: '#E2E8F0',
-      bg_style: 'dark',
-      text_align: 'left',
     },
-    defaultSize: [160, 44],
+    defaultSize: [150, 40],
     meta: {
-      spec: 'Free-Text Box & Section Heading',
-      wiring: 'Free-position editable text box',
+      spec: 'Free-Text Heading',
+      wiring: 'Free-position text heading',
       sensing: 'Documentation',
     },
   },
@@ -4741,7 +4704,6 @@ export const DIGITAL_TYPES = new Set([
   ...EXTRA_DIGITAL_LOGIC_TYPES,
   'plc',
   'plc_8i8o',
-  'plc_16i16o',
   ...MCU_TYPES,
 ]);
 
@@ -4820,7 +4782,7 @@ export const SHARED_PNEUMATIC_FLUID_TYPES = new Set([
  * - `'digital'`: shows Logic gates, Timers, SR Latch, PLCs, and Microcontrollers.
  */
 export function matchesSymbolDomain(sym: SymbolDefinition, activeDomain: DomainMode): boolean {
-  if (activeDomain === 'all' || sym.domain === 'all') return true;
+  if (activeDomain === 'all') return true;
   if (activeDomain === 'electrical') {
     return sym.domain === 'electrical' || sym.domain === 'digital';
   }
@@ -4945,16 +4907,6 @@ export function getComponentPorts(comp: CircuitComponent): WorldPort[] {
   });
 }
 
-const PORT_SIDE_ORDER: PortSide[] = ['top', 'right', 'bottom', 'left'];
-
-/** Resolves a component port's outward side in world space after 90-degree step rotations. */
-export function getWorldPortSide(side: PortSide, rotation = 0): PortSide {
-  const idx = PORT_SIDE_ORDER.indexOf(side);
-  if (idx < 0) return side;
-  const rotSteps = ((Math.round((rotation || 0) / 90) % 4) + 4) % 4;
-  return PORT_SIDE_ORDER[(idx + rotSteps) % 4];
-}
-
 /**
  * Resolve a port reference strictly (supports label, `${side}:${label}` key, or unambiguous legacy side string).
  * Returns null if the port reference does not exist — never silently falls back to ports[0].
@@ -4965,27 +4917,6 @@ export function findPortOnComponent(comp: CircuitComponent, portRef: string): Wo
   if (!ports.length) return null;
   const byLabel = ports.find((p) => p.label === portRef);
   if (byLabel) return byLabel;
-  if (comp.type === 'vfd_drive') {
-    const aliasMap: Record<string, string> = {
-      '+Vdc': 'L1',
-      '-Vdc': 'N',
-      'DC+': 'L1',
-      'DC-': 'N',
-      EN: 'IN',
-    };
-    const mapped = aliasMap[portRef];
-    if (mapped) {
-      const hit = ports.find((p) => p.label === mapped);
-      if (hit) return hit;
-    }
-  } else if (comp.type === 'capacitor') {
-    const aliasMap: Record<string, string> = { '1': '+', '2': '-' };
-    const mapped = aliasMap[portRef];
-    if (mapped) {
-      const hit = ports.find((p) => p.label === mapped);
-      if (hit) return hit;
-    }
-  }
   const byKey = ports.find((p) => p.key === portRef);
   if (byKey) return byKey;
   const bySide = ports.filter((p) => p.side === portRef);

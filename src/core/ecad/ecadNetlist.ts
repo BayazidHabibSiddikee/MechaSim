@@ -524,7 +524,6 @@ function classifyLayoutColumn(type: string): number {
     type === 'opamp_lm358' ||
     type === 'opamp_741' ||
     type === 'plc_8i8o' ||
-    type === 'plc_16i16o' ||
     type === 'plc'
   ) {
     return 2;

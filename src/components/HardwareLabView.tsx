@@ -59,6 +59,7 @@ import {
 import {
   BootloaderProbeResult,
   PhysicalSerialMonitorHandle,
+  SerialLineEnding,
   WebSerialPortLike,
   flashArtifactsOverWebSerial,
   flashBinaryImageOverWebSerial,
@@ -70,6 +71,7 @@ import {
   probeHardwareBootloader,
   pulseBoardReset,
   requestPhysicalSerialPort,
+  subscribeSerialHotplug,
 } from '../core/mcu/webSerialFlasher';
 import {
   EFFICIENCY_BIAS_MAX_PCT,
@@ -88,6 +90,14 @@ import {
   SerialLogCategory,
   SerialTerminalEntry,
 } from './HardwareSerialTerminal';
+import {
+  SERIAL_BAUD_OPTIONS,
+  SerialBreakpointConfig,
+  SerialBreakpointHit,
+  SimSerialEntrySource,
+  SimSerialLogEntry,
+  SimSerialMonitorPanel,
+} from './SimSerialMonitorPanel';
 import { HardwarePinMappingTable } from './HardwarePinMappingTable';
 import { BusProtocolMonitor } from './BusProtocolMonitor';
 import {
@@ -124,21 +134,17 @@ interface HardwareLabViewProps {
   onHardResetMcu?: (compId: string) => void;
   onUpdateHardwareRealism: (config: HardwareRealismConfig) => void;
   onOpenSimCanvas?: () => void;
-  onToggleSimRunning?: () => void;
-  onLoadCircuitPreset?: (presetKey: string) => void;
-  onOpenFullIde?: (compId: string) => void;
   onStatus?: (msg: string) => void;
+  onPauseSimulation?: (reason?: string) => void;
+  onResumeSimulation?: () => void;
+  serialBreakpoint?: SerialBreakpointConfig;
+  onSerialBreakpointChange?: (next: SerialBreakpointConfig) => void;
+  serialBreakpointHit?: SerialBreakpointHit | null;
+  onSerialBreakpointHit?: (hit: SerialBreakpointHit) => void;
+  onClearSerialBreakpointHit?: () => void;
 }
 
-const MCU_CIRCUIT_PROJECT_EXAMPLES: ReadonlyArray<{ id: string; label: string }> = [
-  { id: 'mcu_hydraulic_lcd_press', label: 'Project: Hydraulic Press + 16×2 LCD (Arduino)' },
-  { id: 'mcu_pneumatic_oled_sorter', label: 'Project: Pneumatic Sorter + OLED (ESP32)' },
-  { id: 'mcu_electro_fluid_fault_monitor', label: 'Project: Electro-Fluid Fault Alarm + LCD' },
-  { id: 'esp32_relay_hydraulic', label: 'Project: ESP32 Relay Hydraulic Cylinder' },
-  { id: 'arduino_opto_relay_lab', label: 'Project: Arduino Opto-Relay Mechatronic Lab' },
-];
-
-type FirmwareSourceTab = 'sketch' | 'binary';
+type FirmwareSourceTab = 'sketch' | 'binary' | 'serial';
 type SerialViewTab = 'terminal' | 'sim' | 'plotter' | 'pins' | 'bus' | 'realism';
 
 const ALL_MCU_BOARD_TYPES = Object.keys(MCU_BOARD_SPECS) as McuBoardType[];
@@ -191,13 +197,6 @@ function buildPinsHeaderText(boardType: McuBoardType): string {
   ].join('\n');
 }
 
-function resolveNonEmptyMcuFirmware(comp: CircuitComponent | null, boardType: McuBoardType): string {
-  const fallback = MCU_BOARD_SPECS[boardType].defaultFirmware;
-  if (!comp) return fallback;
-  const raw = String(comp.properties.uploaded_firmware ?? '');
-  return raw.trim().length > 0 ? raw : fallback;
-}
-
 export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   components,
   connections = [],
@@ -212,52 +211,32 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   onHardResetMcu,
   onUpdateHardwareRealism,
   onOpenSimCanvas,
-  onToggleSimRunning,
-  onLoadCircuitPreset,
-  onOpenFullIde,
   onStatus,
+  onPauseSimulation,
+  onResumeSimulation,
+  serialBreakpoint,
+  onSerialBreakpointChange,
+  serialBreakpointHit,
+  onSerialBreakpointHit,
+  onClearSerialBreakpointHit,
 }) => {
   const mcuComponents = useMemo(
     () => components.filter((c) => isMcuBoardType(c.type)),
     [components]
   );
 
-  const [standaloneBoard, setStandaloneBoard] = useState<McuBoardType>('esp32_devkit');
-  const [manualStandalone, setManualStandalone] = useState<boolean>(false);
-
-  // Reset manualStandalone whenever the circuit's MCU component list changes (e.g. loading an example)
-  const mcuIdsSignature = useMemo(() => mcuComponents.map((c) => c.id).join(','), [mcuComponents]);
-  const prevMcuSigRef = useRef<string>(mcuIdsSignature);
-  if (prevMcuSigRef.current !== mcuIdsSignature) {
-    prevMcuSigRef.current = mcuIdsSignature;
-    if (manualStandalone && mcuComponents.length > 0) {
-      setManualStandalone(false);
-    }
-  }
-
   const linkedMcu = useMemo(() => {
-    if (selectedMcuId) {
-      const explicit = mcuComponents.find((c) => c.id === selectedMcuId);
-      if (explicit) return explicit;
-    }
-    if (!manualStandalone && mcuComponents.length > 0) {
-      return mcuComponents[0];
-    }
-    return null;
-  }, [mcuComponents, selectedMcuId, manualStandalone]);
+    if (!selectedMcuId) return null;
+    return mcuComponents.find((c) => c.id === selectedMcuId) ?? null;
+  }, [mcuComponents, selectedMcuId]);
+
+  const [standaloneBoard, setStandaloneBoard] = useState<McuBoardType>('esp32_devkit');
 
   useEffect(() => {
-    if (manualStandalone) return;
-    if (mcuComponents.length > 0) {
-      const hasValidSelection =
-        Boolean(selectedMcuId) && mcuComponents.some((c) => c.id === selectedMcuId);
-      if (!hasValidSelection) {
-        onSelectMcuId(mcuComponents[0].id);
-      }
-    } else if (selectedMcuId) {
-      onSelectMcuId(null);
+    if (selectedMcuId && !mcuComponents.some((c) => c.id === selectedMcuId)) {
+      onSelectMcuId(mcuComponents[0]?.id ?? null);
     }
-  }, [mcuComponents, selectedMcuId, manualStandalone, onSelectMcuId]);
+  }, [mcuComponents, selectedMcuId, onSelectMcuId]);
 
   const boardType: McuBoardType =
     linkedMcu && isMcuBoardType(linkedMcu.type) ? linkedMcu.type : standaloneBoard;
@@ -268,31 +247,25 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     ? simSnapshot?.componentStates[linkedMcu.id]
     : undefined;
 
-  // Connected displays (16x2 LCD / SSD1306 OLED) in the current circuit for live IDE telemetry preview
-  const circuitDisplays = useMemo(
-    () => components.filter((c) => c.type === 'lcd_1602' || c.type === 'oled_display'),
-    [components]
-  );
-
   const [firmwareTab, setFirmwareTab] = useState<FirmwareSourceTab>('sketch');
   const [showPinsHeader, setShowPinsHeader] = useState(false);
   const [draftCode, setDraftCode] = useState<string>(() =>
-    resolveNonEmptyMcuFirmware(linkedMcu, boardType)
+    String(linkedMcu?.properties.uploaded_firmware ?? spec.defaultFirmware)
   );
-  const [draftFilename, setDraftFilename] = useState<string>(() => {
-    const rawName = String(linkedMcu?.properties.firmware_filename ?? '').trim();
-    return rawName.length > 0 ? rawName : (presets[0]?.filename ?? 'sketch.ino');
-  });
+  const [draftFilename, setDraftFilename] = useState<string>(() =>
+    String(linkedMcu?.properties.firmware_filename ?? presets[0]?.filename ?? 'sketch.ino')
+  );
 
   // Sync draft code/filename when switching linked MCU or board
   const linkedRev = Number(linkedMcu?.properties.firmware_revision ?? 0);
-  const linkedRawFw = String(linkedMcu?.properties.uploaded_firmware ?? '');
   useEffect(() => {
     if (linkedMcu && isMcuBoardType(linkedMcu.type)) {
+      const mSpec = MCU_BOARD_SPECS[linkedMcu.type];
       const mPresets = MCU_SKETCH_PRESETS[linkedMcu.type] ?? [];
-      setDraftCode(resolveNonEmptyMcuFirmware(linkedMcu, linkedMcu.type));
-      const rawName = String(linkedMcu.properties.firmware_filename ?? '').trim();
-      setDraftFilename(rawName.length > 0 ? rawName : (mPresets[0]?.filename ?? 'sketch.ino'));
+      setDraftCode(String(linkedMcu.properties.uploaded_firmware ?? mSpec.defaultFirmware));
+      setDraftFilename(
+        String(linkedMcu.properties.firmware_filename ?? mPresets[0]?.filename ?? 'sketch.ino')
+      );
     } else {
       const sSpec = MCU_BOARD_SPECS[standaloneBoard];
       const sPresets = MCU_SKETCH_PRESETS[standaloneBoard] ?? [];
@@ -300,7 +273,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       setDraftFilename(sPresets[0]?.filename ?? 'sketch.ino');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [linkedMcu?.id, linkedRev, linkedRawFw, standaloneBoard]);
+  }, [linkedMcu?.id, linkedRev, standaloneBoard]);
 
   const compiledBundle = useMemo(
     () => compileFirmwareArtifacts(draftCode, boardType),
@@ -343,10 +316,8 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     (recBoard: McuBoardType) => {
       const matchingComp = mcuComponents.find((c) => c.type === recBoard);
       if (matchingComp) {
-        setManualStandalone(false);
         onSelectMcuId(matchingComp.id);
       } else {
-        setManualStandalone(true);
         onSelectMcuId(null);
         setStandaloneBoard(recBoard);
       }
@@ -414,7 +385,14 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   const [terminalLogsByMcu, setTerminalLogsByMcu] = useState<Record<string, SerialTerminalEntry[]>>(
     {}
   );
+  const [simSerialEntriesByMcu, setSimSerialEntriesByMcu] = useState<
+    Record<string, SimSerialLogEntry[]>
+  >({});
+  const [usbSerialEntries, setUsbSerialEntries] = useState<SimSerialLogEntry[]>([]);
+  const [usbPartialLine, setUsbPartialLine] = useState<string>('');
   const terminalSeqRef = useRef(0);
+  const usbSerialSeqRef = useRef(0);
+  const simSerialSeqRef = useRef<Record<string, number>>({});
   const seededMcuKeysRef = useRef<Set<string>>(new Set());
   const simCursorByMcuRef = useRef<Record<string, number>>({});
   const lastBrownoutByMcuRef = useRef<Record<string, boolean>>({});
@@ -483,6 +461,16 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     [selectedMcuKey]
   );
 
+  const appendUsbEntry = useCallback((source: SimSerialEntrySource, text: string) => {
+    usbSerialSeqRef.current += 1;
+    const seq = usbSerialSeqRef.current;
+    const wallTime = new Date().toLocaleTimeString([], { hour12: false });
+    setUsbSerialEntries((prev) => [
+      ...prev.slice(-499),
+      { seq, simTimeSec: 0, wallTime, text, source },
+    ]);
+  }, []);
+
   const appendFlashLog = useCallback((msg: string) => {
     const stamp = new Date().toLocaleTimeString([], { hour12: false });
     setFlashState((prev) => ({
@@ -494,6 +482,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   const ingestSerialLine = useCallback(
     (line: string) => {
       appendTerminalLog('runtime', 'UART_RX', line);
+      appendUsbEntry('usb', line);
       const vals = extractPlotValues(line);
       if (vals.length > 0) {
         plotSeqRef.current += 1;
@@ -501,8 +490,30 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         setPlotSamples((prev) => [...prev.slice(-99), { seq, values: vals }]);
       }
     },
-    [appendTerminalLog]
+    [appendTerminalLog, appendUsbEntry]
   );
+
+  // Hotplug support: auto-refresh ports and close active monitor cleanly if physical USB cable is unplugged
+  useEffect(() => {
+    return subscribeSerialHotplug(
+      () => {
+        void refreshAuthorizedPorts();
+      },
+      (disconnectedPort) => {
+        void refreshAuthorizedPorts();
+        const active = serialHandleRef.current;
+        if (active && (!disconnectedPort || active.port === disconnectedPort)) {
+          serialHandleRef.current = null;
+          setSerialHandle(null);
+          setUsbPartialLine('');
+          void active.close().catch(() => {});
+          appendTerminalLog('error', 'USB', 'Physical USB serial cable disconnected.');
+          appendUsbEntry('sys', 'Physical USB serial cable disconnected.');
+          onStatus?.('USB serial cable disconnected');
+        }
+      }
+    );
+  }, [refreshAuthorizedPorts, appendTerminalLog, appendUsbEntry, onStatus]);
 
   const ensureSelectedPort = async (): Promise<WebSerialPortLike> => {
     const existing = authorizedPorts[selectedPortIdx];
@@ -653,9 +664,12 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         progressPct: 18,
       }));
 
+      const wasMonitorOpen = Boolean(serialHandleRef.current);
       if (serialHandleRef.current) {
         await serialHandleRef.current.close();
         setSerialHandle(null);
+        setUsbPartialLine('');
+        appendUsbEntry('sys', 'Released USB Serial Monitor lock for firmware upload...');
       }
 
       const port = await ensureSelectedPort();
@@ -707,6 +721,35 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         `Upload complete: flashed firmware to physical ${spec.modelName}.`
       );
       onStatus?.(`Flashed firmware to physical ${spec.modelName}`);
+
+      // Reopen USB Serial Monitor automatically if it was active prior to flashing
+      if (wasMonitorOpen) {
+        try {
+          const reopened = await openPhysicalSerialMonitor(
+            port,
+            baudRate,
+            (line) => ingestSerialLine(line),
+            (errMsg) => {
+              appendFlashLog(`Serial RX error: ${errMsg}`);
+              appendTerminalLog('error', 'UART_RX', `Serial RX error: ${errMsg}`);
+              appendUsbEntry('sys', `Serial RX error: ${errMsg}`);
+            },
+            {
+              onPartialLine: setUsbPartialLine,
+              onDisconnect: (reason) => {
+                setSerialHandle(null);
+                setUsbPartialLine('');
+                if (reason) appendUsbEntry('sys', `Disconnected: ${reason}`);
+              },
+            }
+          );
+          setSerialHandle(reopened);
+          appendUsbEntry('sys', `Reconnected Serial Monitor (${reopened.label} @ ${baudRate} baud) after upload.`);
+        } catch {
+          // Non-fatal if board re-enumerates USB-CDC after reboot
+          appendUsbEntry('sys', 'Upload complete. Click "Connect USB" if board re-enumerated on USB.');
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setFlashState((prev) => ({
@@ -720,40 +763,77 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     }
   };
 
+  const openUsbMonitorAtBaud = async (port: WebSerialPortLike, targetBaud: number) => {
+    const handle = await openPhysicalSerialMonitor(
+      port,
+      targetBaud,
+      (line) => ingestSerialLine(line),
+      (errMsg) => {
+        appendFlashLog(`Serial RX error: ${errMsg}`);
+        appendTerminalLog('error', 'UART_RX', `Serial RX error: ${errMsg}`);
+        appendUsbEntry('sys', `Serial RX error: ${errMsg}`);
+      },
+      {
+        onPartialLine: setUsbPartialLine,
+        onDisconnect: (reason) => {
+          setSerialHandle(null);
+          setUsbPartialLine('');
+          appendTerminalLog('connection', 'USB', reason || 'Serial Monitor disconnected.');
+          appendUsbEntry('sys', reason || 'Serial Monitor disconnected.');
+        },
+      }
+    );
+    setSerialHandle(handle);
+    if (firmwareTab !== 'serial') {
+      setSerialViewTab('terminal');
+    }
+    appendFlashLog(`Opened Serial Monitor (${handle.label} @ ${targetBaud} baud)`);
+    appendTerminalLog(
+      'connection',
+      'USB',
+      `Serial Monitor connected (${handle.label} @ ${targetBaud} baud).`
+    );
+    appendUsbEntry('sys', `Connected (${handle.label} @ ${targetBaud} baud).`);
+    onStatus?.(`Serial Monitor connected @ ${targetBaud} baud`);
+  };
+
   const handleToggleSerialMonitor = async () => {
     if (serialHandle) {
       await serialHandle.close();
       setSerialHandle(null);
+      setUsbPartialLine('');
       appendFlashLog('Closed USB Serial Monitor.');
       appendTerminalLog('connection', 'USB', 'Serial Monitor disconnected.');
+      appendUsbEntry('sys', 'Serial Monitor disconnected.');
       return;
     }
 
     try {
       const port = await ensureSelectedPort();
-      const handle = await openPhysicalSerialMonitor(
-        port,
-        baudRate,
-        (line) => ingestSerialLine(line),
-        (errMsg) => {
-          appendFlashLog(`Serial RX error: ${errMsg}`);
-          appendTerminalLog('error', 'UART_RX', `Serial RX error: ${errMsg}`);
-        }
-      );
-      setSerialHandle(handle);
-      setSerialViewTab('terminal');
-      appendFlashLog(`Opened Serial Monitor (${handle.label} @ ${baudRate} baud)`);
-      appendTerminalLog(
-        'connection',
-        'USB',
-        `Serial Monitor connected (${handle.label} @ ${baudRate} baud).`
-      );
-      onStatus?.(`Serial Monitor connected @ ${baudRate} baud`);
+      await openUsbMonitorAtBaud(port, baudRate);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setFlashState((prev) => ({ ...prev, error: msg }));
       appendFlashLog(`Serial open failed: ${msg}`);
       appendTerminalLog('error', 'USB', `Serial connection failed: ${msg}`);
+      appendUsbEntry('sys', `Serial connection failed: ${msg}`);
+    }
+  };
+
+  const handleChangeBaudRate = async (nextBaud: number) => {
+    setBaudRate(nextBaud);
+    const active = serialHandleRef.current;
+    if (!active) return;
+    const port = active.port;
+    try {
+      await active.close();
+      setSerialHandle(null);
+      setUsbPartialLine('');
+      await openUsbMonitorAtBaud(port, nextBaud);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      appendTerminalLog('error', 'USB', `Failed to switch baud to ${nextBaud}: ${msg}`);
+      appendUsbEntry('sys', `Failed to switch baud to ${nextBaud}: ${msg}`);
     }
   };
 
@@ -845,9 +925,13 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     }
   };
 
-  const handleSendSerialTx = async (overrideText?: string) => {
-    const text = (overrideText ?? txInput).trim();
-    if (!text) return;
+  const handleSendSerialTx = async (
+    overrideText?: string,
+    lineEnding: SerialLineEnding = 'lf'
+  ) => {
+    const raw = overrideText ?? txInput;
+    const text = raw.trim();
+    if (!text && lineEnding === 'none') return;
     if (!serialHandle) {
       appendFlashLog('Connect USB Serial Monitor before transmitting.');
       appendTerminalLog(
@@ -855,16 +939,20 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         'UART_TX',
         'Cannot transmit UART command: Serial Monitor is not connected.'
       );
+      appendUsbEntry('sys', 'Cannot transmit: connect USB Serial Monitor first.');
       return;
     }
     try {
-      await serialHandle.sendLine(text);
-      appendTerminalLog('tx', 'UART_TX', `> ${text}`);
-      if (!overrideText) setTxInput('');
+      await serialHandle.sendLine(raw, lineEnding);
+      const displayText = text || `[${lineEnding.toUpperCase()}]`;
+      appendTerminalLog('tx', 'UART_TX', `> ${displayText}`);
+      appendUsbEntry('tx', `> ${displayText}`);
+      if (overrideText === undefined) setTxInput('');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       appendFlashLog(`TX error: ${msg}`);
       appendTerminalLog('error', 'UART_TX', `Serial TX error: ${msg}`);
+      appendUsbEntry('sys', `Serial TX error: ${msg}`);
     }
   };
 
@@ -1035,21 +1123,48 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     );
   }, [selectedMcuKey, linkedMcu, spec.modelName, meta.mcuChip, baudRate, appendTerminalLog]);
 
-  // Stream simulated runtime debug prints incrementally into the Serial Terminal for the active MCU
+  // Stream simulated runtime debug prints incrementally into both the bottom Serial Terminal and dedicated Serial Monitor tab
   useEffect(() => {
     if (!linkedMcu) return;
     const prevCursor = simCursorByMcuRef.current[selectedMcuKey] ?? 0;
+    const wallTime = new Date().toLocaleTimeString([], { hour12: false });
+    const simTimeSec = simSnapshot?.time ?? 0;
+
+    if (simSerialLines.length === 0 && prevCursor > 0) {
+      simCursorByMcuRef.current[selectedMcuKey] = 0;
+      simSerialSeqRef.current[selectedMcuKey] = 0;
+      setSimSerialEntriesByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
+      return;
+    }
+
     const startIdx = simSerialLines.length < prevCursor ? 0 : prevCursor;
     if (simSerialLines.length > startIdx) {
       const newLines = simSerialLines.slice(startIdx);
       simCursorByMcuRef.current[selectedMcuKey] = simSerialLines.length;
+      const baseSeq = simSerialLines.length < prevCursor ? 0 : (simSerialSeqRef.current[selectedMcuKey] ?? 0);
+      const addedEntries: SimSerialLogEntry[] = newLines.map((text, idx) => ({
+        seq: baseSeq + idx + 1,
+        simTimeSec,
+        wallTime,
+        text,
+      }));
+      simSerialSeqRef.current[selectedMcuKey] = baseSeq + newLines.length;
+
+      setSimSerialEntriesByMcu((prev) => {
+        const prevList = simSerialLines.length < prevCursor ? [] : (prev[selectedMcuKey] ?? []);
+        return {
+          ...prev,
+          [selectedMcuKey]: [...prevList, ...addedEntries].slice(-500),
+        };
+      });
+
       for (const line of newLines) {
         appendTerminalLog('runtime', linkedMcu.name, line, selectedMcuKey);
       }
     } else if (simSerialLines.length < prevCursor) {
       simCursorByMcuRef.current[selectedMcuKey] = simSerialLines.length;
     }
-  }, [linkedMcu, selectedMcuKey, simSerialLines, appendTerminalLog]);
+  }, [linkedMcu, selectedMcuKey, simSerialLines, simSnapshot?.time, appendTerminalLog]);
 
   // Surface hardware/simulated brownout faults as error events in the Serial Terminal
   useEffect(() => {
@@ -1067,6 +1182,18 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   }, [simState?.brownout, selectedMcuKey, linkedMcu, spec.modelName, appendTerminalLog]);
 
   const activeTerminalLogs = terminalLogsByMcu[selectedMcuKey] ?? [];
+  const activeSimSerialEntries = useMemo<SimSerialLogEntry[]>(() => {
+    const stored = simSerialEntriesByMcu[selectedMcuKey];
+    if (stored && stored.length > 0) return stored;
+    if (!linkedMcu || simSerialLines.length === 0) return [];
+    const t = simSnapshot?.time ?? 0;
+    return simSerialLines.map((text, i) => ({
+      seq: i + 1,
+      simTimeSec: t,
+      wallTime: '--:--:--',
+      text,
+    }));
+  }, [simSerialEntriesByMcu, selectedMcuKey, linkedMcu, simSerialLines, simSnapshot?.time]);
 
   const busTopology = useMemo(
     () => discoverMcuBusTopology(linkedMcu, spec, components, connections),
@@ -1227,7 +1354,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             aria-label="Verify Sketch"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-xs font-medium text-[var(--fs-text-1)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Check className="w-3.5 h-3.5 text-[var(--fs-ok-text)] shrink-0" />
+            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span>Verify</span>
           </button>
 
@@ -1249,7 +1376,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               disabled={!compileResult.ok}
               onClick={() => handleFlashToSim('reboot')}
               title={`Load sketch onto ${linkedMcu.name} in the circuit simulation`}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] hover:opacity-90 disabled:opacity-40 text-[var(--fs-accent-text)] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-sky-500/45 bg-sky-500/15 hover:bg-sky-500/25 disabled:opacity-40 text-sky-200 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5 shrink-0" />
               <span>Run in Sim</span>
@@ -1266,18 +1393,16 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             onChange={(e) => {
               const v = e.target.value;
               if (v.startsWith('comp:')) {
-                setManualStandalone(false);
                 onSelectMcuId(v.slice(5));
               } else {
-                setManualStandalone(true);
                 onSelectMcuId(null);
                 setStandaloneBoard(v.slice(6) as McuBoardType);
               }
             }}
-            className="max-w-[230px] bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer truncate"
+            className="max-w-[220px] bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer truncate"
           >
             {mcuComponents.length > 0 && (
-              <optgroup label="Circuit MCUs (Active Schematic)">
+              <optgroup label="Circuit MCUs">
                 {mcuComponents.map((c) => {
                   const bSpec = isMcuBoardType(c.type) ? MCU_BOARD_SPECS[c.type] : null;
                   return (
@@ -1336,7 +1461,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               }
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] disabled:opacity-45 text-xs font-medium text-[var(--fs-text-1)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Plug className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+              <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
               <span>Select Port</span>
             </button>
           </div>
@@ -1346,18 +1471,10 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <select
             aria-label="Load Board Sketch Preset"
-            title="Load a ready-to-run starter sketch or complete MCU mechatronic circuit project"
+            title="Load a ready-to-run starter sketch for this board"
             value=""
             onChange={(e) => {
-              const val = e.target.value;
-              if (val.startsWith('circuit:') && onLoadCircuitPreset) {
-                setManualStandalone(false);
-                onLoadCircuitPreset(val.slice(8));
-                setFirmwareTab('sketch');
-                setShowPinsHeader(false);
-                return;
-              }
-              const preset = presets.find((p) => p.id === val);
+              const preset = presets.find((p) => p.id === e.target.value);
               if (preset) {
                 setDraftCode(preset.code);
                 setDraftFilename(preset.filename);
@@ -1365,27 +1482,16 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 setShowPinsHeader(false);
               }
             }}
-            className="hidden sm:block max-w-[185px] bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1.5 text-xs font-medium text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+            className="hidden sm:block max-w-[155px] bg-[var(--fs-input)] border border-[var(--fs-border)] rounded-md px-2 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
           >
             <option value="" disabled>
               Examples...
             </option>
-            <optgroup label="Board C++ Sketches">
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}
-                </option>
-              ))}
-            </optgroup>
-            {onLoadCircuitPreset && (
-              <optgroup label="MCU Mechatronic Projects">
-                {MCU_CIRCUIT_PROJECT_EXAMPLES.map((ex) => (
-                  <option key={ex.id} value={`circuit:${ex.id}`}>
-                    {ex.label}
-                  </option>
-                ))}
-              </optgroup>
-            )}
+            {presets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
           </select>
 
           {/* Tools & Export Dropdown (keeps advanced actions 1 click away) */}
@@ -1428,7 +1534,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] flex items-center gap-2 cursor-pointer"
                 >
-                  <Binary className="w-3.5 h-3.5 text-[var(--fs-ok-text)] shrink-0" />
+                  <Binary className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <span>Load Binary (.bin / .hex / .uf2)...</span>
                 </button>
 
@@ -1445,7 +1551,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
                 >
-                  <Plug className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                  <Plug className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
                   <span>Pair USB Serial Device...</span>
                 </button>
                 <button
@@ -1457,7 +1563,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
                 >
-                  <Radio className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                  <Radio className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                   <span>Probe Bootloader ({meta.bootloader})</span>
                 </button>
                 <button
@@ -1469,7 +1575,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5 text-[var(--fs-warn-text)] shrink-0" />
+                  <RotateCcw className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <span>Reset Board (DTR/RTS)</span>
                 </button>
                 <button
@@ -1493,7 +1599,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                     }}
                     className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] disabled:opacity-40 flex items-center gap-2 cursor-pointer"
                   >
-                    <Zap className="w-3.5 h-3.5 text-[var(--fs-warn-text)] shrink-0" />
+                    <Zap className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                     <span>Hot-Patch Live Sim (No Reboot)</span>
                   </button>
                 )}
@@ -1549,7 +1655,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                       className="w-full text-left px-3 py-1.5 hover:bg-[var(--fs-elevated)] flex items-center gap-2 cursor-pointer"
                     >
                       {copiedCli ? (
-                        <Check className="w-3.5 h-3.5 text-[var(--fs-ok-text)] shrink-0" />
+                        <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       ) : (
                         <Copy className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
                       )}
@@ -1571,7 +1677,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             title="Toggle Serial Monitor"
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               bottomDrawerOpen && serialViewTab === 'terminal'
-                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
+                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
                 : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
             }`}
           >
@@ -1617,11 +1723,11 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             }}
             className={`h-full flex items-center gap-1.5 px-3 border-b-2 text-xs font-medium transition-colors cursor-pointer ${
               firmwareTab === 'sketch' && !showPinsHeader
-                ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)] bg-[var(--fs-bg)] font-semibold'
+                ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)] bg-[var(--fs-bg)]'
                 : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
             }`}
           >
-            <FileCode2 className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+            <FileCode2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
             {firmwareTab === 'sketch' && !showPinsHeader ? (
               <input
                 type="text"
@@ -1629,7 +1735,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 value={draftFilename}
                 onChange={(e) => setDraftFilename(e.target.value)}
                 onClick={(e) => e.stopPropagation()}
-                className="w-36 bg-transparent font-mono text-xs text-[var(--fs-text-1)] focus:outline-none focus:underline"
+                className="w-32 bg-transparent font-mono text-xs text-[var(--fs-text-1)] focus:outline-none focus:underline"
               />
             ) : (
               <span className="font-mono">{draftFilename || 'sketch.ino'}</span>
@@ -1644,7 +1750,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             }}
             className={`h-full flex items-center gap-1.5 px-3 border-b-2 text-xs font-mono transition-colors whitespace-nowrap cursor-pointer ${
               firmwareTab === 'sketch' && showPinsHeader
-                ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)] bg-[var(--fs-bg)] font-semibold'
+                ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)] bg-[var(--fs-bg)]'
                 : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
             }`}
           >
@@ -1659,12 +1765,48 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             }}
             className={`h-full flex items-center gap-1.5 px-3 border-b-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               firmwareTab === 'binary'
-                ? 'border-[var(--fs-ok-border)] text-[var(--fs-text-1)] bg-[var(--fs-bg)] font-semibold'
+                ? 'border-emerald-400 text-[var(--fs-text-1)] bg-[var(--fs-bg)]'
                 : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
             }`}
           >
-            <Binary className="w-3.5 h-3.5 text-[var(--fs-ok-text)] shrink-0" />
+            <Binary className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span>Flash Binary</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="hardware-tab-serial-monitor"
+            onClick={() => {
+              setFirmwareTab('serial');
+              setShowPinsHeader(false);
+            }}
+            className={`h-full flex items-center gap-1.5 px-3 border-b-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              firmwareTab === 'serial'
+                ? 'border-cyan-400 text-[var(--fs-text-1)] bg-[var(--fs-bg)]'
+                : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <Terminal className={`w-3.5 h-3.5 shrink-0 ${serialHandle ? 'text-emerald-400' : 'text-cyan-400'}`} />
+            <span>Serial Monitor</span>
+            {serialHandle && (
+              <span
+                title="USB Hardware Connected"
+                className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+              />
+            )}
+            {(serialBreakpointHit || serialBreakpoint?.enabled) && (
+              <span
+                title={serialBreakpointHit ? 'Serial Breakpoint Hit' : 'Serial Breakpoint Armed'}
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  serialBreakpointHit ? 'bg-amber-400' : 'bg-rose-500'
+                }`}
+              />
+            )}
+            {(serialHandle ? usbSerialEntries.length : activeSimSerialEntries.length) > 0 && (
+              <span className="px-1.5 py-0 rounded-full bg-cyan-500/20 text-cyan-300 font-mono text-[10px] tabular-nums">
+                {serialHandle ? usbSerialEntries.length : activeSimSerialEntries.length}
+              </span>
+            )}
           </button>
         </div>
 
@@ -1674,21 +1816,21 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
           <span className="hidden sm:inline text-[var(--fs-text-4)]" aria-hidden="true">·</span>
           {firmwareTab === 'binary' ? (
             externalFw ? (
-              <span className="text-[var(--fs-ok-text)] font-semibold">
+              <span className="text-emerald-300">
                 {externalFw.fileName} ({externalFw.sizeBytes} B)
               </span>
             ) : (
               <span>No binary loaded</span>
             )
           ) : compileResult.ok && artifacts ? (
-            <span className="inline-flex items-center gap-1 text-[var(--fs-ok-text)] font-semibold">
+            <span className="inline-flex items-center gap-1 text-emerald-300">
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
               <span>
                 Ready · {artifacts.flashImage.length} B Flash
               </span>
             </span>
           ) : (
-            <span className="inline-flex items-center gap-1 text-[var(--fs-err-text)] font-semibold">
+            <span className="inline-flex items-center gap-1 text-rose-300">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span>{compileResult.errors.length} error(s)</span>
             </span>
@@ -1696,93 +1838,13 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         </div>
       </div>
 
-      {/* Row 3: Live Circuit MCU & Connected LCD/OLED Telemetry Bar */}
-      {linkedMcu && (
-        <div
-          data-testid="hardware-linked-circuit-bar"
-          className="px-3 py-1.5 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
-        >
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-mono text-[11px] font-semibold">
-              <Cpu className="w-3 h-3 shrink-0" />
-              <span>
-                Linked Circuit MCU: {linkedMcu.name} ({spec.modelName})
-              </span>
-            </span>
-
-            {circuitDisplays.map((disp) => {
-              const dispState = simSnapshot?.componentStates[disp.id];
-              const liveLines = dispState?.displayLines;
-              const line1 =
-                liveLines && liveLines.length > 0
-                  ? liveLines[0]
-                  : String(disp.properties.text_line1 ?? 'Ready');
-              const line2 =
-                liveLines && liveLines.length > 1
-                  ? liveLines[1]
-                  : String(disp.properties.text_line2 ?? '');
-              const isOled = disp.type === 'oled_display';
-              return (
-                <div
-                  key={disp.id}
-                  data-testid={`hardware-live-display-${disp.id}`}
-                  className={`inline-flex items-center gap-2 px-2.5 py-0.5 rounded border font-mono text-[11px] ${
-                    isOled
-                      ? 'bg-[#06131f] border-cyan-500/50 text-cyan-300'
-                      : 'bg-[#1a2e10] border-lime-500/50 text-lime-300'
-                  }`}
-                  title={`Live ${disp.name} screen output from circuit simulation`}
-                >
-                  <span className="text-[9px] uppercase tracking-wider opacity-75 font-bold">
-                    {disp.name}:
-                  </span>
-                  <span className="truncate max-w-[260px]">
-                    {line1}
-                    {line2 ? ` | ${line2}` : ''}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {onToggleSimRunning && (
-              <button
-                type="button"
-                onClick={onToggleSimRunning}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-semibold transition-colors cursor-pointer ${
-                  simRunning
-                    ? 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
-                    : 'border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)]'
-                }`}
-                title={simRunning ? 'Pause circuit simulation' : 'Start live circuit simulation'}
-              >
-                <Play className="w-3 h-3 shrink-0" />
-                <span>{simRunning ? 'Sim Running' : 'Start Sim'}</span>
-              </button>
-            )}
-            {onOpenFullIde && (
-              <button
-                type="button"
-                onClick={() => onOpenFullIde(linkedMcu.id)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-medium text-[var(--fs-text-1)] transition-colors cursor-pointer"
-                title="Open step-by-step debugger, breakpoints, and full pinout modal"
-              >
-                <Cpu className="w-3 h-3 text-[var(--fs-accent-text)] shrink-0" />
-                <span>Debugger &amp; Pinout</span>
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* Main Full-Width Editor Workspace */}
-      <div className="flex-1 min-h-[240px] flex flex-col overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         {/* Optional Subtle Web Serial Notice (only if unavailable & not dismissed) */}
         {!webSerialAvailable && !dismissedSerialHint && (
-          <div className="px-3 py-1.5 bg-[var(--fs-surface-muted)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 text-[11px] text-[var(--fs-text-2)] shrink-0">
+          <div className="px-3 py-1.5 bg-[var(--fs-surface-muted)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 text-[11px] text-[var(--fs-text-3)] shrink-0">
             <div className="flex items-center gap-2 min-w-0 truncate">
-              <AlertTriangle className="w-3.5 h-3.5 text-[var(--fs-warn-text)] shrink-0" />
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="truncate">
                 {restrictedIframe
                   ? 'Direct USB flashing requires opening this app in its own Chrome or Edge tab — you can still write, verify, simulate, and export .hex/.bin files here.'
@@ -1804,10 +1866,10 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         {targetValidation && !targetValidation.compatible && (
           <div
             role="alert"
-            className="mx-3 mt-2.5 rounded-md border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--fs-warn-text)] shrink-0"
+            className="mx-3 mt-2.5 rounded-md border border-amber-500/45 bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100 shrink-0"
           >
-            <div className="flex items-center gap-2 min-w-0 font-medium">
-              <AlertTriangle className="w-4 h-4 text-[var(--fs-warn-text)] shrink-0" />
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="truncate">
                 {targetValidation.warning}
               </span>
@@ -1820,17 +1882,17 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                     onClick={() =>
                       handleSwitchToRecommendedBoard(targetValidation.recommendedBoardType!)
                     }
-                    className="px-2.5 py-1 rounded border border-[var(--fs-warn-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold text-[var(--fs-warn-text)] cursor-pointer"
+                    className="px-2.5 py-1 rounded border border-amber-400/60 bg-amber-500/20 hover:bg-amber-500/30 text-[11px] font-medium text-amber-100 cursor-pointer"
                   >
                     Switch to {MCU_BOARD_SPECS[targetValidation.recommendedBoardType].modelName}
                   </button>
                 )}
-              <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--fs-warn-text)] cursor-pointer">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
                 <input
                   type="checkbox"
                   checked={allowMismatchOverride}
                   onChange={(e) => setAllowMismatchOverride(e.target.checked)}
-                  className="accent-amber-500"
+                  className="accent-amber-400"
                 />
                 <span>Allow anyway</span>
               </label>
@@ -1838,12 +1900,55 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
           </div>
         )}
 
-        {/* Editor or Binary Flasher Body */}
-        {firmwareTab === 'sketch' ? (
-          <div className="flex-1 min-h-[240px] flex flex-col p-3 gap-2 overflow-hidden">
-            <div className="flex-1 min-h-[220px] flex flex-col overflow-hidden">
+        {/* Editor, Serial Monitor, or Binary Flasher Body */}
+        {firmwareTab === 'serial' ? (
+          <SimSerialMonitorPanel
+            linkedMcu={linkedMcu}
+            mcuComponents={mcuComponents}
+            boardModelName={spec.modelName}
+            simState={simState}
+            simRunning={simRunning}
+            simTimeSec={simSnapshot?.time ?? 0}
+            entries={activeSimSerialEntries}
+            configuredBaud={baudRate}
+            onSelectMcuId={(id) => onSelectMcuId(id)}
+            onClearSerial={(compId) => {
+              simCursorByMcuRef.current[selectedMcuKey] = 0;
+              simSerialSeqRef.current[selectedMcuKey] = 0;
+              setSimSerialEntriesByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
+              onClearMcuSerial(compId);
+            }}
+            onHardResetMcu={onHardResetMcu}
+            onOpenSimCanvas={onOpenSimCanvas}
+            usbConnected={Boolean(serialHandle)}
+            usbPortLabel={serialHandle?.label ?? selectedPortDesc?.chipName ?? null}
+            usbEntries={usbSerialEntries}
+            usbPartialBuffer={usbPartialLine}
+            webSerialAvailable={webSerialAvailable}
+            restrictedIframe={restrictedIframe}
+            authorizedPorts={authorizedPorts}
+            selectedPortIdx={selectedPortIdx}
+            onSelectPortIdx={setSelectedPortIdx}
+            onPairUsbPort={() => void handlePairUsbPort()}
+            onToggleUsbMonitor={() => void handleToggleSerialMonitor()}
+            onChangeBaudRate={(nextBaud) => void handleChangeBaudRate(nextBaud)}
+            onResetHardware={() => void handleTerminalHardReset()}
+            onSendUsbTx={(text, ending) => void handleSendSerialTx(text, ending)}
+            onClearUsbSerial={() => setUsbSerialEntries([])}
+            onPauseSimulation={onPauseSimulation}
+            onResumeSimulation={onResumeSimulation}
+            breakpointConfig={serialBreakpoint}
+            onBreakpointConfigChange={onSerialBreakpointChange}
+            breakpointHit={serialBreakpointHit}
+            onBreakpointHit={onSerialBreakpointHit}
+            onClearBreakpointHit={onClearSerialBreakpointHit}
+            skipControlledSimScan={Boolean(serialBreakpoint && onSerialBreakpointHit)}
+          />
+        ) : firmwareTab === 'sketch' ? (
+          <div className="flex-1 min-h-0 flex flex-col p-3 gap-2 overflow-hidden">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {showPinsHeader ? (
-                <pre className="flex-1 overflow-auto rounded-md border border-[var(--fs-border-strong)] bg-[#080d16] p-4 font-mono text-xs leading-6 text-cyan-200">
+                <pre className="flex-1 overflow-auto rounded-md border border-[var(--fs-border)] bg-[#080d16] p-4 font-mono text-xs leading-6 text-cyan-200">
                   {buildPinsHeaderText(boardType)}
                 </pre>
               ) : (
@@ -1861,7 +1966,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             </div>
 
             {!compileResult.ok && compileResult.errors.length > 0 && (
-              <div className="max-h-24 overflow-y-auto rounded-md border border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] px-3 py-2 text-xs font-mono text-[var(--fs-err-text)] space-y-0.5 shrink-0">
+              <div className="max-h-24 overflow-y-auto rounded-md border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-mono text-rose-200 space-y-0.5 shrink-0">
                 {compileResult.errors.map((err, i) => (
                   <div key={i}>
                     Line {err.line}: {err.message}
@@ -1876,7 +1981,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             <div className="rounded-lg border border-dashed border-[var(--fs-border-strong)] bg-[var(--fs-surface)] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div className="space-y-1">
                 <div className="text-sm font-semibold text-[var(--fs-text-1)] flex items-center gap-2">
-                  <HardDrive className="w-4 h-4 text-[var(--fs-ok-text)]" />
+                  <HardDrive className="w-4 h-4 text-emerald-400" />
                   <span>Load Compiled Firmware File</span>
                 </div>
                 <p className="text-xs text-[var(--fs-text-3)]">
@@ -1894,8 +1999,8 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             </div>
 
             {externalFwError && (
-              <div className="rounded-md border border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] p-3 text-xs text-[var(--fs-err-text)] flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-[var(--fs-err-text)] shrink-0 mt-0.5" />
+              <div className="rounded-md border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                 <span>{externalFwError}</span>
               </div>
             )}
@@ -1912,7 +2017,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                       {externalFw.sizeBytes} B
                     </span>
                     <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
-                    <span className="font-mono font-semibold text-[var(--fs-ok-text)]">
+                    <span className="font-mono text-emerald-300">
                       CRC32 {externalFw.crc32Hex}
                     </span>
                   </div>
@@ -1944,9 +2049,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 >
                   <div>
                     <span className="text-[var(--fs-text-3)]">Target: </span>
-                    <span className="text-[var(--fs-accent-text)] font-semibold">
-                      {externalFw.metadata.targetPlatformId}
-                    </span>
+                    <span className="text-cyan-300">{externalFw.metadata.targetPlatformId}</span>
                   </div>
                   <div>
                     <span className="text-[var(--fs-text-3)]">Arch: </span>
@@ -1977,7 +2080,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         {(showUploadProgress || probeResult) && (
           <div className="px-3 pb-2 space-y-1.5 shrink-0">
             {probeResult && (
-              <div className="rounded-md border border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] px-3 py-1.5 text-xs font-mono text-[var(--fs-ok-text)] flex items-center justify-between gap-2">
+              <div className="rounded-md border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-mono text-emerald-200 flex items-center justify-between gap-2">
                 <span>
                   Detected {probeResult.chipDescription} ({probeResult.bootloader})
                   {probeResult.chipIdHex ? ` · ID ${probeResult.chipIdHex}` : ''}
@@ -1986,7 +2089,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   type="button"
                   onClick={() => setProbeResult(null)}
                   aria-label="Dismiss bootloader probe result"
-                  className="text-[var(--fs-ok-text)] opacity-75 hover:opacity-100 cursor-pointer"
+                  className="text-emerald-300/70 hover:text-emerald-100 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -2032,7 +2135,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       <div
         data-testid="hardware-bottom-drawer"
         className={`shrink-0 flex flex-col border-t border-[var(--fs-border-strong)] bg-[var(--fs-surface)] overflow-hidden transition-all ${
-          bottomDrawerOpen ? 'h-[32%] min-h-[190px] max-h-[45%]' : 'h-9'
+          bottomDrawerOpen ? 'h-[36%] min-h-[210px] max-h-[52%]' : 'h-9'
         }`}
       >
         {/* Drawer Header Bar */}
@@ -2080,7 +2183,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   }}
                   className={`h-full inline-flex items-center gap-1.5 px-2.5 border-b-2 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     isActive
-                      ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)] font-semibold'
+                      ? 'border-[var(--fs-accent)] text-[var(--fs-text-1)]'
                       : 'border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                   }`}
                 >
@@ -2097,10 +2200,10 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               aria-label="Serial Baud Rate"
               title="Serial communication speed (baud)"
               value={baudRate}
-              onChange={(e) => setBaudRate(Number(e.target.value))}
+              onChange={(e) => void handleChangeBaudRate(Number(e.target.value))}
               className="bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-0.5 text-[11px] font-mono tabular-nums text-[var(--fs-text-1)] cursor-pointer"
             >
-              {[9600, 57600, 115200, 230400, 460800, 921600].map((b) => (
+              {SERIAL_BAUD_OPTIONS.map((b) => (
                 <option key={b} value={b}>
                   {b} baud
                 </option>
@@ -2112,10 +2215,10 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               disabled={!webSerialAvailable}
               onClick={() => void handleToggleSerialMonitor()}
               title={serialHandle ? 'Disconnect USB Serial Monitor' : 'Connect USB Serial Monitor'}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium disabled:opacity-40 whitespace-nowrap cursor-pointer ${
                 serialHandle
-                  ? 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)]'
-                  : 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
+                  ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
+                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
               }`}
             >
               {serialHandle ? <Unplug className="w-3 h-3" /> : <Plug className="w-3 h-3" />}
@@ -2265,7 +2368,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                                 : 'ideal',
                             })
                           }
-                          className="accent-amber-500"
+                          className="accent-amber-400"
                         />
                         <span className="text-[var(--fs-text-2)]">Enable ± Variance</span>
                       </label>
@@ -2286,7 +2389,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                             }
                             className={`px-2 py-1.5 rounded border text-xs font-medium transition-colors cursor-pointer ${
                               active
-                                ? 'border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] text-[var(--fs-warn-text)] font-semibold'
+                                ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
                                 : 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                             }`}
                           >
@@ -2300,7 +2403,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                       <label className="space-y-1">
                         <div className="flex justify-between font-mono text-[11px] text-[var(--fs-text-3)] tabular-nums">
                           <span>Tolerance</span>
-                          <span className="text-[var(--fs-text-1)] font-semibold">
+                          <span className="text-[var(--fs-text-1)]">
                             ±{hardwareRealism.globalTolerancePct.toFixed(1)}%
                           </span>
                         </div>
@@ -2318,14 +2421,14 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                               globalTolerancePct: Number(e.target.value),
                             })
                           }
-                          className="w-full accent-amber-500"
+                          className="w-full accent-amber-400"
                         />
                       </label>
 
                       <label className="space-y-1">
                         <div className="flex justify-between font-mono text-[11px] text-[var(--fs-text-3)] tabular-nums">
                           <span>Bias Trim</span>
-                          <span className="text-[var(--fs-text-1)] font-semibold">
+                          <span className="text-[var(--fs-text-1)]">
                             {hardwareRealism.globalBiasPct >= 0 ? '+' : ''}
                             {hardwareRealism.globalBiasPct.toFixed(1)}%
                           </span>
@@ -2344,7 +2447,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                               globalBiasPct: Number(e.target.value),
                             })
                           }
-                          className="w-full accent-amber-500"
+                          className="w-full accent-amber-400"
                         />
                       </label>
                     </div>
@@ -2354,7 +2457,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   <div className="space-y-2.5 text-xs font-mono tabular-nums border-t md:border-t-0 md:border-l border-[var(--fs-border)] pt-3 md:pt-0 md:pl-6">
                     <div className="flex items-center justify-between">
                       <span className="text-[var(--fs-text-3)]">Effective Efficiency</span>
-                      <span className="text-[var(--fs-warn-text)] font-semibold">
+                      <span className="text-amber-300 font-semibold">
                         {resolvedMcuEff.effectivePct.toFixed(1)}% (
                         {resolvedMcuEff.deltaPct >= 0 ? '+' : ''}
                         {resolvedMcuEff.deltaPct.toFixed(1)}%)
@@ -2362,21 +2465,15 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-[var(--fs-text-3)]">Logic Rail &amp; ADC Noise</span>
-                      <span
-                        className={
-                          predictedBrownout
-                            ? 'text-[var(--fs-err-text)] font-semibold'
-                            : 'text-[var(--fs-ok-text)] font-semibold'
-                        }
-                      >
+                      <span className={predictedBrownout ? 'text-rose-300 font-semibold' : 'text-emerald-300'}>
                         {effectiveCoreVolt.toFixed(2)}V / {spec.logicVoltage.toFixed(1)}V · ±
                         {(resolvedMcuEff.noiseAmplitude * 100).toFixed(1)}%
                       </span>
                     </div>
 
                     {predictedBrownout && (
-                      <div className="rounded border border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] px-2.5 py-1.5 text-[11px] text-[var(--fs-err-text)] flex items-center gap-2 font-sans">
-                        <AlertTriangle className="w-3.5 h-3.5 text-[var(--fs-err-text)] shrink-0" />
+                      <div className="rounded border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-[11px] text-rose-200 flex items-center gap-2 font-sans">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                         <span>Brownout risk: supply rail dropped below 72% of {spec.logicVoltage}V.</span>
                       </div>
                     )}

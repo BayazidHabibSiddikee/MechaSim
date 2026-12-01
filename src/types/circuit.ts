@@ -41,6 +41,29 @@ export interface CircuitComponent {
   height: number;
   rotation: number; // 0 | 90 | 180 | 270
   properties: Record<string, number | string | boolean>;
+  /** Optional persistent bound-group identifier linking multiple components into a movable container */
+  groupId?: string;
+  /** Optional display label for the bound component group container */
+  groupName?: string;
+}
+
+export interface ComponentGroupContainer {
+  id: string;
+  name: string;
+  compIds: string[];
+  /** Container frame top-left X coordinate in world/scene units */
+  x: number;
+  /** Container frame top-left Y coordinate in world/scene units (includes header bar) */
+  y: number;
+  width: number;
+  height: number;
+  /** Tight world-space bounds of the member components inside this container */
+  contentBounds: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  };
 }
 
 export interface CircuitConnection {
@@ -62,8 +85,6 @@ export interface CircuitConnection {
   length_m?: number;
   /** Optional user-defined #RRGGBB wire color for schematic organization */
   color?: string;
-  /** Optional z-index layer order for wire segments to resolve overlapping visual conflicts */
-  zIndex?: number;
 }
 
 export interface WireSegmentRef {
@@ -156,8 +177,6 @@ export interface ComponentSimState {
   logicOut?: boolean;
   portVoltages?: Record<string, number>;
   portLogic?: Record<string, boolean>;
-  /** Single-phase SPWM PV inverter harmonic & compliance telemetry */
-  pvInverterMetrics?: PvInverterMetrics;
   timerAcc?: number;
   count?: number;
   prevClk?: boolean;
@@ -276,83 +295,4 @@ export interface ValidationResult {
   message: string;
   compId?: string;
   connId?: string;
-}
-
-export interface PvInverterDominantHarmonic {
-  freqHz: number;
-  order: number | null;
-  vInvRms: number;
-  vOutRms: number;
-}
-
-export interface HarmonicSpectrumPoint {
-  order: number;
-  freqHz: number;
-  vInvRms: number;
-  vInvPct: number;
-  vOutRms: number;
-  vOutPct: number;
-  iLoadRms: number;
-  iLoadPct: number;
-}
-
-export interface PvInverterMetrics {
-  scheme: 'unipolar' | 'bipolar';
-  vdc: number;
-  f1Hz: number;
-  fsHz: number;
-  deadTimeUs: number;
-  deadTimeComp?: boolean;
-  ma: number;
-  maIdealFor230V: number;
-  filterEnabled: boolean;
-  filterCConnected?: boolean;
-  loadOpen?: boolean;
-  filterL_mH: number;
-  filterC_uF: number;
-  fcHz: number;
-  loadMode: 'A' | 'B';
-  loadLabel: string;
-  loadR_ohm: number;
-  loadL_mH: number;
-  tSimSec: number;
-  solverStepUs: number;
-  tWinStartSec: number;
-  tWinEndSec: number;
-  fftWindowCycles: number;
-  fftSampleRateHz: number;
-  fftSize: number;
-  fftHarmonicRange: number;
-  vInvRms: number;
-  vInvFundRms: number;
-  vInvThdPct: number;
-  vInvH3Rms: number;
-  vInvH5Rms: number;
-  vInvH3Pct: number;
-  vInvH5Pct: number;
-  vOutRms: number;
-  vOutFundRms: number;
-  vOutThdPct: number;
-  vOutThd50Pct: number;
-  vOutH3Rms: number;
-  vOutH5Rms: number;
-  vOutH3Pct: number;
-  vOutH5Pct: number;
-  iLoadRms: number;
-  iLoadFundRms: number;
-  iLoadPk: number;
-  iLoadThdPct: number;
-  pLoadW: number;
-  switchRatingV: number;
-  switchRatingA: number;
-  safetyMarginPct: number;
-  vSwitchReqV: number;
-  iSwitchReqA: number;
-  switchVoltageOk: boolean;
-  switchCurrentOk: boolean;
-  targetVoltageOk: boolean;
-  targetThdOk: boolean;
-  targetH3Ok: boolean;
-  allTargetsMet: boolean;
-  dominantHarmonics: PvInverterDominantHarmonic[];
 }

@@ -1465,10 +1465,8 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     return { explodeLift: 0.55, selectionRadius: Math.max(0.85, dims.railW * 0.55) };
   }
 
-  // Compact Industrial PLC (8I/8O & 16I/16O) Chassis with live individual I/Q LEDs
-  if (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') {
-    const is16 = comp.type === 'plc_16i16o';
-    const ioCount = is16 ? 16 : 8;
+  // Compact Industrial PLC (8 DI / 8 DO) Chassis with live individual I0.x & Q0.x LEDs
+  if (comp.type === 'plc_8i8o') {
     const chassis = new THREE.Mesh(
       new THREE.BoxGeometry(dims.housingW, dims.housingH, dims.housingD),
       mats.dinRailBody
@@ -1497,15 +1495,14 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     rig.statusLedMat = runLedMat;
     const runLed = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.03, 12), runLedMat);
     runLed.rotation.x = Math.PI / 2;
-    runLed.position.set(-dims.housingW * 0.44, 0.08 + dims.housingH * 0.55, dims.housingD / 2 + 0.032);
+    runLed.position.set(-dims.housingW * 0.42, 0.08 + dims.housingH * 0.55, dims.housingD / 2 + 0.032);
     root.add(runLed);
 
-    // Individual I0.0..I1.7 (top row) and Q0.0..Q1.7 (bottom row) status LEDs
+    // Individual I0.0..I0.7 (top row) and Q0.0..Q0.7 (bottom row) status LEDs
     const inMats: Record<string, THREE.MeshStandardMaterial> = {};
     const outMats: Record<string, THREE.MeshStandardMaterial> = {};
-    const ledSize = is16 ? 0.05 : 0.065;
-    for (let i = 0; i < ioCount; i++) {
-      const lx = -dims.housingW * 0.36 + i * ((dims.housingW * 0.76) / (ioCount - 1));
+    for (let i = 0; i < 8; i++) {
+      const lx = -dims.housingW * 0.34 + i * ((dims.housingW * 0.74) / 7);
       const inMat = new THREE.MeshStandardMaterial({
         color: 0x334155,
         emissive: 0x000000,
@@ -1519,14 +1516,12 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         roughness: 0.25,
       });
       ownedMaterials.push(inMat, outMat);
-      const byte = Math.floor(i / 8);
-      const bit = i % 8;
-      inMats[`I${byte}.${bit}`] = inMat;
-      outMats[`Q${byte}.${bit}`] = outMat;
+      inMats[`I0.${i}`] = inMat;
+      outMats[`Q0.${i}`] = outMat;
 
-      const ledIn = new THREE.Mesh(new THREE.BoxGeometry(ledSize, ledSize, 0.035), inMat);
+      const ledIn = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.035), inMat);
       ledIn.position.set(lx, 0.08 + dims.housingH * 0.7, dims.housingD / 2 + 0.032);
-      const ledOut = new THREE.Mesh(new THREE.BoxGeometry(ledSize, ledSize, 0.035), outMat);
+      const ledOut = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.065, 0.035), outMat);
       ledOut.position.set(lx, 0.08 + dims.housingH * 0.36, dims.housingD / 2 + 0.032);
       root.add(ledIn, ledOut);
     }
@@ -2952,20 +2947,15 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
   housing.position.set(0, 0.08 + dims.housingH / 2, 0);
   root.add(housing);
 
-  const hasStatusLed = comp.type !== 'switch_push_nc' && comp.type !== 'relay_contact_nc';
-  const ledMat = hasStatusLed
-    ? new THREE.MeshStandardMaterial({
-        color: 0x475569,
-        emissive: 0x000000,
-        emissiveIntensity: 0,
-        roughness: 0.2,
-        metalness: 0.1,
-      })
-    : undefined;
-  if (ledMat) {
-    ownedMaterials.push(ledMat);
-    rig.statusLedMat = ledMat;
-  }
+  const ledMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+  ownedMaterials.push(ledMat);
+  rig.statusLedMat = ledMat;
 
   if (comp.type === 'lamp' || comp.type === 'led_indicator') {
     rig.lampColorHex = resolveIndicatorColorHex(
@@ -3009,7 +2999,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     const dustCap = new THREE.Mesh(new THREE.SphereGeometry(0.08, 16, 10), ledMat);
     dustCap.position.set(0, dims.topY + 0.12, 0);
     root.add(magnet, cone, dustCap);
-  } else if (ledMat) {
+  } else {
     const ledBar = new THREE.Mesh(new THREE.BoxGeometry(dims.housingW * 0.48, 0.09, 0.08), ledMat);
     ledBar.position.set(0, 0.08 + dims.housingH * 0.72, dims.housingD / 2 + 0.015);
     root.add(ledBar);

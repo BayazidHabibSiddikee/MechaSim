@@ -1,6 +1,18 @@
 import { CircuitComponent, CircuitConnection, CircuitData } from '../../types/circuit';
 import { SYMBOL_MAP } from '../../symbols/catalog';
 import {
+  PcbCopperLayer,
+  PcbFootprint,
+  PcbLayoutResult,
+  PcbMountingHole,
+  PcbPackageStyle,
+  PcbPad,
+  PcbTraceSegment,
+  PcbVia,
+  createDefaultPcbBoardConfig,
+  runPcbDrc,
+} from '../../engine/ultiboardPcbEngine';
+import {
   SExprNode,
   extractUnifiedEcadGraph,
   findAllSExprChildren,
@@ -45,11 +57,21 @@ export interface KiCadExportResult {
   filteredFluidCount: number;
 }
 
+export type KiCadModelFidelity = 'exact' | 'behavioral' | 'unmapped';
+
+export interface KiCadFidelitySummary {
+  exactCount: number;
+  behavioralCount: number;
+  unmappedCount: number;
+}
+
 export interface KiCadImportSummary {
   circuit: CircuitData;
   componentCount: number;
   connectionCount: number;
   warnings: string[];
+  unmappedLibIds: string[];
+  fidelitySummary: KiCadFidelitySummary;
 }
 
 export const KICAD_GRID_MM = 2.54;
@@ -81,16 +103,16 @@ export function getKiCadPinWorldPos(
   };
 }
 
-/** Procedural 8/16-DI / 8/16-DO PLC block aligned strictly to 2.54 mm grid */
-function buildPlc8i8oKiCadSymbol(ioCount: 8 | 16 = 8): KiCadSymbolDef {
+/** Procedural 8-DI / 8-DO PLC block aligned strictly to 2.54 mm grid */
+function buildPlc8i8oKiCadSymbol(): KiCadSymbolDef {
   const pins: KiCadPinDef[] = [];
   const halfW = 10.16; // 8 grid units wide (20.32 mm)
-  const topY = ioCount === 16 ? 22.86 : 12.7;
+  const topY = 12.7;
 
   pins.push(
     {
       portId: '24V',
-      number: String(ioCount * 2 + 1),
+      number: '17',
       name: '+24V',
       x: 0,
       y: topY + 2.54,
@@ -100,7 +122,7 @@ function buildPlc8i8oKiCadSymbol(ioCount: 8 | 16 = 8): KiCadSymbolDef {
     },
     {
       portId: '0V',
-      number: String(ioCount * 2 + 2),
+      number: '18',
       name: '0V',
       x: 0,
       y: -topY - 2.54,
@@ -110,14 +132,12 @@ function buildPlc8i8oKiCadSymbol(ioCount: 8 | 16 = 8): KiCadSymbolDef {
     }
   );
 
-  for (let i = 0; i < ioCount; i++) {
+  for (let i = 0; i < 8; i++) {
     const y = Number((topY - 2.54 - i * 2.54).toFixed(4));
-    const byte = Math.floor(i / 8);
-    const bit = i % 8;
     pins.push({
-      portId: `I${byte}.${bit}`,
+      portId: `I0.${i}`,
       number: String(i + 1),
-      name: `I${byte}.${bit}`,
+      name: `I0.${i}`,
       x: -halfW - 2.54,
       y,
       angle: 0,
@@ -125,9 +145,9 @@ function buildPlc8i8oKiCadSymbol(ioCount: 8 | 16 = 8): KiCadSymbolDef {
       elecType: 'input',
     });
     pins.push({
-      portId: `Q${byte}.${bit}`,
-      number: String(i + ioCount + 1),
-      name: `Q${byte}.${bit}`,
+      portId: `Q0.${i}`,
+      number: String(i + 9),
+      name: `Q0.${i}`,
       x: halfW + 2.54,
       y,
       angle: 180,
@@ -137,7 +157,7 @@ function buildPlc8i8oKiCadSymbol(ioCount: 8 | 16 = 8): KiCadSymbolDef {
   }
 
   return {
-    libId: ioCount === 16 ? 'FluidSim:PLC_16I16O' : 'FluidSim:PLC_8I8O',
+    libId: 'FluidSim:PLC_8I8O',
     refPrefix: 'PLC',
     graphicsSExpr: `(rectangle (start ${-halfW} ${topY}) (end ${halfW} ${-topY}) (stroke (width 0.254) (type default)) (fill (type background)))`,
     pins,
@@ -412,8 +432,7 @@ export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
       { portId: 'S', number: '3', name: 'S', x: 2.54, y: -5.08, angle: 90, length: 2.54, elecType: 'passive' },
     ],
   },
-  plc_8i8o: buildPlc8i8oKiCadSymbol(8),
-  plc_16i16o: buildPlc8i8oKiCadSymbol(16),
+  plc_8i8o: buildPlc8i8oKiCadSymbol(),
 };
 
 /**
@@ -801,32 +820,72 @@ const KICAD_LIBID_TO_ROBOSIM: Record<string, string> = {
   'Device:R': 'resistor',
   'Device:R_Small': 'resistor',
   'Device:R_US': 'resistor',
+  'Device:R_Potentiometer': 'potentiometer',
+  'Device:R_Potentiometer_US': 'potentiometer',
   'Device:C': 'capacitor',
   'Device:C_Small': 'capacitor',
   'Device:C_Polarized': 'cap_electrolytic',
+  'Device:C_Polarized_Small': 'cap_electrolytic',
+  'Device:CP': 'cap_electrolytic',
   'Device:L': 'inductor',
   'Device:L_Small': 'inductor',
   'Device:D': 'diode',
+  'Device:D_Small': 'diode',
   'Device:D_Schottky': 'schottky_diode',
   'Device:D_Zener': 'zener_diode',
   'Device:LED': 'led_indicator',
+  'Device:LED_Small': 'led_indicator',
   'Device:Battery': 'dc_supply',
   'Device:Battery_Cell': 'battery',
   'Device:Q_NPN_BCE': 'npn_transistor',
   'Device:Q_NPN_CBE': 'npn_transistor',
+  'Device:Q_NPN_BEC': 'npn_transistor',
   'Device:Q_PNP_BCE': 'pnp_transistor',
   'Device:Q_NMOS_GDS': 'nmos_fet',
+  'Device:Q_NMOS_GSD': 'nmos_fet',
   'Device:Q_PMOS_GDS': 'pmos_fet',
   'Switch:SW_Push': 'switch_push',
   'Switch:SW_SPST': 'switch_toggle',
   'Switch:SW_SPDT': 'spdt_switch',
   'Relay:Relay_SPDT': 'relay',
   'Relay:Relay_Coil': 'relay',
+  'Amplifier_Operational:LM358': 'opamp_lm358',
+  'Amplifier_Operational:LM741': 'opamp_741',
+  'Timer:NE555P': 'ne555_timer',
+  'Timer:NE555D': 'ne555_timer',
+  'MCU_Module:Arduino_UNO_R3': 'mcu_arduino',
+  'RF_Module:ESP32-WROOM-32': 'esp32_devkit',
+  'RF_Module:ESP32-S3-WROOM-1': 'esp32_s3',
+  'RF_Module:ESP32-C3-MINI-1': 'esp32_c3',
+  'RF_Module:ESP32-C6-MINI-1': 'esp32_c6',
+  'RF_Module:ESP32-S2-WROOM': 'esp32_s2',
+  'Regulator_Linear:AMS1117-3.3': 'reg_ams1117_3v3',
+  'Regulator_Linear:L7805': 'reg_7805',
+  'Regulator_Linear:LM7805_TO220': 'reg_7805',
+  'Regulator_Linear:L7812': 'reg_7812',
+  'Regulator_Linear:LM7812_TO220': 'reg_7812',
+  'Regulator_Switching:LM2596S-5': 'buck_converter',
+  'Regulator_Switching:LM2596T-5': 'buck_converter',
+  'Sensor_Temperature:DHT11': 'dht11_sensor',
+  'Sensor_Temperature:DHT22': 'dht22_sensor',
+  'Sensor:BME280': 'bme280_sensor',
+  'Sensor_Motion:MPU-6050': 'mpu6050_imu',
+  'Sensor_Distance:HC-SR04': 'ultrasonic_sensor',
+  'Display_Character:WC1602A': 'lcd_16x2',
+  'Driver_Motor:L298N': 'l298n_driver',
+  'Driver_Motor:TB6612FNG': 'tb6612_driver',
+  'Driver_Motor:A4988': 'a4988_driver',
   'power:+24V': 'rail_24v',
   'power:+12V': 'dc_supply',
   'power:+5V': 'dc_supply',
+  'power:+3V3': 'dc_supply',
+  'power:+3.3V': 'dc_supply',
   'power:VCC': 'rail_24v',
+  'power:VDD': 'dc_supply',
   'power:GND': 'ground',
+  'power:GNDD': 'ground',
+  'power:GNDREF': 'ground',
+  'power:VSS': 'ground',
   'power:0V': 'rail_0v',
   'FluidSim:Pushbutton_NO': 'switch_push',
   'FluidSim:Pushbutton_NC': 'switch_push_nc',
@@ -837,43 +896,139 @@ const KICAD_LIBID_TO_ROBOSIM: Record<string, string> = {
   'FluidSim:Relay_Contact_NC': 'relay_contact_nc',
   'FluidSim:Indicator_Lamp': 'lamp',
   'FluidSim:PLC_8I8O': 'plc_8i8o',
-  'FluidSim:PLC_16I16O': 'plc_16i16o',
 };
 
-function mapKiCadLibIdToRoboSimType(libId: string): string {
-  if (KICAD_LIBID_TO_ROBOSIM[libId]) return KICAD_LIBID_TO_ROBOSIM[libId];
+const BEHAVIORAL_MAPPED_TYPES = new Set<string>([
+  'reg_ams1117_3v3',
+  'reg_7805',
+  'reg_7812',
+  'buck_converter',
+  'dht11_sensor',
+  'dht22_sensor',
+  'bme280_sensor',
+  'mpu6050_imu',
+  'ultrasonic_sensor',
+  'lcd_16x2',
+  'oled_ssd1306',
+  'l298n_driver',
+  'tb6612_driver',
+  'a4988_driver',
+  'opamp_lm358',
+  'opamp_741',
+  'ne555_timer',
+]);
+
+export interface KiCadMappingResolution {
+  type: string;
+  fidelity: KiCadModelFidelity;
+  note?: string;
+}
+
+/**
+ * Resolves a KiCad `lib_id` into a RoboSim component type while explicitly reporting
+ * simulation model fidelity (`exact` vs `behavioral` vs `unmapped`) so unrecognized ICs
+ * are never silently misrepresented as verified passive parts.
+ */
+export function resolveKiCadLibIdMapping(libId: string): KiCadMappingResolution {
+  if (KICAD_LIBID_TO_ROBOSIM[libId]) {
+    const type = KICAD_LIBID_TO_ROBOSIM[libId];
+    return {
+      type,
+      fidelity: BEHAVIORAL_MAPPED_TYPES.has(type) ? 'behavioral' : 'exact',
+    };
+  }
   const short = libId.includes(':') ? libId.split(':')[1] : libId;
-  if (SYMBOL_MAP[short]) return short;
+  if (SYMBOL_MAP[short]) {
+    return {
+      type: short,
+      fidelity: BEHAVIORAL_MAPPED_TYPES.has(short) ? 'behavioral' : 'exact',
+    };
+  }
   const lower = libId.toLowerCase();
-  if (lower.includes('plc_16') || lower.includes('16i16o')) return 'plc_16i16o';
-  if (lower.includes('plc')) return 'plc_8i8o';
-  if (lower.includes('solenoid')) return 'solenoid';
-  if (lower.includes('relay')) return 'relay';
-  if (lower.includes('lamp')) return 'lamp';
-  if (lower.includes('led')) return 'led_indicator';
-  if (lower.includes('switch') || lower.includes('sw_')) return 'switch_push';
-  if (lower.includes('gnd')) return 'ground';
-  if (lower.includes('24v') || lower.includes('vcc')) return 'rail_24v';
-  if (lower.includes('cap') || lower.endsWith(':c')) return 'capacitor';
-  if (lower.includes('ind') || lower.endsWith(':l')) return 'inductor';
-  if (lower.includes('diode') || lower.endsWith(':d')) return 'diode';
-  if (lower.includes('npn')) return 'npn_transistor';
-  if (lower.includes('nmos') || lower.includes('mosfet')) return 'nmos_fet';
-  if (lower.includes('opamp') || lower.includes('lm358')) return 'opamp_lm358';
-  return 'resistor';
+  if (lower.includes('esp32-s3') || lower.includes('esp32_s3')) return { type: 'esp32_s3', fidelity: 'exact' };
+  if (lower.includes('esp32-c3') || lower.includes('esp32_c3')) return { type: 'esp32_c3', fidelity: 'exact' };
+  if (lower.includes('esp32-c6') || lower.includes('esp32_c6')) return { type: 'esp32_c6', fidelity: 'exact' };
+  if (lower.includes('esp32-s2') || lower.includes('esp32_s2')) return { type: 'esp32_s2', fidelity: 'exact' };
+  if (lower.includes('esp32-cam') || lower.includes('esp32_cam')) return { type: 'esp32_cam', fidelity: 'exact' };
+  if (lower.includes('esp32')) return { type: 'esp32_devkit', fidelity: 'exact' };
+  if (lower.includes('arduino') || lower.includes('atmega328')) return { type: 'mcu_arduino', fidelity: 'exact' };
+  if (lower.includes('stm32')) return { type: 'stm32_nucleo', fidelity: 'exact' };
+  if (lower.includes('rp2040') || lower.includes('pico')) return { type: 'rpi_pico', fidelity: 'exact' };
+  if (lower.includes('plc')) return { type: 'plc_8i8o', fidelity: 'exact' };
+  if (lower.includes('ams1117') || lower.includes('ld1117')) return { type: 'reg_ams1117_3v3', fidelity: 'behavioral' };
+  if (lower.includes('7805') || lower.includes('lm7805')) return { type: 'reg_7805', fidelity: 'behavioral' };
+  if (lower.includes('7812') || lower.includes('lm7812')) return { type: 'reg_7812', fidelity: 'behavioral' };
+  if (lower.includes('lm2596') || lower.includes('buck')) return { type: 'buck_converter', fidelity: 'behavioral' };
+  if (lower.includes('dht11')) return { type: 'dht11_sensor', fidelity: 'behavioral' };
+  if (lower.includes('dht22') || lower.includes('am2302')) return { type: 'dht22_sensor', fidelity: 'behavioral' };
+  if (lower.includes('bme280') || lower.includes('bmp280')) return { type: 'bme280_sensor', fidelity: 'behavioral' };
+  if (lower.includes('mpu6050') || lower.includes('mpu-6050')) return { type: 'mpu6050_imu', fidelity: 'behavioral' };
+  if (lower.includes('hc-sr04') || lower.includes('hcsr04')) return { type: 'ultrasonic_sensor', fidelity: 'behavioral' };
+  if (lower.includes('ssd1306') || lower.includes('oled')) return { type: 'oled_ssd1306', fidelity: 'behavioral' };
+  if (lower.includes('hd44780') || lower.includes('wc1602') || lower.includes('lcd16x2')) {
+    return { type: 'lcd_16x2', fidelity: 'behavioral' };
+  }
+  if (lower.includes('l298')) return { type: 'l298n_driver', fidelity: 'behavioral' };
+  if (lower.includes('tb6612')) return { type: 'tb6612_driver', fidelity: 'behavioral' };
+  if (lower.includes('a4988')) return { type: 'a4988_driver', fidelity: 'behavioral' };
+  if (lower.includes('solenoid')) return { type: 'solenoid', fidelity: 'exact' };
+  if (lower.includes('relay')) return { type: 'relay', fidelity: 'exact' };
+  if (lower.includes('lamp')) return { type: 'lamp', fidelity: 'exact' };
+  if (lower.includes('led')) return { type: 'led_indicator', fidelity: 'exact' };
+  if (lower.includes('switch') || lower.includes('sw_')) return { type: 'switch_push', fidelity: 'exact' };
+  if (lower.includes('gnd') || lower.includes('vss')) return { type: 'ground', fidelity: 'exact' };
+  if (lower.includes('24v') || lower.includes('vcc')) return { type: 'rail_24v', fidelity: 'exact' };
+  if (lower.includes('+5v') || lower.includes('+12v') || lower.includes('3v3') || lower.includes('vdd')) {
+    return { type: 'dc_supply', fidelity: 'exact' };
+  }
+  if (lower.includes('potentiometer') || lower.includes('r_pot')) return { type: 'potentiometer', fidelity: 'exact' };
+  if (lower.includes('resistor') || lower.endsWith(':r') || lower.endsWith(':r_us') || lower.endsWith(':r_small')) {
+    return { type: 'resistor', fidelity: 'exact' };
+  }
+  if (lower.includes('cap') || lower.endsWith(':c') || lower.endsWith(':cp')) return { type: 'capacitor', fidelity: 'exact' };
+  if (lower.includes('ind') || lower.endsWith(':l')) return { type: 'inductor', fidelity: 'exact' };
+  if (lower.includes('zener')) return { type: 'zener_diode', fidelity: 'exact' };
+  if (lower.includes('schottky')) return { type: 'schottky_diode', fidelity: 'exact' };
+  if (lower.includes('diode') || lower.endsWith(':d')) return { type: 'diode', fidelity: 'exact' };
+  if (lower.includes('pnp') || lower.includes('2n3906') || lower.includes('bc557')) return { type: 'pnp_transistor', fidelity: 'exact' };
+  if (lower.includes('npn') || lower.includes('2n2222') || lower.includes('bc547')) return { type: 'npn_transistor', fidelity: 'exact' };
+  if (lower.includes('pmos')) return { type: 'pmos_fet', fidelity: 'exact' };
+  if (lower.includes('nmos') || lower.includes('mosfet') || lower.includes('irf') || lower.includes('2n7000')) {
+    return { type: 'nmos_fet', fidelity: 'exact' };
+  }
+  if (lower.includes('555')) return { type: 'ne555_timer', fidelity: 'behavioral' };
+  if (lower.includes('opamp') || lower.includes('lm358') || lower.includes('tl07')) return { type: 'opamp_lm358', fidelity: 'behavioral' };
+  if (lower.includes('lm741')) return { type: 'opamp_741', fidelity: 'behavioral' };
+
+  return {
+    type: 'resistor',
+    fidelity: 'unmapped',
+    note: `No native electrical/firmware model for KiCad symbol "${libId}"`,
+  };
 }
 
 function deriveImportedPropsFromValue(
   type: string,
   ref: string,
   value: string,
-  libId: string
+  libId: string,
+  fidelity: KiCadModelFidelity
 ): Record<string, number | string | boolean> {
   const props: Record<string, number | string | boolean> = {
     kicadLibId: libId,
+    kicadFidelity: fidelity,
   };
-  if (type === 'resistor') {
-    props.resistance_ohm = Math.max(1, parseEngineeringValue(value, 1000));
+  if (fidelity === 'unmapped') {
+    props.kicadUnmapped = true;
+    // Keep unmapped placeholder high-impedance (1 MOhm) so it never acts as a false short
+    props.resistance = 1_000_000;
+    props.resistance_ohm = 1_000_000;
+    return props;
+  }
+  if (type === 'resistor' || type === 'potentiometer') {
+    const ohms = Math.max(1, parseEngineeringValue(value, 1000));
+    props.resistance = ohms;
+    props.resistance_ohm = ohms;
   } else if (type === 'capacitor' || type === 'cap_electrolytic') {
     const farads = parseEngineeringValue(value, 10e-6);
     props.capacitance_uf = Number((farads * 1e6).toPrecision(4));
@@ -881,7 +1036,8 @@ function deriveImportedPropsFromValue(
     const henries = parseEngineeringValue(value, 10e-3);
     props.inductance_mh = Number((henries * 1e3).toPrecision(4));
   } else if (type === 'dc_supply' || type === 'battery') {
-    props.voltage = Math.max(1, parseEngineeringValue(value, 24));
+    const fallbackV = libId.includes('5V') ? 5 : libId.includes('3V3') || libId.includes('3.3V') ? 3.3 : libId.includes('12V') ? 12 : 24;
+    props.voltage = Math.max(1, parseEngineeringValue(value, fallbackV));
   } else if (
     type === 'solenoid' ||
     type === 'relay' ||
@@ -895,10 +1051,95 @@ function deriveImportedPropsFromValue(
   return props;
 }
 
+interface ParsedLibPin {
+  number: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+function collectEmbeddedLibSymbolPins(schRoot: SExprNode[]): Map<string, ParsedLibPin[]> {
+  const map = new Map<string, ParsedLibPin[]>();
+  const libSymbolsNode = findSExprChild(schRoot, 'lib_symbols');
+  if (!libSymbolsNode) return map;
+
+  const extractPinsRecursive = (node: SExprNode[], out: ParsedLibPin[]) => {
+    for (const child of node) {
+      if (!Array.isArray(child)) continue;
+      if (child[0] === 'pin') {
+        const atNode = findSExprChild(child, 'at');
+        const nameNode = findSExprChild(child, 'name');
+        const numNode = findSExprChild(child, 'number');
+        const x = atNode ? Number(atNode[1]) : NaN;
+        const y = atNode ? Number(atNode[2]) : NaN;
+        if (Number.isFinite(x) && Number.isFinite(y)) {
+          out.push({
+            x,
+            y,
+            name: nameNode && typeof nameNode[1] === 'string' ? nameNode[1] : '',
+            number: numNode && typeof numNode[1] === 'string' ? numNode[1] : String(out.length + 1),
+          });
+        }
+      } else if (child[0] === 'symbol') {
+        extractPinsRecursive(child, out);
+      }
+    }
+  };
+
+  for (const symNode of findAllSExprChildren(libSymbolsNode, 'symbol')) {
+    const libId = typeof symNode[1] === 'string' ? symNode[1] : '';
+    if (!libId) continue;
+    const pins: ParsedLibPin[] = [];
+    extractPinsRecursive(symNode, pins);
+    if (pins.length > 0) {
+      map.set(libId, pins);
+    }
+  }
+  return map;
+}
+
+function transformKiCadPinToSheet(
+  symX: number,
+  symY: number,
+  symAngleDeg: number,
+  mirrorX: boolean,
+  mirrorY: boolean,
+  localX: number,
+  localY: number
+): { x: number; y: number } {
+  const mx = mirrorY ? -localX : localX;
+  const my = mirrorX ? -localY : localY;
+  const rad = (symAngleDeg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const rx = mx * cos - my * sin;
+  const ry = mx * sin + my * cos;
+  return {
+    x: Number((symX + rx).toFixed(4)),
+    y: Number((symY - ry).toFixed(4)),
+  };
+}
+
+function pointToSegmentDist(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-9) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
 /**
  * Full 2D Round-Trip KiCad v6–v9 `.kicad_sch` Importer in pure TypeScript.
- * Parses embedded symbols, coordinates, orientations, properties, and orthogonal wire networks,
- * snapping wire endpoints back to the closest symbol pins to restore complete electrical connectivity.
+ * Parses embedded lib_symbols pins, coordinates, orientations, mirror flags, properties,
+ * net labels (local/global/hierarchical), shared power rails, and orthogonal wire networks.
  */
 export function importKiCadSchematic(
   fileText: string,
@@ -918,8 +1159,14 @@ export function importKiCadSchematic(
       ? titleNode[1].trim()
       : 'Imported KiCad Schematic';
 
+  const embeddedLibPins = collectEmbeddedLibSymbolPins(schRoot);
   const symbolNodes = findAllSExprChildren(schRoot, 'symbol');
   const wireNodes = findAllSExprChildren(schRoot, 'wire');
+  const labelNodes = [
+    ...findAllSExprChildren(schRoot, 'label'),
+    ...findAllSExprChildren(schRoot, 'global_label'),
+    ...findAllSExprChildren(schRoot, 'hierarchical_label'),
+  ];
 
   const components: CircuitComponent[] = [];
   const pinWorldLookup: Array<{
@@ -927,9 +1174,10 @@ export function importKiCadSchematic(
     portLabel: string;
     x: number;
     y: number;
+    sharedRailKey?: string;
   }> = [];
 
-  // Normalize sheet coordinates so imported schematics sit comfortably near (100, 80)
+  // Normalize sheet coordinates so imported schematics sit comfortably near (120, 100)
   const rawCoords: Array<{ x: number; y: number }> = [];
   for (const sym of symbolNodes) {
     const atNode = findSExprChild(sym, 'at');
@@ -942,6 +1190,9 @@ export function importKiCadSchematic(
   const minMmX = rawCoords.length > 0 ? Math.min(...rawCoords.map((c) => c.x)) : 0;
   const minMmY = rawCoords.length > 0 ? Math.min(...rawCoords.map((c) => c.y)) : 0;
 
+  const unmappedLibIds: string[] = [];
+  const fidelitySummary = { exactCount: 0, behavioralCount: 0, unmappedCount: 0 };
+
   let idx = 1;
   for (const sym of symbolNodes) {
     const libIdNode = findSExprChild(sym, 'lib_id');
@@ -953,6 +1204,11 @@ export function importKiCadSchematic(
     const mmY = atNode ? Number(atNode[2]) || 0 : 0;
     const angle = atNode && atNode.length >= 4 ? Number(atNode[3]) || 0 : 0;
 
+    const mirrorNode = findSExprChild(sym, 'mirror');
+    const mirrorAxis = mirrorNode && typeof mirrorNode[1] === 'string' ? mirrorNode[1].toLowerCase() : '';
+    const mirrorX = mirrorAxis === 'x';
+    const mirrorY = mirrorAxis === 'y';
+
     let ref = `U${idx}`;
     let value = '';
     for (const prop of findAllSExprChildren(sym, 'property')) {
@@ -962,11 +1218,29 @@ export function importKiCadSchematic(
       if (k === 'Value' && v) value = v;
     }
 
-    const compType = mapKiCadLibIdToRoboSimType(libId);
+    const mapping = resolveKiCadLibIdMapping(libId);
+    const compType = mapping.type;
+    if (mapping.fidelity === 'exact') fidelitySummary.exactCount += 1;
+    else if (mapping.fidelity === 'behavioral') fidelitySummary.behavioralCount += 1;
+    else {
+      fidelitySummary.unmappedCount += 1;
+      if (!unmappedLibIds.includes(libId)) {
+        unmappedLibIds.push(libId);
+      }
+      warnings.push(
+        `Unverified KiCad symbol "${ref}" (${libId}) has no matching simulation model — flagged unverified instead of silently approximating.`
+      );
+    }
+
     const id = `kicad_${idx++}`;
     const canvasX = Math.round(((mmX - minMmX) * pxPerMm + 120) / 20) * 20;
     const canvasY = Math.round(((mmY - minMmY) * pxPerMm + 100) / 20) * 20;
-    const displayName = ref.startsWith('#PWR') ? value || compType : `${ref} (${value || compType})`;
+    const displayName =
+      mapping.fidelity === 'unmapped'
+        ? `${ref} (${value || libId} · UNVERIFIED)`
+        : ref.startsWith('#PWR')
+          ? value || compType
+          : `${ref} (${value || compType})`;
 
     const comp = instantiateCatalogComponent(
       id,
@@ -975,15 +1249,48 @@ export function importKiCadSchematic(
       canvasX,
       canvasY,
       angle,
-      deriveImportedPropsFromValue(compType, ref, value, libId)
+      deriveImportedPropsFromValue(compType, ref, value, libId, mapping.fidelity)
     );
     components.push(comp);
 
-    // Compute world mm pin locations using our KiCad symbol library for exact wire endpoint snapping
-    const def = resolveKiCadSymbolDef(compType);
-    for (const pin of def.pins) {
-      const w = getKiCadPinWorldPos(mmX, mmY, angle, pin);
-      pinWorldLookup.push({ compId: id, portLabel: pin.portId, x: w.x, y: w.y });
+    const isPowerSymbol = libId.startsWith('power:') || ref.startsWith('#PWR');
+    const sharedRailKey = isPowerSymbol ? `PWR:${(value || libId.split(':')[1] || compType).toUpperCase()}` : undefined;
+
+    // Prefer exact embedded (lib_symbols) pin coordinates from real KiCad files when present
+    const embeddedPins = embeddedLibPins.get(libId);
+    const catalogPorts = SYMBOL_MAP[compType]?.ports ?? [];
+    if (embeddedPins && embeddedPins.length > 0 && catalogPorts.length > 0) {
+      embeddedPins.forEach((ep, pIdx) => {
+        const matchedPort =
+          catalogPorts.find(
+            (cp) =>
+              cp.label.toLowerCase() === ep.name.toLowerCase() ||
+              cp.label.toLowerCase() === ep.number.toLowerCase()
+          ) ?? catalogPorts[pIdx % catalogPorts.length];
+        const w = transformKiCadPinToSheet(mmX, mmY, angle, mirrorX, mirrorY, ep.x, ep.y);
+        pinWorldLookup.push({
+          compId: id,
+          portLabel: matchedPort.label,
+          x: w.x,
+          y: w.y,
+          sharedRailKey,
+        });
+      });
+    } else {
+      const def = resolveKiCadSymbolDef(compType);
+      for (const pin of def.pins) {
+        const w =
+          mirrorX || mirrorY
+            ? transformKiCadPinToSheet(mmX, mmY, angle, mirrorX, mirrorY, pin.x, pin.y)
+            : getKiCadPinWorldPos(mmX, mmY, angle, pin);
+        pinWorldLookup.push({
+          compId: id,
+          portLabel: pin.portId,
+          x: w.x,
+          y: w.y,
+          sharedRailKey,
+        });
+      }
     }
   }
 
@@ -1006,7 +1313,7 @@ export function importKiCadSchematic(
     if (ra !== rb) parent.set(ra, rb);
   };
 
-  const wireEndpoints: Array<{ x: number; y: number }> = [];
+  const wireSegs: Array<{ x1: number; y1: number; x2: number; y2: number; k1: string }> = [];
   for (const wire of wireNodes) {
     const ptsNode = findSExprChild(wire, 'pts');
     if (!ptsNode) continue;
@@ -1017,33 +1324,101 @@ export function importKiCadSchematic(
       const x2 = Number(xyNodes[i + 1][1]);
       const y2 = Number(xyNodes[i + 1][2]);
       if ([x1, y1, x2, y2].every(Number.isFinite)) {
-        union(ptKey(x1, y1), ptKey(x2, y2));
-        wireEndpoints.push({ x: x1, y: y1 }, { x: x2, y: y2 });
+        const k1 = ptKey(x1, y1);
+        const k2 = ptKey(x2, y2);
+        union(k1, k2);
+        wireSegs.push({ x1, y1, x2, y2, k1 });
       }
     }
   }
 
-  // Snap each component pin to any matching wire endpoint within 0.6 mm tolerance
-  const netPins = new Map<string, Array<{ compId: string; portLabel: string }>>();
-  for (const pin of pinWorldLookup) {
-    let matchedKey: string | null = null;
-    const exact = ptKey(pin.x, pin.y);
-    if (parent.has(exact)) {
-      matchedKey = exact;
-    } else {
-      for (const wp of wireEndpoints) {
-        if (Math.hypot(wp.x - pin.x, wp.y - pin.y) <= 0.65) {
-          matchedKey = ptKey(wp.x, wp.y);
-          break;
-        }
+  // Merge T-junction wire intersections where one wire endpoint lies on another segment interior
+  for (let i = 0; i < wireSegs.length; i++) {
+    const sA = wireSegs[i];
+    for (let j = i + 1; j < wireSegs.length; j++) {
+      const sB = wireSegs[j];
+      if (
+        pointToSegmentDist(sA.x1, sA.y1, sB.x1, sB.y1, sB.x2, sB.y2) <= 0.25 ||
+        pointToSegmentDist(sA.x2, sA.y2, sB.x1, sB.y1, sB.x2, sB.y2) <= 0.25 ||
+        pointToSegmentDist(sB.x1, sB.y1, sA.x1, sA.y1, sA.x2, sA.y2) <= 0.25 ||
+        pointToSegmentDist(sB.x2, sB.y2, sA.x1, sA.y1, sA.x2, sA.y2) <= 0.25
+      ) {
+        union(sA.k1, sB.k1);
       }
     }
-    if (matchedKey) {
-      const root = find(matchedKey);
-      const bucket = netPins.get(root) ?? [];
-      bucket.push({ compId: pin.compId, portLabel: pin.portLabel });
-      netPins.set(root, bucket);
+  }
+
+  const findWireNetForPoint = (x: number, y: number, tolMm = 0.7): string | null => {
+    const exact = ptKey(x, y);
+    if (parent.has(exact)) return exact;
+    for (const seg of wireSegs) {
+      if (pointToSegmentDist(x, y, seg.x1, seg.y1, seg.x2, seg.y2) <= tolMm) {
+        return seg.k1;
+      }
     }
+    return null;
+  };
+
+  // Merge KiCad (label ...), (global_label ...), and (hierarchical_label ...) net names
+  for (const lbl of labelNodes) {
+    const netText = typeof lbl[1] === 'string' ? lbl[1].trim() : '';
+    const atNode = findSExprChild(lbl, 'at');
+    if (!netText || !atNode) continue;
+    const lx = Number(atNode[1]);
+    const ly = Number(atNode[2]);
+    if (!Number.isFinite(lx) || !Number.isFinite(ly)) continue;
+    const labelNetKey = `LBL:${netText.toUpperCase()}`;
+    find(labelNetKey);
+    const wireMatch = findWireNetForPoint(lx, ly, 0.8);
+    if (wireMatch) {
+      union(labelNetKey, wireMatch);
+    } else {
+      union(labelNetKey, ptKey(lx, ly));
+    }
+  }
+
+  // Snap each component pin to wires, net labels, directly abutting pins, and shared power rails
+  const pinKeysByIndex: string[] = [];
+  for (let i = 0; i < pinWorldLookup.length; i++) {
+    const pin = pinWorldLookup[i];
+    const pKey = `PIN:${i}`;
+    find(pKey);
+    pinKeysByIndex.push(pKey);
+
+    const wireMatch = findWireNetForPoint(pin.x, pin.y, 0.7);
+    if (wireMatch) {
+      union(pKey, wireMatch);
+    }
+    const exactPt = ptKey(pin.x, pin.y);
+    if (parent.has(exactPt)) {
+      union(pKey, exactPt);
+    }
+    if (pin.sharedRailKey) {
+      union(pKey, pin.sharedRailKey);
+    }
+  }
+
+  // Direct pin-to-pin abutment (zero-length wire connections common in KiCad)
+  for (let i = 0; i < pinWorldLookup.length; i++) {
+    for (let j = i + 1; j < pinWorldLookup.length; j++) {
+      if (pinWorldLookup[i].compId === pinWorldLookup[j].compId) continue;
+      if (
+        Math.hypot(
+          pinWorldLookup[i].x - pinWorldLookup[j].x,
+          pinWorldLookup[i].y - pinWorldLookup[j].y
+        ) <= 0.35
+      ) {
+        union(pinKeysByIndex[i], pinKeysByIndex[j]);
+      }
+    }
+  }
+
+  const netPins = new Map<string, Array<{ compId: string; portLabel: string }>>();
+  for (let i = 0; i < pinWorldLookup.length; i++) {
+    const root = find(pinKeysByIndex[i]);
+    const bucket = netPins.get(root) ?? [];
+    bucket.push({ compId: pinWorldLookup[i].compId, portLabel: pinWorldLookup[i].portLabel });
+    netPins.set(root, bucket);
   }
 
   const connections: CircuitConnection[] = [];
@@ -1079,5 +1454,505 @@ export function importKiCadSchematic(
     componentCount: components.length,
     connectionCount: connections.length,
     warnings,
+    unmappedLibIds,
+    fidelitySummary,
   };
 }
+
+export interface KiCadPcbImportSummary {
+  layout: PcbLayoutResult;
+  boardTitle: string;
+  footprintCount: number;
+  traceCount: number;
+  viaCount: number;
+  netCount: number;
+  warnings: string[];
+}
+
+function mapKiCadFootprintToStyle(fpName: string, padCount: number, hasSmdOnly: boolean): PcbPackageStyle {
+  const lower = fpName.toLowerCase();
+  if (lower.includes('dip-28') || lower.includes('arduino') || lower.includes('esp32') || padCount >= 14) {
+    return 'DIP-28';
+  }
+  if (lower.includes('soic')) return 'SOIC-8';
+  if (lower.includes('dip-8') || (padCount >= 6 && padCount <= 12)) return 'DIP-8';
+  if (lower.includes('to-220') || lower.includes('sot-223') || padCount === 3) return 'TO-220';
+  if (lower.includes('relay')) return 'RELAY-5P';
+  if (lower.includes('0805') || lower.includes('0603') || lower.includes('1206') || hasSmdOnly) {
+    return 'SMD-0805';
+  }
+  if (lower.includes('axial') || lower.includes('r_axial') || lower.includes('c_disc')) {
+    return 'AXIAL-0.4';
+  }
+  if (lower.includes('pinheader') && padCount === 4) return 'HDR-4';
+  if (lower.includes('pinheader') || lower.includes('lcd')) return 'HDR-16';
+  return 'TERM-2';
+}
+
+/**
+ * Native KiCad v6–v9 (and v5 legacy) `.kicad_pcb` S-Expression Importer.
+ * Parses Edge.Cuts board outline, footprints + pads (with rotation), copper traces (F.Cu / B.Cu),
+ * vias, and netlists directly into RoboSim's Ultiboard PCB & RS-274X Gerber engine.
+ */
+export function importKiCadPcb(
+  fileText: string,
+  fallbackBoardName = 'Imported_KiCad_PCB'
+): KiCadPcbImportSummary {
+  const warnings: string[] = [];
+  const roots = parseSExpr(fileText);
+  const pcbRoot = roots.find((r): r is SExprNode[] => Array.isArray(r) && r[0] === 'kicad_pcb');
+  if (!pcbRoot) {
+    throw new Error('Invalid KiCad PCB file: missing top-level (kicad_pcb ...) S-expression.');
+  }
+
+  const titleBlock = findSExprChild(pcbRoot, 'title_block');
+  const titleNode = titleBlock ? findSExprChild(titleBlock, 'title') : undefined;
+  const boardTitle =
+    titleNode && typeof titleNode[1] === 'string' && titleNode[1].trim()
+      ? titleNode[1].trim()
+      : fallbackBoardName;
+
+  // 1. Parse net table: (net <num> "<name>")
+  const netById = new Map<number, string>();
+  for (const n of findAllSExprChildren(pcbRoot, 'net')) {
+    const id = Number(n[1]);
+    const name = typeof n[2] === 'string' ? n[2].trim() : '';
+    if (Number.isFinite(id) && name) {
+      netById.set(id, name);
+    }
+  }
+
+  // 2. Determine board outline bounds from Edge.Cuts graphics
+  let edgeMinX = Infinity;
+  let edgeMinY = Infinity;
+  let edgeMaxX = -Infinity;
+  let edgeMaxY = -Infinity;
+  const recordEdgePt = (x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < edgeMinX) edgeMinX = x;
+    if (y < edgeMinY) edgeMinY = y;
+    if (x > edgeMaxX) edgeMaxX = x;
+    if (y > edgeMaxY) edgeMaxY = y;
+  };
+
+  for (const gr of [...findAllSExprChildren(pcbRoot, 'gr_rect'), ...findAllSExprChildren(pcbRoot, 'gr_line')]) {
+    const layerNode = findSExprChild(gr, 'layer');
+    const layer = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : '';
+    if (layer !== 'Edge.Cuts') continue;
+    const startNode = findSExprChild(gr, 'start');
+    const endNode = findSExprChild(gr, 'end');
+    if (startNode) recordEdgePt(Number(startNode[1]), Number(startNode[2]));
+    if (endNode) recordEdgePt(Number(endNode[1]), Number(endNode[2]));
+  }
+  for (const poly of findAllSExprChildren(pcbRoot, 'gr_poly')) {
+    const layerNode = findSExprChild(poly, 'layer');
+    const layer = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : '';
+    if (layer !== 'Edge.Cuts') continue;
+    const ptsNode = findSExprChild(poly, 'pts');
+    if (!ptsNode) continue;
+    for (const xy of findAllSExprChildren(ptsNode, 'xy')) {
+      recordEdgePt(Number(xy[1]), Number(xy[2]));
+    }
+  }
+
+  // 3. Parse footprints (KiCad 6-9) and modules (KiCad 5)
+  const fpNodes = [
+    ...findAllSExprChildren(pcbRoot, 'footprint'),
+    ...findAllSExprChildren(pcbRoot, 'module'),
+  ];
+  const segNodes = findAllSExprChildren(pcbRoot, 'segment');
+  const viaNodes = findAllSExprChildren(pcbRoot, 'via');
+
+  // If no Edge.Cuts was found, compute bounding box from footprints + traces with 10mm border
+  if (!Number.isFinite(edgeMinX) || !Number.isFinite(edgeMaxX) || edgeMaxX - edgeMinX < 5) {
+    let bMinX = Infinity;
+    let bMinY = Infinity;
+    let bMaxX = -Infinity;
+    let bMaxY = -Infinity;
+    const rec = (x: number, y: number) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      if (x < bMinX) bMinX = x;
+      if (y < bMinY) bMinY = y;
+      if (x > bMaxX) bMaxX = x;
+      if (y > bMaxY) bMaxY = y;
+    };
+    for (const fp of fpNodes) {
+      const at = findSExprChild(fp, 'at');
+      if (at) rec(Number(at[1]), Number(at[2]));
+    }
+    for (const seg of segNodes) {
+      const s = findSExprChild(seg, 'start');
+      const e = findSExprChild(seg, 'end');
+      if (s) rec(Number(s[1]), Number(s[2]));
+      if (e) rec(Number(e[1]), Number(e[2]));
+    }
+    if (Number.isFinite(bMinX) && Number.isFinite(bMaxX)) {
+      edgeMinX = bMinX - 12;
+      edgeMinY = bMinY - 12;
+      edgeMaxX = bMaxX + 12;
+      edgeMaxY = bMaxY + 12;
+    } else {
+      edgeMinX = 0;
+      edgeMinY = 0;
+      edgeMaxX = 120;
+      edgeMaxY = 85;
+    }
+    warnings.push('No Edge.Cuts outline found — auto-fitted board dimensions around footprints.');
+  }
+
+  const originX = edgeMinX;
+  const originY = edgeMinY;
+  const boardW = Number(Math.max(40, edgeMaxX - edgeMinX).toFixed(2));
+  const boardH = Number(Math.max(30, edgeMaxY - edgeMinY).toFixed(2));
+
+  const footprints: PcbFootprint[] = [];
+  const mountingHoles: PcbMountingHole[] = [];
+  const netPadMap = new Map<string, string[]>();
+
+  fpNodes.forEach((fp, idx) => {
+    const fpLibName = typeof fp[1] === 'string' ? fp[1] : `Footprint_${idx + 1}`;
+    const atNode = findSExprChild(fp, 'at');
+    const rawX = atNode ? Number(atNode[1]) || 0 : 0;
+    const rawY = atNode ? Number(atNode[2]) || 0 : 0;
+    const rotDeg = atNode && atNode.length >= 4 ? Number(atNode[3]) || 0 : 0;
+    const xMm = Number((rawX - originX).toFixed(2));
+    const yMm = Number((rawY - originY).toFixed(2));
+
+    let ref = `U${idx + 1}`;
+    let value = fpLibName.includes(':') ? fpLibName.split(':')[1] : fpLibName;
+    for (const txt of findAllSExprChildren(fp, 'fp_text')) {
+      if (txt[1] === 'reference' && typeof txt[2] === 'string' && txt[2].trim()) {
+        ref = txt[2].trim();
+      } else if (txt[1] === 'value' && typeof txt[2] === 'string' && txt[2].trim()) {
+        value = txt[2].trim();
+      }
+    }
+    for (const prop of findAllSExprChildren(fp, 'property')) {
+      if (prop[1] === 'Reference' && typeof prop[2] === 'string' && prop[2].trim()) {
+        ref = prop[2].trim();
+      } else if (prop[1] === 'Value' && typeof prop[2] === 'string' && prop[2].trim()) {
+        value = prop[2].trim();
+      }
+    }
+
+    const rad = (-rotDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+
+    const padNodes = findAllSExprChildren(fp, 'pad');
+    if (
+      fpLibName.toLowerCase().includes('mountinghole') &&
+      padNodes.length <= 1
+    ) {
+      const drillNode = padNodes[0] ? findSExprChild(padNodes[0], 'drill') : undefined;
+      const drillDia = drillNode ? Number(drillNode[1]) || 3.2 : 3.2;
+      mountingHoles.push({
+        id: `mh_kicad_${idx + 1}`,
+        xMm,
+        yMm,
+        drillDiaMm: drillDia,
+        annularDiaMm: Number((drillDia + 2.4).toFixed(2)),
+      });
+      return;
+    }
+
+    const compId = `kpcb_fp_${idx + 1}`;
+    const pads: PcbPad[] = [];
+    let minPadX = 0;
+    let maxPadX = 0;
+    let minPadY = 0;
+    let maxPadY = 0;
+    let hasSmdOnly = padNodes.length > 0;
+
+    padNodes.forEach((pNode, pIdx) => {
+      const padNum = typeof pNode[1] === 'string' ? pNode[1] : String(pIdx + 1);
+      const padType = typeof pNode[2] === 'string' ? pNode[2] : 'thru_hole';
+      const padShapeRaw = typeof pNode[3] === 'string' ? pNode[3] : 'circle';
+      if (padType !== 'smd') hasSmdOnly = false;
+
+      const pAt = findSExprChild(pNode, 'at');
+      const lx = pAt ? Number(pAt[1]) || 0 : 0;
+      const ly = pAt ? Number(pAt[2]) || 0 : 0;
+      const rx = lx * cos - ly * sin;
+      const ry = lx * sin + ly * cos;
+      const px = Number((xMm + rx).toFixed(2));
+      const py = Number((yMm + ry).toFixed(2));
+
+      minPadX = Math.min(minPadX, rx);
+      maxPadX = Math.max(maxPadX, rx);
+      minPadY = Math.min(minPadY, ry);
+      maxPadY = Math.max(maxPadY, ry);
+
+      const sizeNode = findSExprChild(pNode, 'size');
+      const w = sizeNode ? Math.max(0.6, Number(sizeNode[1]) || 1.6) : 1.6;
+      const h = sizeNode ? Math.max(0.6, Number(sizeNode[2]) || w) : w;
+
+      const drillNode = findSExprChild(pNode, 'drill');
+      let drill = padType === 'smd' ? 0 : 0.85;
+      if (drillNode) {
+        const dVal = Number(drillNode[1]);
+        if (Number.isFinite(dVal) && dVal > 0) drill = dVal;
+        else if (drillNode.length >= 3 && Number.isFinite(Number(drillNode[2]))) {
+          drill = Number(drillNode[2]);
+        }
+      }
+
+      const netNode = findSExprChild(pNode, 'net');
+      let netName: string | null = null;
+      if (netNode) {
+        const nId = Number(netNode[1]);
+        const nStr = typeof netNode[2] === 'string' && netNode[2].trim() ? netNode[2].trim() : null;
+        netName = nStr ?? (Number.isFinite(nId) ? netById.get(nId) ?? null : null);
+      }
+
+      const padId = `${compId}:pad_${pIdx + 1}`;
+      const shape: PcbPad['shape'] =
+        padShapeRaw === 'rect' || padShapeRaw === 'roundrect'
+          ? 'rect'
+          : padShapeRaw === 'oval'
+            ? 'oval'
+            : 'circle';
+
+      pads.push({
+        id: padId,
+        pinNumber: pIdx + 1,
+        portLabel: padNum || String(pIdx + 1),
+        netName,
+        xMm: px,
+        yMm: py,
+        shape,
+        widthMm: Number(w.toFixed(2)),
+        heightMm: Number(h.toFixed(2)),
+        drillMm: Number(drill.toFixed(2)),
+      });
+
+      if (netName) {
+        const arr = netPadMap.get(netName) ?? [];
+        arr.push(padId);
+        netPadMap.set(netName, arr);
+      }
+    });
+
+    const padCenterX = pads.length > 0 ? Number((xMm + (minPadX + maxPadX) / 2).toFixed(2)) : xMm;
+    const padCenterY = pads.length > 0 ? Number((yMm + (minPadY + maxPadY) / 2).toFixed(2)) : yMm;
+    const bodyW = Number(Math.max(5.0, maxPadX - minPadX + 3.5).toFixed(1));
+    const bodyH = Number(Math.max(4.0, maxPadY - minPadY + 3.5).toFixed(1));
+    footprints.push({
+      compId,
+      designator: ref,
+      compName: value || ref,
+      compType: fpLibName,
+      packageStyle: mapKiCadFootprintToStyle(fpLibName, pads.length, hasSmdOnly),
+      xMm: padCenterX,
+      yMm: padCenterY,
+      widthMm: bodyW,
+      heightMm: bodyH,
+      rotationDeg: rotDeg,
+      pads,
+    });
+  });
+
+  if (mountingHoles.length === 0 && boardW >= 50 && boardH >= 35) {
+    const holeInset = 5.0;
+    mountingHoles.push(
+      { id: 'mh_1', xMm: holeInset, yMm: holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
+      { id: 'mh_2', xMm: Number((boardW - holeInset).toFixed(2)), yMm: holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
+      { id: 'mh_3', xMm: holeInset, yMm: Number((boardH - holeInset).toFixed(2)), drillDiaMm: 3.2, annularDiaMm: 6.0 },
+      {
+        id: 'mh_4',
+        xMm: Number((boardW - holeInset).toFixed(2)),
+        yMm: Number((boardH - holeInset).toFixed(2)),
+        drillDiaMm: 3.2,
+        annularDiaMm: 6.0,
+      }
+    );
+  }
+
+  // 4. Parse copper trace segments (F.Cu / B.Cu)
+  const traces: PcbTraceSegment[] = [];
+  segNodes.forEach((seg, idx) => {
+    const startNode = findSExprChild(seg, 'start');
+    const endNode = findSExprChild(seg, 'end');
+    const widthNode = findSExprChild(seg, 'width');
+    const layerNode = findSExprChild(seg, 'layer');
+    const netNode = findSExprChild(seg, 'net');
+    if (!startNode || !endNode) return;
+    const x1 = Number(startNode[1]) - originX;
+    const y1 = Number(startNode[2]) - originY;
+    const x2 = Number(endNode[1]) - originX;
+    const y2 = Number(endNode[2]) - originY;
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return;
+    const layerStr = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : 'F.Cu';
+    const layer: PcbCopperLayer = layerStr === 'B.Cu' ? 'B.Cu' : 'F.Cu';
+    const netId = netNode ? Number(netNode[1]) : 0;
+    const netName = netById.get(netId) ?? `NET_${String(netId || idx + 1).padStart(3, '0')}`;
+    const widthMm = widthNode ? Math.max(0.15, Number(widthNode[1]) || 0.35) : 0.35;
+    traces.push({
+      id: `kpcb_trk_${idx + 1}`,
+      netName,
+      layer,
+      widthMm: Number(widthMm.toFixed(3)),
+      points: [
+        { xMm: Number(x1.toFixed(2)), yMm: Number(y1.toFixed(2)) },
+        { xMm: Number(x2.toFixed(2)), yMm: Number(y2.toFixed(2)) },
+      ],
+    });
+  });
+
+  // 5. Parse plated vias
+  const vias: PcbVia[] = [];
+  viaNodes.forEach((via, idx) => {
+    const atNode = findSExprChild(via, 'at');
+    const sizeNode = findSExprChild(via, 'size');
+    const drillNode = findSExprChild(via, 'drill');
+    const netNode = findSExprChild(via, 'net');
+    if (!atNode) return;
+    const vx = Number(atNode[1]) - originX;
+    const vy = Number(atNode[2]) - originY;
+    if (!Number.isFinite(vx) || !Number.isFinite(vy)) return;
+    const netId = netNode ? Number(netNode[1]) : 0;
+    const netName = netById.get(netId) ?? `NET_${String(netId || idx + 1).padStart(3, '0')}`;
+    vias.push({
+      id: `kpcb_via_${idx + 1}`,
+      netName,
+      xMm: Number(vx.toFixed(2)),
+      yMm: Number(vy.toFixed(2)),
+      outerDiaMm: sizeNode ? Math.max(0.4, Number(sizeNode[1]) || 0.9) : 0.9,
+      drillDiaMm: drillNode ? Math.max(0.2, Number(drillNode[1]) || 0.45) : 0.45,
+    });
+  });
+
+  const nets: PcbLayoutResult['nets'] = Array.from(netPadMap.entries()).map(([netName, padIds]) => {
+    const up = netName.toUpperCase();
+    const isPowerOrGround =
+      up.includes('GND') ||
+      up.includes('0V') ||
+      up.includes('VSS') ||
+      up.includes('VCC') ||
+      up.includes('VDD') ||
+      up.includes('5V') ||
+      up.includes('3V3') ||
+      up.includes('24V');
+    return { netName, isPowerOrGround, padIds };
+  });
+
+  const config = {
+    ...createDefaultPcbBoardConfig(boardTitle.replace(/[^A-Za-z0-9_-]/g, '_')),
+    widthMm: boardW,
+    heightMm: boardH,
+  };
+
+  const baseLayout = {
+    config,
+    footprints,
+    nets,
+    traces,
+    vias,
+    mountingHoles,
+  };
+  const drc = runPcbDrc(baseLayout);
+
+  if (footprints.length === 0 && traces.length === 0) {
+    warnings.push('No footprints or copper segments were found in the KiCad PCB file.');
+  }
+
+  return {
+    layout: { ...baseLayout, drc },
+    boardTitle,
+    footprintCount: footprints.length,
+    traceCount: traces.length,
+    viaCount: vias.length,
+    netCount: nets.length,
+    warnings,
+  };
+}
+
+/**
+ * Exports a RoboSim Ultiboard 2-layer PCB layout to a native KiCad 8/9 `.kicad_pcb` S-expression board file.
+ */
+export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
+  filename: string;
+  content: string;
+} {
+  const netNumByName = new Map<string, number>();
+  layout.nets.forEach((n, idx) => netNumByName.set(n.netName, idx + 1));
+
+  const lines: string[] = [
+    `(kicad_pcb`,
+    `  (version 20240108)`,
+    `  (generator "robosim_fluidsim_studio")`,
+    `  (generator_version "1.0")`,
+    `  (general (thickness 1.6))`,
+    `  (paper "A4")`,
+    `  (title_block (title "${esc(layout.config.boardName)}"))`,
+    `  (layers`,
+    `    (0 "F.Cu" signal)`,
+    `    (31 "B.Cu" signal)`,
+    `    (36 "B.SilkS" user "B.Silkscreen")`,
+    `    (37 "F.SilkS" user "F.Silkscreen")`,
+    `    (38 "B.Mask" user)`,
+    `    (39 "F.Mask" user)`,
+    `    (44 "Edge.Cuts" user)`,
+    `  )`,
+    `  (net 0 "")`,
+  ];
+
+  layout.nets.forEach((n, idx) => {
+    lines.push(`  (net ${idx + 1} "${esc(n.netName)}")`);
+  });
+
+  // Board outline on Edge.Cuts
+  lines.push(
+    `  (gr_rect (start 0 0) (end ${layout.config.widthMm} ${layout.config.heightMm}) (stroke (width 0.15) (type solid)) (fill none) (layer "Edge.Cuts"))`
+  );
+
+  // Footprints + Pads
+  for (const fp of layout.footprints) {
+    lines.push(
+      `  (footprint "RoboSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
+      `    (property "Reference" "${esc(fp.designator)}" (at 0 ${(-fp.heightMm / 2 - 1.5).toFixed(2)} 0) (layer "F.SilkS"))`,
+      `    (property "Value" "${esc(fp.compName)}" (at 0 ${(fp.heightMm / 2 + 1.5).toFixed(2)} 0) (layer "F.Fab"))`
+    );
+    for (const pad of fp.pads) {
+      const dx = Number((pad.xMm - fp.xMm).toFixed(2));
+      const dy = Number((pad.yMm - fp.yMm).toFixed(2));
+      const padType = pad.drillMm > 0 ? 'thru_hole' : 'smd';
+      const layers = pad.drillMm > 0 ? '"*.Cu" "*.Mask"' : '"F.Cu" "F.Paste" "F.Mask"';
+      const drillPart = pad.drillMm > 0 ? ` (drill ${pad.drillMm})` : '';
+      const netId = pad.netName ? netNumByName.get(pad.netName) ?? 0 : 0;
+      const netPart = pad.netName ? ` (net ${netId} "${esc(pad.netName)}")` : '';
+      lines.push(
+        `    (pad "${esc(pad.portLabel)}" ${padType} ${pad.shape} (at ${dx} ${dy}) (size ${pad.widthMm} ${pad.heightMm})${drillPart} (layers ${layers})${netPart})`
+      );
+    }
+    lines.push(`  )`);
+  }
+
+  // Routed Copper Segments
+  for (const trk of layout.traces) {
+    const netId = netNumByName.get(trk.netName) ?? 0;
+    for (let i = 0; i < trk.points.length - 1; i++) {
+      const a = trk.points[i];
+      const b = trk.points[i + 1];
+      lines.push(
+        `  (segment (start ${a.xMm} ${a.yMm}) (end ${b.xMm} ${b.yMm}) (width ${trk.widthMm}) (layer "${trk.layer}") (net ${netId}))`
+      );
+    }
+  }
+
+  // Plated Vias
+  for (const via of layout.vias) {
+    const netId = netNumByName.get(via.netName) ?? 0;
+    lines.push(
+      `  (via (at ${via.xMm} ${via.yMm}) (size ${via.outerDiaMm}) (drill ${via.drillDiaMm}) (layers "F.Cu" "B.Cu") (net ${netId}))`
+    );
+  }
+
+  lines.push(`)`, ``);
+
+  return {
+    filename: `${layout.config.boardName}.kicad_pcb`,
+    content: lines.join('\n'),
+  };
+}
+

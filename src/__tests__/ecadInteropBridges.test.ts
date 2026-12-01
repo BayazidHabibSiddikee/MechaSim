@@ -5,10 +5,16 @@ import { CircuitData } from '../types/circuit';
 import {
   detectKiCadJunctions,
   exportCircuitToKiCadSch,
+  exportPcbLayoutToKiCadPcb,
   getKiCadPinWorldPos,
+  importKiCadPcb,
   importKiCadSchematic,
   snapToKiCadGrid,
 } from '../core/ecad/kicadBridge';
+import {
+  buildPcbLayoutFromCircuit,
+  createDefaultPcbBoardConfig,
+} from '../engine/ultiboardPcbEngine';
 import {
   exportCircuitToSpiceNetlist,
   importSpiceNetlistToCircuit,
@@ -328,5 +334,136 @@ D1 0 N001 D1N4148
     );
     expect(htmlMatrix).toContain('data-testid="ecad-panel-matrix"');
     expect(htmlMatrix).toContain('kicad-cli sch erc');
+  });
+
+  it('imports native KiCad 8 .kicad_sch files with embedded lib_symbols pins, net labels, shared power rails, and T-junctions', () => {
+    const nativeKiCadSch = `(kicad_sch
+  (version 20231120)
+  (generator "eeschema")
+  (title_block (title "KiCad Native RC Filter"))
+  (lib_symbols
+    (symbol "Device:R"
+      (symbol "R_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1"))
+        (pin passive line (at 0 -3.81 90) (length 1.27) (name "~") (number "2"))
+      )
+    )
+    (symbol "Device:C"
+      (symbol "C_1_1"
+        (pin passive line (at 0 3.81 270) (length 1.27) (name "~") (number "1"))
+        (pin passive line (at 0 -3.81 90) (length 1.27) (name "~") (number "2"))
+      )
+    )
+    (symbol "power:GND"
+      (power)
+      (symbol "GND_0_1"
+        (pin power_in line (at 0 0 90) (length 0) (name "GND") (number "1"))
+      )
+    )
+  )
+  (symbol (lib_id "Device:R") (at 100 100 0)
+    (property "Reference" "R1")
+    (property "Value" "10k")
+  )
+  (symbol (lib_id "Device:C") (at 130 100 0)
+    (property "Reference" "C1")
+    (property "Value" "100n")
+  )
+  (symbol (lib_id "power:GND") (at 100 110 0)
+    (property "Reference" "#PWR01")
+    (property "Value" "GND")
+  )
+  (symbol (lib_id "power:GND") (at 130 110 0)
+    (property "Reference" "#PWR02")
+    (property "Value" "GND")
+  )
+  (wire (pts (xy 100 96.19) (xy 115 96.19)))
+  (label "VOUT" (at 115 96.19 0))
+  (wire (pts (xy 125 96.19) (xy 130 96.19)))
+  (label "VOUT" (at 125 96.19 0))
+  (wire (pts (xy 100 103.81) (xy 100 110)))
+  (wire (pts (xy 130 103.81) (xy 130 110)))
+)`;
+
+    const imp = importKiCadSchematic(nativeKiCadSch);
+    expect(imp.circuit.name).toBe('KiCad Native RC Filter');
+    // R1, C1, plus 2 GND symbols
+    expect(imp.componentCount).toBe(4);
+    expect(imp.circuit.components.some((c) => c.type === 'resistor' && c.name.startsWith('R1'))).toBe(true);
+    expect(imp.circuit.components.some((c) => c.type === 'capacitor' && c.name.startsWith('C1'))).toBe(true);
+    // VOUT label bridges R1 pin 1 to C1 pin 1, and shared GND power net bridges bottom pins
+    expect(imp.connectionCount).toBeGreaterThanOrEqual(2);
+    const hasR1ToC1 = imp.circuit.connections.some((conn) => {
+      const a = imp.circuit.components.find((c) => c.id === conn.from_component)?.name ?? '';
+      const b = imp.circuit.components.find((c) => c.id === conn.to_component)?.name ?? '';
+      return (a.startsWith('R1') && b.startsWith('C1')) || (a.startsWith('C1') && b.startsWith('R1'));
+    });
+    expect(hasR1ToC1).toBe(true);
+  });
+
+  it('exports valid KiCad 8/9 .kicad_pcb board files and imports them back with footprints, traces, vias, and DRC', () => {
+    const cfg = createDefaultPcbBoardConfig('RoundTrip_Board');
+    const layout = buildPcbLayoutFromCircuit(
+      ELECTRO_PNEUMATIC_PLC_CIRCUIT.components,
+      ELECTRO_PNEUMATIC_PLC_CIRCUIT.connections,
+      { ...cfg, excludeFluidComponents: true }
+    );
+
+    const kicadPcbExport = exportPcbLayoutToKiCadPcb(layout);
+    expect(kicadPcbExport.filename).toBe('RoundTrip_Board.kicad_pcb');
+    expect(kicadPcbExport.content).toContain('(kicad_pcb');
+    expect(kicadPcbExport.content).toContain('(version 20240108)');
+    expect(kicadPcbExport.content).toContain('(layer "Edge.Cuts")');
+    expect(kicadPcbExport.content).toContain('(footprint ');
+    expect(kicadPcbExport.content).toContain('(segment ');
+
+    const expectedSegmentCount = layout.traces.reduce(
+      (acc, trk) => acc + Math.max(0, trk.points.length - 1),
+      0
+    );
+    const imported = importKiCadPcb(kicadPcbExport.content, 'RoundTrip_Board');
+    expect(imported.footprintCount).toBe(layout.footprints.length);
+    expect(imported.traceCount).toBe(expectedSegmentCount);
+    expect(imported.viaCount).toBe(layout.vias.length);
+    expect(imported.layout.config.widthMm).toBeCloseTo(layout.config.widthMm, 1);
+    expect(imported.layout.config.heightMm).toBeCloseTo(layout.config.heightMm, 1);
+    expect(imported.layout.drc.totalTraceLengthMm).toBeGreaterThan(0);
+
+    // Also test a minimal hand-crafted native KiCad 8 .kicad_pcb file with rotated SMD pads & vias
+    const nativePcb = `(kicad_pcb
+  (version 20240108)
+  (generator "pcbnew")
+  (net 0 "")
+  (net 1 "VCC")
+  (net 2 "GND")
+  (gr_rect (start 10 20) (end 90 70) (layer "Edge.Cuts"))
+  (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 30 40 90)
+    (property "Reference" "R1")
+    (property "Value" "4.7k")
+    (pad "1" smd roundrect (at -1.0 0) (size 1.0 1.2) (layers "F.Cu" "F.Mask") (net 1 "VCC"))
+    (pad "2" smd roundrect (at 1.0 0) (size 1.0 1.2) (layers "F.Cu" "F.Mask") (net 2 "GND"))
+  )
+  (footprint "LED_THT:LED_D5.0mm" (layer "F.Cu") (at 60 40 0)
+    (property "Reference" "D1")
+    (property "Value" "RED")
+    (pad "1" thru_hole circle (at -1.27 0) (size 1.8 1.8) (drill 0.9) (layers "*.Cu") (net 1 "VCC"))
+    (pad "2" thru_hole rect (at 1.27 0) (size 1.8 1.8) (drill 0.9) (layers "*.Cu") (net 2 "GND"))
+  )
+  (segment (start 30 39) (end 58.73 40) (width 0.35) (layer "F.Cu") (net 1))
+  (segment (start 30 41) (end 61.27 40) (width 0.35) (layer "B.Cu") (net 2))
+  (via (at 45 40) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 2))
+)`;
+    const nativeImp = importKiCadPcb(nativePcb, 'Native_KiCad_Test');
+    expect(nativeImp.layout.config.widthMm).toBeCloseTo(80, 1);
+    expect(nativeImp.layout.config.heightMm).toBeCloseTo(50, 1);
+    expect(nativeImp.footprintCount).toBe(2);
+    expect(nativeImp.traceCount).toBe(2);
+    expect(nativeImp.viaCount).toBe(1);
+    expect(nativeImp.netCount).toBe(2);
+    // R1 is rotated 90 deg and normalized to origin (10,20) -> center at (20,20), pads along Y axis
+    const r1Fp = nativeImp.layout.footprints.find((f) => f.designator === 'R1');
+    expect(r1Fp?.pads.length).toBe(2);
+    expect(r1Fp?.pads[0].drillMm).toBe(0);
+    expect(Math.abs((r1Fp?.pads[0].yMm ?? 0) - (r1Fp?.pads[1].yMm ?? 0))).toBeCloseTo(2.0, 1);
   });
 });

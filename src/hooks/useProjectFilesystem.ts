@@ -21,9 +21,11 @@ import {
   loadPersistedProject,
   renameFsNode,
   savePersistedProject,
+  setCircuitNodeThumbnail,
   updateCadAssetInProject,
 } from '../core/filesystem/projectStore';
 import { FluidSimProject, FsNode } from '../core/filesystem/types';
+import { generateCircuitThumbnailPng } from '../utils/circuitThumbnail';
 
 import {
   FileSettings,
@@ -57,6 +59,7 @@ export function useProjectFilesystem({
   const skipInitialPersistRef = useRef(true);
   const autoSaveHideTimerRef = useRef<number | null>(null);
   const autoSaveTokenRef = useRef(0);
+  const thumbSignatureRef = useRef<Map<string, string>>(new Map());
 
   const callbacksRef = useRef({ onOpenCircuit, onStatus });
   callbacksRef.current = { onOpenCircuit, onStatus };
@@ -91,6 +94,76 @@ export function useProjectFilesystem({
       cancelled = true;
     };
   }, []);
+
+  const getCircuitThumbSignature = (node: FsNode): string => {
+    const compLen = node.circuitData?.components.length ?? 0;
+    const connLen = node.circuitData?.connections.length ?? 0;
+    return `${node.updatedAt}:${node.sizeBytes ?? 0}:${compLen}:${connLen}:${node.simMode ?? ''}`;
+  };
+
+  const computeUpdatedThumbnails = useCallback(
+    async (
+      targetProject: FluidSimProject,
+      options?: { forceNodeIds?: Set<string>; circuitOverrides?: Record<string, CircuitData> }
+    ): Promise<Array<{ nodeId: string; dataUrl: string }>> => {
+      const candidates = Object.values(targetProject.nodes).filter((node) => {
+        if (node.kind !== 'circuit') return false;
+        const data = options?.circuitOverrides?.[node.id] ?? node.circuitData;
+        if (!data) return false;
+        if (options?.forceNodeIds?.has(node.id)) return true;
+        if (!node.thumbnailDataUrl) return true;
+        return thumbSignatureRef.current.get(node.id) !== getCircuitThumbSignature(node);
+      });
+
+      if (candidates.length === 0) return [];
+
+      const updates: Array<{ nodeId: string; dataUrl: string }> = [];
+      for (const node of candidates) {
+        const data = options?.circuitOverrides?.[node.id] ?? node.circuitData;
+        if (!data) continue;
+        const sig = getCircuitThumbSignature(node);
+        // Mark current signature up front so repeated effects do not spin
+        thumbSignatureRef.current.set(node.id, sig);
+        const dataUrl = await generateCircuitThumbnailPng(data);
+        if (dataUrl && dataUrl !== node.thumbnailDataUrl) {
+          updates.push({ nodeId: node.id, dataUrl });
+        }
+      }
+      return updates;
+    },
+    []
+  );
+
+  const applyThumbnailUpdates = useCallback(
+    (updates: Array<{ nodeId: string; dataUrl: string }>) => {
+      if (updates.length === 0) return;
+      setProject((prev) => {
+        let next = prev;
+        for (const u of updates) {
+          next = setCircuitNodeThumbnail(next, u.nodeId, u.dataUrl);
+          const updatedNode = next.nodes[u.nodeId];
+          if (updatedNode) {
+            thumbSignatureRef.current.set(u.nodeId, getCircuitThumbSignature(updatedNode));
+          }
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  // Backfill missing thumbnails once after project hydration without bumping timestamps
+  useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    void computeUpdatedThumbnails(projectRef.current).then((updates) => {
+      if (cancelled || updates.length === 0) return;
+      applyThumbnailUpdates(updates);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, computeUpdatedThumbnails, applyThumbnailUpdates]);
 
   // Clean up any pending auto-save indicator timer on unmount
   useEffect(() => {
@@ -128,7 +201,18 @@ export function useProjectFilesystem({
       setIsAutoSaving(true);
       const startedAt = Date.now();
 
-      void savePersistedProject(project).finally(() => {
+      void (async () => {
+        const snapshotProject = projectRef.current;
+        const thumbUpdates = await computeUpdatedThumbnails(snapshotProject);
+        let projectToPersist = snapshotProject;
+        if (thumbUpdates.length > 0) {
+          for (const u of thumbUpdates) {
+            projectToPersist = setCircuitNodeThumbnail(projectToPersist, u.nodeId, u.dataUrl);
+          }
+          applyThumbnailUpdates(thumbUpdates);
+        }
+        await savePersistedProject(projectToPersist);
+      })().finally(() => {
         if (autoSaveTokenRef.current !== token) return;
         const elapsed = Date.now() - startedAt;
         const remaining = Math.max(0, 1200 - elapsed);
@@ -142,7 +226,15 @@ export function useProjectFilesystem({
     }, autoSaveIntervalMs);
 
     return () => window.clearTimeout(handle);
-  }, [project, hydrated, storageBackend, autoSaveEnabled, autoSaveIntervalMs]);
+  }, [
+    project,
+    hydrated,
+    storageBackend,
+    autoSaveEnabled,
+    autoSaveIntervalMs,
+    computeUpdatedThumbnails,
+    applyThumbnailUpdates,
+  ]);
 
   const cadModels = useMemo(() => getAllCadModels(project), [project]);
 
@@ -207,15 +299,17 @@ export function useProjectFilesystem({
       setProject((prev) => {
         const cur = prev.nodes[activeId];
         if (!cur || cur.kind !== 'circuit') return prev;
+        const now = new Date().toISOString();
         return {
           ...prev,
-          updatedAt: new Date().toISOString(),
+          updatedAt: now,
           nodes: {
             ...prev.nodes,
             [activeId]: {
               ...cur,
               simMode,
-              updatedAt: new Date().toISOString(),
+              createdAt: cur.createdAt || cur.updatedAt || now,
+              updatedAt: now,
               sizeBytes: JSON.stringify(nextData).length,
               circuitData: nextData,
             },
@@ -327,12 +421,31 @@ export function useProjectFilesystem({
     callbacksRef.current.onStatus(`Saved ${fileName} to Exports & Data/`);
   }, []);
 
+  const refreshCircuitThumbnail = useCallback(
+    async (nodeId: string, circuit: CircuitData) => {
+      const updates = await computeUpdatedThumbnails(projectRef.current, {
+        forceNodeIds: new Set([nodeId]),
+        circuitOverrides: { [nodeId]: circuit },
+      });
+      if (updates.length === 0) return;
+      let next = projectRef.current;
+      for (const u of updates) {
+        next = setCircuitNodeThumbnail(next, u.nodeId, u.dataUrl);
+      }
+      projectRef.current = next;
+      applyThumbnailUpdates(updates);
+      if (storageBackend !== 'session') {
+        void savePersistedProject(next);
+      }
+    },
+    [computeUpdatedThumbnails, applyThumbnailUpdates, storageBackend]
+  );
+
   /** Exports the active circuit file to disk using File Settings default format. */
   const downloadActiveCtFile = useCallback(
     (circuit: CircuitData) => {
-      const activeNode = projectRef.current.activeTabId
-        ? projectRef.current.nodes[projectRef.current.activeTabId]
-        : undefined;
+      const activeId = projectRef.current.activeTabId;
+      const activeNode = activeId ? projectRef.current.nodes[activeId] : undefined;
       const baseSlug = (circuit.name || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '_');
       const ext = defaultCircuitFormat;
       const rawName = activeNode?.name || `${baseSlug}${ext}`;
@@ -347,16 +460,17 @@ export function useProjectFilesystem({
       a.download = downloadName;
       a.click();
       URL.revokeObjectURL(url);
-      if (projectRef.current.activeTabId) {
+      if (activeId) {
         setDirtyTabIds((prev) => {
           const next = new Set(prev);
-          next.delete(projectRef.current.activeTabId!);
+          next.delete(activeId);
           return next;
         });
+        void refreshCircuitThumbnail(activeId, circuit);
       }
       callbacksRef.current.onStatus(`Saved FluidSIM circuit ${downloadName}`);
     },
-    [defaultCircuitFormat]
+    [defaultCircuitFormat, refreshCircuitThumbnail]
   );
 
   /** Attempts direct File System Access handle save when supported & enabled, falling back cleanly to download. */
@@ -370,9 +484,8 @@ export function useProjectFilesystem({
         return;
       }
 
-      const activeNode = projectRef.current.activeTabId
-        ? projectRef.current.nodes[projectRef.current.activeTabId]
-        : undefined;
+      const activeId = projectRef.current.activeTabId;
+      const activeNode = activeId ? projectRef.current.nodes[activeId] : undefined;
       const ext = defaultCircuitFormat;
       const suggestedName = activeNode?.name || `${(circuit.name || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '_')}${ext}`;
       const win = window as unknown as {
@@ -399,12 +512,13 @@ export function useProjectFilesystem({
           const writable = await handle.createWritable();
           await writable.write(serializeCtFile(circuit));
           await writable.close();
-          if (projectRef.current.activeTabId) {
+          if (activeId) {
             setDirtyTabIds((prev) => {
               const next = new Set(prev);
-              next.delete(projectRef.current.activeTabId!);
+              next.delete(activeId);
               return next;
             });
+            await refreshCircuitThumbnail(activeId, circuit);
           }
           callbacksRef.current.onStatus(`Written directly to disk: ${handle.name ?? suggestedName}`);
           return;
@@ -418,26 +532,43 @@ export function useProjectFilesystem({
       }
       downloadActiveCtFile(circuit);
     },
-    [activeAddons.disk_fs_bridge, defaultCircuitFormat, downloadActiveCtFile]
+    [activeAddons.disk_fs_bridge, defaultCircuitFormat, downloadActiveCtFile, refreshCircuitThumbnail]
   );
 
-  /** Exports the entire FluidSIM project workspace as a real .prj ZIP archive. */
+  /** Exports the entire FluidSIM project workspace as a real .prj ZIP archive with PNG schematic previews. */
   const downloadProjectPrj = useCallback(() => {
-    const bytes = exportPrjArchive(projectRef.current);
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const blob = new Blob([copy.buffer], { type: 'application/zip' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = projectRef.current.fileName.endsWith('.prj')
-      ? projectRef.current.fileName
-      : `${projectRef.current.name}.prj`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setDirtyTabIds(new Set());
-    callbacksRef.current.onStatus(`Exported FluidSIM project archive ${a.download}`);
-  }, []);
+    void (async () => {
+      let latestProject = projectRef.current;
+      const activeId = latestProject.activeTabId;
+      const forceNodeIds = activeId ? new Set([activeId]) : undefined;
+      const thumbUpdates = await computeUpdatedThumbnails(latestProject, { forceNodeIds });
+      if (thumbUpdates.length > 0) {
+        for (const u of thumbUpdates) {
+          latestProject = setCircuitNodeThumbnail(latestProject, u.nodeId, u.dataUrl);
+        }
+        projectRef.current = latestProject;
+        applyThumbnailUpdates(thumbUpdates);
+        if (storageBackend !== 'session') {
+          void savePersistedProject(latestProject);
+        }
+      }
+
+      const bytes = exportPrjArchive(latestProject);
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      const blob = new Blob([copy.buffer], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = latestProject.fileName.endsWith('.prj')
+        ? latestProject.fileName
+        : `${latestProject.name}.prj`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setDirtyTabIds(new Set());
+      callbacksRef.current.onStatus(`Exported FluidSIM project archive ${a.download}`);
+    })();
+  }, [computeUpdatedThumbnails, applyThumbnailUpdates, storageBackend]);
 
   /** Imports one or more files from disk (.ct, .json, .prj, or any add-on-permitted CAD/telemetry file). */
   const importFilesFromDisk = useCallback(
@@ -579,8 +710,37 @@ export function useProjectFilesystem({
     }));
   }, []);
 
+  const openExternalCircuitData = useCallback(
+    (data: CircuitData, explicitName?: string) => {
+      const cleanBase =
+        (explicitName || data.name || 'Shared Circuit').replace(/\.(ct|json|fct)$/i, '') || 'Shared Circuit';
+      const normalizedFileName = `${cleanBase}${defaultCircuitFormat}`;
+      const normalizedData: CircuitData = {
+        ...data,
+        name: data.name || cleanBase,
+      };
+      const res = createCircuitNode(
+        projectRef.current,
+        normalizedFileName,
+        normalizedData,
+        DEFAULT_FOLDER_IDS.circuits
+      );
+      setProject(res.project);
+      projectRef.current = res.project;
+      callbacksRef.current.onOpenCircuit(
+        normalizedData,
+        normalizedData.mode ?? 'hydraulic',
+        res.nodeId
+      );
+      callbacksRef.current.onStatus(`Loaded shared circuit: ${normalizedData.name}`);
+      return res.nodeId;
+    },
+    [defaultCircuitFormat]
+  );
+
   return {
     project,
+    hydrated,
     cadModels,
     dirtyTabIds,
     isAutoSaving,
@@ -590,6 +750,7 @@ export function useProjectFilesystem({
     closeCircuitTab,
     syncActiveCircuit,
     createNewCircuitFile,
+    openExternalCircuitData,
     createNewFolder,
     renameNode,
     deleteNode,
@@ -597,6 +758,7 @@ export function useProjectFilesystem({
     addCadModel,
     updateCadModel,
     saveTelemetryCsv,
+    refreshCircuitThumbnail,
     downloadActiveCtFile,
     saveActiveToDiskHandle,
     downloadProjectPrj,

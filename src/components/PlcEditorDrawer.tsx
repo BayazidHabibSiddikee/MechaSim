@@ -3,8 +3,6 @@ import { Cpu, FileCode2, RotateCcw, X } from 'lucide-react';
 import { CircuitComponent, ComponentSimState } from '../types/circuit';
 import {
   DEFAULT_PLC_PROGRAM,
-  PLC_16_INPUT_PORTS,
-  PLC_16_OUTPUT_PORTS,
   PLC_INPUT_PORTS,
   PLC_OUTPUT_PORTS,
   PLC_PROGRAM_PRESETS,
@@ -47,9 +45,6 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
 
   if (!component) return null;
 
-  const is16 = component.type === 'plc_16i16o';
-  const inputPorts = is16 ? PLC_16_INPUT_PORTS : PLC_INPUT_PORTS;
-  const outputPorts = is16 ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
   const plcInputs = simState?.plcInputs ?? {};
   const plcOutputs = simState?.plcOutputs ?? {};
   const plcMarkers = simState?.plcMarkers ?? {};
@@ -105,12 +100,10 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
               <span className="text-[11px] font-semibold text-[var(--fs-text-2)]">
                 Digital Inputs (24V Sourcing · &gt;15V = HIGH)
               </span>
-              <span className="text-[10px] font-mono text-[var(--fs-text-4)]">
-                {is16 ? 'I0.0 – I1.7' : 'I0.0 – I0.7'}
-              </span>
+              <span className="text-[10px] font-mono text-[var(--fs-text-4)]">I0.0 – I0.7</span>
             </div>
             <div className="grid grid-cols-8 gap-1">
-              {inputPorts.map((port) => {
+              {PLC_INPUT_PORTS.map((port) => {
                 const high = Boolean(plcInputs[port]);
                 return (
                   <div
@@ -121,7 +114,7 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
                         : 'bg-[var(--fs-input)] border-[var(--fs-border)] text-[var(--fs-text-4)]'
                     }`}
                   >
-                    <span>{is16 ? port.slice(1) : port.slice(2)}</span>
+                    <span>{port.slice(2)}</span>
                     <span className="text-[9px]">{high ? '1' : '0'}</span>
                   </div>
                 );
@@ -134,12 +127,10 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
               <span className="text-[11px] font-semibold text-[var(--fs-text-2)]">
                 Digital Outputs (24V Sourcing Drivers)
               </span>
-              <span className="text-[10px] font-mono text-[var(--fs-text-4)]">
-                {is16 ? 'Q0.0 – Q1.7' : 'Q0.0 – Q0.7'}
-              </span>
+              <span className="text-[10px] font-mono text-[var(--fs-text-4)]">Q0.0 – Q0.7</span>
             </div>
             <div className="grid grid-cols-8 gap-1">
-              {outputPorts.map((port) => {
+              {PLC_OUTPUT_PORTS.map((port) => {
                 const high = Boolean(plcOutputs[port]);
                 return (
                   <div
@@ -150,7 +141,7 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
                         : 'bg-[var(--fs-input)] border-[var(--fs-border)] text-[var(--fs-text-4)]'
                     }`}
                   >
-                    <span>{is16 ? port.slice(1) : port.slice(2)}</span>
+                    <span>{port.slice(2)}</span>
                     <span className="text-[9px]">{high ? '24V' : '0V'}</span>
                   </div>
                 );
@@ -262,10 +253,8 @@ export const PlcEditorDrawer: React.FC<PlcEditorDrawerProps> = ({
                 (seconds)
               </div>
               <div>
-                <span className="text-[var(--fs-warn-text)]">CTU(C1, clk, 12, rst)</span> /{' '}
-                <span className="text-[var(--fs-warn-text)]">CTU_RESET(C1, cond)</span> ·{' '}
-                <span className="text-[var(--fs-accent-text)]">SET(M0.0, cond)</span> /{' '}
-                <span className="text-[var(--fs-accent-text)]">RESET(M0.0, cond)</span>
+                <span className="text-[var(--fs-warn-text)]">CTU(C1, clk, 3, rst)</span> · Rising-edge up
+                counter with optional reset
               </div>
             </div>
           </div>

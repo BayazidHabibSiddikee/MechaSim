@@ -16,6 +16,7 @@ import {
   Activity,
   Box,
   CircuitBoard,
+  Columns2,
   Cpu,
   FolderTree,
   Shapes,
@@ -27,7 +28,6 @@ import {
   Usb,
   Maximize2,
   FileText,
-  BarChart3,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -119,18 +119,26 @@ import { SimulationScope } from './components/SimulationScope';
 import { AutomationRoadmapModal } from './components/AutomationRoadmapModal';
 import { LearnBookModal } from './components/LearnBookModal';
 import { PartsListModal } from './components/PartsListModal';
+import { OriginStoryModal } from './components/OriginStoryModal';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { HardwareLabView } from './components/HardwareLabView';
 import { HeaderMoreMenu, MoreSubmenuId } from './components/HeaderMoreMenu';
-import {
-  SpicePcbWorkbenchModal,
-  SpicePcbWorkbenchTab,
-} from './components/SpicePcbWorkbenchModal';
-import { EcadInteropModal, EcadInteropTab } from './components/EcadInteropModal';
-import { PowerElectronicsModal } from './components/PowerElectronicsModal';
-import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
 import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
 import { exportSvgElementToPng } from './utils/exportPng';
+import {
+  buildShareableCircuitUrl,
+  copyTextToClipboard,
+  decodeCircuitFromShareParam,
+  extractShareParamFromUrl,
+} from './utils/circuitShareLink';
+import {
+  DEFAULT_SERIAL_BREAKPOINT_CONFIG,
+  SerialBreakpointConfig,
+  SerialBreakpointHit,
+  scanSerialStreamForBreakpoint,
+  validateBreakpointPattern,
+} from './engine/serialBreakpoint';
 
 function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
   if (fallbackMode === 'master') return 'all';
@@ -176,6 +184,10 @@ export function App() {
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>('2d');
   const [preHardwareContext, setPreHardwareContext] = useState<WorkspacePanelSnapshot | null>(null);
   const [hardwareTargetId, setHardwareTargetId] = useState<string | null>(null);
+  const [serialBreakpoint, setSerialBreakpoint] = useState<SerialBreakpointConfig>(
+    DEFAULT_SERIAL_BREAKPOINT_CONFIG
+  );
+  const [serialBreakpointHit, setSerialBreakpointHit] = useState<SerialBreakpointHit | null>(null);
   const [graphOpen, setGraphOpen] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
   const [simLogs, setSimLogs] = useState<SimLogEntry[]>([
@@ -244,6 +256,7 @@ export function App() {
   const [scopeOpen, setScopeOpen] = useState(false);
   const [heatMapEnabled, setHeatMapEnabled] = useState(false);
   const [heatMapFocus, setHeatMapFocus] = useState<HeatMapFocus>('all');
+  const [showPinTelemetry, setShowPinTelemetry] = useState(true);
   const [scopeProbes, setScopeProbes] = useState<ScopeProbeMarker[]>([]);
   const [lastSnappedProbeEvent, setLastSnappedProbeEvent] = useState<{
     probeId: string;
@@ -258,12 +271,8 @@ export function App() {
   const [helpOpen, setHelpOpen] = useState(false);
   const [learnOpen, setLearnOpen] = useState(false);
   const [partsListOpen, setPartsListOpen] = useState(false);
+  const [storyOpen, setStoryOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
-  const [spicePcbOpen, setSpicePcbOpen] = useState(false);
-  const [powerFftOpen, setPowerFftOpen] = useState(false);
-  const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('spice');
-  const [ecadBridgeOpen, setEcadBridgeOpen] = useState(false);
-  const [ecadBridgeTab, setEcadBridgeTab] = useState<EcadInteropTab>('export');
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -467,6 +476,104 @@ export function App() {
     }
   }, [sim.simRunning, appendSimLog]);
 
+  // Serial Breakpoint monitor across simulation MCU streams (active in Hardware Lab & 2D/3D views)
+  const serialBpCursorRef = useRef<Record<string, number>>({});
+  const serialBpPartialRef = useRef<Record<string, string | null>>({});
+  const serialBpArmSigRef = useRef<string>('');
+  const simPauseRef = useRef(sim.pauseSim);
+  simPauseRef.current = sim.pauseSim;
+
+  useEffect(() => {
+    const snap = sim.simSnapshot;
+    const states = snap?.componentStates ?? {};
+    const armSig = `${serialBreakpoint.enabled}|${serialBreakpoint.pattern}|${serialBreakpoint.matchCase}|${serialBreakpoint.useRegex}|${hardwareTargetId ?? '*'}`;
+
+    const candidateIds =
+      hardwareTargetId && components.some((c) => c.id === hardwareTargetId)
+        ? [hardwareTargetId]
+        : Object.keys(states).filter((id) => {
+            const st = states[id];
+            return Boolean(st?.mcuConsole || st?.mcuMemory?.serialBuffer !== undefined);
+          });
+
+    if (serialBpArmSigRef.current !== armSig) {
+      serialBpArmSigRef.current = armSig;
+      const nextCursors: Record<string, number> = {};
+      const nextPartials: Record<string, string | null> = {};
+      for (const id of candidateIds) {
+        const st = states[id];
+        const lines = st?.mcuConsole ?? st?.mcuMemory?.consoleLines ?? [];
+        nextCursors[id] = lines.length;
+        nextPartials[id] = st?.mcuMemory?.serialBuffer || null;
+      }
+      serialBpCursorRef.current = nextCursors;
+      serialBpPartialRef.current = nextPartials;
+      return;
+    }
+
+    if (!snap) {
+      serialBpCursorRef.current = {};
+      serialBpPartialRef.current = {};
+      return;
+    }
+
+    const patternValid = validateBreakpointPattern(
+      serialBreakpoint.pattern,
+      serialBreakpoint.useRegex
+    ).valid;
+
+    if (!sim.simRunning || !serialBreakpoint.enabled || !serialBreakpoint.pattern || !patternValid) {
+      for (const id of candidateIds) {
+        const st = states[id];
+        const lines = st?.mcuConsole ?? st?.mcuMemory?.consoleLines ?? [];
+        serialBpCursorRef.current[id] = lines.length;
+        if (!st?.mcuMemory?.serialBuffer) {
+          serialBpPartialRef.current[id] = null;
+        }
+      }
+      return;
+    }
+
+    const wallTime = new Date().toLocaleTimeString([], { hour12: false });
+    for (const id of candidateIds) {
+      const st = states[id];
+      const lines = st?.mcuConsole ?? st?.mcuMemory?.consoleLines ?? [];
+      const partialBuffer = st?.mcuMemory?.serialBuffer ?? '';
+      const compName = components.find((c) => c.id === id)?.name ?? id;
+
+      const entries = lines.map((text, idx) => ({
+        seq: idx + 1,
+        simTimeSec: snap.time,
+        wallTime,
+        text,
+        source: 'sim' as const,
+      }));
+
+      const res = scanSerialStreamForBreakpoint({
+        entries,
+        partialBuffer,
+        config: serialBreakpoint,
+        afterSeq: serialBpCursorRef.current[id] ?? 0,
+        lastMatchedPartial: serialBpPartialRef.current[id] ?? null,
+        defaultSource: 'sim',
+        simTimeSec: snap.time,
+        mcuId: id,
+        mcuName: compName,
+      });
+
+      serialBpCursorRef.current[id] = res.nextAfterSeq;
+      serialBpPartialRef.current[id] = res.nextMatchedPartial;
+
+      if (res.hit) {
+        setSerialBreakpointHit(res.hit);
+        const msg = `Serial breakpoint hit ("${res.hit.matchedFragment}" on ${compName} at t=${snap.time.toFixed(3)}s) — simulation paused`;
+        appendSimLog('warning', 'mcu', msg);
+        simPauseRef.current(msg);
+        break;
+      }
+    }
+  }, [sim.simSnapshot, sim.simRunning, serialBreakpoint, hardwareTargetId, components, appendSimLog]);
+
   // 3. Circuit diagnostics & JSON schema import validation
   const validation = useCircuitValidation(components, connections, simMode);
 
@@ -485,19 +592,18 @@ export function App() {
   loadFromFsRef.current = (data: CircuitData, mode: SimMode) => {
     sim.resetSim(true);
     const rebuilt = rebuildConnections(data.components, data.connections, gridSize);
-    history.reset({ components: data.components, connections: rebuilt });
+    history.reset(
+      { components: data.components, connections: rebuilt },
+      { action: 'initial', label: `Open ${data.name || 'Circuit'}` }
+    );
     setCircuitName(data.name || 'Untitled Circuit');
     setSimMode(mode);
     setActiveDomain(inferCircuitDomain(data.components, mode));
-    const firstMcu = data.components.find((c) => MCU_TYPES.has(c.type));
-    const initialSelectedId = firstMcu?.id ?? data.components[0]?.id;
     selectMixedItems({
-      compIds: initialSelectedId ? [initialSelectedId] : [],
+      compIds: data.components[0]?.id ? [data.components[0].id] : [],
       connIds: [],
       wireSegments: [],
     });
-    setHardwareTargetId(firstMcu?.id ?? null);
-    setMcuEditorCompId((prev) => (prev ? (firstMcu?.id ?? null) : null));
     setPlcEditorCompId(null);
     setScopeProbes([]);
     fs.setSelectedCadId(null);
@@ -514,6 +620,36 @@ export function App() {
       fs.syncActiveCircuit(components, connections, simMode, true);
     }
   }, [components, connections, simMode, fs.syncActiveCircuit]);
+
+  // Load shared circuit configuration from URL (#circuit=... or ?circuit=...) once project hydration finishes
+  const lastLoadedShareTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!fs.hydrated || typeof window === 'undefined') return;
+
+    const tryLoadFromLocation = () => {
+      const token = extractShareParamFromUrl(window.location.href);
+      if (!token || lastLoadedShareTokenRef.current === token) return;
+      lastLoadedShareTokenRef.current = token;
+
+      const decoded = decodeCircuitFromShareParam(token);
+      if (!decoded.ok) {
+        setStatusMsg(`Shared circuit link could not be loaded: ${decoded.error}`);
+        appendSimLog('warning', 'system', `Rejected shared circuit link: ${decoded.error}`);
+        return;
+      }
+
+      fs.openExternalCircuitData(decoded.data);
+      appendSimLog(
+        'status',
+        'system',
+        `Loaded shared circuit configuration "${decoded.data.name || 'Shared Circuit'}" (${decoded.data.components.length} components, ${decoded.data.connections.length} connections).`
+      );
+    };
+
+    tryLoadFromLocation();
+    window.addEventListener('hashchange', tryLoadFromLocation);
+    return () => window.removeEventListener('hashchange', tryLoadFromLocation);
+  }, [fs.hydrated, fs.openExternalCircuitData, appendSimLog]);
 
   // 6. IEC 61131-3 PLC Ladder Controller coupled to live 2D/3D simulation
   const plc = usePlcController({
@@ -568,15 +704,24 @@ export function App() {
   );
 
   const handlePlaceSymbol = useCallback(
-    (symbolId: string, pt: Point, keepPlacing = false): string | undefined => {
+    (symbolId: string, pt: Point, keepPlacing = false) => {
       const tplOverride = sensorTemplates[symbolId]?.defaults;
-      const placedId = history.placeSymbol(symbolId, pt, gridSize, snapToGrid, tplOverride);
+      history.placeSymbol(symbolId, pt, gridSize, snapToGrid, tplOverride);
       if (!keepPlacing) {
         setActiveTool('select');
       }
-      return placedId;
     },
     [history, gridSize, snapToGrid, sensorTemplates]
+  );
+
+  const handleQuickAddSymbol = useCallback(
+    (symbolId: string) => {
+      const centerPt = viewport.getViewportCenterScene();
+      setActiveSymbolId(symbolId);
+      handlePlaceSymbol(symbolId, centerPt, false);
+      fs.setSelectedCadId(null);
+    },
+    [viewport, handlePlaceSymbol, fs]
   );
 
   const symbolDragContextRef = useRef({
@@ -990,6 +1135,20 @@ export function App() {
     handleDuplicateSelection(targets);
   }, [selectedCompIds, selectedCompId, handleDuplicateSelection]);
 
+  const handleGroupSelected = useCallback(() => {
+    const targets =
+      selectedCompIds.length > 0 ? selectedCompIds : selectedCompId ? [selectedCompId] : [];
+    if (targets.length < 2) return;
+    history.groupComponents(targets);
+  }, [selectedCompIds, selectedCompId, history]);
+
+  const handleUngroupSelected = useCallback(() => {
+    const targets =
+      selectedCompIds.length > 0 ? selectedCompIds : selectedCompId ? [selectedCompId] : [];
+    if (targets.length === 0) return;
+    history.ungroupComponents(targets);
+  }, [selectedCompIds, selectedCompId, history]);
+
   const handleLoadPreset = (presetId: string) => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
@@ -1116,16 +1275,6 @@ export function App() {
     setStatusMsg(next ? 'Component pin labels shown' : 'Component pin labels hidden');
   }, [showPinLabels]);
 
-  const handleToggleWireLayers = useCallback(() => {
-    const next = !settings.showWireLayers;
-    setSettings((prev) => ({ ...prev, showWireLayers: next }));
-    setStatusMsg(
-      next
-        ? 'Wire layer depth badges & elevation shadows shown'
-        : 'Wire layer depth indicators hidden'
-    );
-  }, [settings.showWireLayers]);
-
   const handleUpdateKeybindings = useCallback((nextKeybindings: KeybindingMap) => {
     setSettings((prev) => ({ ...prev, keybindings: nextKeybindings }));
     setStatusMsg('Updated keyboard shortcut customization');
@@ -1206,11 +1355,6 @@ export function App() {
         const currentSelected = presentRef.current.components.find((c) => c.id === selectedCompId);
         if (currentSelected && MCU_TYPES.has(currentSelected.type)) {
           setHardwareTargetId(currentSelected.id);
-        } else {
-          const firstMcu = presentRef.current.components.find((c) => MCU_TYPES.has(c.type));
-          if (firstMcu) {
-            setHardwareTargetId(firstMcu.id);
-          }
         }
       }
       const { snapshot, nextState } = enterHardwareWorkspaceContext(
@@ -1325,6 +1469,43 @@ export function App() {
     }
   }, [appendSimLog, circuitName]);
 
+  const handleShareCircuitLink = useCallback(async () => {
+    try {
+      const payload: CircuitData = {
+        name: circuitName,
+        mode: simMode,
+        components,
+        connections,
+      };
+      const shareUrl = buildShareableCircuitUrl(payload);
+      try {
+        window.history.replaceState(null, '', shareUrl);
+      } catch {
+        // Ignore history restriction in sandboxed environments
+      }
+      const copied = await copyTextToClipboard(shareUrl);
+      soundFX.toggle();
+      if (copied) {
+        setStatusMsg(
+          `Shareable link copied to clipboard (${shareUrl.length} chars) — paste anywhere to open "${circuitName}".`
+        );
+        appendSimLog(
+          'status',
+          'system',
+          `Copied shareable circuit URL for "${circuitName}" (${components.length} components, ${connections.length} wires).`
+        );
+      } else {
+        setStatusMsg(
+          `Generated shareable link in browser address bar (${shareUrl.length} chars) — copy URL manually.`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to generate shareable circuit link.';
+      setStatusMsg(msg);
+      appendSimLog('error', 'system', `Share link generation failed: ${msg}`);
+    }
+  }, [appendSimLog, circuitName, simMode, components, connections]);
+
   // Global keyboard shortcuts (driven by customizable WorkspaceSettings.keybindings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1383,6 +1564,14 @@ export function App() {
             e.preventDefault();
             handleDuplicateSelected();
             return;
+          case 'group_comps':
+            e.preventDefault();
+            handleGroupSelected();
+            return;
+          case 'ungroup_comps':
+            e.preventDefault();
+            handleUngroupSelected();
+            return;
           case 'select_all': {
             e.preventDefault();
             const cur = presentRef.current;
@@ -1416,9 +1605,6 @@ export function App() {
           case 'tool_delete':
             setActiveTool('delete');
             return;
-          case 'tool_annotate':
-            setActiveTool('annotate');
-            return;
           case 'toggle_grid_snap':
             setSnapToGrid((s) => !s);
             return;
@@ -1441,6 +1627,7 @@ export function App() {
         setHelpOpen(false);
         setLearnOpen(false);
         setPartsListOpen(false);
+        setStoryOpen(false);
         setCadModalOpen(false);
         setSettingsOpen(false);
         setAddonsOpen(false);
@@ -1467,6 +1654,8 @@ export function App() {
     handleSaveJSON,
     handleRotateSelected,
     handleDuplicateSelected,
+    handleGroupSelected,
+    handleUngroupSelected,
     handleDeleteSelected,
     handleTogglePinLabels,
     selectMixedItems,
@@ -1496,7 +1685,6 @@ export function App() {
       <header className="h-11 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-3 flex items-center justify-between gap-2 select-none">
         {/* Left: Brand Lockup & Active File Name */}
         <div className="flex items-center gap-2 min-w-0">
-          <RoboSimLogoIcon className="w-7 h-7 shrink-0 rounded-md shadow-sm" size={28} />
           <div className="flex flex-col leading-none shrink-0">
             <span className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] whitespace-nowrap">
               RoboSim
@@ -1647,6 +1835,19 @@ export function App() {
             </button>
             <button
               type="button"
+              onClick={() => handleSwitchViewMode('split')}
+              aria-pressed={viewMode === 'split'}
+              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'split'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
               onClick={() => handleSwitchViewMode('3d')}
               aria-pressed={viewMode === '3d'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
@@ -1678,45 +1879,12 @@ export function App() {
               title="Full-Screen Hardware IDE, Flasher & Live Experiment Workbench"
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
                 viewMode === 'hardware'
-                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/50'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
             >
               <Usb className="w-3.5 h-3.5 shrink-0" />
               <span>Hardware</span>
-            </button>
-            <button
-              type="button"
-              data-testid="header-open-spice-pcb-btn"
-              onClick={() => {
-                setSpicePcbTab('spice');
-                setSpicePcbOpen(true);
-              }}
-              aria-pressed={spicePcbOpen}
-              title="Transistor-Level Analog/RF SPICE Parameter Sweeps, Monte Carlo Yield Analysis & Ultiboard Gerber PCB Layout"
-              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                spicePcbOpen
-                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
-                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5 shrink-0" />
-              <span>SPICE / PCB</span>
-            </button>
-            <button
-              type="button"
-              data-testid="header-open-power-fft-btn"
-              onClick={() => setPowerFftOpen(true)}
-              aria-pressed={powerFftOpen}
-              title="Power Electronics SPWM Inverter & Harmonic Spectrum FFT Analyzer"
-              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                powerFftOpen
-                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
-                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-              <span>Power FFT</span>
             </button>
           </div>
 
@@ -1808,18 +1976,11 @@ export function App() {
               onToggleLogs={() => setLogsOpen((o) => !o)}
               onOpenPartsList={() => setPartsListOpen(true)}
               onOpenCadModal={() => setCadModalOpen(true)}
-              onOpenSpiceWorkbench={(tab) => {
-                setSpicePcbTab(tab);
-                setSpicePcbOpen(true);
-              }}
-              onOpenEcadBridge={(tab) => {
-                setEcadBridgeTab(tab);
-                setEcadBridgeOpen(true);
-              }}
               onExportLogs={handleExportLogs}
               onExportSvg={handleExportSVG}
               onExportPng={() => void handleExportPng()}
               onExportPrj={fs.downloadProjectPrj}
+              onShareLink={() => void handleShareCircuitLink()}
               onChangeTheme={handleChangeTheme}
               onOpenSettings={handleOpenSettings}
               onOpenAddons={() => setAddonsOpen(true)}
@@ -1827,6 +1988,7 @@ export function App() {
               soundEnabled={soundEnabled}
               onToggleSound={() => setSoundEnabled((v) => !v)}
               onOpenLearn={() => setLearnOpen(true)}
+              onOpenStory={() => setStoryOpen(true)}
               onOpenHelp={() => setHelpOpen(true)}
             />
           </div>
@@ -1891,9 +2053,10 @@ export function App() {
                       setActiveSymbolId(symId);
                       const def = SYMBOL_MAP[symId];
                       if (def && activeTool !== 'place') {
-                        setStatusMsg(`Selected ${def.shortName} — drag onto canvas to place`);
+                        setStatusMsg(`Selected ${def.shortName} — drag onto canvas or double-click to quick-add`);
                       }
                     }}
+                    onQuickAddSymbol={handleQuickAddSymbol}
                     onStartSymbolDrag={handleStartSymbolDrag}
                     draggingSymbolId={draggingSymbol?.symbolId ?? null}
                     simRunning={sim.simRunning}
@@ -1933,6 +2096,14 @@ export function App() {
                   project={fs.project}
                   dirtyTabIds={fs.dirtyTabIds}
                   selectedCadId={fs.selectedCadId}
+                  activeComponents={components}
+                  activeConnections={connections}
+                  simSnapshot={sim.simSnapshot}
+                  simRunning={sim.simRunning}
+                  historyEntries={history.historyEntries}
+                  historyIndex={history.historyIndex}
+                  canUndo={history.canUndo}
+                  canRedo={history.canRedo}
                   filePickerAccept={fileAcceptString}
                   onOpenCircuit={(nodeId) => {
                     fs.openCircuitTab(nodeId);
@@ -1969,6 +2140,10 @@ export function App() {
                   onExportPrj={fs.downloadProjectPrj}
                   onRenameProject={fs.renameProject}
                   onResetWorkspace={fs.resetToDefaultWorkspace}
+                  onJumpToHistory={history.jumpToHistory}
+                  onUndo={history.undo}
+                  onRedo={history.redo}
+                  onClearHistory={history.clearHistory}
                 />
               )}
             </aside>
@@ -2066,14 +2241,23 @@ export function App() {
                     : 'Flashed C++ firmware to microcontroller'
                 );
               }}
-              onClearMcuSerial={(compId) => sim.clearMcuSerial(compId)}
+              onClearMcuSerial={(compId) => {
+                serialBpCursorRef.current[compId] = 0;
+                serialBpPartialRef.current[compId] = null;
+                setSerialBreakpointHit(null);
+                sim.clearMcuSerial(compId);
+              }}
               onHardResetMcu={(compId) => sim.hardResetMcu(compId)}
               onUpdateHardwareRealism={handleUpdateHardwareRealism}
               onOpenSimCanvas={handleReturnFromHardware}
-              onToggleSimRunning={sim.toggleSim}
-              onLoadCircuitPreset={handleLoadPreset}
-              onOpenFullIde={(compId) => setMcuEditorCompId(compId)}
               onStatus={setStatusMsg}
+              onPauseSimulation={(reason) => sim.pauseSim(reason)}
+              onResumeSimulation={() => sim.resumeSim()}
+              serialBreakpoint={serialBreakpoint}
+              onSerialBreakpointChange={setSerialBreakpoint}
+              serialBreakpointHit={serialBreakpointHit}
+              onSerialBreakpointHit={setSerialBreakpointHit}
+              onClearSerialBreakpointHit={() => setSerialBreakpointHit(null)}
             />
           ) : (
             <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
@@ -2103,7 +2287,7 @@ export function App() {
                     gridSize={gridSize}
                     snapToGrid={snapToGrid}
                     showPinLabels={showPinLabels}
-                    showWireLayers={settings.showWireLayers}
+                    showPinTelemetry={showPinTelemetry}
                     circuitName={circuitName}
                     svgRef={svgRef}
                     onExportPng={handleExportPng}
@@ -2114,6 +2298,7 @@ export function App() {
                     onGridSizeChange={setGridSize}
                     onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
                     onTogglePinLabels={handleTogglePinLabels}
+                    onTogglePinTelemetry={() => setShowPinTelemetry((v) => !v)}
                     onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
                     onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
                     onPanChange={viewport.setPan}
@@ -2162,11 +2347,12 @@ export function App() {
                     onDeleteConn={handleDeleteConn}
                     onDeleteConns={(ids) => handleDeleteSelection([], ids)}
                     onDeleteSelection={handleDeleteSelection}
-                    onUpdateConnectionZIndex={history.updateConnectionZIndex}
                     onRotateComp={history.rotateComp}
                     onRotateComps={history.rotateComps}
                     onDuplicateComp={history.duplicateComp}
                     onDuplicateSelection={(compIds) => handleDuplicateSelection(compIds)}
+                    onGroupComps={history.groupComponents}
+                    onUngroupComps={history.ungroupComponents}
                     onToggleActuation={history.toggleActuation}
                     onUpdateField={history.updateField}
                     onUpdateProperty={history.updateProperty}
@@ -2353,7 +2539,6 @@ export function App() {
                 selectedWireSegments={selectedWireSegments}
                 selectedCadModel={selectedCadModel}
                 allComponents={components}
-                allConnections={connections}
                 simState={selectedComp ? sim.simSnapshot?.componentStates[selectedComp.id] : undefined}
                 simRunning={sim.simRunning}
                 onUpdateField={history.updateField}
@@ -2371,7 +2556,6 @@ export function App() {
                 onDeleteCadModel={fs.deleteNode}
                 onUpdateConnectionColor={history.updateConnectionColor}
                 onUpdateConnectionsColor={history.updateConnectionsColor}
-                onUpdateConnectionZIndex={history.updateConnectionZIndex}
               />
             </aside>
           </>
@@ -2406,6 +2590,7 @@ export function App() {
 
         {/* Right side: Quick Scope/Graph, Inspector Toggle, Coords, Sim Time, Digital Clock, Diagnostics */}
         <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallButton compact />
           {!isHardwareView && (
             <>
               <button
@@ -2695,7 +2880,6 @@ export function App() {
         gridSize={gridSize}
         snapToGrid={snapToGrid}
         showPinLabels={showPinLabels}
-        showWireLayers={settings.showWireLayers}
         graphOpen={graphOpen}
         soundEnabled={soundEnabled}
         project={fs.project}
@@ -2705,7 +2889,6 @@ export function App() {
         onGridSizeChange={setGridSize}
         onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
         onTogglePinLabels={handleTogglePinLabels}
-        onToggleWireLayers={handleToggleWireLayers}
         onToggleGraph={() => setGraphOpen((o) => !o)}
         onToggleSound={() => setSoundEnabled((v) => !v)}
         onSaveCircuitFile={handleSaveJSON}
@@ -2767,91 +2950,9 @@ export function App() {
           setViewMode((m) => (m === 'plc' || m === 'hardware' ? '2d' : m));
         }}
       />
-      <SpicePcbWorkbenchModal
-        open={spicePcbOpen}
-        initialTab={spicePcbTab}
-        circuitName={circuitName}
-        components={components}
-        connections={connections}
-        onClose={() => setSpicePcbOpen(false)}
-        onStatus={setStatusMsg}
-      />
-      <PowerElectronicsModal
-        open={powerFftOpen}
-        circuitName={circuitName}
-        components={components}
-        connections={connections}
-        onClose={() => setPowerFftOpen(false)}
-        onLoadPreset={handleLoadPreset}
-        onApplyPvOverrides={(patch) => {
-          const nextComps = components.map((c) => {
-            if (c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
-              return {
-                ...c,
-                properties: {
-                  ...c.properties,
-                  freq_hz: patch.f1Hz,
-                  fs_khz: patch.fsKhz,
-                  dead_time_us: patch.deadTimeUs,
-                  dead_time_comp: Boolean(patch.deadTimeComp),
-                  mod_index: patch.ma,
-                  spwm_scheme: patch.scheme,
-                  filter_enabled: patch.filterEnabled,
-                  load_mode: patch.loadMode,
-                },
-              };
-            }
-            if (c.type === 'dc_supply' && c.id === 'pv_dc') {
-              return { ...c, properties: { ...c.properties, voltage: patch.vdc } };
-            }
-            if (c.type === 'dpdt_switch' && c.id === 'sw_filter') {
-              return { ...c, properties: { ...c.properties, actuated: patch.filterEnabled } };
-            }
-            if (c.type === 'spdt_switch' && c.id === 'sw_load') {
-              return { ...c, properties: { ...c.properties, actuated: patch.loadMode === 'B' } };
-            }
-            return c;
-          });
-          history.commit({ components: nextComps, connections });
-          setStatusMsg(
-            `Applied PV inverter params (Vdc=${patch.vdc}V, ma=${patch.ma}, ${patch.scheme.toUpperCase()})`
-          );
-        }}
-        onStatus={setStatusMsg}
-      />
-      <EcadInteropModal
-        open={ecadBridgeOpen}
-        initialTab={ecadBridgeTab}
-        circuitName={circuitName}
-        components={components}
-        connections={connections}
-        onClose={() => setEcadBridgeOpen(false)}
-        onImportCircuit={(importedCircuit, sourceLabel) => {
-          sim.resetSim(true);
-          const rebuilt = rebuildConnections(
-            importedCircuit.components,
-            importedCircuit.connections,
-            gridSize
-          );
-          history.commit({
-            components: importedCircuit.components,
-            connections: rebuilt,
-          });
-          setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
-          setSimMode('electrical');
-          setActiveDomain('electrical');
-          setSelectedCompId(importedCircuit.components[0]?.id ?? null);
-          setSelectedCompIds(
-            importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
-          );
-          setSelectedConnId(null);
-          setViewMode('2d');
-          soundFX.toggle();
-          setStatusMsg(
-            `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
-          );
-        }}
-        onStatus={setStatusMsg}
+      <OriginStoryModal
+        open={storyOpen}
+        onClose={() => setStoryOpen(false)}
       />
 
       {draggingSymbol && (() => {

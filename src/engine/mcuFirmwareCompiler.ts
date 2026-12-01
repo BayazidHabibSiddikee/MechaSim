@@ -2241,8 +2241,7 @@ class FirmwareParser {
     const instrs: IrInstr[] = [];
     while (this.pos < this.tokens.length && this.peek()?.value !== '}') {
       const before = this.pos;
-      const stmtInstrs = this.parseStatement();
-      instrs.push(...offsetIrJumps(stmtInstrs, instrs.length));
+      instrs.push(...this.parseStatement());
       if (this.pos === before) this.pos++;
     }
     this.expect('}', 'Expected "}" to close block');
@@ -2278,16 +2277,16 @@ class FirmwareParser {
       if (elseBranch.length === 0) {
         const jFalseIdx = out.length;
         out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
-        out.push(...offsetIrJumps(thenBranch, out.length));
+        out.push(...thenBranch);
         out[jFalseIdx] = { op: 'JUMP_IF_FALSE', cond, target: out.length };
       } else {
         const jFalseIdx = out.length;
         out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
-        out.push(...offsetIrJumps(thenBranch, out.length));
+        out.push(...thenBranch);
         const jEndIdx = out.length;
         out.push({ op: 'JUMP', target: 0 });
         out[jFalseIdx] = { op: 'JUMP_IF_FALSE', cond, target: out.length };
-        out.push(...offsetIrJumps(elseBranch, out.length));
+        out.push(...elseBranch);
         out[jEndIdx] = { op: 'JUMP', target: out.length };
       }
       return out;
@@ -2303,7 +2302,7 @@ class FirmwareParser {
       const body = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement(localBreaks, localContinues);
       const out: IrInstr[] = [];
       out.push({ op: 'JUMP_IF_FALSE', cond, target: 1 + body.length + 1 });
-      out.push(...offsetIrJumps(body, out.length));
+      out.push(...body);
       out.push({ op: 'JUMP', target: 0 });
       return out;
     }
@@ -2335,8 +2334,8 @@ class FirmwareParser {
       const condIdx = out.length;
       const exitTarget = condIdx + 1 + body.length + stepInstrs.length + 1;
       out.push({ op: 'JUMP_IF_FALSE', cond, target: exitTarget });
-      out.push(...offsetIrJumps(body, out.length));
-      out.push(...offsetIrJumps(stepInstrs, out.length));
+      out.push(...body);
+      out.push(...stepInstrs);
       out.push({ op: 'JUMP', target: condIdx });
       return out;
     }

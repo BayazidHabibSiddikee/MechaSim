@@ -6,6 +6,7 @@ import { CircuitCanvas } from '../components/CircuitCanvas';
 import { App } from '../App';
 
 import { HelpModal } from '../components/HelpModal';
+import { computeViewportCenterScene } from '../hooks/useViewport';
 
 describe('Drag-and-Drop Symbol Placement & Canvas Rotation', () => {
   it('renders SymbolLibraryPanel cards with pointer drag affordances and without click-to-place hint', () => {
@@ -127,6 +128,40 @@ describe('Drag-and-Drop Symbol Placement & Canvas Rotation', () => {
     expect(html).toContain('data-testid="favorites-filter-btn"');
     expect(html).toContain('data-favorite-btn="gear_pump"');
     expect(html).toContain('Click two ports to route a wire');
+  });
+
+  it('computes viewport center scene coordinates accurately across pan/zoom and exposes double-click quick-add hints', () => {
+    expect(computeViewportCenterScene({ width: 1000, height: 600 }, { x: 40, y: 20 }, 1)).toEqual({
+      x: 460,
+      y: 280,
+    });
+    expect(computeViewportCenterScene({ width: 1000, height: 600 }, { x: 100, y: 100 }, 2)).toEqual({
+      x: 200,
+      y: 100,
+    });
+    expect(computeViewportCenterScene(null, { x: 0, y: 0 }, 0)).toEqual({
+      x: 400,
+      y: 300,
+    });
+
+    const quickAddHtml = renderToStaticMarkup(
+      React.createElement(SymbolLibraryPanel, {
+        activeTool: 'select',
+        onSelectTool: () => {},
+        activeSymbolId: 'gear_pump',
+        onSelectSymbol: () => {},
+        onQuickAddSymbol: () => {},
+        onStartSymbolDrag: () => {},
+        activeDomain: 'hydraulic',
+      })
+    );
+    expect(quickAddHtml).toContain('Drag to canvas or double-click');
+    expect(quickAddHtml).toContain('double-click to quick-add');
+
+    const helpHtml = renderToStaticMarkup(
+      React.createElement(HelpModal, { open: true, onClose: () => {} })
+    );
+    expect(helpHtml).toContain('Double-Click Library Part');
   });
 });
 

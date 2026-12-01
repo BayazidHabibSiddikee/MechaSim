@@ -1,101 +1,79 @@
 import React, { useState } from 'react';
-import { Download, CheckCircle2, Monitor, Apple, Terminal } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
-export interface PWAInstallButtonProps {
+interface PWAInstallButtonProps {
   compact?: boolean;
 }
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = false }) => {
-  const { isInstallable, isInstalled, isIOS, isInIframe, promptInstall } = usePWAInstall();
-  const [guideOpen, setGuideOpen] = useState(false);
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) {
+  if (isInstalled) return null;
+
+  if (isInstallable) {
     return (
-      <span
-        data-testid="pwa-installed-badge"
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-emerald-500/15 text-[var(--fs-ok-text)] border border-emerald-500/30"
+      <button
+        type="button"
+        onClick={() => void install()}
+        title="Install FluidSim Studio as a standalone desktop/mobile app"
+        className={
+          compact
+            ? 'flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] hover:brightness-110 text-[11px] font-semibold text-[var(--fs-accent-text)] whitespace-nowrap cursor-pointer transition-all'
+            : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white text-xs font-medium cursor-pointer transition-colors'
+        }
       >
-        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-        <span>Installed App Ready</span>
-      </span>
+        <Download className="w-3.5 h-3.5 shrink-0" />
+        <span>Install App</span>
+      </button>
     );
   }
 
-  return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
-        {isInstallable && !isInIframe ? (
-          <button
-            type="button"
-            data-testid="pwa-install-btn"
-            onClick={() => void promptInstall()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" />
-            <span>Install RoboSim Desktop / App</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            data-testid="pwa-install-btn"
-            onClick={() => setGuideOpen((o) => !o)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" />
-            <span>
-              {compact ? 'Install App' : 'Install for Windows, Linux & Apple'}
-            </span>
-          </button>
-        )}
-      </div>
-
-      {guideOpen && (
-        <div
-          data-testid="pwa-install-guide"
-          className="p-3 rounded-lg bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] text-xs space-y-2"
+  if (isIOS) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setShowIOSGuide(true)}
+          className={
+            compact
+              ? 'flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] text-[11px] font-medium text-[var(--fs-text-2)] whitespace-nowrap cursor-pointer'
+              : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] text-xs font-medium cursor-pointer'
+          }
         >
-          <div className="font-semibold text-[var(--fs-text-1)]">
-            Install RoboSim on Windows, Linux, or Apple (macOS &amp; iOS):
-          </div>
-          {isInIframe && (
-            <div className="text-[11px] text-[var(--fs-warn-text)]">
-              Tip: Open RoboSim in a full browser tab first (browsers disable one-click OS app installation inside preview frames).
-            </div>
-          )}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-            <div className="p-2 rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1">
-              <div className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
-                <Monitor className="w-3.5 h-3.5 text-[var(--fs-accent)]" />
-                <span>Windows 10 / 11</span>
-              </div>
-              <p className="text-[var(--fs-text-3)]">
-                Click the <strong>Install RoboSim</strong> icon in the Chrome/Edge address bar, or run <code className="font-mono">run-windows.bat</code> with <code className="font-mono">icons/robosim.ico</code>.
+          <Download className="w-3.5 h-3.5 shrink-0" />
+          <span>Install on Apple iOS</span>
+        </button>
+
+        {showIOSGuide && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+            onClick={() => setShowIOSGuide(false)}
+          >
+            <div
+              className="w-full max-w-sm rounded-lg bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] p-5 shadow-2xl text-[var(--fs-text-1)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 className="text-sm font-semibold">Install FluidSim Studio on iPhone / iPad</h3>
+              <p className="mt-2 text-xs text-[var(--fs-text-2)] leading-relaxed">
+                1. Tap the <strong>Share</strong> button in Safari&apos;s toolbar.
+                <br />
+                2. Scroll down and tap <strong>Add to Home Screen</strong>.
               </p>
-            </div>
-            <div className="p-2 rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1">
-              <div className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
-                <Terminal className="w-3.5 h-3.5 text-emerald-600" />
-                <span>Linux Desktop</span>
-              </div>
-              <p className="text-[var(--fs-text-3)]">
-                Install via Chromium/Brave address bar, or run <code className="font-mono">./install.sh &amp;&amp; ./run.sh</code> with <code className="font-mono">robosim.desktop</code> &amp; <code className="font-mono">icons/robosim.png</code>.
-              </p>
-            </div>
-            <div className="p-2 rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1">
-              <div className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
-                <Apple className="w-3.5 h-3.5 text-[var(--fs-text-1)]" />
-                <span>Apple macOS &amp; iOS</span>
-              </div>
-              <p className="text-[var(--fs-text-3)]">
-                {isIOS
-                  ? 'Tap Share in Safari and choose "Add to Home Screen".'
-                  : 'In macOS Safari choose File → Add to Dock, or run ./run-macos.command with icons/robosim.icns.'}
-              </p>
+              <button
+                type="button"
+                onClick={() => setShowIOSGuide(false)}
+                className="mt-4 w-full rounded bg-[var(--fs-accent)] py-1.5 text-xs font-medium text-white hover:bg-[var(--fs-accent-hover)] cursor-pointer"
+              >
+                Close
+              </button>
             </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
+        )}
+      </>
+    );
+  }
+
+  return null;
 };

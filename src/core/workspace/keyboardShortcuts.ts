@@ -4,13 +4,14 @@ export type ShortcutActionId =
   | 'tool_place'
   | 'tool_toggle'
   | 'tool_delete'
-  | 'tool_annotate'
   | 'sim_toggle'
   | 'sim_step'
   | 'sim_reset'
   | 'open_shortcuts'
   | 'rotate_cw'
   | 'duplicate_sel'
+  | 'group_comps'
+  | 'ungroup_comps'
   | 'select_all'
   | 'delete_sel'
   | 'undo'
@@ -41,13 +42,14 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   tool_place: 'p',
   tool_toggle: 'a',
   tool_delete: 'x',
-  tool_annotate: 't',
   sim_toggle: 'f5',
   sim_step: 'f6',
   sim_reset: 'f7',
   open_shortcuts: 'f1',
   rotate_cw: 'r',
   duplicate_sel: 'ctrl+d',
+  group_comps: 'ctrl+g',
+  ungroup_comps: 'ctrl+shift+g',
   select_all: 'ctrl+a',
   delete_sel: 'delete',
   undo: 'ctrl+z',
@@ -83,6 +85,14 @@ export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
     label: 'Drag Part → Canvas',
     description: 'Drag any component from the library directly onto the grid',
     fixedKey: 'Drag Part → Canvas',
+    customizable: false,
+  },
+  {
+    id: 'gesture_quick_add_library',
+    group: 'Quick Workflow',
+    label: 'Quick-Add Library Part',
+    description: 'Double-click any symbol in the library to place it at the viewport center',
+    fixedKey: 'Double-Click Library Part',
     customizable: false,
   },
   {
@@ -133,14 +143,6 @@ export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
     group: 'Modes & Simulation',
     label: 'Delete Tool',
     description: 'Delete mode (click components or wires to remove)',
-    customizable: true,
-  },
-  {
-    id: 'action_tool_annotate',
-    actionId: 'tool_annotate',
-    group: 'Modes & Simulation',
-    label: 'Text Box Mode',
-    description: 'Click anywhere on the canvas to insert and edit a text box',
     customizable: true,
   },
   {
@@ -231,6 +233,22 @@ export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
     group: 'Editing & View',
     label: 'Duplicate Selection',
     description: 'Duplicate selected component(s) and internal wires',
+    customizable: true,
+  },
+  {
+    id: 'action_group_comps',
+    actionId: 'group_comps',
+    group: 'Editing & View',
+    label: 'Group Components',
+    description: 'Bind selected components into a single movable container',
+    customizable: true,
+  },
+  {
+    id: 'action_ungroup_comps',
+    actionId: 'ungroup_comps',
+    group: 'Editing & View',
+    label: 'Ungroup Components',
+    description: 'Dissolve selected bound component container',
     customizable: true,
   },
   {

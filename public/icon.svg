@@ -1,167 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="RoboSim Application Icon">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <!-- Deep Anodized Mechatronics Squircle Chassis Gradient -->
-    <linearGradient id="rsBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#070d19" />
-      <stop offset="42%" stop-color="#0b2545" />
-      <stop offset="78%" stop-color="#0369a1" />
-      <stop offset="100%" stop-color="#0284c7" />
-    </linearGradient>
-
-    <!-- Radial Core Glow -->
-    <radialGradient id="rsCoreGlow" cx="50%" cy="48%" r="48%">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.38" />
-      <stop offset="60%" stop-color="#0284c7" stop-opacity="0.12" />
-      <stop offset="100%" stop-color="#070d19" stop-opacity="0" />
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#132F52" />
+      <stop offset="100%" stop-color="#081628" />
     </radialGradient>
-
-    <!-- Precision Outer Rim Bevel -->
-    <linearGradient id="rsBorder" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#7dd3fc" />
-      <stop offset="50%" stop-color="#0ea5e9" />
-      <stop offset="100%" stop-color="#38bdf8" />
+    <linearGradient id="hex" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#E2E8F0" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#94A3B8" stop-opacity="0.7" />
     </linearGradient>
-
-    <!-- Brushed Titanium Mechatronic Gear Gradient -->
-    <linearGradient id="rsGear" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#f0f9ff" />
-      <stop offset="50%" stop-color="#bae6fd" />
-      <stop offset="100%" stop-color="#38bdf8" />
+    <linearGradient id="cyl" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#67E8F9" />
+      <stop offset="100%" stop-color="#0EA5E9" />
     </linearGradient>
-
-    <!-- Actuator Cylinder Body Metallic Gradient -->
-    <linearGradient id="rsCylinderBody" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff" />
-      <stop offset="60%" stop-color="#e0f2fe" />
-      <stop offset="100%" stop-color="#93c5fd" />
-    </linearGradient>
-
-    <!-- High-Conductivity Gold Electronics & Current Flow Gradient -->
-    <linearGradient id="rsGold" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fef08a" />
-      <stop offset="45%" stop-color="#facc15" />
-      <stop offset="100%" stop-color="#d97706" />
-    </linearGradient>
-
-    <!-- Emerald Oscilloscope / Telemetry Signal Gradient -->
-    <linearGradient id="rsSignal" x1="0%" y1="0%" x2="100%" y2="0%">
-      <stop offset="0%" stop-color="#34d399" />
-      <stop offset="50%" stop-color="#38bdf8" />
-      <stop offset="100%" stop-color="#a855f7" />
+    <linearGradient id="bolt" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCD34D" />
+      <stop offset="100%" stop-color="#F59E0B" />
     </linearGradient>
   </defs>
 
-  <!-- 1. Rounded Squircle Chassis (Windows, Linux & macOS Adaptive Silhouette) -->
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#rsBg)" stroke="url(#rsBorder)" stroke-width="10" />
-  <rect x="28" y="28" width="456" height="456" rx="102" fill="url(#rsCoreGlow)" stroke="#38bdf8" stroke-opacity="0.22" stroke-width="2" />
+  <rect width="512" height="512" rx="108" fill="url(#bg)" />
 
-  <!-- 2. Engineering CAD Polar Reticle & Blueprint Grid -->
-  <g stroke="#38bdf8" stroke-opacity="0.14" stroke-width="1.75">
-    <line x1="128" y1="36" x2="128" y2="476" />
-    <line x1="256" y1="36" x2="256" y2="476" />
-    <line x1="384" y1="36" x2="384" y2="476" />
-    <line x1="36" y1="128" x2="476" y2="128" />
-    <line x1="36" y1="256" x2="476" y2="256" />
-    <line x1="36" y1="384" x2="476" y2="384" />
-    <circle cx="256" cy="252" r="206" fill="none" stroke-dasharray="6 10" />
+  <!-- Isometric 3D Cube Frame -->
+  <g fill="none" stroke="url(#hex)" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
+    <polygon points="256,64 422,160 422,352 256,448 90,352 90,160" />
+    <polyline points="90,160 256,256 422,160" stroke-opacity="0.55" stroke-width="6" />
+    <line x1="256" y1="256" x2="256" y2="448" stroke-opacity="0.55" stroke-width="6" />
+    <line x1="256" y1="64" x2="256" y2="140" stroke-opacity="0.35" stroke-width="5" />
   </g>
 
-  <!-- 3. 12-Tooth CNC Mechatronic Gear Ring & Encoder Core -->
-  <g transform="translate(256,252)">
-    <g fill="url(#rsGear)">
-      <rect x="-18" y="-196" width="36" height="34" rx="7" />
-      <rect x="-18" y="162" width="36" height="34" rx="7" />
-      <rect x="-18" y="-196" width="36" height="34" rx="7" transform="rotate(30)" />
-      <rect x="-18" y="162" width="36" height="34" rx="7" transform="rotate(30)" />
-      <rect x="-18" y="-196" width="36" height="34" rx="7" transform="rotate(60)" />
-      <rect x="-18" y="162" width="36" height="34" rx="7" transform="rotate(60)" />
-      <rect x="-18" y="-196" width="36" height="34" rx="7" transform="rotate(90)" />
-      <rect x="-18" y="162" width="36" height="34" rx="7" transform="rotate(90)" />
-      <rect x="-18" y="-196" width="36" height="34" rx="7" transform="rotate(120)" />
-      <rect x="-18" y="162" width="36" height="34" rx="7" transform="rotate(120)" />
-      <rect x="-18" y="-196" width="36" height="34" rx="7" transform="rotate(150)" />
-      <rect x="-18" y="162" width="36" height="34" rx="7" transform="rotate(150)" />
-    </g>
-    <circle r="166" fill="none" stroke="url(#rsGear)" stroke-width="22" />
-    <circle r="144" fill="#06182c" fill-opacity="0.92" stroke="#38bdf8" stroke-width="4" />
-    <circle r="128" fill="none" stroke="#38bdf8" stroke-opacity="0.3" stroke-width="2" stroke-dasharray="12 8" />
+  <!-- Hydraulic Actuator Cylinder -->
+  <g fill="none" stroke="url(#cyl)" stroke-width="11" stroke-linejoin="round" stroke-linecap="round">
+    <circle cx="256" cy="116" r="18" />
+    <line x1="256" y1="134" x2="256" y2="196" stroke-width="14" />
+    <rect x="220" y="196" width="72" height="170" rx="6" fill="#0B223C" fill-opacity="0.7" />
+    <line x1="220" y1="228" x2="292" y2="228" />
+    <circle cx="256" cy="390" r="16" />
   </g>
 
-  <!-- 4. Electronic PCB Traces, Plated Vias & Live Current Flow Nodes -->
-  <g fill="none" stroke="url(#rsGold)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
-    <!-- Left Differential Pair -->
-    <polyline points="68,180 118,180 146,208 178,208" />
-    <polyline points="56,252 132,252 178,252" />
-    <polyline points="68,324 118,324 146,296 178,296" />
-    <!-- Right Differential Pair -->
-    <polyline points="444,180 394,180 366,208 334,208" />
-    <polyline points="456,252 380,252 334,252" />
-    <polyline points="444,324 394,324 366,296 334,296" />
-  </g>
-  <!-- Current Flow Glowing Electron Packets on Traces -->
-  <g fill="#ffffff">
-    <circle cx="118" cy="180" r="4.5" />
-    <circle cx="132" cy="252" r="4.5" />
-    <circle cx="118" cy="324" r="4.5" />
-    <circle cx="394" cy="180" r="4.5" />
-    <circle cx="380" cy="252" r="4.5" />
-    <circle cx="394" cy="324" r="4.5" />
-  </g>
-  <!-- Plated Through-Hole Via Terminals -->
-  <g fill="#070d19" stroke="url(#rsGold)" stroke-width="6">
-    <circle cx="66" cy="180" r="11" />
-    <circle cx="54" cy="252" r="11" />
-    <circle cx="66" cy="324" r="11" />
-    <circle cx="446" cy="180" r="11" />
-    <circle cx="458" cy="252" r="11" />
-    <circle cx="446" cy="324" r="11" />
-  </g>
+  <!-- Electrical Lightning & PCB Circuit Traces -->
+  <g fill="none" stroke="url(#bolt)" stroke-width="9" stroke-linejoin="round" stroke-linecap="round">
+    <polyline points="196,176 196,214 166,232" />
+    <circle cx="196" cy="168" r="7" fill="#081628" />
+    <circle cx="158" cy="236" r="7" fill="#081628" />
 
-  <!-- 5. Central Mechatronic Servo Cylinder & Simulation Core -->
-  <g>
-    <!-- Chrome Piston Rod & Robotic Clevis Joint -->
-    <rect x="241" y="88" width="30" height="78" rx="7" fill="#f1f5f9" stroke="#0284c7" stroke-width="4" />
-    <circle cx="256" cy="86" r="22" fill="#070d19" stroke="url(#rsGear)" stroke-width="10" />
-    <circle cx="256" cy="86" r="7" fill="#38bdf8" />
+    <polyline points="292,338 326,338 326,304 358,304" />
+    <circle cx="366" cy="304" r="7" fill="#081628" />
 
-    <!-- Dual-Chamber Cylinder Housing -->
-    <rect x="176" y="160" width="160" height="196" rx="22" fill="url(#rsCylinderBody)" stroke="#0284c7" stroke-width="8" />
-
-    <!-- Upper Fluid Chamber A (Pressurized Hydraulic/Pneumatic Cyan) -->
-    <rect x="192" y="176" width="128" height="62" rx="10" fill="#0284c7" />
-    <!-- Fluid Pressure Flow Chevrons inside Chamber A -->
-    <path d="M 218 207 L 232 197 L 232 217 Z M 252 207 L 266 197 L 266 217 Z M 286 207 L 300 197 L 300 217 Z" fill="#bae6fd" opacity="0.88" />
-
-    <!-- Lower Simulation & Electronics Chamber B (Dark Oscilloscope Bay) -->
-    <rect x="192" y="274" width="128" height="66" rx="10" fill="#070d19" />
-
-    <!-- Golden Servo Piston Head & Seal -->
-    <rect x="184" y="242" width="144" height="26" rx="6" fill="url(#rsGold)" stroke="#070d19" stroke-width="4" />
-
-    <!-- Live Coupled Analog Sine + Digital PWM Waveform inside Lower Chamber -->
-    <path
-      d="M 200 318 C 212 284, 224 284, 236 308 C 248 332, 258 332, 268 308 L 268 292 L 286 292 L 286 322 L 302 322 L 302 296 L 312 296"
-      fill="none"
-      stroke="url(#rsSignal)"
-      stroke-width="6.5"
-      stroke-linecap="round"
-      stroke-linejoin="round"
+    <polygon
+      points="178,314 238,244 226,244 268,200 246,246 286,246 226,314 252,262 204,262"
+      fill="url(#bolt)"
+      stroke="#081628"
+      stroke-width="3"
     />
   </g>
-
-  <!-- 6. Bottom Mechatronics Monogram Badge -->
-  <rect x="176" y="400" width="160" height="38" rx="19" fill="#070d19" stroke="url(#rsBorder)" stroke-width="3.5" />
-  <circle cx="198" cy="419" r="5" fill="#34d399" />
-  <text
-    x="262"
-    y="426"
-    text-anchor="middle"
-    fill="#f8fafc"
-    font-family="Plus Jakarta Sans, system-ui, -apple-system, Segoe UI, sans-serif"
-    font-size="20"
-    font-weight="800"
-    letter-spacing="2.5"
-  >
-    ROBOSIM
-  </text>
 </svg>

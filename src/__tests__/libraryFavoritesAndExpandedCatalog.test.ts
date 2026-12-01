@@ -7,10 +7,10 @@ import { getComponentPortMap3D } from '../components/digitalTwin/portMapping';
 import { createDefaultWorkspaceSettings } from '../core/workspace/workspaceSettings';
 
 describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
-  it('contains 254 unique functional components', () => {
-    expect(SYMBOL_LIST.length).toBe(254);
+  it('contains 253 unique functional components', () => {
+    expect(SYMBOL_LIST.length).toBe(253);
     const ids = new Set(SYMBOL_LIST.map((s) => s.id));
-    expect(ids.size).toEqual(254);
+    expect(ids.size).toEqual(253);
   });
 
   it('renders all 253 symbols cleanly without hitting fallback generic boxes or generic DIP boxes', () => {

@@ -529,7 +529,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
               </div>
 
               {kicadExport.symbolCount === 0 && (
-                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300 flex items-start gap-2">
+                <div className="rounded-lg border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] p-3 text-xs text-[var(--fs-warn-text)] flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                   <span>
                     The current canvas contains only hydraulic/pneumatic symbols ({kicadExport.filteredFluidCount} fluid parts filtered). Add electrical components (24V rail, switches, relays, solenoids, PLC 8I/8O, resistors, or transistors) to populate the ECAD schematic export.
@@ -641,8 +641,8 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                 data-testid="ecad-import-summary"
                 className={`rounded-lg border p-3 space-y-1.5 ${
                   parsedImport.error
-                    ? 'border-red-500/40 bg-red-500/10 text-red-300'
-                    : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                    ? 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)]'
+                    : 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
                 }`}
               >
                 <div className="flex items-center justify-between font-semibold">

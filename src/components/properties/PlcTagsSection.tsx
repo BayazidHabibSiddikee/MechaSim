@@ -25,7 +25,6 @@ export const hasPlcTagsFields = (type: string): boolean =>
   INTERACTIVE_SWITCH_TYPES.has(type) ||
   MCU_TYPES.has(type) ||
   type === 'plc_8i8o' ||
-  type === 'plc_16i16o' ||
   type === 'solenoid' ||
   type === 'relay' ||
   type === 'relay_contact_no' ||
@@ -415,17 +414,10 @@ export const PlcTagsSection: React.FC<PlcTagsSectionProps> = ({
         </FieldRow>
       )}
 
-      {!simRunning && (component.type === 'plc_8i8o' || component.type === 'plc_16i16o') && (
+      {!simRunning && component.type === 'plc_8i8o' && (
         <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
-          Wire inputs{' '}
-          <span className="font-mono text-[var(--fs-text-1)]">
-            {component.type === 'plc_16i16o' ? 'I0.0–I1.7' : 'I0.0–I0.7'}
-          </span>{' '}
-          and outputs{' '}
-          <span className="font-mono text-[var(--fs-text-1)]">
-            {component.type === 'plc_16i16o' ? 'Q0.0–Q1.7' : 'Q0.0–Q0.7'}
-          </span>{' '}
-          to +24V/0V rails, reed sensors, and solenoids.
+          Wire inputs <span className="font-mono text-[var(--fs-text-1)]">I0.0–I0.7</span> and outputs{' '}
+          <span className="font-mono text-[var(--fs-text-1)]">Q0.0–Q0.7</span> to +24V/0V rails, reed sensors, and solenoids.
         </p>
       )}
 

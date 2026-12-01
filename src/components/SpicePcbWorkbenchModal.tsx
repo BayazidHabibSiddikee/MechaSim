@@ -1,23 +1,33 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  ClipboardPaste,
   Cpu,
   Download,
+  Eye,
+  EyeOff,
   FileCode2,
+  FolderOpen,
   Layers,
   RefreshCw,
+  RotateCcw,
+  ShieldCheck,
   Sliders,
-  Sparkles,
   X,
+  Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
-import { CircuitComponent, CircuitConnection } from '../types/circuit';
+import { CircuitComponent, CircuitConnection, CircuitData } from '../types/circuit';
 import {
   MonteCarloConfig,
+  MonteCarloResult,
   SpiceAnalysisMode,
   SpiceSweepConfig,
+  SpiceSweepResult,
   SpiceSweptParameterId,
   createDefaultMonteCarloConfig,
   createDefaultSpiceSweepConfig,
@@ -28,35 +38,162 @@ import {
 import {
   GerberFileArtifact,
   PcbBoardConfig,
+  PcbFootprint,
+  PcbLayoutResult,
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
   exportGerberBundle,
 } from '../engine/ultiboardPcbEngine';
 import {
-  buildMonteCarloCsv,
-  buildSpiceSweepCsv,
-  downloadTextArtifact,
-  exportDomSvgElement,
-} from '../utils/graphExport';
-import { InverterSimConfig, InverterSimResult } from '../engine/inverterTypes';
+  exportCircuitToKiCadSch,
+  exportPcbLayoutToKiCadPcb,
+  importKiCadPcb,
+  importKiCadSchematic,
+} from '../core/ecad/kicadBridge';
+import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
+import { importEdifToCircuit } from '../core/ecad/edifExporter';
 import {
   createDefaultInverterSimConfig,
   runInverterSimulation,
 } from '../engine/spwmInverterSolver';
+import { InverterSimConfig, InverterSimResult } from '../engine/inverterTypes';
+import {
+  ErcDiagnostic,
+  ModelCoverageReport,
+  ReferenceBenchmarkResult,
+  ReferenceValidationSuiteResult,
+  auditCircuitModelCoverage,
+  buildEsp32MotorCoSimPresetCircuit,
+  runCircuitErc,
+  runReferenceValidationSuite,
+} from '../engine/validationLab';
 
-export type SpicePcbWorkbenchTab = 'spice' | 'montecarlo' | 'pcb' | 'inverter';
+export type WorkbenchTabId = 'spice' | 'montecarlo' | 'pcb' | 'inverter' | 'validation';
+export type SpicePcbWorkbenchTab = WorkbenchTabId;
+export type PcbViewportSubMode = 'artwork' | 'inspector' | 'gerber';
 
 export interface SpicePcbWorkbenchModalProps {
   open: boolean;
-  initialTab?: SpicePcbWorkbenchTab;
+  initialTab?: WorkbenchTabId;
   circuitName: string;
   components: CircuitComponent[];
   connections: CircuitConnection[];
   onClose: () => void;
   onStatus?: (msg: string) => void;
+  onImportCircuit?: (circuit: CircuitData, summaryMessage: string) => void;
 }
 
-function downloadTextFile(content: string, filename: string, mime = 'text/plain;charset=utf-8') {
+const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
+  (version 20240108)
+  (generator "pcbnew")
+  (general (thickness 1.6))
+  (title_block (title "ESP32_MOSFET_Motor_Controller_2L"))
+  (layers
+    (0 "F.Cu" signal)
+    (31 "B.Cu" signal)
+    (37 "F.SilkS" user)
+    (39 "F.Mask" user)
+    (44 "Edge.Cuts" user)
+  )
+  (net 0 "")
+  (net 1 "VCC_12V")
+  (net 2 "VCC_3V3")
+  (net 3 "GND")
+  (net 4 "PWM_GATE")
+  (net 5 "GATE_DRV")
+  (net 6 "MOTOR_DRAIN")
+  (gr_rect (start 0 0) (end 115 78) (stroke (width 0.18) (type solid)) (fill none) (layer "Edge.Cuts"))
+  (footprint "Package_DIP:ESP32_DevKitC_DIP28" (layer "F.Cu") (at 26 39 0)
+    (property "Reference" "U1")
+    (property "Value" "ESP32-WROOM-32")
+    (pad "3V3" thru_hole rect (at -7.62 -7.62) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 2 "VCC_3V3"))
+    (pad "GND" thru_hole circle (at -7.62 -5.08) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 3 "GND"))
+    (pad "GPIO18" thru_hole circle (at 7.62 -2.54) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 4 "PWM_GATE"))
+    (pad "GPIO4" thru_hole circle (at 7.62 2.54) (size 1.6 1.6) (drill 0.9) (layers "*.Cu" "*.Mask") (net 2 "VCC_3V3"))
+  )
+  (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 52 36.46 0)
+    (property "Reference" "R1")
+    (property "Value" "220R_Gate")
+    (pad "1" smd roundrect (at -1.6 0) (size 1.4 1.5) (layers "F.Cu" "F.Mask") (net 4 "PWM_GATE"))
+    (pad "2" smd roundrect (at 1.6 0) (size 1.4 1.5) (layers "F.Cu" "F.Mask") (net 5 "GATE_DRV"))
+  )
+  (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 52 48 0)
+    (property "Reference" "R2")
+    (property "Value" "10k_Pulldown")
+    (pad "1" smd roundrect (at -1.6 0) (size 1.4 1.5) (layers "F.Cu" "F.Mask") (net 5 "GATE_DRV"))
+    (pad "2" smd roundrect (at 1.6 0) (size 1.4 1.5) (layers "F.Cu" "F.Mask") (net 3 "GND"))
+  )
+  (footprint "Package_TO_SOT_THT:TO-220-3_Vertical" (layer "F.Cu") (at 74 39 0)
+    (property "Reference" "Q1")
+    (property "Value" "IRLZ44N_NMOS")
+    (pad "G" thru_hole rect (at -2.54 2.0) (size 1.7 1.7) (drill 0.95) (layers "*.Cu" "*.Mask") (net 5 "GATE_DRV"))
+    (pad "D" thru_hole circle (at 0 2.0) (size 1.7 1.7) (drill 0.95) (layers "*.Cu" "*.Mask") (net 6 "MOTOR_DRAIN"))
+    (pad "S" thru_hole circle (at 2.54 2.0) (size 1.7 1.7) (drill 0.95) (layers "*.Cu" "*.Mask") (net 3 "GND"))
+  )
+  (footprint "Diode_SMD:D_SMA" (layer "F.Cu") (at 74 21 0)
+    (property "Reference" "D1")
+    (property "Value" "1N5819_Flyback")
+    (pad "A" smd roundrect (at -2.0 0) (size 1.5 1.7) (layers "F.Cu" "F.Mask") (net 6 "MOTOR_DRAIN"))
+    (pad "K" smd roundrect (at 2.0 0) (size 1.5 1.7) (layers "F.Cu" "F.Mask") (net 1 "VCC_12V"))
+  )
+  (footprint "Capacitor_SMD:C_0805" (layer "F.Cu") (at 52 21 0)
+    (property "Reference" "C1")
+    (property "Value" "100nF_Bypass")
+    (pad "1" smd roundrect (at -1.6 0) (size 1.4 1.5) (layers "F.Cu" "F.Mask") (net 1 "VCC_12V"))
+    (pad "2" smd roundrect (at 1.6 0) (size 1.4 1.5) (layers "F.Cu" "F.Mask") (net 3 "GND"))
+  )
+  (footprint "TerminalBlock:TerminalBlock_2P_P5.08mm" (layer "F.Cu") (at 96 24 0)
+    (property "Reference" "J1")
+    (property "Value" "12V_DC_IN")
+    (pad "1" thru_hole rect (at -2.54 0) (size 2.1 2.1) (drill 1.1) (layers "*.Cu" "*.Mask") (net 1 "VCC_12V"))
+    (pad "2" thru_hole circle (at 2.54 0) (size 2.1 2.1) (drill 1.1) (layers "*.Cu" "*.Mask") (net 3 "GND"))
+  )
+  (footprint "TerminalBlock:TerminalBlock_2P_P5.08mm" (layer "F.Cu") (at 96 52 0)
+    (property "Reference" "J2")
+    (property "Value" "DC_MOTOR_OUT")
+    (pad "1" thru_hole rect (at -2.54 0) (size 2.1 2.1) (drill 1.1) (layers "*.Cu" "*.Mask") (net 1 "VCC_12V"))
+    (pad "2" thru_hole circle (at 2.54 0) (size 2.1 2.1) (drill 1.1) (layers "*.Cu" "*.Mask") (net 6 "MOTOR_DRAIN"))
+  )
+  (segment (start 33.62 36.46) (end 50.4 36.46) (width 0.35) (layer "F.Cu") (net 4))
+  (segment (start 53.6 36.46) (end 64.0 36.46) (width 0.35) (layer "F.Cu") (net 5))
+  (segment (start 64.0 36.46) (end 71.46 41.0) (width 0.35) (layer "F.Cu") (net 5))
+  (segment (start 50.4 48.0) (end 64.0 36.46) (width 0.35) (layer "B.Cu") (net 5))
+  (segment (start 74.0 41.0) (end 74.0 52.0) (width 0.65) (layer "F.Cu") (net 6))
+  (segment (start 74.0 52.0) (end 98.54 52.0) (width 0.65) (layer "F.Cu") (net 6))
+  (segment (start 72.0 21.0) (end 74.0 41.0) (width 0.5) (layer "B.Cu") (net 6))
+  (segment (start 76.0 21.0) (end 93.46 24.0) (width 0.65) (layer "F.Cu") (net 1))
+  (segment (start 93.46 24.0) (end 93.46 52.0) (width 0.65) (layer "B.Cu") (net 1))
+  (segment (start 50.4 21.0) (end 76.0 21.0) (width 0.5) (layer "F.Cu") (net 1))
+  (segment (start 18.38 33.92) (end 18.38 62.0) (width 0.65) (layer "B.Cu") (net 3))
+  (segment (start 18.38 62.0) (end 76.54 62.0) (width 0.65) (layer "B.Cu") (net 3))
+  (segment (start 76.54 62.0) (end 76.54 41.0) (width 0.65) (layer "B.Cu") (net 3))
+  (segment (start 53.6 48.0) (end 76.54 41.0) (width 0.5) (layer "B.Cu") (net 3))
+  (segment (start 76.54 41.0) (end 98.54 24.0) (width 0.65) (layer "B.Cu") (net 3))
+  (via (at 64.0 36.46) (size 0.9) (drill 0.45) (layers "F.Cu" "B.Cu") (net 5))
+  (via (at 74.0 41.0) (size 0.9) (drill 0.45) (layers "F.Cu" "B.Cu") (net 6))
+  (via (at 93.46 24.0) (size 0.9) (drill 0.45) (layers "F.Cu" "B.Cu") (net 1))
+  (via (at 76.54 41.0) (size 0.9) (drill 0.45) (layers "F.Cu" "B.Cu") (net 3))
+)`;
+
+const SAMPLE_SPICE_RF_AMP_DECK = `* RoboSim SPICE3f5 Common-Emitter RF / Analog Amplifier Deck
+V1 VCC 0 DC 12V
+R1 VCC N_COL 2.2k
+R2 VCC N_BASE 15k
+L1 N_IN N_BASE 4.7m
+C1 N_COL N_OUT 0.47u
+R_LOAD N_OUT 0 4.7k
+Q1 N_COL N_BASE 0 Q2N2222
+.MODEL Q2N2222 NPN(IS=1E-14 BF=180 VAF=100)
+.AC DEC 20 10 10MEG
+.END`;
+
+function formatFreq(hz: number): string {
+  if (hz >= 1e6) return `${(hz / 1e6).toFixed(2)} MHz`;
+  if (hz >= 1e3) return `${(hz / 1e3).toFixed(2)} kHz`;
+  return `${hz.toFixed(1)} Hz`;
+}
+
+function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
   const blob = new Blob([content], { type: mime });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -68,81 +205,156 @@ function downloadTextFile(content: string, filename: string, mime = 'text/plain;
   URL.revokeObjectURL(url);
 }
 
-function formatFreqLabel(hz: number): string {
-  if (hz >= 1e6) return `${(hz / 1e6).toFixed(1)}M`;
-  if (hz >= 1e3) return `${(hz / 1e3).toFixed(1)}k`;
-  return `${Math.round(hz)}`;
+function exportDomSvgElement(svgEl: SVGSVGElement, filename: string, format: 'svg' | 'png') {
+  const serializer = new XMLSerializer();
+  let source = serializer.serializeToString(svgEl);
+  if (!source.includes('xmlns="http://www.w3.org/2000/svg"')) {
+    source = source.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  const svgDeclaration = '<?xml version="1.0" encoding="UTF-8"?>\n';
+
+  if (format === 'svg') {
+    downloadTextFile(filename, svgDeclaration + source, 'image/svg+xml;charset=utf-8');
+    return;
+  }
+
+  const vb = svgEl.viewBox?.baseVal;
+  const width = (vb && vb.width > 0 ? vb.width : svgEl.clientWidth || 900) * 2;
+  const height = (vb && vb.height > 0 ? vb.height : svgEl.clientHeight || 520) * 2;
+
+  const svgBlob = new Blob([svgDeclaration + source], {
+    type: 'image/svg+xml;charset=utf-8',
+  });
+  const url = URL.createObjectURL(svgBlob);
+  const img = new Image();
+  img.onload = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#070c15';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      const pngUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = pngUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    URL.revokeObjectURL(url);
+  };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+  };
+  img.src = url;
 }
 
 export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   open,
   initialTab = 'spice',
   circuitName,
-  components,
-  connections,
+  components: propComponents,
+  connections: propConnections,
   onClose,
   onStatus,
+  onImportCircuit,
 }) => {
-  const [activeTab, setActiveTab] = useState<SpicePcbWorkbenchTab>(initialTab);
-
-  // 1. SPICE Parameter Sweep state
+  const [activeTab, setActiveTab] = useState<WorkbenchTabId>(initialTab);
   const [spiceConfig, setSpiceConfig] = useState<SpiceSweepConfig>(() =>
     createDefaultSpiceSweepConfig()
   );
-  const [showSpiceNetlist, setShowSpiceNetlist] = useState<boolean>(false);
-  const [secondaryMetricView, setSecondaryMetricView] = useState<'phase_or_ic' | 's11_rf'>(
-    'phase_or_ic'
-  );
+  const [selectedSpiceTraceIdx, setSelectedSpiceTraceIdx] = useState<number>(1);
+  const [showNetlistDrawer, setShowNetlistDrawer] = useState<boolean>(false);
+  const [spiceSecondaryView, setSpiceSecondaryView] = useState<'phase' | 's11' | 'vswr'>('phase');
 
-  // 2. Monte Carlo state
   const [mcConfig, setMcConfig] = useState<MonteCarloConfig>(() =>
     createDefaultMonteCarloConfig()
   );
 
-  // 3. Ultiboard PCB & Gerber state
-  const cleanBoardName = useMemo(
-    () => (circuitName || 'RoboSim_PCB').replace(/[^A-Za-z0-9_-]/g, '_'),
-    [circuitName]
-  );
-  const [pcbConfig, setPcbConfig] = useState<PcbBoardConfig>(() =>
-    createDefaultPcbBoardConfig(cleanBoardName)
-  );
-  const [showTopCopper, setShowTopCopper] = useState(true);
-  const [showBottomCopper, setShowBottomCopper] = useState(true);
-  const [showSilkscreen, setShowSilkscreen] = useState(true);
-  const [showVias, setShowVias] = useState(true);
-  const [selectedGerberIdx, setSelectedGerberIdx] = useState(0);
+  const cleanInitialBoardName =
+    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB';
 
-  const spiceSvgRef = React.useRef<SVGSVGElement | null>(null);
-  const mcEnvelopeSvgRef = React.useRef<SVGSVGElement | null>(null);
-  const mcHistSvgRef = React.useRef<SVGSVGElement | null>(null);
-  const pcbSvgRef = React.useRef<SVGSVGElement | null>(null);
-  const invSteadySvgRef = React.useRef<SVGSVGElement | null>(null);
-  const invGateSvgRef = React.useRef<SVGSVGElement | null>(null);
+  const [pcbConfig, setPcbConfig] = useState<PcbBoardConfig>(() => ({
+    ...createDefaultPcbBoardConfig(cleanInitialBoardName),
+    excludeFluidComponents: true,
+  }));
+  const [showTopCopper, setShowTopCopper] = useState<boolean>(true);
+  const [showBottomCopper, setShowBottomCopper] = useState<boolean>(true);
+  const [showSilkscreen, setShowSilkscreen] = useState<boolean>(true);
+  const [showVias, setShowVias] = useState<boolean>(true);
+  const [showGrid, setShowGrid] = useState<boolean>(true);
+  const [selectedGerberIdx, setSelectedGerberIdx] = useState<number>(0);
+  const [pcbSubMode, setPcbSubMode] = useState<PcbViewportSubMode>('artwork');
+  const [pcbZoom, setPcbZoom] = useState<number>(1);
+  const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
+  const [selectedNetName, setSelectedNetName] = useState<string | null>(null);
+  const [pcbHoverCoord, setPcbHoverCoord] = useState<{ xMm: number; yMm: number } | null>(null);
 
-  // 4. SPWM H-Bridge Inverter (2 MHz RK4 + Dead-Time + LC Filter) state
+  // Local override circuit when user loads a Quick Preset or imports inside the modal
+  const [localCircuitOverride, setLocalCircuitOverride] = useState<CircuitData | null>(null);
+
+  // Imported native KiCad .kicad_pcb override (cleared when user tweaks schematic auto-router rules)
+  const [importedKiCadPcbLayout, setImportedKiCadPcbLayout] = useState<PcbLayoutResult | null>(
+    null
+  );
+  const [ecadImportBanner, setEcadImportBanner] = useState<{
+    kind: 'ok' | 'warn';
+    message: string;
+  } | null>(null);
+
+  // Quick Load / Paste KiCad & SPICE drawer
+  const [showQuickLoadDrawer, setShowQuickLoadDrawer] = useState<boolean>(false);
+  const [pasteText, setPasteText] = useState<string>('');
+  const ecadFileInputRef = useRef<HTMLInputElement>(null);
+
+  // Tab 4: SPWM H-Bridge Inverter & Dead-Time Lab state
   const [invConfig, setInvConfig] = useState<InverterSimConfig>(() =>
     createDefaultInverterSimConfig()
   );
 
-  // Sync initialTab when prop changes
+  // Tab 5: Validation & ERC Lab state
+  const [selectedBenchmarkId, setSelectedBenchmarkId] = useState<string>(
+    'bench_esp32_mosfet_motor_cosim'
+  );
+  const [suiteRunSeed, setSuiteRunSeed] = useState<number>(1);
+
+  const spiceSvgRef = useRef<SVGSVGElement>(null);
+  const mcEnvelopeSvgRef = useRef<SVGSVGElement>(null);
+  const mcHistogramSvgRef = useRef<SVGSVGElement>(null);
+  const pcbSvgRef = useRef<SVGSVGElement>(null);
+  const invSteadySvgRef = useRef<SVGSVGElement>(null);
+  const invGateSvgRef = useRef<SVGSVGElement>(null);
+
   React.useEffect(() => {
     if (open && initialTab) {
       setActiveTab(initialTab);
     }
   }, [open, initialTab]);
 
-  const spiceResult = useMemo(
+  // Active schematic components & connections (local override or props)
+  const components = localCircuitOverride ? localCircuitOverride.components : propComponents;
+  const connections = localCircuitOverride ? localCircuitOverride.connections : propConnections;
+  const activeCircuitTitle = localCircuitOverride?.name || circuitName || 'Untitled Schematic';
+
+  const cleanBoardName = useMemo(
+    () => activeCircuitTitle.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB',
+    [activeCircuitTitle]
+  );
+
+  const spiceResult: SpiceSweepResult = useMemo(
     () => runSpiceParameterSweep(components, connections, spiceConfig),
     [components, connections, spiceConfig]
   );
 
-  const mcResult = useMemo(
+  const mcResult: MonteCarloResult = useMemo(
     () => runMonteCarloAnalysis(components, connections, mcConfig),
     [components, connections, mcConfig]
   );
 
-  const pcbLayout = useMemo(
+  const autoRoutedPcbLayout: PcbLayoutResult = useMemo(
     () =>
       buildPcbLayoutFromCircuit(components, connections, {
         ...pcbConfig,
@@ -151,115 +363,245 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     [components, connections, pcbConfig, cleanBoardName]
   );
 
-  const gerberFiles = useMemo<GerberFileArtifact[]>(
+  const pcbLayout: PcbLayoutResult = importedKiCadPcbLayout ?? autoRoutedPcbLayout;
+
+  const gerberFiles: GerberFileArtifact[] = useMemo(
     () => exportGerberBundle(pcbLayout),
     [pcbLayout]
   );
 
-  const invResult = useMemo<InverterSimResult | null>(() => {
+  // Only compute 2 MHz RK4 inverter simulation when inverter tab is active
+  const invResult: InverterSimResult | null = useMemo(() => {
     if (!open || activeTab !== 'inverter') return null;
     return runInverterSimulation(invConfig);
   }, [open, activeTab, invConfig]);
 
+  // Tab 5: Live Electrical Rule Check (ERC), Model Coverage Audit & Reference Benchmark Suite
+  const ercReport = useMemo(() => {
+    if (!open) return null;
+    return runCircuitErc(components, connections);
+  }, [open, components, connections]);
+
+  const coverageReport: ModelCoverageReport | null = useMemo(() => {
+    if (!open) return null;
+    return auditCircuitModelCoverage(components);
+  }, [open, components]);
+
+  const referenceSuiteResult: ReferenceValidationSuiteResult | null = useMemo(() => {
+    if (!open) return null;
+    void suiteRunSeed;
+    return runReferenceValidationSuite();
+  }, [open, suiteRunSeed]);
+
+  const applyCircuitToWorkbench = (circuit: CircuitData, summaryMessage: string) => {
+    setLocalCircuitOverride(circuit);
+    setImportedKiCadPcbLayout(null);
+    setSelectedFootprintId(null);
+    setSelectedNetName(null);
+    onImportCircuit?.(circuit, summaryMessage);
+    onStatus?.(summaryMessage);
+  };
+
+  // Unified handler for importing raw KiCad (.kicad_sch / .kicad_pcb), SPICE (.cir), or EDIF (.edf) content
+  const processImportedEcadContent = (text: string, filename = 'pasted_design') => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      setEcadImportBanner({
+        kind: 'warn',
+        message: 'No KiCad or SPICE content provided to import.',
+      });
+      return;
+    }
+    const lowerName = filename.toLowerCase();
+
+    try {
+      if (lowerName.endsWith('.kicad_pcb') || trimmed.startsWith('(kicad_pcb')) {
+        const fallbackTitle = filename.replace(/\.[^.]+$/, '') || cleanBoardName;
+        const importedPcb = importKiCadPcb(trimmed, fallbackTitle);
+        setImportedKiCadPcbLayout(importedPcb.layout);
+        setPcbConfig(importedPcb.layout.config);
+        setSelectedFootprintId(null);
+        setSelectedNetName(null);
+        setActiveTab('pcb');
+        setPcbSubMode('artwork');
+        const msg = `Imported KiCad PCB "${importedPcb.boardTitle}" (${importedPcb.footprintCount} footprints, ${importedPcb.traceCount} copper segments, ${importedPcb.viaCount} vias)`;
+        setEcadImportBanner({
+          kind: importedPcb.warnings.length > 0 ? 'warn' : 'ok',
+          message:
+            importedPcb.warnings.length > 0
+              ? `${msg} · ${importedPcb.warnings[0]}`
+              : msg,
+        });
+        setShowQuickLoadDrawer(false);
+        onStatus?.(msg);
+      } else if (lowerName.endsWith('.kicad_sch') || trimmed.startsWith('(kicad_sch')) {
+        const res = importKiCadSchematic(trimmed);
+        const msg = `Imported KiCad Schematic "${res.circuit.name}" (${res.componentCount} symbols, ${res.connectionCount} wires connected)`;
+        applyCircuitToWorkbench(res.circuit, msg);
+        setEcadImportBanner({
+          kind: res.warnings.length > 0 ? 'warn' : 'ok',
+          message: res.warnings.length > 0 ? `${msg} · ${res.warnings[0]}` : msg,
+        });
+        setShowQuickLoadDrawer(false);
+      } else if (lowerName.endsWith('.edf') || trimmed.startsWith('(edif')) {
+        const res = importEdifToCircuit(trimmed);
+        const msg = `Imported Proteus/OrCAD EDIF 2.0.0 "${res.circuit.name}" (${res.componentCount} instances, ${res.connectionCount} connections)`;
+        applyCircuitToWorkbench(res.circuit, msg);
+        setEcadImportBanner({ kind: 'ok', message: msg });
+        setShowQuickLoadDrawer(false);
+      } else {
+        const res = importSpiceNetlistToCircuit(
+          trimmed,
+          filename.replace(/\.[^.]+$/, '') || 'Imported SPICE Deck'
+        );
+        const msg = `Imported SPICE Netlist "${res.circuit.name}" (${res.componentCount} components, ${res.connectionCount} connections)`;
+        applyCircuitToWorkbench(res.circuit, msg);
+        setEcadImportBanner({
+          kind: res.warnings.length > 0 ? 'warn' : 'ok',
+          message: res.warnings.length > 0 ? `${msg} · ${res.warnings[0]}` : msg,
+        });
+        setShowQuickLoadDrawer(false);
+      }
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Unable to parse ECAD file';
+      setEcadImportBanner({
+        kind: 'warn',
+        message: `Import error (${filename}): ${errMsg}`,
+      });
+      onStatus?.(`Import error: ${errMsg}`);
+    }
+  };
+
+  const handleEcadFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === 'string' ? reader.result : '';
+      processImportedEcadContent(text, file.name);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleLoadQuickPreset = (presetKind: 'esp32_cosim' | 'kicad_pcb' | 'kicad_sch' | 'spice_rf') => {
+    if (presetKind === 'esp32_cosim') {
+      const circuit = buildEsp32MotorCoSimPresetCircuit();
+      const msg = 'Loaded ESP32 PWM + IRLZ44N MOSFET + 12V Motor Co-Simulation Circuit';
+      applyCircuitToWorkbench(circuit, msg);
+      setEcadImportBanner({ kind: 'ok', message: msg });
+      setShowQuickLoadDrawer(false);
+    } else if (presetKind === 'kicad_pcb') {
+      processImportedEcadContent(SAMPLE_KICAD_PCB_S_EXPR, 'ESP32_MOSFET_Motor_Controller_2L.kicad_pcb');
+    } else if (presetKind === 'kicad_sch') {
+      const espCircuit = buildEsp32MotorCoSimPresetCircuit();
+      const exported = exportCircuitToKiCadSch(espCircuit, { includePwrFlags: true });
+      processImportedEcadContent(exported.content, 'ESP32_Motor_Controller.kicad_sch');
+    } else if (presetKind === 'spice_rf') {
+      processImportedEcadContent(SAMPLE_SPICE_RF_AMP_DECK, 'Common_Emitter_RF_Amp.cir');
+    }
+  };
+
   if (!open) return null;
 
-  const activeGerber = gerberFiles[selectedGerberIdx] ?? gerberFiles[0];
+  const activeSpiceTrace =
+    spiceResult.traces[Math.min(selectedSpiceTraceIdx, spiceResult.traces.length - 1)] ??
+    spiceResult.traces[0];
+  const sweptParamMeta = getSweptParameterMetadata(spiceConfig.sweptParameter);
+  const activeGerber =
+    gerberFiles[Math.min(selectedGerberIdx, gerberFiles.length - 1)] ?? gerberFiles[0];
+
+  const electricalPartCount =
+    spiceResult.extracted.sourceCount +
+    spiceResult.extracted.transistorCount +
+    spiceResult.extracted.passiveCount;
+  const fCuTraceCount = pcbLayout.traces.filter((t) => t.layer === 'F.Cu').length;
+  const bCuTraceCount = pcbLayout.traces.filter((t) => t.layer === 'B.Cu').length;
+  const selectedFootprint: PcbFootprint | null =
+    pcbLayout.footprints.find((f) => f.compId === selectedFootprintId) ?? null;
 
   return (
     <div
       data-testid="spice-pcb-workbench-modal"
-      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-6xl h-[90vh] bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-xl shadow-2xl flex flex-col overflow-hidden text-[var(--fs-text-1)]"
+        className="w-full max-w-[1440px] h-[93vh] rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Modal Header */}
-        <div className="px-4 py-3 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] flex items-center justify-center text-[var(--fs-accent-text)]">
-              <Sparkles className="w-4 h-4" />
+        {/* Hidden File Input for Direct KiCad (.kicad_sch / .kicad_pcb), SPICE (.cir), and EDIF (.edf) Import */}
+        <input
+          ref={ecadFileInputRef}
+          type="file"
+          accept=".kicad_sch,.kicad_pcb,.cir,.sp,.net,.spice,.edf,.edif,.txt"
+          onChange={handleEcadFileImport}
+          className="hidden"
+          data-testid="workbench-ecad-file-input"
+        />
+
+        {/* ===================================================================== */}
+        {/* TIER 1: SCIENTIFIC INSTRUMENT HEADER & TELEMETRY BAR                  */}
+        {/* ===================================================================== */}
+        <div className="px-4 py-2.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] flex items-center justify-center text-[var(--fs-accent-text)] shrink-0">
+              <Cpu className="w-4 h-4" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-bold tracking-tight text-[var(--fs-text-1)]">
-                  EDA Analog/RF SPICE, Monte Carlo &amp; Ultiboard Gerber PCB Suite
-                </h2>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)] border border-[var(--fs-ok-border)]">
-                  Beyond NI Multisim
-                </span>
+            <div className="min-w-0">
+              <div className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] truncate">
+                SPICE3f5 Analog/RF, Monte Carlo &amp; Ultiboard 2-Layer PCB Workbench
               </div>
-              <p className="text-[11px] text-[var(--fs-text-3)]">
-                Active Schematic: <strong className="text-[var(--fs-text-2)]">{circuitName}</strong> ·{' '}
-                {spiceResult.extracted.stageTopologySummary}
-              </p>
+              <div className="text-[11px] text-[var(--fs-text-2)] font-mono tabular-nums truncate">
+                <span className="font-semibold text-[var(--fs-text-1)]">{activeCircuitTitle}</span>
+                {' · '}
+                <span>{components.length} Parts</span>
+                {' · '}
+                <span>{connections.length} Nets</span>
+                {' · '}
+                <span>{spiceResult.extracted.stageTopologySummary}</span>
+                {importedKiCadPcbLayout && (
+                  <span className="text-[var(--fs-ok-text)] font-semibold">
+                    {' · '}Native KiCad PCB Loaded ({importedKiCadPcbLayout.config.boardName})
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Primary 3-Capability Tab Switcher */}
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              data-testid="workbench-tab-spice"
-              onClick={() => setActiveTab('spice')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                activeTab === 'spice'
+              data-testid="workbench-quick-load-toggle-btn"
+              onClick={() => setShowQuickLoadDrawer((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                showQuickLoadDrawer
                   ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)]'
-                  : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)]'
+                  : 'bg-[var(--fs-surface)] text-[var(--fs-text-1)] border-[var(--fs-border-strong)] hover:bg-[var(--fs-elevated)]'
               }`}
+              title="Load sample KiCad PCB, ESP32 schematic, SPICE deck, or paste raw code"
             >
-              <Activity className="w-3.5 h-3.5" />
-              <span>1. Analog/RF SPICE Sweeps</span>
+              <ClipboardPaste className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+              <span>Quick Presets / Paste KiCad</span>
             </button>
 
             <button
               type="button"
-              data-testid="workbench-tab-montecarlo"
-              onClick={() => setActiveTab('montecarlo')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                activeTab === 'montecarlo'
-                  ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)]'
-                  : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)]'
-              }`}
+              data-testid="workbench-import-kicad-btn"
+              onClick={() => ecadFileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)] hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+              title="Import KiCad 8/9 Schematic (.kicad_sch), KiCad PCB (.kicad_pcb), SPICE Netlist (.cir), or EDIF (.edf)"
             >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>2. Monte Carlo Yield</span>
+              <FolderOpen className="w-3.5 h-3.5" />
+              <span>Import KiCad / SPICE</span>
             </button>
 
             <button
               type="button"
-              data-testid="workbench-tab-pcb"
-              onClick={() => setActiveTab('pcb')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                activeTab === 'pcb'
-                  ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)]'
-                  : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)]'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>3. Ultiboard PCB &amp; Gerber</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="workbench-tab-inverter"
-              onClick={() => setActiveTab('inverter')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-                activeTab === 'inverter'
-                  ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)]'
-                  : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)]'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5" />
-              <span>4. 2 MHz SPWM Inverter (RK4)</span>
-            </button>
-
-            <button
-              type="button"
+              data-testid="workbench-Close-btn"
               onClick={onClose}
-              aria-label="Close SPICE and PCB Workbench"
-              className="ml-1 p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+              className="p-1.5 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+              title="Close SPICE & PCB Workbench"
             >
               <X className="w-4 h-4" />
             </button>
@@ -267,65 +609,335 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         </div>
 
         {/* ===================================================================== */}
-        {/* TAB 1: TRANSISTOR-LEVEL ANALOG & RF SPICE PARAMETER SWEEPS           */}
+        {/* TIER 2: SINGLE-LINE SEGMENTED MODULE NAVIGATION BAR                   */}
+        {/* ===================================================================== */}
+        <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface)] flex items-center justify-between gap-2 overflow-x-auto shrink-0">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="workbench-tab-spice"
+              onClick={() => setActiveTab('spice')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'spice'
+                  ? 'bg-sky-600 text-white shadow-xs'
+                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+              }`}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>1. Analog / RF SPICE Sweeps</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="workbench-tab-montecarlo"
+              onClick={() => setActiveTab('montecarlo')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'montecarlo'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span>2. Monte Carlo Yield &amp; Tolerance</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="workbench-tab-pcb"
+              onClick={() => setActiveTab('pcb')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'pcb'
+                  ? 'bg-emerald-600 text-white shadow-xs'
+                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>3. Ultiboard 2-Layer PCB &amp; Gerber</span>
+              <span
+                className={`ml-1 text-[10px] font-mono px-1.5 py-0.2 rounded ${
+                  activeTab === 'pcb'
+                    ? 'bg-white/20 text-white'
+                    : pcbLayout.drc.passed
+                      ? 'text-[var(--fs-ok-text)]'
+                      : 'text-[var(--fs-warn-text)]'
+                }`}
+              >
+                {pcbLayout.drc.passed ? '● DRC OK' : `▲ ${pcbLayout.drc.errorCount} ERR`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="workbench-tab-inverter"
+              onClick={() => setActiveTab('inverter')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'inverter'
+                  ? 'bg-violet-600 text-white shadow-xs'
+                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>4. SPWM Inverter &amp; Dead-Time Lab</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="workbench-tab-validation"
+              onClick={() => setActiveTab('validation')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                activeTab === 'validation'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>5. Validation &amp; ERC Lab</span>
+              {ercReport && (
+                <span
+                  className={`ml-1 text-[10px] font-mono px-1.5 py-0.2 rounded ${
+                    activeTab === 'validation'
+                      ? 'bg-white/20 text-white'
+                      : ercReport.passed
+                        ? 'text-[var(--fs-ok-text)]'
+                        : 'text-[var(--fs-err-text)]'
+                  }`}
+                >
+                  {ercReport.passed ? '● PASS' : `▲ ${ercReport.errorCount} ERR`}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {localCircuitOverride && (
+            <button
+              type="button"
+              onClick={() => {
+                setLocalCircuitOverride(null);
+                setImportedKiCadPcbLayout(null);
+                setEcadImportBanner(null);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] text-[11px] text-[var(--fs-text-2)] cursor-pointer whitespace-nowrap shrink-0"
+              title="Revert workbench back to main canvas circuit"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset to Canvas</span>
+            </button>
+          )}
+        </div>
+
+        {/* ===================================================================== */}
+        {/* FLUID-ONLY CANVAS NOTICE & 1-CLICK ELECTRICAL/PCB PRESET STRIP        */}
+        {/* ===================================================================== */}
+        {(autoRoutedPcbLayout.usingSyntheticFallback || electricalPartCount === 0) &&
+          !importedKiCadPcbLayout && (
+            <div
+              data-testid="workbench-fluid-fallback-notice"
+              className="px-4 py-2 border-b border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] text-[var(--fs-warn-text)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Active schematic has <strong>0 electrical components</strong>
+                  {autoRoutedPcbLayout.filteredFluidCount
+                    ? ` (${autoRoutedPcbLayout.filteredFluidCount} fluid/pneumatic parts excluded from PCB)`
+                    : ''}
+                  — showing Reference Analog &amp; Mechatronics Driver Deck. Load a real test bench:
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="quick-load-esp32-circuit-btn"
+                  onClick={() => handleLoadQuickPreset('esp32_cosim')}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  Load ESP32 + MOSFET Motor Schematic
+                </button>
+                <button
+                  type="button"
+                  data-testid="quick-load-kicad-pcb-btn"
+                  onClick={() => handleLoadQuickPreset('kicad_pcb')}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  Load Sample KiCad 9 PCB (.kicad_pcb)
+                </button>
+                <button
+                  type="button"
+                  data-testid="quick-load-spice-cir-btn"
+                  onClick={() => handleLoadQuickPreset('spice_rf')}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  Load RF BJT Amplifier (.cir)
+                </button>
+              </div>
+            </div>
+          )}
+
+        {/* ===================================================================== */}
+        {/* QUICK LOAD & PASTE KICAD / SPICE DRAWER                               */}
+        {/* ===================================================================== */}
+        {showQuickLoadDrawer && (
+          <div
+            data-testid="workbench-quick-load-drawer"
+            className="px-4 py-3 border-b border-[var(--fs-border-strong)] bg-[var(--fs-surface-alt)] space-y-2.5 shrink-0"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-bold text-[var(--fs-text-1)]">
+                Quick-Load Engineering Test Benches or Paste Raw KiCad (`.kicad_sch` / `.kicad_pcb`) &amp; SPICE (`.cir`)
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleLoadQuickPreset('esp32_cosim')}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  1. ESP32 PWM + MOSFET Motor Schematic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLoadQuickPreset('kicad_pcb')}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  2. Native KiCad 9 2-Layer PCB (.kicad_pcb)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLoadQuickPreset('kicad_sch')}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  3. Native KiCad 9 Schematic (.kicad_sch)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleLoadQuickPreset('spice_rf')}
+                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  4. SPICE3f5 BJT RF Amplifier (.cir)
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <textarea
+                value={pasteText}
+                onChange={(e) => setPasteText(e.target.value)}
+                rows={4}
+                placeholder="Paste KiCad 8/9 S-expression (.kicad_sch or .kicad_pcb), Berkeley SPICE3f5 netlist (.cir), or EDIF 2.0.0 (.edf) content here..."
+                className="flex-1 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-input)] p-2 font-mono text-[11px] text-[var(--fs-text-1)] focus:outline-none"
+              />
+              <div className="flex sm:flex-col justify-end gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPasteText(SAMPLE_KICAD_PCB_S_EXPR)}
+                  className="px-2.5 py-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  Fill Sample .kicad_pcb
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPasteText(SAMPLE_SPICE_RF_AMP_DECK)}
+                  className="px-2.5 py-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                >
+                  Fill Sample .cir
+                </button>
+                <button
+                  type="button"
+                  data-testid="workbench-parse-paste-btn"
+                  onClick={() => processImportedEcadContent(pasteText, 'pasted_ecad_source')}
+                  className="px-3 py-1.5 rounded bg-[var(--fs-accent)] text-white text-xs font-semibold hover:opacity-95 cursor-pointer"
+                >
+                  Parse &amp; Apply
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* KiCad / SPICE Import Status Banner */}
+        {ecadImportBanner && (
+          <div
+            data-testid="workbench-ecad-import-banner"
+            className={`px-4 py-1.5 border-b text-xs flex items-center justify-between gap-2 shrink-0 ${
+              ecadImportBanner.kind === 'ok'
+                ? 'bg-[var(--fs-ok-soft)] border-[var(--fs-ok-border)] text-[var(--fs-ok-text)]'
+                : 'bg-[var(--fs-warn-soft)] border-[var(--fs-warn-border)] text-[var(--fs-warn-text)]'
+            }`}
+          >
+            <div className="flex items-center gap-2 font-mono text-[11px] truncate">
+              {ecadImportBanner.kind === 'ok' ? (
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="truncate">{ecadImportBanner.message}</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {importedKiCadPcbLayout && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportedKiCadPcbLayout(null);
+                    setEcadImportBanner(null);
+                  }}
+                  className="px-2 py-0.5 rounded border border-current/30 hover:bg-black/5 text-[10.5px] font-semibold cursor-pointer"
+                >
+                  Revert to Schematic Auto-Router
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setEcadImportBanner(null)}
+                className="opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* ===================================================================== */}
+        {/* TAB 1: TRANSISTOR-LEVEL ANALOG / RF SPICE PARAMETER SWEEPS            */}
         {/* ===================================================================== */}
         {activeTab === 'spice' && (
           <div
             data-testid="workbench-panel-spice"
             className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
           >
-            {/* Left Configuration Sidebar */}
-            <div className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mb-1.5">
-                  SPICE Analysis Domain
-                </div>
-                <div className="grid grid-cols-1 gap-1.5">
-                  {(
-                    [
-                      {
-                        id: 'ac_rf',
-                        title: 'AC Small-Signal & RF S-Params',
-                        desc: 'Hybrid-π Bode Gain, Phase, S11, S21 & VSWR',
-                      },
-                      {
-                        id: 'dc_transfer',
-                        title: 'DC Parameter & Temp Sweep',
-                        desc: 'Non-linear V_OUT(V_IN) & I_C operating point',
-                      },
-                      {
-                        id: 'transistor_iv',
-                        title: 'Transistor I_C–V_CE Curve Tracer',
-                        desc: 'Ebers-Moll / MOSFET family curves + Early effect',
-                      },
-                    ] as ReadonlyArray<{ id: SpiceAnalysisMode; title: string; desc: string }>
-                  ).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => setSpiceConfig((prev) => ({ ...prev, mode: m.id }))}
-                      className={`text-left p-2 rounded-lg border transition-colors cursor-pointer ${
-                        spiceConfig.mode === m.id
-                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
-                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
-                      }`}
-                    >
-                      <div className="font-semibold text-xs">{m.title}</div>
-                      <div className="text-[10.5px] opacity-80">{m.desc}</div>
-                    </button>
-                  ))}
-                </div>
+            {/* Left Parameter Sweep Controls */}
+            <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
+              <div className="flex items-center gap-1.5 font-bold text-[var(--fs-text-1)]">
+                <Sliders className="w-3.5 h-3.5 text-sky-500" />
+                <span>SPICE3f5 / RF Sweep Configuration</span>
               </div>
 
-              <div className="space-y-2 pt-2 border-t border-[var(--fs-border)]">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Swept Parameter Family
-                </div>
+              <div className="space-y-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] font-semibold text-[var(--fs-text-2)]">
+                    Analysis Domain
+                  </span>
+                  <select
+                    data-testid="spice-mode-select"
+                    value={spiceConfig.mode}
+                    onChange={(e) =>
+                      setSpiceConfig((prev) => ({
+                        ...prev,
+                        mode: e.target.value as SpiceAnalysisMode,
+                      }))
+                    }
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="ac_rf">AC Small-Signal / RF Bode &amp; S-Parameters</option>
+                    <option value="dc_transfer">DC Non-Linear Transfer Curve (Vin → Vout)</option>
+                    <option value="transistor_iv">Transistor Curve Tracer (Vce/Vds → Ic/Id)</option>
+                  </select>
+                </label>
 
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-2)]">Target Device Parameter</span>
+                  <span className="text-[11px] font-semibold text-[var(--fs-text-2)]">
+                    Swept Parameter Family ({sweptParamMeta.unit})
+                  </span>
                   <select
-                    aria-label="Swept Parameter"
+                    data-testid="spice-swept-param-select"
                     value={spiceConfig.sweptParameter}
                     onChange={(e) =>
                       setSpiceConfig((prev) => ({
@@ -333,210 +945,230 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                         sweptParameter: e.target.value as SpiceSweptParameterId,
                       }))
                     }
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs text-[var(--fs-text-1)]"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs"
                   >
-                    {(
-                      [
-                        'resistance_ohm',
-                        'capacitance_uf',
-                        'inductance_mh',
-                        'bjt_beta',
-                        'mosfet_vth',
-                        'supply_v',
-                        'temp_c',
-                      ] as const
-                    ).map((pid) => {
-                      const meta = getSweptParameterMetadata(pid);
-                      return (
-                        <option key={pid} value={pid}>
-                          {meta.label} ({meta.unit})
-                        </option>
-                      );
-                    })}
+                    <option value="resistance_ohm">Load / Stage Resistance R (Ω)</option>
+                    <option value="capacitance_uf">Coupling / Tank Capacitance C (µF)</option>
+                    <option value="inductance_mh">RF / Filter Inductance L (mH)</option>
+                    <option value="bjt_beta">BJT Forward Current Gain β (hFE)</option>
+                    <option value="mosfet_vth">MOSFET Gate Threshold Vth (V)</option>
+                    <option value="supply_v">DC Rail Supply Voltage Vcc (V)</option>
+                    <option value="temp_c">Junction Temperature Tj (°C)</option>
                   </select>
                 </label>
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-2)]">Sweep Traces</span>
+                    <span className="text-[11px] text-[var(--fs-text-2)]">Family Steps</span>
                     <select
-                      aria-label="Sweep Trace Count"
+                      data-testid="spice-step-count-select"
                       value={spiceConfig.sweepStepCount}
-                      onChange={(e) =>
-                        setSpiceConfig((prev) => ({
-                          ...prev,
-                          sweepStepCount: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs font-mono text-[var(--fs-text-1)]"
+                      onChange={(e) => {
+                        const count = Number(e.target.value);
+                        setSpiceConfig((prev) => ({ ...prev, sweepStepCount: count }));
+                        setSelectedSpiceTraceIdx(0);
+                      }}
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
                     >
-                      {[3, 4, 5, 6].map((n) => (
-                        <option key={n} value={n}>
-                          {n} steps
-                        </option>
-                      ))}
+                      <option value={3}>3 Traces</option>
+                      <option value={4}>4 Traces</option>
+                      <option value={5}>5 Traces</option>
+                      <option value={6}>6 Traces</option>
                     </select>
                   </label>
 
                   <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-2)]">Temp T_A (°C)</span>
+                    <span className="text-[11px] text-[var(--fs-text-2)]">Temp Tj (°C)</span>
                     <input
+                      data-testid="spice-temp-input"
                       type="number"
                       value={spiceConfig.ambientTempC}
                       onChange={(e) =>
                         setSpiceConfig((prev) => ({
                           ...prev,
-                          ambientTempC: Number(e.target.value) || 27,
+                          ambientTempC: Math.max(-55, Math.min(175, Number(e.target.value) || 27)),
                         }))
                       }
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs font-mono text-[var(--fs-text-1)]"
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
                     />
                   </label>
                 </div>
 
-                {spiceConfig.mode === 'ac_rf' && (
+                {spiceConfig.mode === 'ac_rf' ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--fs-text-2)]">Start Freq (Hz)</span>
+                        <select
+                          data-testid="spice-start-freq-select"
+                          value={spiceConfig.startFreqHz}
+                          onChange={(e) =>
+                            setSpiceConfig((prev) => ({
+                              ...prev,
+                              startFreqHz: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                        >
+                          <option value={1}>1 Hz</option>
+                          <option value={10}>10 Hz</option>
+                          <option value={100}>100 Hz</option>
+                          <option value={1000}>1 kHz</option>
+                        </select>
+                      </label>
+
+                      <label className="block space-y-1">
+                        <span className="text-[11px] text-[var(--fs-text-2)]">Stop Freq (Hz)</span>
+                        <select
+                          data-testid="spice-stop-freq-select"
+                          value={spiceConfig.stopFreqHz}
+                          onChange={(e) =>
+                            setSpiceConfig((prev) => ({
+                              ...prev,
+                              stopFreqHz: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                        >
+                          <option value={100000}>100 kHz</option>
+                          <option value={1000000}>1 MHz</option>
+                          <option value={10000000}>10 MHz</option>
+                          <option value={100000000}>100 MHz (RF)</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="space-y-1 pt-1">
+                      <span className="text-[11px] font-semibold text-[var(--fs-text-2)]">
+                        Secondary RF / Bode Overlay
+                      </span>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['phase', 's11', 'vswr'] as const).map((mode) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setSpiceSecondaryView(mode)}
+                            className={`px-2 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                              spiceSecondaryView === mode
+                                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                                : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)]'
+                            }`}
+                          >
+                            {mode === 'phase'
+                              ? 'Phase (°)'
+                              : mode === 's11'
+                                ? 'S11 (dB)'
+                                : 'VSWR'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                ) : (
                   <div className="grid grid-cols-2 gap-2">
                     <label className="block space-y-1">
-                      <span className="text-[11px] text-[var(--fs-text-2)]">Stop Freq</span>
-                      <select
-                        value={spiceConfig.stopFreqHz}
+                      <span className="text-[11px] text-[var(--fs-text-2)]">DC Start (V)</span>
+                      <input
+                        data-testid="spice-dc-start-input"
+                        type="number"
+                        value={spiceConfig.dcStartV}
                         onChange={(e) =>
                           setSpiceConfig((prev) => ({
                             ...prev,
-                            stopFreqHz: Number(e.target.value),
+                            dcStartV: Number(e.target.value) || 0,
                           }))
                         }
-                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs font-mono text-[var(--fs-text-1)]"
-                      >
-                        <option value={100_000}>100 kHz</option>
-                        <option value={1_000_000}>1 MHz</option>
-                        <option value={10_000_000}>10 MHz</option>
-                        <option value={100_000_000}>100 MHz (RF)</option>
-                      </select>
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                      />
                     </label>
-
                     <label className="block space-y-1">
-                      <span className="text-[11px] text-[var(--fs-text-2)]">RF Port Z0</span>
-                      <select
-                        value={spiceConfig.z0Ohm}
+                      <span className="text-[11px] text-[var(--fs-text-2)]">DC Stop (V)</span>
+                      <input
+                        data-testid="spice-dc-stop-input"
+                        type="number"
+                        value={spiceConfig.dcStopV}
                         onChange={(e) =>
                           setSpiceConfig((prev) => ({
                             ...prev,
-                            z0Ohm: Number(e.target.value),
+                            dcStopV: Math.max(1, Number(e.target.value) || 12),
                           }))
                         }
-                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs font-mono text-[var(--fs-text-1)]"
-                      >
-                        <option value={50}>50 Ω (RF)</option>
-                        <option value={75}>75 Ω (Video)</option>
-                        <option value={600}>600 Ω (Audio)</option>
-                      </select>
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                      />
                     </label>
                   </div>
                 )}
               </div>
 
-              {/* Extracted Circuit Device Parameters */}
+              {/* Extracted Stage Parameters Card */}
               <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Extracted Spice Parameters
+                  Extracted Stage Baseline
                 </div>
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2.5 font-mono text-[11px] space-y-1">
-                  <div className="flex justify-between">
-                    <span className="text-[var(--fs-text-3)]">Supply V_CC:</span>
-                    <span className="font-semibold">{spiceResult.extracted.supplyVoltageV} V</span>
+                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                  <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
+                    <div className="text-[10px] text-[var(--fs-text-3)]">Supply Vcc</div>
+                    <div className="font-semibold tabular-nums">{spiceResult.extracted.supplyVoltageV} V</div>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-[var(--fs-text-3)]">Nominal R / C:</span>
-                    <span className="font-semibold">
-                      {spiceResult.extracted.baseResistanceOhm} Ω / {spiceResult.extracted.baseCapacitanceUf} µF
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[var(--fs-text-3)]">Nominal L / β_F:</span>
-                    <span className="font-semibold">
-                      {spiceResult.extracted.baseInductanceMh} mH / {spiceResult.extracted.bjtBeta}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[var(--fs-border)] flex flex-col gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowSpiceNetlist((v) => !v)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-xs font-semibold cursor-pointer"
-                >
-                  <FileCode2 className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
-                  <span>{showSpiceNetlist ? 'Hide SPICE3f5 Netlist' : 'Inspect SPICE3f5 Netlist (.cir)'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    downloadTextFile(spiceResult.netlistCir, `${cleanBoardName}.cir`);
-                    onStatus?.(`Exported SPICE3f5 netlist ${cleanBoardName}.cir`);
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download SPICE Deck (.cir)</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Right Plot & Telemetry Area */}
-            <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
-              {/* Plot Header & Trace Legend */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-bold text-[var(--fs-text-1)]">
-                    {spiceResult.primaryYLabel} ({spiceResult.primaryYUnit}) vs. {spiceResult.xAxisLabel} (
-                    {spiceResult.xAxisUnit})
-                  </h3>
-                  <div className="flex flex-wrap items-center gap-3 mt-1">
-                    {spiceResult.traces.map((tr) => (
-                      <span
-                        key={tr.id}
-                        className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[var(--fs-text-2)]"
-                      >
-                        <span
-                          className="w-3 h-1 rounded-full shrink-0"
-                          style={{ backgroundColor: tr.color }}
-                        />
-                        <span>{tr.label}</span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {spiceConfig.mode === 'ac_rf' && (
-                    <div className="flex items-center gap-1 bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded-md p-0.5 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => setSecondaryMetricView('phase_or_ic')}
-                        className={`px-2 py-1 rounded cursor-pointer ${
-                          secondaryMetricView === 'phase_or_ic'
-                            ? 'bg-[var(--fs-accent)] text-white font-semibold'
-                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                        }`}
-                      >
-                        Bode Phase (°)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSecondaryMetricView('s11_rf')}
-                        className={`px-2 py-1 rounded cursor-pointer ${
-                          secondaryMetricView === 's11_rf'
-                            ? 'bg-[var(--fs-accent)] text-white font-semibold'
-                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                        }`}
-                      >
-                        RF Return Loss S11 (dB)
-                      </button>
+                  <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
+                    <div className="text-[10px] text-[var(--fs-text-3)]">Stage R / C</div>
+                    <div className="font-semibold tabular-nums">
+                      {spiceResult.extracted.baseResistanceOhm}Ω · {spiceResult.extracted.baseCapacitanceUf}µF
                     </div>
-                  )}
+                  </div>
+                  <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
+                    <div className="text-[10px] text-[var(--fs-text-3)]">RF Inductor L</div>
+                    <div className="font-semibold tabular-nums">{spiceResult.extracted.baseInductanceMh} mH</div>
+                  </div>
+                  <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
+                    <div className="text-[10px] text-[var(--fs-text-3)]">BJT β / Vth</div>
+                    <div className="font-semibold tabular-nums">
+                      β={spiceResult.extracted.bjtBeta} · {spiceResult.extracted.mosfetVthV}V
+                    </div>
+                  </div>
+                </div>
+              </div>
 
+              {/* Trace Family Selector */}
+              <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
+                  Stepped Trace Legend (Click to Inspect)
+                </div>
+                <div className="space-y-1">
+                  {spiceResult.traces.map((trace, idx) => (
+                    <button
+                      key={trace.id}
+                      type="button"
+                      onClick={() => setSelectedSpiceTraceIdx(idx)}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md border text-left transition-colors cursor-pointer ${
+                        idx === selectedSpiceTraceIdx
+                          ? 'bg-[var(--fs-elevated)] border-[var(--fs-border-strong)] font-semibold'
+                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated)]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2 font-mono text-[11px]">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: trace.color }}
+                        />
+                        <span>{trace.label}</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-2)] tabular-nums">
+                        {spiceConfig.mode === 'ac_rf'
+                          ? `${trace.metrics.peakGainDb} dB`
+                          : `${trace.metrics.collectorCurrentMa} mA`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Export Graph & Netlist Actions */}
+              <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
+                  Export &amp; KiCad Interop
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     data-testid="spice-export-svg-btn"
@@ -547,16 +1179,14 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                           `${cleanBoardName}_spice_${spiceConfig.mode}.svg`,
                           'svg'
                         );
-                        onStatus?.(`Exported SPICE sweep graph SVG`);
+                        onStatus?.('Exported SPICE sweep vector graph (.svg)');
                       }
                     }}
-                    title="Export SPICE sweep graph as vector SVG"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-semibold cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
                   >
-                    <Download className="w-3 h-3 text-sky-400" />
-                    <span>SVG</span>
+                    <Download className="w-3.5 h-3.5 text-sky-500" />
+                    <span>Graph SVG</span>
                   </button>
-
                   <button
                     type="button"
                     data-testid="spice-export-png-btn"
@@ -567,97 +1197,151 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                           `${cleanBoardName}_spice_${spiceConfig.mode}.png`,
                           'png'
                         );
-                        onStatus?.(`Exported SPICE sweep graph PNG`);
+                        onStatus?.('Exported SPICE sweep high-DPI plot (.png)');
                       }
                     }}
-                    title="Export SPICE sweep graph as high-DPI PNG"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-semibold cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
                   >
-                    <Download className="w-3 h-3 text-emerald-400" />
-                    <span>PNG</span>
+                    <Download className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Graph PNG</span>
                   </button>
+                </div>
 
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
-                    data-testid="spice-export-csv-btn"
-                    onClick={() => {
-                      const csv = buildSpiceSweepCsv(spiceResult);
-                      downloadTextArtifact(
-                        csv,
-                        `${cleanBoardName}_spice_${spiceConfig.mode}.csv`,
-                        'text/csv;charset=utf-8'
-                      );
-                      onStatus?.(`Exported SPICE sweep telemetry CSV`);
-                    }}
-                    title="Export SPICE family traces to CSV"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-semibold cursor-pointer"
+                    data-testid="spice-import-kicad-btn"
+                    onClick={() => ecadFileInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)] hover:opacity-90 font-semibold cursor-pointer"
+                    title="Import KiCad 8/9 Schematic (.kicad_sch) or SPICE Netlist (.cir)"
                   >
-                    <Download className="w-3 h-3 text-amber-400" />
-                    <span>CSV</span>
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>Import KiCad/.cir</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="spice-export-kicad-sch-btn"
+                    onClick={() => {
+                      const exported = exportCircuitToKiCadSch(
+                        { name: activeCircuitTitle, components, connections },
+                        { includePwrFlags: true }
+                      );
+                      downloadTextFile(exported.filename, exported.content);
+                      onStatus?.(`Exported KiCad 8/9 Schematic (${exported.filename})`);
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 font-semibold cursor-pointer"
+                    title="Export active circuit to KiCad 8/9 Schematic (.kicad_sch)"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>KiCad .kicad_sch</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="spice-export-cir-btn"
+                    onClick={() => {
+                      downloadTextFile(`${cleanBoardName}.cir`, spiceResult.netlistCir);
+                      onStatus?.(`Exported Berkeley SPICE3f5 deck (${cleanBoardName}.cir)`);
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Export .CIR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowNetlistDrawer((v) => !v)}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] cursor-pointer"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5" />
+                    <span>{showNetlistDrawer ? 'Hide Deck' : 'View Deck'}</span>
                   </button>
                 </div>
               </div>
+            </div>
 
-              {/* SVG Multi-Trace Parameter Sweep Graph */}
-              <SpiceSweepSvgGraph
-                svgRef={spiceSvgRef}
-                result={spiceResult}
-                showRfS11={spiceConfig.mode === 'ac_rf' && secondaryMetricView === 's11_rf'}
-              />
+            {/* Right Main Oscilloscope / Bode Plot Canvas & RF KPI Strip */}
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
+              {/* Top KPI Cards for Active Selected Trace (Science KPI Card Standard) */}
+              {activeSpiceTrace && (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 shrink-0">
+                  <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                      Active Trace ({activeSpiceTrace.label})
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1 font-mono tabular-nums">
+                      <span
+                        className="text-lg font-bold"
+                        style={{ color: activeSpiceTrace.color }}
+                      >
+                        {activeSpiceTrace.metrics.peakGainDb}
+                      </span>
+                      <span className="text-xs text-[var(--fs-text-3)]">dB Peak</span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                      LC Resonant f₀
+                    </div>
+                    <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-[var(--fs-text-1)]">
+                      {formatFreq(activeSpiceTrace.metrics.resonantFreqHz)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                      -3 dB Bandwidth
+                    </div>
+                    <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-[var(--fs-text-1)]">
+                      {formatFreq(activeSpiceTrace.metrics.bandwidth3dBHz)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                      Min RF Return Loss S11
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1 font-mono tabular-nums">
+                      <span className="text-lg font-bold text-[var(--fs-ok-text)]">
+                        {activeSpiceTrace.metrics.minS11Db}
+                      </span>
+                      <span className="text-xs text-[var(--fs-text-3)]">dB</span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                    <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                      Q-Point Bias (Vq / Iq)
+                    </div>
+                    <div className="mt-0.5 flex items-baseline gap-1 font-mono tabular-nums">
+                      <span className="text-lg font-bold text-[var(--fs-text-1)]">
+                        {activeSpiceTrace.metrics.dcOperatingV}
+                      </span>
+                      <span className="text-xs text-[var(--fs-text-3)]">
+                        V · {activeSpiceTrace.metrics.collectorCurrentMa} mA
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
-              {/* Trace Metrics Table */}
-              <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-x-auto">
-                <table className="w-full text-left border-collapse font-mono text-[11px]">
-                  <thead className="bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] text-[10px] uppercase text-[var(--fs-text-3)]">
-                    <tr>
-                      <th className="py-1.5 px-3">Sweep Trace</th>
-                      <th className="py-1.5 px-2 text-right">
-                        {spiceConfig.mode === 'ac_rf' ? 'Peak Gain' : 'Mid Value'}
-                      </th>
-                      <th className="py-1.5 px-2 text-right">
-                        {spiceConfig.mode === 'ac_rf' ? '-3dB Bandwidth' : 'Current / Power'}
-                      </th>
-                      <th className="py-1.5 px-2 text-right">
-                        {spiceConfig.mode === 'ac_rf' ? 'Center f_0' : 'Phase / Slope'}
-                      </th>
-                      <th className="py-1.5 px-3 text-right">RF Min S11</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--fs-border)]">
-                    {spiceResult.traces.map((tr) => (
-                      <tr key={tr.id} className="hover:bg-[var(--fs-elevated)]">
-                        <td className="py-1.5 px-3 font-semibold flex items-center gap-2">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{ backgroundColor: tr.color }}
-                          />
-                          <span>{tr.label}</span>
-                        </td>
-                        <td className="py-1.5 px-2 text-right tabular-nums">
-                          {tr.metrics.peakGainDb} {spiceResult.primaryYUnit}
-                        </td>
-                        <td className="py-1.5 px-2 text-right tabular-nums">
-                          {spiceConfig.mode === 'ac_rf'
-                            ? `${formatFreqLabel(tr.metrics.bandwidth3dBHz)}Hz`
-                            : `${tr.metrics.collectorCurrentMa} ${spiceResult.secondaryYUnit}`}
-                        </td>
-                        <td className="py-1.5 px-2 text-right tabular-nums">
-                          {spiceConfig.mode === 'ac_rf'
-                            ? `${formatFreqLabel(tr.metrics.resonantFreqHz)}Hz (${tr.metrics.phaseMarginDeg}° PM)`
-                            : `${tr.metrics.dcOperatingV} ${spiceResult.primaryYUnit}`}
-                        </td>
-                        <td className="py-1.5 px-3 text-right tabular-nums text-[var(--fs-ok-text)] font-semibold">
-                          {tr.metrics.minS11Db} dB
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              {/* Primary Vector SVG Graph */}
+              <div className="flex-1 min-h-[340px] rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
+                <SpiceSweepSvgGraph
+                  svgRef={spiceSvgRef}
+                  result={spiceResult}
+                  selectedTraceIdx={selectedSpiceTraceIdx}
+                  secondaryView={spiceSecondaryView}
+                />
               </div>
 
-              {showSpiceNetlist && (
-                <div className="rounded-lg border border-[var(--fs-border-strong)] bg-[#080d16] p-3 font-mono text-[11px] text-cyan-200 overflow-x-auto max-h-48">
-                  <pre>{spiceResult.netlistCir}</pre>
+              {/* Optional SPICE3f5 Netlist Drawer */}
+              {showNetlistDrawer && (
+                <div className="rounded-lg border border-[var(--fs-border-strong)] bg-[#080d17] p-3 font-mono text-[11px] text-emerald-300 max-h-48 overflow-y-auto shrink-0">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1.5 mb-1.5 border-b border-slate-800">
+                    <span>BERKELEY SPICE3F5 / RF NETLIST DECK ({cleanBoardName}.cir)</span>
+                    <span>Z0 = {spiceConfig.z0Ohm} Ω · Tj = {spiceConfig.ambientTempC} °C</span>
+                  </div>
+                  <pre className="whitespace-pre-wrap leading-relaxed">{spiceResult.netlistCir}</pre>
                 </div>
               )}
             </div>
@@ -665,53 +1349,59 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         )}
 
         {/* ===================================================================== */}
-        {/* TAB 2: MONTE CARLO STATISTICAL TOLERANCE & YIELD ANALYSIS             */}
+        {/* TAB 2: MONTE CARLO STATISTICAL TOLERANCE & MANUFACTURING YIELD        */}
         {/* ===================================================================== */}
         {activeTab === 'montecarlo' && (
           <div
             data-testid="workbench-panel-montecarlo"
             className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
           >
-            {/* Left Controls */}
-            <div className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
+            {/* Left Tolerance & Seed Controls */}
+            <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Monte Carlo Setup
+                <span className="font-bold text-[var(--fs-text-1)] flex items-center gap-1.5">
+                  <BarChart3 className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Monte Carlo Setup</span>
                 </span>
                 <button
                   type="button"
+                  data-testid="mc-reroll-seed-btn"
                   onClick={() =>
-                    setMcConfig((prev) => ({ ...prev, seed: (prev.seed + 7919) % 99999999 }))
+                    setMcConfig((prev) => ({
+                      ...prev,
+                      seed: ((prev.seed * 1664525 + 1013904223) >>> 0) % 99999999,
+                    }))
                   }
                   className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                  title="Generate new deterministic PRNG seed"
                 >
-                  <RefreshCw className="w-3 h-3 text-[var(--fs-accent-text)]" />
-                  <span>Re-Sample</span>
+                  <RefreshCw className="w-3 h-3 text-amber-500" />
+                  <span>Re-Seed</span>
                 </button>
               </div>
 
               <div className="grid grid-cols-2 gap-2">
                 <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-2)]">Trial Count (N)</span>
+                  <span className="text-[11px] text-[var(--fs-text-2)]">Sample Runs (N)</span>
                   <select
-                    aria-label="Monte Carlo Trial Count"
+                    data-testid="mc-runs-select"
                     value={mcConfig.runs}
                     onChange={(e) =>
                       setMcConfig((prev) => ({ ...prev, runs: Number(e.target.value) }))
                     }
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs font-mono"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
                   >
-                    <option value={30}>30 runs</option>
-                    <option value={60}>60 runs</option>
-                    <option value={100}>100 runs</option>
-                    <option value={200}>200 runs</option>
+                    <option value={40}>40 Runs</option>
+                    <option value={100}>100 Runs</option>
+                    <option value={200}>200 Runs</option>
+                    <option value={400}>400 Runs</option>
                   </select>
                 </label>
 
                 <label className="block space-y-1">
                   <span className="text-[11px] text-[var(--fs-text-2)]">Distribution</span>
                   <select
-                    aria-label="Monte Carlo Distribution"
+                    data-testid="mc-distribution-select"
                     value={mcConfig.distribution}
                     onChange={(e) =>
                       setMcConfig((prev) => ({
@@ -719,17 +1409,18 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                         distribution: e.target.value as 'gaussian' | 'uniform',
                       }))
                     }
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs"
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
                   >
                     <option value="gaussian">3σ Gaussian</option>
-                    <option value="uniform">Uniform Flat</option>
+                    <option value="uniform">Uniform Worst-Case</option>
                   </select>
                 </label>
               </div>
 
               <label className="block space-y-1">
-                <span className="text-[11px] text-[var(--fs-text-2)]">Evaluated Response</span>
+                <span className="text-[11px] text-[var(--fs-text-2)]">Target Performance Metric</span>
                 <select
+                  data-testid="mc-analysis-mode-select"
                   value={mcConfig.analysisMode}
                   onChange={(e) =>
                     setMcConfig((prev) => ({
@@ -737,78 +1428,141 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       analysisMode: e.target.value as 'ac_rf' | 'dc_transfer',
                     }))
                   }
-                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1.5 text-xs"
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1.5 text-xs"
                 >
-                  <option value="ac_rf">AC/RF -3 dB Cutoff Bandwidth (kHz)</option>
-                  <option value="dc_transfer">DC Operating Point V_OUT (V)</option>
+                  <option value="ac_rf">AC / RF Resonant Center Frequency f₀ (Hz)</option>
+                  <option value="dc_transfer">DC Mid-Scale Transfer Output Vout (V)</option>
                 </select>
               </label>
 
               {/* Component Tolerance Sliders */}
-              <div className="pt-2 border-t border-[var(--fs-border)] space-y-2.5">
+              <div className="pt-2 border-t border-[var(--fs-border)] space-y-2">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Part Tolerances (±%)
+                  Component Lot Tolerances (±%)
                 </div>
 
-                {(
-                  [
-                    { key: 'resistorTolPct', label: 'Resistors (R)', max: 20 },
-                    { key: 'capacitorTolPct', label: 'Capacitors (C)', max: 30 },
-                    { key: 'inductorTolPct', label: 'Inductors (L)', max: 25 },
-                    { key: 'transistorTolPct', label: 'Transistor β / V_th', max: 35 },
-                    { key: 'specLimitPct', label: 'Pass/Fail Spec Window', max: 30 },
-                  ] as const
-                ).map((item) => (
-                  <label key={item.key} className="block space-y-0.5">
-                    <div className="flex justify-between text-[11px] font-mono">
-                      <span className="text-[var(--fs-text-2)]">{item.label}</span>
-                      <span className="font-semibold text-[var(--fs-text-1)]">
-                        ±{mcConfig[item.key]}%
-                      </span>
-                    </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">Resistors (±%)</span>
                     <input
-                      type="range"
-                      min={1}
-                      max={item.max}
-                      step={1}
-                      value={mcConfig[item.key]}
+                      data-testid="mc-resistor-tol-input"
+                      type="number"
+                      min={0.1}
+                      max={25}
+                      step={0.5}
+                      value={mcConfig.resistorTolPct}
                       onChange={(e) =>
                         setMcConfig((prev) => ({
                           ...prev,
-                          [item.key]: Number(e.target.value),
+                          resistorTolPct: Math.max(0.1, Number(e.target.value) || 5),
                         }))
                       }
-                      className="w-full accent-sky-600"
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
                     />
                   </label>
-                ))}
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">Capacitors (±%)</span>
+                    <input
+                      data-testid="mc-capacitor-tol-input"
+                      type="number"
+                      min={0.5}
+                      max={30}
+                      step={1}
+                      value={mcConfig.capacitorTolPct}
+                      onChange={(e) =>
+                        setMcConfig((prev) => ({
+                          ...prev,
+                          capacitorTolPct: Math.max(0.5, Number(e.target.value) || 10),
+                        }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">Inductors (±%)</span>
+                    <input
+                      data-testid="mc-inductor-tol-input"
+                      type="number"
+                      min={0.5}
+                      max={30}
+                      step={1}
+                      value={mcConfig.inductorTolPct}
+                      onChange={(e) =>
+                        setMcConfig((prev) => ({
+                          ...prev,
+                          inductorTolPct: Math.max(0.5, Number(e.target.value) || 10),
+                        }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-[11px] text-[var(--fs-text-2)]">BJT β / Vth (±%)</span>
+                    <input
+                      data-testid="mc-transistor-tol-input"
+                      type="number"
+                      min={1}
+                      max={50}
+                      step={1}
+                      value={mcConfig.transistorTolPct}
+                      onChange={(e) =>
+                        setMcConfig((prev) => ({
+                          ...prev,
+                          transistorTolPct: Math.max(1, Number(e.target.value) || 15),
+                        }))
+                      }
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                    />
+                  </label>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-2)]">
+                    Pass/Fail Specification Window (±% of Nominal)
+                  </span>
+                  <input
+                    data-testid="mc-spec-limit-input"
+                    type="number"
+                    min={1}
+                    max={40}
+                    step={1}
+                    value={mcConfig.specLimitPct}
+                    onChange={(e) =>
+                      setMcConfig((prev) => ({
+                        ...prev,
+                        specLimitPct: Math.max(1, Number(e.target.value) || 12),
+                      }))
+                    }
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                  />
+                </label>
               </div>
 
-              {/* Sensitivity Ranking */}
+              {/* Sensitivity Pareto Ranking */}
               <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Variance Sensitivity Ranking
+                  Variance Sensitivity Pareto
                 </div>
                 <div className="space-y-1.5">
                   {mcResult.sensitivities.map((s) => (
                     <div
                       key={s.parameterLabel}
-                      className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2 space-y-1"
+                      className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded p-2 space-y-1"
                     >
-                      <div className="flex justify-between text-[11px]">
-                        <span className="font-semibold">{s.componentName}</span>
-                        <span className="font-mono font-bold text-[var(--fs-accent-text)]">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-semibold">{s.parameterLabel}</span>
+                        <span className="font-mono text-amber-500 font-bold tabular-nums">
                           {s.correlationPct}%
                         </span>
                       </div>
-                      <div className="w-full h-1.5 rounded-full bg-[var(--fs-input)] overflow-hidden">
+                      <div className="text-[10px] text-[var(--fs-text-3)] font-mono">
+                        {s.componentName} ({s.nominalValueLabel} ±{s.tolerancePct}%)
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
                         <div
-                          className="h-full bg-[var(--fs-accent)]"
+                          className="h-full bg-amber-500"
                           style={{ width: `${Math.min(100, s.correlationPct)}%` }}
                         />
-                      </div>
-                      <div className="text-[10px] text-[var(--fs-text-3)] font-mono">
-                        {s.parameterLabel} · {s.nominalValueLabel} (±{s.tolerancePct}%)
                       </div>
                     </div>
                   ))}
@@ -816,70 +1570,73 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               </div>
             </div>
 
-            {/* Right Statistical Dashboard */}
+            {/* Right Statistical Yield KPIs + Envelope & Histogram SVG Plots */}
             <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
-              {/* Top Six-Sigma KPI Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3">
-                  <div className="text-[10.5px] text-[var(--fs-text-3)]">Manufacturing Yield</div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 shrink-0">
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Manufacturing Yield
+                  </div>
                   <div
-                    className={`text-lg font-bold font-mono tabular-nums ${
+                    className={`mt-0.5 text-lg font-bold font-mono tabular-nums ${
                       mcResult.yieldPct >= 90
                         ? 'text-[var(--fs-ok-text)]'
-                        : mcResult.yieldPct >= 70
-                          ? 'text-[var(--fs-warn-text)]'
-                          : 'text-[var(--fs-err-text)]'
+                        : 'text-[var(--fs-warn-text)]'
                     }`}
                   >
-                    {mcResult.yieldPct}%
-                  </div>
-                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
-                    {mcResult.passCount} Pass / {mcResult.failCount} Fail (N={mcResult.config.runs})
+                    {mcResult.yieldPct}% ({mcResult.passCount}/{mcConfig.runs})
                   </div>
                 </div>
-
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3">
-                  <div className="text-[10.5px] text-[var(--fs-text-3)]">Mean μ ± Std Dev σ</div>
-                  <div className="text-sm font-bold font-mono tabular-nums text-[var(--fs-text-1)] mt-0.5">
-                    {mcResult.meanMetric} ± {mcResult.stdDevMetric} {mcResult.metricUnit}
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Process Capability Cpk
                   </div>
-                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
-                    Nominal: {mcResult.nominalMetric} {mcResult.metricUnit}
+                  <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-sky-500">
+                    {mcResult.cpk.toFixed(2)}
                   </div>
                 </div>
-
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3">
-                  <div className="text-[10.5px] text-[var(--fs-text-3)]">3σ Spread Window</div>
-                  <div className="text-sm font-bold font-mono tabular-nums text-[var(--fs-accent-text)] mt-0.5">
-                    [{mcResult.threeSigmaLow}, {mcResult.threeSigmaHigh}]
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Mean μ ({mcResult.metricUnit})
                   </div>
-                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
-                    Min {mcResult.minMetric} · Max {mcResult.maxMetric} {mcResult.metricUnit}
+                  <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-[var(--fs-text-1)]">
+                    {mcResult.metricUnit === 'Hz'
+                      ? formatFreq(mcResult.meanMetric)
+                      : `${mcResult.meanMetric} V`}
                   </div>
                 </div>
-
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3">
-                  <div className="text-[10.5px] text-[var(--fs-text-3)]">Process Capability C_pk</div>
-                  <div className="text-lg font-bold font-mono tabular-nums text-[var(--fs-text-1)]">
-                    {mcResult.cpk}
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Std Dev σ
                   </div>
-                  <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
-                    Spec: [{mcResult.lowerSpecLimit}, {mcResult.upperSpecLimit}] {mcResult.metricUnit}
+                  <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-[var(--fs-text-1)]">
+                    {mcResult.metricUnit === 'Hz'
+                      ? formatFreq(mcResult.stdDevMetric)
+                      : `${mcResult.stdDevMetric} V`}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    ±3σ Envelope Spread
+                  </div>
+                  <div className="mt-0.5 text-xs font-bold font-mono tabular-nums text-[var(--fs-text-1)]">
+                    {mcResult.metricUnit === 'Hz'
+                      ? `${formatFreq(mcResult.threeSigmaLow)} .. ${formatFreq(mcResult.threeSigmaHigh)}`
+                      : `${mcResult.threeSigmaLow}V .. ${mcResult.threeSigmaHigh}V`}
                   </div>
                 </div>
               </div>
 
-              {/* Dual Chart Row: Envelope Curve + Statistical Histogram */}
-              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 flex-1 min-h-[260px]">
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <div className="text-xs font-bold">
-                      Monte Carlo Min / Max / ±1σ Response Envelope ({mcResult.config.runs} Runs)
-                    </div>
+              <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 flex-1 min-h-[340px]">
+                <div className="rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
+                  <div className="flex items-center justify-between gap-2 pb-1.5">
+                    <span className="text-[11px] font-bold text-slate-300 font-mono">
+                      Monte Carlo Min/Max &amp; ±1σ Dispersion Fan
+                    </span>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        data-testid="mc-export-svg-btn"
+                        data-testid="mc-envelope-export-svg-btn"
                         onClick={() => {
                           if (mcEnvelopeSvgRef.current) {
                             exportDomSvgElement(
@@ -887,17 +1644,16 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                               `${cleanBoardName}_montecarlo_envelope.svg`,
                               'svg'
                             );
-                            onStatus?.(`Exported Monte Carlo envelope SVG`);
+                            onStatus?.('Exported Monte Carlo dispersion fan (.svg)');
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                        className="px-2 py-0.5 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-[10px] font-semibold text-sky-300 cursor-pointer"
                       >
-                        <Download className="w-3 h-3 text-sky-400" />
-                        <span>SVG</span>
+                        SVG
                       </button>
                       <button
                         type="button"
-                        data-testid="mc-export-png-btn"
+                        data-testid="mc-envelope-export-png-btn"
                         onClick={() => {
                           if (mcEnvelopeSvgRef.current) {
                             exportDomSvgElement(
@@ -905,63 +1661,60 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                               `${cleanBoardName}_montecarlo_envelope.png`,
                               'png'
                             );
-                            onStatus?.(`Exported Monte Carlo envelope PNG`);
+                            onStatus?.('Exported Monte Carlo dispersion fan (.png)');
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                        className="px-2 py-0.5 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-[10px] font-semibold text-emerald-300 cursor-pointer"
                       >
-                        <Download className="w-3 h-3 text-emerald-400" />
-                        <span>PNG</span>
+                        PNG
                       </button>
                     </div>
                   </div>
                   <MonteCarloEnvelopeSvg svgRef={mcEnvelopeSvgRef} result={mcResult} />
                 </div>
-
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <div className="text-xs font-bold">
-                      {mcResult.metricName} Distribution Histogram ({mcResult.metricUnit})
-                    </div>
+                <div className="rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
+                  <div className="flex items-center justify-between gap-2 pb-1.5">
+                    <span className="text-[11px] font-bold text-slate-300 font-mono">
+                      Statistical Yield Histogram &amp; LSL/USL Spec Limits
+                    </span>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        data-testid="mc-hist-export-svg-btn"
+                        data-testid="mc-histogram-export-svg-btn"
                         onClick={() => {
-                          if (mcHistSvgRef.current) {
+                          if (mcHistogramSvgRef.current) {
                             exportDomSvgElement(
-                              mcHistSvgRef.current,
+                              mcHistogramSvgRef.current,
                               `${cleanBoardName}_montecarlo_histogram.svg`,
                               'svg'
                             );
-                            onStatus?.(`Exported Monte Carlo histogram SVG`);
+                            onStatus?.('Exported Monte Carlo yield histogram (.svg)');
                           }
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                        className="px-2 py-0.5 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-[10px] font-semibold text-sky-300 cursor-pointer"
                       >
-                        <Download className="w-3 h-3 text-sky-400" />
-                        <span>SVG</span>
+                        SVG
                       </button>
                       <button
                         type="button"
-                        data-testid="mc-export-csv-btn"
+                        data-testid="mc-histogram-export-png-btn"
                         onClick={() => {
-                          const csv = buildMonteCarloCsv(mcResult);
-                          downloadTextArtifact(
-                            csv,
-                            `${cleanBoardName}_montecarlo_yield.csv`,
-                            'text/csv;charset=utf-8'
-                          );
-                          onStatus?.(`Exported Monte Carlo statistical trials CSV`);
+                          if (mcHistogramSvgRef.current) {
+                            exportDomSvgElement(
+                              mcHistogramSvgRef.current,
+                              `${cleanBoardName}_montecarlo_histogram.png`,
+                              'png'
+                            );
+                            onStatus?.('Exported Monte Carlo yield histogram (.png)');
+                          }
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
+                        className="px-2 py-0.5 rounded border border-slate-700 bg-slate-800/80 hover:bg-slate-700 text-[10px] font-semibold text-emerald-300 cursor-pointer"
                       >
-                        <Download className="w-3 h-3 text-amber-400" />
-                        <span>CSV</span>
+                        PNG
                       </button>
                     </div>
                   </div>
-                  <MonteCarloHistogramSvg svgRef={mcHistSvgRef} result={mcResult} />
+                  <MonteCarloHistogramSvg svgRef={mcHistogramSvgRef} result={mcResult} />
                 </div>
               </div>
             </div>
@@ -969,214 +1722,405 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         )}
 
         {/* ===================================================================== */}
-        {/* TAB 3: ULTIBOARD 2-LAYER PCB LAYOUT & RS-274X GERBER ROUTING          */}
+        {/* TAB 3: ULTIBOARD 2-LAYER PCB LAYOUT, DRC & GERBER RS-274X EXPORT      */}
         {/* ===================================================================== */}
         {activeTab === 'pcb' && (
           <div
             data-testid="workbench-panel-pcb"
             className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
           >
-            {/* Left Ultiboard Router & Layer Controls */}
-            <div className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mb-1.5">
-                  Ultiboard Auto-Router &amp; DRC
-                </div>
-
-                <div
-                  data-testid="pcb-drc-status-card"
-                  className={`rounded-lg border p-2.5 space-y-1 ${
-                    pcbLayout.drc.passed
-                      ? 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
-                      : 'border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] text-[var(--fs-warn-text)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-bold">
-                    <span className="inline-flex items-center gap-1.5">
-                      {pcbLayout.drc.passed ? (
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      ) : (
-                        <AlertTriangle className="w-4 h-4 shrink-0" />
-                      )}
-                      <span>
-                        DRC {pcbLayout.drc.passed ? 'PASSED (0 Errors)' : `${pcbLayout.drc.errorCount} Error(s)`}
-                      </span>
-                    </span>
-                    <span className="font-mono">{pcbLayout.drc.routedCompletionPct}%</span>
-                  </div>
-                  <div className="text-[10.5px] font-mono opacity-90">
-                    Nets: {pcbLayout.drc.routedNetCount}/{pcbLayout.drc.totalNetCount} · Length:{' '}
-                    {pcbLayout.drc.totalTraceLengthMm} mm · Vias: {pcbLayout.drc.viaCount}
-                  </div>
-                </div>
+            {/* Left PCB Design Rules, Layer Toggles & Gerber CAM Bundle */}
+            <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[var(--fs-text-1)] flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-emerald-500" />
+                  <span>Ultiboard 2-Layer PCB Rules</span>
+                </span>
+                <span className="font-mono text-[10px] text-[var(--fs-text-2)]">IPC-2221</span>
               </div>
 
-              {/* Layer Visibility Stack */}
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-2)]">Board Width (mm)</span>
+                  <input
+                    data-testid="pcb-board-width-input"
+                    type="number"
+                    min={60}
+                    max={250}
+                    value={pcbConfig.widthMm}
+                    onChange={(e) => {
+                      setImportedKiCadPcbLayout(null);
+                      setPcbConfig((prev) => ({
+                        ...prev,
+                        widthMm: Math.max(60, Math.min(250, Number(e.target.value) || 120)),
+                      }));
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-2)]">Board Height (mm)</span>
+                  <input
+                    data-testid="pcb-board-height-input"
+                    type="number"
+                    min={45}
+                    max={200}
+                    value={pcbConfig.heightMm}
+                    onChange={(e) => {
+                      setImportedKiCadPcbLayout(null);
+                      setPcbConfig((prev) => ({
+                        ...prev,
+                        heightMm: Math.max(45, Math.min(200, Number(e.target.value) || 85)),
+                      }));
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-2)]">Signal Trace (mm)</span>
+                  <input
+                    data-testid="pcb-signal-width-input"
+                    type="number"
+                    step={0.05}
+                    min={0.15}
+                    max={1.5}
+                    value={pcbConfig.signalTraceWidthMm}
+                    onChange={(e) => {
+                      setImportedKiCadPcbLayout(null);
+                      setPcbConfig((prev) => ({
+                        ...prev,
+                        signalTraceWidthMm: Math.max(0.15, Number(e.target.value) || 0.35),
+                      }));
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-2)]">Power Trace (mm)</span>
+                  <input
+                    data-testid="pcb-power-width-input"
+                    type="number"
+                    step={0.05}
+                    min={0.25}
+                    max={2.5}
+                    value={pcbConfig.powerTraceWidthMm}
+                    onChange={(e) => {
+                      setImportedKiCadPcbLayout(null);
+                      setPcbConfig((prev) => ({
+                        ...prev,
+                        powerTraceWidthMm: Math.max(0.25, Number(e.target.value) || 0.65),
+                      }));
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-2)]">Auto-Router Knee</span>
+                  <select
+                    data-testid="pcb-routing-mode-select"
+                    value={pcbConfig.routingAngleMode}
+                    onChange={(e) => {
+                      setImportedKiCadPcbLayout(null);
+                      setPcbConfig((prev) => ({
+                        ...prev,
+                        routingAngleMode: e.target.value as '45deg' | 'orthogonal',
+                      }));
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
+                  >
+                    <option value="45deg">45° Chamfered</option>
+                    <option value="orthogonal">90° Manhattan</option>
+                  </select>
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-2)]">Passive Footprints</span>
+                  <button
+                    type="button"
+                    data-testid="pcb-smd-toggle"
+                    onClick={() => {
+                      setImportedKiCadPcbLayout(null);
+                      setPcbConfig((prev) => ({
+                        ...prev,
+                        preferSmdPassives: !prev.preferSmdPassives,
+                      }));
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-semibold text-xs cursor-pointer"
+                  >
+                    {pcbConfig.preferSmdPassives ? 'SMD-0805 / SOIC' : 'THT Axial / DIP'}
+                  </button>
+                </label>
+              </div>
+
+              {/* Filter non-electrical hydraulic/pneumatic cylinders & valves from PCB */}
+              <div className="pt-1">
+                <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] cursor-pointer">
+                  <span className="text-[11px] font-medium text-[var(--fs-text-2)]">
+                    Exclude Fluid Cylinders/Valves
+                  </span>
+                  <input
+                    type="checkbox"
+                    data-testid="pcb-exclude-fluid-toggle"
+                    checked={Boolean(pcbConfig.excludeFluidComponents)}
+                    onChange={(e) => {
+                      setImportedKiCadPcbLayout(null);
+                      setPcbConfig((prev) => ({
+                        ...prev,
+                        excludeFluidComponents: e.target.checked,
+                      }));
+                    }}
+                    className="accent-emerald-500 cursor-pointer"
+                  />
+                </label>
+                {pcbLayout.filteredFluidCount ? (
+                  <div className="text-[10px] text-[var(--fs-text-3)] font-mono mt-1 px-1">
+                    Filtered {pcbLayout.filteredFluidCount} non-electrical fluid part(s) from PCB
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Layer Visibility Stackup */}
               <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  PCB Layer Stackup
+                  Layer Stackup Visibility
                 </div>
-                <label className="flex items-center justify-between py-1 cursor-pointer">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-xs bg-red-500 inline-block" />
-                    <span>Top Copper (F.Cu · .GTL)</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={showTopCopper}
-                    onChange={(e) => setShowTopCopper(e.target.checked)}
-                  />
-                </label>
-                <label className="flex items-center justify-between py-1 cursor-pointer">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-xs bg-blue-500 inline-block" />
-                    <span>Bottom Copper (B.Cu · .GBL)</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={showBottomCopper}
-                    onChange={(e) => setShowBottomCopper(e.target.checked)}
-                  />
-                </label>
-                <label className="flex items-center justify-between py-1 cursor-pointer">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-xs bg-amber-300 inline-block" />
-                    <span>Top Silkscreen (F.SilkS · .GTO)</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={showSilkscreen}
-                    onChange={(e) => setShowSilkscreen(e.target.checked)}
-                  />
-                </label>
-                <label className="flex items-center justify-between py-1 cursor-pointer">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="w-3 h-3 rounded-full border-2 border-emerald-400 inline-block" />
-                    <span>Plated Vias &amp; Drills (.DRL)</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={showVias}
-                    onChange={(e) => setShowVias(e.target.checked)}
-                  />
-                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="pcb-layer-fcu-btn"
+                    onClick={() => setShowTopCopper((v) => !v)}
+                    className={`flex items-center justify-between px-2 py-1.5 rounded border text-[11px] cursor-pointer ${
+                      showTopCopper
+                        ? 'bg-red-500/15 border-red-500/40 text-[var(--fs-text-1)] font-semibold'
+                        : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-red-500" />
+                      <span>F.Cu ({fCuTraceCount})</span>
+                    </span>
+                    {showTopCopper ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="pcb-layer-bcu-btn"
+                    onClick={() => setShowBottomCopper((v) => !v)}
+                    className={`flex items-center justify-between px-2 py-1.5 rounded border text-[11px] cursor-pointer ${
+                      showBottomCopper
+                        ? 'bg-sky-500/15 border-sky-500/40 text-[var(--fs-text-1)] font-semibold'
+                        : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-sky-500" />
+                      <span>B.Cu ({bCuTraceCount})</span>
+                    </span>
+                    {showBottomCopper ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="pcb-layer-silk-btn"
+                    onClick={() => setShowSilkscreen((v) => !v)}
+                    className={`flex items-center justify-between px-2 py-1.5 rounded border text-[11px] cursor-pointer ${
+                      showSilkscreen
+                        ? 'bg-amber-500/15 border-amber-500/40 text-[var(--fs-text-1)] font-semibold'
+                        : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-amber-400" />
+                      <span>F.SilkS ({pcbLayout.footprints.length})</span>
+                    </span>
+                    {showSilkscreen ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="pcb-layer-vias-btn"
+                    onClick={() => setShowVias((v) => !v)}
+                    className={`flex items-center justify-between px-2 py-1.5 rounded border text-[11px] cursor-pointer ${
+                      showVias
+                        ? 'bg-emerald-500/15 border-emerald-500/40 text-[var(--fs-text-1)] font-semibold'
+                        : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400" />
+                      <span>Vias ({pcbLayout.vias.length})</span>
+                    </span>
+                    {showVias ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  </button>
+                </div>
               </div>
 
-              {/* Design Rules & Package Technology */}
-              <div className="pt-2 border-t border-[var(--fs-border)] space-y-2">
+              {/* DRC Status Card */}
+              <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Routing &amp; Footprint Rules
+                  Design Rule Check (DRC)
                 </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-2)]">Trace Geometry</span>
-                    <select
-                      value={pcbConfig.routingAngleMode}
-                      onChange={(e) =>
-                        setPcbConfig((prev) => ({
-                          ...prev,
-                          routingAngleMode: e.target.value as '45deg' | 'orthogonal',
-                        }))
-                      }
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
+                <div
+                  data-testid="pcb-drc-status-card"
+                  className={`rounded-lg border p-2.5 space-y-1.5 ${
+                    pcbLayout.drc.passed
+                      ? 'bg-[var(--fs-ok-soft)] border-[var(--fs-ok-border)]'
+                      : 'bg-[var(--fs-warn-soft)] border-[var(--fs-warn-border)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-xs">
+                      {pcbLayout.drc.passed ? (
+                        <CheckCircle2 className="w-4 h-4 text-[var(--fs-ok-text)]" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-[var(--fs-warn-text)]" />
+                      )}
+                      <span
+                        className={
+                          pcbLayout.drc.passed
+                            ? 'text-[var(--fs-ok-text)]'
+                            : 'text-[var(--fs-warn-text)]'
+                        }
+                      >
+                        {pcbLayout.drc.passed
+                          ? '● DRC Passed (0 Errors)'
+                          : `▲ ${pcbLayout.drc.errorCount} DRC Error(s)`}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[11px] font-bold text-[var(--fs-text-1)]">
+                      {pcbLayout.drc.routedCompletionPct}% Routed
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 text-[10px] font-mono text-[var(--fs-text-2)]">
+                    <div>
+                      Nets: {pcbLayout.drc.routedNetCount}/{pcbLayout.drc.totalNetCount}
+                    </div>
+                    <div>Copper: {pcbLayout.drc.totalTraceLengthMm} mm</div>
+                    <div>Footprints: {pcbLayout.footprints.length}</div>
+                    <div>Plated Vias: {pcbLayout.drc.viaCount}</div>
+                  </div>
+                  {pcbLayout.drc.violations.length > 0 && (
+                    <div
+                      data-testid="pcb-drc-violations-list"
+                      className="pt-1.5 mt-1 border-t border-[var(--fs-border)] space-y-1 max-h-28 overflow-y-auto"
                     >
-                      <option value="45deg">45° Chamfer</option>
-                      <option value="orthogonal">90° Manhattan</option>
-                    </select>
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-2)]">Passives / ICs</span>
-                    <select
-                      value={pcbConfig.preferSmdPassives ? 'smd' : 'tht'}
-                      onChange={(e) =>
-                        setPcbConfig((prev) => ({
-                          ...prev,
-                          preferSmdPassives: e.target.value === 'smd',
-                        }))
-                      }
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
-                    >
-                      <option value="tht">Through-Hole</option>
-                      <option value="smd">SMD 0805/SOIC</option>
-                    </select>
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-2)]">Board W (mm)</span>
-                    <input
-                      type="number"
-                      min={60}
-                      max={250}
-                      value={pcbConfig.widthMm}
-                      onChange={(e) =>
-                        setPcbConfig((prev) => ({
-                          ...prev,
-                          widthMm: Math.max(60, Number(e.target.value) || 120),
-                        }))
-                      }
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                    />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-2)]">Board H (mm)</span>
-                    <input
-                      type="number"
-                      min={45}
-                      max={200}
-                      value={pcbConfig.heightMm}
-                      onChange={(e) =>
-                        setPcbConfig((prev) => ({
-                          ...prev,
-                          heightMm: Math.max(45, Number(e.target.value) || 85),
-                        }))
-                      }
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                    />
-                  </label>
+                      {pcbLayout.drc.violations.map((v) => (
+                        <div
+                          key={v.id}
+                          className={`text-[10px] font-mono leading-snug flex items-start gap-1 ${
+                            v.severity === 'error'
+                              ? 'text-[var(--fs-err-text)]'
+                              : 'text-[var(--fs-warn-text)]'
+                          }`}
+                        >
+                          <span className="font-bold shrink-0">[{v.ruleCode}]</span>
+                          <span>
+                            {v.message} ({v.xMm.toFixed(1)}, {v.yMm.toFixed(1)} mm)
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Gerber Fabrication Files List */}
+              {/* RS-274X Gerber & KiCad PCB Actions */}
               <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                    RS-274X Gerber &amp; Drill Files
+                    PCB Artwork &amp; Gerber CAM
                   </span>
-                  <span className="text-[10px] font-mono text-[var(--fs-text-3)]">
-                    {gerberFiles.length} files
-                  </span>
+                  <span className="font-mono text-[10px] text-[var(--fs-ok-text)]">7 Files</span>
                 </div>
 
-                <div className="space-y-1">
-                  {gerberFiles.map((gf, idx) => (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="pcb-export-svg-btn"
+                    onClick={() => {
+                      if (pcbSvgRef.current) {
+                        exportDomSvgElement(pcbSvgRef.current, `${cleanBoardName}_pcb.svg`, 'svg');
+                        onStatus?.('Exported 2-Layer PCB layout vector artwork (.svg)');
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-sky-500" />
+                    <span>PCB SVG</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pcb-export-png-btn"
+                    onClick={() => {
+                      if (pcbSvgRef.current) {
+                        exportDomSvgElement(pcbSvgRef.current, `${cleanBoardName}_pcb.png`, 'png');
+                        onStatus?.('Exported 2-Layer PCB layout high-DPI image (.png)');
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>PCB PNG</span>
+                  </button>
+                </div>
+
+                {/* Native KiCad .kicad_pcb Import & Export Row */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="pcb-import-kicad-btn"
+                    onClick={() => ecadFileInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)] hover:opacity-90 font-semibold cursor-pointer"
+                    title="Import KiCad 8/9 PCB (.kicad_pcb) or Schematic (.kicad_sch)"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>Import KiCad PCB</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pcb-export-kicad-pcb-btn"
+                    onClick={() => {
+                      const exported = exportPcbLayoutToKiCadPcb(pcbLayout);
+                      downloadTextFile(exported.filename, exported.content);
+                      onStatus?.(`Exported KiCad 8/9 PCB board file (${exported.filename})`);
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 font-semibold cursor-pointer"
+                    title="Export 2-layer PCB layout to native KiCad 8/9 (.kicad_pcb)"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>KiCad .kicad_pcb</span>
+                  </button>
+                </div>
+
+                <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                  {gerberFiles.map((g, idx) => (
                     <div
-                      key={gf.filename}
-                      onClick={() => setSelectedGerberIdx(idx)}
-                      className={`px-2.5 py-1.5 rounded border flex items-center justify-between gap-2 cursor-pointer ${
-                        selectedGerberIdx === idx
-                          ? 'border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
-                          : 'border-[var(--fs-border)] bg-[var(--fs-surface)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                      key={g.filename}
+                      onClick={() => {
+                        setSelectedGerberIdx(idx);
+                        setPcbSubMode('gerber');
+                      }}
+                      className={`flex items-center justify-between px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                        idx === selectedGerberIdx && pcbSubMode === 'gerber'
+                          ? 'bg-[var(--fs-elevated)] border-[var(--fs-border-strong)] font-semibold'
+                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated)]'
                       }`}
                     >
-                      <div className="min-w-0 truncate">
-                        <div className="font-mono text-[11px] truncate">{gf.filename}</div>
-                        <div className="text-[10px] opacity-75">
-                          {gf.layerLabel} · {gf.format}
-                        </div>
+                      <div className="truncate">
+                        <div className="font-mono text-[10.5px] truncate">{g.filename}</div>
+                        <div className="text-[9.5px] text-[var(--fs-text-3)]">{g.layerLabel}</div>
                       </div>
                       <button
                         type="button"
-                        title={`Download ${gf.filename}`}
                         onClick={(e) => {
                           e.stopPropagation();
-                          downloadTextFile(gf.content, gf.filename);
-                          onStatus?.(`Downloaded ${gf.filename}`);
+                          downloadTextFile(g.filename, g.content);
+                          onStatus?.(`Downloaded ${g.filename}`);
                         }}
-                        className="p-1 rounded hover:bg-[var(--fs-elevated)] shrink-0 cursor-pointer"
+                        className="p-1 rounded hover:bg-emerald-500/20 text-[var(--fs-ok-text)] shrink-0 cursor-pointer"
+                        title={`Download ${g.filename}`}
                       >
                         <Download className="w-3.5 h-3.5" />
                       </button>
@@ -1186,18 +2130,23 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
                 <button
                   type="button"
-                  data-testid="download-all-gerbers-btn"
+                  data-testid="pcb-export-all-gerbers-btn"
                   onClick={() => {
-                    const combined = gerberFiles
+                    const combinedManifest = gerberFiles
                       .map(
                         (g) =>
-                          `/* ==========================================================\n * FILE: ${g.filename} (${g.layerLabel} · ${g.format})\n * ========================================================== */\n${g.content}\n`
+                          `====================================================================\nFILE: ${g.filename} (${g.format} — ${g.layerLabel})\n====================================================================\n${g.content}\n`
                       )
                       .join('\n');
-                    downloadTextFile(combined, `${cleanBoardName}_Gerber_CAM_Bundle.gbr`);
-                    onStatus?.(`Exported complete RS-274X Gerber & Excellon CAM bundle`);
+                    downloadTextFile(
+                      `${cleanBoardName}_Gerber_CAM_Bundle.txt`,
+                      combinedManifest
+                    );
+                    onStatus?.(
+                      `Exported complete 7-file RS-274X Gerber + Excellon Drill CAM package`
+                    );
                   }}
-                  className="w-full mt-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-xs cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Export Complete Gerber CAM Bundle</span>
@@ -1205,68 +2154,306 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               </div>
             </div>
 
-            {/* Right Interactive 2D Ultiboard PCB Viewer & RS-274X Inspector */}
+            {/* Right Interactive 2-Layer PCB Layout Canvas + Inspector + Gerber Viewer */}
             <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <Cpu className="w-4 h-4 text-[var(--fs-accent-text)]" />
-                  <span className="font-bold">
-                    Ultiboard 2-Layer FR-4 Layout ({pcbLayout.config.widthMm} ×{' '}
-                    {pcbLayout.config.heightMm} mm · {pcbLayout.footprints.length} Footprints ·{' '}
-                    {pcbLayout.traces.length} Routed Segments)
-                  </span>
+              {/* Top Interactive PCB Viewport Toolbar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] px-3 py-2 shrink-0">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPcbSubMode('artwork')}
+                    className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
+                      pcbSubMode === 'artwork'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
+                    }`}
+                  >
+                    2D Board Artwork ({pcbLayout.footprints.length} Footprints)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPcbSubMode('inspector')}
+                    className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
+                      pcbSubMode === 'inspector'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
+                    }`}
+                  >
+                    BOM &amp; Net Inspector ({pcbLayout.nets.length} Nets)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPcbSubMode('gerber')}
+                    className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
+                      pcbSubMode === 'gerber'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
+                    }`}
+                  >
+                    Gerber RS-274X Preview
+                  </button>
                 </div>
-                <div className="flex items-center gap-3 text-[11px] font-mono">
-                  <span className="inline-flex items-center gap-1 text-red-400">
-                    <span className="w-2.5 h-1 bg-red-500 inline-block" /> Top F.Cu
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-blue-400">
-                    <span className="w-2.5 h-1 bg-blue-500 inline-block" /> Bottom B.Cu
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-amber-300">
-                    <span className="w-2.5 h-1 bg-amber-300 inline-block" /> Silkscreen
-                  </span>
-                </div>
-              </div>
 
-              {/* 2D PCB Artwork Canvas */}
-              <div className="flex-1 min-h-[280px] rounded-lg border border-[var(--fs-border-strong)] bg-[#050d09] p-3 flex items-center justify-center overflow-hidden">
-                <UltiboardPcbSvgCanvas
-                  svgRef={pcbSvgRef}
-                  layout={pcbLayout}
-                  showTopCopper={showTopCopper}
-                  showBottomCopper={showBottomCopper}
-                  showSilkscreen={showSilkscreen}
-                  showVias={showVias}
-                />
-              </div>
+                <div className="flex items-center gap-2">
+                  {/* Live Millimeter Cursor HUD */}
+                  <div className="px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] font-mono text-[11px] tabular-nums text-[var(--fs-text-2)]">
+                    {pcbHoverCoord
+                      ? `X: ${pcbHoverCoord.xMm.toFixed(2)} mm · Y: ${pcbHoverCoord.yMm.toFixed(2)} mm`
+                      : `Board: ${pcbLayout.config.widthMm} × ${pcbLayout.config.heightMm} mm`}
+                  </div>
 
-              {/* Live RS-274X Gerber / Excellon Code Preview */}
-              {activeGerber && (
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[#080d16] p-3 space-y-1.5 shrink-0">
-                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-300">
-                    <span>
-                      <strong className="text-emerald-400">{activeGerber.filename}</strong> —{' '}
-                      {activeGerber.layerLabel} ({activeGerber.format} · {activeGerber.sizeBytes} B)
-                    </span>
+                  {/* Zoom Controls */}
+                  <div className="inline-flex items-center rounded border border-[var(--fs-border)] bg-[var(--fs-surface)]">
                     <button
                       type="button"
-                      onClick={() => {
-                        downloadTextFile(activeGerber.content, activeGerber.filename);
-                        onStatus?.(`Downloaded ${activeGerber.filename}`);
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/30 cursor-pointer"
+                      onClick={() => setPcbZoom((z) => Math.max(0.7, Number((z - 0.15).toFixed(2))))}
+                      className="p-1 hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] cursor-pointer"
+                      title="Zoom Out PCB"
                     >
-                      <Download className="w-3 h-3" />
-                      <span>Download {activeGerber.filename}</span>
+                      <ZoomOut className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPcbZoom(1)}
+                      className="px-2 py-0.5 font-mono text-[11px] font-semibold text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                      title="Reset Zoom to 100%"
+                    >
+                      {Math.round(pcbZoom * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPcbZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+                      className="p-1 hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] cursor-pointer"
+                      title="Zoom In PCB"
+                    >
+                      <ZoomIn className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <pre
-                    data-testid="gerber-code-preview"
-                    className="max-h-28 overflow-y-auto font-mono text-[10.5px] leading-4 text-slate-300"
+
+                  <button
+                    type="button"
+                    data-testid="pcb-layer-grid-btn"
+                    onClick={() => setShowGrid((v) => !v)}
+                    className={`px-2 py-1 rounded border text-[11px] font-mono cursor-pointer ${
+                      showGrid
+                        ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
+                        : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                    }`}
                   >
-                    {activeGerber.content}
-                  </pre>
+                    2.54mm Grid: {showGrid ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Net Highlight Filter Strip */}
+              {pcbLayout.nets.length > 0 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0">
+                  <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] shrink-0">
+                    Highlight Net:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedNetName(null);
+                      setSelectedFootprintId(null);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[11px] font-mono border cursor-pointer shrink-0 ${
+                      selectedNetName === null && selectedFootprintId === null
+                        ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)] font-semibold'
+                        : 'bg-[var(--fs-surface-alt)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
+                    }`}
+                  >
+                    All Nets ({pcbLayout.nets.length})
+                  </button>
+                  {pcbLayout.nets.map((net) => (
+                    <button
+                      key={net.netName}
+                      type="button"
+                      onClick={() =>
+                        setSelectedNetName((prev) => (prev === net.netName ? null : net.netName))
+                      }
+                      className={`px-2 py-0.5 rounded text-[11px] font-mono border cursor-pointer shrink-0 ${
+                        selectedNetName === net.netName
+                          ? 'bg-emerald-600 text-white border-emerald-600 font-semibold'
+                          : net.isPowerOrGround
+                            ? 'bg-[var(--fs-warn-soft)] border-[var(--fs-warn-border)] text-[var(--fs-warn-text)]'
+                            : 'bg-[var(--fs-surface-alt)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
+                      }`}
+                    >
+                      {net.netName} ({net.padIds.length}p)
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Primary 2-Layer PCB SVG Viewport (Always rendered so pcbSvgRef & data-testid="ultiboard-pcb-svg-canvas" are present) */}
+              <div
+                className={`flex-1 min-h-[360px] rounded-xl border border-[var(--fs-border-strong)] bg-[#050d09] p-3 flex flex-col overflow-auto ${
+                  pcbSubMode !== 'artwork' ? 'max-h-[260px]' : ''
+                }`}
+              >
+                <div
+                  className="flex-1 min-h-[300px] flex items-center justify-center"
+                  style={{
+                    transform: `scale(${pcbZoom})`,
+                    transformOrigin: 'center center',
+                    transition: 'transform 120ms ease-out',
+                  }}
+                >
+                  <UltiboardPcbSvgCanvas
+                    svgRef={pcbSvgRef}
+                    layout={pcbLayout}
+                    showTopCopper={showTopCopper}
+                    showBottomCopper={showBottomCopper}
+                    showSilkscreen={showSilkscreen}
+                    showVias={showVias}
+                    showGrid={showGrid}
+                    selectedFootprintId={selectedFootprintId}
+                    selectedNetName={selectedNetName}
+                    onSelectFootprint={(compId) =>
+                      setSelectedFootprintId((prev) => (prev === compId ? null : compId))
+                    }
+                    onHoverMm={setPcbHoverCoord}
+                  />
+                </div>
+              </div>
+
+              {/* Selected Footprint Pinout & Net HUD */}
+              {selectedFootprint && (
+                <div className="rounded-lg border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] p-2.5 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <div className="space-y-0.5">
+                    <div className="font-bold text-[var(--fs-text-1)] font-mono">
+                      Selected Footprint: {selectedFootprint.designator} ({selectedFootprint.compName}) · Package:{' '}
+                      <span className="text-[var(--fs-accent-text)]">{selectedFootprint.packageStyle}</span> · Centroid: (
+                      {selectedFootprint.xMm.toFixed(2)}, {selectedFootprint.yMm.toFixed(2)} mm)
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {selectedFootprint.pads.map((pad) => (
+                        <span
+                          key={pad.id}
+                          onClick={() => pad.netName && setSelectedNetName(pad.netName)}
+                          className="px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] font-mono text-[10.5px] text-[var(--fs-text-1)] cursor-pointer"
+                        >
+                          Pin {pad.pinNumber} ({pad.portLabel}) →{' '}
+                          <strong className="text-[var(--fs-ok-text)]">
+                            {pad.netName ?? 'NC'}
+                          </strong>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFootprintId(null)}
+                    className="px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[11px] font-semibold cursor-pointer"
+                  >
+                    Clear Selection
+                  </button>
+                </div>
+              )}
+
+              {/* Sub-Mode 2: BOM & Centroid Placement + Net Inspector Table */}
+              {pcbSubMode === 'inspector' && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 shrink-0">
+                  <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 space-y-2">
+                    <div className="text-xs font-bold text-[var(--fs-text-1)]">
+                      IPC Footprint Placement &amp; Centroid Table ({pcbLayout.footprints.length} Parts)
+                    </div>
+                    <div className="max-h-52 overflow-y-auto">
+                      <table className="w-full text-left border-collapse font-mono text-[11px]">
+                        <thead>
+                          <tr className="border-b border-[var(--fs-border)] text-[var(--fs-text-3)]">
+                            <th className="py-1 pr-2">Ref</th>
+                            <th className="py-1 pr-2">Component</th>
+                            <th className="py-1 pr-2">Package</th>
+                            <th className="py-1 pr-2">X (mm)</th>
+                            <th className="py-1 pr-2">Y (mm)</th>
+                            <th className="py-1">Pins</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pcbLayout.footprints.map((fp) => (
+                            <tr
+                              key={fp.compId}
+                              onClick={() =>
+                                setSelectedFootprintId((prev) =>
+                                  prev === fp.compId ? null : fp.compId
+                                )
+                              }
+                              className={`border-b border-[var(--fs-border)]/60 cursor-pointer ${
+                                selectedFootprintId === fp.compId
+                                  ? 'bg-[var(--fs-accent-soft)] font-semibold'
+                                  : 'hover:bg-[var(--fs-elevated)]'
+                              }`}
+                            >
+                              <td className="py-1 pr-2 font-bold text-[var(--fs-accent-text)]">
+                                {fp.designator}
+                              </td>
+                              <td className="py-1 pr-2 truncate max-w-[140px]">{fp.compName}</td>
+                              <td className="py-1 pr-2">{fp.packageStyle}</td>
+                              <td className="py-1 pr-2 tabular-nums">{fp.xMm.toFixed(2)}</td>
+                              <td className="py-1 pr-2 tabular-nums">{fp.yMm.toFixed(2)}</td>
+                              <td className="py-1 tabular-nums">{fp.pads.length}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 space-y-2">
+                    <div className="text-xs font-bold text-[var(--fs-text-1)]">
+                      Routed Copper Net Topology ({pcbLayout.nets.length} Nets)
+                    </div>
+                    <div className="max-h-52 overflow-y-auto space-y-1.5">
+                      {pcbLayout.nets.map((net) => {
+                        const netTraces = pcbLayout.traces.filter((t) => t.netName === net.netName);
+                        return (
+                          <div
+                            key={net.netName}
+                            onClick={() =>
+                              setSelectedNetName((prev) =>
+                                prev === net.netName ? null : net.netName
+                              )
+                            }
+                            className={`p-2 rounded border font-mono text-[11px] cursor-pointer ${
+                              selectedNetName === net.netName
+                                ? 'bg-[var(--fs-ok-soft)] border-[var(--fs-ok-border)]'
+                                : 'bg-[var(--fs-surface)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated)]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-[var(--fs-text-1)]">
+                                {net.netName}{' '}
+                                {net.isPowerOrGround && (
+                                  <span className="text-[10px] text-[var(--fs-warn-text)]">
+                                    [PWR/GND]
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[10px] text-[var(--fs-text-2)]">
+                                {net.padIds.length} pads · {netTraces.length} segments
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Bottom Selected Gerber File Inspector */}
+              {(pcbSubMode === 'gerber' || pcbSubMode === 'artwork') && activeGerber && (
+                <div className="rounded-lg border border-[var(--fs-border-strong)] bg-[#080d17] p-3 font-mono text-[11px] text-emerald-300 max-h-40 overflow-y-auto shrink-0">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1.5 mb-1.5 border-b border-slate-800">
+                    <span>
+                      LIVE CAM PREVIEW: {activeGerber.filename} ({activeGerber.layerLabel} ·{' '}
+                      {activeGerber.format})
+                    </span>
+                    <span>{activeGerber.sizeBytes} bytes</span>
+                  </div>
+                  <pre className="whitespace-pre-wrap leading-relaxed">{activeGerber.content}</pre>
                 </div>
               )}
             </div>
@@ -1274,18 +2461,29 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         )}
 
         {/* ===================================================================== */}
-        {/* TAB 4: 2 MHz RK4 SPWM H-BRIDGE INVERTER + DEAD-TIME + LC FILTER       */}
+        {/* TAB 4: SPWM H-BRIDGE INVERTER, DEAD-TIME & LC FILTER LAB (2 MHz RK4)  */}
         {/* ===================================================================== */}
         {activeTab === 'inverter' && invResult && (
           <div
             data-testid="workbench-panel-inverter"
             className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
           >
-            {/* Left Parameter & Assignment Preset Controls */}
-            <div className="w-full lg:w-76 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mb-1.5">
-                  Assignment Quick Presets (dt = 0.5 µs)
+            {/* Left Inverter Parameters & Question Presets */}
+            <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-[var(--fs-text-1)] flex items-center gap-1.5">
+                  <Zap className="w-3.5 h-3.5 text-violet-500" />
+                  <span>1-Phase H-Bridge SPWM Lab</span>
+                </span>
+                <span className="font-mono text-[10px] text-[var(--fs-accent-text)]">
+                  Δt = 0.5 µs (2 MHz)
+                </span>
+              </div>
+
+              {/* Quick Question Scenario Presets */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
+                  Homework / Benchmark Scenarios
                 </div>
                 <div className="grid grid-cols-1 gap-1.5">
                   <button
@@ -1300,9 +2498,9 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     }
                     className="text-left p-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] cursor-pointer"
                   >
-                    <div className="font-semibold">Q1 Ideal Unipolar (td = 0 µs, Load A)</div>
+                    <div className="font-semibold">Q1 Ideal Unipolar SPWM (t_d = 0 µs)</div>
                     <div className="text-[10.5px] text-[var(--fs-text-3)]">
-                      ma = 0.8132 · Vo ≈ 230 Vrms · P ≈ 2000 W
+                      400 V DC → 230 Vrms, 50 Hz, 2 kW Load A (26.45 Ω)
                     </div>
                   </button>
                   <button
@@ -1317,26 +2515,27 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     }
                     className="text-left p-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] cursor-pointer"
                   >
-                    <div className="font-semibold">Q2–Q4 Baseline (td = 2 µs, ma = 0.8132)</div>
+                    <div className="font-semibold">Q2/Q4 With 2.0 µs Blanked Dead-Time</div>
                     <div className="text-[10.5px] text-[var(--fs-text-3)]">
-                      Shows ~14.4 Vrms dead-time drop (Vo ≈ 215.6 Vrms)
+                      Shows ~14.4 Vrms loss &amp; 3rd-harmonic zero-crossing distortion
                     </div>
                   </button>
                   <button
                     type="button"
-                    data-testid="inverter-preset-q3-unfiltered-rl"
+                    data-testid="inverter-preset-q3-rl-unfiltered"
                     onClick={() =>
                       setInvConfig({
                         ...createDefaultInverterSimConfig(),
+                        deadTimeSec: 2e-6,
                         filterEnabled: false,
-                        load: { name: 'Load B (Inductive R-L)', rOhm: 20, lHenry: 0.035 },
+                        load: { name: 'Load B (R=20Ω, L=35mH)', rOhm: 20, lHenry: 0.035 },
                       })
                     }
                     className="text-left p-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] cursor-pointer"
                   >
-                    <div className="font-semibold">Q3 Unfiltered Load B (R=20Ω, L=35mH)</div>
+                    <div className="font-semibold">Q3 Unfiltered R-L Load B (20 Ω + 35 mH)</div>
                     <div className="text-[10.5px] text-[var(--fs-text-3)]">
-                      LC filter bypassed · Inductive load current smoothing
+                      Natural inductive current filtering without LC tank
                     </div>
                   </button>
                   <button
@@ -1482,7 +2681,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </div>
                   <div className="font-mono text-[10.5px]">
                     ΔV_1,rms ≈ (4 / π√2)·ΔV_avg ={' '}
-                    <strong className="text-amber-400">
+                    <strong className="text-[var(--fs-warn-text)]">
                       -{invResult.harmonics.deadTimeDropAnalyticalVrms.toFixed(1)} V_rms
                     </strong>
                   </div>
@@ -1497,9 +2696,11 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
             <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
-                  <div className="text-[10px] text-[var(--fs-text-3)]">Output V_o,rms</div>
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Output V_o,rms
+                  </div>
                   <div
-                    className={`text-base font-bold font-mono tabular-nums ${
+                    className={`mt-0.5 text-lg font-bold font-mono tabular-nums ${
                       invResult.metrics.vOutRms >= 218.5 && invResult.metrics.vOutRms <= 241.5
                         ? 'text-[var(--fs-ok-text)]'
                         : 'text-[var(--fs-warn-text)]'
@@ -1513,8 +2714,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 </div>
 
                 <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
-                  <div className="text-[10px] text-[var(--fs-text-3)]">Load Current I_o</div>
-                  <div className="text-base font-bold font-mono tabular-nums">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Load Current I_o
+                  </div>
+                  <div className="mt-0.5 text-lg font-bold font-mono tabular-nums">
                     {invResult.metrics.iLoadRms.toFixed(2)} A_rms
                   </div>
                   <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
@@ -1523,8 +2726,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 </div>
 
                 <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
-                  <div className="text-[10px] text-[var(--fs-text-3)]">Active Power P</div>
-                  <div className="text-base font-bold font-mono tabular-nums text-[var(--fs-accent-text)]">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Active Power P
+                  </div>
+                  <div className="mt-0.5 text-lg font-bold font-mono tabular-nums text-[var(--fs-accent-text)]">
                     {invResult.metrics.pActiveW.toFixed(1)} W
                   </div>
                   <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
@@ -1533,8 +2738,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 </div>
 
                 <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
-                  <div className="text-[10px] text-[var(--fs-text-3)]">3rd Harmonic V_3/V_1</div>
-                  <div className="text-base font-bold font-mono tabular-nums">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    3rd Harmonic V_3/V_1
+                  </div>
+                  <div className="mt-0.5 text-lg font-bold font-mono tabular-nums">
                     {invResult.harmonics.v3ToV1Pct}%
                   </div>
                   <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
@@ -1543,8 +2750,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 </div>
 
                 <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2.5">
-                  <div className="text-[10px] text-[var(--fs-text-3)]">Voltage THD</div>
-                  <div className="text-base font-bold font-mono tabular-nums">
+                  <div className="text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Voltage THD
+                  </div>
+                  <div className="mt-0.5 text-lg font-bold font-mono tabular-nums">
                     {invResult.harmonics.thdPct}%
                   </div>
                   <div className="text-[10px] font-mono text-[var(--fs-text-3)]">
@@ -1575,7 +2784,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       }}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
                     >
-                      <Download className="w-3 h-3 text-sky-400" />
+                      <Download className="w-3 h-3 text-sky-500" />
                       <span>SVG</span>
                     </button>
                     <button
@@ -1593,7 +2802,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       }}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
                     >
-                      <Download className="w-3 h-3 text-emerald-400" />
+                      <Download className="w-3 h-3 text-emerald-500" />
                       <span>PNG</span>
                     </button>
                   </div>
@@ -1623,7 +2832,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       }}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
                     >
-                      <Download className="w-3 h-3 text-sky-400" />
+                      <Download className="w-3 h-3 text-sky-500" />
                       <span>SVG</span>
                     </button>
                     <button
@@ -1641,7 +2850,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       }}
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10.5px] font-semibold cursor-pointer"
                     >
-                      <Download className="w-3 h-3 text-emerald-400" />
+                      <Download className="w-3 h-3 text-emerald-500" />
                       <span>PNG</span>
                     </button>
                   </div>
@@ -1651,234 +2860,808 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
             </div>
           </div>
         )}
+
+        {/* ===================================================================== */}
+        {/* TAB 5: VALIDATION & ERC LAB (SKiDL ERC + COVERAGE + REF BENCHMARKS)  */}
+        {/* ===================================================================== */}
+        {activeTab === 'validation' && ercReport && coverageReport && referenceSuiteResult && (
+          <div
+            data-testid="validation-lab-panel"
+            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+          >
+            {/* Left Audit Summary Sidebar */}
+            <div className="w-full lg:w-76 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
+              <div className="space-y-1">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
+                  Engineering Validation Summary
+                </div>
+                <p className="text-[11px] text-[var(--fs-text-2)] leading-relaxed">
+                  Audits active schematic wiring, MCU 3.3 V safety margins, model fidelity boundaries,
+                  and executes 7 live solver benchmarks against closed-form analytical truth.
+                </p>
+              </div>
+
+              {/* Clean unboxed telemetry lines */}
+              <div className="border-t border-[var(--fs-border)] pt-2.5 space-y-2 font-mono tabular-nums text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--fs-text-3)]">Electrical ERC:</span>
+                  <span
+                    data-testid="validation-erc-summary"
+                    className={`inline-flex items-center gap-1 font-semibold ${
+                      ercReport.passed ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-err-text)]'
+                    }`}
+                  >
+                    {ercReport.passed ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {ercReport.errorCount} err · {ercReport.warningCount} warn · {ercReport.netCount} nets
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--fs-text-3)]">Model Coverage:</span>
+                  <span className="font-semibold text-[var(--fs-text-1)]">
+                    {coverageReport.coveragePct}% ({coverageReport.exactCount} exact ·{' '}
+                    {coverageReport.behavioralCount} approx · {coverageReport.unverifiedCount} unverified)
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[var(--fs-text-3)]">Reference Suite:</span>
+                  <span
+                    data-testid="validation-suite-summary"
+                    className={`font-semibold ${
+                      referenceSuiteResult.allPassed
+                        ? 'text-[var(--fs-ok-text)]'
+                        : 'text-[var(--fs-err-text)]'
+                    }`}
+                  >
+                    {referenceSuiteResult.passedCount}/{referenceSuiteResult.totalCount} PASS (
+                    {referenceSuiteResult.durationMs} ms)
+                  </span>
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="border-t border-[var(--fs-border)] pt-2.5 space-y-2">
+                <button
+                  type="button"
+                  data-testid="validation-run-suite-btn"
+                  onClick={() => {
+                    setSuiteRunSeed((s) => s + 1);
+                    onStatus?.('Executed all 7 live solver reference benchmarks');
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold text-xs cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-teal-500" />
+                  <span>Re-Run Reference Benchmark Suite</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="validation-load-esp32-btn"
+                  onClick={() => handleLoadQuickPreset('esp32_cosim')}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)] hover:opacity-90 font-semibold text-xs cursor-pointer"
+                >
+                  <Cpu className="w-3.5 h-3.5" />
+                  <span>Load ESP32 PWM + MOSFET Motor Preset</span>
+                </button>
+              </div>
+
+              {/* Architectural Lineage Note */}
+              <div className="border-t border-[var(--fs-border)] pt-2.5 space-y-1 text-[10.5px] text-[var(--fs-text-3)] leading-relaxed">
+                <div className="font-semibold text-[var(--fs-text-2)]">Validation Architecture</div>
+                <div>• RSpice: Analytical reference tolerance harness</div>
+                <div>• SKiDL: Electrical Rule Check (ERC) matrix</div>
+                <div>• python-kicad: Strict lib_id fidelity mapping</div>
+                <div>• MCUSim: ESP32 GPIO → MOSFET → Motor loop</div>
+              </div>
+            </div>
+
+            {/* Right Main Validation Workspace */}
+            <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
+              {/* Section 1: SKiDL-Style Electrical Rule Check (ERC) Diagnostics */}
+              <div
+                data-testid="validation-erc-diagnostics-card"
+                className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold">
+                    SKiDL Electrical Rule Check (ERC) — Active Schematic ({activeCircuitTitle})
+                  </div>
+                  <div className="font-mono text-[11px] tabular-nums text-[var(--fs-text-2)]">
+                    {ercReport.passed
+                      ? '0 errors · All electrical & MCU safety rules satisfied'
+                      : `${ercReport.errorCount} error(s) · ${ercReport.warningCount} warning(s)`}
+                  </div>
+                </div>
+
+                {ercReport.diagnostics.length === 0 ? (
+                  <div className="text-xs text-[var(--fs-text-2)] font-mono py-2">
+                    No electrical rule violations or warnings detected on the current schematic.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-[var(--fs-border)] border-t border-[var(--fs-border)]">
+                    {ercReport.diagnostics.map((diag: ErcDiagnostic) => (
+                      <div
+                        key={diag.id}
+                        data-testid={`erc-row-${diag.id}`}
+                        className="py-2 flex flex-col sm:flex-row sm:items-start justify-between gap-2 text-xs"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 font-mono">
+                            <span
+                              className={`font-bold ${
+                                diag.severity === 'error'
+                                  ? 'text-[var(--fs-err-text)]'
+                                  : diag.severity === 'warning'
+                                    ? 'text-[var(--fs-warn-text)]'
+                                    : 'text-[var(--fs-accent-text)]'
+                              }`}
+                            >
+                              {diag.severity === 'error'
+                                ? '✖ ERROR'
+                                : diag.severity === 'warning'
+                                  ? '▲ WARN'
+                                  : '● INFO'}
+                            </span>
+                            <span className="text-[var(--fs-text-3)]">[{diag.code}]</span>
+                            <span className="font-sans font-semibold text-[var(--fs-text-1)]">
+                              Net: {diag.netName}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[var(--fs-text-2)]">{diag.message}</div>
+                          <div className="text-[10.5px] text-[var(--fs-text-3)]">
+                            Fix: {diag.fixHint}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Section 2: Honest Model Fidelity & Coverage Report */}
+              <div
+                data-testid="validation-coverage-card"
+                className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold">
+                    Model Coverage &amp; Fidelity Boundary Report ({coverageReport.entries.length}{' '}
+                    Components)
+                  </div>
+                  <div className="font-mono text-[11px] tabular-nums text-[var(--fs-text-2)]">
+                    {coverageReport.exactCount} Exact Solver · {coverageReport.behavioralCount}{' '}
+                    Behavioral Approx · {coverageReport.unverifiedCount} Unverified Placeholder
+                  </div>
+                </div>
+
+                {coverageReport.entries.length === 0 ? (
+                  <div className="text-xs text-[var(--fs-text-3)] font-mono py-1">
+                    Canvas is empty — place components or import a KiCad schematic to audit model fidelity.
+                  </div>
+                ) : (
+                  <div className="max-h-40 overflow-y-auto border-t border-[var(--fs-border)]">
+                    <table className="w-full text-left border-collapse font-mono text-[11px]">
+                      <thead>
+                        <tr className="border-b border-[var(--fs-border)] text-[var(--fs-text-3)]">
+                          <th className="py-1 pr-2">Component</th>
+                          <th className="py-1 pr-2">Catalog Type</th>
+                          <th className="py-1 pr-2">Fidelity Class</th>
+                          <th className="py-1">Modeled Capabilities &amp; Boundary Note</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[var(--fs-border)]">
+                        {coverageReport.entries.map((entry) => (
+                          <tr key={entry.compId}>
+                            <td className="py-1 pr-2 font-semibold text-[var(--fs-text-1)]">
+                              {entry.name}
+                            </td>
+                            <td className="py-1 pr-2 text-[var(--fs-text-2)]">{entry.type}</td>
+                            <td
+                              className={`py-1 pr-2 font-semibold ${
+                                entry.fidelity === 'exact_solver'
+                                  ? 'text-[var(--fs-ok-text)]'
+                                  : entry.fidelity === 'behavioral'
+                                    ? 'text-[var(--fs-warn-text)]'
+                                    : 'text-[var(--fs-err-text)]'
+                              }`}
+                            >
+                              {entry.fidelity === 'exact_solver'
+                                ? '● Exact Solver'
+                                : entry.fidelity === 'behavioral'
+                                  ? '▲ Behavioral'
+                                  : '✖ Unverified'}
+                            </td>
+                            <td className="py-1 text-[var(--fs-text-2)] font-sans">
+                              {entry.modeledCapabilities} — {entry.limitations}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Section 3: RSpice-Style Reference Solver Validation Suite */}
+              <div
+                data-testid="validation-reference-suite-card"
+                className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-bold">
+                    Live Reference Solver Regression Suite (RSpice / ngspice Analytical Truth Comparison)
+                  </div>
+                  <div className="font-mono text-[11px] tabular-nums text-[var(--fs-ok-text)] font-semibold">
+                    {referenceSuiteResult.passedCount}/{referenceSuiteResult.totalCount} Benchmarks Passing
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto border-t border-[var(--fs-border)]">
+                  <table className="w-full text-left border-collapse font-mono text-[11px]">
+                    <thead>
+                      <tr className="border-b border-[var(--fs-border)] text-[var(--fs-text-3)]">
+                        <th className="py-1.5 pr-2">Status</th>
+                        <th className="py-1.5 pr-2">Domain</th>
+                        <th className="py-1.5 pr-2">Benchmark Case</th>
+                        <th className="py-1.5 pr-2">Analytical Reference</th>
+                        <th className="py-1.5 pr-2">Live Solver Output</th>
+                        <th className="py-1.5">Error / Tol</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--fs-border)]">
+                      {referenceSuiteResult.benchmarks.map((bench: ReferenceBenchmarkResult) => (
+                        <tr
+                          key={bench.id}
+                          data-testid={`benchmark-row-${bench.id}`}
+                          onClick={() => setSelectedBenchmarkId(bench.id)}
+                          className={`cursor-pointer transition-colors ${
+                            selectedBenchmarkId === bench.id
+                              ? 'bg-[var(--fs-surface-alt)]'
+                              : 'hover:bg-[var(--fs-surface-alt)]/50'
+                          }`}
+                        >
+                          <td
+                            className={`py-1.5 pr-2 font-bold ${
+                              bench.passed
+                                ? 'text-[var(--fs-ok-text)]'
+                                : 'text-[var(--fs-err-text)]'
+                            }`}
+                          >
+                            {bench.passed ? '● PASS' : '✖ FAIL'}
+                          </td>
+                          <td className="py-1.5 pr-2 text-[var(--fs-text-2)]">{bench.domain}</td>
+                          <td className="py-1.5 pr-2 font-sans font-semibold text-[var(--fs-text-1)]">
+                            {bench.title}
+                          </td>
+                          <td className="py-1.5 pr-2 tabular-nums text-[var(--fs-text-2)]">
+                            {bench.expectedLabel}
+                          </td>
+                          <td className="py-1.5 pr-2 tabular-nums font-semibold text-[var(--fs-text-1)]">
+                            {bench.measuredLabel}
+                          </td>
+                          <td className="py-1.5 tabular-nums text-[var(--fs-text-2)]">
+                            {bench.errorPct.toFixed(2)}% (≤{bench.tolerancePct}%)
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Selected Benchmark Formula & Summary */}
+                {(() => {
+                  const activeBench =
+                    referenceSuiteResult.benchmarks.find(
+                      (b: ReferenceBenchmarkResult) => b.id === selectedBenchmarkId
+                    ) ?? referenceSuiteResult.benchmarks[0];
+                  if (!activeBench) return null;
+                  return (
+                    <div className="pt-2 border-t border-[var(--fs-border)] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                      <div className="font-mono text-[var(--fs-accent-text)]">
+                        Reference Standard: {activeBench.referenceStandard}
+                      </div>
+                      <div className="text-[var(--fs-text-2)]">{activeBench.notes}</div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 };
 
-/* ============================================================================
- * SVG Sub-Components for SPICE Bode/Curve Plot, Monte Carlo & Ultiboard PCB
- * ============================================================================ */
+// ============================================================================
+// SVG SUB-COMPONENTS: SPICE BODE / CURVE TRACER, MONTE CARLO & ULTIBOARD PCB
+// ============================================================================
 
 const SpiceSweepSvgGraph: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
-  result: ReturnType<typeof runSpiceParameterSweep>;
-  showRfS11: boolean;
-}> = ({ svgRef, result, showRfS11 }) => {
-  const width = 720;
-  const height = 270;
-  const padL = 52;
-  const padR = 46;
-  const padT = 18;
-  const padB = 32;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  svgRef: React.RefObject<SVGSVGElement | null>;
+  result: SpiceSweepResult;
+  selectedTraceIdx: number;
+  secondaryView: 'phase' | 's11' | 'vswr';
+}> = ({ svgRef, result, selectedTraceIdx, secondaryView }) => {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const allPts = result.traces.flatMap((t) => t.points);
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const pt of allPts) {
-    const val = showRfS11 ? pt.s11Db : pt.yPrimary;
-    if (val < minY) minY = val;
-    if (val > maxY) maxY = val;
-  }
-  if (!Number.isFinite(minY) || !Number.isFinite(maxY)) {
-    minY = -40;
-    maxY = 20;
-  }
-  if (Math.abs(maxY - minY) < 1e-3) {
-    minY -= 5;
-    maxY += 5;
-  }
-  const ySpan = maxY - minY;
+  const W = 880;
+  const H = 430;
+  const padL = 64;
+  const padR = 64;
+  const padT = 32;
+  const padB = 46;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
 
-  const firstTracePts = result.traces[0]?.points ?? [];
-  const xMin = firstTracePts[0]?.x ?? 1;
-  const xMax = firstTracePts[firstTracePts.length - 1]?.x ?? 100;
+  const allPoints = result.traces.flatMap((t) => t.points);
+  if (allPoints.length === 0) return null;
+
+  const xValues = allPoints.map((p) => p.x);
+  const xMin = Math.min(...xValues);
+  const xMax = Math.max(...xValues);
+
+  const yValues = allPoints.map((p) => p.yPrimary);
+  const rawYMin = Math.min(...yValues);
+  const rawYMax = Math.max(...yValues);
+  const ySpan = Math.max(1e-3, rawYMax - rawYMin);
+  const yMin = rawYMin - ySpan * 0.08;
+  const yMax = rawYMax + ySpan * 0.1;
 
   const mapX = (x: number): number => {
     if (result.xAxisLogScale) {
       const lMin = Math.log10(Math.max(1e-3, xMin));
-      const lMax = Math.log10(Math.max(1e-2, xMax));
-      const t = (Math.log10(Math.max(1e-3, x)) - lMin) / Math.max(1e-6, lMax - lMin);
-      return padL + t * plotW;
+      const lMax = Math.log10(Math.max(1, xMax));
+      const ratio = (Math.log10(Math.max(1e-3, x)) - lMin) / Math.max(1e-6, lMax - lMin);
+      return padL + ratio * plotW;
     }
-    const t = (x - xMin) / Math.max(1e-6, xMax - xMin);
-    return padL + t * plotW;
+    const ratio = (x - xMin) / Math.max(1e-6, xMax - xMin);
+    return padL + ratio * plotW;
   };
 
-  const mapY = (y: number): number => {
-    const t = (y - minY) / Math.max(1e-6, ySpan);
-    return padT + plotH - t * plotH;
+  const mapYPrimary = (y: number): number => {
+    const ratio = (y - yMin) / Math.max(1e-6, yMax - yMin);
+    return padT + plotH - ratio * plotH;
   };
+
+  const secMin = secondaryView === 'phase' ? -180 : secondaryView === 's11' ? -40 : 1;
+  const secMax = secondaryView === 'phase' ? 90 : secondaryView === 's11' ? 0 : 10;
+  const mapYSecondary = (ySec: number): number => {
+    const clamped = Math.max(secMin, Math.min(secMax, ySec));
+    const ratio = (clamped - secMin) / Math.max(1e-6, secMax - secMin);
+    return padT + plotH - ratio * plotH;
+  };
+
+  const activeTrace = result.traces[selectedTraceIdx] ?? result.traces[0];
+  const sampleCount = activeTrace?.points.length ?? 0;
+  const hoveredPoint =
+    hoverIdx !== null && activeTrace && activeTrace.points[hoverIdx]
+      ? activeTrace.points[hoverIdx]
+      : null;
 
   return (
     <svg
       ref={svgRef}
       data-testid="spice-sweep-svg-graph"
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full h-64 rounded-lg border border-slate-800 bg-[#070c15]"
+      viewBox={`0 0 ${W} ${H}`}
+      className="w-full h-full select-none"
+      onMouseMove={(e) => {
+        if (sampleCount === 0) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W;
+        const ratio = Math.max(0, Math.min(1, (relX - padL) / plotW));
+        setHoverIdx(Math.min(sampleCount - 1, Math.max(0, Math.round(ratio * (sampleCount - 1)))));
+      }}
+      onMouseLeave={() => setHoverIdx(null)}
     >
-      {/* Horizontal grid lines */}
-      {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
-        const y = padT + frac * plotH;
-        const val = maxY - frac * ySpan;
+      <rect x={0} y={0} width={W} height={H} fill="#070c15" rx={8} />
+      <rect
+        x={padL}
+        y={padT}
+        width={plotW}
+        height={plotH}
+        fill="#0b1322"
+        stroke="#1e293b"
+        strokeWidth={1}
+      />
+
+      {/* Horizontal Grid Lines & Primary Y Axis Labels */}
+      {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+        const yVal = yMin + t * (yMax - yMin);
+        const yPx = padT + plotH - t * plotH;
+        const secVal = secMin + t * (secMax - secMin);
         return (
-          <g key={idx}>
+          <g key={t}>
             <line
               x1={padL}
-              y1={y}
+              y1={yPx}
               x2={padL + plotW}
-              y2={y}
+              y2={yPx}
               stroke="#1e293b"
               strokeDasharray="3 3"
             />
             <text
-              x={padL - 6}
-              y={y + 3}
+              x={padL - 8}
+              y={yPx + 4}
               textAnchor="end"
               fill="#94a3b8"
-              fontSize="10"
+              fontSize={10}
               fontFamily="monospace"
             >
-              {val.toFixed(1)}
+              {yVal.toFixed(1)}
             </text>
+            {result.config.mode === 'ac_rf' && (
+              <text
+                x={padL + plotW + 8}
+                y={yPx + 4}
+                textAnchor="start"
+                fill="#64748b"
+                fontSize={10}
+                fontFamily="monospace"
+              >
+                {secVal.toFixed(0)}
+                {secondaryView === 'phase' ? '°' : secondaryView === 's11' ? 'dB' : ':1'}
+              </text>
+            )}
           </g>
         );
       })}
 
-      {/* Vertical grid lines */}
-      {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
-        const x = padL + frac * plotW;
-        const rawX = result.xAxisLogScale
-          ? Math.pow(
-              10,
-              Math.log10(Math.max(1, xMin)) +
-                frac * (Math.log10(Math.max(10, xMax)) - Math.log10(Math.max(1, xMin)))
-            )
-          : xMin + frac * (xMax - xMin);
+      {/* Vertical Grid Lines & X Axis Labels */}
+      {[0, 0.2, 0.4, 0.6, 0.8, 1].map((t) => {
+        const xPx = padL + t * plotW;
+        let xVal = xMin + t * (xMax - xMin);
+        if (result.xAxisLogScale) {
+          const lMin = Math.log10(Math.max(1e-3, xMin));
+          const lMax = Math.log10(Math.max(1, xMax));
+          xVal = Math.pow(10, lMin + t * (lMax - lMin));
+        }
         return (
-          <g key={idx}>
+          <g key={t}>
             <line
-              x1={x}
+              x1={xPx}
               y1={padT}
-              x2={x}
+              x2={xPx}
               y2={padT + plotH}
               stroke="#1e293b"
               strokeDasharray="3 3"
             />
             <text
-              x={x}
-              y={height - 10}
+              x={xPx}
+              y={padT + plotH + 16}
               textAnchor="middle"
               fill="#94a3b8"
-              fontSize="10"
+              fontSize={10}
               fontFamily="monospace"
             >
-              {result.xAxisLogScale ? `${formatFreqLabel(rawX)}Hz` : `${rawX.toFixed(1)}V`}
+              {result.xAxisLogScale ? formatFreq(xVal) : `${xVal.toFixed(1)} V`}
             </text>
           </g>
         );
       })}
 
-      {/* Primary family curves */}
-      {result.traces.map((tr) => {
-        const pts = tr.points
-          .map((pt) => `${mapX(pt.x).toFixed(1)},${mapY(showRfS11 ? pt.s11Db : pt.yPrimary).toFixed(1)}`)
+      {/* Secondary Bode Phase (°) / RF S11 / VSWR Dashed Curves for ALL Stepped Traces */}
+      {result.config.mode === 'ac_rf' &&
+        result.traces.map((trace, idx) => {
+          const isSelected = idx === selectedTraceIdx;
+          const secPolyline = trace.points
+            .map((p) => {
+              const val =
+                secondaryView === 'phase'
+                  ? p.ySecondary
+                  : secondaryView === 's11'
+                    ? p.s11Db
+                    : p.vswr;
+              return `${mapX(p.x).toFixed(1)},${mapYSecondary(val).toFixed(1)}`;
+            })
+            .join(' ');
+          return (
+            <polyline
+              key={`${trace.id}_sec`}
+              data-testid={`spice-phase-trace-${idx}`}
+              fill="none"
+              stroke={trace.color}
+              strokeWidth={isSelected ? 1.8 : 1.1}
+              strokeDasharray="5 4"
+              opacity={isSelected ? 0.85 : 0.35}
+              points={secPolyline}
+            />
+          );
+        })}
+
+      {/* Primary Multi-Trace Family Curves (Solid) */}
+      {result.traces.map((trace, idx) => {
+        const isSelected = idx === selectedTraceIdx;
+        const pts = trace.points
+          .map((p) => `${mapX(p.x).toFixed(1)},${mapYPrimary(p.yPrimary).toFixed(1)}`)
           .join(' ');
         return (
-          <polyline
-            key={tr.id}
-            fill="none"
-            stroke={tr.color}
-            strokeWidth={2.2}
-            points={pts}
-          />
+          <g key={trace.id}>
+            <polyline
+              fill="none"
+              stroke={trace.color}
+              strokeWidth={isSelected ? 2.8 : 1.5}
+              opacity={isSelected ? 1 : 0.65}
+              points={pts}
+            />
+          </g>
         );
       })}
+
+      {/* Interactive Crosshair Inspection Overlay */}
+      {hoveredPoint && hoverIdx !== null && (
+        <g>
+          <line
+            x1={mapX(hoveredPoint.x)}
+            y1={padT}
+            x2={mapX(hoveredPoint.x)}
+            y2={padT + plotH}
+            stroke="#38bdf8"
+            strokeWidth={1.2}
+            strokeDasharray="3 3"
+          />
+          {result.traces.map((tr) => {
+            const pt = tr.points[hoverIdx];
+            if (!pt) return null;
+            return (
+              <circle
+                key={tr.id}
+                cx={mapX(pt.x)}
+                cy={mapYPrimary(pt.yPrimary)}
+                r={3.5}
+                fill={tr.color}
+                stroke="#070c15"
+                strokeWidth={1.2}
+              />
+            );
+          })}
+          <rect
+            x={padL + 10}
+            y={padT + 8}
+            width={255}
+            height={22}
+            rx={4}
+            fill="#070c15"
+            fillOpacity={0.9}
+            stroke="#334155"
+          />
+          <text
+            x={padL + 18}
+            y={padT + 22}
+            fill="#e2e8f0"
+            fontSize={10}
+            fontFamily="monospace"
+            fontWeight="bold"
+          >
+            Cursor:{' '}
+            {result.xAxisLogScale
+              ? formatFreq(hoveredPoint.x)
+              : `${hoveredPoint.x.toFixed(2)} V`}{' '}
+            → {hoveredPoint.yPrimary.toFixed(2)} {result.primaryYUnit}
+          </text>
+        </g>
+      )}
+
+      {/* Axis Titles */}
+      <text
+        x={padL}
+        y={18}
+        fill="#e2e8f0"
+        fontSize={11}
+        fontWeight="bold"
+        fontFamily="monospace"
+      >
+        {result.primaryYLabel} ({result.primaryYUnit}) — Solid
+      </text>
+      {result.config.mode === 'ac_rf' && (
+        <text
+          x={padL + plotW}
+          y={18}
+          textAnchor="end"
+          fill="#38bdf8"
+          fontSize={11}
+          fontFamily="monospace"
+        >
+          Dashed:{' '}
+          {secondaryView === 'phase'
+            ? 'Bode Phase (°)'
+            : secondaryView === 's11'
+              ? 'RF Return Loss S11 (dB)'
+              : 'RF VSWR'}
+        </text>
+      )}
+      <text
+        x={padL + plotW / 2}
+        y={H - 8}
+        textAnchor="middle"
+        fill="#cbd5e1"
+        fontSize={11}
+        fontFamily="monospace"
+      >
+        {result.xAxisLabel}
+      </text>
     </svg>
   );
 };
 
 const MonteCarloEnvelopeSvg: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
-  result: ReturnType<typeof runMonteCarloAnalysis>;
+  svgRef: React.RefObject<SVGSVGElement | null>;
+  result: MonteCarloResult;
 }> = ({ svgRef, result }) => {
-  const width = 460;
-  const height = 210;
-  const pad = 28;
-  const plotW = width - pad * 2;
-  const plotH = height - pad * 2;
+  const W = 540;
+  const H = 340;
+  const padL = 52;
+  const padR = 24;
+  const padT = 24;
+  const padB = 42;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
 
   const env = result.envelope;
-  let minY = Infinity;
-  let maxY = -Infinity;
-  for (const pt of env) {
-    if (pt.minY < minY) minY = pt.minY;
-    if (pt.maxY > maxY) maxY = pt.maxY;
-  }
-  if (!Number.isFinite(minY) || !Number.isFinite(maxY) || Math.abs(maxY - minY) < 1e-3) {
-    minY = -20;
-    maxY = 20;
-  }
+  if (env.length === 0) return null;
 
-  const mapX = (idx: number) => pad + (idx / Math.max(1, env.length - 1)) * plotW;
-  const mapY = (y: number) => pad + plotH - ((y - minY) / (maxY - minY)) * plotH;
+  const isLog = result.config.analysisMode === 'ac_rf';
+  const xMin = env[0].x;
+  const xMax = env[env.length - 1].x;
 
-  const upperPts = env.map((pt, idx) => `${mapX(idx).toFixed(1)},${mapY(pt.maxY).toFixed(1)}`);
-  const lowerPts = [...env]
+  const allY = env.flatMap((e) => [e.minY, e.maxY]);
+  const yMin = Math.min(...allY) - 2;
+  const yMax = Math.max(...allY) + 2;
+
+  const mapX = (x: number): number => {
+    if (isLog) {
+      const lMin = Math.log10(Math.max(1e-3, xMin));
+      const lMax = Math.log10(Math.max(1, xMax));
+      return padL + ((Math.log10(Math.max(1e-3, x)) - lMin) / Math.max(1e-6, lMax - lMin)) * plotW;
+    }
+    return padL + ((x - xMin) / Math.max(1e-6, xMax - xMin)) * plotW;
+  };
+
+  const mapY = (y: number): number =>
+    padT + plotH - ((y - yMin) / Math.max(1e-6, yMax - yMin)) * plotH;
+
+  // Build closed polygon for min..max envelope band
+  const upperMinMax = env.map((e) => `${mapX(e.x).toFixed(1)},${mapY(e.maxY).toFixed(1)}`);
+  const lowerMinMax = [...env]
     .reverse()
-    .map((pt, rIdx) => {
-      const idx = env.length - 1 - rIdx;
-      return `${mapX(idx).toFixed(1)},${mapY(pt.minY).toFixed(1)}`;
-    });
-  const polygonPoints = [...upperPts, ...lowerPts].join(' ');
-  const nominalPoints = env
-    .map((pt, idx) => `${mapX(idx).toFixed(1)},${mapY(pt.nominalY).toFixed(1)}`)
-    .join(' ');
+    .map((e) => `${mapX(e.x).toFixed(1)},${mapY(e.minY).toFixed(1)}`);
+  const minMaxPolygon = [...upperMinMax, ...lowerMinMax].join(' ');
+
+  // Build closed polygon for ±1 sigma band
+  const upperSigma = env.map(
+    (e) => `${mapX(e.x).toFixed(1)},${mapY(e.plusOneSigmaY).toFixed(1)}`
+  );
+  const lowerSigma = [...env]
+    .reverse()
+    .map((e) => `${mapX(e.x).toFixed(1)},${mapY(e.minusOneSigmaY).toFixed(1)}`);
+  const sigmaPolygon = [...upperSigma, ...lowerSigma].join(' ');
+
+  const meanLine = env.map((e) => `${mapX(e.x).toFixed(1)},${mapY(e.meanY).toFixed(1)}`).join(' ');
 
   return (
     <svg
       ref={svgRef}
       data-testid="monte-carlo-envelope-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full flex-1 rounded border border-slate-800 bg-[#070c15]"
+      viewBox={`0 0 ${W} ${H}`}
+      className="w-full h-full select-none"
     >
-      <polygon points={polygonPoints} fill="rgba(56, 189, 248, 0.22)" stroke="#0284c7" strokeWidth="1" />
-      <polyline fill="none" stroke="#34d399" strokeWidth="2.2" points={nominalPoints} />
-      <text x={pad + 6} y={pad + 12} fill="#38bdf8" fontSize="10" fontFamily="monospace">
-        Shaded: Min/Max Tolerance Envelope · Green: Nominal Design
+      <rect x={0} y={0} width={W} height={H} fill="#070c15" rx={8} />
+      <rect
+        x={padL}
+        y={padT}
+        width={plotW}
+        height={plotH}
+        fill="#0b1322"
+        stroke="#1e293b"
+        strokeWidth={1}
+      />
+
+      {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+        const yVal = yMin + t * (yMax - yMin);
+        const yPx = padT + plotH - t * plotH;
+        return (
+          <g key={t}>
+            <line
+              x1={padL}
+              y1={yPx}
+              x2={padL + plotW}
+              y2={yPx}
+              stroke="#1e293b"
+              strokeDasharray="3 3"
+            />
+            <text
+              x={padL - 6}
+              y={yPx + 3}
+              textAnchor="end"
+              fill="#94a3b8"
+              fontSize={9.5}
+              fontFamily="monospace"
+            >
+              {yVal.toFixed(1)}
+            </text>
+          </g>
+        );
+      })}
+
+      {/* Extreme Min/Max Envelope Band */}
+      <polygon points={minMaxPolygon} fill="#f59e0b" fillOpacity={0.18} />
+      {/* ±1 Sigma Standard Deviation Band */}
+      <polygon points={sigmaPolygon} fill="#38bdf8" fillOpacity={0.28} />
+      {/* Mean Response Curve */}
+      <polyline fill="none" stroke="#38bdf8" strokeWidth={2.4} points={meanLine} />
+
+      <text x={padL + 8} y={padT + 16} fill="#f59e0b" fontSize={10} fontFamily="monospace">
+        ■ Extreme Min/Max Band (N={result.config.runs})
+      </text>
+      <text x={padL + 8} y={padT + 30} fill="#38bdf8" fontSize={10} fontFamily="monospace">
+        ■ ±1σ Dispersion &amp; Mean Response
+      </text>
+      <text
+        x={padL + plotW / 2}
+        y={H - 10}
+        textAnchor="middle"
+        fill="#cbd5e1"
+        fontSize={10}
+        fontFamily="monospace"
+      >
+        {isLog ? 'Frequency Sweep (Hz)' : 'Input Voltage Vin (V)'}
       </text>
     </svg>
   );
 };
 
 const MonteCarloHistogramSvg: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
-  result: ReturnType<typeof runMonteCarloAnalysis>;
+  svgRef: React.RefObject<SVGSVGElement | null>;
+  result: MonteCarloResult;
 }> = ({ svgRef, result }) => {
-  const width = 460;
-  const height = 210;
-  const padL = 32;
-  const padR = 16;
-  const padT = 18;
-  const padB = 28;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  const W = 540;
+  const H = 340;
+  const padL = 48;
+  const padR = 24;
+  const padT = 24;
+  const padB = 46;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
 
   const bins = result.histogram;
+  if (bins.length === 0) return null;
+
   const maxCount = Math.max(1, ...bins.map((b) => b.count));
-  const barW = plotW / Math.max(1, bins.length);
+  const barW = plotW / bins.length;
+
+  const minX = bins[0].binStart;
+  const maxX = bins[bins.length - 1].binEnd;
+  const mapX = (val: number) =>
+    padL + ((val - minX) / Math.max(1e-6, maxX - minX)) * plotW;
+
+  const lslPx = Math.max(padL, Math.min(padL + plotW, mapX(result.lowerSpecLimit)));
+  const uslPx = Math.max(padL, Math.min(padL + plotW, mapX(result.upperSpecLimit)));
 
   return (
     <svg
       ref={svgRef}
       data-testid="monte-carlo-histogram-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full flex-1 rounded border border-slate-800 bg-[#070c15]"
+      viewBox={`0 0 ${W} ${H}`}
+      className="w-full h-full select-none"
     >
+      <rect x={0} y={0} width={W} height={H} fill="#070c15" rx={8} />
+      <rect
+        x={padL}
+        y={padT}
+        width={plotW}
+        height={plotH}
+        fill="#0b1322"
+        stroke="#1e293b"
+        strokeWidth={1}
+      />
+
       {bins.map((bin, idx) => {
-        const h = (bin.count / maxCount) * (plotH - 12);
+        const h = (bin.count / maxCount) * (plotH - 20);
         const x = padL + idx * barW + 3;
         const y = padT + plotH - h;
         return (
@@ -1887,87 +3670,176 @@ const MonteCarloHistogramSvg: React.FC<{
               x={x}
               y={y}
               width={Math.max(4, barW - 6)}
-              height={Math.max(2, h)}
+              height={h}
               rx={2}
-              fill={bin.withinSpec ? '#10b981' : '#f43f5e'}
-              opacity={0.85}
+              fill={bin.withinSpec ? '#10b981' : '#ef4444'}
+              fillOpacity={0.82}
             />
             {bin.count > 0 && (
               <text
-                x={x + (barW - 6) / 2}
+                x={x + Math.max(4, barW - 6) / 2}
                 y={y - 4}
                 textAnchor="middle"
                 fill="#cbd5e1"
-                fontSize="9"
+                fontSize={9.5}
                 fontFamily="monospace"
               >
                 {bin.count}
               </text>
             )}
-            {idx % 2 === 0 && (
-              <text
-                x={x + (barW - 6) / 2}
-                y={height - 10}
-                textAnchor="middle"
-                fill="#94a3b8"
-                fontSize="9"
-                fontFamily="monospace"
-              >
-                {bin.binCenter}
-              </text>
-            )}
           </g>
         );
       })}
+
+      {/* LSL & USL Spec Limit Lines */}
+      <line
+        x1={lslPx}
+        y1={padT}
+        x2={lslPx}
+        y2={padT + plotH}
+        stroke="#f43f5e"
+        strokeWidth={1.6}
+        strokeDasharray="4 3"
+      />
+      <text x={lslPx + 4} y={padT + 14} fill="#f43f5e" fontSize={9.5} fontFamily="monospace">
+        LSL
+      </text>
+
+      <line
+        x1={uslPx}
+        y1={padT}
+        x2={uslPx}
+        y2={padT + plotH}
+        stroke="#f43f5e"
+        strokeWidth={1.6}
+        strokeDasharray="4 3"
+      />
+      <text
+        x={uslPx - 4}
+        y={padT + 14}
+        textAnchor="end"
+        fill="#f43f5e"
+        fontSize={9.5}
+        fontFamily="monospace"
+      >
+        USL
+      </text>
+
+      <text
+        x={padL + plotW / 2}
+        y={H - 10}
+        textAnchor="middle"
+        fill="#cbd5e1"
+        fontSize={10}
+        fontFamily="monospace"
+      >
+        {result.metricName} ({result.metricUnit}) — Green: Within ±{result.config.specLimitPct}% Spec
+      </text>
     </svg>
   );
 };
 
 const UltiboardPcbSvgCanvas: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
-  layout: ReturnType<typeof buildPcbLayoutFromCircuit>;
+  svgRef: React.RefObject<SVGSVGElement | null>;
+  layout: PcbLayoutResult;
   showTopCopper: boolean;
   showBottomCopper: boolean;
   showSilkscreen: boolean;
   showVias: boolean;
-}> = ({ svgRef, layout, showTopCopper, showBottomCopper, showSilkscreen, showVias }) => {
-  const margin = 8;
-  const vbW = layout.config.widthMm + margin * 2;
-  const vbH = layout.config.heightMm + margin * 2;
+  showGrid: boolean;
+  selectedFootprintId?: string | null;
+  selectedNetName?: string | null;
+  onSelectFootprint?: (compId: string) => void;
+  onHoverMm?: (coord: { xMm: number; yMm: number } | null) => void;
+}> = ({
+  svgRef,
+  layout,
+  showTopCopper,
+  showBottomCopper,
+  showSilkscreen,
+  showVias,
+  showGrid,
+  selectedFootprintId,
+  selectedNetName,
+  onSelectFootprint,
+  onHoverMm,
+}) => {
+  const marginMm = 8;
+  const W = layout.config.widthMm + marginMm * 2;
+  const H = layout.config.heightMm + marginMm * 2;
+
+  const gridDots: Array<{ x: number; y: number }> = [];
+  if (showGrid) {
+    const pitch = layout.config.gridPitchMm;
+    for (let x = pitch; x < layout.config.widthMm; x += pitch) {
+      for (let y = pitch; y < layout.config.heightMm; y += pitch) {
+        gridDots.push({ x, y });
+      }
+    }
+  }
+
+  // Nets connected to selected footprint
+  const activeFootprintNets = new Set<string>();
+  if (selectedFootprintId) {
+    const fp = layout.footprints.find((f) => f.compId === selectedFootprintId);
+    if (fp) {
+      for (const pad of fp.pads) {
+        if (pad.netName) activeFootprintNets.add(pad.netName);
+      }
+    }
+  }
+
+  const isNetHighlighted = (netName: string | null): boolean => {
+    if (!selectedNetName && !selectedFootprintId) return true;
+    if (!netName) return false;
+    if (selectedNetName && netName === selectedNetName) return true;
+    if (selectedFootprintId && activeFootprintNets.has(netName)) return true;
+    return false;
+  };
 
   return (
     <svg
       ref={svgRef}
       data-testid="ultiboard-pcb-svg-canvas"
-      viewBox={`${-margin} ${-margin} ${vbW} ${vbH}`}
-      className="w-full h-full max-h-[380px]"
+      viewBox={`${-marginMm} ${-marginMm} ${W} ${H}`}
+      className="w-full h-full select-none"
+      onMouseMove={(e) => {
+        if (!onHoverMm) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W - marginMm;
+        const relY = ((e.clientY - rect.top) / Math.max(1, rect.height)) * H - marginMm;
+        const clampedX = Math.max(0, Math.min(layout.config.widthMm, relX));
+        const clampedY = Math.max(0, Math.min(layout.config.heightMm, relY));
+        onHoverMm({ xMm: clampedX, yMm: clampedY });
+      }}
+      onMouseLeave={() => onHoverMm?.(null)}
     >
-      {/* FR-4 Dark Green Solder Mask Board Substrate & Edge.Cuts Outline */}
+      {/* FR-4 Solder Mask Board Substrate */}
       <rect
         x={0}
         y={0}
         width={layout.config.widthMm}
         height={layout.config.heightMm}
         rx={2.5}
-        fill="#0a2919"
-        stroke="#fbbf24"
-        strokeWidth={0.6}
+        fill="#082818"
+        stroke="#eab308"
+        strokeWidth={0.55}
       />
 
-      {/* 2.54mm (100 mil) Ultiboard Routing Grid Dots */}
-      {Array.from({ length: Math.floor(layout.config.widthMm / 5.08) }, (_, gx) =>
-        Array.from({ length: Math.floor(layout.config.heightMm / 5.08) }, (__, gy) => (
+      {/* 2.54mm Grid Dots */}
+      {showGrid &&
+        gridDots.map((pt, idx) => (
           <circle
-            key={`g_${gx}_${gy}`}
-            cx={(gx + 1) * 5.08}
-            cy={(gy + 1) * 5.08}
-            r={0.18}
-            fill="#1f4d36"
+            key={idx}
+            cx={pt.x}
+            cy={pt.y}
+            r={0.14}
+            fill="#34d399"
+            fillOpacity={0.28}
           />
-        ))
-      )}
+        ))}
 
-      {/* 4 Corner M3 Mounting Holes */}
+      {/* Corner M3 Mounting Holes */}
       {layout.mountingHoles.map((mh) => (
         <g key={mh.id}>
           <circle
@@ -1975,7 +3847,9 @@ const UltiboardPcbSvgCanvas: React.FC<{
             cy={mh.yMm}
             r={mh.annularDiaMm / 2}
             fill="#d97706"
-            opacity={0.75}
+            fillOpacity={0.65}
+            stroke="#fbbf24"
+            strokeWidth={0.25}
           />
           <circle cx={mh.xMm} cy={mh.yMm} r={mh.drillDiaMm / 2} fill="#050d09" />
         </g>
@@ -1985,325 +3859,442 @@ const UltiboardPcbSvgCanvas: React.FC<{
       {showBottomCopper &&
         layout.traces
           .filter((t) => t.layer === 'B.Cu')
-          .map((trk) => (
-            <polyline
-              key={trk.id}
-              fill="none"
-              stroke="#3b82f6"
-              strokeWidth={trk.widthMm}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity={0.9}
-              points={trk.points.map((p) => `${p.xMm},${p.yMm}`).join(' ')}
-            />
-          ))}
+          .map((trk) => {
+            const highlighted = isNetHighlighted(trk.netName);
+            return (
+              <polyline
+                key={trk.id}
+                fill="none"
+                stroke="#38bdf8"
+                strokeWidth={highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={highlighted ? 0.92 : 0.2}
+                points={trk.points.map((p) => `${p.xMm},${p.yMm}`).join(' ')}
+              />
+            );
+          })}
 
       {/* Top Copper Traces (F.Cu — Red) */}
       {showTopCopper &&
         layout.traces
           .filter((t) => t.layer === 'F.Cu')
-          .map((trk) => (
-            <polyline
-              key={trk.id}
-              fill="none"
-              stroke="#ef4444"
-              strokeWidth={trk.widthMm}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              opacity={0.95}
-              points={trk.points.map((p) => `${p.xMm},${p.yMm}`).join(' ')}
-            />
-          ))}
-
-      {/* Plated Layer-Transition Vias */}
-      {showVias &&
-        layout.vias.map((via) => (
-          <g key={via.id}>
-            <circle cx={via.xMm} cy={via.yMm} r={via.outerDiaMm / 2} fill="#eab308" />
-            <circle cx={via.xMm} cy={via.yMm} r={via.drillDiaMm / 2} fill="#050d09" />
-          </g>
-        ))}
-
-      {/* Component Footprints: Silkscreen Courtyard + Pads + Drill Holes */}
-      {layout.footprints.map((fp) => (
-        <g key={fp.compId} data-pcb-footprint={fp.designator}>
-          {showSilkscreen && (
-            <>
-              <rect
-                x={fp.xMm - fp.widthMm / 2}
-                y={fp.yMm - fp.heightMm / 2}
-                width={fp.widthMm}
-                height={fp.heightMm}
-                fill="rgba(255,255,255,0.03)"
-                stroke="#fde047"
-                strokeWidth={0.28}
+          .map((trk) => {
+            const highlighted = isNetHighlighted(trk.netName);
+            return (
+              <polyline
+                key={trk.id}
+                fill="none"
+                stroke="#ef4444"
+                strokeWidth={highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                opacity={highlighted ? 0.96 : 0.2}
+                points={trk.points.map((p) => `${p.xMm},${p.yMm}`).join(' ')}
               />
-              <text
-                x={fp.xMm}
-                y={fp.yMm - fp.heightMm / 2 - 1.1}
-                textAnchor="middle"
-                fill="#fef08a"
-                fontSize="2.3"
-                fontFamily="monospace"
-                fontWeight="bold"
-              >
-                {fp.designator} ({fp.packageStyle})
-              </text>
-            </>
-          )}
+            );
+          })}
 
-          {fp.pads.map((pad) => (
-            <g key={pad.id}>
-              {pad.shape === 'rect' ? (
-                <rect
-                  x={pad.xMm - pad.widthMm / 2}
-                  y={pad.yMm - pad.heightMm / 2}
-                  width={pad.widthMm}
-                  height={pad.heightMm}
-                  fill="#fbbf24"
-                />
-              ) : (
-                <circle cx={pad.xMm} cy={pad.yMm} r={pad.widthMm / 2} fill="#fbbf24" />
-              )}
-              {pad.drillMm > 0 && showVias && (
-                <circle cx={pad.xMm} cy={pad.yMm} r={pad.drillMm / 2} fill="#050d09" />
-              )}
+      {/* Plated Inter-Layer Vias */}
+      {showVias &&
+        layout.vias.map((via) => {
+          const highlighted = isNetHighlighted(via.netName);
+          return (
+            <g key={via.id} opacity={highlighted ? 1 : 0.25}>
+              <circle
+                cx={via.xMm}
+                cy={via.yMm}
+                r={via.outerDiaMm / 2}
+                fill="#10b981"
+                stroke="#a7f3d0"
+                strokeWidth={0.14}
+              />
+              <circle cx={via.xMm} cy={via.yMm} r={via.drillDiaMm / 2} fill="#050d09" />
             </g>
-          ))}
-        </g>
-      ))}
+          );
+        })}
+
+      {/* Component Footprints: Silkscreen Courtyards & Plated/SMD Pads */}
+      {layout.footprints.map((fp) => {
+        const isFpSelected = selectedFootprintId === fp.compId;
+        return (
+          <g
+            key={fp.compId}
+            onClick={() => onSelectFootprint?.(fp.compId)}
+            className="cursor-pointer"
+          >
+            {showSilkscreen && (
+              <>
+                <rect
+                  x={fp.xMm - fp.widthMm / 2}
+                  y={fp.yMm - fp.heightMm / 2}
+                  width={fp.widthMm}
+                  height={fp.heightMm}
+                  rx={0.5}
+                  fill={isFpSelected ? '#38bdf8' : 'none'}
+                  fillOpacity={isFpSelected ? 0.14 : 0}
+                  stroke={isFpSelected ? '#38bdf8' : '#fef08a'}
+                  strokeWidth={isFpSelected ? 0.45 : 0.24}
+                />
+                {/* Pin-1 Orientation Notch */}
+                <circle
+                  cx={fp.xMm - fp.widthMm / 2 + 1.2}
+                  cy={fp.yMm - fp.heightMm / 2 + 1.2}
+                  r={0.45}
+                  fill="#fef08a"
+                />
+                <text
+                  x={fp.xMm}
+                  y={fp.yMm - fp.heightMm / 2 - 0.9}
+                  textAnchor="middle"
+                  fill={isFpSelected ? '#38bdf8' : '#fef9c3'}
+                  fontSize={2.1}
+                  fontWeight="bold"
+                  fontFamily="monospace"
+                >
+                  {fp.designator} ({fp.packageStyle})
+                </text>
+              </>
+            )}
+
+            {/* Pads */}
+            {fp.pads.map((pad) => {
+              const padColor = pad.drillMm === 0 ? '#ef4444' : '#f59e0b';
+              const padHighlighted = isFpSelected || isNetHighlighted(pad.netName);
+              return (
+                <g key={pad.id} opacity={padHighlighted ? 1 : 0.35}>
+                  {pad.shape === 'rect' ? (
+                    <rect
+                      x={pad.xMm - pad.widthMm / 2}
+                      y={pad.yMm - pad.heightMm / 2}
+                      width={pad.widthMm}
+                      height={pad.heightMm}
+                      rx={0.18}
+                      fill={padColor}
+                      stroke="#fde68a"
+                      strokeWidth={0.12}
+                    />
+                  ) : (
+                    <circle
+                      cx={pad.xMm}
+                      cy={pad.yMm}
+                      r={pad.widthMm / 2}
+                      fill={padColor}
+                      stroke="#fde68a"
+                      strokeWidth={0.12}
+                    />
+                  )}
+                  {pad.drillMm > 0 && (
+                    <circle
+                      cx={pad.xMm}
+                      cy={pad.yMm}
+                      r={pad.drillMm / 2}
+                      fill="#050d09"
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </g>
+        );
+      })}
+
+      {/* Board Dimension Callout */}
+      <text
+        x={layout.config.widthMm / 2}
+        y={layout.config.heightMm + 4.8}
+        textAnchor="middle"
+        fill="#a7f3d0"
+        fontSize={2.5}
+        fontFamily="monospace"
+      >
+        {layout.config.boardName} — {layout.config.widthMm} mm × {layout.config.heightMm} mm ·{' '}
+        {layout.footprints.length} Footprints · {layout.traces.length} Routed Segments
+      </text>
     </svg>
   );
 };
 
 const InverterSteadySvgGraph: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
+  svgRef: React.RefObject<SVGSVGElement | null>;
   result: InverterSimResult;
 }> = ({ svgRef, result }) => {
-  const width = 460;
-  const height = 210;
-  const padL = 34;
-  const padR = 30;
-  const padT = 16;
-  const padB = 26;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  const W = 880;
+  const H = 225;
+  const padL = 56;
+  const padR = 56;
+  const padT = 22;
+  const padB = 30;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
 
-  const { vInv, vOut, iLoad, dtSec } = result.steady;
+  const { dtSec, vOut, iLoad } = result.steady;
+  if (vOut.length < 2) return null;
+
+  // Plot final 2 fundamental cycles (40 ms at 50 Hz) with decimated points
   const totalSamples = vOut.length;
-  // Plot the final 2 fundamental cycles (0.04 s at 50 Hz) for high visual clarity
-  const twoCyclesSamples = Math.min(
+  const twoCycleSamples = Math.min(
     totalSamples,
-    Math.max(100, Math.round((2 / result.config.fFundamentalHz) / dtSec))
+    Math.round(2 / (result.config.fFundamentalHz * dtSec))
   );
-  const startIdx = Math.max(0, totalSamples - twoCyclesSamples);
-  const maxPoints = 640;
-  const stride = Math.max(1, Math.floor(twoCyclesSamples / maxPoints));
+  const startIdx = Math.max(0, totalSamples - twoCycleSamples);
+  const stride = Math.max(1, Math.floor(twoCycleSamples / 450));
 
-  const vPeakScale = Math.max(420, result.config.vdc * 1.08);
-  const iPeakScale = Math.max(15, result.metrics.iLoadPeak * 1.25);
-  const midY = padT + plotH / 2;
+  const vMax = 420;
+  const iMax = Math.max(15, Math.ceil(result.metrics.iLoadPeak * 1.25));
 
-  const vInvPts: string[] = [];
-  const vOutPts: string[] = [];
-  const iLoadPts: string[] = [];
+  const mapX = (idx: number) =>
+    padL + ((idx - startIdx) / Math.max(1, totalSamples - 1 - startIdx)) * plotW;
+  const mapYV = (v: number) =>
+    padT + plotH / 2 - (Math.max(-vMax, Math.min(vMax, v)) / vMax) * (plotH / 2);
+  const mapYI = (i: number) =>
+    padT + plotH / 2 - (Math.max(-iMax, Math.min(iMax, i)) / iMax) * (plotH / 2);
 
-  for (let offset = 0; offset < twoCyclesSamples; offset += stride) {
-    const idx = startIdx + offset;
-    const x = padL + (offset / Math.max(1, twoCyclesSamples - 1)) * plotW;
-    const yVinv = midY - (vInv[idx] / vPeakScale) * (plotH * 0.44);
-    const yVout = midY - (vOut[idx] / vPeakScale) * (plotH * 0.44);
-    const yIload = midY - (iLoad[idx] / iPeakScale) * (plotH * 0.42);
-    vInvPts.push(`${x.toFixed(1)},${yVinv.toFixed(1)}`);
-    vOutPts.push(`${x.toFixed(1)},${yVout.toFixed(1)}`);
-    iLoadPts.push(`${x.toFixed(1)},${yIload.toFixed(1)}`);
+  const vPts: string[] = [];
+  const iPts: string[] = [];
+  for (let k = startIdx; k < totalSamples; k += stride) {
+    const x = mapX(k).toFixed(1);
+    vPts.push(`${x},${mapYV(vOut[k]).toFixed(1)}`);
+    iPts.push(`${x},${mapYI(iLoad[k]).toFixed(1)}`);
   }
+  const tStart = result.metrics.windowEndSec - twoCycleSamples * dtSec;
+  const tEnd = result.metrics.windowEndSec;
 
   return (
     <svg
       ref={svgRef}
-      data-testid="inverter-steady-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full flex-1 rounded border border-slate-800 bg-[#070c15]"
+      data-testid="inverter-steady-svg-graph"
+      viewBox={`0 0 ${W} ${H}`}
+      className="w-full h-48 select-none"
     >
-      {/* Zero axis and +/- reference rails */}
-      <line x1={padL} y1={midY} x2={width - padR} y2={midY} stroke="#1e293b" strokeWidth="1" />
-      <line
-        x1={padL}
-        y1={midY - (325.27 / vPeakScale) * (plotH * 0.44)}
-        x2={width - padR}
-        y2={midY - (325.27 / vPeakScale) * (plotH * 0.44)}
+      <rect x={0} y={0} width={W} height={H} fill="#070c15" rx={8} />
+      <rect
+        x={padL}
+        y={padT}
+        width={plotW}
+        height={plotH}
+        fill="#0b1322"
         stroke="#1e293b"
-        strokeDasharray="3 3"
-        strokeWidth="0.8"
-      />
-      <line
-        x1={padL}
-        y1={midY + (325.27 / vPeakScale) * (plotH * 0.44)}
-        x2={width - padR}
-        y2={midY + (325.27 / vPeakScale) * (plotH * 0.44)}
-        stroke="#1e293b"
-        strokeDasharray="3 3"
-        strokeWidth="0.8"
+        strokeWidth={1}
       />
 
-      {/* Raw switched bridge v_inv(t) envelope */}
-      <polyline
-        fill="none"
-        stroke="rgba(148, 163, 184, 0.25)"
-        strokeWidth="0.8"
-        points={vInvPts.join(' ')}
-      />
+      {[-1, -0.5, 0, 0.5, 1].map((frac) => {
+        const yPx = padT + plotH / 2 - frac * (plotH / 2);
+        return (
+          <g key={frac}>
+            <line
+              x1={padL}
+              y1={yPx}
+              x2={padL + plotW}
+              y2={yPx}
+              stroke={frac === 0 ? '#334155' : '#1e293b'}
+              strokeDasharray={frac === 0 ? undefined : '3 3'}
+            />
+            <text
+              x={padL - 6}
+              y={yPx + 3}
+              textAnchor="end"
+              fill="#38bdf8"
+              fontSize={9.5}
+              fontFamily="monospace"
+            >
+              {(frac * vMax).toFixed(0)}V
+            </text>
+            <text
+              x={padL + plotW + 6}
+              y={yPx + 3}
+              textAnchor="start"
+              fill="#f59e0b"
+              fontSize={9.5}
+              fontFamily="monospace"
+            >
+              {(frac * iMax).toFixed(1)}A
+            </text>
+          </g>
+        );
+      })}
 
-      {/* Filtered output voltage v_out(t) */}
-      <polyline
-        fill="none"
-        stroke="#fbbf24"
-        strokeWidth="1.9"
-        points={vOutPts.join(' ')}
-      />
+      <polyline fill="none" stroke="#38bdf8" strokeWidth={2.0} points={vPts.join(' ')} />
+      <polyline fill="none" stroke="#f59e0b" strokeWidth={1.8} points={iPts.join(' ')} />
 
-      {/* Load current i_load(t) */}
-      <polyline
-        fill="none"
-        stroke="#38bdf8"
-        strokeWidth="1.6"
-        points={iLoadPts.join(' ')}
-      />
-
-      {/* Left Voltage Axis Labels */}
-      <text x={padL - 4} y={padT + 8} textAnchor="end" fill="#fbbf24" fontSize="8.5" fontFamily="monospace">
-        +{Math.round(vPeakScale)}V
+      <text x={padL + 8} y={15} fill="#38bdf8" fontSize={10} fontFamily="monospace">
+        ■ Output Voltage V_o(t) [V_rms = {result.metrics.vOutRms.toFixed(1)} V]
       </text>
-      <text x={padL - 4} y={midY + 3} textAnchor="end" fill="#64748b" fontSize="8.5" fontFamily="monospace">
-        0V
+      <text
+        x={padL + plotW - 8}
+        y={15}
+        textAnchor="end"
+        fill="#f59e0b"
+        fontSize={10}
+        fontFamily="monospace"
+      >
+        ■ Load Current I_o(t) [I_rms = {result.metrics.iLoadRms.toFixed(2)} A]
       </text>
-      <text x={padL - 4} y={padT + plotH} textAnchor="end" fill="#fbbf24" fontSize="8.5" fontFamily="monospace">
-        -{Math.round(vPeakScale)}V
-      </text>
-
-      {/* Right Current Axis Labels */}
-      <text x={width - padR + 4} y={padT + 8} textAnchor="start" fill="#38bdf8" fontSize="8.5" fontFamily="monospace">
-        +{iPeakScale.toFixed(1)}A
-      </text>
-      <text x={width - padR + 4} y={padT + plotH} textAnchor="start" fill="#38bdf8" fontSize="8.5" fontFamily="monospace">
-        -{iPeakScale.toFixed(1)}A
-      </text>
-
-      {/* Legend */}
-      <text x={padL + 6} y={height - 8} fill="#fbbf24" fontSize="9" fontFamily="monospace">
-        ━ v_out ({result.metrics.vOutRms.toFixed(1)} Vrms)
-      </text>
-      <text x={padL + 150} y={height - 8} fill="#38bdf8" fontSize="9" fontFamily="monospace">
-        ━ i_load ({result.metrics.iLoadRms.toFixed(2)} Arms, PF={result.metrics.powerFactor.toFixed(3)})
+      <text
+        x={padL + plotW / 2}
+        y={H - 7}
+        textAnchor="middle"
+        fill="#94a3b8"
+        fontSize={10}
+        fontFamily="monospace"
+      >
+        Steady-State Time Window ({(tStart * 1000).toFixed(0)} ms → {(tEnd * 1000).toFixed(0)} ms)
       </text>
     </svg>
   );
 };
 
 const InverterGateZoomSvgGraph: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
+  svgRef: React.RefObject<SVGSVGElement | null>;
   result: InverterSimResult;
 }> = ({ svgRef, result }) => {
-  const width = 460;
-  const height = 210;
-  const padL = 34;
-  const padR = 16;
-  const padT = 14;
-  const padB = 22;
-  const plotW = width - padL - padR;
+  const W = 880;
+  const H = 250;
+  const padL = 56;
+  const padR = 24;
+  const padT = 18;
+  const padB = 28;
+  const plotW = W - padL - padR;
 
   const { tSec, vRef, vTri, g1, g4, g3, g2, vInv } = result.gateZoom;
-  const n = Math.max(1, tSec.length);
+  if (tSec.length < 2) return null;
 
-  // Carrier & Sine Ref band (top 52px)
-  const carrierMidY = padT + 24;
-  const carrierAmpY = 20;
+  const t0 = tSec[0];
+  const t1 = tSec[tSec.length - 1];
+  const mapX = (t: number) => padL + ((t - t0) / Math.max(1e-9, t1 - t0)) * plotW;
 
-  const vRefPts: string[] = [];
-  const vTriPts: string[] = [];
-  const g1Pts: string[] = [];
-  const g4Pts: string[] = [];
-  const g3Pts: string[] = [];
-  const g2Pts: string[] = [];
-  const vInvPts: string[] = [];
+  // Top band: Carrier & Modulating references (y: 20..80)
+  const carrTop = 22;
+  const carrH = 54;
+  const mapYCarr = (u: number) => carrTop + carrH / 2 - u * (carrH / 2 - 3);
 
-  const g1BaseY = 82;
-  const g4BaseY = 104;
-  const g3BaseY = 126;
-  const g2BaseY = 148;
-  const gateHighH = 12;
-
-  const vInvMidY = 176;
-  const vInvAmpH = 14;
-  const vdc = Math.max(1, result.config.vdc);
-
-  for (let i = 0; i < n; i++) {
-    const x = padL + (i / Math.max(1, n - 1)) * plotW;
-    const yRef = carrierMidY - vRef[i] * carrierAmpY;
-    const yTri = carrierMidY - vTri[i] * carrierAmpY;
-    vRefPts.push(`${x.toFixed(1)},${yRef.toFixed(1)}`);
-    vTriPts.push(`${x.toFixed(1)},${yTri.toFixed(1)}`);
-
-    g1Pts.push(`${x.toFixed(1)},${(g1BaseY - g1[i] * gateHighH).toFixed(1)}`);
-    g4Pts.push(`${x.toFixed(1)},${(g4BaseY - g4[i] * gateHighH).toFixed(1)}`);
-    g3Pts.push(`${x.toFixed(1)},${(g3BaseY - g3[i] * gateHighH).toFixed(1)}`);
-    g2Pts.push(`${x.toFixed(1)},${(g2BaseY - g2[i] * gateHighH).toFixed(1)}`);
-
-    const yVinv = vInvMidY - (vInv[i] / vdc) * vInvAmpH;
-    vInvPts.push(`${x.toFixed(1)},${yVinv.toFixed(1)}`);
+  const triPts: string[] = [];
+  const refPosPts: string[] = [];
+  const refNegPts: string[] = [];
+  for (let k = 0; k < tSec.length; k++) {
+    const x = mapX(tSec[k]).toFixed(1);
+    triPts.push(`${x},${mapYCarr(vTri[k]).toFixed(1)}`);
+    refPosPts.push(`${x},${mapYCarr(vRef[k]).toFixed(1)}`);
+    refNegPts.push(`${x},${mapYCarr(-vRef[k]).toFixed(1)}`);
   }
 
-  const windowUs = n > 1 ? Math.round((tSec[n - 1] - tSec[0]) * 1e6) : 300;
+  // Middle band: 4 Logic Gate channels G1, G4, G3, G2
+  const buildGatePolyline = (arr: ArrayLike<number>, yBase: number, hPulse = 14): string => {
+    const pts: string[] = [];
+    for (let k = 0; k < tSec.length; k++) {
+      const x = mapX(tSec[k]).toFixed(1);
+      const y = (yBase - (arr[k] ? hPulse : 0)).toFixed(1);
+      if (k > 0 && arr[k] !== arr[k - 1]) {
+        pts.push(`${x},${(yBase - (arr[k - 1] ? hPulse : 0)).toFixed(1)}`);
+      }
+      pts.push(`${x},${y}`);
+    }
+    return pts.join(' ');
+  };
+
+  // Bottom band: Raw H-Bridge V_inv (-400V, 0V, +400V)
+  const vInvTop = 175;
+  const vInvH = 44;
+  const mapYVInv = (v: number) =>
+    vInvTop + vInvH / 2 - (v / Math.max(1, result.config.vdc)) * (vInvH / 2 - 3);
+  const vInvPts: string[] = [];
+  for (let k = 0; k < tSec.length; k++) {
+    const x = mapX(tSec[k]).toFixed(1);
+    vInvPts.push(`${x},${mapYVInv(vInv[k]).toFixed(1)}`);
+  }
 
   return (
     <svg
       ref={svgRef}
-      data-testid="inverter-gate-zoom-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full flex-1 rounded border border-slate-800 bg-[#070c15]"
+      data-testid="inverter-gate-zoom-svg-graph"
+      viewBox={`0 0 ${W} ${H}`}
+      className="w-full h-56 select-none"
     >
-      {/* Carrier / Reference band */}
-      <line x1={padL} y1={carrierMidY} x2={width - padR} y2={carrierMidY} stroke="#1e293b" strokeWidth="0.8" />
-      <polyline fill="none" stroke="#64748b" strokeWidth="1.1" points={vTriPts.join(' ')} />
-      <polyline fill="none" stroke="#f59e0b" strokeWidth="1.6" points={vRefPts.join(' ')} />
-      <text x={padL - 4} y={carrierMidY + 3} textAnchor="end" fill="#f59e0b" fontSize="8.5" fontFamily="monospace">
-        Ref/Tri
-      </text>
+      <rect x={0} y={0} width={W} height={H} fill="#070c15" rx={8} />
+      <rect
+        x={padL}
+        y={padT}
+        width={plotW}
+        height={H - padT - padB}
+        fill="#0b1322"
+        stroke="#1e293b"
+        strokeWidth={1}
+      />
 
-      {/* 4 Gate Pulse Logic Channels showing 2 µs (4-tick) Dead-Time Blanking */}
-      <polyline fill="none" stroke="#34d399" strokeWidth="1.4" points={g1Pts.join(' ')} />
-      <text x={padL - 4} y={g1BaseY - 2} textAnchor="end" fill="#34d399" fontSize="8.5" fontFamily="monospace">
-        G1(A+)
+      {/* Carrier & Reference Sub-Band */}
+      <text
+        x={padL - 6}
+        y={carrTop + carrH / 2 + 3}
+        textAnchor="end"
+        fill="#94a3b8"
+        fontSize={9.5}
+        fontFamily="monospace"
+      >
+        Carrier
       </text>
+      <polyline fill="none" stroke="#64748b" strokeWidth={1.2} points={triPts.join(' ')} />
+      <polyline fill="none" stroke="#10b981" strokeWidth={1.6} points={refPosPts.join(' ')} />
+      {result.config.pwmMode === 'unipolar' && (
+        <polyline
+          fill="none"
+          stroke="#f43f5e"
+          strokeWidth={1.6}
+          strokeDasharray="4 2"
+          points={refNegPts.join(' ')}
+        />
+      )}
 
-      <polyline fill="none" stroke="#10b981" strokeWidth="1.4" points={g4Pts.join(' ')} />
-      <text x={padL - 4} y={g4BaseY - 2} textAnchor="end" fill="#10b981" fontSize="8.5" fontFamily="monospace">
-        G4(A-)
+      {/* 4 Gate Pulse Traces */}
+      {[
+        { label: 'G1 (AH)', arr: g1, y: 102, color: '#38bdf8' },
+        { label: 'G4 (AL)', arr: g4, y: 122, color: '#818cf8' },
+        { label: 'G3 (BH)', arr: g3, y: 142, color: '#34d399' },
+        { label: 'G2 (BL)', arr: g2, y: 162, color: '#fbbf24' },
+      ].map((ch) => (
+        <g key={ch.label}>
+          <text
+            x={padL - 6}
+            y={ch.y - 3}
+            textAnchor="end"
+            fill={ch.color}
+            fontSize={9}
+            fontFamily="monospace"
+          >
+            {ch.label}
+          </text>
+          <polyline
+            fill="none"
+            stroke={ch.color}
+            strokeWidth={1.5}
+            points={buildGatePolyline(ch.arr, ch.y, 13)}
+          />
+        </g>
+      ))}
+
+      {/* H-Bridge Output Voltage V_inv */}
+      <text
+        x={padL - 6}
+        y={vInvTop + vInvH / 2 + 3}
+        textAnchor="end"
+        fill="#e879f9"
+        fontSize={9.5}
+        fontFamily="monospace"
+      >
+        V_inv
       </text>
+      <polyline fill="none" stroke="#e879f9" strokeWidth={1.6} points={vInvPts.join(' ')} />
 
-      <polyline fill="none" stroke="#38bdf8" strokeWidth="1.4" points={g3Pts.join(' ')} />
-      <text x={padL - 4} y={g3BaseY - 2} textAnchor="end" fill="#38bdf8" fontSize="8.5" fontFamily="monospace">
-        G3(B+)
-      </text>
-
-      <polyline fill="none" stroke="#818cf8" strokeWidth="1.4" points={g2Pts.join(' ')} />
-      <text x={padL - 4} y={g2BaseY - 2} textAnchor="end" fill="#818cf8" fontSize="8.5" fontFamily="monospace">
-        G2(B-)
-      </text>
-
-      {/* Switched H-Bridge Voltage v_inv */}
-      <line x1={padL} y1={vInvMidY} x2={width - padR} y2={vInvMidY} stroke="#1e293b" strokeWidth="0.8" />
-      <polyline fill="none" stroke="#fbbf24" strokeWidth="1.4" points={vInvPts.join(' ')} />
-      <text x={padL - 4} y={vInvMidY + 3} textAnchor="end" fill="#fbbf24" fontSize="8.5" fontFamily="monospace">
-        v_inv
-      </text>
-
-      {/* Bottom Time Window Caption */}
-      <text x={padL + 4} y={height - 6} fill="#94a3b8" fontSize="8.5" fontFamily="monospace">
-        Window: {windowUs} µs ({n} samples @ 0.5 µs/step) · Dead-Time td = {(result.config.deadTimeSec * 1e6).toFixed(1)} µs ({Math.round(result.config.deadTimeSec / result.config.dtSec)} ticks)
+      <text
+        x={padL + plotW / 2}
+        y={H - 7}
+        textAnchor="middle"
+        fill="#94a3b8"
+        fontSize={10}
+        fontFamily="monospace"
+      >
+        300 µs Switching Window (3 Carrier Cycles at 10 kHz · Dead-Time t_d ={' '}
+        {(result.config.deadTimeSec * 1e6).toFixed(1)} µs · G1&amp;G4 Shoot-Through = 0)
       </text>
     </svg>
   );
 };
-

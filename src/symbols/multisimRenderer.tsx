@@ -97,28 +97,15 @@ export function renderMultisimSymbol({
     const ch1 = simState?.portVoltages?.CH1 ?? simState?.voltage ?? 0;
     const ch2 = simState?.portVoltages?.CH2 ?? 0;
     const active = Boolean(simState?.energized);
-    const isHighVoltPwm = Math.abs(ch1) > 40 || Number(properties?.ch1_scale_v ?? 5) >= 100;
-    const yMid = 10 + h * 0.24;
-    const yHi = 10 + h * 0.08;
-    const yLo = 10 + h * 0.4;
     return (
       <g>
         <rect x={10} y={4} width={w - 14} height={h - 12} rx={4} fill="#0F172A" stroke={active ? '#0EA5E9' : stroke} strokeWidth={sw} />
         <rect x={16} y={10} width={w - 26} height={h * 0.48} rx={2} fill="#020617" stroke="#1E293B" strokeWidth={1} />
         {/* Graticule */}
-        <line x1={16} y1={yMid} x2={w - 10} y2={yMid} stroke="#1E293B" strokeWidth={0.7} />
+        <line x1={16} y1={10 + h * 0.24} x2={w - 10} y2={10 + h * 0.24} stroke="#1E293B" strokeWidth={0.7} />
         <line x1={16 + (w - 26) * 0.5} y1={10} x2={16 + (w - 26) * 0.5} y2={10 + h * 0.48} stroke="#1E293B" strokeWidth={0.7} />
-        {/* Dual traces: CH1 displays 3-level PWM pulses when probing inverter bridge */}
-        {isHighVoltPwm ? (
-          <path
-            d={`M 18 ${yMid} H 22 V ${yHi} H 26 V ${yMid} H 29 V ${yHi} H 36 V ${yMid} H 39 V ${yHi} H 44 V ${yMid} H 52 V ${yLo} H 56 V ${yMid} H 59 V ${yLo} H 66 V ${yMid} H 69 V ${yLo} H 74 V ${yMid} H 82 V ${yHi} H 88 V ${yMid}`}
-            fill="none"
-            stroke="#FACC15"
-            strokeWidth={1.1}
-          />
-        ) : (
-          <path d={`M 18 ${yMid} Q 30 ${10 + h * 0.06} 42 ${yMid} T 66 ${yMid} T 90 ${yMid}`} fill="none" stroke="#FACC15" strokeWidth={1.4} />
-        )}
+        {/* Dual traces */}
+        <path d={`M 18 ${10 + h * 0.24} Q 30 ${10 + h * 0.06} 42 ${10 + h * 0.24} T 66 ${10 + h * 0.24} T 90 ${10 + h * 0.24}`} fill="none" stroke="#FACC15" strokeWidth={1.4} />
         <path d={`M 18 ${10 + h * 0.30} Q 34 ${10 + h * 0.42} 50 ${10 + h * 0.26} T 86 ${10 + h * 0.22}`} fill="none" stroke="#38BDF8" strokeWidth={1.2} />
         {/* Input stems */}
         <line x1={0} y1={h * 0.22} x2={10} y2={h * 0.22} stroke="#FACC15" strokeWidth={sw} />

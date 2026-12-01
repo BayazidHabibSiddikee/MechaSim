@@ -252,8 +252,8 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
   };
 
   return (
-    <div className="flex-1 min-h-[240px] w-full flex flex-col rounded border border-[var(--fs-border-strong)] bg-[#080d16] overflow-hidden shadow-inner">
-      <div className="flex-1 min-h-[200px] flex relative overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col rounded border border-[var(--fs-border-strong)] bg-[#080d16] overflow-hidden">
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
         {/* Line Number Gutter */}
         <div
           ref={gutterRef}
@@ -273,7 +273,7 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
                     ? 'bg-rose-500/20 text-rose-300 font-semibold'
                     : isCursorLine
                       ? 'text-cyan-300 bg-white/[0.04]'
-                      : 'text-slate-500'
+                      : 'text-slate-600'
                 }`}
               >
                 {lineErrs && <AlertCircle className="w-2.5 h-2.5 text-rose-400 shrink-0" />}
@@ -284,7 +284,7 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
         </div>
 
         {/* Synchronized Highlight Layer + Transparent Textarea Overlay */}
-        <div className="flex-1 min-w-0 min-h-[200px] relative overflow-hidden bg-[#080d16]">
+        <div className="flex-1 min-w-0 relative overflow-hidden">
           <div
             ref={highlightRef}
             aria-hidden="true"
@@ -334,8 +334,7 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
             autoComplete="off"
             autoCorrect="off"
             wrap="off"
-            placeholder="// Write or load Arduino / ESP32 / STM32 / RP2040 C/C++ firmware here..."
-            className="absolute inset-0 z-10 w-full h-full resize-none bg-transparent text-transparent caret-cyan-300 selection:bg-sky-500/30 font-mono text-xs leading-5 py-2.5 px-3 focus:outline-none overflow-auto whitespace-pre"
+            className="relative z-10 w-full h-full resize-none bg-transparent text-transparent caret-cyan-300 selection:bg-sky-500/30 font-mono text-xs leading-5 py-2.5 px-3 focus:outline-none overflow-auto whitespace-pre"
           />
         </div>
       </div>
@@ -351,7 +350,7 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
           <span className="text-slate-600" aria-hidden="true">·</span>
           <span>{errors.length === 0 ? '0 errors' : `${errors.length} error(s)`}</span>
         </div>
-        <div className="flex items-center gap-3 text-slate-400">
+        <div className="flex items-center gap-3 text-slate-500">
           <span>{languageLabel}</span>
           <span className="text-slate-700" aria-hidden="true">·</span>
           <span className="hidden sm:inline">Ctrl+T Format · Ctrl+B Verify · Ctrl+S Upload</span>

@@ -1,6 +1,27 @@
 import { RefObject, useCallback, useState } from 'react';
 import { CircuitComponent, Point } from '../types/circuit';
 
+const DEFAULT_VIEWPORT_SIZE = { width: 800, height: 600 };
+
+/**
+ * Pure helper: computes the scene-space coordinate at the center of the current viewport
+ * given its rendered pixel dimensions (or a sensible fallback), pan offset, and zoom factor.
+ */
+export function computeViewportCenterScene(
+  rect: { width: number; height: number } | null | undefined,
+  pan: Point,
+  zoom: number
+): Point {
+  const width = rect && rect.width > 0 && Number.isFinite(rect.width) ? rect.width : DEFAULT_VIEWPORT_SIZE.width;
+  const height =
+    rect && rect.height > 0 && Number.isFinite(rect.height) ? rect.height : DEFAULT_VIEWPORT_SIZE.height;
+  const safeZoom = zoom > 0 && Number.isFinite(zoom) ? zoom : 1;
+  return {
+    x: (width / 2 - pan.x) / safeZoom,
+    y: (height / 2 - pan.y) / safeZoom,
+  };
+}
+
 export function useViewport(
   svgRef: RefObject<SVGSVGElement | null>,
   getComponents: () => CircuitComponent[]
@@ -21,6 +42,11 @@ export function useViewport(
     setZoom(nextZoom);
     setPan(nextPan);
   }, []);
+
+  const getViewportCenterScene = useCallback((): Point => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    return computeViewportCenterScene(rect, pan, zoom);
+  }, [svgRef, pan, zoom]);
 
   const fitView = useCallback(() => {
     const svg = svgRef.current;
@@ -61,6 +87,7 @@ export function useViewport(
     zoomIn,
     zoomOut,
     handleZoomChange,
+    getViewportCenterScene,
     fitView,
   };
 }

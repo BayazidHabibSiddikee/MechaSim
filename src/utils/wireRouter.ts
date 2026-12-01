@@ -122,7 +122,7 @@ export function routeSimpleOrthogonal(
   const dx = p2.x - p1.x;
   const dy = p2.y - p1.y;
 
-  if (Math.abs(dx) < 0.75 || Math.abs(dy) < 0.75) {
+  if (Math.abs(dx) < 2 || Math.abs(dy) < 2) {
     return [p1, p2];
   }
 
@@ -459,21 +459,13 @@ export function routeOrthogonalWireAvoidObstacles(
   gridSize = 20
 ): Point[] {
   const step = Math.max(10, Math.min(40, gridSize || 20));
-  const obstacles: ObstacleBox[] = components.map((c) => {
-    const rotNorm = (((c.rotation || 0) % 180) + 180) % 180;
-    const isQuarterTurn = Math.abs(rotNorm - 90) < 1;
-    const w = isQuarterTurn ? c.height : c.width;
-    const h = isQuarterTurn ? c.width : c.height;
-    const cx = c.x + c.width / 2;
-    const cy = c.y + c.height / 2;
-    return {
-      id: c.id,
-      x: cx - w / 2,
-      y: cy - h / 2,
-      w,
-      h,
-    };
-  });
+  const obstacles: ObstacleBox[] = components.map((c) => ({
+    id: c.id,
+    x: c.x,
+    y: c.y,
+    w: c.width,
+    h: c.height,
+  }));
 
   // 1. Fast path: check clean grid-snapped Manhattan route first
   const simple = routeSimpleOrthogonal(p1, p2, s1, s2, step);

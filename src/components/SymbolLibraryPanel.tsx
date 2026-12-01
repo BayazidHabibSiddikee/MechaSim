@@ -16,7 +16,6 @@ import {
   ChevronRight,
   Tag,
   Heart,
-  Type,
 } from 'lucide-react';
 import { CircuitComponent, DomainMode, ToolId } from '../types/circuit';
 import {
@@ -50,6 +49,7 @@ interface SymbolLibraryPanelProps {
   onSelectTool: (tool: ToolId) => void;
   activeSymbolId: string | null;
   onSelectSymbol: (symbolId: string) => void;
+  onQuickAddSymbol?: (symbolId: string) => void;
   onStartSymbolDrag?: (symbolId: string, clientX: number, clientY: number) => void;
   draggingSymbolId?: string | null;
   activeDomain: DomainMode;
@@ -72,8 +72,7 @@ type MasterSubsystem =
   | 'sensors'
   | 'digital'
   | 'pneumatic'
-  | 'hydraulic'
-  | 'annotations';
+  | 'hydraulic';
 
 const TOOLS: Array<{
   id: ToolId;
@@ -85,7 +84,6 @@ const TOOLS: Array<{
   { id: 'select', label: 'Select', shortcut: 'V', tip: 'Select, move, or resize components', Icon: MousePointer2 },
   { id: 'wire', label: 'Wire', shortcut: 'W', tip: 'Click two ports to route a wire', Icon: GitBranch },
   { id: 'place', label: 'Place', shortcut: 'P', tip: 'Click canvas to place chosen symbol', Icon: PlusSquare },
-  { id: 'annotate', label: 'Text Box', shortcut: 'T', tip: 'Click canvas to insert and edit a text box', Icon: Type },
   { id: 'delete', label: 'Delete', shortcut: 'X', tip: 'Click any component or wire to remove', Icon: Trash2 },
   { id: 'toggle', label: 'Actuate', shortcut: 'A', tip: 'Click a valve, switch, or source to toggle', Icon: Zap },
 ];
@@ -98,7 +96,6 @@ const MASTER_SUBSYSTEM_TABS: Array<{ id: MasterSubsystem; label: string }> = [
   { id: 'digital', label: 'PLC / MCU' },
   { id: 'pneumatic', label: 'Pneu' },
   { id: 'hydraulic', label: 'Hydro' },
-  { id: 'annotations', label: 'Text' },
 ];
 
 const DOMAIN_TITLES: Record<DomainMode, string> = {
@@ -138,21 +135,12 @@ const MASTER_GROUPS: Array<{
   {
     id: 'pneumatic',
     title: 'Pneumatic System',
-    match: (s) =>
-      matchesSymbolDomain(s, 'pneumatic') &&
-      s.category !== 'Sensors' &&
-      s.category !== 'Annotations',
+    match: (s) => matchesSymbolDomain(s, 'pneumatic') && s.category !== 'Sensors',
   },
   {
     id: 'hydraulic',
     title: 'Hydraulic System',
-    match: (s) =>
-      s.domain === 'hydraulic' && s.category !== 'Sensors' && s.category !== 'Annotations',
-  },
-  {
-    id: 'annotations',
-    title: 'Annotations & Text Boxes',
-    match: (s) => s.category === 'Annotations',
+    match: (s) => s.domain === 'hydraulic' && s.category !== 'Sensors',
   },
 ];
 
@@ -161,6 +149,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   onSelectTool,
   activeSymbolId,
   onSelectSymbol,
+  onQuickAddSymbol,
   onStartSymbolDrag,
   draggingSymbolId = null,
   activeDomain,
@@ -186,7 +175,6 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     digital: false,
     pneumatic: false,
     hydraulic: false,
-    annotations: true,
   });
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [localTemplates, setLocalTemplates] = useState<Record<string, SensorTemplateOverride>>({});
@@ -540,9 +528,12 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     const isFavorite = favoriteSet.has(sym.id);
     const [tw, th] = sym.defaultSize ?? [80, 60];
     const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
+    const actionHint = onQuickAddSymbol
+      ? 'Drag onto canvas to place or double-click to quick-add'
+      : 'Drag onto canvas to place';
     const tooltip = sym.meta
-      ? `${sym.name} (${sym.meta.wiring} · ${sym.meta.spec} · ${sym.meta.sensing}) — Drag onto canvas to place`
-      : `${sym.name} — Drag onto canvas to place`;
+      ? `${sym.name} (${sym.meta.wiring} · ${sym.meta.spec} · ${sym.meta.sensing}) — ${actionHint}`
+      : `${sym.name} — ${actionHint}`;
 
     return (
       <div key={sym.id} className="relative group">
@@ -565,6 +556,12 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
               return;
             }
             onSelectSymbol(sym.id);
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            pointerDownPosRef.current = null;
+            onSelectSymbol(sym.id);
+            onQuickAddSymbol?.(sym.id);
           }}
           title={simRunning ? undefined : tooltip}
           className={`w-full flex flex-col items-center p-2 rounded-md border text-left transition-colors cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
@@ -611,6 +608,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           aria-label={isFavorite ? `Remove ${sym.shortName} from favorites` : `Add ${sym.shortName} to favorites`}
           title={isFavorite ? `Remove ${sym.shortName} from favorites` : `Star ${sym.shortName} as favorite`}
           onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
             handleToggleFavorite(sym.id);
@@ -629,6 +627,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             title={`Edit ${sym.shortName} template data`}
             aria-label={`Edit ${sym.shortName} data`}
             onPointerDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               setEditingSensorId((cur) => (cur === sym.id ? null : sym.id));
@@ -664,23 +663,22 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             {TOOLS.find((t) => t.id === activeTool)?.shortcut}
           </span>
         </div>
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           {TOOLS.map(({ id, label, shortcut, tip, Icon }) => {
             const active = activeTool === id;
             return (
               <button
                 key={id}
                 type="button"
-                data-testid={`tool-btn-${id}`}
                 title={`${tip} (${shortcut})`}
                 onClick={() => onSelectTool(id)}
-                className={`flex flex-col items-center justify-center py-1.5 px-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
+                className={`flex flex-col items-center justify-center py-2 px-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
                   active
                     ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] text-[var(--fs-accent-text)]'
                     : 'bg-[var(--fs-elevated)] border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 mb-0.5 shrink-0" />
+                <Icon className="w-4 h-4 mb-1 shrink-0" />
                 <span className="leading-none whitespace-nowrap">{label}</span>
               </button>
             );
@@ -699,7 +697,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
               {DOMAIN_TITLES[activeDomain]}
             </div>
             <div className="text-[10.5px] text-[var(--fs-text-4)] font-mono tabular-nums">
-              {filteredSymbols.length} {filteredSymbols.length === 1 ? 'part' : 'parts'} · Drag to canvas
+              {filteredSymbols.length} {filteredSymbols.length === 1 ? 'part' : 'parts'} · Drag to canvas or double-click
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">

@@ -9,11 +9,14 @@ export interface FsNode {
   name: string;
   kind: FsNodeKind;
   extension?: string; // '.ct', '.json', '.FCStd', '.f3d', '.sldprt', '.step', '.csv', etc.
+  createdAt?: string;
   updatedAt: string;
   sizeBytes?: number;
   simMode?: SimMode;
   /** Stored circuit schematic for kind === 'circuit' (.ct / .json) */
   circuitData?: CircuitData;
+  /** Small PNG data-URL schematic preview generated when saving (kind === 'circuit') */
+  thumbnailDataUrl?: string;
   /** Stored parsed CAD asset for kind === 'cad' */
   cadModel?: ImportedCadModel;
   /** Stored plain text (CSV telemetry, notes, SVG) for kind === 'telemetry' */

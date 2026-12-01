@@ -47,7 +47,6 @@ export const hasEfficiencyControl = (type: string): boolean =>
   type === 'lamp' ||
   type === 'led_indicator' ||
   type === 'buzzer' ||
-  type === 'speaker_8ohm' ||
   type === 'solenoid' ||
   type === 'relay' ||
   type === 'resistor' ||

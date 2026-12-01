@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Apple,
   Bug,
   Check,
   Clock,
@@ -11,21 +10,20 @@ import {
   Flame,
   FolderInput,
   HardDrive,
-  Heart,
   LayoutPanelLeft,
   Mail,
-  Monitor,
   Palette,
   Puzzle,
   RotateCcw,
   Save,
   Settings,
-  Sparkles,
-  Terminal,
+  Smartphone,
+  UtensilsCrossed,
+  Wallet,
   X,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
-import { RoboSimLogoIcon } from './RoboSimLogoIcon';
+import { copyTextToClipboard } from '../utils/circuitShareLink';
 import { GridSizePx } from '../types/circuit';
 import { CadUnitSystem } from '../core/cad/types';
 import { FluidSimProject } from '../core/filesystem/types';
@@ -60,12 +58,6 @@ import { getHeatSensitivityGain, resolveHeatMapConfig } from '../utils/heatMap';
 
 export type SettingsModalTab = 'ui' | 'files' | 'autosave' | 'panels' | 'support';
 
-export const AUTHOR_GITHUB_PROFILE_URL = 'https://github.com/BayazidHabibSiddikee';
-export const AUTHOR_GITHUB_REPO_URL = 'https://github.com/BayazidHabibSiddikee/Fluidsim-Linux';
-export const AUTHOR_GITHUB_ISSUES_URL =
-  'https://github.com/BayazidHabibSiddikee/Fluidsim-Linux/issues';
-export const AUTHOR_EMAIL = '2208053.mte.ruet@gmail.com';
-
 interface SettingsModalProps {
   open: boolean;
   initialTab?: SettingsModalTab;
@@ -73,7 +65,6 @@ interface SettingsModalProps {
   gridSize: GridSizePx;
   snapToGrid: boolean;
   showPinLabels?: boolean;
-  showWireLayers?: boolean;
   graphOpen: boolean;
   soundEnabled: boolean;
   project: FluidSimProject;
@@ -83,7 +74,6 @@ interface SettingsModalProps {
   onGridSizeChange: (size: GridSizePx) => void;
   onToggleSnapToGrid: () => void;
   onTogglePinLabels?: () => void;
-  onToggleWireLayers?: () => void;
   onToggleGraph: () => void;
   onToggleSound: () => void;
   onSaveCircuitFile: () => void;
@@ -101,7 +91,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   gridSize,
   snapToGrid,
   showPinLabels = true,
-  showWireLayers,
   graphOpen,
   soundEnabled,
   project,
@@ -111,7 +100,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onGridSizeChange,
   onToggleSnapToGrid,
   onTogglePinLabels,
-  onToggleWireLayers,
   onToggleGraph,
   onToggleSound,
   onSaveCircuitFile,
@@ -128,16 +116,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [elecDraft, setElecDraft] = useState<string>(String(heatMapCfg.electricalCurrentRefA));
   const autoSaveSeconds = Number((settings.fileSettings.autoSaveIntervalMs / 1000).toFixed(2));
   const [autoSaveSecDraft, setAutoSaveSecDraft] = useState<string>(String(autoSaveSeconds));
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [copiedContact, setCopiedContact] = useState<'email' | 'github' | 'solana' | 'evm' | null>(null);
 
-  const handleCopyText = (key: string, text: string) => {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(text);
-    }
-    setCopiedKey(key);
-    setTimeout(() => {
-      setCopiedKey((prev) => (prev === key ? null : prev));
-    }, 2200);
+  const handleCopyContact = (text: string, which: 'email' | 'github' | 'solana' | 'evm') => {
+    void copyTextToClipboard(text);
+    setCopiedContact(which);
+    setTimeout(() => setCopiedContact((cur) => (cur === which ? null : cur)), 2000);
   };
 
   useEffect(() => {
@@ -224,7 +208,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <button
                 key={id}
                 type="button"
-                data-testid={`settings-tab-${id}`}
                 onClick={() => setTab(id)}
                 className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                   tab === id
@@ -384,23 +367,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onToggle={onTogglePinLabels}
                     />
                   )}
-
-                  <ToggleRow
-                    testId="toggle-wire-layers-btn"
-                    title="Show Wire Layers"
-                    subtitle="Visualize wire Z-index badges and subtle elevation shadows on the canvas"
-                    checked={Boolean(showWireLayers ?? settings.showWireLayers)}
-                    onToggle={() => {
-                      if (onToggleWireLayers) {
-                        onToggleWireLayers();
-                      } else {
-                        onUpdateSettings((prev) => ({
-                          ...prev,
-                          showWireLayers: !prev.showWireLayers,
-                        }));
-                      }
-                    }}
-                  />
 
                   <ToggleRow
                     title="Telemetry Oscilloscope"
@@ -1244,365 +1210,322 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {/* Support User Page & Very-Bottom Settings Section */}
-          <div
-            data-testid="settings-support-user-section"
-            className={
-              tab === 'support'
-                ? 'space-y-4'
-                : 'pt-5 mt-5 border-t-2 border-[var(--fs-border-strong)] space-y-4'
-            }
-          >
-            {/* Header & Winter Coffee Callout */}
-            <div className="p-4 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-accent-border)] space-y-3">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-600 shrink-0">
-                    <Coffee className="w-5 h-5" />
+          {tab === 'support' && (
+            <div className="space-y-5">
+              {/* Warm Winter Coffee, Kacchi & Foods Appeal */}
+              <div className="p-4 rounded-lg bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] space-y-3">
+                <div className="flex items-center gap-2">
+                  <Coffee className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
+                  <h3 className="text-sm font-semibold text-[var(--fs-text-1)]">
+                    Support FluidSim Studio — Buy Me a Few Coffees, Kacchi &amp; Foods in Hot Winter!
+                  </h3>
+                </div>
+                <p className="text-xs text-[var(--fs-text-2)] leading-relaxed">
+                  FluidSim Studio was built independently so engineers, students, and makers on{' '}
+                  <strong>Linux, Windows, and Apple</strong> can simulate hydraulics, pneumatics, electronics, microcontrollers, and 3D digital twins openly without legacy OS lock-in. If this platform helped your study or workshop project and you really want to treat the developer, buying me a few coffees, a plate of <strong>Kacchi</strong>, or other foods in this hot winter helps keep updates, physics fixes, and new components flowing!
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { icon: Coffee, label: 'Coffees in Hot Winter' },
+                    { icon: UtensilsCrossed, label: 'Kacchi Biryani' },
+                    { icon: UtensilsCrossed, label: 'Tehari / Bhuna Khichuri' },
+                    { icon: UtensilsCrossed, label: 'Fuchka, Samosa & Cha' },
+                  ].map((treat) => (
+                    <span
+                      key={treat.label}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[11px] font-medium text-[var(--fs-text-1)]"
+                    >
+                      <treat.icon className="w-3 h-3 text-[var(--fs-accent-text)] shrink-0" />
+                      <span>{treat.label}</span>
+                    </span>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <a
+                    href="https://github.com/BayazidHabibSiddikee/Fluidsim-Linux"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white text-xs font-medium transition-colors"
+                  >
+                    <Coffee className="w-3.5 h-3.5" />
+                    <span>Star &amp; Support on GitHub</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <a
+                    href="mailto:bayazid11008@gmail.com?subject=Coffee%2C%20Kacchi%20%26%20Support%20for%20FluidSim%20Studio"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-1)] text-xs font-medium transition-colors"
+                  >
+                    <Mail className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+                    <span>Say Hi / Treat via Email</span>
+                  </a>
+                </div>
+              </div>
+
+              {/* Regional Support: Bangladesh bKash vs International Crypto Wallets */}
+              <div className="space-y-3">
+                {/* Bangladesh bKash */}
+                <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-semibold text-[var(--fs-text-1)]">
+                      <Smartphone className="w-4 h-4 text-rose-500 shrink-0" />
+                      <span>From Bangladesh (BD)? Pay via bKash</span>
+                    </div>
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] text-[var(--fs-text-2)]">
+                      BD ONLY · bKash
+                    </span>
                   </div>
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-bold text-[var(--fs-text-1)]">
-                        Support User — Buy a Few Coffees in Hot Winter!
-                      </h3>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-600 border border-amber-500/30">
-                        <Heart className="w-3 h-3" />
-                        <span>Creator Support</span>
+                  <p className="text-xs text-[var(--fs-text-2)] leading-relaxed">
+                    If you are from <strong>Bangladesh (BD)</strong> and want to send coffee, Kacchi, or food support, you can pay him directly after taking his <strong>bKash number</strong> via email or GitHub.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href="mailto:bayazid11008@gmail.com?subject=Requesting%20bKash%20Number%20for%20FluidSim%20Studio%20Support"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-1)] text-[11px] font-medium transition-colors"
+                    >
+                      <Mail className="w-3 h-3 text-rose-500" />
+                      <span>Ask for bKash Number via Email</span>
+                    </a>
+                  </div>
+                </div>
+
+                {/* International Crypto Wallets */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Solana Wallet */}
+                  <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2">
+                    <div className="font-semibold text-[var(--fs-text-1)] flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5">
+                        <Wallet className="w-3.5 h-3.5 text-violet-500 shrink-0" />
+                        <span>Solana Network (SOL)</span>
                       </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyContact(
+                            'CkWeEgUTzuBuL4ifkeSHr7c5y96y9jeaCQdxvebrGQDS',
+                            'solana'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] text-[10.5px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer shrink-0"
+                      >
+                        {copiedContact === 'solana' ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-500" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Copy SOL</span>
+                          </>
+                        )}
+                      </button>
                     </div>
-                    <p className="text-[11.5px] text-[var(--fs-text-2)] leading-relaxed">
-                      Building <strong>RoboSim (From Simulation to Creation)</strong> across Hydraulics, Pneumatics, Electronics, 3D Digital Twin, PLC Ladder, and C++ MCU firmware takes many late winter nights. If RoboSim helps your engineering labs, coursework, or robotics projects, please send a few coffees in this hot winter!
+                    <div className="font-mono text-[10.5px] text-[var(--fs-accent-text)] bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-1.5 break-all select-all">
+                      CkWeEgUTzuBuL4ifkeSHr7c5y96y9jeaCQdxvebrGQDS
+                    </div>
+                    <p className="text-[11px] text-[var(--fs-text-3)]">
+                      Use outside BD on <strong>Solana (SOL / SPL USDC / USDT)</strong>. Valid 44-char Base58 address.
+                    </p>
+                  </div>
+
+                  {/* Ethereum / EVM Wallet */}
+                  <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2">
+                    <div className="font-semibold text-[var(--fs-text-1)] flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5">
+                        <Wallet className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                        <span>Ethereum / EVM (0x)</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleCopyContact(
+                            '0x1Aeb51EeA471f6B7a826DE01e2c1381b8e618894',
+                            'evm'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] text-[10.5px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer shrink-0"
+                      >
+                        {copiedContact === 'evm' ? (
+                          <>
+                            <Check className="w-3 h-3 text-emerald-500" />
+                            <span>Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Copy EVM</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <div className="font-mono text-[10.5px] text-[var(--fs-accent-text)] bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-1.5 break-all select-all">
+                      0x1Aeb51EeA471f6B7a826DE01e2c1381b8e618894
+                    </div>
+                    <p className="text-[11px] text-[var(--fs-text-3)]">
+                      Use outside BD on <strong>Ethereum, BSC, Polygon, Base, or Arbitrum</strong> (EIP-55 checksum verified).
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Winter Coffee Support Tiers */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-                {[
-                  {
-                    id: 'coffee-1',
-                    title: '1× Hot Winter Espresso',
-                    subtitle: 'Quick winter warm-up for late-night solver coding',
-                    subject: 'RoboSim Winter Support — 1x Hot Winter Espresso',
-                  },
-                  {
-                    id: 'coffee-3',
-                    title: '3× Hot Winter Coffees',
-                    subtitle: 'Fuel new 3D Digital Twin & MCU sensors',
-                    subject: 'RoboSim Winter Support — 3x Hot Winter Coffees',
-                  },
-                  {
-                    id: 'coffee-5',
-                    title: '5× Mechatronics Lab Fuel',
-                    subtitle: 'Sponsor full cross-platform engineering modules',
-                    subject: 'RoboSim Winter Support — 5x Mechatronics Lab Fuel',
-                  },
-                ].map((tier) => (
-                  <a
-                    key={tier.id}
-                    href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(tier.subject)}&body=${encodeURIComponent(
-                      `Hi Bayazid,\n\nI would love to support RoboSim with ${tier.title} this winter!\n`
-                    )}`}
-                    data-testid={`support-coffee-tier-${tier.id}`}
-                    className="p-2.5 rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] hover:border-amber-500/60 hover:bg-[var(--fs-elevated)] transition-colors flex flex-col justify-between gap-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-semibold text-[var(--fs-text-1)]">{tier.title}</span>
-                      <Coffee className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    </div>
-                    <span className="text-[10.5px] text-[var(--fs-text-3)]">{tier.subtitle}</span>
-                  </a>
-                ))}
-              </div>
-            </div>
-
-            {/* Direct GitHub & Email Contact Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* GitHub Card */}
-              <div
-                data-testid="support-github-card"
-                className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-[var(--fs-text-1)]">
-                      Developer GitHub &amp; Repository
-                    </div>
-                    <div className="text-[11px] text-[var(--fs-text-3)]">
-                      Star the repo, explore source code, or contribute
-                    </div>
+              {/* Creator GitHub & Email + Bug Reports */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2">
+                  <div className="font-semibold text-[var(--fs-text-1)] flex items-center justify-between">
+                    <span>GitHub Repository</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyContact(
+                          'https://github.com/BayazidHabibSiddikee/Fluidsim-Linux',
+                          'github'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] text-[10.5px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                    >
+                      {copiedContact === 'github' ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-500" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy URL</span>
+                        </>
+                      )}
+                    </button>
                   </div>
-                  <span className="px-2 py-0.5 rounded font-mono text-[10px] bg-[var(--fs-elevated)] text-[var(--fs-accent-text)] border border-[var(--fs-border)]">
-                    @BayazidHabibSiddikee
-                  </span>
-                </div>
-
-                <div className="p-2 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] font-mono text-[11px] text-[var(--fs-text-2)] truncate">
-                  {AUTHOR_GITHUB_REPO_URL}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
                   <a
-                    href={AUTHOR_GITHUB_REPO_URL}
+                    href="https://github.com/BayazidHabibSiddikee/Fluidsim-Linux"
                     target="_blank"
                     rel="noopener noreferrer"
-                    data-testid="support-github-repo-link"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors"
+                    className="block font-mono text-[11px] text-[var(--fs-accent-text)] hover:underline break-all"
                   >
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                    <span>Open GitHub Repo</span>
+                    github.com/BayazidHabibSiddikee/Fluidsim-Linux
                   </a>
+                  <p className="text-[11px] text-[var(--fs-text-3)]">
+                    Source code, desktop releases, roadmap, and issue tracker.
+                  </p>
+                </div>
+
+                <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2">
+                  <div className="font-semibold text-[var(--fs-text-1)] flex items-center justify-between">
+                    <span>Developer Email</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyContact('bayazid11008@gmail.com', 'email')}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] text-[10.5px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                    >
+                      {copiedContact === 'email' ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-500" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy Email</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                   <a
-                    href={AUTHOR_GITHUB_PROFILE_URL}
+                    href="mailto:bayazid11008@gmail.com"
+                    className="block font-mono text-[11px] text-[var(--fs-accent-text)] hover:underline break-all"
+                  >
+                    bayazid11008@gmail.com
+                  </a>
+                  <p className="text-[11px] text-[var(--fs-text-3)]">
+                    Direct contact for feedback, feature requests, or coffee support.
+                  </p>
+                </div>
+              </div>
+
+              {/* Bug Report Request */}
+              <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2">
+                <div className="flex items-center gap-2 font-semibold text-[var(--fs-text-1)]">
+                  <Bug className="w-4 h-4 text-amber-500 shrink-0" />
+                  <span>Found a Bug? Please Contact Me!</span>
+                </div>
+                <p className="text-xs text-[var(--fs-text-2)] leading-relaxed">
+                  If you find any bug, unexpected solver reading, wiring glitch, or microcontroller quirk, please contact me by email at{' '}
+                  <a
+                    href="mailto:bayazid11008@gmail.com?subject=FluidSim%20Studio%20Bug%20Report"
+                    className="font-mono text-[var(--fs-accent-text)] hover:underline"
+                  >
+                    bayazid11008@gmail.com
+                  </a>{' '}
+                  or open a bug report on GitHub so I can investigate and fix it promptly.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <a
+                    href="https://github.com/BayazidHabibSiddikee/Fluidsim-Linux/issues/new"
                     target="_blank"
                     rel="noopener noreferrer"
-                    data-testid="support-github-profile-link"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] border border-[var(--fs-border)] transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-1)] text-xs font-medium transition-colors"
                   >
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                    <span>GitHub Profile</span>
+                    <Bug className="w-3.5 h-3.5 text-amber-500" />
+                    <span>Report a Bug on GitHub</span>
+                    <ExternalLink className="w-3 h-3" />
                   </a>
-                  <button
-                    type="button"
-                    data-testid="copy-github-url-btn"
-                    onClick={() => handleCopyText('github', AUTHOR_GITHUB_REPO_URL)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border border-[var(--fs-border)] cursor-pointer transition-colors"
-                  >
-                    {copiedKey === 'github' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[var(--fs-ok-text)]" />
-                        <span>Copied!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy URL</span>
-                      </>
-                    )}
-                  </button>
                 </div>
               </div>
 
-              {/* Email Card */}
-              <div
-                data-testid="support-email-card"
-                className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="font-semibold text-[var(--fs-text-1)]">
-                      Direct Developer Email
-                    </div>
-                    <div className="text-[11px] text-[var(--fs-text-3)]">
-                      Reach out anytime for coffee support, academic labs, or feedback
-                    </div>
+              {/* Cross-Platform Windows, Linux & Apple Install Card */}
+              <div className="p-3.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-semibold text-[var(--fs-text-1)]">
+                    Ready for Windows, Linux &amp; Apple (macOS / iOS)
                   </div>
-                  <Mail className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
-                </div>
-
-                <div className="p-2 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] font-mono text-[11px] text-[var(--fs-text-1)] select-all truncate">
-                  {AUTHOR_EMAIL}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(
-                      'RoboSim Support & Hot Winter Coffee'
-                    )}`}
-                    data-testid="support-email-mailto-link"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors"
-                  >
-                    <Mail className="w-3.5 h-3.5 shrink-0" />
-                    <span>Send Email</span>
-                  </a>
-                  <button
-                    type="button"
-                    data-testid="copy-author-email-btn"
-                    onClick={() => handleCopyText('email', AUTHOR_EMAIL)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border border-[var(--fs-border)] cursor-pointer transition-colors"
-                  >
-                    {copiedKey === 'email' ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-[var(--fs-ok-text)]" />
-                        <span>Copied Email!</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Copy Email</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Found a Bug? Contact Me Card */}
-            <div
-              data-testid="support-bug-report-card"
-              className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2.5"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-start gap-2.5">
-                  <div className="p-1.5 rounded-md bg-rose-500/15 border border-rose-500/30 text-[var(--fs-err-text)] shrink-0 mt-0.5">
-                    <Bug className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <h4 className="font-semibold text-[var(--fs-text-1)]">
-                      Found Any Bug? Please Contact Me!
-                    </h4>
-                    <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5 leading-relaxed">
-                      If you encounter any bug, solver mismatch, UI glitch, or missing component, please contact me at{' '}
-                      <span className="font-mono text-[var(--fs-text-1)]">{AUTHOR_EMAIL}</span> or open a GitHub issue at{' '}
-                      <span className="font-mono text-[var(--fs-text-1)]">BayazidHabibSiddikee/Fluidsim-Linux</span>.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <a
-                  href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(
-                    'RoboSim Bug Report'
-                  )}&body=${encodeURIComponent(
-                    `Hi Bayazid,\n\nI found a bug in RoboSim:\n\n1. What happened:\n2. Steps to reproduce:\n3. Theme / View Mode: ${settings.uiTheme} (${circuitCount} circuits)\n`
-                  )}`}
-                  data-testid="report-bug-email-link"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-rose-600 hover:bg-rose-500 text-white transition-colors"
-                >
-                  <Bug className="w-3.5 h-3.5 shrink-0" />
-                  <span>Report Bug via Email</span>
-                </a>
-                <a
-                  href={AUTHOR_GITHUB_ISSUES_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid="report-bug-github-link"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] border border-[var(--fs-border)] transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  <span>Open GitHub Issue</span>
-                </a>
-                <button
-                  type="button"
-                  data-testid="copy-bug-template-btn"
-                  onClick={() =>
-                    handleCopyText(
-                      'bug',
-                      `RoboSim Bug Report\nContact: ${AUTHOR_EMAIL} | ${AUTHOR_GITHUB_ISSUES_URL}\nActive Theme: ${settings.uiTheme}\nWorkspace Circuits: ${circuitCount}, CAD Models: ${cadCount}\nDescription of bug: `
-                    )
-                  }
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border border-[var(--fs-border)] cursor-pointer transition-colors"
-                >
-                  {copiedKey === 'bug' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5 text-[var(--fs-ok-text)]" />
-                      <span>Diagnostic Template Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Copy Bug Report Template</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {/* Cross-Platform App Icon & Windows / Linux / Apple Readiness */}
-            <div
-              data-testid="support-cross-platform-card"
-              className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <RoboSimLogoIcon className="w-11 h-11 shrink-0 rounded-xl shadow-md" size={44} />
-                  <div>
-                    <div className="font-semibold text-[var(--fs-text-1)]">
-                      RoboSim Application Icon &amp; Cross-Platform Readiness
-                    </div>
-                    <div className="text-[11px] text-[var(--fs-text-3)]">
-                      Native icon assets &amp; standalone installation ready for Windows, Linux, and Apple (macOS &amp; iOS)
-                    </div>
+                  <div className="text-[11px] text-[var(--fs-text-3)]">
+                    Install directly as a standalone app or run locally via <span className="font-mono">run.sh</span>,{' '}
+                    <span className="font-mono">scripts/start-windows.bat</span>, or{' '}
+                    <span className="font-mono">scripts/start-macos.command</span>.
                   </div>
                 </div>
                 <PWAInstallButton />
               </div>
+            </div>
+          )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
-                <div className="p-2.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] space-y-1">
-                  <div className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
-                    <Monitor className="w-3.5 h-3.5 text-[var(--fs-accent)]" />
-                    <span>Windows Ready</span>
-                  </div>
-                  <div className="text-[var(--fs-text-3)]">
-                    Includes <code className="font-mono">icons/robosim.ico</code>, <code className="font-mono">favicon.ico</code>, <code className="font-mono">run-windows.bat</code>, and Edge/Chrome Desktop PWA installer.
-                  </div>
-                </div>
-                <div className="p-2.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] space-y-1">
-                  <div className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
-                    <Terminal className="w-3.5 h-3.5 text-[var(--fs-ok-text)]" />
-                    <span>Linux Ready</span>
-                  </div>
-                  <div className="text-[var(--fs-text-3)]">
-                    Includes <code className="font-mono">icons/robosim.png</code>, <code className="font-mono">icons/robosim.svg</code>, <code className="font-mono">robosim.desktop</code>, and <code className="font-mono">./install.sh &amp;&amp; ./run.sh</code>.
+          {/* Very Below Always-Visible Support User Bar inside Settings */}
+          {tab !== 'support' && (
+            <div className="pt-4 border-t border-[var(--fs-border)]">
+              <div className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Coffee className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[var(--fs-text-1)]">
+                      Support User — Buy a few coffees, Kacchi &amp; foods in hot winter &amp; report bugs
+                    </div>
+                    <div className="text-[11px] text-[var(--fs-text-3)] truncate">
+                      BD: bKash · Global: SOL / EVM · GitHub &amp; Email: bayazid11008@gmail.com
+                    </div>
                   </div>
                 </div>
-                <div className="p-2.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] space-y-1">
-                  <div className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
-                    <Apple className="w-3.5 h-3.5 text-[var(--fs-text-1)]" />
-                    <span>Apple Ready (macOS &amp; iOS)</span>
-                  </div>
-                  <div className="text-[var(--fs-text-3)]">
-                    Includes <code className="font-mono">icons/robosim.icns</code>, <code className="font-mono">apple-touch-icon.png</code>, and <code className="font-mono">./run-macos.command</code>.
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setTab('support')}
+                  className="px-3 py-1.5 rounded bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] text-xs font-semibold hover:brightness-105 cursor-pointer whitespace-nowrap"
+                >
+                  Open Support User
+                </button>
               </div>
             </div>
-
-            {/* Can RoboSim Surpass NI Multisim? Comparison Summary */}
-            <div
-              data-testid="support-multisim-comparison-card"
-              className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2"
-            >
-              <div className="flex items-center gap-2 font-semibold text-[var(--fs-text-1)]">
-                <Sparkles className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
-                <span>Can RoboSim Surpass NI Multisim?</span>
-              </div>
-              <p className="text-[11px] text-[var(--fs-text-2)] leading-relaxed">
-                <strong>Where RoboSim already surpasses NI Multisim:</strong> Multisim is restricted to electronic circuits on Windows, whereas RoboSim unifies <strong>4 coupled engineering domains in real time</strong> — ISO 1219 Hydraulics &amp; Pneumatics, Electronics &amp; Digital Logic, an interactive 3D Digital Twin with live thermal/stress heat-maps, IEC 61131-3 PLC Ladder, and live C++ Arduino/ESP32 MCU execution driving LCD/OLED screens and physical USB hardware via Web Serial across Windows, Linux, and Apple.
-              </p>
-              <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
-                <strong>Analog/RF SPICE, Monte Carlo &amp; Ultiboard PCB Now Included:</strong> RoboSim now also includes pure transistor-level analog/RF SPICE parameter sweeps (Bode magnitude/phase, S11/S21, VSWR, Ebers-Moll/Shichman-Hodges IV curve tracer &amp; SPICE3f5 <code className="font-mono">.cir</code> netlists), Monte Carlo statistical tolerance &amp; Cpk yield analysis, and Ultiboard 2-layer PCB auto-routing with RS-274X Gerber (<code className="font-mono">.GTL</code>/<code className="font-mono">.GBL</code>/<code className="font-mono">.DRL</code>) export.
-              </p>
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Footer */}
         <div className="px-5 py-3 bg-[var(--fs-surface-alt)] border-t border-[var(--fs-border)] flex items-center justify-between shrink-0 text-xs">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={onResetAllSettings}
-              className="flex items-center gap-1.5 text-[var(--fs-text-3)] hover:text-rose-500 cursor-pointer transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset All Settings</span>
-            </button>
-            {tab !== 'support' && (
-              <button
-                type="button"
-                data-testid="footer-support-user-btn"
-                onClick={() => setTab('support')}
-                className="flex items-center gap-1 text-amber-600 hover:text-amber-500 font-medium cursor-pointer transition-colors"
-              >
-                <Coffee className="w-3.5 h-3.5" />
-                <span>Support User &amp; Report Bug</span>
-              </button>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={onResetAllSettings}
+            className="flex items-center gap-1.5 text-[var(--fs-text-3)] hover:text-rose-400 cursor-pointer transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset All Settings</span>
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -1620,12 +1543,10 @@ const ToggleRow: React.FC<{
   title: string;
   subtitle: string;
   checked: boolean;
-  testId?: string;
   onToggle: () => void;
-}> = ({ title, subtitle, checked, testId, onToggle }) => (
+}> = ({ title, subtitle, checked, onToggle }) => (
   <button
     type="button"
-    data-testid={testId}
     onClick={onToggle}
     aria-pressed={checked}
     className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] hover:bg-[var(--fs-elevated)] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"

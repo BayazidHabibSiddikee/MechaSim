@@ -1,11 +1,6 @@
 import React, { useId } from 'react';
 import { ComponentSimState } from '../types/circuit';
-import {
-  PLC_16_INPUT_PORTS,
-  PLC_16_OUTPUT_PORTS,
-  PLC_INPUT_PORTS,
-  PLC_OUTPUT_PORTS,
-} from '../engine/plcEngine';
+import { PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
 import { MCU_BOARD_SPECS, isMcuBoardType } from '../engine/mcuEngine';
 import {
   ValveOperatorType,
@@ -124,34 +119,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   }
 
   if (type === 'text_label') {
-    const text = String(properties?.text ?? 'Text Box');
-    const fontSize = Math.max(9, Math.min(48, Number(properties?.font_size ?? 14)));
+    const text = String(properties?.text ?? 'Circuit Section Title');
+    const fontSize = Number(properties?.font_size ?? 14);
     const textColor = String(properties?.text_color ?? '#E2E8F0');
-    const bgStyle = String(properties?.bg_style ?? 'dark');
-    const textAlign = (
-      properties?.text_align === 'center' || properties?.text_align === 'right'
-        ? properties.text_align
-        : 'left'
-    ) as 'left' | 'center' | 'right';
-
-    const bgFill =
-      bgStyle === 'light'
-        ? 'rgba(248, 250, 252, 0.94)'
-        : bgStyle === 'blueprint'
-          ? 'rgba(12, 74, 110, 0.78)'
-          : bgStyle === 'transparent'
-            ? 'transparent'
-            : 'rgba(15, 23, 42, 0.78)';
-    const bgStroke =
-      bgStyle === 'light'
-        ? '#94A3B8'
-        : bgStyle === 'blueprint'
-          ? '#0284C7'
-          : bgStyle === 'transparent'
-            ? selected
-              ? '#38BDF8'
-              : 'transparent'
-            : '#334155';
 
     return (
       <g>
@@ -160,44 +130,21 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           y={0}
           width={w}
           height={h}
-          rx={4}
-          fill={bgFill}
-          stroke={bgStroke}
+          rx={3}
+          fill="rgba(15, 23, 42, 0.75)"
+          stroke="#334155"
           strokeWidth={1}
-          strokeDasharray={bgStyle === 'transparent' ? '3 2' : undefined}
         />
-        <foreignObject
-          x={8}
-          y={3}
-          width={Math.max(12, w - 16)}
-          height={Math.max(12, h - 6)}
+        <text
+          x={10}
+          y={h / 2 + fontSize * 0.35}
+          fontSize={fontSize}
+          fontWeight={600}
+          fill={textColor}
+          fontFamily="Plus Jakarta Sans, sans-serif"
         >
-          <div
-            style={{
-              width: '100%',
-              height: '100%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent:
-                textAlign === 'center'
-                  ? 'center'
-                  : textAlign === 'right'
-                    ? 'flex-end'
-                    : 'flex-start',
-              fontSize: `${fontSize}px`,
-              fontWeight: 600,
-              fontFamily: 'Plus Jakarta Sans, sans-serif',
-              color: textColor,
-              lineHeight: 1.3,
-              textAlign,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              overflow: 'hidden',
-            }}
-          >
-            {text || ' '}
-          </div>
-        </foreignObject>
+          {text}
+        </text>
       </g>
     );
   }
@@ -1383,7 +1330,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           y1={cy}
           x2={isNC ? w * 0.75 : w * 0.72}
           y2={isNC ? (closed ? cy - 5 : cy + 9) : closed ? cy : cy - 12}
-          stroke={isEstop && !closed ? '#DC2626' : !isNC && closed ? STROKE_ACTUATED : stroke}
+          stroke={isEstop && !closed ? '#DC2626' : closed ? STROKE_ACTUATED : stroke}
           strokeWidth={2.2}
           strokeLinecap="round"
         />
@@ -1438,7 +1385,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           </g>
         )}
         {isRelayContact && !thumbnail && (
-          <text x={cx} y={cy - 14} textAnchor="middle" fontSize={9} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill={!isNC && closed ? STROKE_ACTUATED : '#475569'}>
+          <text x={cx} y={cy - 14} textAnchor="middle" fontSize={9} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill={closed ? STROKE_ACTUATED : '#475569'}>
             {String(properties?.tag ?? 'K1')}
           </text>
         )}
@@ -2214,13 +2161,13 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const uf = Number(properties?.capacitance_uf ?? 1000);
     const vCap = simState?.voltage ?? 0;
     const charged = Math.abs(vCap) > 0.5;
-    const plateCol = charged ? '#0284C7' : stroke;
     return (
       <g>
-        <line x1={0} y1={cy} x2={cx - 4.5} y2={cy} stroke={plateCol} strokeWidth={sw} />
-        <line x1={cx + 4.5} y1={cy} x2={w} y2={cy} stroke={plateCol} strokeWidth={sw} />
-        <line x1={cx - 4.5} y1={cy - 13} x2={cx - 4.5} y2={cy + 13} stroke={plateCol} strokeWidth={2.4} />
-        <line x1={cx + 4.5} y1={cy - 13} x2={cx + 4.5} y2={cy + 13} stroke={plateCol} strokeWidth={2.4} />
+        <line x1={0} y1={cy} x2={cx - 5} y2={cy} stroke={charged ? '#0284C7' : stroke} strokeWidth={sw} />
+        <line x1={cx + 5} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={cx - 5} y1={cy - 13} x2={cx - 5} y2={cy + 13} stroke={charged ? '#0284C7' : stroke} strokeWidth={2.5} />
+        <path d={`M ${cx + 6} ${cy - 13} Q ${cx + 2} ${cy} ${cx + 6} ${cy + 13}`} fill="none" stroke={stroke} strokeWidth={2.2} />
+        <text x={cx - 12} y={cy - 7} fontSize={8.5} fontWeight={700} fill="#DC2626">+</text>
         {!thumbnail && (
           <text x={cx} y={h - 3} textAnchor="middle" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#475569">
             {uf}µF {charged ? `(${vCap.toFixed(1)}V)` : ''}
@@ -2541,91 +2488,10 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   if (type === 'vfd_drive') {
     const on = Boolean(simState?.energized);
     const freq = Number(properties?.freq_hz ?? 50);
-    const isSpwmPv = String(properties?.inverter_mode ?? '') === 'spwm_full_bridge';
     const bx = 14;
     const bw = w - 28;
     const by = 6;
     const bh = h - 12;
-
-    if (isSpwmPv) {
-      const scheme = String(properties?.spwm_scheme ?? 'unipolar').toUpperCase() === 'BIPOLAR' ? 'BIPOLAR' : 'UNIPOLAR';
-      const pvM = simState?.pvInverterMetrics;
-      const vOutTxt = pvM ? `${pvM.vOutRms.toFixed(1)}V` : on ? `${(simState?.rmsVoltage ?? 230).toFixed(1)}V` : 'OFF';
-      const thdTxt = pvM ? `THD ${pvM.vOutThdPct.toFixed(1)}%` : `${Number(properties?.fs_khz ?? 10)}kHz`;
-      const xL1 = bx + bw * 0.28;
-      const xL2 = bx + bw * 0.72;
-      const yTop = by + 17;
-      const yBot = by + bh - 18;
-      const yMid = (yTop + yBot) * 0.5;
-      return (
-        <g>
-          {/* DC Link Inputs (DC+, DC-, EN) */}
-          <line x1={0} y1={h * 0.25} x2={bx} y2={h * 0.25} stroke="#DC2626" strokeWidth={sw} />
-          <line x1={0} y1={h * 0.55} x2={bx} y2={h * 0.55} stroke="#2563EB" strokeWidth={sw} />
-          <line x1={0} y1={h * 0.85} x2={bx} y2={h * 0.85} stroke="#10B981" strokeWidth={sw} />
-          {/* AC Bridge Outputs (U = +AC, V = Return) */}
-          <line x1={bx + bw} y1={h * 0.3} x2={w} y2={h * 0.3} stroke={on ? '#F59E0B' : stroke} strokeWidth={sw} />
-          <line x1={bx + bw} y1={h * 0.7} x2={w} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />
-          {/* Inverter Housing */}
-          <rect x={bx} y={by} width={bw} height={bh} rx={4} fill="#0F172A" stroke={on ? '#38BDF8' : stroke} strokeWidth={sw} />
-          {/* Top/Bottom DC rails */}
-          <line x1={bx + 8} y1={yTop} x2={bx + bw - 8} y2={yTop} stroke="#EF4444" strokeWidth={1.1} />
-          <line x1={bx + 8} y1={yBot} x2={bx + bw - 8} y2={yBot} stroke="#3B82F6" strokeWidth={1.1} />
-          {/* Leg A (Q1/Q4) & Leg B (Q3/Q2) vertical trunks */}
-          <line x1={xL1} y1={yTop} x2={xL1} y2={yBot} stroke="#64748B" strokeWidth={1} />
-          <line x1={xL2} y1={yTop} x2={xL2} y2={yBot} stroke="#64748B" strokeWidth={1} />
-          {/* 4 Switches + anti-parallel diodes D1..D4 + gate drivers G1..G4 */}
-          {[
-            { x: xL1, y: yTop + 12, q: 'Q1', g: 'G1' },
-            { x: xL1, y: yBot - 12, q: 'Q4', g: 'G4' },
-            { x: xL2, y: yTop + 12, q: 'Q3', g: 'G3' },
-            { x: xL2, y: yBot - 12, q: 'Q2', g: 'G2' },
-          ].map((swCell) => (
-            <g key={swCell.q}>
-              {/* Gate driver stub */}
-              <line x1={swCell.x - 13} y1={swCell.y} x2={swCell.x - 6} y2={swCell.y} stroke="#22C55E" strokeWidth={1} />
-              <rect
-                x={swCell.x - 6}
-                y={swCell.y - 5}
-                width={12}
-                height={10}
-                rx={1.5}
-                fill={on ? '#0EA5E9' : '#334155'}
-                stroke="#E2E8F0"
-                strokeWidth={0.8}
-              />
-              {!thumbnail && (
-                <>
-                  <text x={swCell.x - 15} y={swCell.y + 2.5} textAnchor="end" fontSize={5.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#86EFAC">
-                    {swCell.g}
-                  </text>
-                  <text x={swCell.x} y={swCell.y + 2.3} textAnchor="middle" fontSize={5.6} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#FFFFFF">
-                    {swCell.q}
-                  </text>
-                </>
-              )}
-              <polygon
-                points={`${swCell.x + 8},${swCell.y + 3} ${swCell.x + 12},${swCell.y + 3} ${swCell.x + 10},${swCell.y - 3}`}
-                fill={on ? '#F59E0B' : '#94A3B8'}
-              />
-            </g>
-          ))}
-          {/* Midpoint bridge taps */}
-          <circle cx={xL1} cy={yMid} r={2} fill="#F59E0B" />
-          <circle cx={xL2} cy={yMid} r={2} fill="#94A3B8" />
-          {/* Header & Telemetry Readout */}
-          <text x={cx} y={by + 11} textAnchor="middle" fontSize={7.0} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill="#38BDF8">
-            1Φ VSI · {scheme}
-          </text>
-          {!thumbnail && (
-            <text x={cx} y={by + bh - 5} textAnchor="middle" fontSize={7.0} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={on ? '#34D399' : '#94A3B8'}>
-              {vOutTxt} · {thdTxt}
-            </text>
-          )}
-        </g>
-      );
-    }
-
     const dialAngle = ((Math.min(120, Math.max(1, freq)) / 120) * 260 - 130) * (Math.PI / 180);
     const dialX = bx + bw * 0.72;
     const dialY = by + bh * 0.64;
@@ -4036,20 +3902,14 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
-  // ---------- COMPACT INDUSTRIAL PLC (8 DI / 8 DO & 16 DI / 16 DO) ----------
-  if (type === 'plc_8i8o' || type === 'plc_16i16o') {
-    const is16 = type === 'plc_16i16o';
-    const inPorts = is16 ? PLC_16_INPUT_PORTS : PLC_INPUT_PORTS;
-    const outPorts = is16 ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+  // ---------- COMPACT INDUSTRIAL PLC (8 DI / 8 DO) ----------
+  if (type === 'plc_8i8o') {
     const powered = simState?.energized !== false;
-    const padX = Math.max(8, w * (is16 ? 0.025 : 0.036));
+    const padX = Math.max(8, w * 0.036);
     const padY = Math.max(8, h * 0.12);
     const bw = w - padX * 2;
     const bh = h - padY * 2;
     const headerH = bh * 0.32;
-    const startOff = is16 ? 0.06 : 0.1;
-    const spanOff = is16 ? 0.88 : 0.8;
-    const denom = Math.max(1, inPorts.length - 1);
     return (
       <g>
         {/* Power terminal stems */}
@@ -4070,9 +3930,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         {/* Header stripe */}
         <rect x={padX + 1} y={padY + 1} width={bw - 2} height={headerH} rx={3} fill="#1E293B" />
 
-        {/* Input stems + live LEDs */}
-        {inPorts.map((lbl, idx) => {
-          const px = w * (startOff + idx * (spanOff / denom));
+        {/* Input stems + live LEDs (I0.0..I0.7) */}
+        {PLC_INPUT_PORTS.map((lbl, idx) => {
+          const px = w * (0.1 + idx * (0.8 / 7));
           const active = Boolean(simState?.plcInputs?.[lbl]);
           return (
             <g key={lbl}>
@@ -4080,7 +3940,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               <circle
                 cx={px}
                 cy={padY + headerH * 0.52}
-                r={thumbnail ? 2.1 : is16 ? 2.8 : 3.2}
+                r={thumbnail ? 2.4 : 3.2}
                 fill={active ? '#10B981' : '#64748B'}
                 stroke="#0F172A"
                 strokeWidth={0.8}
@@ -4089,9 +3949,9 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           );
         })}
 
-        {/* Output stems + live LEDs */}
-        {outPorts.map((lbl, idx) => {
-          const px = w * (startOff + idx * (spanOff / denom));
+        {/* Output stems + live LEDs (Q0.0..Q0.7) */}
+        {PLC_OUTPUT_PORTS.map((lbl, idx) => {
+          const px = w * (0.1 + idx * (0.8 / 7));
           const active = Boolean(simState?.plcOutputs?.[lbl]);
           return (
             <g key={lbl}>
@@ -4099,7 +3959,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               <circle
                 cx={px}
                 cy={padY + bh - headerH * 0.48}
-                r={thumbnail ? 2.1 : is16 ? 2.8 : 3.2}
+                r={thumbnail ? 2.4 : 3.2}
                 fill={active ? '#F59E0B' : '#CBD5E1'}
                 stroke="#475569"
                 strokeWidth={0.8}
@@ -4120,7 +3980,7 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
               fontFamily="IBM Plex Mono, monospace"
               fill="#0F172A"
             >
-              {is16 ? 'PLC 16I/16O · RUN' : 'PLC 8I/8O · RUN'}
+              PLC 8I/8O · RUN
             </text>
           </>
         )}

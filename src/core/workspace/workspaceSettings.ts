@@ -234,7 +234,6 @@ export interface WorkspaceSettings {
   defaultGridSize: GridSizePx;
   defaultSnapToGrid: boolean;
   showPinLabels: boolean;
-  showWireLayers: boolean;
   favoriteSymbols: string[];
   keybindings: KeybindingMap;
   heatMap: HeatMapConfig;
@@ -335,7 +334,6 @@ export function createDefaultWorkspaceSettings(): WorkspaceSettings {
     defaultGridSize: 20,
     defaultSnapToGrid: true,
     showPinLabels: true,
-    showWireLayers: false,
     favoriteSymbols: [],
     keybindings: { ...DEFAULT_KEYBINDINGS },
     heatMap: createDefaultHeatMapConfig(),
@@ -410,8 +408,6 @@ export function sanitizeWorkspaceSettings(raw: unknown): WorkspaceSettings {
       typeof r.defaultSnapToGrid === 'boolean' ? r.defaultSnapToGrid : defaults.defaultSnapToGrid,
     showPinLabels:
       typeof r.showPinLabels === 'boolean' ? r.showPinLabels : defaults.showPinLabels,
-    showWireLayers:
-      typeof r.showWireLayers === 'boolean' ? r.showWireLayers : defaults.showWireLayers,
     favoriteSymbols: Array.isArray(r.favoriteSymbols)
       ? Array.from(
           new Set(

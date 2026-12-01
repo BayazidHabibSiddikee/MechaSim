@@ -1803,14 +1803,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
 
         // 7. Electrical / relief / digital / reed-sensor / PLC status LEDs & OLED faces
         if (rig.statusLedMat) {
-          const active =
-            rig.compType === 'switch_push_nc' ||
-            rig.compType === 'estop_nc' ||
-            rig.compType === 'relay_contact_nc'
-              ? false
-              : rig.compType === 'limit_switch_nc'
-                ? Boolean(st?.open)
-                : Boolean(st?.energized || st?.open || st?.logicOut);
+          const active = Boolean(st?.energized || st?.open || st?.logicOut);
           const fault = Boolean(st?.shortCircuit || st?.blown || st?.tripped || st?.cavitation);
           if (fault) {
             rig.statusLedMat.color.setHex(0xf43f5e);
@@ -1836,7 +1829,6 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                     rig.compType === 'temp_sensor' ||
                     rig.compType === 'hall_sensor' ||
                     rig.compType === 'plc_8i8o' ||
-                    rig.compType === 'plc_16i16o' ||
                     rig.compType === 'circuit_breaker'
                   ? 0x22c55e
                   : 0xf59e0b;
@@ -1882,21 +1874,9 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
             const ma = Number(comp.properties.current_a ?? 0.02) * 1000;
             updateRigLcdReadout(rig, 'DC LOOP', `${ma.toFixed(0)} mA`, '#10b981');
           } else if (rig.compType === 'vfd_drive') {
-            if (String(comp.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
-              const pm = st?.pvInverterMetrics;
-              const vOut = pm ? pm.vOutRms : Number(comp.properties.voltage ?? 230);
-              const thd = pm ? pm.vOutThdPct : 0;
-              updateRigLcdReadout(
-                rig,
-                `1Φ VSI ${pm ? `THD ${thd.toFixed(1)}%` : `${Number(comp.properties.fs_khz ?? 10)}kHz`}`,
-                `${vOut.toFixed(1)} V`,
-                pm?.targetVoltageOk ? '#22c55e' : '#f59e0b'
-              );
-            } else {
-              const hz = Number(comp.properties.freq_hz ?? 50);
-              const eff = Number(comp.properties.efficiency ?? 96);
-              updateRigLcdReadout(rig, `VFD η${eff}%`, `${hz.toFixed(1)} Hz`, '#22c55e');
-            }
+            const hz = Number(comp.properties.freq_hz ?? 50);
+            const eff = Number(comp.properties.efficiency ?? 96);
+            updateRigLcdReadout(rig, `VFD η${eff}%`, `${hz.toFixed(1)} Hz`, '#22c55e');
           } else if (rig.compType === 'buck_converter') {
             const vo = st?.voltage ?? Number(comp.properties.v_out ?? 12);
             const eff = Number(comp.properties.efficiency ?? 92);
