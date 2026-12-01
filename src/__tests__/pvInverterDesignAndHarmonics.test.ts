@@ -9,6 +9,8 @@ import {
   simulatePvInverter,
 } from '../engine/pvInverterAnalysis';
 import { discoverScopeChannels, pushStepFrames, ScopeRingBuffer } from '../engine/scopeStream';
+import { buildWireVisualTopology } from '../utils/wireRouter';
+import { rebuildConnections } from '../hooks/useHistoryManager';
 import { CircuitComponent } from '../types/circuit';
 
 function boxesOverlap(a: CircuitComponent, b: CircuitComponent): boolean {
@@ -419,6 +421,43 @@ describe('Single-Phase PV Inverter Design & Harmonic Analysis (MTE 3201)', () =>
         }
       }
     }
+
+    // Verify zero collinear overlapping wire segments across the entire schematic
+    const wireSegments: Array<{ id: string; a: { x: number; y: number }; b: { x: number; y: number } }> = [];
+    for (const conn of connections) {
+      const pts = conn.points || [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        wireSegments.push({ id: conn.id, a: pts[i], b: pts[i + 1] });
+      }
+    }
+    for (let i = 0; i < wireSegments.length; i++) {
+      for (let j = i + 1; j < wireSegments.length; j++) {
+        const s1 = wireSegments[i];
+        const s2 = wireSegments[j];
+        const h1 = Math.abs(s1.a.y - s1.b.y) < 0.5;
+        const h2 = Math.abs(s2.a.y - s2.b.y) < 0.5;
+        const v1 = Math.abs(s1.a.x - s1.b.x) < 0.5;
+        const v2 = Math.abs(s2.a.x - s2.b.x) < 0.5;
+        if (h1 && h2 && Math.abs(s1.a.y - s2.a.y) < 0.5) {
+          const overlapX =
+            Math.min(Math.max(s1.a.x, s1.b.x), Math.max(s2.a.x, s2.b.x)) -
+            Math.max(Math.min(s1.a.x, s1.b.x), Math.min(s2.a.x, s2.b.x));
+          expect(overlapX, `Horizontal wire overlap between ${s1.id} and ${s2.id} at y=${s1.a.y}`).toBeLessThanOrEqual(1);
+        }
+        if (v1 && v2 && Math.abs(s1.a.x - s2.a.x) < 0.5) {
+          const overlapY =
+            Math.min(Math.max(s1.a.y, s1.b.y), Math.max(s2.a.y, s2.b.y)) -
+            Math.max(Math.min(s1.a.y, s1.b.y), Math.min(s2.a.y, s2.b.y));
+          expect(overlapY, `Vertical wire overlap between ${s1.id} and ${s2.id} at x=${s1.a.x}`).toBeLessThanOrEqual(1);
+        }
+      }
+    }
+
+    const topo = buildWireVisualTopology(connections, 6);
+    expect(topo.junctionDots.length).toBeGreaterThanOrEqual(18);
+
+    const rebuilt = rebuildConnections(components, connections, 20);
+    expect(rebuilt.map((c) => c.points)).toEqual(connections.map((c) => c.points));
   });
 });
 

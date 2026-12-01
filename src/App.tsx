@@ -1115,6 +1115,16 @@ export function App() {
     setStatusMsg(next ? 'Component pin labels shown' : 'Component pin labels hidden');
   }, [showPinLabels]);
 
+  const handleToggleWireLayers = useCallback(() => {
+    const next = !settings.showWireLayers;
+    setSettings((prev) => ({ ...prev, showWireLayers: next }));
+    setStatusMsg(
+      next
+        ? 'Wire layer depth badges & elevation shadows shown'
+        : 'Wire layer depth indicators hidden'
+    );
+  }, [settings.showWireLayers]);
+
   const handleUpdateKeybindings = useCallback((nextKeybindings: KeybindingMap) => {
     setSettings((prev) => ({ ...prev, keybindings: nextKeybindings }));
     setStatusMsg('Updated keyboard shortcut customization');
@@ -2102,6 +2112,7 @@ export function App() {
                     gridSize={gridSize}
                     snapToGrid={snapToGrid}
                     showPinLabels={showPinLabels}
+                    showWireLayers={settings.showWireLayers}
                     circuitName={circuitName}
                     svgRef={svgRef}
                     onExportPng={handleExportPng}
@@ -2693,6 +2704,7 @@ export function App() {
         gridSize={gridSize}
         snapToGrid={snapToGrid}
         showPinLabels={showPinLabels}
+        showWireLayers={settings.showWireLayers}
         graphOpen={graphOpen}
         soundEnabled={soundEnabled}
         project={fs.project}
@@ -2702,6 +2714,7 @@ export function App() {
         onGridSizeChange={setGridSize}
         onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
         onTogglePinLabels={handleTogglePinLabels}
+        onToggleWireLayers={handleToggleWireLayers}
         onToggleGraph={() => setGraphOpen((o) => !o)}
         onToggleSound={() => setSoundEnabled((v) => !v)}
         onSaveCircuitFile={handleSaveJSON}

@@ -10,6 +10,7 @@ import {
   ELECTRICAL_TYPES,
   SYMBOL_MAP,
   findPortOnComponent,
+  getWorldPortSide,
   routeOrthogonalWire,
 } from '../symbols/catalog';
 import { FluidSimEngine } from '../engine/simulation';
@@ -76,8 +77,10 @@ export function rebuildConnections(
 
     const startPos = conn.from_junction ?? fp.pos;
     const endPos = conn.to_junction ?? tp.pos;
-    const startSide = conn.from_junction ? undefined : fp.side;
-    const endSide = conn.to_junction ? undefined : tp.side;
+    const worldFromSide = getWorldPortSide(fp.side, fc.rotation);
+    const worldToSide = getWorldPortSide(tp.side, tc.rotation);
+    const startSide = conn.from_junction ? undefined : worldFromSide;
+    const endSide = conn.to_junction ? undefined : worldToSide;
 
     return {
       ...conn,
@@ -85,7 +88,7 @@ export function rebuildConnections(
       to_port: tp.label,
       points: hasCustomRouting
         ? buildManualOrthogonalPath(startPos, conn.waypoints ?? [], endPos, startSide, endSide)
-        : routeOrthogonalWire(fp.pos, tp.pos, fp.side, tp.side, components, gridSize),
+        : routeOrthogonalWire(fp.pos, tp.pos, worldFromSide, worldToSide, components, gridSize),
     };
   });
 }
@@ -645,10 +648,14 @@ export function useHistoryManager({
         return;
       }
 
+      const fromComp = curComps.find((c) => c.id === from.compId);
+      const toComp = curComps.find((c) => c.id === to.compId);
+      const worldFromSide = getWorldPortSide(from.side, fromComp?.rotation ?? 0);
+      const worldToSide = getWorldPortSide(to.side, toComp?.rotation ?? 0);
       const startPos = fromJunction ?? from.pos;
       const endPos = toJunction ?? to.pos;
-      const startSide = fromJunction ? undefined : from.side;
-      const endSide = toJunction ? undefined : to.side;
+      const startSide = fromJunction ? undefined : worldFromSide;
+      const endSide = toJunction ? undefined : worldToSide;
       const hasCustomRouting = Boolean(waypoints && waypoints.length > 0) || Boolean(fromJunction) || Boolean(toJunction);
 
       const conn: CircuitConnection = {
@@ -659,13 +666,11 @@ export function useHistoryManager({
         to_port: to.label,
         points: hasCustomRouting
           ? buildManualOrthogonalPath(startPos, waypoints ?? [], endPos, startSide, endSide)
-          : routeOrthogonalWire(from.pos, to.pos, from.side, to.side, curComps, gridSize),
+          : routeOrthogonalWire(from.pos, to.pos, worldFromSide, worldToSide, curComps, gridSize),
         ...(waypoints ? { waypoints } : {}),
         ...(fromJunction ? { from_junction: fromJunction } : {}),
         ...(toJunction ? { to_junction: toJunction } : {}),
       };
-      const fromComp = curComps.find((c) => c.id === from.compId);
-      const toComp = curComps.find((c) => c.id === to.compId);
       const fault =
         fromComp && toComp
           ? detectConnectionFault(fromComp, from.label, toComp, to.label)
@@ -764,6 +769,8 @@ export function useHistoryManager({
   const updateConnectionZIndex = useCallback(
     (connId: string, zIndex: number) => {
       const { components: curComps, connections: curConns } = presentRef.current;
+      const target = curConns.find((c) => c.id === connId);
+      if (!target || (target.zIndex || 0) === zIndex) return;
       const nextConns = applyConnectionZIndex(curConns, connId, zIndex);
       const snapshot = { components: curComps, connections: nextConns };
       commit(snapshot);

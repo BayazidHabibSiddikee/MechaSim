@@ -58,6 +58,7 @@ import {
   THREE_POS_VALVE_TYPES,
   findPortOnComponent,
   getComponentPorts,
+  getWorldPortSide,
   isActuatable,
   routeOrthogonalWire,
 } from '../symbols/catalog';
@@ -114,6 +115,7 @@ interface CircuitCanvasProps {
   gridSize?: GridSizePx;
   snapToGrid?: boolean;
   showPinLabels?: boolean;
+  showWireLayers?: boolean;
   circuitName?: string;
   svgRef: React.RefObject<SVGSVGElement | null>;
   onExportPng?: () => void | Promise<void>;
@@ -235,6 +237,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   gridSize = 20,
   snapToGrid = true,
   showPinLabels = true,
+  showWireLayers = false,
   circuitName = 'circuit',
   svgRef,
   onExportPng,
@@ -797,16 +800,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   );
 
   const startWireFromPort = useCallback((port: WorldPort, clientOrigin?: Point) => {
+    const comp = components.find((c) => c.id === port.compId);
     setWireSession({
       startPort: port,
       startPos: port.pos,
-      startSide: port.side,
+      startSide: getWorldPortSide(port.side, comp?.rotation ?? 0),
       waypoints: [],
     });
     setWireCursor(port.pos);
     setHoverWireTarget(null);
     wireDragOriginRef.current = clientOrigin ?? null;
-  }, []);
+  }, [components]);
 
   const startWireFromConnection = useCallback(
     (target: WireSnapTarget, clientOrigin?: Point) => {
@@ -1847,16 +1851,22 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleBringWireToFront = useCallback(
     (conn: CircuitConnection) => {
-      const maxZ = connections.reduce((max, c) => Math.max(max, c.zIndex || 0), 0);
-      onUpdateConnectionZIndex?.(conn.id, maxZ + 1);
+      const others = connections.filter((c) => c.id !== conn.id);
+      const otherMax = others.reduce((max, c) => Math.max(max, c.zIndex || 0), 0);
+      const currentZ = conn.zIndex || 0;
+      if (others.length > 0 && currentZ > otherMax) return;
+      onUpdateConnectionZIndex?.(conn.id, Math.max(1, otherMax + 1));
     },
     [connections, onUpdateConnectionZIndex]
   );
 
   const handleSendWireToBack = useCallback(
     (conn: CircuitConnection) => {
-      const minZ = connections.reduce((min, c) => Math.min(min, c.zIndex || 0), 0);
-      onUpdateConnectionZIndex?.(conn.id, minZ - 1);
+      const others = connections.filter((c) => c.id !== conn.id);
+      const otherMin = others.reduce((min, c) => Math.min(min, c.zIndex || 0), 0);
+      const currentZ = conn.zIndex || 0;
+      if (others.length > 0 && currentZ < otherMin) return;
+      onUpdateConnectionZIndex?.(conn.id, Math.min(-1, otherMin - 1));
     },
     [connections, onUpdateConnectionZIndex]
   );
@@ -1949,13 +1959,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const wireActiveLegPoints = useMemo(() => {
     if (!wireSession || !wireCursor) return null;
     const wps = wireSession.waypoints;
+    const hoverComp = hoverPort ? components.find((c) => c.id === hoverPort.compId) : undefined;
+    const hoverSide = hoverPort
+      ? getWorldPortSide(hoverPort.side, hoverComp?.rotation ?? 0)
+      : undefined;
     if (wps.length === 0) {
       if (hoverPort && !wireSession.fromJunction) {
         return routeOrthogonalWire(
           wireSession.startPos,
           hoverPort.pos,
           wireSession.startSide,
-          hoverPort.side,
+          hoverSide,
           components,
           gridSize
         );
@@ -1965,11 +1979,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         [],
         wireCursor,
         wireSession.startSide,
-        hoverPort?.side
+        hoverSide
       );
     }
     const lastAnchor = wps[wps.length - 1];
-    return buildManualOrthogonalPath(lastAnchor, [], wireCursor, undefined, hoverPort?.side);
+    return buildManualOrthogonalPath(lastAnchor, [], wireCursor, undefined, hoverSide);
   }, [wireSession, wireCursor, hoverPort, components, gridSize]);
 
   const wireTopology = useMemo(
@@ -2162,6 +2176,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
+          <filter id="wire-layer-elevation-high" x="-20%" y="-20%" width="140%" height="150%">
+            <feDropShadow dx="0" dy="1.8" stdDeviation="1.4" floodColor="#0F172A" floodOpacity="0.32" />
+          </filter>
+          <filter id="wire-layer-elevation-base" x="-20%" y="-20%" width="140%" height="140%">
+            <feDropShadow dx="0" dy="0.9" stdDeviation="0.8" floodColor="#0F172A" floodOpacity="0.16" />
+          </filter>
         </defs>
 
         {/* Infinite Drafting Paper Background Grid */}
@@ -2243,6 +2263,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               simRunning && visual.shouldAnimateFlow
                 ? computePolylineFlowMarkers(conn.points, 4)
                 : [];
+            const zVal = Math.trunc(conn.zIndex ?? 0);
+            const zLabel = zVal > 0 ? `Z+${zVal}` : `Z${zVal}`;
+            const zBadgeWidth = Math.max(22, Math.round(zLabel.length * 6.2 + 8));
+            const zBorderColor =
+              zVal > 0 ? '#0EA5E9' : zVal < 0 ? '#64748B' : '#475569';
+            const zTextColor =
+              zVal > 0 ? '#38BDF8' : zVal < 0 ? '#94A3B8' : '#CBD5E1';
+            const hasTopMidpointBadge = Boolean(
+              (simRunning && visual.shouldAnimateFlow && visual.currentBadgeText && !midpoint) ||
+                (midpoint && visual.telemetryText)
+            );
 
             return (
               <g
@@ -2362,6 +2393,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     pointerEvents="none"
                   />
                 )}
+                {showWireLayers && (
+                  <path
+                    d={d}
+                    data-testid={`wire-layer-shadow-${conn.id}`}
+                    transform={
+                      zVal > 0 ? 'translate(0, 1.8)' : zVal === 0 ? 'translate(0, 0.9)' : undefined
+                    }
+                    fill="none"
+                    stroke="#0F172A"
+                    strokeWidth={
+                      visual.strokeWidth + (zVal > 0 ? 2.4 : zVal === 0 ? 1.3 : 0.6)
+                    }
+                    strokeOpacity={zVal > 0 ? 0.24 : zVal === 0 ? 0.11 : 0.06}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    pointerEvents="none"
+                  />
+                )}
                 <path
                   d={d}
                   data-testid={`wire-path-${conn.id}`}
@@ -2371,6 +2420,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   strokeWidth={
                     (isHovered ? visual.strokeWidth + 0.55 : visual.strokeWidth) +
                     (useHeatStroke ? heatConn!.score * 1.1 : 0)
+                  }
+                  opacity={showWireLayers && zVal < 0 ? 0.8 : undefined}
+                  filter={
+                    showWireLayers
+                      ? zVal > 0
+                        ? 'url(#wire-layer-elevation-high)'
+                        : zVal === 0
+                          ? 'url(#wire-layer-elevation-base)'
+                          : undefined
+                      : undefined
                   }
                   strokeDasharray={isFault ? visual.dashArray : undefined}
                   strokeLinejoin="round"
@@ -2545,6 +2604,39 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       fill={isFault ? '#FECACA' : '#F8FAFC'}
                     >
                       {visual.telemetryText}
+                    </text>
+                  </g>
+                )}
+                {showWireLayers && geometricMidpoint && (
+                  <g
+                    data-testid={`wire-layer-badge-${conn.id}`}
+                    data-z-index={zVal}
+                    transform={`translate(${geometricMidpoint.x}, ${
+                      hasTopMidpointBadge ? geometricMidpoint.y + 11 : geometricMidpoint.y - 10
+                    })`}
+                    pointerEvents="none"
+                  >
+                    <rect
+                      x={-zBadgeWidth / 2}
+                      y={-6.5}
+                      width={zBadgeWidth}
+                      height={13}
+                      rx={2.5}
+                      fill="#0F172A"
+                      fillOpacity={0.9}
+                      stroke={zBorderColor}
+                      strokeWidth={0.95}
+                    />
+                    <text
+                      x={0}
+                      y={2.5}
+                      textAnchor="middle"
+                      fontSize={7.5}
+                      fontFamily="IBM Plex Mono, monospace"
+                      fontWeight={700}
+                      fill={zTextColor}
+                    >
+                      {zLabel}
                     </text>
                   </g>
                 )}

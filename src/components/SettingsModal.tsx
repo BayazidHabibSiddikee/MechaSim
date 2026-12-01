@@ -73,6 +73,7 @@ interface SettingsModalProps {
   gridSize: GridSizePx;
   snapToGrid: boolean;
   showPinLabels?: boolean;
+  showWireLayers?: boolean;
   graphOpen: boolean;
   soundEnabled: boolean;
   project: FluidSimProject;
@@ -82,6 +83,7 @@ interface SettingsModalProps {
   onGridSizeChange: (size: GridSizePx) => void;
   onToggleSnapToGrid: () => void;
   onTogglePinLabels?: () => void;
+  onToggleWireLayers?: () => void;
   onToggleGraph: () => void;
   onToggleSound: () => void;
   onSaveCircuitFile: () => void;
@@ -99,6 +101,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   gridSize,
   snapToGrid,
   showPinLabels = true,
+  showWireLayers,
   graphOpen,
   soundEnabled,
   project,
@@ -108,6 +111,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onGridSizeChange,
   onToggleSnapToGrid,
   onTogglePinLabels,
+  onToggleWireLayers,
   onToggleGraph,
   onToggleSound,
   onSaveCircuitFile,
@@ -380,6 +384,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onToggle={onTogglePinLabels}
                     />
                   )}
+
+                  <ToggleRow
+                    testId="toggle-wire-layers-btn"
+                    title="Show Wire Layers"
+                    subtitle="Visualize wire Z-index badges and subtle elevation shadows on the canvas"
+                    checked={Boolean(showWireLayers ?? settings.showWireLayers)}
+                    onToggle={() => {
+                      if (onToggleWireLayers) {
+                        onToggleWireLayers();
+                      } else {
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          showWireLayers: !prev.showWireLayers,
+                        }));
+                      }
+                    }}
+                  />
 
                   <ToggleRow
                     title="Telemetry Oscilloscope"
@@ -1599,10 +1620,12 @@ const ToggleRow: React.FC<{
   title: string;
   subtitle: string;
   checked: boolean;
+  testId?: string;
   onToggle: () => void;
-}> = ({ title, subtitle, checked, onToggle }) => (
+}> = ({ title, subtitle, checked, testId, onToggle }) => (
   <button
     type="button"
+    data-testid={testId}
     onClick={onToggle}
     aria-pressed={checked}
     className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] hover:bg-[var(--fs-elevated)] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"

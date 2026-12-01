@@ -1,7 +1,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { CircuitComponent, CircuitConnection, CircuitData, SimMode } from '../../types/circuit';
 import { validateCircuitData } from '../validation/circuitSchema';
-import { SYMBOL_MAP, findPortOnComponent, routeOrthogonalWire } from '../../symbols/catalog';
+import { SYMBOL_MAP, findPortOnComponent, getWorldPortSide, routeOrthogonalWire } from '../../symbols/catalog';
 import { FluidSimProject, FsNode } from './types';
 
 export interface CtFileEnvelope {
@@ -233,7 +233,12 @@ export function parseCtFile(
           from_port: fp.label,
           to_component: tc.id,
           to_port: tp.label,
-          points: routeOrthogonalWire(fp.pos, tp.pos, fp.side, tp.side),
+          points: routeOrthogonalWire(
+            fp.pos,
+            tp.pos,
+            getWorldPortSide(fp.side, fc.rotation),
+            getWorldPortSide(tp.side, tc.rotation)
+          ),
         });
       }
       return {

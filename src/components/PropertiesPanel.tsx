@@ -542,8 +542,12 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   }
 
   if (!component && connection) {
-    const maxZ = allConnections.reduce((max, c) => Math.max(max, c.zIndex || 0), 0);
-    const minZ = allConnections.reduce((min, c) => Math.min(min, c.zIndex || 0), 0);
+    const otherConns = allConnections.filter((c) => c.id !== connection.id);
+    const otherMaxZ = otherConns.reduce((max, c) => Math.max(max, c.zIndex || 0), 0);
+    const otherMinZ = otherConns.reduce((min, c) => Math.min(min, c.zIndex || 0), 0);
+    const currentZ = connection.zIndex || 0;
+    const bringFrontZ = otherConns.length > 0 && currentZ > otherMaxZ ? currentZ : Math.max(1, otherMaxZ + 1);
+    const sendBackZ = otherConns.length > 0 && currentZ < otherMinZ ? currentZ : Math.min(-1, otherMinZ - 1);
     return (
       <div className="w-full flex-1 min-h-0 bg-[var(--fs-surface)] flex flex-col overflow-y-auto">
         <div className="p-3.5 border-b border-[var(--fs-border)]">
@@ -584,12 +588,12 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </div>
           <div className="flex items-center justify-between text-xs font-mono text-[var(--fs-text-3)]">
             <span>Layer Index:</span>
-            <span className="font-bold text-[var(--fs-text-1)]">{connection.zIndex || 0}</span>
+            <span className="font-bold text-[var(--fs-text-1)]">{currentZ}</span>
           </div>
           <div className="grid grid-cols-3 gap-1.5 pt-1">
             <button
               type="button"
-              onClick={() => onUpdateConnectionZIndex?.(connection.id, maxZ + 1)}
+              onClick={() => onUpdateConnectionZIndex?.(connection.id, bringFrontZ)}
               className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-[var(--fs-elevated)] border border-[var(--fs-border)] text-[var(--fs-text-1)] hover:bg-[var(--fs-surface)] transition-colors text-[11px] font-medium cursor-pointer"
             >
               <ArrowUp className="w-3 h-3 text-[var(--fs-accent-text)]" />
@@ -597,7 +601,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onUpdateConnectionZIndex?.(connection.id, minZ - 1)}
+              onClick={() => onUpdateConnectionZIndex?.(connection.id, sendBackZ)}
               className="flex items-center justify-center gap-1 px-2 py-1.5 rounded bg-[var(--fs-elevated)] border border-[var(--fs-border)] text-[var(--fs-text-1)] hover:bg-[var(--fs-surface)] transition-colors text-[11px] font-medium cursor-pointer"
             >
               <ArrowDown className="w-3 h-3 text-[var(--fs-text-3)]" />
@@ -679,8 +683,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                           type="button"
                           title="Bring to Front"
                           onClick={() => {
-                            const curMax = allConnections.reduce((m, c) => Math.max(m, c.zIndex || 0), 0);
-                            onUpdateConnectionZIndex(conn.id, curMax + 1);
+                            const others = allConnections.filter((c) => c.id !== conn.id);
+                            const otherMax = others.reduce((m, c) => Math.max(m, c.zIndex || 0), 0);
+                            if (others.length > 0 && z > otherMax) return;
+                            onUpdateConnectionZIndex(conn.id, Math.max(1, otherMax + 1));
                           }}
                           className="p-1 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] hover:text-[var(--fs-accent-text)] transition-colors cursor-pointer"
                         >
@@ -690,8 +696,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                           type="button"
                           title="Send to Back"
                           onClick={() => {
-                            const curMin = allConnections.reduce((m, c) => Math.min(m, c.zIndex || 0), 0);
-                            onUpdateConnectionZIndex(conn.id, curMin - 1);
+                            const others = allConnections.filter((c) => c.id !== conn.id);
+                            const otherMin = others.reduce((m, c) => Math.min(m, c.zIndex || 0), 0);
+                            if (others.length > 0 && z < otherMin) return;
+                            onUpdateConnectionZIndex(conn.id, Math.min(-1, otherMin - 1));
                           }}
                           className="p-1 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] hover:text-[var(--fs-text-2)] transition-colors cursor-pointer"
                         >

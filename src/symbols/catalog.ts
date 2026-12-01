@@ -4943,6 +4943,16 @@ export function getComponentPorts(comp: CircuitComponent): WorldPort[] {
   });
 }
 
+const PORT_SIDE_ORDER: PortSide[] = ['top', 'right', 'bottom', 'left'];
+
+/** Resolves a component port's outward side in world space after 90-degree step rotations. */
+export function getWorldPortSide(side: PortSide, rotation = 0): PortSide {
+  const idx = PORT_SIDE_ORDER.indexOf(side);
+  if (idx < 0) return side;
+  const rotSteps = ((Math.round((rotation || 0) / 90) % 4) + 4) % 4;
+  return PORT_SIDE_ORDER[(idx + rotSteps) % 4];
+}
+
 /**
  * Resolve a port reference strictly (supports label, `${side}:${label}` key, or unambiguous legacy side string).
  * Returns null if the port reference does not exist — never silently falls back to ports[0].
