@@ -124,9 +124,34 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
   }
 
   if (type === 'text_label') {
-    const text = String(properties?.text ?? 'Circuit Section Title');
-    const fontSize = Number(properties?.font_size ?? 14);
+    const text = String(properties?.text ?? 'Text Box');
+    const fontSize = Math.max(9, Math.min(48, Number(properties?.font_size ?? 14)));
     const textColor = String(properties?.text_color ?? '#E2E8F0');
+    const bgStyle = String(properties?.bg_style ?? 'dark');
+    const textAlign = (
+      properties?.text_align === 'center' || properties?.text_align === 'right'
+        ? properties.text_align
+        : 'left'
+    ) as 'left' | 'center' | 'right';
+
+    const bgFill =
+      bgStyle === 'light'
+        ? 'rgba(248, 250, 252, 0.94)'
+        : bgStyle === 'blueprint'
+          ? 'rgba(12, 74, 110, 0.78)'
+          : bgStyle === 'transparent'
+            ? 'transparent'
+            : 'rgba(15, 23, 42, 0.78)';
+    const bgStroke =
+      bgStyle === 'light'
+        ? '#94A3B8'
+        : bgStyle === 'blueprint'
+          ? '#0284C7'
+          : bgStyle === 'transparent'
+            ? selected
+              ? '#38BDF8'
+              : 'transparent'
+            : '#334155';
 
     return (
       <g>
@@ -135,21 +160,44 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           y={0}
           width={w}
           height={h}
-          rx={3}
-          fill="rgba(15, 23, 42, 0.75)"
-          stroke="#334155"
+          rx={4}
+          fill={bgFill}
+          stroke={bgStroke}
           strokeWidth={1}
+          strokeDasharray={bgStyle === 'transparent' ? '3 2' : undefined}
         />
-        <text
-          x={10}
-          y={h / 2 + fontSize * 0.35}
-          fontSize={fontSize}
-          fontWeight={600}
-          fill={textColor}
-          fontFamily="Plus Jakarta Sans, sans-serif"
+        <foreignObject
+          x={8}
+          y={3}
+          width={Math.max(12, w - 16)}
+          height={Math.max(12, h - 6)}
         >
-          {text}
-        </text>
+          <div
+            style={{
+              width: '100%',
+              height: '100%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent:
+                textAlign === 'center'
+                  ? 'center'
+                  : textAlign === 'right'
+                    ? 'flex-end'
+                    : 'flex-start',
+              fontSize: `${fontSize}px`,
+              fontWeight: 600,
+              fontFamily: 'Plus Jakarta Sans, sans-serif',
+              color: textColor,
+              lineHeight: 1.3,
+              textAlign,
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+              overflow: 'hidden',
+            }}
+          >
+            {text || ' '}
+          </div>
+        </foreignObject>
       </g>
     );
   }

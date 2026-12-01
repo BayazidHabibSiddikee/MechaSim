@@ -16,7 +16,6 @@ import {
   Activity,
   Box,
   CircuitBoard,
-  Columns2,
   Cpu,
   FolderTree,
   Shapes,
@@ -28,6 +27,7 @@ import {
   Usb,
   Maximize2,
   FileText,
+  BarChart3,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -568,12 +568,13 @@ export function App() {
   );
 
   const handlePlaceSymbol = useCallback(
-    (symbolId: string, pt: Point, keepPlacing = false) => {
+    (symbolId: string, pt: Point, keepPlacing = false): string | undefined => {
       const tplOverride = sensorTemplates[symbolId]?.defaults;
-      history.placeSymbol(symbolId, pt, gridSize, snapToGrid, tplOverride);
+      const placedId = history.placeSymbol(symbolId, pt, gridSize, snapToGrid, tplOverride);
       if (!keepPlacing) {
         setActiveTool('select');
       }
+      return placedId;
     },
     [history, gridSize, snapToGrid, sensorTemplates]
   );
@@ -1415,6 +1416,9 @@ export function App() {
           case 'tool_delete':
             setActiveTool('delete');
             return;
+          case 'tool_annotate':
+            setActiveTool('annotate');
+            return;
           case 'toggle_grid_snap':
             setSnapToGrid((s) => !s);
             return;
@@ -1643,19 +1647,6 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => handleSwitchViewMode('split')}
-              aria-pressed={viewMode === 'split'}
-              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                viewMode === 'split'
-                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
-                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
-              }`}
-            >
-              <Columns2 className="w-3.5 h-3.5 shrink-0" />
-              <span>Split</span>
-            </button>
-            <button
-              type="button"
               onClick={() => handleSwitchViewMode('3d')}
               aria-pressed={viewMode === '3d'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
@@ -1724,7 +1715,7 @@ export function App() {
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
             >
-              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <BarChart3 className="w-3.5 h-3.5 shrink-0" />
               <span>Power FFT</span>
             </button>
           </div>

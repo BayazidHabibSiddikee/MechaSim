@@ -4,6 +4,7 @@ export type ShortcutActionId =
   | 'tool_place'
   | 'tool_toggle'
   | 'tool_delete'
+  | 'tool_annotate'
   | 'sim_toggle'
   | 'sim_step'
   | 'sim_reset'
@@ -40,6 +41,7 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   tool_place: 'p',
   tool_toggle: 'a',
   tool_delete: 'x',
+  tool_annotate: 't',
   sim_toggle: 'f5',
   sim_step: 'f6',
   sim_reset: 'f7',
@@ -131,6 +133,14 @@ export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
     group: 'Modes & Simulation',
     label: 'Delete Tool',
     description: 'Delete mode (click components or wires to remove)',
+    customizable: true,
+  },
+  {
+    id: 'action_tool_annotate',
+    actionId: 'tool_annotate',
+    group: 'Modes & Simulation',
+    label: 'Text Box Mode',
+    description: 'Click anywhere on the canvas to insert and edit a text box',
     customizable: true,
   },
   {

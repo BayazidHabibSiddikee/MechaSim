@@ -186,8 +186,10 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(openHtml).toContain('data-testid="fft-max-order-input"');
     expect(openHtml).toContain('data-testid="fft-tsim-input"');
     expect(openHtml).toContain('data-testid="power-fft-metadata"');
+    expect(openHtml).toContain('data-testid="power-chart-legend"');
     expect(openHtml).toContain('data-testid="power-recharts-container"');
     expect(openHtml).toContain('data-testid="power-view-gates-btn"');
+    expect(openHtml).toContain('overflow-x-auto');
     expect(openHtml).toContain('Power Electronics Analysis');
     expect(openHtml).toContain('Harmonic Component Breakdown');
   });

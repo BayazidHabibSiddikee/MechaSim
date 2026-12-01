@@ -40,13 +40,14 @@ describe('Compact Header Toolbar & Hardware Mode Workspace Context Restoration',
     expect(html).toContain('role="toolbar"');
     expect(html).toContain('aria-label="Primary Workspace Controls"');
 
-    // Inside the single compact toolbar: File, Examples, 2D/Split/3D/PLC/Hardware, Fit, Run, and '...'
+    // Inside the single compact toolbar: File, Examples, 2D/3D/PLC/Hardware, Fit, Run, and '...'
     const toolbarMatch = html.match(/data-testid="header-compact-toolbar"[\s\S]*?<\/header>/);
     expect(toolbarMatch).not.toBeNull();
     const toolbarHtml = toolbarMatch?.[0] ?? '';
     expect(toolbarHtml).toContain('File');
     expect(toolbarHtml).toContain('Examples');
     expect(toolbarHtml).toContain('aria-label="Workspace Views"');
+    expect(toolbarHtml).not.toContain('>Split<');
     expect(toolbarHtml).toContain('data-testid="header-fit-view-btn"');
     expect(toolbarHtml).toContain('aria-label="Simulation mode"');
     expect(toolbarHtml).toContain('data-testid="header-more-menu-btn"');

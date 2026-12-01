@@ -448,9 +448,9 @@ export function useHistoryManager({
       gridSize = 20,
       snapEnabled = true,
       propertyOverrides?: Record<string, number | string | boolean>
-    ) => {
+    ): string | undefined => {
       const def = SYMBOL_MAP[symbolId];
-      if (!def) return;
+      if (!def) return undefined;
       const { components: curComps, connections: curConns } = presentRef.current;
       const [w, h] = def.defaultSize ?? [80, 60];
       const existingCount = curComps.filter((c) => c.type === symbolId).length;
@@ -470,6 +470,7 @@ export function useHistoryManager({
       callbacksRef.current.onSelectConn?.(null);
       soundFX.place(def.domain);
       callbacksRef.current.onStatus?.(`Placed ${newComp.name}`);
+      return newComp.id;
     },
     [commit]
   );
