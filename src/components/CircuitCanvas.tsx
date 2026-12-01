@@ -13,12 +13,14 @@ import {
   LocateFixed,
   Magnet,
   Maximize2,
+  Pencil,
   Plus,
   RotateCcw,
   RotateCw,
   SlidersHorizontal,
   Tag,
   Trash2,
+  Type,
   X,
   Zap,
   ZoomIn,
@@ -150,7 +152,7 @@ interface CircuitCanvasProps {
     wireSegments?: WireSegmentRef[];
   }) => void;
   onClearSelection?: () => void;
-  onPlaceSymbol: (symbolId: string, pt: Point, keepPlacing?: boolean) => void;
+  onPlaceSymbol: (symbolId: string, pt: Point, keepPlacing?: boolean) => string | void;
   onMoveCompLive: (id: string, x: number, y: number) => void;
   onMoveCompsLive?: (positions: Record<string, Point>) => void;
   onCommitMove: (id: string, oldX: number, oldY: number, newX: number, newY: number) => void;
@@ -342,6 +344,55 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const prevWireStateKeysRef = useRef<Record<string, string>>({});
   const wireSurgeCounterRef = useRef(0);
   const surgeTimersRef = useRef<Record<string, number>>({});
+  const [inlineTextEdit, setInlineTextEdit] = useState<{
+    compId: string;
+    fieldKey: 'text';
+    draft: string;
+  } | null>(null);
+  const inlineTextEditRef = useRef(inlineTextEdit);
+  inlineTextEditRef.current = inlineTextEdit;
+  const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const startInlineTextEdit = useCallback(
+    (compId: string, initialText: string) => {
+      setContextMenu(null);
+      setInlineTextEdit({ compId, fieldKey: 'text', draft: initialText });
+    },
+    []
+  );
+
+  const commitInlineTextEdit = useCallback(() => {
+    const cur = inlineTextEditRef.current;
+    if (!cur) return;
+    inlineTextEditRef.current = null;
+    setInlineTextEdit(null);
+    const comp = components.find((c) => c.id === cur.compId);
+    if (comp && onUpdateProperty) {
+      const prevText = String(comp.properties[cur.fieldKey] ?? '');
+      if (cur.draft !== prevText) {
+        onUpdateProperty(comp.id, cur.fieldKey, cur.draft);
+      }
+    }
+  }, [components, onUpdateProperty]);
+
+  useEffect(() => {
+    if (!inlineTextEdit?.compId) return;
+    const raf =
+      typeof window !== 'undefined'
+        ? window.requestAnimationFrame(() => {
+            const el = inlineTextareaRef.current;
+            if (el) {
+              el.focus();
+              el.select();
+            }
+          })
+        : 0;
+    return () => {
+      if (typeof window !== 'undefined' && raf) {
+        window.cancelAnimationFrame(raf);
+      }
+    };
+  }, [inlineTextEdit?.compId]);
 
   useEffect(() => {
     if (!heatMapEnabled) {
@@ -680,7 +731,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   // Clear pending wire / ghost preview when switching modes
   useEffect(() => {
     cancelWire();
-    if (activeTool !== 'place') {
+    if (activeTool !== 'place' && activeTool !== 'annotate') {
       setGhostCursor(null);
     }
   }, [activeTool, cancelWire]);
@@ -967,6 +1018,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
+    if (activeTool === 'annotate') {
+      const placedId = onPlaceSymbol(
+        'text_label',
+        { x: snap(scenePt.x), y: snap(scenePt.y) },
+        e.shiftKey
+      );
+      if (placedId && onUpdateProperty) {
+        const defaultTxt = String(SYMBOL_MAP.text_label?.defaults.text ?? 'Text Box');
+        startInlineTextEdit(placedId, defaultTxt);
+      }
+      return;
+    }
+
     // Active multi-waypoint wiring: finish on port/wire, or lock clicked point as a new waypoint
     if (wireSession) {
       const nearestPort = findNearestPort(scenePt, wireSession.startPort.compId);
@@ -1034,7 +1098,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     const scenePt = clientToScene(e.clientX, e.clientY);
     onCursorMove({ x: Math.round(scenePt.x), y: Math.round(scenePt.y) });
 
-    if (activeTool === 'place' && activeSymbolId) {
+    if ((activeTool === 'place' && activeSymbolId) || activeTool === 'annotate') {
       setGhostCursor({ x: snap(scenePt.x), y: snap(scenePt.y) });
     }
 
@@ -1505,6 +1569,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
+    if (activeTool === 'annotate') {
+      if ((comp.type === 'text_label' || comp.type === 'sticky_note') && onUpdateProperty) {
+        applySelection([comp.id], [], []);
+        startInlineTextEdit(comp.id, String(comp.properties.text ?? ''));
+      } else {
+        const scenePt = clientToScene(e.clientX, e.clientY);
+        const placedId = onPlaceSymbol(
+          'text_label',
+          { x: snap(scenePt.x), y: snap(scenePt.y) },
+          e.shiftKey
+        );
+        if (placedId && onUpdateProperty) {
+          const defaultTxt = String(SYMBOL_MAP.text_label?.defaults.text ?? 'Text Box');
+          startInlineTextEdit(placedId, defaultTxt);
+        }
+      }
+      return;
+    }
+
     if (activeTool === 'toggle') {
       if (isActuatable(comp.type)) {
         onToggleActuation(comp.id);
@@ -1581,7 +1664,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleComponentDoubleClick = (e: React.MouseEvent, comp: CircuitComponent) => {
     e.stopPropagation();
-    if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
+    if ((comp.type === 'text_label' || comp.type === 'sticky_note') && onUpdateProperty) {
+      startInlineTextEdit(comp.id, String(comp.properties.text ?? ''));
+    } else if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
       onOpenMcuIde(comp.id);
     } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
       onOpenPlcEditor(comp.id);
@@ -1820,15 +1905,17 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return;
       }
       if (wireSession) return;
+      const scenePt = clientToScene(e.clientX, e.clientY);
       openContextMenuAt(
         e.clientX,
         e.clientY,
         activeCompIds,
         activeConnIds,
-        selectedCompId ?? activeCompIds[0] ?? null
+        selectedCompId ?? activeCompIds[0] ?? null,
+        scenePt
       );
     },
-    [wireSession, activeCompIds, activeConnIds, selectedCompId, openContextMenuAt]
+    [wireSession, activeCompIds, activeConnIds, selectedCompId, clientToScene, openContextMenuAt]
   );
 
   const handleAddWireBendAtPoint = useCallback(
@@ -1985,11 +2072,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const cursorClass = isPanning
     ? 'cursor-grabbing'
-    : wireSession || activeTool === 'wire' || activeTool === 'place'
-      ? 'cursor-crosshair'
-      : activeTool === 'toggle'
-        ? 'cursor-pointer'
-        : 'cursor-default';
+    : activeTool === 'annotate'
+      ? 'cursor-text'
+      : wireSession || activeTool === 'wire' || activeTool === 'place'
+        ? 'cursor-crosshair'
+        : activeTool === 'toggle'
+          ? 'cursor-pointer'
+          : 'cursor-default';
 
   const faultByConnId = useMemo(() => {
     const map: Record<string, string> = {};
@@ -2111,20 +2200,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     ? externalDragSymbol!.symbolId
     : html5DragCursor && activeSymbolId
       ? activeSymbolId
-      : activeTool === 'place' && activeSymbolId
-        ? activeSymbolId
-        : null;
+      : activeTool === 'annotate'
+        ? 'text_label'
+        : activeTool === 'place' && activeSymbolId
+          ? activeSymbolId
+          : null;
   const activeGhostCursor = isPointerDraggingOver
     ? externalDragScenePt
-    : html5DragCursor ?? (activeTool === 'place' ? ghostCursor : null);
-  const resolvedGhostType = isPointerDraggingOver
-    ? (externalDragSymbol?.baseType ?? activeGhostSymbolId)
-    : activeGhostSymbolId &&
-        activeSymbolOverride &&
-        activeSymbolOverride.symbolId === activeGhostSymbolId
-      ? activeSymbolOverride.baseType
-      : activeGhostSymbolId;
-  const ghostDef = resolvedGhostType ? SYMBOL_MAP[resolvedGhostType] : null;
+    : html5DragCursor ?? (activeTool === 'place' || activeTool === 'annotate' ? ghostCursor : null);
+  const ghostDef = activeGhostSymbolId ? SYMBOL_MAP[activeGhostSymbolId] : null;
   const [ghostW, ghostH] = ghostDef?.defaultSize ?? [80, 60];
   const ghostProps = isPointerDraggingOver
     ? { ...(ghostDef?.defaults ?? {}), ...(externalDragSymbol?.properties ?? {}) }
@@ -3957,41 +4041,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 </button>
               )}
 
-              {onOpenInstrumentGraph && (
-                <>
-                  {isGraphCapableComponent(selectedComp.type) && (
-                    <button
-                      type="button"
-                      data-testid="canvas-inspect-instrument-modal-btn"
-                      onClick={() => onOpenInstrumentGraph(selectedComp.id, 'panel')}
-                      title="Inspect what's inside this instrument or oscillator graph (Bode, Dual-Trace Scope, Waveform)"
-                      className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/50 transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      <Activity className="w-3.5 h-3.5" />
-                      <span>Inside Graph</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-testid="canvas-open-instrument-graph-btn"
-                    onClick={() => onOpenInstrumentGraph(selectedComp.id, 'scope')}
-                    title="Open live time-domain waveform in 4-Channel Oscilloscope"
-                    className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/40 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <AudioWaveform className="w-3.5 h-3.5" />
-                    <span>Wave</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="canvas-open-instrument-fft-btn"
-                    onClick={() => onOpenInstrumentGraph(selectedComp.id, 'fft')}
-                    title="Open live Harmonic FFT Spectrum & THD analysis for this component"
-                    className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-violet-500/15 text-violet-300 hover:bg-violet-500/25 border border-violet-500/40 transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <BarChart3 className="w-3.5 h-3.5" />
-                    <span>FFT</span>
-                  </button>
-                </>
+              {(selectedComp.type === 'text_label' || selectedComp.type === 'sticky_note') && onUpdateProperty && (
+                <button
+                  type="button"
+                  data-testid="floating-edit-text-btn"
+                  onClick={() =>
+                    startInlineTextEdit(selectedComp.id, String(selectedComp.properties.text ?? ''))
+                  }
+                  title="Edit text inline (or double-click box)"
+                  className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 border border-[var(--fs-accent-border)] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>Edit Text</span>
+                </button>
               )}
 
               {onRotateComp && (
@@ -4654,6 +4716,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       {/* Contextual Action Hint (bottom-left) */}
       {(wireSession ||
         isCanvasDragActive ||
+        activeTool === 'annotate' ||
         (!simRunning && (activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle'))) && (
         <div
           className={`absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate text-xs px-3 py-1.5 rounded-md border shadow-md pointer-events-none ${
@@ -4673,7 +4736,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           {!wireSession &&
             isCanvasDragActive &&
             ghostDef &&
-            `Release to drop ${ghostLabel ?? ghostDef.shortName} onto the grid · Esc to cancel`}
+            `Release to drop ${ghostDef.shortName} onto the grid · Esc to cancel`}
+          {!wireSession &&
+            !isCanvasDragActive &&
+            activeTool === 'annotate' &&
+            'Click anywhere on the grid to insert a Text Box · Hold Shift for multiple · Esc to cancel'}
           {!simRunning &&
             !wireSession &&
             !isCanvasDragActive &&
@@ -5128,7 +5195,26 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       </button>
                     )}
 
-                    {primaryComp.type === 'plc_8i8o' && onOpenPlcEditor && (
+                    {(primaryComp.type === 'text_label' || primaryComp.type === 'sticky_note') &&
+                      onUpdateProperty && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          data-testid="ctx-edit-text"
+                          onClick={() => {
+                            startInlineTextEdit(
+                              primaryComp.id,
+                              String(primaryComp.properties.text ?? '')
+                            );
+                          }}
+                          className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                          <span>Edit Text</span>
+                        </button>
+                      )}
+
+                    {(primaryComp.type === 'plc_8i8o' || primaryComp.type === 'plc_16i16o') && onOpenPlcEditor && (
                       <button
                         type="button"
                         role="menuitem"
@@ -5193,6 +5279,31 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               </>
             ) : (
               <div className="py-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="ctx-insert-text-box"
+                  onClick={() => {
+                    const targetPt = contextMenu.scenePt ?? { x: 240, y: 180 };
+                    const placedId = onPlaceSymbol(
+                      'text_label',
+                      { x: snap(targetPt.x), y: snap(targetPt.y) },
+                      false
+                    );
+                    setContextMenu(null);
+                    if (placedId && onUpdateProperty) {
+                      const defaultTxt = String(SYMBOL_MAP.text_label?.defaults.text ?? 'Text Box');
+                      startInlineTextEdit(placedId, defaultTxt);
+                    }
+                  }}
+                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 whitespace-nowrap">
+                    <Type className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                    <span>Insert Text Box Here</span>
+                  </span>
+                  <kbd className="font-mono text-[10px] text-[var(--fs-text-4)]">T</kbd>
+                </button>
                 {(components.length > 0 || connections.length > 0) && (
                   <button
                     type="button"
@@ -5267,6 +5378,81 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 )}
               </div>
             )}
+          </div>
+        );
+      })()}
+
+      {/* Inline Canvas Text Editing Overlay (Text Box & Sticky Note) */}
+      {inlineTextEdit && (() => {
+        const comp = components.find((c) => c.id === inlineTextEdit.compId);
+        if (!comp) return null;
+        const isSticky = comp.type === 'sticky_note';
+        const left = comp.x * zoom + pan.x;
+        const top = (comp.y + (isSticky ? 25 : 0)) * zoom + pan.y;
+        const width = Math.max(120, comp.width * zoom);
+        const height = Math.max(36, (comp.height - (isSticky ? 26 : 0)) * zoom);
+        const fontSize = isSticky
+          ? Math.max(11, Math.round(10 * zoom))
+          : Math.max(11, Math.round(Number(comp.properties.font_size ?? 14) * zoom));
+        const bgStyle = String(comp.properties.bg_style ?? 'dark');
+        const isLightBg = isSticky || bgStyle === 'light';
+        const textAlign =
+          comp.properties.text_align === 'center' || comp.properties.text_align === 'right'
+            ? comp.properties.text_align
+            : 'left';
+
+        return (
+          <div
+            data-testid="inline-text-editor"
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{ left, top, width, height }}
+            className="absolute z-50"
+          >
+            <textarea
+              ref={inlineTextareaRef}
+              aria-label="Edit text box content"
+              value={inlineTextEdit.draft}
+              onChange={(e) =>
+                setInlineTextEdit((cur) => (cur ? { ...cur, draft: e.target.value } : null))
+              }
+              onBlur={commitInlineTextEdit}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  inlineTextEditRef.current = null;
+                  setInlineTextEdit(null);
+                  return;
+                }
+                if (
+                  e.key === 'Enter' &&
+                  ((!isSticky && !e.shiftKey) || e.ctrlKey || e.metaKey)
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  commitInlineTextEdit();
+                }
+              }}
+              style={{
+                fontSize: `${fontSize}px`,
+                textAlign,
+                color: isSticky
+                  ? '#0F172A'
+                  : isLightBg
+                    ? '#0F172A'
+                    : String(comp.properties.text_color ?? '#E2E8F0'),
+              }}
+              className={`w-full h-full resize-none rounded px-2 py-1 leading-snug font-semibold shadow-xl border-2 border-sky-500 focus:outline-none ${
+                isSticky
+                  ? 'bg-amber-100/95'
+                  : isLightBg
+                    ? 'bg-slate-50/95'
+                    : 'bg-slate-900/95'
+              }`}
+            />
+            <div className="mt-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900/90 text-slate-300 border border-slate-700 inline-block whitespace-nowrap pointer-events-none">
+              {isSticky ? 'Ctrl+Enter to save · Esc to cancel' : 'Enter to save · Shift+Enter newline · Esc to cancel'}
+            </div>
           </div>
         );
       })()}

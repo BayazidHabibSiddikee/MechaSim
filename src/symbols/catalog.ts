@@ -3682,20 +3682,22 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'text_label',
-    name: 'Free-Text Canvas Label',
-    shortName: 'Text Label',
+    name: 'Text Box / Canvas Label',
+    shortName: 'Text Box',
     domain: 'all',
     category: 'Annotations',
     ports: [],
     defaults: {
-      text: 'Circuit Section Title',
+      text: 'Text Box',
       font_size: 14,
       text_color: '#E2E8F0',
+      bg_style: 'dark',
+      text_align: 'left',
     },
-    defaultSize: [150, 40],
+    defaultSize: [160, 44],
     meta: {
-      spec: 'Free-Text Heading',
-      wiring: 'Free-position text heading',
+      spec: 'Free-Text Box & Section Heading',
+      wiring: 'Free-position editable text box',
       sensing: 'Documentation',
     },
   },
@@ -5042,7 +5044,7 @@ export const SHARED_PNEUMATIC_FLUID_TYPES = new Set([
  * - `'digital'`: shows Logic gates, Timers, SR Latch, PLCs, and Microcontrollers.
  */
 export function matchesSymbolDomain(sym: SymbolDefinition, activeDomain: DomainMode): boolean {
-  if (activeDomain === 'all') return true;
+  if (activeDomain === 'all' || sym.domain === 'all') return true;
   if (activeDomain === 'electrical') {
     return sym.domain === 'electrical' || sym.domain === 'digital';
   }

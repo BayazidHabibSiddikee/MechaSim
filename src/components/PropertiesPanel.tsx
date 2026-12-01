@@ -3373,12 +3373,13 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         {component.type === 'text_label' && (
           <div className="space-y-3 pt-2">
             <label className="block space-y-1">
-              <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Label Text</span>
-              <input
-                type="text"
+              <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Text Box Content</span>
+              <textarea
+                rows={3}
                 value={String(component.properties.text ?? '')}
                 onChange={(e) => onUpdateProperty(component.id, 'text', e.target.value)}
-                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] font-medium"
+                placeholder="Enter schematic heading or annotation..."
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] font-medium"
               />
             </label>
 
@@ -3388,7 +3389,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <input
                   type="number"
                   min={10}
-                  max={36}
+                  max={48}
                   value={Number(component.properties.font_size ?? 14)}
                   onChange={(e) => onUpdateProperty(component.id, 'font_size', Number(e.target.value) || 14)}
                   className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
@@ -3403,6 +3404,45 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   onChange={(e) => onUpdateProperty(component.id, 'text_color', e.target.value)}
                   className="w-full h-7 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1 cursor-pointer"
                 />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Box Style</span>
+                <select
+                  value={String(component.properties.bg_style ?? 'dark')}
+                  onChange={(e) => {
+                    const nextBg = e.target.value;
+                    const curColor = String(component.properties.text_color ?? '#E2E8F0').toUpperCase();
+                    if (nextBg === 'light' && curColor === '#E2E8F0') {
+                      onUpdateProperties(component.id, { bg_style: nextBg, text_color: '#0F172A' });
+                    } else if (nextBg !== 'light' && curColor === '#0F172A') {
+                      onUpdateProperties(component.id, { bg_style: nextBg, text_color: '#E2E8F0' });
+                    } else {
+                      onUpdateProperty(component.id, 'bg_style', nextBg);
+                    }
+                  }}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="dark">Dark Slate</option>
+                  <option value="light">Light Paper</option>
+                  <option value="blueprint">Blueprint</option>
+                  <option value="transparent">Transparent</option>
+                </select>
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Alignment</span>
+                <select
+                  value={String(component.properties.text_align ?? 'left')}
+                  onChange={(e) => onUpdateProperty(component.id, 'text_align', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="left">Left</option>
+                  <option value="center">Center</option>
+                  <option value="right">Right</option>
+                </select>
               </label>
             </div>
           </div>
