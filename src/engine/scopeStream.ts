@@ -7,6 +7,9 @@ import {
 } from '../types/circuit';
 import {
   CYLINDER_TYPES,
+  DIGITAL_TYPES,
+  ELECTRICAL_TYPES,
+  GAUGE_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
   LIMIT_SWITCH_TYPES,
   MCU_TYPES,
@@ -449,16 +452,17 @@ export function discoverScopeChannels(
       });
     } else if (
       PRESSURE_SOURCE_TYPES.has(comp.type) ||
-      comp.type === 'pressure_gauge' ||
+      GAUGE_TYPES.has(comp.type) ||
       comp.type === 'flow_meter'
     ) {
+      const isTemp = comp.type === 'hyd_temp_gauge';
       channels.push({
         id: `${comp.id}::pressureA`,
         compId: comp.id,
         compName: labelName,
         field: 'pressureA',
-        label: `${labelName} · Pressure (bar)`,
-        unit: 'bar',
+        label: isTemp ? `${labelName} · Temp (°C)` : `${labelName} · Pressure (bar)`,
+        unit: isTemp ? '°C' : 'bar',
         minRange: 0,
         maxRange: 150,
       });
@@ -474,6 +478,48 @@ export function discoverScopeChannels(
           maxRange: 60,
         });
       }
+    } else if (ELECTRICAL_TYPES.has(comp.type) || DIGITAL_TYPES.has(comp.type)) {
+      channels.push({
+        id: `${comp.id}::voltage`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'voltage',
+        label: `${labelName} · Voltage (V)`,
+        unit: 'V',
+        minRange: -30,
+        maxRange: 30,
+      });
+      channels.push({
+        id: `${comp.id}::currentA`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'currentA',
+        label: `${labelName} · Current (A)`,
+        unit: 'A',
+        minRange: -5,
+        maxRange: 5,
+      });
+    } else {
+      channels.push({
+        id: `${comp.id}::pressureA`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'pressureA',
+        label: `${labelName} · Pressure (bar)`,
+        unit: 'bar',
+        minRange: 0,
+        maxRange: 150,
+      });
+      channels.push({
+        id: `${comp.id}::flowRate`,
+        compId: comp.id,
+        compName: labelName,
+        field: 'flowRate',
+        label: `${labelName} · Flow (L/min)`,
+        unit: 'L/min',
+        minRange: 0,
+        maxRange: 60,
+      });
     }
   }
 
@@ -618,13 +664,20 @@ export function extractScopeValues(
       out[`${comp.id}::speed`] = st.speed ?? 0;
     } else if (
       PRESSURE_SOURCE_TYPES.has(comp.type) ||
-      comp.type === 'pressure_gauge' ||
+      GAUGE_TYPES.has(comp.type) ||
       comp.type === 'flow_meter'
     ) {
       out[`${comp.id}::pressureA`] = st.pressureA ?? st.reading ?? 0;
       if (comp.type === 'flow_meter' || PRESSURE_SOURCE_TYPES.has(comp.type)) {
         out[`${comp.id}::flowRate`] = st.flowRate ?? st.reading ?? 0;
       }
+    } else if (ELECTRICAL_TYPES.has(comp.type) || DIGITAL_TYPES.has(comp.type)) {
+      out[`${comp.id}::voltage`] =
+        st.measuredValue ?? st.instantVoltage ?? st.voltage ?? (st.logicOut ? 5 : 0);
+      out[`${comp.id}::currentA`] = st.currentA ?? 0;
+    } else {
+      out[`${comp.id}::pressureA`] = st.pressureA ?? st.reading ?? 0;
+      out[`${comp.id}::flowRate`] = st.flowRate ?? 0;
     }
   }
 

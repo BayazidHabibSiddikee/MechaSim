@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FluidSimEngine } from '../engine/simulation';
 import {
   DIRECTIONAL_VALVE_TYPES,
+  FLUID_COUNTER_TYPES,
   TIME_DELAY_VALVE_TYPES,
   resolveValveOperators,
 } from '../symbols/catalog';
@@ -182,9 +183,13 @@ describe('FluidSIM Valve Operators, Springs, Detents, Timers & Sequence Valves',
     expect(snap.componentStates.seq1.open).toBe(true);
     expect(snap.componentStates.seq1.flowRate ?? 0).toBeGreaterThan(0.5);
 
-    // Time-Delay Valve registry & 3D port maps exist for every new valve
+    // Time-Delay Valve & Counter registry + 3D port maps exist for pneumatic and hydraulic timers/counters
     expect(TIME_DELAY_VALVE_TYPES.has('time_delay_valve_nc')).toBe(true);
     expect(TIME_DELAY_VALVE_TYPES.has('time_delay_valve_no')).toBe(true);
+    expect(TIME_DELAY_VALVE_TYPES.has('pneu_timer')).toBe(true);
+    expect(TIME_DELAY_VALVE_TYPES.has('hyd_timer')).toBe(true);
+    expect(FLUID_COUNTER_TYPES.has('pneu_preset_counter')).toBe(true);
+    expect(FLUID_COUNTER_TYPES.has('hyd_counter')).toBe(true);
     expect(DIRECTIONAL_VALVE_TYPES.has('valve_5_2_bistable')).toBe(true);
 
     const seqMap = getComponentPortMap3D(comp('seq_3d', 'sequence_valve'));
@@ -194,5 +199,12 @@ describe('FluidSIM Valve Operators, Springs, Detents, Timers & Sequence Valves',
     expect(tdNcMap.ports.Z).toBeDefined();
     const tdNoMap = getComponentPortMap3D(comp('tdno_3d', 'time_delay_valve_no'));
     expect(tdNoMap.ports.Z).toBeDefined();
+    const pneuTimerMap = getComponentPortMap3D(comp('ptmr_3d', 'pneu_timer'));
+    expect(pneuTimerMap.ports.Z).toBeDefined();
+    const hydTimerMap = getComponentPortMap3D(comp('htmr_3d', 'hyd_timer'));
+    expect(hydTimerMap.ports.X).toBeDefined();
+    const hydCounterMap = getComponentPortMap3D(comp('hcnt_3d', 'hyd_counter'));
+    expect(hydCounterMap.ports.X).toBeDefined();
+    expect(hydCounterMap.ports.Y).toBeDefined();
   });
 });

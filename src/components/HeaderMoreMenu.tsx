@@ -1,11 +1,14 @@
 import React from 'react';
 import {
   Activity,
+  ArrowDownUp,
   AudioWaveform,
   BookOpen,
   ChevronDown,
   ChevronRight,
+  CircuitBoard,
   ClipboardList,
+  Coffee,
   Download,
   FileBox,
   Flame,
@@ -13,12 +16,11 @@ import {
   HardDrive,
   HelpCircle,
   ImageDown,
-  Info,
   MoreHorizontal,
   Puzzle,
   Save,
   Settings,
-  Share2,
+  Sigma,
   StepForward,
   Terminal,
   Volume2,
@@ -57,19 +59,20 @@ export interface HeaderMoreMenuProps {
   onToggleLogs: () => void;
   onOpenPartsList: () => void;
   onOpenCadModal: () => void;
+  onOpenSpiceWorkbench?: (tab: 'spice' | 'montecarlo' | 'pcb' | 'inverter') => void;
+  onOpenPowerAnalysis?: () => void;
+  onOpenEcadBridge?: (tab: 'export' | 'import' | 'matrix') => void;
   onExportLogs: () => void;
   onExportSvg: () => void;
   onExportPng: () => void;
   onExportPrj: () => void;
-  onShareLink?: () => void;
   onChangeTheme: (theme: UiThemeId) => void;
-  onOpenSettings: (tab: 'ui' | 'files') => void;
+  onOpenSettings: (tab: 'ui' | 'files' | 'support') => void;
   onOpenAddons: () => void;
   enabledAddonsCount: number;
   soundEnabled: boolean;
   onToggleSound: () => void;
   onOpenLearn: () => void;
-  onOpenStory?: () => void;
   onOpenHelp: () => void;
 }
 
@@ -95,11 +98,13 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
   onToggleLogs,
   onOpenPartsList,
   onOpenCadModal,
+  onOpenSpiceWorkbench,
+  onOpenPowerAnalysis,
+  onOpenEcadBridge,
   onExportLogs,
   onExportSvg,
   onExportPng,
   onExportPrj,
-  onShareLink,
   onChangeTheme,
   onOpenSettings,
   onOpenAddons,
@@ -107,7 +112,6 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
   soundEnabled,
   onToggleSound,
   onOpenLearn,
-  onOpenStory,
   onOpenHelp,
 }) => {
   return (
@@ -290,6 +294,72 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                   <ClipboardList className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
                   <span>Parts List / BOM</span>
                 </button>
+                {onOpenSpiceWorkbench && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="more-action-spice-sweeps"
+                      onClick={() => {
+                        onOpenSpiceWorkbench('spice');
+                        onCloseMenu();
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Activity className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                        <span>SPICE Analog/RF Sweeps</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.cir</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="more-action-monte-carlo"
+                      onClick={() => {
+                        onOpenSpiceWorkbench('montecarlo');
+                        onCloseMenu();
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Sigma className="w-3.5 h-3.5 text-purple-500 shrink-0" />
+                        <span>Monte Carlo Yield Analysis</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">3σ</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="more-action-spwm-inverter"
+                      onClick={() => {
+                        onOpenSpiceWorkbench('inverter');
+                        onCloseMenu();
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <AudioWaveform className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span>2 MHz SPWM Inverter (RK4)</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">0.5µs</span>
+                    </button>
+                  </>
+                )}
+                {onOpenPowerAnalysis && (
+                  <button
+                    type="button"
+                    data-testid="more-action-power-fft"
+                    onClick={() => {
+                      onOpenPowerAnalysis();
+                      onCloseMenu();
+                    }}
+                    className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="flex items-center gap-2">
+                      <AudioWaveform className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>Power Electronics FFT (MTE 3201)</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">THD</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -333,6 +403,40 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                   </span>
                   <span className="font-mono text-[10px] text-[var(--fs-text-4)]">3D</span>
                 </button>
+                {onOpenSpiceWorkbench && (
+                  <button
+                    type="button"
+                    data-testid="more-action-ultiboard-pcb"
+                    onClick={() => {
+                      onCloseMenu();
+                      onOpenSpiceWorkbench('pcb');
+                    }}
+                    className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="flex items-center gap-2">
+                      <CircuitBoard className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      <span>Ultiboard PCB &amp; Gerber</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.gbr</span>
+                  </button>
+                )}
+                {onOpenEcadBridge && (
+                  <button
+                    type="button"
+                    data-testid="more-action-ecad-bridge"
+                    onClick={() => {
+                      onCloseMenu();
+                      onOpenEcadBridge('export');
+                    }}
+                    className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ArrowDownUp className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                      <span>KiCad / Multisim / Proteus</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ECAD</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="more-action-export-logs"
@@ -496,21 +600,6 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
           <div className="my-1.5 border-t border-[var(--fs-border)]" />
           <button
             type="button"
-            data-testid="more-action-share-link"
-            onClick={() => {
-              onCloseMenu();
-              onShareLink?.();
-            }}
-            className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
-          >
-            <span className="flex items-center gap-2">
-              <Share2 className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
-              <span>Share Circuit Link</span>
-            </span>
-            <span className="font-mono text-[10px] text-[var(--fs-text-4)]">URL</span>
-          </button>
-          <button
-            type="button"
             onClick={() => {
               onCloseMenu();
               onOpenSettings('ui');
@@ -522,14 +611,15 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
           </button>
           <button
             type="button"
+            data-testid="more-action-support-user"
             onClick={() => {
               onCloseMenu();
-              onOpenStory?.();
+              onOpenSettings('support');
             }}
             className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
           >
-            <Info className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
-            <span>Origin Story &amp; About</span>
+            <Coffee className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>Support User &amp; Report Bug</span>
           </button>
           <button
             type="button"

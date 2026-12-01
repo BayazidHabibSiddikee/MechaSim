@@ -13,6 +13,7 @@ import {
   ELECTRICAL_TYPES,
   GAUGE_TYPES,
   MOTOR_TYPES,
+  PNEUMATIC_LOGIC_VALVE_TYPES,
   PNEUMATIC_ONLY_TYPES,
   PRESSURE_SOURCE_TYPES,
   TIME_DELAY_VALVE_TYPES,
@@ -526,7 +527,11 @@ export function evaluateComponentHeatStress(
       badgeText = `ΔP ${deltaPBar.toFixed(1)} bar`;
       detailText = `ΔP ${deltaPBar.toFixed(1)} bar across ports · ${flow.toFixed(1)} L/min (${lossW.toFixed(0)} W loss)`;
     }
-  } else if (DIRECTIONAL_VALVE_TYPES.has(comp.type) || TIME_DELAY_VALVE_TYPES.has(comp.type)) {
+  } else if (
+    DIRECTIONAL_VALVE_TYPES.has(comp.type) ||
+    TIME_DELAY_VALVE_TYPES.has(comp.type) ||
+    PNEUMATIC_LOGIC_VALVE_TYPES.has(comp.type)
+  ) {
     deltaPBar = getDirectionalValveDropBar(comp, simState);
     const heatW = (deltaPBar * flow * 100) / 60;
     score = Math.max(

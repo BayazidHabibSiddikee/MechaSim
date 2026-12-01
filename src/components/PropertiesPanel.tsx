@@ -1,6 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  AudioWaveform,
+  BookmarkPlus,
+  Check,
   Copy,
   Cpu,
   Eye,
@@ -12,6 +16,8 @@ import {
   RotateCw,
   Trash2,
   Usb,
+  Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -21,12 +27,20 @@ import {
   ComponentSimState,
   WireSegmentRef,
 } from '../types/circuit';
+import { TelemetryPoint } from './TelemetryGraph';
 import { WIRE_COLOR_PRESETS, normalizeHexColor } from '../utils/wireVisuals';
+import { SounderPattern, soundFX } from '../utils/sound';
 import {
   getAvailableFaultsForComponent,
   getComponentFaultMode,
 } from '../engine/faultSimulation';
 import { parseComponentTags } from '../utils/componentTags';
+import {
+  buildPartSnapshotSpecSummary,
+  normalizeSnapshotThumbnailSvg,
+} from '../utils/partSnapshots';
+import { generateComponentThumbnailSvg } from '../utils/partSnapshotThumbnail';
+import { SymbolGraphic } from '../symbols/renderer';
 import {
   CadKinematicLink,
   CadMaterialFinish,
@@ -40,6 +54,7 @@ import {
   DIODE_TYPES,
   DRAIN_TYPES,
   ELECTRICAL_TYPES,
+  FLUID_COUNTER_TYPES,
   GAUGE_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
   INTERACTIVE_SWITCH_TYPES,
@@ -57,6 +72,11 @@ import {
 import { getMcuBoardSpec } from '../engine/mcuEngine';
 import { computeTransformerScaling } from '../engine/electricalSolver';
 import {
+  computeBodeResponseCurve,
+  isGraphCapableComponent,
+  synthesizeOscillatorWaveform,
+} from './VirtualInstrumentModal';
+import {
   CYLINDER_MATERIAL_OPTIONS,
   resolveCylinderMaterialId,
 } from './digitalTwin/materials';
@@ -73,6 +93,7 @@ import {
   getPlcTagsSummaryBadge,
   hasPlcTagsFields,
 } from './properties/PlcTagsSection';
+import { ComponentComparisonPanel } from './properties/ComponentComparisonPanel';
 
 export type PropertySectionId =
   | 'telemetry'
@@ -80,6 +101,7 @@ export type PropertySectionId =
   | 'physics'
   | 'plc_tags'
   | 'diagnostics'
+  | 'compare'
   | 'cad_info'
   | 'cad_transform'
   | 'cad_kinematics'
@@ -91,6 +113,7 @@ export const DEFAULT_PROPERTY_SECTION_STATE: Record<PropertySectionId, boolean> 
   physics: false,
   plc_tags: false,
   diagnostics: false,
+  compare: false,
   cad_info: true,
   cad_transform: true,
   cad_kinematics: false,
@@ -105,7 +128,9 @@ interface PropertiesPanelProps {
   selectedWireSegments?: WireSegmentRef[];
   selectedCadModel?: ImportedCadModel | null;
   allComponents?: CircuitComponent[];
+  allConnections?: CircuitConnection[];
   simState?: ComponentSimState;
+  telemetrySeries?: TelemetryPoint[];
   simRunning: boolean;
   defaultExpandedSections?: Partial<Record<PropertySectionId, boolean>>;
   onUpdateField: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
@@ -116,6 +141,8 @@ interface PropertiesPanelProps {
   onOpenPlcEditor?: (compId: string) => void;
   onOpenMcuIde?: (compId: string) => void;
   onOpenHardwareLab?: (compId: string) => void;
+  onOpenPowerAnalysis?: () => void;
+  onOpenInstrumentGraph?: (compId: string, target: 'scope' | 'fft' | 'graph' | 'panel') => void;
   onRotate: () => void;
   onDuplicate?: () => void;
   onDelete: () => void;
@@ -123,6 +150,16 @@ interface PropertiesPanelProps {
   onDeleteCadModel?: (cadId: string) => void;
   onUpdateConnectionColor?: (connId: string, color: string | undefined, coalesce?: boolean) => void;
   onUpdateConnectionsColor?: (connIds: string[], color: string | undefined, coalesce?: boolean) => void;
+  onUpdateConnectionZIndex?: (
+    connId: string,
+    target: number | 'front' | 'back' | 'forward' | 'backward' | undefined
+  ) => void;
+  onSavePartSnapshot?: (
+    component: CircuitComponent,
+    snapshotName: string,
+    notes?: string,
+    thumbnailSvg?: string
+  ) => void;
 }
 
 /**
@@ -139,7 +176,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   selectedWireSegments = [],
   selectedCadModel,
   allComponents = [],
+  allConnections: _allConnections = [],
   simState,
+  telemetrySeries = [],
   simRunning,
   defaultExpandedSections,
   onUpdateField,
@@ -150,6 +189,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onOpenPlcEditor,
   onOpenMcuIde,
   onOpenHardwareLab,
+  onOpenPowerAnalysis,
+  onOpenInstrumentGraph,
   onRotate,
   onDuplicate,
   onDelete,
@@ -157,11 +198,37 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onDeleteCadModel,
   onUpdateConnectionColor,
   onUpdateConnectionsColor,
+  onUpdateConnectionZIndex,
+  onSavePartSnapshot,
 }) => {
   const [expandedSections, setExpandedSections] = useState<Record<PropertySectionId, boolean>>(() => ({
     ...DEFAULT_PROPERTY_SECTION_STATE,
     ...defaultExpandedSections,
   }));
+  const [snapshotFormOpen, setSnapshotFormOpen] = useState(false);
+  const [snapshotName, setSnapshotName] = useState('');
+  const [snapshotNotes, setSnapshotNotes] = useState('');
+  const [snapshotSavedLabel, setSnapshotSavedLabel] = useState<string | null>(null);
+  const [compareSwapped, setCompareSwapped] = useState(false);
+  const [bulkCompareIdA, setBulkCompareIdA] = useState<string | null>(null);
+  const [bulkCompareIdB, setBulkCompareIdB] = useState<string | null>(null);
+  const [singleCompareTargetId, setSingleCompareTargetId] = useState<string | null>(null);
+  const snapshotSvgRef = useRef<SVGSVGElement | null>(null);
+
+  useEffect(() => {
+    setSnapshotFormOpen(false);
+    setSnapshotSavedLabel(null);
+    setSnapshotName('');
+    setSnapshotNotes('');
+    setSingleCompareTargetId(null);
+    setCompareSwapped(false);
+  }, [component?.id]);
+
+  useEffect(() => {
+    if (!snapshotSavedLabel) return;
+    const timer = window.setTimeout(() => setSnapshotSavedLabel(null), 2600);
+    return () => window.clearTimeout(timer);
+  }, [snapshotSavedLabel]);
 
   const toggleSection = (sectionId: PropertySectionId) => {
     setExpandedSections((prev) => ({
@@ -249,6 +316,55 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             />
           </div>
         )}
+
+        {selectedCompsList.length >= 2 && (() => {
+          const baseA =
+            selectedCompsList.find((c) => c.id === bulkCompareIdA) ?? selectedCompsList[0];
+          const baseB =
+            selectedCompsList.find((c) => c.id === bulkCompareIdB && c.id !== baseA.id) ??
+            selectedCompsList.find((c) => c.id !== baseA.id)!;
+          const compA = compareSwapped ? baseB : baseA;
+          const compB = compareSwapped ? baseA : baseB;
+
+          return (
+            <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[var(--fs-text-2)]">
+                  Side-by-Side Comparison
+                </span>
+                {selectedCompsList.length > 2 && (
+                  <span className="text-[10px] font-mono text-[var(--fs-text-4)]">
+                    Pick 2 of {selectedCompsList.length}
+                  </span>
+                )}
+              </div>
+              <ComponentComparisonPanel
+                compA={compA}
+                compB={compB}
+                selectablePool={selectedCompsList.length > 2 ? selectedCompsList : undefined}
+                onSelectCompA={
+                  selectedCompsList.length > 2
+                    ? (id) => {
+                        setCompareSwapped(false);
+                        setBulkCompareIdA(id);
+                      }
+                    : undefined
+                }
+                onSelectCompB={
+                  selectedCompsList.length > 2
+                    ? (id) => {
+                        setCompareSwapped(false);
+                        setBulkCompareIdB(id);
+                      }
+                    : undefined
+                }
+                onSwap={() => setCompareSwapped((v) => !v)}
+                onUpdateProperty={onUpdateProperty}
+                onUpdateProperties={onUpdateProperties}
+              />
+            </div>
+          );
+        })()}
 
         {selectedCompsList.length > 0 && (
           <div className="p-3.5 space-y-1.5">
@@ -563,6 +679,53 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           />
         </div>
 
+        {onUpdateConnectionZIndex && (
+          <div className="p-3.5 border-b border-[var(--fs-border)] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fs-text-3)]">
+                Wire Layer Order (Z-Index)
+              </span>
+              <span className="text-xs font-mono tabular-nums text-[var(--fs-text-2)]">
+                z = {connection.zIndex ?? 0}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              <button
+                type="button"
+                data-testid="inspector-wire-z-front"
+                onClick={() => onUpdateConnectionZIndex(connection.id, 'front')}
+                className="px-2 py-1 rounded text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] border border-[var(--fs-border-strong)] text-[var(--fs-text-1)] cursor-pointer"
+              >
+                Front
+              </button>
+              <button
+                type="button"
+                data-testid="inspector-wire-z-forward"
+                onClick={() => onUpdateConnectionZIndex(connection.id, 'forward')}
+                className="px-2 py-1 rounded text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] border border-[var(--fs-border-strong)] text-[var(--fs-text-1)] cursor-pointer"
+              >
+                +1 Up
+              </button>
+              <button
+                type="button"
+                data-testid="inspector-wire-z-backward"
+                onClick={() => onUpdateConnectionZIndex(connection.id, 'backward')}
+                className="px-2 py-1 rounded text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] border border-[var(--fs-border-strong)] text-[var(--fs-text-1)] cursor-pointer"
+              >
+                -1 Down
+              </button>
+              <button
+                type="button"
+                data-testid="inspector-wire-z-back"
+                onClick={() => onUpdateConnectionZIndex(connection.id, 'back')}
+                className="px-2 py-1 rounded text-[11px] font-medium bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] border border-[var(--fs-border-strong)] text-[var(--fs-text-1)] cursor-pointer"
+              >
+                Back
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="p-3.5">
           <button
             type="button"
@@ -643,6 +806,32 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            {onSavePartSnapshot && (
+              <button
+                type="button"
+                data-testid="save-part-snapshot-btn"
+                aria-expanded={snapshotFormOpen}
+                onClick={() => {
+                  if (!snapshotFormOpen) {
+                    const defaultLabel = `${component.name?.trim() || def?.shortName || component.type} Template`;
+                    setSnapshotName(defaultLabel);
+                    setSnapshotNotes('');
+                    setSnapshotFormOpen(true);
+                  } else {
+                    setSnapshotFormOpen(false);
+                  }
+                }}
+                title="Save Part Snapshot to Library"
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium border transition-colors cursor-pointer ${
+                  snapshotFormOpen
+                    ? 'bg-[var(--fs-accent)] border-[var(--fs-accent)] text-white'
+                    : 'bg-[var(--fs-elevated)] border-[var(--fs-border-strong)] text-[var(--fs-text-1)] hover:border-[var(--fs-accent)] hover:text-[var(--fs-accent-text)]'
+                }`}
+              >
+                <BookmarkPlus className="w-3.5 h-3.5 shrink-0" />
+                <span>Snapshot</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onRotate}
@@ -661,6 +850,164 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             </button>
           </div>
         </div>
+
+        {onSavePartSnapshot && snapshotFormOpen && (() => {
+          const [tw, th] = def?.defaultSize ?? [80, 60];
+          const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
+          const previewProps = { ...(def?.defaults ?? {}), ...component.properties };
+          return (
+            <form
+              data-testid="part-snapshot-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const resolved =
+                  snapshotName.trim() ||
+                  `${component.name?.trim() || def?.shortName || component.type} Template`;
+                let serializedSvg: string | undefined;
+                if (
+                  snapshotSvgRef.current &&
+                  typeof XMLSerializer !== 'undefined'
+                ) {
+                  try {
+                    serializedSvg = normalizeSnapshotThumbnailSvg(
+                      new XMLSerializer().serializeToString(snapshotSvgRef.current)
+                    );
+                  } catch {
+                    serializedSvg = undefined;
+                  }
+                }
+                if (!serializedSvg) {
+                  serializedSvg = generateComponentThumbnailSvg(component);
+                }
+                onSavePartSnapshot(
+                  component,
+                  resolved,
+                  snapshotNotes.trim() || undefined,
+                  serializedSvg
+                );
+                setSnapshotFormOpen(false);
+                setSnapshotSavedLabel(resolved);
+              }}
+              className="mt-2.5 p-2.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-surface-alt)] space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-[var(--fs-accent-text)]">
+                  Save Part Snapshot
+                </span>
+                <button
+                  type="button"
+                  data-testid="cancel-part-snapshot-btn"
+                  onClick={() => setSnapshotFormOpen(false)}
+                  aria-label="Cancel save snapshot"
+                  className="p-0.5 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2.5 p-2 rounded border border-[var(--fs-border)] bg-[var(--fs-input)]">
+                <div
+                  data-testid="part-snapshot-form-thumbnail"
+                  className="w-14 h-11 bg-[#F8FAFC] rounded border border-slate-300/80 flex items-center justify-center px-1 overflow-hidden shrink-0"
+                >
+                  <svg
+                    ref={snapshotSvgRef}
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
+                    preserveAspectRatio="xMidYMid meet"
+                    className="w-full h-10"
+                  >
+                    <SymbolGraphic
+                      type={component.type}
+                      width={tw}
+                      height={th}
+                      properties={previewProps}
+                      thumbnail
+                    />
+                  </svg>
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="text-[11px] font-medium text-[var(--fs-text-1)] truncate">
+                    {def?.shortName ?? component.type}
+                  </div>
+                  <div className="text-[10px] font-mono text-[var(--fs-accent-text)] truncate">
+                    {buildPartSnapshotSpecSummary(component.type, component.properties)}
+                  </div>
+                  <div className="text-[9.5px] text-[var(--fs-text-4)] truncate">
+                    SVG thumbnail + properties saved
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block space-y-0.5">
+                  <span className="text-[10.5px] text-[var(--fs-text-3)]">Template Name</span>
+                  <input
+                    type="text"
+                    data-testid="part-snapshot-name-input"
+                    value={snapshotName}
+                    onChange={(e) => setSnapshotName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setSnapshotFormOpen(false);
+                      }
+                    }}
+                    placeholder={`${def?.shortName ?? component.type} Template`}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                    autoFocus
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <span className="text-[10.5px] text-[var(--fs-text-3)]">Notes / Spec Tag (optional)</span>
+                  <input
+                    type="text"
+                    data-testid="part-snapshot-notes-input"
+                    value={snapshotNotes}
+                    onChange={(e) => setSnapshotNotes(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setSnapshotFormOpen(false);
+                      }
+                    }}
+                    placeholder="e.g. Pull-up R, 50mm cylinder preset..."
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </label>
+              </div>
+
+            <div className="flex items-center justify-end gap-1.5 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setSnapshotFormOpen(false)}
+                className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--fs-elevated)] border border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                data-testid="confirm-part-snapshot-btn"
+                className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[var(--fs-accent)] text-white hover:opacity-95 cursor-pointer"
+              >
+                <Check className="w-3 h-3" />
+                <span>Save to Library</span>
+              </button>
+            </div>
+            </form>
+          );
+        })()}
+
+        {snapshotSavedLabel && !snapshotFormOpen && (
+          <div
+            data-testid="part-snapshot-saved-banner"
+            className="mt-2 px-2.5 py-1.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-[11px] text-emerald-400 flex items-center gap-1.5"
+          >
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Saved &ldquo;{snapshotSavedLabel}&rdquo; to Library</span>
+          </div>
+        )}
 
         {/* Direct Actuation Control for Valves & Switches */}
         {actuatable && (
@@ -762,10 +1109,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
       </div>
 
       {/* Live Simulation Telemetry */}
-      {simState && (
+      {(simState || isGraphCapableComponent(component.type)) && (
         <CollapsibleSection
           title="Live Telemetry"
-          badge={simRunning ? 'Active' : 'Paused'}
+          badge={simRunning ? 'Active' : simState ? 'Paused' : 'Preview'}
           badgeTone="accent"
           open={expandedSections.telemetry}
           onToggle={() => toggleSection('telemetry')}
@@ -773,6 +1120,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           surfaceAlt
         >
           <div className="space-y-1.5 text-xs">
+            {simState && (
+              <>
             {CYLINDER_TYPES.has(component.type) && (
               <>
                 <LiveRow label="Extension" value={`${Math.round((simState.position ?? 0) * 100)}%`} />
@@ -817,20 +1166,129 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
               </>
             )}
-            {TIME_DELAY_VALVE_TYPES.has(component.type) && (
+            {TIME_DELAY_VALVE_TYPES.has(component.type) && (() => {
+              const isHydTimer = component.type === 'hyd_timer';
+              const isOffDelay =
+                component.type === 'time_delay_valve_off_nc' ||
+                ((component.type === 'pneu_timer' || component.type === 'hyd_timer') &&
+                  String(props.timer_mode ?? 'on_delay').toLowerCase() === 'off_delay');
+              const isNo =
+                component.type === 'time_delay_valve_no' ||
+                ((component.type === 'pneu_timer' || component.type === 'hyd_timer') &&
+                  Boolean(props.normally_open));
+              const pilotLabel = isHydTimer ? 'Pilot X' : 'Pilot Z';
+              const pilotPressureVal = isHydTimer
+                ? (simState.portPressures.X ?? 0)
+                : (simState.portPressures.Z ?? 0);
+              return (
+                <>
+                  <LiveRow
+                    label="Valve State"
+                    value={
+                      simState.valvePos === 1
+                        ? isOffDelay
+                          ? isNo
+                            ? 'Actuated (A→T Holding)'
+                            : 'Actuated (P→A Holding)'
+                          : isNo
+                            ? `Actuated (${isHydTimer ? 'X' : 'Z'} Shifted A→T)`
+                            : `Actuated (${isHydTimer ? 'X' : 'Z'} Shifted P→A)`
+                        : isNo
+                          ? 'Resting (P→A NO)'
+                          : 'Resting (Spring)'
+                    }
+                  />
+                  <LiveRow
+                    label="Timer Chamber"
+                    value={`${(simState.valveTimerAcc ?? 0).toFixed(2)} / ${(simState.valveTimerPreset ?? Number(props.delay_s ?? 2.0)).toFixed(2)} s${
+                      simState.valveTimerActive
+                        ? isOffDelay
+                          ? ' (Counting Down)'
+                          : ' (Charging)'
+                        : ''
+                    }`}
+                  />
+                  <LiveRow label={pilotLabel} value={`${pilotPressureVal.toFixed(1)} bar`} />
+                  <LiveRow label="Port P" value={`${(simState.portPressures.P ?? 0).toFixed(1)} bar`} />
+                  <LiveRow label="Port A" value={`${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
+                  <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
+                </>
+              );
+            })()}
+            {FLUID_COUNTER_TYPES.has(component.type) && (() => {
+              const isHydCounter = component.type === 'hyd_counter';
+              return (
+                <>
+                  <LiveRow
+                    label="Count Remaining"
+                    value={`${simState.count ?? Number(props.preset_count ?? 3)} / ${Number(props.preset_count ?? 3)}`}
+                  />
+                  <LiveRow
+                    label="Output Signal A"
+                    value={(simState.valvePos ?? 0) === 1 ? 'ACTIVE (P→A)' : 'WAITING (A→T)'}
+                  />
+                  <LiveRow
+                    label={isHydCounter ? 'Count Pilot X' : 'Count Pilot Z (12)'}
+                    value={`${(isHydCounter ? (simState.portPressures.X ?? 0) : (simState.portPressures.Z ?? 0)).toFixed(1)} bar`}
+                  />
+                  <LiveRow
+                    label={isHydCounter ? 'Reset Pilot Y' : 'Reset Pilot Y (10)'}
+                    value={`${(simState.portPressures.Y ?? 0).toFixed(1)} bar`}
+                  />
+                  <LiveRow
+                    label="Port P / A"
+                    value={`${(simState.portPressures.P ?? 0).toFixed(1)} / ${(simState.portPressures.A ?? 0).toFixed(1)} bar`}
+                  />
+                </>
+              );
+            })()}
+            {component.type === 'pneu_pulse_generator' && (
               <>
                 <LiveRow
-                  label="Valve State"
-                  value={simState.valvePos === 1 ? 'Actuated (Z Shifted)' : 'Resting (Spring)'}
+                  label="Pulse Output"
+                  value={(simState.valvePos ?? 0) === 1 ? 'HIGH (P→A)' : 'LOW (A→T)'}
                 />
                 <LiveRow
-                  label="Timer Chamber"
-                  value={`${(simState.valveTimerAcc ?? 0).toFixed(2)} / ${(simState.valveTimerPreset ?? Number(props.delay_s ?? 2.0)).toFixed(2)} s${simState.valveTimerActive ? ' (Charging)' : ''}`}
+                  label="Cycle Phase"
+                  value={`${(simState.valveTimerAcc ?? 0).toFixed(2)} / ${(simState.valveTimerPreset ?? Number(props.period_s ?? 1.2)).toFixed(2)} s`}
                 />
-                <LiveRow label="Pilot Z" value={`${(simState.portPressures.Z ?? 0).toFixed(1)} bar`} />
-                <LiveRow label="Port P" value={`${(simState.portPressures.P ?? 0).toFixed(1)} bar`} />
-                <LiveRow label="Port A" value={`${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Port P / A" value={`${(simState.portPressures.P ?? 0).toFixed(1)} / ${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
+              </>
+            )}
+            {component.type === 'pneu_sequence_valve' && (
+              <>
+                <LiveRow
+                  label="Sequence State"
+                  value={(simState.valvePos ?? 0) === 1 ? 'OPEN (Above Set)' : 'CLOSED (Holding)'}
+                />
+                <LiveRow label="Sensing Pilot Z" value={`${(simState.portPressures.Z ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Port P / A" value={`${(simState.portPressures.P ?? 0).toFixed(1)} / ${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
+              </>
+            )}
+            {component.type === 'pneu_air_reservoir' && (
+              <>
+                <LiveRow label="Receiver Pressure" value={`${(simState.reading ?? 0).toFixed(2)} bar`} />
+                <LiveRow label="Stored Free Air" value={`${(simState.tankVolumeL ?? 0).toFixed(1)} L (std)`} />
                 <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
+              </>
+            )}
+            {component.type === 'pneu_pressure_regulator' && (
+              <>
+                <LiveRow label="Inlet Pressure P" value={`${(simState.portPressures.P ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Regulated Outlet A" value={`${(simState.portPressures.A ?? 0).toFixed(1)} bar`} />
+                <LiveRow label="Flow Rate" value={`${(simState.flowRate ?? 0).toFixed(1)} L/min`} />
+              </>
+            )}
+            {component.type === 'pneu_manifold' && (
+              <LiveRow label="Manifold Pressure" value={`${(simState.reading ?? 0).toFixed(1)} bar`} />
+            )}
+            {component.type === 'pneu_indicator' && (
+              <>
+                <LiveRow
+                  label="Optical Indicator"
+                  value={simState.open ? 'ILLUMINATED (ON)' : 'OFF'}
+                />
+                <LiveRow label="Signal Pressure" value={`${(simState.reading ?? 0).toFixed(1)} bar`} />
               </>
             )}
             {(component.type === 'sequence_valve' || component.type === 'hyd_counterbalance_valve') && (
@@ -868,6 +1326,15 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 {component.type === 'pressure_switch' && (
                   <LiveRow label="Contact" value={simState.open ? 'Triggered' : 'Open'} />
                 )}
+                <InstrumentInlineWaveformCard
+                  comp={component}
+                  allComponents={allComponents}
+                  simState={simState}
+                  series={telemetrySeries}
+                  unit={component.type === 'hyd_temp_gauge' ? '°C' : 'bar'}
+                  valueExtractor={(pt) => pt.pressure}
+                  onOpenGraph={onOpenInstrumentGraph}
+                />
               </>
             )}
             {(component.type === 'vacuum_generator' || component.type === 'vacuum_cup') && (
@@ -883,7 +1350,18 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               </>
             )}
             {component.type === 'flow_meter' && (
-              <LiveRow label="Measured Flow" value={`${(simState.reading ?? 0).toFixed(1)} L/min`} />
+              <>
+                <LiveRow label="Measured Flow" value={`${(simState.reading ?? 0).toFixed(1)} L/min`} />
+                <InstrumentInlineWaveformCard
+                  comp={component}
+                  allComponents={allComponents}
+                  simState={simState}
+                  series={telemetrySeries}
+                  unit="L/min"
+                  valueExtractor={(pt) => pt.flow || pt.pressure}
+                  onOpenGraph={onOpenInstrumentGraph}
+                />
+              </>
             )}
             {component.type === 'relief_valve' && (
               <>
@@ -1008,7 +1486,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   </div>
                 )}
                 {METER_TYPES.has(component.type) && (
-                  <div className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-2 space-y-1">
+                  <div className="rounded border border-sky-500/40 bg-sky-500/10 px-2.5 py-2 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] uppercase tracking-wider text-sky-300 font-semibold">
                         {component.type === 'multimeter'
@@ -1035,6 +1513,32 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                             : `${(simState.measuredValue ?? 0).toFixed(2)} ${simState.measuredUnit ?? ''}`}
                       </span>
                     </div>
+
+                    <InstrumentInlineWaveformCard
+                      comp={component}
+                      allComponents={allComponents}
+                      simState={simState}
+                      series={telemetrySeries}
+                      unit={
+                        simState.measuredUnit ??
+                        (component.type === 'ammeter' || component.type === 'current_probe'
+                          ? 'A'
+                          : component.type === 'wattmeter'
+                            ? 'W'
+                            : component.type === 'bode_plotter'
+                              ? 'dB'
+                              : component.type === 'frequency_counter'
+                                ? 'Hz'
+                                : 'V')
+                      }
+                      valueExtractor={(pt) =>
+                        pt.measuredValue ??
+                        (component.type === 'ammeter' || component.type === 'current_probe'
+                          ? pt.currentA ?? 0
+                          : pt.voltage ?? 0)
+                      }
+                      onOpenGraph={onOpenInstrumentGraph}
+                    />
                   </div>
                 )}
                 {component.type === 'word_generator' && (
@@ -1208,6 +1712,36 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   <LiveRow label="Logic Output" value={simState.logicOut ? 'HIGH (1)' : 'LOW (0)'} />
                 )}
               </>
+            )}
+              </>
+            )}
+            {(!simState ||
+              (!GAUGE_TYPES.has(component.type) &&
+                component.type !== 'flow_meter' &&
+                !METER_TYPES.has(component.type))) && (
+              <InstrumentInlineWaveformCard
+                comp={component}
+                allComponents={allComponents}
+                simState={simState}
+                series={telemetrySeries}
+                unit={
+                  component.type === 'bode_plotter'
+                    ? 'dB'
+                    : component.type === 'frequency_counter'
+                      ? 'Hz'
+                      : ELECTRICAL_TYPES.has(component.type) || simState?.logicOut !== undefined
+                        ? 'V'
+                        : MOTOR_TYPES.has(component.type)
+                          ? 'RPM'
+                          : 'bar'
+                }
+                valueExtractor={(pt) =>
+                  ELECTRICAL_TYPES.has(component.type) || simState?.logicOut !== undefined
+                    ? pt.voltage ?? pt.measuredValue ?? 0
+                    : pt.pressure ?? pt.flow ?? 0
+                }
+                onOpenGraph={onOpenInstrumentGraph}
+              />
             )}
           </div>
         </CollapsibleSection>
@@ -1420,15 +1954,173 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </>
         )}
 
-        {TIME_DELAY_VALVE_TYPES.has(component.type) && (
+        {TIME_DELAY_VALVE_TYPES.has(component.type) && (() => {
+          const isConfigurableTimer = component.type === 'pneu_timer' || component.type === 'hyd_timer';
+          const isHydTimer = component.type === 'hyd_timer';
+          const timerMode =
+            component.type === 'time_delay_valve_off_nc'
+              ? 'off_delay'
+              : String(props.timer_mode ?? 'on_delay').toLowerCase() === 'off_delay'
+                ? 'off_delay'
+                : 'on_delay';
+          return (
+            <>
+              <NumberRow
+                label={timerMode === 'off_delay' ? 'Off-Delay Hold (s)' : 'Delay Time (s)'}
+                value={Number(props.delay_s ?? 2.0)}
+                min={0.1}
+                max={60}
+                step={0.1}
+                onChange={(v) => onUpdateProperty(component.id, 'delay_s', v)}
+              />
+              {isConfigurableTimer && (
+                <>
+                  <FieldRow label="Timer Mode">
+                    <select
+                      aria-label="Timer Mode"
+                      value={timerMode}
+                      onChange={(e) => onUpdateProperty(component.id, 'timer_mode', e.target.value)}
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+                    >
+                      <option value="on_delay">On-Delay (TON)</option>
+                      <option value="off_delay">Off-Delay (TOF)</option>
+                    </select>
+                  </FieldRow>
+                  <FieldRow label="Valve Logic">
+                    <select
+                      aria-label="Valve Logic"
+                      value={Boolean(props.normally_open) ? 'no' : 'nc'}
+                      onChange={(e) => onUpdateProperty(component.id, 'normally_open', e.target.value === 'no')}
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+                    >
+                      <option value="nc">Normally Closed (NC)</option>
+                      <option value="no">Normally Open (NO)</option>
+                    </select>
+                  </FieldRow>
+                  <NumberRow
+                    label={isHydTimer ? 'Pilot Threshold X (bar)' : 'Pilot Threshold Z (bar)'}
+                    value={Number(props.pilot_pressure ?? (isHydTimer ? 15 : 1.5))}
+                    min={isHydTimer ? 1 : 0.2}
+                    max={isHydTimer ? 250 : 12}
+                    step={isHydTimer ? 1 : 0.2}
+                    onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
+                  />
+                </>
+              )}
+            </>
+          );
+        })()}
+
+        {FLUID_COUNTER_TYPES.has(component.type) && (() => {
+          const isHydCounter = component.type === 'hyd_counter';
+          return (
+            <>
+              <NumberRow
+                label="Preset Count (Pulses)"
+                value={Number(props.preset_count ?? 3)}
+                min={1}
+                max={99}
+                step={1}
+                onChange={(v) => onUpdateProperty(component.id, 'preset_count', Math.max(1, Math.round(v)))}
+              />
+              <NumberRow
+                label={isHydCounter ? 'Pilot Threshold X/Y (bar)' : 'Pilot Threshold Z/Y (bar)'}
+                value={Number(props.pilot_pressure ?? (isHydCounter ? 15 : 1.5))}
+                min={isHydCounter ? 1 : 0.2}
+                max={isHydCounter ? 250 : 12}
+                step={isHydCounter ? 1 : 0.2}
+                onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
+              />
+              <div className="grid grid-cols-2 gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateProperty(component.id, 'pulse_token', Number(props.pulse_token ?? 0) + 1)
+                  }
+                  className="px-2 py-1 text-[11px] font-medium rounded bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] hover:brightness-110 cursor-pointer"
+                >
+                  Count Pulse (-1)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateProperty(component.id, 'reset_token', Number(props.reset_token ?? 0) + 1)
+                  }
+                  className="px-2 py-1 text-[11px] font-medium rounded bg-[var(--fs-surface-alt)] text-[var(--fs-text-2)] border border-[var(--fs-border-strong)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                >
+                  Reset Counter
+                </button>
+              </div>
+            </>
+          );
+        })()}
+
+        {component.type === 'pneu_pulse_generator' && (
+          <>
+            <NumberRow
+              label="Pulse Period (s)"
+              value={Number(props.period_s ?? 1.2)}
+              min={0.2}
+              max={30}
+              step={0.1}
+              onChange={(v) => onUpdateProperty(component.id, 'period_s', v)}
+            />
+            <NumberRow
+              label="Duty Cycle (%)"
+              value={Number(props.duty_pct ?? 50)}
+              min={10}
+              max={90}
+              step={5}
+              onChange={(v) => onUpdateProperty(component.id, 'duty_pct', v)}
+            />
+          </>
+        )}
+
+        {component.type === 'pneu_5_2_air_pilot' && (
           <NumberRow
-            label="Delay Time (s)"
-            value={Number(props.delay_s ?? 2.0)}
-            min={0.1}
-            max={60}
-            step={0.1}
-            onChange={(v) => onUpdateProperty(component.id, 'delay_s', v)}
+            label="Pilot Pressure 14/12 (bar)"
+            value={Number(props.pilot_pressure ?? 1.5)}
+            min={0.2}
+            max={12}
+            step={0.2}
+            onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
           />
+        )}
+
+        {component.type === 'pneu_air_reservoir' && (
+          <NumberRow
+            label="Receiver Volume (L)"
+            value={Number(props.volume ?? 2.0)}
+            min={0.2}
+            max={100}
+            step={0.2}
+            onChange={(v) => onUpdateProperty(component.id, 'volume', v)}
+          />
+        )}
+
+        {component.type === 'pneu_indicator' && (
+          <>
+            <NumberRow
+              label="Trigger Pressure (bar)"
+              value={Number(props.trigger_bar ?? 1.5)}
+              min={0.2}
+              max={12}
+              step={0.2}
+              onChange={(v) => onUpdateProperty(component.id, 'trigger_bar', v)}
+            />
+            <FieldRow label="Indicator Color">
+              <select
+                value={String(props.color ?? 'emerald')}
+                onChange={(e) => onUpdateProperty(component.id, 'color', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="emerald">Emerald (Green)</option>
+                <option value="amber">Amber (Yellow)</option>
+                <option value="sky">Sky (Blue)</option>
+                <option value="rose">Rose (Red)</option>
+              </select>
+            </FieldRow>
+          </>
         )}
 
         {(component.type === 'accumulator' || component.type === 'hyd_bladder_accum') && (
@@ -1465,16 +2157,33 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {(component.type === 'relief_valve' ||
           component.type === 'sequence_valve' ||
+          component.type === 'pneu_sequence_valve' ||
           component.type === 'hyd_counterbalance_valve' ||
           component.type === 'pressure_reducer' ||
+          component.type === 'pneu_pressure_regulator' ||
           component.type === 'air_service_unit' ||
           component.type === 'pressure_switch') && (
           <NumberRow
             label="Set Pressure (bar)"
-            value={Number(props.set_pressure ?? 100)}
-            min={1}
+            value={Number(
+              props.set_pressure ??
+                (component.type === 'pneu_pressure_regulator'
+                  ? 4.0
+                  : component.type === 'pneu_sequence_valve'
+                    ? 4.5
+                    : component.type === 'air_service_unit'
+                      ? 6.0
+                      : 100)
+            )}
+            min={0.5}
             max={400}
-            step={5}
+            step={
+              component.type === 'pneu_pressure_regulator' ||
+              component.type === 'pneu_sequence_valve' ||
+              component.type === 'air_service_unit'
+                ? 0.5
+                : 5
+            }
             onChange={(v) => onUpdateProperty(component.id, 'set_pressure', v)}
           />
         )}
@@ -1746,7 +2455,61 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 onChange={(v) => onUpdateProperty(component.id, 'range_a', v)}
               />
             )}
+            <CheckboxRow
+              label="Show Live Waveform on Symbol"
+              checked={props.show_mini_graph !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'show_mini_graph', v)}
+            />
           </>
+        )}
+
+        {onOpenInstrumentGraph && (
+          <div className="rounded-md border border-sky-500/35 bg-sky-500/10 p-2 space-y-1.5">
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+              <span>Signal Waveform, FFT &amp; Graph</span>
+              <span className="font-mono text-[9px] text-[var(--fs-text-3)]">Universal Scope</span>
+            </div>
+            {isGraphCapableComponent(component.type) && (
+              <button
+                type="button"
+                data-testid="inspector-open-front-panel-btn"
+                onClick={() => onOpenInstrumentGraph(component.id, 'panel')}
+                className="w-full px-2.5 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Activity className="w-3.5 h-3.5 shrink-0" />
+                <span>Inspect Inside Graph &amp; Front Panel</span>
+              </button>
+            )}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                data-testid="inspector-plot-in-scope-btn"
+                onClick={() => onOpenInstrumentGraph(component.id, 'scope')}
+                className="px-2 py-1.5 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <AudioWaveform className="w-3.5 h-3.5 shrink-0" />
+                <span>Plot Wave</span>
+              </button>
+              <button
+                type="button"
+                data-testid="inspector-plot-fft-in-scope-btn"
+                onClick={() => onOpenInstrumentGraph(component.id, 'fft')}
+                className="px-2 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <Activity className="w-3.5 h-3.5 shrink-0" />
+                <span>FFT Spectrum</span>
+              </button>
+              <button
+                type="button"
+                data-testid="inspector-open-telemetry-graph-btn"
+                onClick={() => onOpenInstrumentGraph(component.id, 'graph')}
+                className="px-2 py-1.5 rounded border border-sky-500/40 bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)] text-[11px] font-medium inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+              >
+                <Activity className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span>Telemetry</span>
+              </button>
+            </div>
+          </div>
         )}
 
         {component.type === 'resistor' && (
@@ -2095,23 +2858,112 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         })()}
 
         {component.type === 'buzzer' && (
-          <div className="grid grid-cols-2 gap-2">
-            <NumberRow
-              label="Impedance (Ω)"
-              value={Number(props.resistance ?? 120)}
-              min={8}
-              max={2000}
-              step={10}
-              onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
-            />
-            <NumberRow
-              label="Tone Freq (Hz)"
-              value={Number(props.freq_hz ?? 2400)}
-              min={200}
-              max={8000}
-              step={100}
-              onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
-            />
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Impedance (Ω)"
+                value={Number(props.resistance ?? 120)}
+                min={8}
+                max={2000}
+                step={10}
+                onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+              />
+              <NumberRow
+                label="Tone Freq (Hz)"
+                value={Number(props.freq_hz ?? 2400)}
+                min={200}
+                max={8000}
+                step={100}
+                onChange={(v) => onUpdateProperty(component.id, 'freq_hz', v)}
+              />
+            </div>
+            <FieldRow label="Alarm Sound Pattern">
+              <select
+                value={String(props.sound_pattern ?? 'steady')}
+                onChange={(e) => onUpdateProperty(component.id, 'sound_pattern', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              >
+                <option value="steady">Steady Piezo Tone</option>
+                <option value="pulse">Intermittent Pulse (4 Hz)</option>
+                <option value="chirp">Double-Chirp Annunciator</option>
+                <option value="siren">Emergency Sweep Siren</option>
+              </select>
+            </FieldRow>
+            <button
+              type="button"
+              onClick={() =>
+                soundFX.playBuzzerTest(
+                  Number(simState?.freqHz ?? props.freq_hz ?? 2400),
+                  String(props.sound_pattern ?? 'steady') as SounderPattern
+                )
+              }
+              className="w-full py-1.5 px-2.5 rounded border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-medium text-amber-300 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              Test Buzzer Audio ({Math.round(Number(simState?.freqHz ?? props.freq_hz ?? 2400))} Hz)
+            </button>
+          </div>
+        )}
+
+        {component.type === 'speaker_8ohm' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <NumberRow
+                label="Impedance (Ω)"
+                value={Number(props.resistance ?? 8)}
+                min={2}
+                max={64}
+                step={2}
+                onChange={(v) => onUpdateProperty(component.id, 'resistance', v)}
+              />
+              <NumberRow
+                label="Tone Freq (Hz)"
+                value={Number(props.tone_hz ?? 440)}
+                min={40}
+                max={8000}
+                step={20}
+                onChange={(v) => onUpdateProperty(component.id, 'tone_hz', v)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <FieldRow label="Waveform">
+                <select
+                  value={String(props.waveform ?? 'triangle')}
+                  onChange={(e) => onUpdateProperty(component.id, 'waveform', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="triangle">Triangle (Warm Cone)</option>
+                  <option value="sine">Sine (Pure Tone)</option>
+                  <option value="square">Square (MCU PWM / Chime)</option>
+                  <option value="sawtooth">Sawtooth (Synth Horn)</option>
+                </select>
+              </FieldRow>
+              <FieldRow label="Pattern">
+                <select
+                  value={String(props.sound_pattern ?? 'steady')}
+                  onChange={(e) => onUpdateProperty(component.id, 'sound_pattern', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                >
+                  <option value="steady">Continuous</option>
+                  <option value="pulse">Pulse Beep</option>
+                  <option value="chirp">Chirp Alert</option>
+                  <option value="siren">Siren Sweep</option>
+                </select>
+              </FieldRow>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                soundFX.playSpeakerTest(
+                  Number(simState?.freqHz ?? props.tone_hz ?? 440),
+                  String(props.waveform ?? 'triangle') as OscillatorType
+                )
+              }
+              className="w-full py-1.5 px-2.5 rounded border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-xs font-medium text-sky-300 flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              Test Speaker Audio ({Math.round(Number(simState?.freqHz ?? props.tone_hz ?? 440))} Hz)
+            </button>
           </div>
         )}
 
@@ -2173,6 +3025,17 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               step={5}
               onChange={(v) => onUpdateProperty(component.id, 'voltage', v)}
             />
+            {onOpenPowerAnalysis && (
+              <button
+                type="button"
+                data-testid="properties-open-power-fft-btn"
+                onClick={onOpenPowerAnalysis}
+                className="w-full py-1.5 px-2.5 rounded border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-xs font-medium text-amber-300 cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>Open SPWM Harmonic &amp; FFT Analyzer</span>
+              </button>
+            )}
           </>
         )}
 
@@ -3003,7 +3866,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 <option value="blue">Blue White-Text (HD44780)</option>
               </select>
             </FieldRow>
-            <FieldRow label="Display Row 1 (16 chars)">
+            <FieldRow label="Default Row 1 (16 chars)">
               <input
                 type="text"
                 maxLength={16}
@@ -3012,7 +3875,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               />
             </FieldRow>
-            <FieldRow label="Display Row 2 (16 chars)">
+            <FieldRow label="Default Row 2 (16 chars)">
               <input
                 type="text"
                 maxLength={16}
@@ -3021,6 +3884,55 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               />
             </FieldRow>
+            {simState?.displayLines && (
+              <div className="rounded border border-emerald-500/40 bg-[#0d1f12] px-2.5 py-2 font-mono text-xs text-lime-300 space-y-0.5">
+                <div className="text-[10px] uppercase tracking-wider text-emerald-400/80 mb-1">
+                  Live MCU Screen Output
+                </div>
+                <div className="whitespace-pre">{(simState.displayLines[0] ?? '').padEnd(16, ' ')}</div>
+                <div className="whitespace-pre">{(simState.displayLines[1] ?? '').padEnd(16, ' ')}</div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {component.type === 'oled_ssd1306' && (
+          <div className="space-y-2">
+            <CheckboxRow
+              label="Auto-Power Logic (3.3V)"
+              checked={props.auto_power !== false}
+              onChange={(v) => onUpdateProperty(component.id, 'auto_power', v)}
+            />
+            <FieldRow label="Header Title (Row 1)">
+              <input
+                type="text"
+                maxLength={21}
+                value={String(props.title ?? 'OLED 128x64')}
+                onChange={(e) => onUpdateProperty(component.id, 'title', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </FieldRow>
+            <FieldRow label="Status Line (Row 2)">
+              <input
+                type="text"
+                maxLength={21}
+                value={String(props.message ?? 'I2C: 0x3C Ready')}
+                onChange={(e) => onUpdateProperty(component.id, 'message', e.target.value)}
+                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+              />
+            </FieldRow>
+            {simState?.displayLines && (
+              <div className="rounded border border-sky-500/40 bg-[#09131f] px-2.5 py-2 font-mono text-xs text-sky-200 space-y-0.5">
+                <div className="text-[10px] uppercase tracking-wider text-sky-400/80 mb-1">
+                  Live I²C OLED 128×64 Output
+                </div>
+                {simState.displayLines.slice(0, 4).map((ln, idx) => (
+                  <div key={idx} className={`whitespace-pre ${idx === 0 ? 'text-sky-300 font-semibold' : ''}`}>
+                    {ln}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -3524,6 +4436,52 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </div>
         </CollapsibleSection>
       )}
+
+      {/* Side-by-Side Comparison against another component in the circuit */}
+      {(() => {
+        const otherComps = allComponents
+          .filter((c) => c.id !== component.id)
+          .sort((a, b) => {
+            const aMatch = a.type === component.type ? 0 : 1;
+            const bMatch = b.type === component.type ? 0 : 1;
+            if (aMatch !== bMatch) return aMatch - bMatch;
+            return a.name.localeCompare(b.name);
+          });
+        if (otherComps.length === 0) return null;
+        const targetComp =
+          otherComps.find((c) => c.id === singleCompareTargetId) ?? otherComps[0];
+        const compA = compareSwapped ? targetComp : component;
+        const compB = compareSwapped ? component : targetComp;
+
+        return (
+          <CollapsibleSection
+            title="Compare Side-by-Side"
+            badge={`vs ${targetComp.name}`}
+            open={expandedSections.compare}
+            onToggle={() => toggleSection('compare')}
+            testId="prop-section-compare"
+          >
+            <ComponentComparisonPanel
+              compA={compA}
+              compB={compB}
+              selectablePool={otherComps}
+              onSelectCompB={
+                !compareSwapped
+                  ? (id) => setSingleCompareTargetId(id)
+                  : undefined
+              }
+              onSelectCompA={
+                compareSwapped
+                  ? (id) => setSingleCompareTargetId(id)
+                  : undefined
+              }
+              onSwap={() => setCompareSwapped((v) => !v)}
+              onUpdateProperty={onUpdateProperty}
+              onUpdateProperties={onUpdateProperties}
+            />
+          </CollapsibleSection>
+        );
+      })()}
     </div>
   );
 };
@@ -3675,3 +4633,457 @@ const WireColorControl: React.FC<{
     </div>
   );
 };
+
+interface InstrumentInlineWaveformCardProps {
+  comp: CircuitComponent;
+  allComponents?: CircuitComponent[];
+  simState?: ComponentSimState;
+  series?: TelemetryPoint[];
+  unit: string;
+  valueExtractor: (pt: TelemetryPoint) => number;
+  onOpenGraph?: (compId: string, target: 'scope' | 'fft' | 'graph' | 'panel') => void;
+}
+
+const InstrumentInlineWaveformCard: React.FC<InstrumentInlineWaveformCardProps> = ({
+  comp,
+  allComponents = [],
+  simState,
+  series = [],
+  unit,
+  valueExtractor,
+  onOpenGraph,
+}) => {
+  const [inlineView, setInlineView] = useState<'wave' | 'fft'>('wave');
+
+  const isBode = comp.type === 'bode_plotter';
+  const isScope2Ch = comp.type === 'oscilloscope_2ch';
+  const isLogicBus = comp.type === 'logic_analyzer' || comp.type === 'word_generator';
+  const isOscSource =
+    comp.type === 'function_generator' ||
+    comp.type === 'ac_source' ||
+    comp.type === 'ne555_timer' ||
+    comp.type === 'crystal_osc' ||
+    comp.type === 'clock_generator';
+
+  const bodePreview = React.useMemo(
+    () => (isBode ? computeBodeResponseCurve(comp, simState, allComponents, 48) : null),
+    [isBode, comp, simState, allComponents]
+  );
+
+  const oscPreview = React.useMemo(
+    () => (isOscSource ? synthesizeOscillatorWaveform(comp, simState, 64) : null),
+    [isOscSource, comp, simState]
+  );
+
+  const liveFallback =
+    simState?.measuredValue ??
+    (comp.type === 'ammeter' || comp.type === 'current_probe'
+      ? simState?.currentA ?? 0
+      : comp.type === 'wattmeter'
+        ? simState?.powerW ?? 0
+        : ELECTRICAL_TYPES.has(comp.type) || METER_TYPES.has(comp.type)
+          ? simState?.instantVoltage ?? simState?.voltage ?? 0
+          : comp.type === 'flow_meter'
+            ? simState?.flowRate ?? simState?.reading ?? 0
+            : MOTOR_TYPES.has(comp.type)
+              ? simState?.speed ?? 0
+              : simState?.reading ?? simState?.pressureA ?? 0);
+
+  const rawValues = React.useMemo(() => {
+    if (bodePreview) {
+      return bodePreview.points.map((p) => p.magDb);
+    }
+    if (oscPreview) {
+      return oscPreview.samples.map((s) => s.vOut);
+    }
+    if (series.length >= 2) {
+      return series.slice(-64).map((pt) => {
+        const v = valueExtractor(pt);
+        return Number.isFinite(v) ? v : 0;
+      });
+    }
+    return [liveFallback, liveFallback];
+  }, [bodePreview, oscPreview, series, valueExtractor, liveFallback]);
+
+  const minVal = Math.min(...rawValues);
+  const maxVal = Math.max(...rawValues);
+  const avgVal = rawValues.reduce((sum, v) => sum + v, 0) / Math.max(1, rawValues.length);
+  const rmsVal = Math.sqrt(
+    rawValues.reduce((sum, v) => sum + v * v, 0) / Math.max(1, rawValues.length)
+  );
+  const pkToPk = maxVal - minVal;
+
+  // Compute inline harmonic DFT bars (H1..H9) from rawValues
+  const harmonicBins = React.useMemo(() => {
+    const N = rawValues.length;
+    const mean = avgVal;
+    const ac = rawValues.map((v) => v - mean);
+    const maxCycles = Math.max(1, Math.min(8, Math.floor(N / 4)));
+    let bestK = 1;
+    let bestMag = 0;
+    for (let k = 1; k <= maxCycles; k++) {
+      let re = 0;
+      let im = 0;
+      for (let n = 0; n < N; n++) {
+        const ang = (2 * Math.PI * k * n) / Math.max(1, N);
+        re += ac[n] * Math.cos(ang);
+        im -= ac[n] * Math.sin(ang);
+      }
+      const mag = (2 / Math.max(1, N)) * Math.hypot(re, im);
+      if (mag > bestMag) {
+        bestMag = mag;
+        bestK = k;
+      }
+    }
+    const orders = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const bins = orders.map((order) => {
+      const k = bestK * order;
+      if (N < 4 || k >= N / 2) {
+        return { order, mag: order === 1 ? Math.abs(pkToPk) * 0.5 : 0 };
+      }
+      let re = 0;
+      let im = 0;
+      for (let n = 0; n < N; n++) {
+        const ang = (2 * Math.PI * k * n) / N;
+        re += ac[n] * Math.cos(ang);
+        im -= ac[n] * Math.sin(ang);
+      }
+      const mag = (2 / N) * Math.hypot(re, im);
+      return { order, mag };
+    });
+    const h1 = Math.max(1e-6, bins[0]?.mag ?? 0);
+    const harmSq = bins.slice(1).reduce((s, b) => s + b.mag * b.mag, 0);
+    const thdPct = bins[0] && bins[0].mag > 1e-4 ? (Math.sqrt(harmSq) / h1) * 100 : 0;
+    return { bins, thdPct, h1 };
+  }, [rawValues, avgVal, pkToPk]);
+
+  const svgW = 220;
+  const svgH = 64;
+  const padX = 6;
+  const padY = 8;
+  const plotW = svgW - padX * 2;
+  const plotH = svgH - padY * 2;
+  const span = Math.max(Math.abs(pkToPk), Math.abs(maxVal) * 0.2, 1e-3);
+  const lowBound = pkToPk < 1e-4 ? minVal - span * 0.5 : minVal - span * 0.08;
+  const highBound = pkToPk < 1e-4 ? maxVal + span * 0.5 : maxVal + span * 0.08;
+  const denom = Math.max(1e-6, highBound - lowBound);
+
+  const toY = (val: number) => {
+    const norm = (val - lowBound) / denom;
+    return Math.max(padY, Math.min(svgH - padY, padY + plotH * (1 - norm)));
+  };
+
+  const pointsAttr = rawValues
+    .map((val, idx) => {
+      const x = padX + (idx / Math.max(1, rawValues.length - 1)) * plotW;
+      const y = toY(val);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    })
+    .join(' ');
+
+  // Secondary curve for Bode phase, 555 capacitor voltage, or 2-Ch Scope CH2
+  const secondaryPointsAttr = React.useMemo(() => {
+    if (bodePreview) {
+      return bodePreview.points
+        .map((pt, idx) => {
+          const x = padX + (idx / Math.max(1, bodePreview.points.length - 1)) * plotW;
+          const normPhase = (pt.phaseDeg - -180) / 180;
+          const y = padY + (1 - Math.max(0, Math.min(1, normPhase))) * plotH;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' ');
+    }
+    if (oscPreview && oscPreview.auxLabel) {
+      return oscPreview.samples
+        .map((s, idx) => {
+          const x = padX + (idx / Math.max(1, oscPreview.samples.length - 1)) * plotW;
+          const y = toY(s.vAux ?? 0);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' ');
+    }
+    if (isScope2Ch) {
+      const ch2Amp = Math.max(0.2, Math.abs(simState?.portVoltages?.CH2 ?? 4));
+      const ch1Amp = Math.max(0.2, Math.abs(simState?.portVoltages?.CH1 ?? 1.5));
+      const pts: string[] = [];
+      for (let i = 0; i <= 48; i++) {
+        const x = padX + (i / 48) * plotW;
+        const ph = (i / 48) * Math.PI * 4;
+        const v2 = ch2Amp * Math.sin(ph);
+        const y = padY + plotH * 0.5 - (v2 / Math.max(ch1Amp, ch2Amp, 1)) * (plotH * 0.4);
+        pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      }
+      return pts.join(' ');
+    }
+    return null;
+  }, [bodePreview, oscPreview, isScope2Ch, simState, plotW, plotH]);
+
+  const scopeCh1InlineAttr = React.useMemo(() => {
+    if (!isScope2Ch) return null;
+    const ch2Amp = Math.max(0.2, Math.abs(simState?.portVoltages?.CH2 ?? 4));
+    const ch1Amp = Math.max(0.2, Math.abs(simState?.portVoltages?.CH1 ?? 1.5));
+    const pts: string[] = [];
+    for (let i = 0; i <= 48; i++) {
+      const x = padX + (i / 48) * plotW;
+      const ph = (i / 48) * Math.PI * 4;
+      const v1 = ch1Amp * Math.sin(ph);
+      const y = padY + plotH * 0.5 - (v1 / Math.max(ch1Amp, ch2Amp, 1)) * (plotH * 0.4);
+      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    return pts.join(' ');
+  }, [isScope2Ch, simState, plotW, plotH]);
+
+  const zeroY = toY(0);
+  const areaPoints = `${padX},${zeroY.toFixed(1)} ${pointsAttr} ${padX + plotW},${zeroY.toFixed(1)}`;
+  const maxHarmMag = Math.max(
+    1e-4,
+    ...harmonicBins.bins.map((b) => b.mag),
+    Math.abs(avgVal) * 0.25
+  );
+
+  const activeWord = Math.max(
+    0,
+    Math.min(15, Number(simState?.count ?? parseInt(String(comp.properties.pattern_hex ?? 'A'), 16) ?? 10))
+  );
+
+  return (
+    <div
+      data-testid="instrument-inline-waveform-card"
+      className="mt-1.5 rounded-md border border-slate-700/80 bg-slate-950/95 p-2 space-y-1.5"
+    >
+      <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
+        <div className="inline-flex items-center rounded bg-slate-900 p-0.5 border border-slate-800">
+          <button
+            type="button"
+            data-testid="inline-card-mode-wave"
+            onClick={() => setInlineView('wave')}
+            className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wider cursor-pointer transition-colors ${
+              inlineView === 'wave'
+                ? 'bg-sky-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {isBode ? 'Bode' : isLogicBus ? 'Logic' : 'Wave'}
+          </button>
+          <button
+            type="button"
+            data-testid="inline-card-mode-fft"
+            onClick={() => setInlineView('fft')}
+            className={`px-1.5 py-0.5 rounded text-[9px] font-semibold uppercase tracking-wider cursor-pointer transition-colors ${
+              inlineView === 'fft'
+                ? 'bg-amber-600 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            FFT
+          </button>
+        </div>
+        <span className="text-slate-400 tabular-nums truncate">
+          {inlineView === 'fft'
+            ? `THD ${harmonicBins.thdPct.toFixed(1)}% · RMS ${rmsVal.toFixed(2)} ${unit}`
+            : bodePreview
+              ? `fc ${bodePreview.cutoffHz >= 1000 ? `${(bodePreview.cutoffHz / 1000).toFixed(1)}kHz` : `${bodePreview.cutoffHz.toFixed(0)}Hz`}`
+              : oscPreview
+                ? `${oscPreview.waveformLabel}`
+                : isLogicBus
+                  ? `0x${activeWord.toString(16).toUpperCase()} (${activeWord.toString(2).padStart(4, '0')})`
+                  : `${series.length} pts · Δ${pkToPk.toFixed(2)} ${unit}`}
+        </span>
+      </div>
+
+      {inlineView === 'wave' ? (
+        <svg
+          data-testid="instrument-inline-waveform-svg"
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="w-full h-16 rounded bg-slate-900/90 border border-slate-800 overflow-hidden"
+        >
+          {/* Graticule grid lines */}
+          <line x1={padX} y1={padY + plotH * 0.25} x2={svgW - padX} y2={padY + plotH * 0.25} stroke="#1E293B" strokeWidth={0.75} strokeDasharray="2 2" />
+          <line x1={padX} y1={padY + plotH * 0.5} x2={svgW - padX} y2={padY + plotH * 0.5} stroke="#1E293B" strokeWidth={0.75} />
+          <line x1={padX} y1={padY + plotH * 0.75} x2={svgW - padX} y2={padY + plotH * 0.75} stroke="#1E293B" strokeWidth={0.75} strokeDasharray="2 2" />
+          <line x1={padX + plotW * 0.25} y1={padY} x2={padX + plotW * 0.25} y2={svgH - padY} stroke="#1E293B" strokeWidth={0.75} strokeDasharray="2 2" />
+          <line x1={padX + plotW * 0.5} y1={padY} x2={padX + plotW * 0.5} y2={svgH - padY} stroke="#1E293B" strokeWidth={0.75} />
+          <line x1={padX + plotW * 0.75} y1={padY} x2={padX + plotW * 0.75} y2={svgH - padY} stroke="#1E293B" strokeWidth={0.75} strokeDasharray="2 2" />
+
+          {isLogicBus ? (
+            [0, 1, 2, 3].map((bit) => {
+              const yBase = padY + 4 + bit * 11.5;
+              const laneColor = ['#34D399', '#38BDF8', '#FBBF24', '#F472B6'][bit];
+              let d = '';
+              for (let s = 0; s < 8; s++) {
+                const word = (activeWord + s) & 0xf;
+                const val = (word >> bit) & 1;
+                const x1 = padX + (s / 8) * plotW;
+                const x2 = padX + ((s + 1) / 8) * plotW;
+                const y = val ? yBase : yBase + 7;
+                if (s === 0) d += `M ${x1} ${y} L ${x2} ${y}`;
+                else {
+                  const prevY = (((activeWord + s - 1) >> bit) & 1) ? yBase : yBase + 7;
+                  if (prevY !== y) d += ` L ${x1} ${y}`;
+                  d += ` L ${x2} ${y}`;
+                }
+              }
+              return <path key={bit} d={d} fill="none" stroke={laneColor} strokeWidth={1.4} />;
+            })
+          ) : isScope2Ch && scopeCh1InlineAttr && secondaryPointsAttr ? (
+            <>
+              <polyline fill="none" stroke="#FBBF24" strokeWidth={1.6} points={scopeCh1InlineAttr} />
+              <polyline fill="none" stroke="#22D3EE" strokeWidth={1.6} points={secondaryPointsAttr} />
+            </>
+          ) : (
+            <>
+              {/* Zero Reference */}
+              <line x1={padX} y1={zeroY} x2={svgW - padX} y2={zeroY} stroke="#334155" strokeWidth={0.9} strokeDasharray="3 2" />
+              {/* Shaded Envelope */}
+              <polygon
+                points={areaPoints}
+                fill={bodePreview ? 'rgba(16, 185, 129, 0.16)' : 'rgba(56, 189, 248, 0.14)'}
+              />
+              {secondaryPointsAttr && (
+                <polyline
+                  fill="none"
+                  stroke="#22D3EE"
+                  strokeWidth={1.3}
+                  strokeDasharray="3 2"
+                  points={secondaryPointsAttr}
+                />
+              )}
+              {/* Primary Trace */}
+              <polyline
+                fill="none"
+                stroke={bodePreview ? '#10B981' : oscPreview ? '#F59E0B' : '#38BDF8'}
+                strokeWidth={1.75}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={pointsAttr}
+              />
+            </>
+          )}
+        </svg>
+      ) : (
+        <svg
+          data-testid="instrument-inline-fft-svg"
+          viewBox={`0 0 ${svgW} ${svgH}`}
+          className="w-full h-16 rounded bg-slate-900/90 border border-slate-800 overflow-hidden"
+        >
+          <line x1={padX} y1={padY + plotH * 0.5} x2={svgW - padX} y2={padY + plotH * 0.5} stroke="#1E293B" strokeWidth={0.75} strokeDasharray="2 2" />
+          <line x1={padX} y1={svgH - padY} x2={svgW - padX} y2={svgH - padY} stroke="#334155" strokeWidth={0.9} />
+          {harmonicBins.bins.map((b, idx) => {
+            const slotW = plotW / harmonicBins.bins.length;
+            const barW = Math.max(6, slotW * 0.56);
+            const bx = padX + idx * slotW + (slotW - barW) * 0.5;
+            const normH = Math.max(0.04, Math.min(1, b.mag / maxHarmMag));
+            const bh = normH * (plotH - 8);
+            const by = svgH - padY - bh;
+            return (
+              <g key={b.order}>
+                <rect
+                  x={bx}
+                  y={by}
+                  width={barW}
+                  height={bh}
+                  rx={1.5}
+                  fill={b.order === 1 ? '#F59E0B' : '#38BDF8'}
+                />
+                <text
+                  x={bx + barW * 0.5}
+                  y={svgH - 1.5}
+                  textAnchor="middle"
+                  fontSize={6.5}
+                  fontFamily="IBM Plex Mono, monospace"
+                  fill="#94A3B8"
+                >
+                  H{b.order}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      )}
+
+      <div className="grid grid-cols-3 gap-1 text-[10px] font-mono tabular-nums text-slate-300">
+        <div className="bg-slate-900/80 rounded px-1.5 py-0.5 border border-slate-800">
+          <span className="text-slate-500 block text-[9px]">
+            {bodePreview ? 'PASSBAND' : 'MIN / DC'}
+          </span>
+          <span>
+            {bodePreview
+              ? `${bodePreview.passbandGainDb.toFixed(1)} dB`
+              : `${(inlineView === 'fft' ? avgVal : minVal).toFixed(2)} ${unit}`}
+          </span>
+        </div>
+        <div className="bg-slate-900/80 rounded px-1.5 py-0.5 border border-slate-800">
+          <span className="text-slate-500 block text-[9px]">
+            {bodePreview ? '-3dB fc' : 'RMS'}
+          </span>
+          <span>
+            {bodePreview
+              ? bodePreview.cutoffHz >= 1000
+                ? `${(bodePreview.cutoffHz / 1000).toFixed(1)} kHz`
+                : `${bodePreview.cutoffHz.toFixed(0)} Hz`
+              : `${rmsVal.toFixed(2)} ${unit}`}
+          </span>
+        </div>
+        <div className="bg-slate-900/80 rounded px-1.5 py-0.5 border border-slate-800">
+          <span className="text-slate-500 block text-[9px]">
+            {bodePreview ? 'PHASE @ f' : inlineView === 'fft' ? 'THD' : 'MAX'}
+          </span>
+          <span>
+            {bodePreview
+              ? `${bodePreview.phaseAtExcitationDeg.toFixed(0)}°`
+              : inlineView === 'fft'
+                ? `${harmonicBins.thdPct.toFixed(1)}%`
+                : `${maxVal.toFixed(2)} ${unit}`}
+          </span>
+        </div>
+      </div>
+
+      {onOpenGraph && (
+        <div className="space-y-1 pt-0.5">
+          {isGraphCapableComponent(comp.type) && (
+            <button
+              type="button"
+              data-testid="instrument-open-front-panel-btn"
+              onClick={() => onOpenGraph(comp.id, 'panel')}
+              className="w-full px-2 py-1 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            >
+              <Activity className="w-3 h-3 shrink-0" />
+              <span>Inspect Inside Graph / Front Panel</span>
+            </button>
+          )}
+          <div className="grid grid-cols-3 gap-1">
+            <button
+              type="button"
+              data-testid="instrument-open-scope-btn"
+              onClick={() => onOpenGraph(comp.id, 'scope')}
+              className="px-1.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            >
+              <AudioWaveform className="w-3 h-3 shrink-0" />
+              <span>Scope</span>
+            </button>
+            <button
+              type="button"
+              data-testid="instrument-open-fft-btn"
+              onClick={() => onOpenGraph(comp.id, 'fft')}
+              className="px-1.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            >
+              <Activity className="w-3 h-3 shrink-0" />
+              <span>FFT</span>
+            </button>
+            <button
+              type="button"
+              data-testid="instrument-open-telemetry-btn"
+              onClick={() => onOpenGraph(comp.id, 'graph')}
+              className="px-1.5 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-semibold inline-flex items-center justify-center gap-1 transition-colors cursor-pointer"
+            >
+              <Activity className="w-3 h-3 text-sky-400 shrink-0" />
+              <span>Graph</span>
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+

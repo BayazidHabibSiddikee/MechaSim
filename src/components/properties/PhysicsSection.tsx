@@ -47,6 +47,7 @@ export const hasEfficiencyControl = (type: string): boolean =>
   type === 'lamp' ||
   type === 'led_indicator' ||
   type === 'buzzer' ||
+  type === 'speaker_8ohm' ||
   type === 'solenoid' ||
   type === 'relay' ||
   type === 'resistor' ||
@@ -250,16 +251,19 @@ export const PhysicsSection: React.FC<PhysicsSectionProps> = ({
         );
       })()}
 
-      {TIME_DELAY_VALVE_TYPES.has(component.type) && (
-        <NumberRow
-          label="Pilot Threshold Z (bar)"
-          value={Number(props.pilot_pressure ?? 1.5)}
-          min={0.2}
-          max={20}
-          step={0.2}
-          onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
-        />
-      )}
+      {TIME_DELAY_VALVE_TYPES.has(component.type) && (() => {
+        const isHydTimer = component.type === 'hyd_timer';
+        return (
+          <NumberRow
+            label={isHydTimer ? 'Pilot Threshold X (bar)' : 'Pilot Threshold Z (bar)'}
+            value={Number(props.pilot_pressure ?? (isHydTimer ? 15 : 1.5))}
+            min={isHydTimer ? 1 : 0.2}
+            max={isHydTimer ? 250 : 20}
+            step={isHydTimer ? 1 : 0.2}
+            onChange={(v) => onUpdateProperty(component.id, 'pilot_pressure', v)}
+          />
+        );
+      })()}
 
       {component.type === 'pressure_switch' && (
         <NumberRow

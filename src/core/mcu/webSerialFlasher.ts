@@ -23,8 +23,6 @@ interface NavigatorWithSerial {
   serial?: {
     requestPort(options?: { filters?: Array<{ usbVendorId?: number }> }): Promise<WebSerialPortLike>;
     getPorts(): Promise<WebSerialPortLike[]>;
-    addEventListener?: (type: 'connect' | 'disconnect', listener: (ev: Event) => void) => void;
-    removeEventListener?: (type: 'connect' | 'disconnect', listener: (ev: Event) => void) => void;
   };
 }
 
@@ -124,32 +122,6 @@ export async function requestPhysicalSerialPort(): Promise<WebSerialPortLike> {
   }
   const nav = navigator as unknown as NavigatorWithSerial;
   return nav.serial!.requestPort();
-}
-
-export function subscribeSerialHotplug(
-  onConnect: (port?: WebSerialPortLike) => void,
-  onDisconnect: (port?: WebSerialPortLike) => void
-): () => void {
-  if (!isWebSerialAvailable()) return () => {};
-  const nav = navigator as unknown as NavigatorWithSerial;
-  const serial = nav.serial;
-  if (!serial?.addEventListener || !serial?.removeEventListener) return () => {};
-
-  const handleConnect = (ev: Event) => {
-    const port = (ev as Event & { target?: WebSerialPortLike }).target;
-    onConnect(port);
-  };
-  const handleDisconnect = (ev: Event) => {
-    const port = (ev as Event & { target?: WebSerialPortLike }).target;
-    onDisconnect(port);
-  };
-
-  serial.addEventListener('connect', handleConnect);
-  serial.addEventListener('disconnect', handleDisconnect);
-  return () => {
-    serial.removeEventListener?.('connect', handleConnect);
-    serial.removeEventListener?.('disconnect', handleDisconnect);
-  };
 }
 
 function sleep(ms: number): Promise<void> {
@@ -815,32 +787,10 @@ export async function flashArtifactsOverWebSerial(
   );
 }
 
-export type SerialLineEnding = 'lf' | 'crlf' | 'cr' | 'none';
-
-export function formatSerialLineEnding(text: string, ending: SerialLineEnding = 'lf'): string {
-  switch (ending) {
-    case 'crlf':
-      return `${text}\r\n`;
-    case 'cr':
-      return `${text}\r`;
-    case 'none':
-      return text;
-    case 'lf':
-    default:
-      return `${text}\n`;
-  }
-}
-
-export interface PhysicalSerialMonitorOptions {
-  onPartialLine?: (partial: string) => void;
-  onDisconnect?: (reason?: string) => void;
-}
-
 export interface PhysicalSerialMonitorHandle {
-  port: WebSerialPortLike;
   baudRate: number;
   label: string;
-  sendLine: (text: string, ending?: SerialLineEnding) => Promise<void>;
+  sendLine: (text: string) => Promise<void>;
   sendRaw: (text: string) => Promise<void>;
   sendResetPulse: (mode?: 'run' | 'bootloader_esp' | 'bootloader_avr') => Promise<void>;
   close: () => Promise<void>;
@@ -853,8 +803,7 @@ export async function openPhysicalSerialMonitor(
   port: WebSerialPortLike,
   baudRate: number,
   onLine: (line: string) => void,
-  onError: (errMsg: string) => void,
-  options?: PhysicalSerialMonitorOptions
+  onError: (errMsg: string) => void
 ): Promise<PhysicalSerialMonitorHandle> {
   await port.open({ baudRate, dataBits: 8, stopBits: 1, parity: 'none' });
   if (!port.readable || !port.writable) {
@@ -881,45 +830,21 @@ export async function openPhysicalSerialMonitor(
         for (const p of parts) {
           if (p.length > 0) onLine(p);
         }
-        // Handle bare carriage-return progress/prompt updates on real boards
-        if (lineBuf.includes('\r')) {
-          const crParts = lineBuf.split('\r');
-          lineBuf = crParts.pop() ?? '';
-        }
-        options?.onPartialLine?.(lineBuf);
-      }
-      if (lineBuf.length > 0) {
-        onLine(lineBuf);
-        lineBuf = '';
-      }
-      options?.onPartialLine?.('');
-      if (!closed) {
-        closed = true;
-        options?.onDisconnect?.('USB serial stream ended');
       }
     } catch (err) {
-      if (lineBuf.length > 0) {
-        onLine(lineBuf);
-        lineBuf = '';
-      }
-      options?.onPartialLine?.('');
       if (!closed) {
-        const msg = err instanceof Error ? err.message : String(err);
-        onError(msg);
-        closed = true;
-        options?.onDisconnect?.(msg);
+        onError(err instanceof Error ? err.message : String(err));
       }
     }
   };
   void pump();
 
   return {
-    port,
     baudRate,
     label: describeSerialPort(port),
-    sendLine: async (text: string, ending: SerialLineEnding = 'lf') => {
+    sendLine: async (text: string) => {
       if (closed) return;
-      await writer.write(encoder.encode(formatSerialLineEnding(text, ending)));
+      await writer.write(encoder.encode(`${text}\n`));
     },
     sendRaw: async (text: string) => {
       if (closed) return;
@@ -932,7 +857,6 @@ export async function openPhysicalSerialMonitor(
     close: async () => {
       if (closed) return;
       closed = true;
-      options?.onPartialLine?.('');
       try {
         await reader.cancel();
       } catch {
@@ -948,5 +872,4 @@ export async function openPhysicalSerialMonitor(
     },
   };
 }
-
 

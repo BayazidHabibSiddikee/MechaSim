@@ -58,7 +58,15 @@ export function renderMultisimSymbol({
     const wf = String(properties?.waveform ?? 'sine');
     const freq = Number(properties?.freq_hz ?? 2);
     const amp = Number(properties?.amplitude_v ?? 5);
+    const duty = Math.min(0.9, Math.max(0.1, Number(properties?.duty_pct ?? 50) / 100));
     const liveV = simState?.instantVoltage ?? simState?.voltage ?? 0;
+    const cycleW = 24;
+    const hiW = Math.max(3, Math.min(cycleW - 3, cycleW * duty));
+    const sqX0 = 16;
+    const sqX1 = sqX0 + hiW;
+    const sqX2 = sqX0 + cycleW;
+    const sqX3 = sqX2 + hiW;
+    const sqX4 = Math.min(w - 18, sqX2 + cycleW);
 
     return (
       <g>
@@ -66,7 +74,12 @@ export function renderMultisimSymbol({
         <rect x={10} y={10} width={w - 26} height={h * 0.42} rx={2} fill="#020617" stroke="#1E293B" strokeWidth={1} />
         {/* Waveform glyph */}
         {wf === 'square' ? (
-          <path d={`M 16 ${h * 0.34} L 24 ${h * 0.34} L 24 ${h * 0.19} L 38 ${h * 0.19} L 38 ${h * 0.34} L 52 ${h * 0.34} L 52 ${h * 0.19} L 64 ${h * 0.19}`} fill="none" stroke="#38BDF8" strokeWidth={1.6} />
+          <path
+            d={`M ${sqX0} ${h * 0.34} L ${sqX0} ${h * 0.19} L ${sqX1} ${h * 0.19} L ${sqX1} ${h * 0.34} L ${sqX2} ${h * 0.34} L ${sqX2} ${h * 0.19} L ${sqX3} ${h * 0.19} L ${sqX3} ${h * 0.34} L ${sqX4} ${h * 0.34}`}
+            fill="none"
+            stroke="#38BDF8"
+            strokeWidth={1.6}
+          />
         ) : wf === 'triangle' ? (
           <path d={`M 16 ${h * 0.31} L 28 ${h * 0.18} L 42 ${h * 0.38} L 56 ${h * 0.18} L 68 ${h * 0.31}`} fill="none" stroke="#38BDF8" strokeWidth={1.6} />
         ) : wf === 'sawtooth' ? (
@@ -129,12 +142,19 @@ export function renderMultisimSymbol({
   if (type === 'bode_plotter') {
     const gainDb = simState?.measuredValue ?? 0;
     const active = Boolean(simState?.energized);
+    const isPhase = String(properties?.mode ?? 'magnitude') === 'phase';
     return (
       <g>
         <rect x={10} y={4} width={w - 20} height={h - 8} rx={4} fill="#0F172A" stroke={active ? '#A855F7' : stroke} strokeWidth={sw} />
         <rect x={16} y={10} width={w - 32} height={h * 0.48} rx={2} fill="#020617" stroke="#1E293B" strokeWidth={1} />
-        {/* Bode roll-off curve */}
-        <path d={`M 20 ${16} L ${cx + 2} ${16} Q ${cx + 14} ${17} ${w - 20} ${10 + h * 0.42}`} fill="none" stroke="#C084FC" strokeWidth={1.6} />
+        {/* Bode roll-off & phase overlay */}
+        <path
+          d={`M 20 ${16} L ${cx + 2} ${16} Q ${cx + 14} ${17} ${w - 20} ${10 + h * 0.42}`}
+          fill="none"
+          stroke={isPhase ? '#38BDF8' : '#10B981'}
+          strokeWidth={1.6}
+        />
+        <circle cx={cx + 5} cy={17.5} r={2.2} fill="#F59E0B" />
         {/* Ports */}
         <line x1={0} y1={h * 0.3} x2={10} y2={h * 0.3} stroke={stroke} strokeWidth={sw} />
         <line x1={0} y1={h * 0.7} x2={10} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />

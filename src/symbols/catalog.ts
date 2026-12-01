@@ -386,6 +386,50 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { opening: 50, flow_max: 30 },
   },
+  {
+    id: 'hyd_timer',
+    name: 'Hydraulic Timer',
+    shortName: 'Hyd Timer',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'X', offset: 0.5 },
+    ],
+    defaults: {
+      delay_s: 2.0,
+      timer_mode: 'on_delay',
+      normally_open: false,
+      pilot_pressure: 15,
+      valve_pos: 0,
+      actuated: false,
+    },
+    defaultSize: [112, 66],
+  },
+  {
+    id: 'hyd_counter',
+    name: 'Hydraulic Counter',
+    shortName: 'Hyd Counter',
+    domain: 'hydraulic',
+    category: 'Pressure & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'X', offset: 0.3 },
+      { side: 'left', label: 'Y', offset: 0.72 },
+    ],
+    defaults: {
+      preset_count: 3,
+      pilot_pressure: 15,
+      valve_pos: 0,
+      actuated: false,
+      reset_token: 0,
+    },
+    defaultSize: [116, 72],
+  },
 
   // Sensors
   {
@@ -646,6 +690,188 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { delay_s: 2.0, pilot_pressure: 1.5, valve_pos: 0, actuated: false, normally_open: true },
     defaultSize: [108, 64],
+  },
+  {
+    id: 'time_delay_valve_off_nc',
+    name: 'Time-Delay Valve Off-Delay (3/2 TOF)',
+    shortName: 'Off-Delay TOF',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'Z', offset: 0.5 },
+    ],
+    defaults: { delay_s: 2.0, pilot_pressure: 1.5, valve_pos: 0, actuated: false, timer_kind: 'off_delay' },
+    defaultSize: [108, 64],
+  },
+  {
+    id: 'pneu_timer',
+    name: 'Pneumatic Timer',
+    shortName: 'Pneu Timer',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'Z', offset: 0.5 },
+    ],
+    defaults: {
+      delay_s: 2.0,
+      timer_mode: 'on_delay',
+      normally_open: false,
+      pilot_pressure: 1.5,
+      valve_pos: 0,
+      actuated: false,
+    },
+    defaultSize: [112, 66],
+  },
+  {
+    id: 'pneu_preset_counter',
+    name: 'Pneumatic Counter (Preset PZV)',
+    shortName: 'Pneu Counter',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'Z', offset: 0.3 },
+      { side: 'left', label: 'Y', offset: 0.72 },
+    ],
+    defaults: { preset_count: 3, pilot_pressure: 1.5, valve_pos: 0, actuated: false, reset_token: 0 },
+    defaultSize: [116, 72],
+  },
+  {
+    id: 'pneu_pulse_generator',
+    name: 'Pneumatic Pulse Generator (Oscillator)',
+    shortName: 'Pulse Gen',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'Z', offset: 0.5 },
+    ],
+    defaults: { period_s: 1.2, duty_pct: 50, pilot_pressure: 1.5, valve_pos: 0, actuated: false },
+    defaultSize: [108, 64],
+  },
+  {
+    id: 'pneu_sequence_valve',
+    name: 'Pneumatic Pressure Sequence Valve',
+    shortName: 'Pneu Sequence',
+    domain: 'pneumatic',
+    category: 'Logic & Flow',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+      { side: 'left', label: 'Z', offset: 0.5 },
+    ],
+    defaults: { set_pressure: 4.5, hysteresis: 0.3, valve_pos: 0, actuated: false },
+    defaultSize: [108, 64],
+  },
+  {
+    id: 'pneu_roller_valve_3_2',
+    name: '3/2 Roller Lever Limit Valve',
+    shortName: '3/2 Roller',
+    domain: 'pneumatic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'bottom', label: 'P', offset: 0.3 },
+      { side: 'bottom', label: 'T', offset: 0.7 },
+      { side: 'top', label: 'A', offset: 0.5 },
+    ],
+    defaults: {
+      actuated: false,
+      valve_pos: 0,
+      left_operator: 'roller',
+      right_operator: 'spring',
+      cylinder_tag: '',
+      trigger_pos: 0.95,
+      tolerance: 0.08,
+    },
+    defaultSize: [104, 58],
+  },
+  {
+    id: 'pneu_5_2_air_pilot',
+    name: '5/2 Double Air-Pilot Valve (14/12)',
+    shortName: '5/2 Air Pilot',
+    domain: 'pneumatic',
+    category: 'Directional Valves',
+    ports: [
+      { side: 'top', label: 'A', offset: 0.3 },
+      { side: 'top', label: 'B', offset: 0.7 },
+      { side: 'bottom', label: 'R', offset: 0.2 },
+      { side: 'bottom', label: 'P', offset: 0.5 },
+      { side: 'bottom', label: 'S', offset: 0.8 },
+      { side: 'left', label: 'Z', offset: 0.5 },
+      { side: 'right', label: 'Y', offset: 0.5 },
+    ],
+    defaults: {
+      actuated: false,
+      valve_pos: 0,
+      pilot_pressure: 1.5,
+      left_operator: 'pilot_fluid',
+      right_operator: 'pilot_fluid',
+    },
+    defaultSize: [116, 62],
+  },
+  {
+    id: 'pneu_air_reservoir',
+    name: 'Compressed Air Reservoir (Receiver)',
+    shortName: 'Air Reservoir',
+    domain: 'pneumatic',
+    category: 'Accessories',
+    ports: [
+      { side: 'left', label: 'P', offset: 0.5 },
+      { side: 'right', label: 'A', offset: 0.5 },
+    ],
+    defaults: { volume: 0.5 },
+    defaultSize: [96, 52],
+  },
+  {
+    id: 'pneu_pressure_regulator',
+    name: 'Pneumatic Pressure Regulator',
+    shortName: 'Air Regulator',
+    domain: 'pneumatic',
+    category: 'Accessories',
+    ports: [
+      { side: 'left', label: 'P', offset: 0.5 },
+      { side: 'right', label: 'A', offset: 0.5 },
+      { side: 'bottom', label: 'T', offset: 0.5 },
+    ],
+    defaults: { set_pressure: 4.0, flow_max: 60 },
+    defaultSize: [88, 64],
+  },
+  {
+    id: 'pneu_manifold',
+    name: 'Air Distribution Manifold (4-Port)',
+    shortName: 'Air Manifold',
+    domain: 'pneumatic',
+    category: 'Accessories',
+    ports: [
+      { side: 'left', label: 'P', offset: 0.5 },
+      { side: 'top', label: 'A1', offset: 0.2 },
+      { side: 'top', label: 'A2', offset: 0.4 },
+      { side: 'top', label: 'A3', offset: 0.6 },
+      { side: 'top', label: 'A4', offset: 0.8 },
+    ],
+    defaults: {},
+    defaultSize: [120, 42],
+  },
+  {
+    id: 'pneu_indicator',
+    name: 'Pneumatic Optical Indicator',
+    shortName: 'Air Indicator',
+    domain: 'pneumatic',
+    category: 'Accessories',
+    ports: [{ side: 'bottom', label: 'P', offset: 0.5 }],
+    defaults: { trigger_bar: 1.5, color: 'emerald' },
+    defaultSize: [56, 56],
   },
 
   // ==================== ELECTRICAL ====================
@@ -4227,19 +4453,36 @@ export const DIRECTIONAL_VALVE_TYPES = new Set([
   'valve_2_2',
   'valve_3_2',
   'valve_3_2_unloaded',
+  'pneu_roller_valve_3_2',
   'valve_4_2',
   'valve_4_3',
   'hyd_proportional_valve',
   'valve_5_2',
   'valve_5_2_bistable',
+  'pneu_5_2_air_pilot',
   'valve_5_3',
 ]);
 
-export const BISTABLE_VALVE_TYPES = new Set(['valve_5_2_bistable']);
+export const BISTABLE_VALVE_TYPES = new Set(['valve_5_2_bistable', 'pneu_5_2_air_pilot']);
 
 export const THREE_POS_VALVE_TYPES = new Set(['valve_4_3', 'hyd_proportional_valve', 'valve_5_3']);
 
-export const TIME_DELAY_VALVE_TYPES = new Set(['time_delay_valve_nc', 'time_delay_valve_no']);
+export const TIME_DELAY_VALVE_TYPES = new Set([
+  'time_delay_valve_nc',
+  'time_delay_valve_no',
+  'time_delay_valve_off_nc',
+  'pneu_timer',
+  'hyd_timer',
+]);
+
+export const FLUID_COUNTER_TYPES = new Set(['pneu_preset_counter', 'hyd_counter']);
+
+export const PNEUMATIC_LOGIC_VALVE_TYPES = new Set([
+  'pneu_preset_counter',
+  'hyd_counter',
+  'pneu_pulse_generator',
+  'pneu_sequence_valve',
+]);
 
 export type ValveOperatorType =
   | 'solenoid'
@@ -4321,6 +4564,8 @@ function mapLegacyActuationToLeftOp(actuation: unknown, compType: string): Valve
   if (raw === 'solenoid_pilot') return 'solenoid_pilot';
   if (raw === 'double_solenoid' || raw === 'solenoid') return 'solenoid';
   if (compType === 'valve_3_2_unloaded') return 'pushbutton';
+  if (compType === 'pneu_roller_valve_3_2') return 'roller';
+  if (compType === 'pneu_5_2_air_pilot') return 'pilot_fluid';
   if (compType === 'valve_4_3') return 'lever';
   return 'solenoid';
 }
@@ -4344,6 +4589,8 @@ export function resolveValveOperators(
     rightOp = rawRight as ValveRightOperatorType;
   } else if (type === 'valve_5_2_bistable') {
     rightOp = 'solenoid';
+  } else if (type === 'pneu_5_2_air_pilot') {
+    rightOp = 'pilot_fluid';
   } else if (is3Pos) {
     rightOp = 'spring_center';
   } else if (leftOp === 'detent') {
@@ -4721,12 +4968,23 @@ export const PNEUMATIC_ONLY_TYPES = new Set([
   'vacuum_generator',
   'vacuum_cup',
   'valve_3_2_unloaded',
+  'pneu_roller_valve_3_2',
   'shuttle_valve',
   'two_pressure_valve',
   'quick_exhaust',
   'time_delay_valve_nc',
   'time_delay_valve_no',
+  'time_delay_valve_off_nc',
+  'pneu_timer',
+  'pneu_preset_counter',
+  'pneu_pulse_generator',
+  'pneu_sequence_valve',
   'valve_5_2_bistable',
+  'pneu_5_2_air_pilot',
+  'pneu_air_reservoir',
+  'pneu_pressure_regulator',
+  'pneu_manifold',
+  'pneu_indicator',
 ]);
 
 export const HYDRAULIC_ONLY_TYPES = new Set([
@@ -4752,6 +5010,8 @@ export const HYDRAULIC_ONLY_TYPES = new Set([
   'hyd_proportional_valve',
   'hyd_counterbalance_valve',
   'hyd_temp_gauge',
+  'hyd_timer',
+  'hyd_counter',
 ]);
 
 export const SHARED_PNEUMATIC_FLUID_TYPES = new Set([
@@ -4835,6 +5095,7 @@ export function isActuatable(type: string): boolean {
   return (
     DIRECTIONAL_VALVE_TYPES.has(type) ||
     TIME_DELAY_VALVE_TYPES.has(type) ||
+    PNEUMATIC_LOGIC_VALVE_TYPES.has(type) ||
     INTERACTIVE_SWITCH_TYPES.has(type) ||
     INDUSTRIAL_SENSOR_TYPES.has(type) ||
     type === 'ssr_module' ||

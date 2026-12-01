@@ -10,10 +10,12 @@ import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
   DRAIN_TYPES,
+  FLUID_COUNTER_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
   INTERACTIVE_SWITCH_TYPES,
   LIMIT_SWITCH_TYPES,
   MOTOR_TYPES,
+  PNEUMATIC_LOGIC_VALVE_TYPES,
   THREE_POS_VALVE_TYPES,
   TIME_DELAY_VALVE_TYPES,
   findPortOnComponent,
@@ -141,6 +143,12 @@ export class FluidSimEngine {
   private valveTimerAcc: Record<string, number> = {};
   private valveTimerTargetPos: Record<string, number> = {};
   private valveOffDelayHoldPos: Record<string, number> = {};
+  private pneuCounterRemaining: Record<string, number> = {};
+  private pneuCounterPrevZ: Record<string, boolean> = {};
+  private pneuCounterPrevManual: Record<string, boolean> = {};
+  private pneuCounterPrevResetTok: Record<string, number> = {};
+  private pneuCounterPrevPulseTok: Record<string, number> = {};
+  private pneuPulsePhase: Record<string, number> = {};
   private protectionResetTokens: Record<string, number> = {};
   public hardwareRealism: HardwareRealismConfig = createDefaultHardwareRealismConfig();
 
@@ -160,6 +168,12 @@ export class FluidSimEngine {
     this.valveTimerAcc = {};
     this.valveTimerTargetPos = {};
     this.valveOffDelayHoldPos = {};
+    this.pneuCounterRemaining = {};
+    this.pneuCounterPrevZ = {};
+    this.pneuCounterPrevManual = {};
+    this.pneuCounterPrevResetTok = {};
+    this.pneuCounterPrevPulseTok = {};
+    this.pneuPulsePhase = {};
     this.protectionResetTokens = {};
     this.fluidCtx = createFluidSolverContext();
   }
@@ -177,12 +191,27 @@ export class FluidSimEngine {
         defaults.forceNetN = 0;
         defaults.pressureA = 0;
         defaults.pressureB = 0;
-      } else if (DIRECTIONAL_VALVE_TYPES.has(comp.type) || TIME_DELAY_VALVE_TYPES.has(comp.type)) {
+      } else if (
+        DIRECTIONAL_VALVE_TYPES.has(comp.type) ||
+        TIME_DELAY_VALVE_TYPES.has(comp.type) ||
+        PNEUMATIC_LOGIC_VALVE_TYPES.has(comp.type)
+      ) {
         defaults.valvePos = Number(comp.properties.valve_pos ?? (comp.properties.actuated ? 1 : 0));
         defaults.actuated = defaults.valvePos !== 0;
         if (TIME_DELAY_VALVE_TYPES.has(comp.type)) {
           defaults.valveTimerAcc = 0;
           defaults.valveTimerPreset = Math.max(0, Number(comp.properties.delay_s ?? 2.0));
+          defaults.valveTimerActive = false;
+        }
+        if (FLUID_COUNTER_TYPES.has(comp.type)) {
+          const preset = Math.max(1, Math.round(Number(comp.properties.preset_count ?? 3)));
+          defaults.count = preset;
+          defaults.valvePos = 0;
+          defaults.actuated = false;
+        }
+        if (comp.type === 'pneu_pulse_generator') {
+          defaults.valveTimerAcc = 0;
+          defaults.valveTimerPreset = Math.max(0.1, Number(comp.properties.period_s ?? 1.2));
           defaults.valveTimerActive = false;
         }
       } else if (MOTOR_TYPES.has(comp.type)) {
@@ -261,9 +290,15 @@ export class FluidSimEngine {
       nextProps.actuated = next;
       return { nextProps, label: next ? 'SSR GATE TEST ON' : 'SSR AUTO (DC CTRL)' };
     }
+    if (FLUID_COUNTER_TYPES.has(comp.type)) {
+      const nextTok = Number(comp.properties.pulse_token ?? 0) + 1;
+      nextProps.pulse_token = nextTok;
+      return { nextProps, label: 'MANUAL COUNT PULSE (-1)' };
+    }
     if (
       DIRECTIONAL_VALVE_TYPES.has(comp.type) ||
       TIME_DELAY_VALVE_TYPES.has(comp.type) ||
+      PNEUMATIC_LOGIC_VALVE_TYPES.has(comp.type) ||
       INTERACTIVE_SWITCH_TYPES.has(comp.type) ||
       INDUSTRIAL_SENSOR_TYPES.has(comp.type)
     ) {
@@ -346,14 +381,61 @@ export class FluidSimEngine {
       }
       if (TIME_DELAY_VALVE_TYPES.has(c.type)) {
         const delayS = Math.max(0, Number(c.properties.delay_s ?? 2.0));
-        const pilotThresh = Math.max(0.1, Number(c.properties.pilot_pressure ?? 1.5));
-        const pZ = this.fluidCtx.portPressures.get(`${c.id}::Z`) ?? 0;
+        const isHydraulicTimer = c.type === 'hyd_timer';
+        const pilotPort = isHydraulicTimer ? 'X' : 'Z';
+        const defaultPilotBar = isHydraulicTimer ? 15 : 1.5;
+        const pilotThresh = Math.max(0.1, Number(c.properties.pilot_pressure ?? defaultPilotBar));
+        const pPilot = this.fluidCtx.portPressures.get(`${c.id}::${pilotPort}`) ?? 0;
         const manualActuated = Boolean(c.properties.actuated);
+        const isOffDelay =
+          c.type === 'time_delay_valve_off_nc' ||
+          String(c.properties.timer_mode ?? 'on_delay').toLowerCase() === 'off_delay';
+
         if (fault === 'stuck') {
           const lockedPos = st.valvePos ?? (manualActuated ? 1 : 0);
           st.valvePos = lockedPos;
           st.actuated = lockedPos !== 0;
           st.valveTimerActive = false;
+        } else if (isOffDelay) {
+          // Fluid Off-Delay (TOF): shifts immediately on pilot, holds for delay_s after pilot drops
+          if (manualActuated || pPilot >= pilotThresh) {
+            this.valveOffDelayHoldPos[c.id] = 1;
+            this.valveTimerAcc[c.id] = delayS;
+            st.valvePos = 1;
+            st.actuated = true;
+            st.valveTimerAcc = delayS;
+            st.valveTimerPreset = delayS;
+            st.valveTimerActive = false;
+          } else {
+            const holding = (this.valveOffDelayHoldPos[c.id] ?? 0) === 1;
+            const rem = this.valveTimerAcc[c.id] ?? 0;
+            if (holding && rem > 1e-6) {
+              const nextRem = Math.max(0, rem - this.dt);
+              this.valveTimerAcc[c.id] = nextRem;
+              if (nextRem > 1e-6) {
+                st.valvePos = 1;
+                st.actuated = true;
+                st.valveTimerAcc = Number(nextRem.toFixed(3));
+                st.valveTimerPreset = delayS;
+                st.valveTimerActive = true;
+              } else {
+                this.valveOffDelayHoldPos[c.id] = 0;
+                st.valvePos = 0;
+                st.actuated = false;
+                st.valveTimerAcc = 0;
+                st.valveTimerPreset = delayS;
+                st.valveTimerActive = false;
+              }
+            } else {
+              this.valveOffDelayHoldPos[c.id] = 0;
+              this.valveTimerAcc[c.id] = 0;
+              st.valvePos = 0;
+              st.actuated = false;
+              st.valveTimerAcc = 0;
+              st.valveTimerPreset = delayS;
+              st.valveTimerActive = false;
+            }
+          }
         } else if (manualActuated) {
           this.valveTimerAcc[c.id] = delayS;
           st.valvePos = 1;
@@ -361,7 +443,7 @@ export class FluidSimEngine {
           st.valveTimerAcc = delayS;
           st.valveTimerPreset = delayS;
           st.valveTimerActive = false;
-        } else if (pZ >= pilotThresh) {
+        } else if (pPilot >= pilotThresh) {
           const prevAcc = this.valveTimerAcc[c.id] ?? 0;
           const nextAcc = delayS > 0 ? Math.min(delayS, prevAcc + this.dt) : 0;
           this.valveTimerAcc[c.id] = nextAcc;
@@ -378,6 +460,105 @@ export class FluidSimEngine {
           st.valveTimerAcc = 0;
           st.valveTimerPreset = delayS;
           st.valveTimerActive = false;
+        }
+      }
+      if (FLUID_COUNTER_TYPES.has(c.type)) {
+        const preset = Math.max(1, Math.round(Number(c.properties.preset_count ?? 3)));
+        const isHydraulicCounter = c.type === 'hyd_counter';
+        const countPort = isHydraulicCounter ? 'X' : 'Z';
+        const defaultPilotBar = isHydraulicCounter ? 15 : 1.5;
+        const pilotThresh = Math.max(0.1, Number(c.properties.pilot_pressure ?? defaultPilotBar));
+        const pCount = this.fluidCtx.portPressures.get(`${c.id}::${countPort}`) ?? 0;
+        const pY = this.fluidCtx.portPressures.get(`${c.id}::Y`) ?? 0;
+        if (this.pneuCounterRemaining[c.id] === undefined) {
+          this.pneuCounterRemaining[c.id] = preset;
+        }
+        let rem = Math.min(preset, Math.max(0, this.pneuCounterRemaining[c.id]));
+
+        const resetTok = Number(c.properties.reset_token ?? 0);
+        const pulseTok = Number(c.properties.pulse_token ?? 0);
+        const manualAct = Boolean(c.properties.actuated);
+        const prevManual = this.pneuCounterPrevManual[c.id] ?? false;
+        const countHigh = pCount >= pilotThresh;
+        const prevCount = this.pneuCounterPrevZ[c.id] ?? false;
+        const yHigh = pY >= pilotThresh;
+
+        if (fault !== 'stuck') {
+          if (yHigh || (resetTok !== 0 && resetTok !== (this.pneuCounterPrevResetTok[c.id] ?? 0))) {
+            rem = preset;
+            this.pneuCounterPrevResetTok[c.id] = resetTok;
+          } else {
+            if (countHigh && !prevCount && rem > 0) {
+              rem = Math.max(0, rem - 1);
+            }
+            if (pulseTok !== 0 && pulseTok !== (this.pneuCounterPrevPulseTok[c.id] ?? 0)) {
+              this.pneuCounterPrevPulseTok[c.id] = pulseTok;
+              if (rem > 0) rem = Math.max(0, rem - 1);
+            }
+            if (manualAct && !prevManual) {
+              rem = rem === 0 ? preset : Math.max(0, rem - 1);
+            }
+          }
+        }
+        this.pneuCounterRemaining[c.id] = rem;
+        this.pneuCounterPrevZ[c.id] = countHigh;
+        this.pneuCounterPrevManual[c.id] = manualAct;
+        st.count = rem;
+        st.valvePos = rem === 0 ? 1 : 0;
+        st.actuated = rem === 0;
+        st.open = rem === 0;
+      }
+      if (c.type === 'pneu_pulse_generator') {
+        const periodS = Math.max(0.1, Number(c.properties.period_s ?? 1.2));
+        const dutyFrac = Math.max(0.05, Math.min(0.95, Number(c.properties.duty_pct ?? 50) / 100));
+        const pilotThresh = Math.max(0.1, Number(c.properties.pilot_pressure ?? 1.5));
+        const pP = this.fluidCtx.portPressures.get(`${c.id}::P`) ?? 0;
+        const pZ = this.fluidCtx.portPressures.get(`${c.id}::Z`) ?? 0;
+        const hasZWire = connections.some(
+          (cn) =>
+            (cn.from_component === c.id && cn.from_port === 'Z') ||
+            (cn.to_component === c.id && cn.to_port === 'Z')
+        );
+        const manualAct = Boolean(c.properties.actuated);
+        const enabled = hasZWire ? pZ >= pilotThresh || manualAct : pP >= 0.5 || manualAct;
+
+        if (fault === 'stuck') {
+          const lockedPos = st.valvePos ?? 0;
+          st.valvePos = lockedPos;
+          st.actuated = lockedPos !== 0;
+          st.valveTimerActive = false;
+        } else if (enabled) {
+          const phaseBefore = this.pneuPulsePhase[c.id] ?? 0;
+          const isHigh = phaseBefore < periodS * dutyFrac;
+          const nextPhase = (phaseBefore + this.dt) % periodS;
+          this.pneuPulsePhase[c.id] = nextPhase;
+          st.valvePos = isHigh ? 1 : 0;
+          st.actuated = isHigh;
+          st.open = isHigh;
+          st.valveTimerAcc = Number(nextPhase.toFixed(3));
+          st.valveTimerPreset = periodS;
+          st.valveTimerActive = true;
+        } else {
+          this.pneuPulsePhase[c.id] = 0;
+          st.valvePos = 0;
+          st.actuated = false;
+          st.open = false;
+          st.valveTimerAcc = 0;
+          st.valveTimerPreset = periodS;
+          st.valveTimerActive = false;
+        }
+      }
+      if (c.type === 'pneu_sequence_valve') {
+        const setP = Math.max(0.5, Number(c.properties.set_pressure ?? 4.5));
+        const hyst = Math.max(0, Number(c.properties.hysteresis ?? 0.3));
+        const pZ = this.fluidCtx.portPressures.get(`${c.id}::Z`) ?? 0;
+        const manualAct = Boolean(c.properties.actuated);
+        if (fault !== 'stuck') {
+          const wasOpen = st.valvePos === 1;
+          const isOpen = manualAct || (wasOpen ? pZ >= setP - hyst : pZ >= setP);
+          st.valvePos = isOpen ? 1 : 0;
+          st.actuated = isOpen;
+          st.open = isOpen;
         }
       }
       if (INTERACTIVE_SWITCH_TYPES.has(c.type)) {
@@ -499,9 +680,16 @@ export class FluidSimEngine {
       const solAOn = boundA && energizedSolenoidTags.has(tagA);
       const solBOn = boundB && energizedSolenoidTags.has(tagB);
       const { leftCam, rightCam } = evaluateValveRollerSignal(c, components, this.states);
+      const airPilotThresh = Math.max(0.1, Number(c.properties.pilot_pressure ?? 1.5));
+      const airPilotSetOn =
+        c.type === 'pneu_5_2_air_pilot' &&
+        (this.fluidCtx.portPressures.get(`${c.id}::Z`) ?? 0) >= airPilotThresh;
+      const airPilotResetOn =
+        c.type === 'pneu_5_2_air_pilot' &&
+        (this.fluidCtx.portPressures.get(`${c.id}::Y`) ?? 0) >= airPilotThresh;
 
-      const aOn = solAOn || leftCam;
-      const bOn = solBOn || rightCam;
+      const aOn = solAOn || leftCam || airPilotSetOn;
+      const bOn = solBOn || rightCam || airPilotResetOn;
       const manualPos = manualValvePos.get(c.id) ?? 0;
 
       // Determine instantaneous commanded spool position before applying optional TON / TOF valve timer

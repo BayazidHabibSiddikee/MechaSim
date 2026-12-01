@@ -227,6 +227,13 @@ export function buildHydraulicTopology(
       uf.find(key);
       allFluidPorts.push(key);
     }
+    // Internal equipotential distribution bus for 4-port pneumatic air manifold
+    if (c.type === 'pneu_manifold') {
+      const pKey = `${c.id}::P`;
+      for (const lbl of ['A1', 'A2', 'A3', 'A4']) {
+        uf.union(pKey, `${c.id}::${lbl}`);
+      }
+    }
   }
 
   const fluidConns: FluidConnectionBinding[] = [];
@@ -331,6 +338,19 @@ export function buildHydraulicTopology(
         accumulatorNets.push({ compId: c.id, netId: nid, volumeL, preChargeBar });
         netCap[nid] += nominalAccumulatorCapacitance(volumeL, preChargeBar);
       }
+    } else if (c.type === 'pneu_air_reservoir') {
+      const nidP = getNet(c.id, 'P');
+      const nidA = getNet(c.id, 'A');
+      const volumeL = Math.max(0.2, Number(c.properties.volume ?? 2.0));
+      const resCap = computeManifoldCapacitanceLPerBar(volumeL, 'pneumatic', 0);
+      if (nidP >= 0) {
+        netVolumeL[nidP] += volumeL * 0.5;
+        netCap[nidP] += resCap * 0.5;
+      }
+      if (nidA >= 0) {
+        netVolumeL[nidA] += volumeL * 0.5;
+        netCap[nidA] += resCap * 0.5;
+      }
     }
 
     // Explicit opt-in internal leakage model (L/min @ 100 bar) or injected 'leak' diagnostic fault
@@ -401,14 +421,26 @@ export function buildHydraulicTopology(
 
     if (c.type === 'valve_2_2') {
       if (vpos === 1) addOrifice(c.id, c.type, 'P', 'A', valveKv * 2.5);
-    } else if (c.type === 'valve_3_2' || c.type === 'valve_3_2_unloaded') {
+    } else if (
+      c.type === 'valve_3_2' ||
+      c.type === 'valve_3_2_unloaded' ||
+      c.type === 'pneu_roller_valve_3_2' ||
+      c.type === 'time_delay_valve_nc' ||
+      c.type === 'time_delay_valve_off_nc' ||
+      c.type === 'pneu_preset_counter' ||
+      c.type === 'hyd_counter' ||
+      c.type === 'pneu_pulse_generator' ||
+      c.type === 'pneu_sequence_valve'
+    ) {
       if (vpos === 1) {
         addOrifice(c.id, c.type, 'P', 'A', valveKv);
       } else {
         addOrifice(c.id, c.type, 'A', 'T', valveKv);
       }
-    } else if (c.type === 'time_delay_valve_nc') {
-      if (vpos === 1) {
+    } else if (c.type === 'pneu_timer' || c.type === 'hyd_timer') {
+      const isNo = Boolean(c.properties.normally_open);
+      const openSupply = isNo ? vpos !== 1 : vpos === 1;
+      if (openSupply) {
         addOrifice(c.id, c.type, 'P', 'A', valveKv);
       } else {
         addOrifice(c.id, c.type, 'A', 'T', valveKv);
@@ -452,7 +484,11 @@ export function buildHydraulicTopology(
           addOrifice(c.id, c.type, 'B', 'T', effKv);
         }
       }
-    } else if (c.type === 'valve_5_2' || c.type === 'valve_5_2_bistable') {
+    } else if (
+      c.type === 'valve_5_2' ||
+      c.type === 'valve_5_2_bistable' ||
+      c.type === 'pneu_5_2_air_pilot'
+    ) {
       if (vpos === 1) {
         addOrifice(c.id, c.type, 'P', 'A', valveKv);
         addOrifice(c.id, c.type, 'B', 'S', valveKv);
@@ -512,9 +548,20 @@ export function buildHydraulicTopology(
           responseMs: Number.isFinite(responseProp) && responseProp > 0 ? responseProp : undefined,
         });
       }
-    } else if (c.type === 'pressure_reducer' || c.type === 'air_service_unit') {
+    } else if (
+      c.type === 'pressure_reducer' ||
+      c.type === 'air_service_unit' ||
+      c.type === 'pneu_pressure_regulator'
+    ) {
       const netU = getNet(c.id, 'P');
       const netV = getNet(c.id, 'A');
+      const setBar = Math.max(
+        0.5,
+        Number(
+          c.properties.set_pressure ??
+            (c.type === 'air_service_unit' ? 6 : c.type === 'pneu_pressure_regulator' ? 4 : 80)
+        )
+      );
       if (netU >= 0 && netV >= 0 && netU !== netV) {
         branches.push({
           compId: c.id,
@@ -523,10 +570,27 @@ export function buildHydraulicTopology(
           netV,
           kind: 'reducer',
           kv: valveKv,
-          setBar: Math.max(0.5, Number(c.properties.set_pressure ?? (c.type === 'air_service_unit' ? 6 : 80))),
+          setBar,
           flowMax: Math.max(5, Number(c.properties.flow_max ?? 60)),
         });
       }
+      if (c.type === 'pneu_pressure_regulator') {
+        const netT = getNet(c.id, 'T');
+        if (netV >= 0 && netT >= 0 && netV !== netT) {
+          branches.push({
+            compId: c.id,
+            compType: c.type,
+            netU: netV,
+            netV: netT,
+            kind: 'relief',
+            kv: valveKv * 0.9,
+            setBar: setBar + 0.25,
+            flowMax: Math.max(5, Number(c.properties.flow_max ?? 40)),
+          });
+        }
+      }
+    } else if (c.type === 'pneu_air_reservoir') {
+      addOrifice(c.id, c.type, 'P', 'A', valveKv * 2.2, true);
     } else if (c.type === 'sequence_valve') {
       const netU = getNet(c.id, 'P');
       const netV = getNet(c.id, 'A');

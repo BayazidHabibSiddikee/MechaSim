@@ -1,41 +1,80 @@
-import { defineConfig } from 'vite';
+import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+
+function registerSwDevMiddlewarePlugin(): Plugin {
+  return {
+    name: 'robosim:register-sw-dev-fallback',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const pathname = (req.url ?? '').split('?')[0];
+        if (pathname === '/registerSW.js') {
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.end(
+            "if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/dev-sw.js?dev-sw', { scope: '/', type: 'classic' }); }\n"
+          );
+          return;
+        }
+        next();
+      });
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    registerSwDevMiddlewarePlugin(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.ico', 'apple-touch-icon.png', 'icon.svg'],
+      injectRegister: 'inline',
+      includeAssets: ['icon.svg', 'manifest.json', 'favicon.ico', 'apple-touch-icon.png'],
       manifest: {
         id: '/',
-        name: 'FluidSim Studio',
-        short_name: 'FluidSim',
+        name: 'RoboSim — From Simulation to Creation',
+        short_name: 'RoboSim',
         description:
-          'Cross-platform hydraulic, pneumatic, electrical, PLC, microcontroller, and 3D digital twin simulator.',
+          'Multi-domain Hydraulic, Pneumatic, Electronics, Analog/RF SPICE, Ultiboard PCB, 3D Digital Twin, PLC & C++ MCU Mechatronics Simulator for Windows, Linux, and macOS.',
         theme_color: '#ffffff',
-        background_color: '#e8eef5',
+        background_color: '#ffffff',
         display: 'standalone',
-        start_url: '/',
+        display_override: ['window-controls-overlay', 'standalone'],
+        orientation: 'any',
         scope: '/',
+        start_url: '/',
+        categories: ['education', 'productivity', 'utilities', 'developer tools'],
         icons: [
           {
-            src: '/pwa-192x192.png',
+            src: 'icon.svg',
+            sizes: 'any',
+            type: 'image/svg+xml',
+            purpose: 'any',
+          },
+          {
+            src: 'icon.svg',
+            sizes: '512x512',
+            type: 'image/svg+xml',
+            purpose: 'maskable',
+          },
+          {
+            src: 'pwa-192x192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/pwa-512x512.png',
+            src: 'pwa-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/pwa-maskable-512x512.png',
+            src: 'pwa-maskable-512x512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
@@ -43,42 +82,11 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-        maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'google-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'gstatic-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-        ],
+        maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
       },
       devOptions: {
         enabled: true,
-        type: 'module',
       },
     }),
   ],

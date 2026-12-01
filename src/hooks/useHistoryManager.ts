@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   CircuitComponent,
   CircuitConnection,
@@ -19,60 +19,11 @@ import { buildSensorTypeSwap, remapSwappedComponentPorts } from '../utils/sensor
 import { buildManualOrthogonalPath, snapCoord } from '../utils/wireRouter';
 import { normalizeHexColor } from '../utils/wireVisuals';
 import { ComponentGeometry, transformCustomWirePoints } from '../utils/marqueeSelection';
-import {
-  applyGroupComponents,
-  applyRenameComponentGroup,
-  applyUngroupComponents,
-  pruneSingletonGroups,
-} from '../utils/componentGroups';
 
 export interface WireRouteOptions {
   waypoints?: Point[];
   fromJunction?: Point;
   toJunction?: Point;
-}
-
-export type HistoryActionType =
-  | 'initial'
-  | 'place'
-  | 'move'
-  | 'resize'
-  | 'transform'
-  | 'rotate'
-  | 'wire'
-  | 'wire_edit'
-  | 'delete'
-  | 'duplicate'
-  | 'group'
-  | 'ungroup'
-  | 'property'
-  | 'actuate'
-  | 'edit';
-
-export interface HistoryEntryInput {
-  action: HistoryActionType;
-  label: string;
-  detail?: string;
-}
-
-export interface HistoryEntryMeta {
-  id: string;
-  action: HistoryActionType;
-  label: string;
-  detail?: string;
-  timestamp: number;
-  componentCount: number;
-  connectionCount: number;
-}
-
-export interface HistoryTimelineEntry {
-  index: number;
-  isCurrent: boolean;
-  isPast: boolean;
-  isFuture: boolean;
-  meta: HistoryEntryMeta;
-  componentCount: number;
-  connectionCount: number;
 }
 
 export interface CircuitSnapshot {
@@ -84,9 +35,6 @@ export interface HistoryState {
   present: CircuitSnapshot;
   past: CircuitSnapshot[];
   future: CircuitSnapshot[];
-  pastMeta?: HistoryEntryMeta[];
-  presentMeta?: HistoryEntryMeta;
-  futureMeta?: HistoryEntryMeta[];
 }
 
 const MAX_HISTORY = 50;
@@ -248,8 +196,7 @@ export function applyDeleteSelection(
 ): { next: CircuitSnapshot; deletedComps: number; deletedConns: number } {
   const compSet = new Set(compIds);
   const connSet = new Set(connIds);
-  const filteredComps = snapshot.components.filter((c) => !compSet.has(c.id));
-  const nextComps = pruneSingletonGroups(filteredComps);
+  const nextComps = snapshot.components.filter((c) => !compSet.has(c.id));
   const nextConns = snapshot.connections.filter(
     (c) =>
       !connSet.has(c.id) &&
@@ -279,19 +226,6 @@ export function applyDuplicateSelection(
     typeCount.set(c.type, (typeCount.get(c.type) ?? 0) + 1);
   }
 
-  const sourceGroupCounts = new Map<string, number>();
-  for (const source of snapshot.components) {
-    if (compSet.has(source.id) && source.groupId) {
-      sourceGroupCounts.set(source.groupId, (sourceGroupCounts.get(source.groupId) ?? 0) + 1);
-    }
-  }
-  const clonedGroupIdMap = new Map<string, string>();
-  for (const [gid, count] of sourceGroupCounts.entries()) {
-    if (count >= 2) {
-      clonedGroupIdMap.set(gid, makeId('grp'));
-    }
-  }
-
   for (const source of snapshot.components) {
     if (!compSet.has(source.id)) continue;
     const def = SYMBOL_MAP[source.type];
@@ -299,21 +233,13 @@ export function applyDuplicateSelection(
     typeCount.set(source.type, nextIdx);
     const newId = makeId('c');
     idMap.set(source.id, newId);
-    const mappedGroupId = source.groupId ? clonedGroupIdMap.get(source.groupId) : undefined;
-    const { groupId: _srcGid, groupName: _srcGname, ...baseSource } = source;
     copiedComps.push({
-      ...baseSource,
+      ...source,
       id: newId,
       name: `${def?.shortName ?? source.type} ${nextIdx}`,
       x: source.x + offsetX,
       y: source.y + offsetY,
       properties: { ...source.properties },
-      ...(mappedGroupId
-        ? {
-            groupId: mappedGroupId,
-            ...(source.groupName ? { groupName: `${source.groupName} (Copy)` } : {}),
-          }
-        : {}),
     });
   }
 
@@ -350,369 +276,55 @@ export function applyDuplicateSelection(
   };
 }
 
-function buildHistoryMeta(
-  input: HistoryEntryInput,
-  snapshot: CircuitSnapshot,
-  timestamp = Date.now(),
-  id = makeId('hist')
-): HistoryEntryMeta {
-  return {
-    id,
-    action: input.action,
-    label: input.label,
-    ...(input.detail ? { detail: input.detail } : {}),
-    timestamp,
-    componentCount: snapshot.components.length,
-    connectionCount: snapshot.connections.length,
-  };
-}
-
-/** Infers a concise human-readable action label when commitHistoryState is called without explicit metadata. */
-export function inferHistoryEntryMeta(
-  prev: CircuitSnapshot,
-  next: CircuitSnapshot
-): HistoryEntryInput {
-  const prevCompMap = new Map(prev.components.map((c) => [c.id, c]));
-  const nextCompMap = new Map(next.components.map((c) => [c.id, c]));
-
-  const addedComps = next.components.filter((c) => !prevCompMap.has(c.id));
-  const removedComps = prev.components.filter((c) => !nextCompMap.has(c.id));
-
-  if (addedComps.length > 0 && removedComps.length === 0) {
-    if (addedComps.length === 1) {
-      return { action: 'place', label: `Place ${addedComps[0].name}` };
-    }
-    return { action: 'duplicate', label: `Add ${addedComps.length} components` };
-  }
-
-  if (removedComps.length > 0 && addedComps.length === 0) {
-    if (removedComps.length === 1) {
-      return { action: 'delete', label: `Delete ${removedComps[0].name}` };
-    }
-    return { action: 'delete', label: `Delete ${removedComps.length} components` };
-  }
-
-  const prevConnMap = new Map(prev.connections.map((c) => [c.id, c]));
-  const nextConnMap = new Map(next.connections.map((c) => [c.id, c]));
-  const addedConns = next.connections.filter((c) => !prevConnMap.has(c.id));
-  const removedConns = prev.connections.filter((c) => !nextConnMap.has(c.id));
-
-  if (addedConns.length > 0 && removedConns.length === 0) {
-    if (addedConns.length === 1) {
-      return {
-        action: 'wire',
-        label: `Wire ${addedConns[0].from_port} → ${addedConns[0].to_port}`,
-      };
-    }
-    return { action: 'wire', label: `Add ${addedConns.length} wires` };
-  }
-
-  if (removedConns.length > 0 && addedConns.length === 0) {
-    if (removedConns.length === 1) {
-      return {
-        action: 'delete',
-        label: `Delete wire ${removedConns[0].from_port} → ${removedConns[0].to_port}`,
-      };
-    }
-    return { action: 'delete', label: `Delete ${removedConns.length} wires` };
-  }
-
-  const moved: CircuitComponent[] = [];
-  const rotated: CircuitComponent[] = [];
-  const resized: CircuitComponent[] = [];
-  const groupedChanged: CircuitComponent[] = [];
-  const ungroupedChanged: CircuitComponent[] = [];
-  const propChanged: CircuitComponent[] = [];
-
-  for (const nextC of next.components) {
-    const prevC = prevCompMap.get(nextC.id);
-    if (!prevC) continue;
-    if (prevC.x !== nextC.x || prevC.y !== nextC.y) moved.push(nextC);
-    if ((prevC.rotation || 0) !== (nextC.rotation || 0)) rotated.push(nextC);
-    if (prevC.width !== nextC.width || prevC.height !== nextC.height) resized.push(nextC);
-    if (!prevC.groupId && nextC.groupId) groupedChanged.push(nextC);
-    if (prevC.groupId && !nextC.groupId) ungroupedChanged.push(nextC);
-    if (
-      prevC.name !== nextC.name ||
-      prevC.type !== nextC.type ||
-      JSON.stringify(prevC.properties) !== JSON.stringify(nextC.properties)
-    ) {
-      propChanged.push(nextC);
-    }
-  }
-
-  if (groupedChanged.length > 0) {
-    const gName = groupedChanged[0].groupName;
-    return {
-      action: 'group',
-      label: gName ? `Group "${gName}"` : `Group ${groupedChanged.length} components`,
-    };
-  }
-  if (ungroupedChanged.length > 0) {
-    return {
-      action: 'ungroup',
-      label: `Ungroup ${ungroupedChanged.length} components`,
-    };
-  }
-  if (rotated.length > 0) {
-    return {
-      action: 'rotate',
-      label:
-        rotated.length === 1
-          ? `Rotate ${rotated[0].name}`
-          : `Rotate ${rotated.length} components`,
-    };
-  }
-  if (resized.length > 0) {
-    return {
-      action: 'resize',
-      label:
-        resized.length === 1
-          ? `Resize ${resized[0].name}`
-          : `Resize ${resized.length} components`,
-    };
-  }
-  if (moved.length > 0) {
-    return {
-      action: 'move',
-      label:
-        moved.length === 1
-          ? `Move ${moved[0].name}`
-          : `Move ${moved.length} components`,
-      ...(moved.length === 1
-        ? { detail: `(${Math.round(moved[0].x)}, ${Math.round(moved[0].y)})` }
-        : {}),
-    };
-  }
-  if (propChanged.length > 0) {
-    return {
-      action: 'property',
-      label:
-        propChanged.length === 1
-          ? `Update ${propChanged[0].name}`
-          : `Update ${propChanged.length} components`,
-    };
-  }
-
-  return { action: 'edit', label: 'Edit circuit' };
-}
-
-function normalizeMetaStacks(state: HistoryState): {
-  pastMeta: HistoryEntryMeta[];
-  presentMeta: HistoryEntryMeta;
-  futureMeta: HistoryEntryMeta[];
-} {
-  const pastMeta: HistoryEntryMeta[] = state.past.map((snap, idx) => {
-    const existing = state.pastMeta?.[idx];
-    if (existing) return existing;
-    return buildHistoryMeta(
-      idx === 0 ? { action: 'initial', label: 'Initial circuit' } : { action: 'edit', label: `Step ${idx + 1}` },
-      snap,
-      0,
-      `hist_norm_p_${idx}`
-    );
-  });
-
-  const presentMeta: HistoryEntryMeta =
-    state.presentMeta ??
-    buildHistoryMeta(
-      state.past.length === 0
-        ? { action: 'initial', label: 'Initial circuit' }
-        : inferHistoryEntryMeta(state.past[state.past.length - 1], state.present),
-      state.present,
-      0,
-      'hist_norm_cur'
-    );
-
-  const futureMeta: HistoryEntryMeta[] = state.future.map((snap, idx) => {
-    const existing = state.futureMeta?.[idx];
-    if (existing) return existing;
-    return buildHistoryMeta(
-      { action: 'edit', label: `Redone step ${idx + 1}` },
-      snap,
-      0,
-      `hist_norm_f_${idx}`
-    );
-  });
-
-  return { pastMeta, presentMeta, futureMeta };
-}
-
 /** Pure history state transitions (fully unit-testable without React DOM). */
-export function createHistoryState(
-  initial: CircuitSnapshot,
-  meta?: HistoryEntryInput
-): HistoryState {
-  const present = cloneCircuit(initial.components, initial.connections);
+export function createHistoryState(initial: CircuitSnapshot): HistoryState {
   return {
-    present,
+    present: cloneCircuit(initial.components, initial.connections),
     past: [],
     future: [],
-    pastMeta: [],
-    presentMeta: buildHistoryMeta(
-      meta ?? { action: 'initial', label: 'Initial circuit' },
-      present
-    ),
-    futureMeta: [],
   };
 }
 
 export function commitHistoryState(
   state: HistoryState,
   next: CircuitSnapshot,
-  snapshotBefore?: CircuitSnapshot,
-  meta?: HistoryEntryInput
+  snapshotBefore?: CircuitSnapshot
 ): HistoryState {
-  const { pastMeta, presentMeta } = normalizeMetaStacks(state);
   const prevEntry = snapshotBefore
     ? cloneCircuit(snapshotBefore.components, snapshotBefore.connections)
     : cloneCircuit(state.present.components, state.present.connections);
-  const nextCloned = cloneCircuit(next.components, next.connections);
-  const resolvedMetaInput = meta ?? inferHistoryEntryMeta(prevEntry, nextCloned);
   return {
-    present: nextCloned,
+    present: cloneCircuit(next.components, next.connections),
     past: [...state.past.slice(-(MAX_HISTORY - 1)), prevEntry],
     future: [],
-    pastMeta: [...pastMeta.slice(-(MAX_HISTORY - 1)), presentMeta],
-    presentMeta: buildHistoryMeta(resolvedMetaInput, nextCloned),
-    futureMeta: [],
   };
 }
 
-export function replacePresentState(
-  state: HistoryState,
-  next: CircuitSnapshot,
-  meta?: HistoryEntryInput
-): HistoryState {
-  const { pastMeta, presentMeta, futureMeta } = normalizeMetaStacks(state);
-  const nextCloned = cloneCircuit(next.components, next.connections);
+export function replacePresentState(state: HistoryState, next: CircuitSnapshot): HistoryState {
   return {
     ...state,
-    present: nextCloned,
-    pastMeta,
-    presentMeta: meta
-      ? buildHistoryMeta(meta, nextCloned, Date.now(), presentMeta.id)
-      : {
-          ...presentMeta,
-          componentCount: nextCloned.components.length,
-          connectionCount: nextCloned.connections.length,
-        },
-    futureMeta,
+    present: cloneCircuit(next.components, next.connections),
   };
 }
 
 export function undoHistoryState(state: HistoryState): HistoryState {
   if (state.past.length === 0) return state;
-  const { pastMeta, presentMeta, futureMeta } = normalizeMetaStacks(state);
   const previous = state.past[state.past.length - 1];
-  const previousMeta = pastMeta[pastMeta.length - 1];
   return {
     present: cloneCircuit(previous.components, previous.connections),
     past: state.past.slice(0, -1),
     future: [...state.future, cloneCircuit(state.present.components, state.present.connections)],
-    pastMeta: pastMeta.slice(0, -1),
-    presentMeta: previousMeta,
-    futureMeta: [...futureMeta, presentMeta],
   };
 }
 
 export function redoHistoryState(state: HistoryState): HistoryState {
   if (state.future.length === 0) return state;
-  const { pastMeta, presentMeta, futureMeta } = normalizeMetaStacks(state);
   const next = state.future[state.future.length - 1];
-  const nextMeta = futureMeta[futureMeta.length - 1];
   return {
     present: cloneCircuit(next.components, next.connections),
     past: [...state.past, cloneCircuit(state.present.components, state.present.connections)],
     future: state.future.slice(0, -1),
-    pastMeta: [...pastMeta, presentMeta],
-    presentMeta: nextMeta,
-    futureMeta: futureMeta.slice(0, -1),
   };
-}
-
-/** Jumps directly to any chronological index in [0 .. past.length + future.length]. */
-export function jumpToHistoryIndex(state: HistoryState, targetIndex: number): HistoryState {
-  const { pastMeta, presentMeta, futureMeta } = normalizeMetaStacks(state);
-  const timelineSnaps: CircuitSnapshot[] = [
-    ...state.past,
-    state.present,
-    ...[...state.future].reverse(),
-  ];
-  const timelineMetas: HistoryEntryMeta[] = [
-    ...pastMeta,
-    presentMeta,
-    ...[...futureMeta].reverse(),
-  ];
-
-  if (
-    !Number.isInteger(targetIndex) ||
-    targetIndex < 0 ||
-    targetIndex >= timelineSnaps.length ||
-    targetIndex === state.past.length
-  ) {
-    return state;
-  }
-
-  const targetSnap = timelineSnaps[targetIndex];
-  const targetMeta = timelineMetas[targetIndex];
-  return {
-    present: cloneCircuit(targetSnap.components, targetSnap.connections),
-    past: timelineSnaps
-      .slice(0, targetIndex)
-      .map((s) => cloneCircuit(s.components, s.connections)),
-    future: timelineSnaps
-      .slice(targetIndex + 1)
-      .map((s) => cloneCircuit(s.components, s.connections))
-      .reverse(),
-    pastMeta: timelineMetas.slice(0, targetIndex),
-    presentMeta: targetMeta,
-    futureMeta: timelineMetas.slice(targetIndex + 1).reverse(),
-  };
-}
-
-/** Keeps the current circuit snapshot as the sole baseline checkpoint and clears past/future stacks. */
-export function clearHistoryStacks(state: HistoryState): HistoryState {
-  const { presentMeta } = normalizeMetaStacks(state);
-  const present = cloneCircuit(state.present.components, state.present.connections);
-  return {
-    present,
-    past: [],
-    future: [],
-    pastMeta: [],
-    presentMeta: {
-      ...presentMeta,
-      componentCount: present.components.length,
-      connectionCount: present.connections.length,
-    },
-    futureMeta: [],
-  };
-}
-
-/** Projects past, present, and future stacks into an ordered chronological timeline for UI display. */
-export function getHistoryTimeline(state: HistoryState): HistoryTimelineEntry[] {
-  const { pastMeta, presentMeta, futureMeta } = normalizeMetaStacks(state);
-  const currentIndex = state.past.length;
-  const timelineSnaps: CircuitSnapshot[] = [
-    ...state.past,
-    state.present,
-    ...[...state.future].reverse(),
-  ];
-  const timelineMetas: HistoryEntryMeta[] = [
-    ...pastMeta,
-    presentMeta,
-    ...[...futureMeta].reverse(),
-  ];
-
-  return timelineSnaps.map((snap, index) => ({
-    index,
-    isCurrent: index === currentIndex,
-    isPast: index < currentIndex,
-    isFuture: index > currentIndex,
-    meta: timelineMetas[index],
-    componentCount: snap.components.length,
-    connectionCount: snap.connections.length,
-  }));
 }
 
 export interface UseHistoryManagerOptions {
@@ -755,23 +367,23 @@ export function useHistoryManager({
   }, []);
 
   const commit = useCallback(
-    (next: CircuitSnapshot, snapshotBefore?: CircuitSnapshot, meta?: HistoryEntryInput) => {
+    (next: CircuitSnapshot, snapshotBefore?: CircuitSnapshot) => {
       lastCoalesceRef.current = { key: '', time: 0 };
-      applyNextState(commitHistoryState(historyRef.current, next, snapshotBefore, meta));
+      applyNextState(commitHistoryState(historyRef.current, next, snapshotBefore));
     },
     [applyNextState]
   );
 
   const commitCoalesced = useCallback(
-    (coalesceKey: string, next: CircuitSnapshot, meta?: HistoryEntryInput) => {
+    (coalesceKey: string, next: CircuitSnapshot) => {
       const now = Date.now();
       const isSameBurst =
         lastCoalesceRef.current.key === coalesceKey && now - lastCoalesceRef.current.time < 450;
       lastCoalesceRef.current = { key: coalesceKey, time: now };
 
       const nextState = isSameBurst
-        ? replacePresentState(historyRef.current, next, meta)
-        : commitHistoryState(historyRef.current, next, undefined, meta);
+        ? replacePresentState(historyRef.current, next)
+        : commitHistoryState(historyRef.current, next);
       applyNextState(nextState);
     },
     [applyNextState]
@@ -785,9 +397,9 @@ export function useHistoryManager({
   );
 
   const reset = useCallback(
-    (next: CircuitSnapshot, meta?: HistoryEntryInput) => {
+    (next: CircuitSnapshot) => {
       lastCoalesceRef.current = { key: '', time: 0 };
-      applyNextState(createHistoryState(next, meta));
+      applyNextState(createHistoryState(next));
     },
     [applyNextState]
   );
@@ -795,52 +407,19 @@ export function useHistoryManager({
   const undo = useCallback((): boolean => {
     lastCoalesceRef.current = { key: '', time: 0 };
     if (historyRef.current.past.length === 0) return false;
-    const nextState = undoHistoryState(historyRef.current);
-    applyNextState(nextState);
+    applyNextState(undoHistoryState(historyRef.current));
     callbacksRef.current.onSelectComp?.(null);
     callbacksRef.current.onSelectConn?.(null);
-    callbacksRef.current.onStatus?.(
-      nextState.presentMeta ? `Undo → ${nextState.presentMeta.label}` : 'Undid last action'
-    );
+    callbacksRef.current.onStatus?.('Undid last action');
     return true;
   }, [applyNextState]);
 
   const redo = useCallback((): boolean => {
     lastCoalesceRef.current = { key: '', time: 0 };
     if (historyRef.current.future.length === 0) return false;
-    const nextState = redoHistoryState(historyRef.current);
-    applyNextState(nextState);
-    callbacksRef.current.onStatus?.(
-      nextState.presentMeta ? `Redo → ${nextState.presentMeta.label}` : 'Redid action'
-    );
+    applyNextState(redoHistoryState(historyRef.current));
+    callbacksRef.current.onStatus?.('Redid action');
     return true;
-  }, [applyNextState]);
-
-  const jumpToHistory = useCallback(
-    (targetIndex: number): boolean => {
-      lastCoalesceRef.current = { key: '', time: 0 };
-      const cur = historyRef.current;
-      const nextState = jumpToHistoryIndex(cur, targetIndex);
-      if (nextState === cur) return false;
-      applyNextState(nextState);
-      callbacksRef.current.onSelectComp?.(null);
-      callbacksRef.current.onSelectConn?.(null);
-      callbacksRef.current.onCircuitMutated?.(
-        nextState.present.components,
-        nextState.present.connections
-      );
-      callbacksRef.current.onStatus?.(
-        `History #${targetIndex + 1}: ${nextState.presentMeta?.label ?? 'Restored state'}`
-      );
-      return true;
-    },
-    [applyNextState]
-  );
-
-  const clearHistory = useCallback(() => {
-    lastCoalesceRef.current = { key: '', time: 0 };
-    applyNextState(clearHistoryStacks(historyRef.current));
-    callbacksRef.current.onStatus?.('Cleared edit history stack');
   }, [applyNextState]);
 
   const placeSymbol = useCallback(
@@ -849,17 +428,22 @@ export function useHistoryManager({
       pt: Point,
       gridSize = 20,
       snapEnabled = true,
-      propertyOverrides?: Record<string, number | string | boolean>
+      propertyOverrides?: Record<string, number | string | boolean>,
+      customName?: string
     ) => {
       const def = SYMBOL_MAP[symbolId];
       if (!def) return;
       const { components: curComps, connections: curConns } = presentRef.current;
       const [w, h] = def.defaultSize ?? [80, 60];
       const existingCount = curComps.filter((c) => c.type === symbolId).length;
+      const resolvedName =
+        customName && customName.trim().length > 0
+          ? customName.trim()
+          : `${def.shortName} ${existingCount + 1}`;
       const newComp: CircuitComponent = {
         id: makeId('c'),
         type: symbolId,
-        name: `${def.shortName} ${existingCount + 1}`,
+        name: resolvedName,
         x: snapCoord(pt.x - w / 2, gridSize, snapEnabled),
         y: snapCoord(pt.y - h / 2, gridSize, snapEnabled),
         width: w,
@@ -867,15 +451,7 @@ export function useHistoryManager({
         rotation: 0,
         properties: { ...def.defaults, ...(propertyOverrides ?? {}) },
       };
-      commit(
-        { components: [...curComps, newComp], connections: curConns },
-        undefined,
-        {
-          action: 'place',
-          label: `Place ${newComp.name}`,
-          detail: `(${Math.round(newComp.x)}, ${Math.round(newComp.y)})`,
-        }
-      );
+      commit({ components: [...curComps, newComp], connections: curConns });
       callbacksRef.current.onSelectComp?.(newComp.id);
       callbacksRef.current.onSelectConn?.(null);
       soundFX.place(def.domain);
@@ -911,21 +487,14 @@ export function useHistoryManager({
 
   const commitMove = useCallback(
     (id: string, oldX: number, oldY: number, newX: number, newY: number) => {
-      if (oldX === newX && oldY === newY) return;
       const { components: curComps, connections: curConns } = presentRef.current;
-      const target = curComps.find((c) => c.id === id);
       const beforeComps = curComps.map((c) => (c.id === id ? { ...c, x: oldX, y: oldY } : c));
       const beforeConns = rebuildConnections(beforeComps, curConns);
       const afterComps = curComps.map((c) => (c.id === id ? { ...c, x: newX, y: newY } : c));
       const afterConns = rebuildConnections(afterComps, curConns);
       commit(
         { components: afterComps, connections: afterConns },
-        { components: beforeComps, connections: beforeConns },
-        {
-          action: 'move',
-          label: `Move ${target?.name ?? 'component'}`,
-          detail: `(${Math.round(newX)}, ${Math.round(newY)})`,
-        }
+        { components: beforeComps, connections: beforeConns }
       );
     },
     [commit]
@@ -933,26 +502,9 @@ export function useHistoryManager({
 
   const commitMoves = useCallback(
     (origPositions: Record<string, Point>, nextPositions: Record<string, Point>) => {
-      const movedEntries = Object.keys(nextPositions).filter((id) => {
-        const o = origPositions[id];
-        const n = nextPositions[id];
-        return o && n && (o.x !== n.x || o.y !== n.y);
-      });
-      if (movedEntries.length === 0) return;
-
       const { components: curComps, connections: curConns } = presentRef.current;
       const origIds = new Set(Object.keys(origPositions));
       const nextIds = new Set(Object.keys(nextPositions));
-      const movedComps = curComps.filter((c) => movedEntries.includes(c.id));
-      const groupNames = new Set(movedComps.map((c) => c.groupName).filter(Boolean));
-      const groupIds = new Set(movedComps.map((c) => c.groupId).filter(Boolean));
-      const moveLabel =
-        movedComps.length === 1
-          ? `Move ${movedComps[0].name}`
-          : groupIds.size === 1 && groupNames.size === 1
-            ? `Move "${[...groupNames][0]}" (${movedComps.length})`
-            : `Move ${movedComps.length} components`;
-
       const beforeComps = curComps.map((c) => {
         const p = origPositions[c.id];
         return p ? { ...c, x: p.x, y: p.y } : c;
@@ -967,8 +519,7 @@ export function useHistoryManager({
       const afterConns = rebuildConnections(afterComps, afterShifted);
       commit(
         { components: afterComps, connections: afterConns },
-        { components: beforeComps, connections: beforeConns },
-        { action: 'move', label: moveLabel }
+        { components: beforeComps, connections: beforeConns }
       );
     },
     [commit]
@@ -990,16 +541,7 @@ export function useHistoryManager({
       oldRect: { x: number; y: number; w: number; h: number },
       newRect: { x: number; y: number; w: number; h: number }
     ) => {
-      if (
-        oldRect.x === newRect.x &&
-        oldRect.y === newRect.y &&
-        oldRect.w === newRect.w &&
-        oldRect.h === newRect.h
-      ) {
-        return;
-      }
       const { components: curComps, connections: curConns } = presentRef.current;
-      const target = curComps.find((c) => c.id === id);
       const beforeComps = curComps.map((c) =>
         c.id === id
           ? { ...c, x: oldRect.x, y: oldRect.y, width: oldRect.w, height: oldRect.h }
@@ -1014,12 +556,7 @@ export function useHistoryManager({
       const afterConns = rebuildConnections(afterComps, curConns);
       commit(
         { components: afterComps, connections: afterConns },
-        { components: beforeComps, connections: beforeConns },
-        {
-          action: 'resize',
-          label: `Resize ${target?.name ?? 'component'}`,
-          detail: `${Math.round(newRect.w)}×${Math.round(newRect.h)}`,
-        }
+        { components: beforeComps, connections: beforeConns }
       );
     },
     [commit]
@@ -1058,13 +595,7 @@ export function useHistoryManager({
       const afterConns = rebuildConnections(afterComps, mappedConns);
       commit(
         { components: afterComps, connections: afterConns },
-        { components: beforeComps, connections: beforeConns },
-        {
-          action: 'transform',
-          label:
-            options?.statusMessage ??
-            `Transform ${Object.keys(nextTransforms).length} components`,
-        }
+        { components: beforeComps, connections: beforeConns }
       );
       if (options?.statusMessage) {
         callbacksRef.current.onStatus?.(options.statusMessage);
@@ -1135,16 +666,7 @@ export function useHistoryManager({
               (toComp && ELECTRICAL_TYPES.has(toComp.type))
             ? 'electrical'
             : 'fluid';
-      commit(
-        { components: curComps, connections: [...curConns, conn] },
-        undefined,
-        {
-          action: 'wire',
-          label: `Wire ${from.label} → ${to.label}`,
-          detail:
-            fromComp && toComp ? `${fromComp.name} → ${toComp.name}` : undefined,
-        }
-      );
+      commit({ components: curComps, connections: [...curConns, conn] });
       soundFX.wire(wireDomain);
       const junctionNote = fromJunction || toJunction ? ' (T-junction)' : '';
       callbacksRef.current.onStatus?.(
@@ -1184,8 +706,7 @@ export function useHistoryManager({
       );
       commit(
         { components: curComps, connections: afterConns },
-        { components: curComps, connections: beforeConns },
-        { action: 'wire_edit', label: statusMessage || 'Reroute wire' }
+        { components: curComps, connections: beforeConns }
       );
       if (statusMessage) {
         callbacksRef.current.onStatus?.(statusMessage);
@@ -1203,20 +724,10 @@ export function useHistoryManager({
       if (color && !normalized) return;
       const nextConns = applyConnectionColor(curConns, connIds, normalized);
       const snapshot = { components: curComps, connections: nextConns };
-      const colorLabel = normalized
-        ? connIds.length === 1
-          ? `Wire color ${normalized.toUpperCase()}`
-          : `Color ${connIds.length} wires`
-        : connIds.length === 1
-          ? 'Reset wire color'
-          : `Reset ${connIds.length} wire colors`;
       if (coalesce) {
-        commitCoalesced(`wire-color:${connIds.join(',')}`, snapshot, {
-          action: 'wire_edit',
-          label: colorLabel,
-        });
+        commitCoalesced(`wire-color:${connIds.join(',')}`, snapshot);
       } else {
-        commit(snapshot, undefined, { action: 'wire_edit', label: colorLabel });
+        commit(snapshot);
         callbacksRef.current.onStatus?.(
           normalized
             ? connIds.length === 1
@@ -1239,21 +750,66 @@ export function useHistoryManager({
     [updateConnectionsColor]
   );
 
+  const updateConnectionZIndex = useCallback(
+    (
+      connId: string,
+      target: number | 'front' | 'back' | 'forward' | 'backward' | undefined
+    ) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const targetConn = curConns.find((c) => c.id === connId);
+      if (!targetConn) return;
+
+      const curZ = targetConn.zIndex ?? 0;
+      const allZ = curConns.map((c) => c.zIndex ?? 0);
+      const maxZ = allZ.length > 0 ? Math.max(...allZ) : 0;
+      const minZ = allZ.length > 0 ? Math.min(...allZ) : 0;
+
+      let nextZ: number | undefined;
+      if (typeof target === 'number') {
+        nextZ = Math.round(target);
+      } else if (target === 'front') {
+        nextZ = maxZ + 1;
+      } else if (target === 'back') {
+        nextZ = minZ - 1;
+      } else if (target === 'forward') {
+        nextZ = curZ + 1;
+      } else if (target === 'backward') {
+        nextZ = curZ - 1;
+      } else {
+        nextZ = undefined;
+      }
+
+      const nextConns = curConns.map((c) => {
+        if (c.id !== connId) return c;
+        const copy = { ...c };
+        if (nextZ === undefined || nextZ === 0) {
+          delete copy.zIndex;
+        } else {
+          copy.zIndex = nextZ;
+        }
+        return copy;
+      });
+
+      commit({ components: curComps, connections: nextConns });
+      callbacksRef.current.onStatus?.(
+        nextZ === undefined || nextZ === 0
+          ? 'Reset wire layer order (z-index 0)'
+          : `Updated wire layer order (z-index ${nextZ > 0 ? `+${nextZ}` : nextZ})`
+      );
+      callbacksRef.current.onCircuitMutated?.(curComps, nextConns);
+    },
+    [commit]
+  );
+
   const deleteComp = useCallback(
     (id: string) => {
       const { components: curComps, connections: curConns } = presentRef.current;
-      const target = curComps.find((c) => c.id === id);
-      if (!target) return;
-      commit(
-        {
-          components: pruneSingletonGroups(curComps.filter((c) => c.id !== id)),
-          connections: curConns.filter((c) => c.from_component !== id && c.to_component !== id),
-        },
-        undefined,
-        { action: 'delete', label: `Delete ${target.name}` }
-      );
+      commit({
+        components: curComps.filter((c) => c.id !== id),
+        connections: curConns.filter((c) => c.from_component !== id && c.to_component !== id),
+      });
       soundFX.delete();
-      callbacksRef.current.onStatus?.(`Deleted ${target.name}`);
+      callbacksRef.current.onStatus?.('Deleted component');
     },
     [commit]
   );
@@ -1263,29 +819,15 @@ export function useHistoryManager({
       if (ids.length === 0) return;
       const idSet = new Set(ids);
       const { components: curComps, connections: curConns } = presentRef.current;
-      const targets = curComps.filter((c) => idSet.has(c.id));
-      if (targets.length === 0) return;
-      commit(
-        {
-          components: pruneSingletonGroups(curComps.filter((c) => !idSet.has(c.id))),
-          connections: curConns.filter(
-            (c) => !idSet.has(c.from_component) && !idSet.has(c.to_component)
-          ),
-        },
-        undefined,
-        {
-          action: 'delete',
-          label:
-            targets.length === 1
-              ? `Delete ${targets[0].name}`
-              : `Delete ${targets.length} components`,
-        }
-      );
+      commit({
+        components: curComps.filter((c) => !idSet.has(c.id)),
+        connections: curConns.filter(
+          (c) => !idSet.has(c.from_component) && !idSet.has(c.to_component)
+        ),
+      });
       soundFX.delete();
       callbacksRef.current.onStatus?.(
-        targets.length === 1
-          ? `Deleted ${targets[0].name}`
-          : `Deleted ${targets.length} components`
+        ids.length === 1 ? 'Deleted component' : `Deleted ${ids.length} components`
       );
     },
     [commit]
@@ -1294,19 +836,10 @@ export function useHistoryManager({
   const deleteConn = useCallback(
     (id: string) => {
       const { components: curComps, connections: curConns } = presentRef.current;
-      const target = curConns.find((c) => c.id === id);
-      if (!target) return;
-      commit(
-        {
-          components: curComps,
-          connections: curConns.filter((c) => c.id !== id),
-        },
-        undefined,
-        {
-          action: 'delete',
-          label: `Delete wire ${target.from_port} → ${target.to_port}`,
-        }
-      );
+      commit({
+        components: curComps,
+        connections: curConns.filter((c) => c.id !== id),
+      });
       soundFX.delete();
       callbacksRef.current.onStatus?.('Deleted wire');
     },
@@ -1318,22 +851,13 @@ export function useHistoryManager({
       if (ids.length === 0) return;
       const idSet = new Set(ids);
       const { components: curComps, connections: curConns } = presentRef.current;
-      const removedCount = curConns.filter((c) => idSet.has(c.id)).length;
-      if (removedCount === 0) return;
-      commit(
-        {
-          components: curComps,
-          connections: curConns.filter((c) => !idSet.has(c.id)),
-        },
-        undefined,
-        {
-          action: 'delete',
-          label: removedCount === 1 ? 'Delete wire' : `Delete ${removedCount} wires`,
-        }
-      );
+      commit({
+        components: curComps,
+        connections: curConns.filter((c) => !idSet.has(c.id)),
+      });
       soundFX.delete();
       callbacksRef.current.onStatus?.(
-        removedCount === 1 ? 'Deleted wire' : `Deleted ${removedCount} wires`
+        ids.length === 1 ? 'Deleted wire' : `Deleted ${ids.length} wires`
       );
     },
     [commit]
@@ -1344,6 +868,8 @@ export function useHistoryManager({
       if (compIds.length === 0 && connIds.length === 0) return;
       const res = applyDeleteSelection(presentRef.current, compIds, connIds);
       if (res.deletedComps === 0 && res.deletedConns === 0) return;
+      commit(res.next);
+      soundFX.delete();
       const parts: string[] = [];
       if (res.deletedComps > 0) {
         parts.push(`${res.deletedComps} ${res.deletedComps === 1 ? 'component' : 'components'}`);
@@ -1351,15 +877,6 @@ export function useHistoryManager({
       if (res.deletedConns > 0) {
         parts.push(`${res.deletedConns} ${res.deletedConns === 1 ? 'wire' : 'wires'}`);
       }
-      const singleComp =
-        res.deletedComps === 1 && res.deletedConns === 0
-          ? presentRef.current.components.find((c) => compIds.includes(c.id))
-          : undefined;
-      commit(res.next, undefined, {
-        action: 'delete',
-        label: singleComp ? `Delete ${singleComp.name}` : `Delete ${parts.join(' & ')}`,
-      });
-      soundFX.delete();
       callbacksRef.current.onStatus?.(`Deleted ${parts.join(' and ')}`);
     },
     [commit]
@@ -1368,22 +885,17 @@ export function useHistoryManager({
   const rotateComp = useCallback(
     (id: string, deltaDeg = 90) => {
       const { components: curComps, connections: curConns } = presentRef.current;
-      const target = curComps.find((c) => c.id === id);
       const nextComps = curComps.map((c) =>
         c.id === id ? { ...c, rotation: ((((c.rotation || 0) + deltaDeg) % 360) + 360) % 360 } : c
       );
       const nextConns = rebuildConnections(nextComps, curConns);
+      commit({ components: nextComps, connections: nextConns });
       const label =
         deltaDeg === -90 || deltaDeg === 270
           ? '90° CCW'
           : deltaDeg === 180
             ? '180°'
             : '90° CW';
-      commit(
-        { components: nextComps, connections: nextConns },
-        undefined,
-        { action: 'rotate', label: `Rotate ${target?.name ?? 'component'} ${label}` }
-      );
       callbacksRef.current.onStatus?.(`Rotated component ${label}`);
     },
     [commit]
@@ -1400,23 +912,13 @@ export function useHistoryManager({
           : c
       );
       const nextConns = rebuildConnections(nextComps, curConns);
+      commit({ components: nextComps, connections: nextConns });
       const label =
         deltaDeg === -90 || deltaDeg === 270
           ? '90° CCW'
           : deltaDeg === 180
             ? '180°'
             : '90° CW';
-      commit(
-        { components: nextComps, connections: nextConns },
-        undefined,
-        {
-          action: 'rotate',
-          label:
-            ids.length === 1
-              ? `Rotate component ${label}`
-              : `Rotate ${ids.length} components ${label}`,
-        }
-      );
       callbacksRef.current.onStatus?.(
         ids.length === 1
           ? `Rotated component ${label}`
@@ -1429,29 +931,12 @@ export function useHistoryManager({
   const updateField = useCallback(
     (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => {
       const { components: curComps, connections: curConns } = presentRef.current;
-      const target = curComps.find((c) => c.id === compId);
       const nextComps = curComps.map((c) => (c.id === compId ? { ...c, [field]: value } : c));
       const nextConns = field !== 'name' ? rebuildConnections(nextComps, curConns) : curConns;
-      const action: HistoryActionType =
-        field === 'x' || field === 'y'
-          ? 'move'
-          : field === 'rotation'
-            ? 'rotate'
-            : 'property';
-      commitCoalesced(
-        `field:${compId}:${field}`,
-        { components: nextComps, connections: nextConns },
-        {
-          action,
-          label:
-            field === 'x' || field === 'y'
-              ? `Move ${target?.name ?? 'component'}`
-              : field === 'rotation'
-                ? `Rotate ${target?.name ?? 'component'}`
-                : `Rename ${target?.name ?? 'component'}`,
-          detail: `${field} = ${String(value)}`,
-        }
-      );
+      commitCoalesced(`field:${compId}:${field}`, {
+        components: nextComps,
+        connections: nextConns,
+      });
       callbacksRef.current.onCircuitMutated?.(nextComps, nextConns);
     },
     [commitCoalesced]
@@ -1460,22 +945,13 @@ export function useHistoryManager({
   const updateProperty = useCallback(
     (compId: string, key: string, value: number | string | boolean) => {
       const { components: curComps, connections: curConns } = presentRef.current;
-      const target = curComps.find((c) => c.id === compId);
       const nextComps = curComps.map((c) =>
         c.id === compId ? { ...c, properties: { ...c.properties, [key]: value } } : c
       );
-      commitCoalesced(
-        `prop:${compId}:${key}`,
-        { components: nextComps, connections: curConns },
-        {
-          action: 'property',
-          label: `Set ${target?.name ?? 'component'} ${key}`,
-          detail:
-            typeof value === 'string' && value.length > 24
-              ? `${key} updated`
-              : `${key}: ${String(value)}`,
-        }
-      );
+      commitCoalesced(`prop:${compId}:${key}`, {
+        components: nextComps,
+        connections: curConns,
+      });
       callbacksRef.current.onCircuitMutated?.(nextComps, curConns);
     },
     [commitCoalesced]
@@ -1484,20 +960,10 @@ export function useHistoryManager({
   const updateProperties = useCallback(
     (compId: string, patch: Record<string, number | string | boolean>) => {
       const { components: curComps, connections: curConns } = presentRef.current;
-      const target = curComps.find((c) => c.id === compId);
       const nextComps = curComps.map((c) =>
         c.id === compId ? { ...c, properties: { ...c.properties, ...patch } } : c
       );
-      const keys = Object.keys(patch);
-      commit(
-        { components: nextComps, connections: curConns },
-        undefined,
-        {
-          action: 'property',
-          label: `Update ${target?.name ?? 'component'}`,
-          detail: keys.slice(0, 3).join(', '),
-        }
-      );
+      commit({ components: nextComps, connections: curConns });
       callbacksRef.current.onCircuitMutated?.(nextComps, curConns);
     },
     [commit]
@@ -1515,14 +981,7 @@ export function useHistoryManager({
         targetName = c.name;
         return { ...c, properties: nextProps };
       });
-      commit(
-        { components: nextComps, connections: curConns },
-        undefined,
-        {
-          action: 'actuate',
-          label: targetName ? `${targetName} → ${statusLabel}` : 'Toggle actuator',
-        }
-      );
+      commit({ components: nextComps, connections: curConns });
       soundFX.toggle();
       if (targetName) {
         callbacksRef.current.onStatus?.(`${targetName} → ${statusLabel}`);
@@ -1539,20 +998,15 @@ export function useHistoryManager({
       if (!source) return;
       const def = SYMBOL_MAP[source.type];
       const existingCount = curComps.filter((c) => c.type === source.type).length;
-      const { groupId: _gid, groupName: _gname, ...baseSource } = source;
       const copy: CircuitComponent = {
-        ...baseSource,
+        ...source,
         id: makeId('c'),
         name: `${def?.shortName ?? source.type} ${existingCount + 1}`,
         x: source.x + 40,
         y: source.y + 40,
         properties: { ...source.properties },
       };
-      commit(
-        { components: [...curComps, copy], connections: curConns },
-        undefined,
-        { action: 'duplicate', label: `Duplicate ${source.name}` }
-      );
+      commit({ components: [...curComps, copy], connections: curConns });
       callbacksRef.current.onSelectComp?.(copy.id);
       callbacksRef.current.onSelectConn?.(null);
       soundFX.place(def?.domain);
@@ -1566,18 +1020,15 @@ export function useHistoryManager({
       if (compIds.length === 0) return { compIds: [], connIds: [] };
       const res = applyDuplicateSelection(presentRef.current, compIds);
       if (res.newCompIds.length === 0) return { compIds: [], connIds: [] };
+      commit(res.next);
+      const firstComp = res.next.components.find((c) => c.id === res.newCompIds[0]);
+      soundFX.place(firstComp ? SYMBOL_MAP[firstComp.type]?.domain : undefined);
       const parts = [
         `${res.newCompIds.length} ${res.newCompIds.length === 1 ? 'component' : 'components'}`,
       ];
       if (res.newConnIds.length > 0) {
         parts.push(`${res.newConnIds.length} ${res.newConnIds.length === 1 ? 'wire' : 'wires'}`);
       }
-      commit(res.next, undefined, {
-        action: 'duplicate',
-        label: `Duplicate ${parts.join(' & ')}`,
-      });
-      const firstComp = res.next.components.find((c) => c.id === res.newCompIds[0]);
-      soundFX.place(firstComp ? SYMBOL_MAP[firstComp.type]?.domain : undefined);
       callbacksRef.current.onStatus?.(`Duplicated ${parts.join(' and ')}`);
       return { compIds: res.newCompIds, connIds: res.newConnIds };
     },
@@ -1602,11 +1053,7 @@ export function useHistoryManager({
       if (!changed) return;
       const remappedConns = remapSwappedComponentPorts(curConns, compId, prevType, nextType);
       const nextConns = rebuildConnections(nextComps, remappedConns);
-      commit(
-        { components: nextComps, connections: nextConns },
-        undefined,
-        { action: 'property', label: `Change type to ${nextLabel}` }
-      );
+      commit({ components: nextComps, connections: nextConns });
       soundFX.toggle();
       callbacksRef.current.onStatus?.(`Changed component to ${nextLabel}`);
       callbacksRef.current.onCircuitMutated?.(nextComps, nextConns);
@@ -1614,86 +1061,18 @@ export function useHistoryManager({
     [commit]
   );
 
-  const groupComponents = useCallback(
-    (compIds: string[], groupName?: string): string | null => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const res = applyGroupComponents(curComps, compIds, groupName);
-      if (!res.groupId) return null;
-      commit(
-        { components: res.components, connections: curConns },
-        undefined,
-        { action: 'group', label: `Group "${res.groupName}" (${res.memberCount})` }
-      );
-      soundFX.place();
-      callbacksRef.current.onStatus?.(
-        `Grouped ${res.memberCount} components into "${res.groupName}"`
-      );
-      return res.groupId;
-    },
-    [commit]
-  );
-
-  const ungroupComponents = useCallback(
-    (compIds: string[]): number => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const res = applyUngroupComponents(curComps, compIds);
-      if (res.ungroupedCount === 0) return 0;
-      commit(
-        { components: res.components, connections: curConns },
-        undefined,
-        {
-          action: 'ungroup',
-          label:
-            res.groupNames.length === 1
-              ? `Ungroup "${res.groupNames[0]}"`
-              : `Ungroup ${res.ungroupedCount} components`,
-        }
-      );
-      soundFX.toggle();
-      callbacksRef.current.onStatus?.(
-        res.groupNames.length === 1
-          ? `Ungrouped "${res.groupNames[0]}" (${res.ungroupedCount} components)`
-          : `Ungrouped ${res.ungroupedCount} components`
-      );
-      return res.ungroupedCount;
-    },
-    [commit]
-  );
-
-  const renameComponentGroup = useCallback(
-    (groupId: string, nextName: string) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const nextComps = applyRenameComponentGroup(curComps, groupId, nextName);
-      if (nextComps === curComps) return;
-      commit(
-        { components: nextComps, connections: curConns },
-        undefined,
-        { action: 'group', label: `Rename group "${nextName.trim()}"` }
-      );
-      callbacksRef.current.onStatus?.(`Renamed group to "${nextName.trim()}"`);
-    },
-    [commit]
-  );
-
-  const historyEntries = useMemo(() => getHistoryTimeline(history), [history]);
-  const historyIndex = history.past.length;
-
   return {
     components: history.present.components,
     connections: history.present.connections,
     presentRef,
     canUndo: history.past.length > 0,
     canRedo: history.future.length > 0,
-    historyEntries,
-    historyIndex,
     commit,
     commitCoalesced,
     setLive,
     reset,
     undo,
     redo,
-    jumpToHistory,
-    clearHistory,
     placeSymbol,
     moveCompLive,
     moveCompsLive,
@@ -1708,6 +1087,7 @@ export function useHistoryManager({
     commitWireWaypoints,
     updateConnectionColor,
     updateConnectionsColor,
+    updateConnectionZIndex,
     deleteComp,
     deleteComps,
     deleteConn,
@@ -1722,8 +1102,5 @@ export function useHistoryManager({
     duplicateComp,
     duplicateSelection,
     changeComponentType,
-    groupComponents,
-    ungroupComponents,
-    renameComponentGroup,
   };
 }

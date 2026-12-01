@@ -6,32 +6,6 @@
 }
 
 :root,
-[data-ui-theme="dark"] {
-  --fs-bg: #14171d;
-  --fs-surface: #1b1f26;
-  --fs-surface-alt: #161a20;
-  --fs-surface-muted: #181c23;
-  --fs-elevated: #232933;
-  --fs-elevated-hover: #2c3442;
-  --fs-input: #13161c;
-  --fs-border: #2b313c;
-  --fs-border-strong: #384152;
-  --fs-text-1: #f1f5f9;
-  --fs-text-2: #cbd5e1;
-  --fs-text-3: #94a3b8;
-  --fs-text-4: #64748b;
-  --fs-accent: #0284c7;
-  --fs-accent-hover: #0ea5e9;
-  --fs-accent-soft: rgba(14, 165, 233, 0.16);
-  --fs-accent-text: #7dd3fc;
-  --fs-accent-border: rgba(56, 189, 248, 0.45);
-  --fs-ok-text: #34d399;
-  --fs-warn-text: #fbbf24;
-  --fs-err-text: #fb7185;
-  --fs-grid-stroke: #252b36;
-  color-scheme: dark;
-}
-
 [data-ui-theme="white"] {
   --fs-bg: #e8eef5;
   --fs-surface: #ffffff;
@@ -56,6 +30,32 @@
   --fs-err-text: #be123c;
   --fs-grid-stroke: #dbe3ed;
   color-scheme: light;
+}
+
+[data-ui-theme="dark"] {
+  --fs-bg: #14171d;
+  --fs-surface: #1b1f26;
+  --fs-surface-alt: #161a20;
+  --fs-surface-muted: #181c23;
+  --fs-elevated: #232933;
+  --fs-elevated-hover: #2c3442;
+  --fs-input: #13161c;
+  --fs-border: #2b313c;
+  --fs-border-strong: #384152;
+  --fs-text-1: #f1f5f9;
+  --fs-text-2: #cbd5e1;
+  --fs-text-3: #94a3b8;
+  --fs-text-4: #64748b;
+  --fs-accent: #0284c7;
+  --fs-accent-hover: #0ea5e9;
+  --fs-accent-soft: rgba(14, 165, 233, 0.16);
+  --fs-accent-text: #7dd3fc;
+  --fs-accent-border: rgba(56, 189, 248, 0.45);
+  --fs-ok-text: #34d399;
+  --fs-warn-text: #fbbf24;
+  --fs-err-text: #fb7185;
+  --fs-grid-stroke: #252b36;
+  color-scheme: dark;
 }
 
 [data-ui-theme="skyblue"] {
@@ -186,6 +186,15 @@
   }
 }
 
+@keyframes electronPacketFlow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 .wire-core-transition {
   transition:
     stroke 260ms ease,
@@ -195,6 +204,10 @@
 
 .wire-flow-active {
   animation: flowDash var(--wire-flow-duration, 0.7s) linear infinite;
+}
+
+.wire-electron-packets {
+  animation: electronPacketFlow var(--wire-flow-duration, 0.7s) linear infinite;
 }
 
 .wire-intensity-pulse {

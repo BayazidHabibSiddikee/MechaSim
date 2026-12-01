@@ -204,9 +204,27 @@ export function useSimulationLifecycle({
         const pressureB =
           st.pressureB !== undefined ? Number(st.pressureB.toFixed(2)) : undefined;
         const flow = Number((st.flowRate ?? 0).toFixed(2));
+        const voltage =
+          st.instantVoltage !== undefined
+            ? Number(st.instantVoltage.toFixed(3))
+            : st.voltage !== undefined
+              ? Number(st.voltage.toFixed(3))
+              : undefined;
+        const currentA =
+          st.currentA !== undefined ? Number(st.currentA.toFixed(4)) : undefined;
+        const measuredValue =
+          st.measuredValue !== undefined
+            ? Number(st.measuredValue.toFixed(3))
+            : st.powerW !== undefined
+              ? Number(st.powerW.toFixed(3))
+              : undefined;
+        const measuredUnit = st.measuredUnit;
         const arr = next[comp.id]
-          ? [...next[comp.id], { t, pressure, pressureB, flow }]
-          : [{ t, pressure, pressureB, flow }];
+          ? [
+              ...next[comp.id],
+              { t, pressure, pressureB, flow, voltage, currentA, measuredValue, measuredUnit },
+            ]
+          : [{ t, pressure, pressureB, flow, voltage, currentA, measuredValue, measuredUnit }];
         next[comp.id] = arr.length > 160 ? arr.slice(arr.length - 160) : arr;
       }
       return next;
@@ -295,41 +313,28 @@ export function useSimulationLifecycle({
     };
   }, [simRunning, simSpeed, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
-  const pauseSim = useCallback(
-    (reason?: string) => {
-      if (!simRunningRef.current) return;
-      simRunningRef.current = false;
-      setSimRunning(false);
-      soundFX.simStop();
-      onStatus(reason || 'Simulation paused');
-    },
-    [onStatus]
-  );
-
-  const resumeSim = useCallback(() => {
-    if (simRunningRef.current) return;
-    soundFX.simStart();
-    const snap = engineRef.current.step(
-      compsRef.current,
-      connsRef.current,
-      mcuParallel.snapshotsRef.current
-    );
-    mcuParallel.syncInputsFromSnapshot(snap, compsRef.current);
-    pushScopeSnapshot(snap, compsRef.current);
-    notifyScopeSubscribers();
-    setSimSnapshot(snap);
-    recordTelemetrySample(snap, true);
-    setSimRunning(true);
-    onStatus('Simulation running — click valves/switches with Actuate (A) or double-click');
-  }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
-
   const toggleSim = useCallback(() => {
     if (simRunningRef.current) {
-      pauseSim();
+      setSimRunning(false);
+      soundFX.simStop();
+      onStatus('Simulation paused');
     } else {
-      resumeSim();
+      soundFX.simStart();
+      const snap = engineRef.current.step(
+        compsRef.current,
+        connsRef.current,
+        mcuParallel.snapshotsRef.current
+      );
+      mcuParallel.syncInputsFromSnapshot(snap, compsRef.current);
+      pushScopeSnapshot(snap, compsRef.current);
+      notifyScopeSubscribers();
+      setSimSnapshot(snap);
+      recordTelemetrySample(snap, true);
+      soundFX.checkElectricalFailures(snap, compsRef.current);
+      setSimRunning(true);
+      onStatus('Simulation running — click valves/switches with Actuate (A) or double-click');
     }
-  }, [pauseSim, resumeSim]);
+  }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
   const stepSim = useCallback(() => {
     const snap = engineRef.current.step(
@@ -342,6 +347,7 @@ export function useSimulationLifecycle({
     notifyScopeSubscribers();
     setSimSnapshot(snap);
     recordTelemetrySample(snap, true);
+    soundFX.checkElectricalFailures(snap, compsRef.current);
     onStatus(`Stepped to t = ${snap.time.toFixed(2)}s`);
   }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
@@ -359,6 +365,7 @@ export function useSimulationLifecycle({
       notifyScopeSubscribers();
       setSimSnapshot(snap);
       recordTelemetrySample(snap);
+      soundFX.checkElectricalFailures(snap, nextComps);
     },
     [recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]
   );
@@ -472,8 +479,6 @@ export function useSimulationLifecycle({
     telemetryHistory,
     displacementHistory,
     toggleSim,
-    pauseSim,
-    resumeSim,
     stepSim,
     stepIfActive,
     resetSim,

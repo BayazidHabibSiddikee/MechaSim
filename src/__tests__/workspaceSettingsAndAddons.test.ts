@@ -328,4 +328,10 @@ Name=P1
       shiftVariant: true,
     });
   });
+
+  it('uses White Paper ("white") as the default UI theme on fresh workspace settings', () => {
+    const defaults = createDefaultWorkspaceSettings();
+    expect(defaults.uiTheme).toBe('white');
+  });
 });
+

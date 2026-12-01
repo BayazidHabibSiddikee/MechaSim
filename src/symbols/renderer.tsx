@@ -585,15 +585,17 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     );
   }
 
-  // ---------- DIRECTIONAL VALVES (2/2, 3/2, 4/2, 4/3, 5/2, 5/2 Bistable, 5/3) ----------
+  // ---------- DIRECTIONAL VALVES (2/2, 3/2, 4/2, 4/3, 5/2, 5/2 Bistable, 5/2 Air Pilot, 5/3) ----------
   if (
     type === 'valve_2_2' ||
     type === 'valve_3_2' ||
     type === 'valve_3_2_unloaded' ||
+    type === 'pneu_roller_valve_3_2' ||
     type === 'valve_4_2' ||
     type === 'valve_4_3' ||
     type === 'valve_5_2' ||
     type === 'valve_5_2_bistable' ||
+    type === 'pneu_5_2_air_pilot' ||
     type === 'valve_5_3'
   ) {
     const ops = resolveValveOperators(type, properties);
@@ -694,7 +696,20 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
                 stroke={isActiveCell && actuated ? STROKE_ACTUATED : stroke}
                 strokeWidth={sw}
               />
-              {renderValveCellArrows(type, idx, bx, padY, cellW, bodyH, stroke, centerType)}
+              {renderValveCellArrows(
+                type === 'pneu_roller_valve_3_2'
+                  ? 'valve_3_2'
+                  : type === 'pneu_5_2_air_pilot'
+                    ? 'valve_5_2'
+                    : type,
+                idx,
+                bx,
+                padY,
+                cellW,
+                bodyH,
+                stroke,
+                centerType
+              )}
             </g>
           );
         })}
@@ -706,11 +721,24 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
             <line x1={cx} y1={padY + bodyH} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
           </>
         )}
-        {(type === 'valve_3_2' || type === 'valve_3_2_unloaded') && (
+        {(type === 'valve_3_2' || type === 'valve_3_2_unloaded' || type === 'pneu_roller_valve_3_2') && (
           <>
             <line x1={cx} y1={0} x2={cx} y2={padY} stroke={stroke} strokeWidth={sw} />
             <line x1={w * 0.3} y1={padY + bodyH} x2={w * 0.3} y2={h} stroke={stroke} strokeWidth={sw} />
             <line x1={w * 0.7} y1={padY + bodyH} x2={w * 0.7} y2={h} stroke={stroke} strokeWidth={sw} />
+            {type === 'pneu_roller_valve_3_2' && !thumbnail && (
+              <text
+                x={cx}
+                y={padY - 3}
+                textAnchor="middle"
+                fontSize={7.2}
+                fontFamily="IBM Plex Mono, monospace"
+                fontWeight={700}
+                fill={actuated ? '#B45309' : '#334155'}
+              >
+                CAM {Math.round(Number(properties?.trigger_pos ?? 0.95) * 100)}%
+              </text>
+            )}
           </>
         )}
         {(type === 'valve_4_2' || type === 'valve_4_3') && (
@@ -721,22 +749,70 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
             <line x1={w * 0.7} y1={padY + bodyH} x2={w * 0.7} y2={h} stroke={stroke} strokeWidth={sw} />
           </>
         )}
-        {(type === 'valve_5_2' || type === 'valve_5_2_bistable' || type === 'valve_5_3') && (
+        {(type === 'valve_5_2' ||
+          type === 'valve_5_2_bistable' ||
+          type === 'pneu_5_2_air_pilot' ||
+          type === 'valve_5_3') && (
           <>
             <line x1={w * 0.3} y1={0} x2={w * 0.3} y2={padY} stroke={stroke} strokeWidth={sw} />
             <line x1={w * 0.7} y1={0} x2={w * 0.7} y2={padY} stroke={stroke} strokeWidth={sw} />
             <line x1={w * 0.2} y1={padY + bodyH} x2={w * 0.2} y2={h} stroke={stroke} strokeWidth={sw} />
             <line x1={w * 0.5} y1={padY + bodyH} x2={w * 0.5} y2={h} stroke={stroke} strokeWidth={sw} />
             <line x1={w * 0.8} y1={padY + bodyH} x2={w * 0.8} y2={h} stroke={stroke} strokeWidth={sw} />
+            {type === 'pneu_5_2_air_pilot' && (
+              <>
+                <line
+                  x1={0}
+                  y1={cy}
+                  x2={padX}
+                  y2={cy}
+                  stroke={(simState?.portPressures?.Z ?? 0) >= 1.5 ? STROKE_ACTUATED : stroke}
+                  strokeWidth={1.3}
+                  strokeDasharray="3 2"
+                />
+                <line
+                  x1={padX + bodyW}
+                  y1={cy}
+                  x2={w}
+                  y2={cy}
+                  stroke={(simState?.portPressures?.Y ?? 0) >= 1.5 ? STROKE_ACTUATED : stroke}
+                  strokeWidth={1.3}
+                  strokeDasharray="3 2"
+                />
+                {!thumbnail && (
+                  <>
+                    <text x={8} y={cy - 9} fontSize={7.2} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill="#475569">
+                      14
+                    </text>
+                    <text x={w - 14} y={cy - 9} fontSize={7.2} fontFamily="IBM Plex Mono, monospace" fontWeight={700} fill="#475569">
+                      12
+                    </text>
+                  </>
+                )}
+              </>
+            )}
           </>
         )}
       </g>
     );
   }
 
-  // ---------- PNEUMATIC TIME-DELAY VALVES (3/2 NC & 3/2 NO, ISO 1219 Z pilot) ----------
-  if (type === 'time_delay_valve_nc' || type === 'time_delay_valve_no') {
-    const isNo = type === 'time_delay_valve_no';
+  // ---------- PNEUMATIC & HYDRAULIC TIME-DELAY VALVES / TIMERS (TON / TOF, NC / NO, ISO 1219) ----------
+  if (
+    type === 'time_delay_valve_nc' ||
+    type === 'time_delay_valve_no' ||
+    type === 'time_delay_valve_off_nc' ||
+    type === 'pneu_timer' ||
+    type === 'hyd_timer'
+  ) {
+    const isHyd = type === 'hyd_timer';
+    const isNo =
+      type === 'time_delay_valve_no' ||
+      ((type === 'pneu_timer' || type === 'hyd_timer') && Boolean(properties?.normally_open));
+    const isOffDelay =
+      type === 'time_delay_valve_off_nc' ||
+      ((type === 'pneu_timer' || type === 'hyd_timer') &&
+        String(properties?.timer_mode ?? 'on_delay').toLowerCase() === 'off_delay');
     const vpos = simState?.valvePos ?? Number(properties?.valve_pos ?? (properties?.actuated ? 1 : 0));
     const actuated = vpos === 1;
     const padX = w * 0.24;
@@ -746,18 +822,80 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
     const cellW = bodyW / 2;
     const activeIdx = actuated ? 0 : 1;
     const timerAcc = simState?.valveTimerAcc ?? 0;
-    const timerPreset = simState?.valveTimerPreset ?? Number(properties?.delay_s ?? 2.0);
+    const timerPreset = Math.max(0.05, simState?.valveTimerPreset ?? Number(properties?.delay_s ?? 2.0));
     const timerActive = Boolean(simState?.valveTimerActive);
+    const fillRatio = Math.max(0, Math.min(1, timerAcc / timerPreset));
+    const restFill = isHyd ? '#FEF3C7' : '#E0F2FE';
+    const accentStroke = isHyd ? '#B45309' : STROKE_ACTUATED;
+    const modeLabel = isHyd
+      ? isOffDelay
+        ? 'HYD TOF'
+        : isNo
+          ? 'HYD TON-NO'
+          : 'HYD TON'
+      : isOffDelay
+        ? 'TOF'
+        : isNo
+          ? 'TON-NO'
+          : 'TON-NC';
 
     return (
       <g>
-        {/* Left pilot Z signal through integrated throttle + pneumatic accumulator chamber */}
-        <line x1={0} y1={cy} x2={6} y2={cy} stroke={timerActive || actuated ? STROKE_ACTUATED : stroke} strokeWidth={1.3} strokeDasharray="3 2" />
+        {/* Left pilot (X for hydraulic, Z for pneumatic) through integrated throttle + timer chamber */}
+        <line
+          x1={0}
+          y1={cy}
+          x2={6}
+          y2={cy}
+          stroke={timerActive || actuated ? accentStroke : stroke}
+          strokeWidth={1.3}
+          strokeDasharray="3 2"
+        />
         {/* Mini throttle restriction + accumulator reservoir tank */}
-        <circle cx={11} cy={cy - 6} r={3.5} fill="#FFFFFF" stroke={stroke} strokeWidth={1.1} />
-        <rect x={8} y={cy + 2} width={8} height={9} rx={2} fill={timerActive ? '#FEF3C7' : '#F1F5F9'} stroke={timerActive ? STROKE_ACTUATED : stroke} strokeWidth={1.1} />
-        <line x1={6} y1={cy} x2={padX} y2={cy} stroke={timerActive || actuated ? STROKE_ACTUATED : stroke} strokeWidth={1.3} strokeDasharray="3 2" />
-        <polygon points={`${padX},${cy} ${padX - 5},${cy - 3} ${padX - 5},${cy + 3}`} fill={actuated ? STROKE_ACTUATED : stroke} />
+        <circle
+          cx={11}
+          cy={cy - 6}
+          r={3.5}
+          fill={isHyd ? '#FEF3C7' : isOffDelay ? '#DBEAFE' : '#FFFFFF'}
+          stroke={isHyd ? '#B45309' : stroke}
+          strokeWidth={1.1}
+        />
+        <rect
+          x={8}
+          y={cy + 2}
+          width={8}
+          height={9}
+          rx={2}
+          fill={timerActive ? (isHyd ? '#FDE68A' : '#FEF3C7') : isHyd ? '#FFFBEB' : '#F1F5F9'}
+          stroke={timerActive ? accentStroke : isHyd ? '#B45309' : stroke}
+          strokeWidth={1.1}
+        />
+        {timerActive && (
+          <rect
+            x={9}
+            y={cy + 10 - 7 * fillRatio}
+            width={6}
+            height={Math.max(1, 7 * fillRatio)}
+            rx={1}
+            fill={isHyd ? '#D97706' : '#0284C7'}
+          />
+        )}
+        <line
+          x1={6}
+          y1={cy}
+          x2={padX}
+          y2={cy}
+          stroke={timerActive || actuated ? accentStroke : stroke}
+          strokeWidth={1.3}
+          strokeDasharray="3 2"
+        />
+        {/* ISO pilot triangle: solid filled for hydraulic, hollow/accented for pneumatic */}
+        <polygon
+          points={`${padX},${cy} ${padX - 5.5},${cy - 3.2} ${padX - 5.5},${cy + 3.2}`}
+          fill={isHyd ? (actuated ? '#B45309' : stroke) : actuated ? STROKE_ACTUATED : '#FFFFFF'}
+          stroke={actuated ? accentStroke : stroke}
+          strokeWidth={1}
+        />
 
         {/* Right return spring */}
         <path d={buildSpringPath(padX + bodyW, w - 2, cy, 5.5, 3)} fill="none" stroke={stroke} strokeWidth={1.2} />
@@ -774,8 +912,8 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
                 y={padY}
                 width={cellW}
                 height={bodyH}
-                fill={isActiveCell ? (actuated ? FILL_ACTUATED : '#E0F2FE') : '#FFFFFF'}
-                stroke={isActiveCell && actuated ? STROKE_ACTUATED : stroke}
+                fill={isActiveCell ? (actuated ? FILL_ACTUATED : restFill) : '#FFFFFF'}
+                stroke={isActiveCell && actuated ? accentStroke : stroke}
                 strokeWidth={sw}
               />
               {renderValveCellArrows('valve_3_2', cellMode, bx, padY, cellW, bodyH, stroke, 'closed')}
@@ -793,12 +931,438 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
             x={cx}
             y={padY - 3}
             textAnchor="middle"
+            fontSize={7.3}
+            fontFamily="IBM Plex Mono, monospace"
+            fontWeight={700}
+            fill={timerActive ? '#B45309' : isHyd ? '#92400E' : isOffDelay ? '#0369A1' : '#334155'}
+          >
+            {modeLabel} {timerActive ? `${timerAcc.toFixed(1)}/` : ''}{timerPreset.toFixed(1)}s
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- PNEUMATIC & HYDRAULIC PRESET COUNTERS (ISO 1219) ----------
+  if (type === 'pneu_preset_counter' || type === 'hyd_counter') {
+    const isHyd = type === 'hyd_counter';
+    const preset = Math.max(1, Math.round(Number(properties?.preset_count ?? 3)));
+    const rem = simState?.count !== undefined ? simState.count : preset;
+    const done = rem === 0;
+    const pilotThresh = Number(properties?.pilot_pressure ?? (isHyd ? 15 : 1.5));
+    const countPilotP = isHyd ? (simState?.portPressures?.X ?? 0) : (simState?.portPressures?.Z ?? 0);
+    const zHigh = countPilotP >= pilotThresh;
+    const yHigh = (simState?.portPressures?.Y ?? 0) >= pilotThresh;
+    const padX = w * 0.24;
+    const padY = h * 0.22;
+    const bodyW = w - padX - 8;
+    const bodyH = h - padY * 2;
+    const cellW = bodyW / 2;
+    const activeIdx = done ? 0 : 1;
+    const restFill = isHyd ? '#FEF3C7' : '#E0F2FE';
+    const countAccent = isHyd ? '#B45309' : STROKE_ACTUATED;
+
+    return (
+      <g>
+        {/* Outer ISO counter dashed enclosure */}
+        <rect
+          x={padX - 18}
+          y={padY - 12}
+          width={bodyW + 22}
+          height={bodyH + 16}
+          rx={3}
+          fill={done ? '#ECFDF5' : isHyd ? '#FFFBEB' : '#F8FAFC'}
+          stroke={done ? '#059669' : isHyd ? '#B45309' : '#64748B'}
+          strokeWidth={1.1}
+          strokeDasharray="3 2"
+        />
+        {/* Count (X for hydraulic, Z for pneumatic) & Reset (Y) pilot lines */}
+        <line x1={0} y1={h * 0.3} x2={padX} y2={h * 0.3} stroke={zHigh ? countAccent : stroke} strokeWidth={1.3} strokeDasharray="3 2" />
+        <polygon
+          points={`${padX},${h * 0.3} ${padX - 5.5},${h * 0.3 - 2.8} ${padX - 5.5},${h * 0.3 + 2.8}`}
+          fill={isHyd ? (zHigh ? countAccent : stroke) : zHigh ? STROKE_ACTUATED : '#FFFFFF'}
+          stroke={zHigh ? countAccent : stroke}
+          strokeWidth={1}
+        />
+        <line x1={0} y1={h * 0.72} x2={padX} y2={h * 0.72} stroke={yHigh ? '#DC2626' : stroke} strokeWidth={1.3} strokeDasharray="3 2" />
+        <polygon
+          points={`${padX},${h * 0.72} ${padX - 5.5},${h * 0.72 - 2.8} ${padX - 5.5},${h * 0.72 + 2.8}`}
+          fill={isHyd ? (yHigh ? '#DC2626' : stroke) : yHigh ? '#DC2626' : '#FFFFFF'}
+          stroke={yHigh ? '#DC2626' : stroke}
+          strokeWidth={1}
+        />
+
+        {/* Integrated 3/2 spool body */}
+        {[0, 1].map((idx) => {
+          const bx = padX + idx * cellW;
+          const isActiveCell = idx === activeIdx;
+          return (
+            <g key={idx}>
+              <rect
+                x={bx}
+                y={padY}
+                width={cellW}
+                height={bodyH}
+                fill={isActiveCell ? (done ? '#D1FAE5' : restFill) : '#FFFFFF'}
+                stroke={isActiveCell && done ? '#059669' : stroke}
+                strokeWidth={sw}
+              />
+              {renderValveCellArrows('valve_3_2', idx, bx, padY, cellW, bodyH, stroke, 'closed')}
+            </g>
+          );
+        })}
+
+        {/* Port stems: A(top 0.5), P(bottom 0.3), T(bottom 0.7) */}
+        <line x1={cx} y1={0} x2={cx} y2={padY} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.3} y1={padY + bodyH} x2={w * 0.3} y2={h} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.7} y1={padY + bodyH} x2={w * 0.7} y2={h} stroke={stroke} strokeWidth={sw} />
+
+        {/* Digital mechanical counter wheel badge */}
+        <rect
+          x={padX + 4}
+          y={padY - 11}
+          width={bodyW - 8}
+          height={11}
+          rx={2}
+          fill={done ? '#059669' : isHyd ? '#78350F' : '#0F172A'}
+        />
+        <text
+          x={padX + bodyW / 2}
+          y={padY - 3}
+          textAnchor="middle"
+          fontSize={7.6}
+          fontFamily="IBM Plex Mono, monospace"
+          fontWeight={700}
+          fill={done ? '#FFFFFF' : isHyd ? '#FDE68A' : '#38BDF8'}
+        >
+          {done ? `0/${preset} OUT` : `${isHyd ? 'H-CNT' : 'CNT'} ${rem}/${preset}`}
+        </text>
+      </g>
+    );
+  }
+
+  // ---------- PNEUMATIC PULSE GENERATOR / OSCILLATOR ----------
+  if (type === 'pneu_pulse_generator') {
+    const vpos = simState?.valvePos ?? 0;
+    const isHigh = vpos === 1;
+    const running = Boolean(simState?.valveTimerActive);
+    const periodS = Number(properties?.period_s ?? 1.2);
+    const padX = w * 0.22;
+    const padY = h * 0.2;
+    const bodyW = w - padX - w * 0.14;
+    const bodyH = h - padY * 2;
+    const cellW = bodyW / 2;
+    const activeIdx = isHigh ? 0 : 1;
+
+    return (
+      <g>
+        {/* Left Z enable pilot + feedback oscillator loop */}
+        <line x1={0} y1={cy} x2={padX} y2={cy} stroke={running ? '#0284C7' : stroke} strokeWidth={1.3} strokeDasharray="3 2" />
+        {/* Square wave oscillator glyph */}
+        <polyline
+          points={`4,${cy - 4} 8,${cy - 4} 8,${cy - 10} 13,${cy - 10} 13,${cy - 4} 17,${cy - 4}`}
+          fill="none"
+          stroke={isHigh ? '#D97706' : '#0284C7'}
+          strokeWidth={1.3}
+        />
+        <path d={buildSpringPath(padX + bodyW, w - 2, cy, 5, 3)} fill="none" stroke={stroke} strokeWidth={1.2} />
+
+        {[0, 1].map((idx) => {
+          const bx = padX + idx * cellW;
+          const isActiveCell = idx === activeIdx;
+          return (
+            <g key={idx}>
+              <rect
+                x={bx}
+                y={padY}
+                width={cellW}
+                height={bodyH}
+                fill={isActiveCell ? (isHigh ? FILL_ACTUATED : '#E0F2FE') : '#FFFFFF'}
+                stroke={isActiveCell && isHigh ? STROKE_ACTUATED : stroke}
+                strokeWidth={sw}
+              />
+              {renderValveCellArrows('valve_3_2', idx, bx, padY, cellW, bodyH, stroke, 'closed')}
+            </g>
+          );
+        })}
+
+        <line x1={cx} y1={0} x2={cx} y2={padY} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.3} y1={padY + bodyH} x2={w * 0.3} y2={h} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.7} y1={padY + bodyH} x2={w * 0.7} y2={h} stroke={stroke} strokeWidth={sw} />
+
+        {!thumbnail && (
+          <text
+            x={cx}
+            y={padY - 3}
+            textAnchor="middle"
             fontSize={7.5}
             fontFamily="IBM Plex Mono, monospace"
             fontWeight={700}
-            fill={timerActive ? '#B45309' : '#334155'}
+            fill={isHigh ? '#B45309' : running ? '#0369A1' : '#334155'}
           >
-            {isNo ? 'NO' : 'NC'} {timerActive ? `${timerAcc.toFixed(1)}/` : ''}{timerPreset.toFixed(1)}s
+            CLK {periodS.toFixed(1)}s {isHigh ? 'HI' : 'LO'}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- PNEUMATIC PRESSURE SEQUENCE VALVE (3/2 Pilot-Sensed) ----------
+  if (type === 'pneu_sequence_valve') {
+    const vpos = simState?.valvePos ?? 0;
+    const isOpen = vpos === 1;
+    const setP = Number(properties?.set_pressure ?? 4.5);
+    const padX = w * 0.22;
+    const padY = h * 0.2;
+    const bodyW = w - padX - w * 0.16;
+    const bodyH = h - padY * 2;
+    const cellW = bodyW / 2;
+    const activeIdx = isOpen ? 0 : 1;
+
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={padX} y2={cy} stroke={isOpen ? STROKE_ACTUATED : stroke} strokeWidth={1.3} strokeDasharray="3 2" />
+        <polygon points={`${padX},${cy} ${padX - 5},${cy - 3} ${padX - 5},${cy + 3}`} fill={isOpen ? STROKE_ACTUATED : stroke} />
+        {/* Adjustable spring on right */}
+        <path d={buildSpringPath(padX + bodyW, w - 2, cy, 5.5, 3)} fill="none" stroke={stroke} strokeWidth={1.2} />
+        <line x1={padX + bodyW + 2} y1={cy + 8} x2={w - 3} y2={cy - 8} stroke={stroke} strokeWidth={1.1} />
+
+        {[0, 1].map((idx) => {
+          const bx = padX + idx * cellW;
+          const isActiveCell = idx === activeIdx;
+          return (
+            <g key={idx}>
+              <rect
+                x={bx}
+                y={padY}
+                width={cellW}
+                height={bodyH}
+                fill={isActiveCell ? (isOpen ? FILL_ACTUATED : '#E0F2FE') : '#FFFFFF'}
+                stroke={isActiveCell && isOpen ? STROKE_ACTUATED : stroke}
+                strokeWidth={sw}
+              />
+              {renderValveCellArrows('valve_3_2', idx, bx, padY, cellW, bodyH, stroke, 'closed')}
+            </g>
+          );
+        })}
+
+        <line x1={cx} y1={0} x2={cx} y2={padY} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.3} y1={padY + bodyH} x2={w * 0.3} y2={h} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.7} y1={padY + bodyH} x2={w * 0.7} y2={h} stroke={stroke} strokeWidth={sw} />
+
+        {!thumbnail && (
+          <text
+            x={cx}
+            y={padY - 3}
+            textAnchor="middle"
+            fontSize={7.5}
+            fontFamily="IBM Plex Mono, monospace"
+            fontWeight={700}
+            fill={isOpen ? '#B45309' : '#334155'}
+          >
+            SEQ ≥{setP.toFixed(1)}b
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- COMPRESSED AIR RESERVOIR / RECEIVER TANK (ISO 1219) ----------
+  if (type === 'pneu_air_reservoir') {
+    const pBar = simState?.reading ?? simState?.pressureA ?? 0;
+    const level = Math.max(0, Math.min(1, pBar / 10));
+    const rx = 14;
+    const bodyX = 12;
+    const bodyY = 8;
+    const bodyW = w - 24;
+    const bodyH = h - 16;
+
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={bodyX} y2={cy} stroke={pBar > 0.5 ? STROKE_ACTIVE : stroke} strokeWidth={sw} />
+        <line x1={bodyX + bodyW} y1={cy} x2={w} y2={cy} stroke={pBar > 0.5 ? STROKE_ACTIVE : stroke} strokeWidth={sw} />
+        {/* Horizontal pressure vessel */}
+        <rect
+          x={bodyX}
+          y={bodyY}
+          width={bodyW}
+          height={bodyH}
+          rx={rx}
+          fill="#FFFFFF"
+          stroke={pBar > 0.5 ? STROKE_ACTIVE : stroke}
+          strokeWidth={sw}
+        />
+        {/* Pressure charge fill indicator */}
+        {level > 0.02 && (
+          <rect
+            x={bodyX + 2}
+            y={bodyY + bodyH - 2 - (bodyH - 4) * level}
+            width={bodyW - 4}
+            height={(bodyH - 4) * level}
+            rx={Math.min(rx - 2, ((bodyH - 4) * level) / 2)}
+            fill="#BAE6FD"
+            opacity={0.75}
+          />
+        )}
+        {!thumbnail && (
+          <text
+            x={cx}
+            y={cy + 3.5}
+            textAnchor="middle"
+            fontSize={9}
+            fontFamily="IBM Plex Mono, monospace"
+            fontWeight={700}
+            fill={pBar > 0.5 ? '#0369A1' : '#334155'}
+          >
+            {pBar.toFixed(1)} bar
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- PNEUMATIC PRESSURE REGULATOR WITH GAUGE & RELIEF (ISO 1219) ----------
+  if (type === 'pneu_pressure_regulator') {
+    const pOut = simState?.reading ?? simState?.pressureB ?? 0;
+    const setP = Number(properties?.set_pressure ?? 4.0);
+    const boxSize = Math.min(w, h) * 0.5;
+    const bx = cx - boxSize / 2;
+    const by = cy - boxSize / 2 + 4;
+
+    return (
+      <g>
+        <line x1={0} y1={cy} x2={bx} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={bx + boxSize} y1={cy} x2={w} y2={cy} stroke={pOut > 0.5 ? STROKE_ACTIVE : stroke} strokeWidth={sw} />
+        {/* Secondary relief exhaust stem T */}
+        <line x1={cx} y1={by + boxSize} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+        <polygon points={`${cx},${h - 2} ${cx - 4},${h - 8} ${cx + 4},${h - 8}`} fill="#FFFFFF" stroke={stroke} strokeWidth={1.1} />
+
+        {/* Regulator body square */}
+        <rect x={bx} y={by} width={boxSize} height={boxSize} fill="#FFFFFF" stroke={stroke} strokeWidth={sw} />
+        {/* Internal flow arrow */}
+        <line x1={bx + 5} y1={by + boxSize / 2} x2={bx + boxSize - 5} y2={by + boxSize / 2} stroke={stroke} strokeWidth={1.4} />
+        <polygon
+          points={`${bx + boxSize - 4},${by + boxSize / 2} ${bx + boxSize - 10},${by + boxSize / 2 - 3.5} ${bx + boxSize - 10},${by + boxSize / 2 + 3.5}`}
+          fill={stroke}
+        />
+        {/* Adjustable spring top + diagonal arrow */}
+        <path d={buildSpringPath(cx - 8, cx + 8, by - 5, 3, 2)} fill="none" stroke={stroke} strokeWidth={1.1} />
+        <line x1={bx - 3} y1={by + boxSize - 4} x2={bx + boxSize + 4} y2={by - 8} stroke={stroke} strokeWidth={1.1} />
+
+        {/* Mini pressure gauge dial on outlet */}
+        <circle cx={w - 14} cy={12} r={8} fill="#FFFFFF" stroke={pOut > 0.5 ? STROKE_ACTIVE : stroke} strokeWidth={1.2} />
+        <line x1={w - 14} y1={12} x2={w - 10} y2={8} stroke="#0284C7" strokeWidth={1.3} />
+
+        {!thumbnail && (
+          <text
+            x={bx + 2}
+            y={12}
+            fontSize={7.8}
+            fontFamily="IBM Plex Mono, monospace"
+            fontWeight={700}
+            fill="#0369A1"
+          >
+            {setP.toFixed(1)}b
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- PNEUMATIC 4-PORT AIR DISTRIBUTION MANIFOLD ----------
+  if (type === 'pneu_manifold') {
+    const pBar = simState?.reading ?? simState?.pressureA ?? 0;
+    const hot = pBar >= 0.5;
+    const barY = h * 0.42;
+    const barH = h * 0.44;
+
+    return (
+      <g>
+        {/* Main manifold aluminum block */}
+        <rect
+          x={12}
+          y={barY}
+          width={w - 20}
+          height={barH}
+          rx={3}
+          fill={hot ? '#E0F2FE' : '#F1F5F9'}
+          stroke={hot ? STROKE_ACTIVE : stroke}
+          strokeWidth={sw}
+        />
+        {/* Inlet P on left */}
+        <line x1={0} y1={cy} x2={12} y2={cy} stroke={hot ? STROKE_ACTIVE : stroke} strokeWidth={sw} />
+        {/* Internal gallery bus */}
+        <line
+          x1={16}
+          y1={barY + barH / 2}
+          x2={w - 14}
+          y2={barY + barH / 2}
+          stroke={hot ? '#0284C7' : '#64748B'}
+          strokeWidth={2}
+        />
+        {/* 4 top outlet risers: A1(0.2), A2(0.4), A3(0.6), A4(0.8) */}
+        {[0.2, 0.4, 0.6, 0.8].map((frac, idx) => (
+          <g key={idx}>
+            <line
+              x1={w * frac}
+              y1={0}
+              x2={w * frac}
+              y2={barY + barH / 2}
+              stroke={hot ? STROKE_ACTIVE : stroke}
+              strokeWidth={sw}
+            />
+            <circle cx={w * frac} cy={barY + barH / 2} r={2.3} fill={hot ? '#0284C7' : stroke} />
+          </g>
+        ))}
+        {!thumbnail && (
+          <text
+            x={cx}
+            y={h - 2}
+            textAnchor="middle"
+            fontSize={7.2}
+            fontFamily="IBM Plex Mono, monospace"
+            fontWeight={700}
+            fill={hot ? '#0369A1' : '#475569'}
+          >
+            MANIFOLD {pBar.toFixed(1)}b
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  // ---------- PNEUMATIC OPTICAL PRESSURE INDICATOR ----------
+  if (type === 'pneu_indicator') {
+    const pBar = simState?.reading ?? simState?.pressureA ?? 0;
+    const isOn = Boolean(simState?.open);
+    const colorKey = String(properties?.color ?? 'emerald');
+    const glowFill =
+      colorKey === 'rose'
+        ? '#F43F5E'
+        : colorKey === 'amber'
+          ? '#F59E0B'
+          : colorKey === 'sky'
+            ? '#0EA5E9'
+            : '#10B981';
+    const r = Math.min(w, h) * 0.34;
+
+    return (
+      <g>
+        <line x1={cx} y1={cy + r} x2={cx} y2={h} stroke={isOn ? STROKE_ACTIVE : stroke} strokeWidth={sw} />
+        <circle cx={cx} cy={cy} r={r} fill={isOn ? `${glowFill}28` : '#FFFFFF'} stroke={isOn ? glowFill : stroke} strokeWidth={sw} />
+        <circle cx={cx} cy={cy} r={r * 0.58} fill={isOn ? glowFill : '#CBD5E1'} stroke={stroke} strokeWidth={1.1} />
+        {isOn && <circle cx={cx - r * 0.2} cy={cy - r * 0.2} r={r * 0.16} fill="#FFFFFF" opacity={0.85} />}
+        {!thumbnail && (
+          <text
+            x={cx}
+            y={9}
+            textAnchor="middle"
+            fontSize={7.2}
+            fontFamily="IBM Plex Mono, monospace"
+            fontWeight={700}
+            fill={isOn ? glowFill : '#64748B'}
+          >
+            {isOn ? `${pBar.toFixed(1)}b` : 'OFF'}
           </text>
         )}
       </g>
@@ -2037,12 +2601,35 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
         ? 'A'
         : 'V';
     const val = simState?.measuredValue ?? (isAmp ? simState?.currentA : simState?.voltage) ?? 0;
-    const active = Boolean(simState?.energized);
+    const active = Boolean(simState?.energized) || Math.abs(val) > 1e-4;
     const valText = unit === 'OL' ? 'OL' : `${Math.abs(val) >= 100 ? val.toFixed(1) : val.toFixed(2)}${unit}`;
     const bx = 10;
     const bw = w - 20;
     const by = 6;
     const bh = h - 12;
+    const screenX = bx + 5;
+    const screenY = by + 5;
+    const screenW = bw - 10;
+    const screenH = bh * 0.56;
+    const showMiniGraph = !thumbnail && properties?.show_mini_graph !== false;
+
+    const fullScale = isAmp
+      ? Math.max(0.1, Number(properties?.range_a ?? 20))
+      : Math.max(5, Number(properties?.range_v ?? 24));
+    const normAmp = Math.min(1, Math.max(0.12, Math.abs(val) / fullScale));
+    const waveBaseY = screenY + screenH - 4.5;
+    const waveAmpPx = Math.max(1.8, normAmp * 4.5);
+    const waveX0 = screenX + 3;
+    const waveW = screenW - 6;
+    const phase = (val * 0.65) % (Math.PI * 2);
+    const wavePts = Array.from({ length: 13 }, (_, idx) => {
+      const t = idx / 12;
+      const wx = waveX0 + t * waveW;
+      const wy =
+        waveBaseY -
+        (active ? Math.sin(t * Math.PI * 2.5 + phase) * waveAmpPx * 0.55 + waveAmpPx * 0.45 : 0);
+      return `${wx.toFixed(1)},${wy.toFixed(1)}`;
+    }).join(' ');
 
     return (
       <g>
@@ -2058,12 +2645,59 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
           stroke={active ? '#0284C7' : stroke}
           strokeWidth={sw}
         />
-        <rect x={bx + 6} y={by + 6} width={bw - 12} height={bh * 0.5} rx={2.5} fill="#0F172A" stroke="#334155" strokeWidth={0.9} />
-        <text x={cx} y={by + 6 + bh * 0.34} textAnchor="middle" fontSize={10.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={active ? '#38BDF8' : '#64748B'}>
+        <rect
+          x={screenX}
+          y={screenY}
+          width={screenW}
+          height={screenH}
+          rx={2.5}
+          fill="#0F172A"
+          stroke="#334155"
+          strokeWidth={0.9}
+        />
+        {showMiniGraph && (
+          <>
+            <line
+              x1={waveX0}
+              y1={waveBaseY}
+              x2={waveX0 + waveW}
+              y2={waveBaseY}
+              stroke="#1E293B"
+              strokeWidth={0.6}
+            />
+            <polyline
+              data-testid={`meter-mini-waveform-${type}`}
+              fill="none"
+              stroke={active ? '#38BDF8' : '#334155'}
+              strokeWidth={1.1}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={0.85}
+              points={wavePts}
+            />
+          </>
+        )}
+        <text
+          x={cx}
+          y={screenY + (showMiniGraph ? screenH * 0.54 : screenH * 0.66)}
+          textAnchor="middle"
+          fontSize={9.8}
+          fontWeight={700}
+          fontFamily="IBM Plex Mono, monospace"
+          fill={active ? '#38BDF8' : '#64748B'}
+        >
           {thumbnail ? badge : valText}
         </text>
         {!thumbnail && (
-          <text x={cx} y={by + bh - 6} textAnchor="middle" fontSize={7.8} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={isMulti ? '#FBBF24' : '#475569'}>
+          <text
+            x={cx}
+            y={by + bh - 4.5}
+            textAnchor="middle"
+            fontSize={7.2}
+            fontWeight={700}
+            fontFamily="IBM Plex Mono, monospace"
+            fill={isMulti ? '#FBBF24' : '#475569'}
+          >
             {isMulti ? `DMM · ${mmMode}` : isAmp ? 'AMMETER' : 'VOLTMETER'}
           </text>
         )}
@@ -2073,22 +2707,47 @@ export const SymbolGraphic: React.FC<SymbolRendererProps> = ({
 
   if (type === 'wattmeter') {
     const pVal = simState?.powerW ?? simState?.measuredValue ?? 0;
-    const active = Boolean(simState?.energized);
+    const active = Boolean(simState?.energized) || Math.abs(pVal) > 1e-3;
     const bx = 10;
     const bw = w - 20;
     const by = 6;
     const bh = h - 14;
+    const showMiniGraph = !thumbnail && properties?.show_mini_graph !== false;
+    const waveX0 = bx + 6;
+    const waveW = bw - 12;
+    const waveBaseY = by + bh * 0.62;
+    const normP = Math.min(1, Math.max(0.15, Math.abs(pVal) / 500));
+    const wavePts = Array.from({ length: 13 }, (_, idx) => {
+      const t = idx / 12;
+      const wx = waveX0 + t * waveW;
+      const wy =
+        waveBaseY - (active ? Math.pow(Math.sin(t * Math.PI * 2), 2) * (normP * 5.2) : 0);
+      return `${wx.toFixed(1)},${wy.toFixed(1)}`;
+    }).join(' ');
+
     return (
       <g>
         <line x1={0} y1={cy} x2={bx} y2={cy} stroke="#DC2626" strokeWidth={sw} />
         <line x1={bx + bw} y1={cy} x2={w} y2={cy} stroke="#D97706" strokeWidth={sw} />
         <line x1={cx} y1={by + bh} x2={cx} y2={h} stroke="#2563EB" strokeWidth={sw} />
         <rect x={bx} y={by} width={bw} height={bh} rx={5} fill="#0F172A" stroke={active ? '#10B981' : stroke} strokeWidth={sw} />
-        <text x={cx} y={by + bh * 0.48} textAnchor="middle" fontSize={10.5} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={active ? '#34D399' : '#64748B'}>
+        {showMiniGraph && (
+          <polyline
+            data-testid="meter-mini-waveform-wattmeter"
+            fill="none"
+            stroke={active ? '#10B981' : '#334155'}
+            strokeWidth={1.1}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity={0.85}
+            points={wavePts}
+          />
+        )}
+        <text x={cx} y={by + bh * 0.42} textAnchor="middle" fontSize={10} fontWeight={700} fontFamily="IBM Plex Mono, monospace" fill={active ? '#34D399' : '#64748B'}>
           {thumbnail ? 'W' : `${pVal.toFixed(1)}W`}
         </text>
         {!thumbnail && (
-          <text x={cx} y={by + bh - 6} textAnchor="middle" fontSize={7.5} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#94A3B8">
+          <text x={cx} y={by + bh - 4.5} textAnchor="middle" fontSize={7.2} fontWeight={600} fontFamily="IBM Plex Mono, monospace" fill="#94A3B8">
             WATTMETER
           </text>
         )}

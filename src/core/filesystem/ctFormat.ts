@@ -3,8 +3,6 @@ import { CircuitComponent, CircuitConnection, CircuitData, SimMode } from '../..
 import { validateCircuitData } from '../validation/circuitSchema';
 import { SYMBOL_MAP, findPortOnComponent, routeOrthogonalWire } from '../../symbols/catalog';
 import { FluidSimProject, FsNode } from './types';
-import { normalizeProjectTimestamps } from './projectStore';
-import { pngDataUrlToUint8Array, uint8ArrayToPngDataUrl } from '../../utils/circuitThumbnail';
 
 export interface CtFileEnvelope {
   fluidsim_format: 'FluidSIM-CT-v1';
@@ -275,13 +273,9 @@ export function exportPrjArchive(project: FluidSimProject): Uint8Array {
       name: n.name,
       kind: n.kind,
       extension: n.extension,
-      createdAt: n.createdAt ?? n.updatedAt,
       updatedAt: n.updatedAt,
       sizeBytes: n.sizeBytes,
       simMode: n.simMode,
-      ...(n.kind === 'circuit' && n.thumbnailDataUrl
-        ? { thumbnailPath: `.thumbnails/${n.id}.png` }
-        : {}),
     })),
   };
 
@@ -301,12 +295,6 @@ export function exportPrjArchive(project: FluidSimProject): Uint8Array {
     if (node.kind === 'circuit' && node.circuitData) {
       const path = getPath(node);
       files[path] = strToU8(serializeCtFile(node.circuitData));
-      if (node.thumbnailDataUrl) {
-        const pngBytes = pngDataUrlToUint8Array(node.thumbnailDataUrl);
-        if (pngBytes) {
-          files[`.thumbnails/${node.id}.png`] = pngBytes;
-        }
-      }
     } else if (node.kind === 'cad' && node.cadModel) {
       const path = `${getPath(node)}.cad.json`;
       files[path] = strToU8(JSON.stringify(node.cadModel));
@@ -341,17 +329,12 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
       updatedAt?: string;
       openTabIds?: string[];
       activeTabId?: string | null;
-      nodes?: Array<FsNode & { thumbnailPath?: string }>;
+      nodes?: FsNode[];
     };
 
     const nodes: Record<string, FsNode> = {};
-    const thumbPathMap = new Map<string, string>();
-    for (const rawNode of manifest.nodes ?? []) {
-      const { thumbnailPath, ...cleanNode } = rawNode;
-      nodes[cleanNode.id] = { ...cleanNode };
-      if (thumbnailPath) {
-        thumbPathMap.set(cleanNode.id, thumbnailPath);
-      }
+    for (const n of manifest.nodes ?? []) {
+      nodes[n.id] = { ...n };
     }
 
     const getPath = (node: FsNode): string => {
@@ -371,11 +354,6 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
           const parsed = parseCtFile(strFromU8(entry), node.name);
           if (parsed.ok) node.circuitData = parsed.data;
         }
-        const thumbEntry =
-          unzipped[thumbPathMap.get(node.id) ?? `.thumbnails/${node.id}.png`];
-        if (thumbEntry && thumbEntry.length > 0) {
-          node.thumbnailDataUrl = uint8ArrayToPngDataUrl(thumbEntry);
-        }
       } else if (node.kind === 'cad') {
         const entry = unzipped[`${getPath(node)}.cad.json`];
         if (entry) {
@@ -389,18 +367,17 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
       }
     }
 
-    const now = new Date().toISOString();
-    return normalizeProjectTimestamps({
+    return {
       id: manifest.id || `prj_${Date.now()}`,
       name: manifest.name || fileName.replace(/\.prj$/i, ''),
       fileName: manifest.fileName || fileName,
       version: manifest.version || '1.0',
-      createdAt: manifest.createdAt || now,
-      updatedAt: manifest.updatedAt || now,
+      createdAt: manifest.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
       nodes,
       openTabIds: manifest.openTabIds ?? [],
       activeTabId: manifest.activeTabId ?? null,
-    });
+    };
   }
 
   // Fallback: direct JSON .prj file
@@ -408,5 +385,5 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
   if (!raw || typeof raw !== 'object' || !raw.nodes) {
     throw new Error('Invalid .prj file: expected FluidSIM .prj archive or project JSON.');
   }
-  return normalizeProjectTimestamps(raw);
+  return raw;
 }

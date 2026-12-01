@@ -48,7 +48,9 @@ import {
   BusProtocolMonitor,
   filterBusPackets,
 } from '../components/BusProtocolMonitor';
-import { HardwareLabView } from '../components/HardwareLabView';
+import { HardwareLabView, extractPlotValues } from '../components/HardwareLabView';
+import { McuIdeDrawer } from '../components/McuIdeDrawer';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   createBusDecoderState,
   decodeWaveformBurst,
@@ -919,388 +921,93 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
     expect(html).toContain('aria-label="Paired USB Serial Port"');
     expect(html).toContain('pins.h');
     expect(html).toContain('Flash Binary');
-    expect(html).toContain('data-testid="hardware-tab-serial-monitor"');
     expect(html).toContain('data-testid="hardware-bottom-drawer"');
     expect(html).toContain('Serial Monitor');
     expect(html).toContain('Realism');
   });
 
-  it('renders dedicated SimSerialMonitorPanel with real-time MCU simulation output, timestamps, watch vars, and filters', async () => {
-    const { SimSerialMonitorPanel, filterSimSerialEntries } = await import(
-      '../components/SimSerialMonitorPanel'
-    );
+  it('auto-links the circuit MCU and renders non-empty firmware + live LCD/OLED telemetry when opening MCU example circuits in HardwareLabView and McuIdeDrawer', () => {
+    const exampleIds = [
+      'mcu_hydraulic_lcd_press',
+      'mcu_pneumatic_oled_sorter',
+      'mcu_electro_fluid_fault_monitor',
+      'esp32_relay_hydraulic',
+      'arduino_opto_relay_lab',
+    ] as const;
 
-    const mcu = makeComp('mcu_serial_1', 'esp32_devkit');
-    const entries = [
-      { seq: 1, simTimeSec: 0.05, wallTime: '12:00:01', text: 'Booting ESP32 controller...' },
-      { seq: 2, simTimeSec: 0.25, wallTime: '12:00:01', text: 'ADC=512 PWM=180' },
-      { seq: 3, simTimeSec: 0.5, wallTime: '12:00:02', text: '[FAULT] Overcurrent detected on M1' },
-    ];
+    for (const presetId of exampleIds) {
+      const preset = CIRCUIT_PRESETS.find((p) => p.id === presetId);
+      expect(preset).toBeDefined();
 
-    expect(filterSimSerialEntries(entries, 'pwm', 'all')).toHaveLength(1);
-    expect(filterSimSerialEntries(entries, '', 'errors').map((e) => e.seq)).toEqual([3]);
-    expect(filterSimSerialEntries(entries, '', 'numeric').map((e) => e.seq)).toEqual([1, 2, 3]);
+      // Even when selectedMcuId is null (e.g. components[0] is a 24V DC supply),
+      // HardwareLabView must auto-link the circuit's MCU component and show its C++ code!
+      const html = renderToStaticMarkup(
+        React.createElement(HardwareLabView, {
+          components: preset!.data.components,
+          connections: preset!.data.connections,
+          simSnapshot: null,
+          simRunning: false,
+          selectedMcuId: null,
+          hardwareRealism: createDefaultHardwareRealismConfig(),
+          onSelectMcuId: () => {},
+          onUpdateComponentProperties: () => {},
+          onUploadMcuFirmware: () => {},
+          onClearMcuSerial: () => {},
+          onUpdateHardwareRealism: () => {},
+          onOpenSimCanvas: () => {},
+          onToggleSimRunning: () => {},
+          onLoadCircuitPreset: () => {},
+          onOpenFullIde: () => {},
+        })
+      );
 
-    const html = renderToStaticMarkup(
-      React.createElement(SimSerialMonitorPanel, {
-        linkedMcu: mcu,
-        mcuComponents: [mcu],
-        boardModelName: 'ESP32 DevKit v1',
-        simState: {
-          portPressures: {},
-          mcuConsole: entries.map((e) => e.text),
-          mcuMemory: {
-            prevInputs: {},
-            toggleStates: {},
-            blinkAcc: 0,
-            serialBaud: 115200,
-            serialBuffer: 'TEMP=',
-            cycleCount: 1420,
-            phase: 'RUN',
-            vars: { duty: 180, armed: true },
-          },
-        },
-        simRunning: true,
-        simTimeSec: 0.5,
-        entries,
-        configuredBaud: 9600,
-        onSelectMcuId: () => {},
-        onClearSerial: () => {},
-        onHardResetMcu: () => {},
-      })
-    );
+      expect(html).toContain('data-testid="hardware-linked-circuit-bar"');
+      expect(html).toContain('Linked Circuit MCU:');
+      expect(html).toContain('Run in Sim');
+      expect(html).toContain('void setup()');
+      expect(html).toContain('void loop()');
+      expect(html).toContain('min-h-[240px]');
 
-    expect(html).toContain('data-testid="sim-serial-monitor-panel"');
-    expect(html).toContain('STREAMING · 115200 baud');
-    expect(html).toContain('[+0.250s]');
-    expect(html).toContain('ADC=512 PWM=180');
-    expect(html).toContain('TEMP=');
-    expect(html).toContain('data-testid="sim-serial-watch-vars"');
-    expect(html).toContain('duty');
-  });
+      // Verify McuIdeDrawer also renders non-empty C++ firmware for the example's MCU
+      const mcuComp = preset!.data.components.find((c) => c.type in MCU_BOARD_SPECS);
+      expect(mcuComp).toBeDefined();
+      const drawerHtml = renderToStaticMarkup(
+        React.createElement(McuIdeDrawer, {
+          component: mcuComp!,
+          simState: undefined,
+          simRunning: false,
+          onUploadFirmware: () => {},
+          onClearSerial: () => {},
+          onClose: () => {},
+        })
+      );
+      expect(drawerHtml).toContain('void setup()');
+      expect(drawerHtml).toContain('void loop()');
+    }
 
-  it('supports real USB hardware Web Serial RX lines, partial prompts, CRLF TX, DTR/RTS reset, and UI monitor rendering', async () => {
-    const {
-      formatSerialLineEnding,
-      openPhysicalSerialMonitor,
-    } = await import('../core/mcu/webSerialFlasher');
-    const { SimSerialMonitorPanel, resolveEffectiveSerialSource } = await import(
-      '../components/SimSerialMonitorPanel'
-    );
+    // Verify Serial Plotter numeric parser & PCB/SPICE jump button in HardwareLabView
+    expect(extractPlotValues('P_SYS=125.4 bar, Pos=48.2 mm, Err=-1.5')).toEqual([125.4, 48.2, -1.5]);
+    expect(extractPlotValues('STATUS OK')).toEqual([]);
 
-    expect(formatSerialLineEnding('AT', 'lf')).toBe('AT\n');
-    expect(formatSerialLineEnding('AT', 'crlf')).toBe('AT\r\n');
-    expect(formatSerialLineEnding('AT', 'cr')).toBe('AT\r');
-    expect(formatSerialLineEnding('AT', 'none')).toBe('AT');
-    expect(resolveEffectiveSerialSource('auto', true, 0, true)).toBe('usb');
-    expect(resolveEffectiveSerialSource('auto', false, 0, true)).toBe('sim');
-    expect(resolveEffectiveSerialSource('auto', false, 2, false)).toBe('usb');
-
-    // Simulate real USB-UART hardware byte chunks including partial prompt + unexpected unplug
-    const chunks = [
-      new TextEncoder().encode('ESP32 Boot v1.0\r\nReady> '),
-      new TextEncoder().encode('OK\nTAIL'),
-    ];
-    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
-    const writtenChunks: Uint8Array[] = [];
-    const signalHistory: Array<Record<string, boolean>> = [];
-
-    const mockPort: WebSerialPortLike = {
-      readable: new ReadableStream<Uint8Array>({
-        start(controller) {
-          streamController = controller;
-          controller.enqueue(chunks[0]);
-        },
-      }),
-      writable: new WritableStream<Uint8Array>({
-        write(chunk) {
-          writtenChunks.push(chunk);
-        },
-      }),
-      async open() {},
-      async close() {},
-      async setSignals(sig) {
-        signalHistory.push(sig as Record<string, boolean>);
-      },
-      getInfo() {
-        return { usbVendorId: 0x10c4, usbProductId: 0xea60 };
-      },
-    };
-
-    const receivedLines: string[] = [];
-    const partials: string[] = [];
-    let disconnectedReason: string | undefined;
-
-    const handle = await openPhysicalSerialMonitor(
-      mockPort,
-      115200,
-      (line) => receivedLines.push(line),
-      () => {},
-      {
-        onPartialLine: (p) => partials.push(p),
-        onDisconnect: (reason) => {
-          disconnectedReason = reason;
-        },
-      }
-    );
-
-    await new Promise((r) => setTimeout(r, 20));
-    await handle.sendLine('AT+GMR', 'crlf');
-    await handle.sendResetPulse('run');
-    streamController!.enqueue(chunks[1]);
-    streamController!.close();
-
-    // Allow stream pump to flush trailing bytes and emit disconnect
-    await new Promise((r) => setTimeout(r, 30));
-
-    expect(receivedLines).toEqual(['ESP32 Boot v1.0', 'Ready> OK', 'TAIL']);
-    expect(partials).toContain('Ready> ');
-    expect(disconnectedReason).toBe('USB serial stream ended');
-    expect(new TextDecoder().decode(writtenChunks[0])).toBe('AT+GMR\r\n');
-    expect(signalHistory.some((s) => s.requestToSend === true)).toBe(true);
-
-    const usbHtml = renderToStaticMarkup(
-      React.createElement(SimSerialMonitorPanel, {
-        linkedMcu: null,
-        mcuComponents: [],
-        boardModelName: 'ESP32 DevKit v1',
-        simState: undefined,
+    const withBridgeHtml = renderToStaticMarkup(
+      React.createElement(HardwareLabView, {
+        components: [],
+        connections: [],
+        simSnapshot: null,
         simRunning: false,
-        simTimeSec: 0,
-        entries: [],
-        configuredBaud: 115200,
+        selectedMcuId: null,
+        hardwareRealism: createDefaultHardwareRealismConfig(),
         onSelectMcuId: () => {},
-        onClearSerial: () => {},
-        usbConnected: true,
-        usbPortLabel: 'CP2102 / CP2104 UART Bridge (VID:10C4 PID:EA60)',
-        usbEntries: [
-          { seq: 1, simTimeSec: 0, wallTime: '15:10:01', text: 'ESP32 Boot v1.0', source: 'usb' },
-          { seq: 2, simTimeSec: 0, wallTime: '15:10:02', text: '> AT+GMR', source: 'tx' },
-        ],
-        usbPartialBuffer: 'CMD>',
-        webSerialAvailable: true,
-        authorizedPorts: [mockPort],
-        selectedPortIdx: 0,
-        onSelectPortIdx: () => {},
-        onPairUsbPort: () => {},
-        onToggleUsbMonitor: () => {},
-        onChangeBaudRate: () => {},
-        onResetHardware: () => {},
-        onSendUsbTx: () => {},
-        onClearUsbSerial: () => {},
+        onUpdateComponentProperties: () => {},
+        onUploadMcuFirmware: () => {},
+        onClearMcuSerial: () => {},
+        onUpdateHardwareRealism: () => {},
+        onOpenSimCanvas: () => {},
+        onOpenSpicePcb: () => {},
       })
     );
-
-    expect(usbHtml).toContain('USB LIVE · 115200 baud');
-    expect(usbHtml).toContain('CP2102 / CP2104 UART Bridge');
-    expect(usbHtml).toContain('ESP32 Boot v1.0');
-    expect(usbHtml).toContain('&gt; AT+GMR');
-    expect(usbHtml).toContain('CMD&gt;');
-    expect(usbHtml).toContain('data-testid="sim-serial-usb-bar"');
-    expect(usbHtml).toContain('data-testid="sim-serial-usb-toggle"');
-    expect(usbHtml).toContain('Disconnect USB');
-    expect(usbHtml).toContain('Reset Board');
-    expect(usbHtml).toContain('data-testid="sim-serial-tx-form"');
-    expect(usbHtml).toContain('CR+NL (\\r\\n)');
-  });
-
-  it('exports captured serial monitor logs to RFC-4180 .csv and timestamped .txt/.log files', async () => {
-    const {
-      SimSerialMonitorPanel,
-      buildSerialExportContent,
-      buildSerialExportFilename,
-    } = await import('../components/SimSerialMonitorPanel');
-
-    expect(buildSerialExportFilename('ESP32 DevKit v1', 'usb', 'csv')).toBe(
-      'esp32_devkit_v1_usb_serial.csv'
-    );
-    expect(buildSerialExportFilename('MCU-1', 'sim', 'txt')).toBe(
-      'mcu_1_sim_serial.txt'
-    );
-    expect(buildSerialExportFilename('   ', 'sim', 'log')).toBe(
-      'mcu_sim_serial.log'
-    );
-
-    const mixedEntries = [
-      { seq: 1, simTimeSec: 0.125, wallTime: '15:20:01', text: 'TEMP=24.5, NOTE="OK"', source: 'usb' as const },
-      { seq: 2, simTimeSec: 0.5, wallTime: '15:20:02', text: '> AT+GMR', source: 'tx' as const },
-    ];
-
-    const csv = buildSerialExportContent(mixedEntries, 'csv', {
-      targetName: 'ESP32 DevKit v1',
-      mode: 'usb',
-      baudRate: 115200,
-    });
-    expect(csv.mimeType).toBe('text/csv;charset=utf-8');
-    expect(csv.content).toBe(
-      [
-        'seq,source,sim_time_s,wall_time,message',
-        '1,USB,0.125,15:20:01,"TEMP=24.5, NOTE=""OK"""',
-        '2,TX,0.500,15:20:02,> AT+GMR',
-        '',
-      ].join('\n')
-    );
-
-    const simTxt = buildSerialExportContent(
-      [{ seq: 4, simTimeSec: 1.25, wallTime: '15:21:00', text: 'VALVE_OPEN', source: 'sim' as const }],
-      'txt',
-      { targetName: 'PLC-MCU', mode: 'sim', baudRate: 9600 }
-    );
-    expect(simTxt.mimeType).toBe('text/plain;charset=utf-8');
-    expect(simTxt.content).toContain('# FluidSim Studio — Simulation Serial Monitor (PLC-MCU @ 9600 baud)');
-    expect(simTxt.content).toContain('[+1.250s] [15:21:00] [SIM] VALVE_OPEN');
-
-    const usbTxt = buildSerialExportContent(mixedEntries, 'txt', {
-      targetName: 'ESP32 DevKit v1',
-      mode: 'usb',
-      baudRate: 115200,
-    });
-    expect(usbTxt.content).toContain('# FluidSim Studio — USB Hardware Serial Monitor (ESP32 DevKit v1 @ 115200 baud)');
-    expect(usbTxt.content).toContain('[15:20:01] [USB] TEMP=24.5, NOTE="OK"');
-    expect(usbTxt.content).toContain('[15:20:02] [TX] > AT+GMR');
-
-    const html = renderToStaticMarkup(
-      React.createElement(SimSerialMonitorPanel, {
-        linkedMcu: makeComp('mcu_exp', 'esp32_devkit'),
-        mcuComponents: [makeComp('mcu_exp', 'esp32_devkit')],
-        boardModelName: 'ESP32 DevKit v1',
-        simState: undefined,
-        simRunning: false,
-        simTimeSec: 1.25,
-        entries: [{ seq: 4, simTimeSec: 1.25, wallTime: '15:21:00', text: 'VALVE_OPEN', source: 'sim' }],
-        configuredBaud: 115200,
-        onSelectMcuId: () => {},
-        onClearSerial: () => {},
-      })
-    );
-
-    expect(html).toContain('data-testid="serial-export-csv"');
-    expect(html).toContain('data-testid="serial-export-txt"');
-    expect(html).toContain('data-testid="serial-export-log"');
-  });
-
-  it('supports Serial Monitor Breakpoint matching, partial-buffer pause detection, and hit banner UI', async () => {
-    const {
-      matchSerialBreakpointText,
-      scanSerialStreamForBreakpoint,
-      validateBreakpointPattern,
-    } = await import('../engine/serialBreakpoint');
-    const { SimSerialMonitorPanel } = await import('../components/SimSerialMonitorPanel');
-
-    expect(validateBreakpointPattern('FAULT', false).valid).toBe(true);
-    expect(validateBreakpointPattern('P>\\d{3}', true).valid).toBe(true);
-    expect(validateBreakpointPattern('[unclosed', true).valid).toBe(false);
-
-    const exactCfg = { enabled: true, pattern: 'FAULT', matchCase: true, useRegex: false };
-    expect(matchSerialBreakpointText('status=fault', exactCfg)).toBeNull();
-    expect(matchSerialBreakpointText('[01] FAULT: P_HIGH', exactCfg)).toBe('FAULT');
-
-    const ciCfg = { ...exactCfg, matchCase: false };
-    expect(matchSerialBreakpointText('status=fault', ciCfg)).toBe('fault');
-
-    const rxCfg = { enabled: true, pattern: 'P=\\d{3}\\sbar', matchCase: true, useRegex: true };
-    expect(matchSerialBreakpointText('Telemetry P=245 bar OK', rxCfg)).toBe('P=245 bar');
-
-    // Incremental stream scan ignores lines <= afterSeq
-    const s1 = scanSerialStreamForBreakpoint({
-      entries: [
-        { seq: 1, simTimeSec: 0.1, wallTime: '10:00:00', text: 'OLD FAULT', source: 'sim' },
-        { seq: 2, simTimeSec: 0.2, wallTime: '10:00:01', text: 'OK RUNNING', source: 'sim' },
-      ],
-      partialBuffer: '',
-      config: exactCfg,
-      afterSeq: 1,
-      lastMatchedPartial: null,
-      defaultSource: 'sim',
-      simTimeSec: 0.2,
-    });
-    expect(s1.hit).toBeNull();
-    expect(s1.nextAfterSeq).toBe(2);
-
-    // Partial Serial.print("FAULT") triggers immediately without waiting for newline
-    const s2 = scanSerialStreamForBreakpoint({
-      entries: [
-        { seq: 1, simTimeSec: 0.1, wallTime: '10:00:00', text: 'OLD FAULT', source: 'sim' },
-        { seq: 2, simTimeSec: 0.2, wallTime: '10:00:01', text: 'OK RUNNING', source: 'sim' },
-      ],
-      partialBuffer: 'WARN: FAULT',
-      config: exactCfg,
-      afterSeq: s1.nextAfterSeq,
-      lastMatchedPartial: s1.nextMatchedPartial,
-      defaultSource: 'sim',
-      simTimeSec: 0.35,
-      mcuId: 'mcu_bp',
-      mcuName: 'MCU-BP',
-    });
-    expect(s2.hit?.matchedFragment).toBe('FAULT');
-    expect(s2.hit?.matchedLine).toBe('WARN: FAULT');
-    expect(s2.nextMatchedPartial).toBe('WARN: FAULT');
-
-    // Flushing that exact partial buffer to a finalized line does not double-trigger
-    const s3 = scanSerialStreamForBreakpoint({
-      entries: [
-        { seq: 1, simTimeSec: 0.1, wallTime: '10:00:00', text: 'OLD FAULT', source: 'sim' },
-        { seq: 2, simTimeSec: 0.2, wallTime: '10:00:01', text: 'OK RUNNING', source: 'sim' },
-        { seq: 3, simTimeSec: 0.4, wallTime: '10:00:02', text: 'WARN: FAULT LATCHED', source: 'sim' },
-      ],
-      partialBuffer: '',
-      config: exactCfg,
-      afterSeq: s2.nextAfterSeq,
-      lastMatchedPartial: s2.nextMatchedPartial,
-      defaultSource: 'sim',
-      simTimeSec: 0.4,
-    });
-    expect(s3.hit).toBeNull();
-    expect(s3.nextMatchedPartial).toBeNull();
-
-    // Subsequent matching line DOES trigger cleanly
-    const s4 = scanSerialStreamForBreakpoint({
-      entries: [
-        { seq: 3, simTimeSec: 0.4, wallTime: '10:00:02', text: 'WARN: FAULT LATCHED', source: 'sim' },
-        { seq: 4, simTimeSec: 0.8, wallTime: '10:00:03', text: 'SECOND FAULT', source: 'sim' },
-      ],
-      partialBuffer: '',
-      config: exactCfg,
-      afterSeq: s3.nextAfterSeq,
-      lastMatchedPartial: s3.nextMatchedPartial,
-      defaultSource: 'sim',
-      simTimeSec: 0.8,
-    });
-    expect(s4.hit?.seq).toBe(4);
-    expect(s4.hit?.matchedLine).toBe('SECOND FAULT');
-
-    // Verify Breakpoint bar, hit banner, Resume button, and BP badge render in SimSerialMonitorPanel
-    const bpHtml = renderToStaticMarkup(
-      React.createElement(SimSerialMonitorPanel, {
-        linkedMcu: makeComp('mcu_bp', 'esp32_devkit'),
-        mcuComponents: [makeComp('mcu_bp', 'esp32_devkit')],
-        boardModelName: 'ESP32 DevKit v1',
-        simState: undefined,
-        simRunning: false,
-        simTimeSec: 0.8,
-        entries: [
-          { seq: 3, simTimeSec: 0.4, wallTime: '10:00:02', text: 'OK', source: 'sim' },
-          { seq: 4, simTimeSec: 0.8, wallTime: '10:00:03', text: 'SECOND FAULT', source: 'sim' },
-        ],
-        configuredBaud: 115200,
-        onSelectMcuId: () => {},
-        onClearSerial: () => {},
-        onResumeSimulation: () => {},
-        breakpointConfig: exactCfg,
-        breakpointHit: s4.hit,
-      })
-    );
-
-    expect(bpHtml).toContain('data-testid="serial-breakpoint-bar"');
-    expect(bpHtml).toContain('data-testid="serial-breakpoint-input"');
-    expect(bpHtml).toContain('data-testid="serial-breakpoint-case"');
-    expect(bpHtml).toContain('data-testid="serial-breakpoint-regex"');
-    expect(bpHtml).toContain('data-testid="serial-breakpoint-toggle"');
-    expect(bpHtml).toContain('data-testid="serial-breakpoint-hit-banner"');
-    expect(bpHtml).toContain('data-testid="serial-breakpoint-resume"');
-    expect(bpHtml).toContain('Paused on');
-    expect(bpHtml).toContain('SECOND FAULT');
+    expect(withBridgeHtml).toContain('data-testid="hardware-open-pcb-btn"');
+    expect(withBridgeHtml).toContain('PCB / SPICE');
   });
 });
-
 

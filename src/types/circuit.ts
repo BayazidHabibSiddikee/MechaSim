@@ -41,29 +41,6 @@ export interface CircuitComponent {
   height: number;
   rotation: number; // 0 | 90 | 180 | 270
   properties: Record<string, number | string | boolean>;
-  /** Optional persistent bound-group identifier linking multiple components into a movable container */
-  groupId?: string;
-  /** Optional display label for the bound component group container */
-  groupName?: string;
-}
-
-export interface ComponentGroupContainer {
-  id: string;
-  name: string;
-  compIds: string[];
-  /** Container frame top-left X coordinate in world/scene units */
-  x: number;
-  /** Container frame top-left Y coordinate in world/scene units (includes header bar) */
-  y: number;
-  width: number;
-  height: number;
-  /** Tight world-space bounds of the member components inside this container */
-  contentBounds: {
-    minX: number;
-    minY: number;
-    maxX: number;
-    maxY: number;
-  };
 }
 
 export interface CircuitConnection {
@@ -85,6 +62,8 @@ export interface CircuitConnection {
   length_m?: number;
   /** Optional user-defined #RRGGBB wire color for schematic organization */
   color?: string;
+  /** Optional rendering z-index layer order for overlapping wires */
+  zIndex?: number;
 }
 
 export interface WireSegmentRef {

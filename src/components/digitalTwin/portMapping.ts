@@ -859,6 +859,45 @@ function buildDirectionalValvePorts(comp: CircuitComponent): ComponentPortMap3D 
     );
   });
 
+  const leftPorts = catalogPorts.filter((p) => p.side === 'left');
+  const rightPorts = catalogPorts.filter((p) => p.side === 'right');
+  const pilotFitLen = 0.105 * dims.sizeScale;
+  const pilotFitRad = Math.max(0.032, 0.038 * dims.sizeScale);
+
+  leftPorts.forEach((pd, idx) => {
+    const frac = pd.offset ?? (leftPorts.length === 1 ? 0.5 : (idx + 1) / (leftPorts.length + 1));
+    const pz = (frac - 0.5) * (dims.bodyD * 0.6);
+    const py = dims.subplateH + dims.bodyH * 0.5;
+    list.push(
+      makePortSpec(
+        pd.label,
+        'left',
+        new THREE.Vector3(-dims.bodyW / 2, py, pz),
+        new THREE.Vector3(-1, 0, 0),
+        pilotFitLen,
+        pilotFitRad,
+        'pilot_port'
+      )
+    );
+  });
+
+  rightPorts.forEach((pd, idx) => {
+    const frac = pd.offset ?? (rightPorts.length === 1 ? 0.5 : (idx + 1) / (rightPorts.length + 1));
+    const pz = (frac - 0.5) * (dims.bodyD * 0.6);
+    const py = dims.subplateH + dims.bodyH * 0.5;
+    list.push(
+      makePortSpec(
+        pd.label,
+        'right',
+        new THREE.Vector3(dims.bodyW / 2, py, pz),
+        new THREE.Vector3(1, 0, 0),
+        pilotFitLen,
+        pilotFitRad,
+        'pilot_port'
+      )
+    );
+  });
+
   return finalizePortMap(comp.type, list, {
     pos: new THREE.Vector3(0, dims.subplateH + dims.bodyH + fitLen, 0),
     dir: new THREE.Vector3(0, 1, 0),
@@ -1199,11 +1238,24 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   pneu_cylinder_double: (c) => buildCylinderPorts(c, 'B', true),
   air_motor: buildMotorPorts,
   valve_3_2_unloaded: buildDirectionalValvePorts,
+  pneu_roller_valve_3_2: buildDirectionalValvePorts,
+  pneu_5_2_air_pilot: buildDirectionalValvePorts,
   shuttle_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
   two_pressure_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
   quick_exhaust: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
   time_delay_valve_nc: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z'] }),
   time_delay_valve_no: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z'] }),
+  time_delay_valve_off_nc: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z'] }),
+  pneu_timer: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z'] }),
+  pneu_preset_counter: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z', 'Y'] }),
+  hyd_timer: (c) => buildInlineManifoldPorts(c, { isPneumatic: false, pilotLabels: ['X'] }),
+  hyd_counter: (c) => buildInlineManifoldPorts(c, { isPneumatic: false, pilotLabels: ['X', 'Y'] }),
+  pneu_pulse_generator: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z'] }),
+  pneu_sequence_valve: (c) => buildInlineManifoldPorts(c, { isPneumatic: true, pilotLabels: ['Z'] }),
+  pneu_air_reservoir: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
+  pneu_pressure_regulator: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
+  pneu_manifold: (c) => buildInlineManifoldPorts(c, { isPneumatic: true }),
+  pneu_indicator: (c) => buildGaugePorts(c, false),
 
   // ---- ELECTRICAL COMPONENTS ----
   dc_supply: buildDinModulePorts,

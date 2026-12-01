@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AudioWaveform,
+  BarChart3,
   Copy,
   Cpu,
   FileCode2,
   Flame,
-  Group,
   ImageDown,
   Layers,
   Loader2,
@@ -18,17 +19,16 @@ import {
   SlidersHorizontal,
   Tag,
   Trash2,
-  Ungroup,
   X,
   Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { isGraphCapableComponent } from './VirtualInstrumentModal';
 import { exportSvgElementToPng } from '../utils/exportPng';
 import {
   CircuitComponent,
   CircuitConnection,
-  ComponentGroupContainer,
   GridSizePx,
   Point,
   ScopeProbeMarker,
@@ -40,14 +40,6 @@ import {
   WireSegmentRef,
   WorldPort,
 } from '../types/circuit';
-import {
-  GROUP_HEADER_HEIGHT,
-  canGroupSelection,
-  collectComponentGroups,
-  expandGroupMemberIds,
-  getGroupMembersForComponent,
-  hasGroupedSelection,
-} from '../utils/componentGroups';
 import {
   ComponentGeometry,
   GroupHandleDir,
@@ -62,9 +54,11 @@ import {
   scaleComponentGroup,
 } from '../utils/marqueeSelection';
 import {
+  GAUGE_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
   LIMIT_SWITCH_TYPES,
   MCU_TYPES,
+  METER_TYPES,
   SENSOR_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
@@ -89,7 +83,14 @@ import {
   snapPointToGrid,
 } from '../utils/wireRouter';
 import {
+  SIGNAL_TRACE_HALO_COLOR,
+  SIGNAL_TRACE_PATH_COLOR,
+  SIGNAL_TRACE_PULSE_COLOR,
+  SIGNAL_TRACE_SEED_COLOR,
+  computeConnectedPortSignalNodes,
   computeConnectionVisualProfile,
+  computeContinuousSignalTrace,
+  computePolylineFlowMarkers,
   getPolylineMidpoint,
 } from '../utils/wireVisuals';
 import {
@@ -106,7 +107,6 @@ import {
   evaluateConnectionHeatStress,
 } from '../utils/heatMap';
 import { HeatMapLegendOverlay } from './HeatMapLegendOverlay';
-import { collectPinTelemetryBadges } from '../utils/pinTelemetryOverlay';
 
 interface CircuitCanvasProps {
   components: CircuitComponent[];
@@ -126,7 +126,6 @@ interface CircuitCanvasProps {
   gridSize?: GridSizePx;
   snapToGrid?: boolean;
   showPinLabels?: boolean;
-  showPinTelemetry?: boolean;
   circuitName?: string;
   svgRef: React.RefObject<SVGSVGElement | null>;
   onExportPng?: () => void | Promise<void>;
@@ -137,9 +136,9 @@ interface CircuitCanvasProps {
   onGridSizeChange?: (size: GridSizePx) => void;
   onToggleSnapToGrid?: () => void;
   onTogglePinLabels?: () => void;
-  onTogglePinTelemetry?: () => void;
   onOpenPlcEditor?: (compId: string) => void;
   onOpenMcuIde?: (compId: string) => void;
+  onOpenInstrumentGraph?: (compId: string, target?: 'scope' | 'fft' | 'graph' | 'panel') => void;
   onPanChange: (pan: Point) => void;
   onCursorMove: (pt: Point) => void;
   onSelectComp: (id: string | null) => void;
@@ -184,12 +183,14 @@ interface CircuitCanvasProps {
   onDeleteConn: (id: string) => void;
   onDeleteConns?: (ids: string[]) => void;
   onDeleteSelection?: (compIds: string[], connIds: string[]) => void;
+  onUpdateConnectionZIndex?: (
+    connId: string,
+    target: number | 'front' | 'back' | 'forward' | 'backward' | undefined
+  ) => void;
   onRotateComp?: (id: string, deltaDeg?: number) => void;
   onRotateComps?: (ids: string[], deltaDeg?: number) => void;
   onDuplicateComp?: (id: string) => void;
   onDuplicateSelection?: (compIds: string[], connIds?: string[]) => void;
-  onGroupComps?: (ids: string[], name?: string) => void;
-  onUngroupComps?: (ids: string[]) => void;
   onToggleActuation: (id: string) => void;
   onUpdateField?: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
   onUpdateProperty?: (compId: string, key: string, value: number | string | boolean) => void;
@@ -215,9 +216,17 @@ interface CircuitCanvasProps {
   validationResults?: ValidationResult[];
   externalDragSymbol?: {
     symbolId: string;
+    baseType?: string;
+    label?: string;
     clientX: number;
     clientY: number;
     properties?: Record<string, number | string | boolean>;
+  } | null;
+  activeSymbolOverride?: {
+    symbolId: string;
+    baseType: string;
+    name: string;
+    properties: Record<string, number | string | boolean>;
   } | null;
 }
 
@@ -250,7 +259,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   gridSize = 20,
   snapToGrid = true,
   showPinLabels = true,
-  showPinTelemetry,
   circuitName = 'circuit',
   svgRef,
   onExportPng,
@@ -261,9 +269,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onGridSizeChange,
   onToggleSnapToGrid,
   onTogglePinLabels,
-  onTogglePinTelemetry,
   onOpenPlcEditor,
   onOpenMcuIde,
+  onOpenInstrumentGraph,
   onPanChange,
   onCursorMove,
   onSelectComp,
@@ -288,12 +296,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onDeleteConn,
   onDeleteConns,
   onDeleteSelection,
+  onUpdateConnectionZIndex,
   onRotateComp,
   onRotateComps,
   onDuplicateComp,
   onDuplicateSelection,
-  onGroupComps,
-  onUngroupComps,
   onToggleActuation,
   onUpdateField,
   onUpdateProperty,
@@ -312,6 +319,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onChangeHeatMapFocus,
   validationResults = [],
   externalDragSymbol = null,
+  activeSymbolOverride = null,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [exportingPng, setExportingPng] = useState(false);
@@ -320,16 +328,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const [heatTierFilter, setHeatTierFilter] = useState<HeatSeverity | null>(null);
   const [hoveredHeatCompId, setHoveredHeatCompId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<string | null>(null);
-  const [hoveredGroupId, setHoveredGroupId] = useState<string | null>(null);
-  const [localShowPinTelemetry, setLocalShowPinTelemetry] = useState(true);
-  const effectiveShowPinTelemetry = showPinTelemetry ?? localShowPinTelemetry;
-  const handleTogglePinTelemetryClick = useCallback(() => {
-    if (onTogglePinTelemetry) {
-      onTogglePinTelemetry();
-    } else {
-      setLocalShowPinTelemetry((v) => !v);
-    }
-  }, [onTogglePinTelemetry]);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -1343,11 +1341,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       setMarqueeRect(null);
       const box = normalizeMarqueeBox(m.start, m.current);
       if (box.maxX - box.minX > 4 || box.maxY - box.minY > 4) {
-        const rawHit = computeMarqueeSelection(box, components, connections);
-        const hit = {
-          ...rawHit,
-          compIds: expandGroupMemberIds(components, rawHit.compIds),
-        };
+        const hit = computeMarqueeSelection(box, components, connections);
         if (m.additive) {
           const merged = mergeMarqueeSelection(
             activeCompIds,
@@ -1355,11 +1349,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             selectedWireSegments,
             hit
           );
-          applySelection(
-            expandGroupMemberIds(components, merged.compIds),
-            merged.connIds,
-            merged.wireSegments
-          );
+          applySelection(merged.compIds, merged.connIds, merged.wireSegments);
         } else {
           applySelection(hit.compIds, hit.connIds, hit.wireSegments);
         }
@@ -1553,24 +1543,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     }
 
     if (activeTool === 'select') {
-      const targetCompIds = e.altKey
-        ? [comp.id]
-        : getGroupMembersForComponent(components, comp.id);
-      const targetSet = new Set(targetCompIds);
-      const allTargetInMulti =
-        targetCompIds.length > 0 && targetCompIds.every((id) => activeCompIds.includes(id));
-
+      const alreadyInMulti = activeCompIds.includes(comp.id);
       let nextActiveCompIds: string[];
       if (e.shiftKey) {
-        nextActiveCompIds = allTargetInMulti
-          ? activeCompIds.filter((id) => !targetSet.has(id))
-          : expandGroupMemberIds(components, [...activeCompIds, ...targetCompIds]);
+        nextActiveCompIds = alreadyInMulti
+          ? activeCompIds.filter((id) => id !== comp.id)
+          : [...activeCompIds, comp.id];
         applySelection(nextActiveCompIds, activeConnIds, selectedWireSegments);
-      } else if (allTargetInMulti && (activeCompIds.length > 1 || activeConnIds.length > 0)) {
-        nextActiveCompIds = expandGroupMemberIds(components, activeCompIds);
+      } else if (alreadyInMulti && (activeCompIds.length > 1 || activeConnIds.length > 0)) {
+        nextActiveCompIds = activeCompIds;
       } else {
-        nextActiveCompIds = targetCompIds;
-        applySelection(targetCompIds, [], []);
+        nextActiveCompIds = [comp.id];
+        applySelection([comp.id], [], []);
       }
 
       if (nextActiveCompIds.length === 0) return;
@@ -1595,62 +1579,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     }
   };
 
-  const handleGroupContainerPointerDown = (
-    e: React.PointerEvent,
-    group: ComponentGroupContainer
-  ) => {
-    setContextMenu(null);
-    if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
-    if (activeTool !== 'select' || wireSession) return;
-    e.stopPropagation();
-
-    const groupSet = new Set(group.compIds);
-    const allGroupSelected =
-      group.compIds.length > 0 && group.compIds.every((id) => activeCompIds.includes(id));
-
-    let nextActiveCompIds: string[];
-    if (e.shiftKey) {
-      nextActiveCompIds = allGroupSelected
-        ? activeCompIds.filter((id) => !groupSet.has(id))
-        : expandGroupMemberIds(components, [...activeCompIds, ...group.compIds]);
-      applySelection(nextActiveCompIds, activeConnIds, selectedWireSegments);
-    } else if (
-      allGroupSelected &&
-      (activeCompIds.length > group.compIds.length || activeConnIds.length > 0)
-    ) {
-      nextActiveCompIds = expandGroupMemberIds(components, activeCompIds);
-    } else {
-      nextActiveCompIds = [...group.compIds];
-      applySelection(nextActiveCompIds, [], []);
-    }
-
-    if (nextActiveCompIds.length === 0) return;
-
-    const scenePt = clientToScene(e.clientX, e.clientY);
-    const origPositions: Record<string, Point> = {};
-    const lastPositions: Record<string, Point> = {};
-    for (const id of nextActiveCompIds) {
-      const target = components.find((c) => c.id === id);
-      if (target) {
-        origPositions[id] = { x: target.x, y: target.y };
-        lastPositions[id] = { x: target.x, y: target.y };
-      }
-    }
-    dragStateRef.current = {
-      active: true,
-      startScene: scenePt,
-      origPositions,
-      lastPositions,
-      moved: false,
-    };
-  };
-
   const handleComponentDoubleClick = (e: React.MouseEvent, comp: CircuitComponent) => {
     e.stopPropagation();
     if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
       onOpenMcuIde(comp.id);
     } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
       onOpenPlcEditor(comp.id);
+    } else if (isGraphCapableComponent(comp.type) && onOpenInstrumentGraph) {
+      onOpenInstrumentGraph(comp.id, 'panel');
+    } else if (
+      (METER_TYPES.has(comp.type) || GAUGE_TYPES.has(comp.type) || comp.type === 'flow_meter') &&
+      onOpenInstrumentGraph
+    ) {
+      onOpenInstrumentGraph(comp.id);
     } else if (isActuatable(comp.type)) {
       onToggleActuation(comp.id);
     }
@@ -1831,47 +1772,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       }
       if (wireSession) return;
       const inCurrentSelection = activeCompIds.includes(comp.id);
-      const groupMembers = getGroupMembersForComponent(components, comp.id);
       const targetCompIds =
-        inCurrentSelection && activeCompIds.length > 0
-          ? expandGroupMemberIds(components, activeCompIds)
-          : groupMembers;
+        inCurrentSelection && activeCompIds.length > 0 ? activeCompIds : [comp.id];
       const targetConnIds = inCurrentSelection ? activeConnIds : [];
       if (!inCurrentSelection) {
-        applySelection(groupMembers, [], []);
+        applySelection([comp.id], [], []);
       }
       openContextMenuAt(e.clientX, e.clientY, targetCompIds, targetConnIds, comp.id);
     },
-    [wireSession, activeCompIds, activeConnIds, components, applySelection, openContextMenuAt]
-  );
-
-  const handleGroupContainerContextMenu = useCallback(
-    (e: React.MouseEvent, group: ComponentGroupContainer) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (rightPanMovedRef.current) {
-        rightPanMovedRef.current = false;
-        return;
-      }
-      if (wireSession) return;
-      const allSelected =
-        group.compIds.length > 0 && group.compIds.every((id) => activeCompIds.includes(id));
-      const targetCompIds = allSelected
-        ? expandGroupMemberIds(components, activeCompIds)
-        : [...group.compIds];
-      const targetConnIds = allSelected ? activeConnIds : [];
-      if (!allSelected) {
-        applySelection(group.compIds, [], []);
-      }
-      openContextMenuAt(
-        e.clientX,
-        e.clientY,
-        targetCompIds,
-        targetConnIds,
-        group.compIds[0] ?? null
-      );
-    },
-    [wireSession, activeCompIds, activeConnIds, components, applySelection, openContextMenuAt]
+    [wireSession, activeCompIds, activeConnIds, applySelection, openContextMenuAt]
   );
 
   const handleWireContextMenu = useCallback(
@@ -2150,18 +2059,23 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const activeCompSet = useMemo(() => new Set(activeCompIds), [activeCompIds]);
   const activeConnSet = useMemo(() => new Set(activeConnIds), [activeConnIds]);
 
-  const componentGroups = useMemo(
-    () => collectComponentGroups(components),
-    [components]
-  );
+  const signalTrace = useMemo(() => {
+    const seeds =
+      activeConnIds.length > 0 ? activeConnIds : selectedConnId ? [selectedConnId] : [];
+    return computeContinuousSignalTrace(seeds, connections, components);
+  }, [activeConnIds, selectedConnId, connections, components]);
 
-  const pinTelemetryBadges = useMemo(() => {
-    if (!simRunning || !simSnapshot || !effectiveShowPinTelemetry) return [];
-    return collectPinTelemetryBadges(components, connections, simSnapshot, {
-      showPinLabels,
-      hoveredPortKey: hoverPort ? `${hoverPort.compId}::${hoverPort.key}` : null,
-    });
-  }, [simRunning, simSnapshot, effectiveShowPinTelemetry, components, connections, showPinLabels, hoverPort]);
+  const connectedPortNodes = useMemo(
+    () =>
+      computeConnectedPortSignalNodes(
+        components,
+        connections,
+        simSnapshot,
+        signalTrace,
+        simMode
+      ),
+    [components, connections, simSnapshot, signalTrace, simMode]
+  );
 
   const selectedGroupComps = useMemo(() => {
     if (activeCompIds.length <= 1 || marqueePreview) return [];
@@ -2203,11 +2117,29 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const activeGhostCursor = isPointerDraggingOver
     ? externalDragScenePt
     : html5DragCursor ?? (activeTool === 'place' ? ghostCursor : null);
-  const ghostDef = activeGhostSymbolId ? SYMBOL_MAP[activeGhostSymbolId] : null;
+  const resolvedGhostType = isPointerDraggingOver
+    ? (externalDragSymbol?.baseType ?? activeGhostSymbolId)
+    : activeGhostSymbolId &&
+        activeSymbolOverride &&
+        activeSymbolOverride.symbolId === activeGhostSymbolId
+      ? activeSymbolOverride.baseType
+      : activeGhostSymbolId;
+  const ghostDef = resolvedGhostType ? SYMBOL_MAP[resolvedGhostType] : null;
   const [ghostW, ghostH] = ghostDef?.defaultSize ?? [80, 60];
   const ghostProps = isPointerDraggingOver
     ? { ...(ghostDef?.defaults ?? {}), ...(externalDragSymbol?.properties ?? {}) }
-    : ghostDef?.defaults;
+    : activeGhostSymbolId &&
+        activeSymbolOverride &&
+        activeSymbolOverride.symbolId === activeGhostSymbolId
+      ? { ...(ghostDef?.defaults ?? {}), ...activeSymbolOverride.properties }
+      : ghostDef?.defaults;
+  const ghostLabel = isPointerDraggingOver
+    ? (externalDragSymbol?.label ?? ghostDef?.shortName)
+    : activeGhostSymbolId &&
+        activeSymbolOverride &&
+        activeSymbolOverride.symbolId === activeGhostSymbolId
+      ? activeSymbolOverride.name
+      : ghostDef?.shortName;
 
   return (
     <div
@@ -2306,140 +2238,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             );
           })()}
 
-          {/* 0b. Bound Component Group Containers (Movable Entities) */}
-          {componentGroups.map((group) => {
-            const allSelected =
-              group.compIds.length > 0 && group.compIds.every((id) => activeCompSet.has(id));
-            const anySelected = group.compIds.some((id) => activeCompSet.has(id));
-            const isHovered = hoveredGroupId === group.id;
-            const showUngroupChip =
-              Boolean(onUngroupComps) && activeTool === 'select' && !wireSession && (allSelected || isHovered);
-            const chipW = 58;
-            const chipX = group.x + group.width - chipW - 6;
-            const chipY = group.y + 4;
-            return (
-              <g
-                key={group.id}
-                data-testid={`component-group-${group.id}`}
-                data-group-x={Math.round(group.x)}
-                data-group-y={Math.round(group.y)}
-                onMouseEnter={() => setHoveredGroupId(group.id)}
-                onMouseLeave={() => setHoveredGroupId((cur) => (cur === group.id ? null : cur))}
-                onPointerDown={(e) => handleGroupContainerPointerDown(e, group)}
-                onContextMenu={(e) => handleGroupContainerContextMenu(e, group)}
-                className={activeTool === 'select' && !wireSession ? 'cursor-move' : undefined}
-              >
-                <rect
-                  data-testid={`component-group-frame-${group.id}`}
-                  x={group.x}
-                  y={group.y}
-                  width={group.width}
-                  height={group.height}
-                  rx={8}
-                  fill={
-                    allSelected
-                      ? 'rgba(2, 132, 199, 0.08)'
-                      : anySelected || isHovered
-                        ? 'rgba(14, 165, 233, 0.055)'
-                        : 'rgba(148, 163, 184, 0.05)'
-                  }
-                  stroke={
-                    allSelected
-                      ? '#0284C7'
-                      : anySelected || isHovered
-                        ? '#38BDF8'
-                        : '#94A3B8'
-                  }
-                  strokeWidth={allSelected ? 1.8 : 1.25}
-                  strokeDasharray={allSelected ? undefined : '6 3'}
-                />
-                <rect
-                  x={group.x + 1}
-                  y={group.y + 1}
-                  width={Math.max(0, group.width - 2)}
-                  height={GROUP_HEADER_HEIGHT - 1}
-                  rx={7}
-                  fill={
-                    allSelected
-                      ? 'rgba(2, 132, 199, 0.16)'
-                      : isHovered
-                        ? 'rgba(224, 242, 254, 0.92)'
-                        : 'rgba(226, 232, 240, 0.85)'
-                  }
-                />
-                <line
-                  x1={group.x}
-                  y1={group.y + GROUP_HEADER_HEIGHT}
-                  x2={group.x + group.width}
-                  y2={group.y + GROUP_HEADER_HEIGHT}
-                  stroke={allSelected ? '#0284C7' : isHovered ? '#7DD3FC' : '#CBD5E1'}
-                  strokeWidth={1}
-                />
-                <text
-                  x={group.x + 10}
-                  y={group.y + 15.5}
-                  fontSize={10.5}
-                  fontWeight={700}
-                  fontFamily="IBM Plex Sans, system-ui, sans-serif"
-                  fill={allSelected ? '#0369A1' : '#334155'}
-                  pointerEvents="none"
-                >
-                  {group.name}
-                  <tspan
-                    fontSize={9.5}
-                    fontWeight={500}
-                    fontFamily="IBM Plex Mono, monospace"
-                    fill={allSelected ? '#0284C7' : '#64748B'}
-                  >
-                    {` · ${group.compIds.length} parts · (${Math.round(group.x)}, ${Math.round(group.y)})`}
-                  </tspan>
-                </text>
-                {showUngroupChip && (
-                  <g
-                    data-testid={`component-group-ungroup-${group.id}`}
-                    className="cursor-pointer"
-                    onPointerDown={(e) => e.stopPropagation()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUngroupComps?.(group.compIds);
-                    }}
-                  >
-                    <title>Ungroup components (Ctrl+Shift+G)</title>
-                    <rect
-                      x={chipX}
-                      y={chipY}
-                      width={chipW}
-                      height={GROUP_HEADER_HEIGHT - 8}
-                      rx={4}
-                      fill="#FFFFFF"
-                      stroke="#94A3B8"
-                      strokeWidth={0.9}
-                    />
-                    <text
-                      x={chipX + chipW / 2}
-                      y={chipY + 11}
-                      textAnchor="middle"
-                      fontSize={9}
-                      fontWeight={600}
-                      fontFamily="IBM Plex Sans, system-ui, sans-serif"
-                      fill="#334155"
-                    >
-                      Ungroup
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
-
           {/* 1. Connections / Wires (Obstacle-Avoided + Semicircular Jump-Over Bridge Arcs + Dynamic State/Intensity Visuals) */}
-          {connections.map((conn) => {
+          {[...connections]
+            .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
+            .map((conn) => {
             if (conn.points.length < 2) return null;
             const d =
               wireTopology.pathByConnId[conn.id] ||
               conn.points.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
             const isSel = conn.id === selectedConnId || activeConnSet.has(conn.id);
             const isMarqueeConn = marqueePreviewConnSet.has(conn.id);
+            const isTraceSeed = signalTrace.seedConnIds.has(conn.id);
+            const isTraced = signalTrace.tracedConnIds.has(conn.id);
             const highlightedSegs = highlightedSegsByConnId[conn.id];
             const isHovered = hoveredConnId === conn.id;
             const cState = simSnapshot?.connectionStates[conn.id];
@@ -2454,49 +2264,48 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const heatConn = heatMapEnabled ? heatAnalysis.connMap[conn.id] : undefined;
             const tierMatchesConn = !heatTierFilter || heatConn?.severity === heatTierFilter;
             const useHeatStroke = Boolean(
-              heatConn && heatConn.score >= 0.18 && tierMatchesConn && !isFault && !isSel && !isMarqueeConn
+              heatConn && heatConn.score >= 0.18 && tierMatchesConn && !isFault && !isSel && !isMarqueeConn && !isTraced
             );
-            const activeStrokeColor = useHeatStroke ? heatConn!.color : visual.baseStroke;
-            const activeHaloColor = useHeatStroke ? heatConn!.color : visual.haloStroke;
+            const activeStrokeColor = useHeatStroke
+              ? heatConn!.color
+              : isTraced && !conn.color && !isFault
+                ? isTraceSeed
+                  ? SIGNAL_TRACE_SEED_COLOR
+                  : SIGNAL_TRACE_PATH_COLOR
+                : visual.baseStroke;
+            const activeHaloColor = useHeatStroke
+              ? heatConn!.color
+              : isTraced && !isFault
+                ? SIGNAL_TRACE_HALO_COLOR
+                : visual.haloStroke;
             const surgeToken = activeWireSurges[conn.id] ?? 0;
             const showHalo =
               visual.shouldPulseAura ||
               isSel ||
+              isTraced ||
               isMarqueeConn ||
               isHovered ||
               Boolean(heatConn && heatConn.score >= 0.25 && tierMatchesConn);
             const haloWidth =
               visual.strokeWidth +
-              4 +
+              (isTraced ? 5.5 : 4) +
               Math.max(visual.intensity, heatConn ? heatConn.score * 1.15 : 0) * 3 +
               (isHovered ? 1.2 : 0);
+            const geometricMidpoint = getPolylineMidpoint(conn.points);
             const midpoint =
               isFault || (isHovered && !wireSession && (visual.telemetryText || heatConn?.badgeText))
-                ? getPolylineMidpoint(conn.points)
+                ? geometricMidpoint
                 : null;
-            const flowChevron = (() => {
-              if (!simRunning || !visual.shouldAnimateFlow || conn.points.length < 2) return null;
-              let bestLen = 0;
-              let bestMid = conn.points[0];
-              let bestAngle = 0;
-              for (let i = 1; i < conn.points.length; i++) {
-                const a = conn.points[i - 1];
-                const b = conn.points[i];
-                const len = Math.hypot(b.x - a.x, b.y - a.y);
-                if (len > bestLen) {
-                  bestLen = len;
-                  bestMid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-                  bestAngle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
-                }
-              }
-              if (bestLen < 24) return null;
-              return { x: bestMid.x, y: bestMid.y, angle: bestAngle };
-            })();
+            const flowMarkers =
+              simRunning && visual.shouldAnimateFlow
+                ? computePolylineFlowMarkers(conn.points, 4)
+                : [];
 
             return (
               <g
                 key={conn.id}
                 data-conn-id={conn.id}
+                data-signal-traced={isTraced ? 'true' : 'false'}
                 onContextMenu={(e) => handleWireContextMenu(e, conn)}
               >
                 <path
@@ -2619,6 +2428,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   stroke={activeStrokeColor}
                   strokeWidth={
                     (isHovered ? visual.strokeWidth + 0.55 : visual.strokeWidth) +
+                    (isTraced ? 0.45 : 0) +
                     (useHeatStroke ? heatConn!.score * 1.1 : 0)
                   }
                   strokeDasharray={isFault ? visual.dashArray : undefined}
@@ -2627,13 +2437,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   className="wire-core-transition"
                   pointerEvents="none"
                 />
-                {simRunning && visual.shouldAnimateFlow && (
+                {isTraced && !isFault && (
                   <path
                     d={d}
+                    data-testid={`wire-signal-trace-${conn.id}`}
+                    data-trace-role={isTraceSeed ? 'seed' : 'continuation'}
                     fill="none"
-                    stroke={visual.pulseStroke}
-                    strokeWidth={Math.max(1.4, visual.strokeWidth * 0.6)}
-                    strokeDasharray={visual.dashArray}
+                    stroke={SIGNAL_TRACE_PULSE_COLOR}
+                    strokeWidth={Math.max(1.5, visual.strokeWidth * 0.62)}
+                    strokeDasharray="6 6"
                     strokeLinejoin="round"
                     strokeLinecap="round"
                     className="wire-flow-active"
@@ -2645,16 +2457,99 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     pointerEvents="none"
                   />
                 )}
-                {flowChevron && (
-                  <polygon
-                    points="-4.2,-3.2 5,0 -4.2,3.2"
-                    transform={`translate(${flowChevron.x}, ${flowChevron.y}) rotate(${flowChevron.angle})`}
-                    fill={visual.pulseStroke}
-                    stroke="#0F172A"
-                    strokeWidth={0.9}
-                    pointerEvents="none"
-                  />
+                {simRunning && visual.shouldAnimateFlow && (
+                  <>
+                    <path
+                      d={d}
+                      fill="none"
+                      stroke={visual.pulseStroke}
+                      strokeWidth={Math.max(1.5, visual.strokeWidth * 0.65)}
+                      strokeDasharray={visual.dashArray}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      className="wire-flow-active"
+                      style={
+                        {
+                          '--wire-flow-duration': `${visual.flowDurationSec}s`,
+                        } as React.CSSProperties
+                      }
+                      pointerEvents="none"
+                    />
+                    <path
+                      d={d}
+                      data-testid={`wire-electron-stream-${conn.id}`}
+                      fill="none"
+                      stroke={visual.electronPacketColor}
+                      strokeWidth={Math.max(2.2, visual.strokeWidth * 0.92)}
+                      strokeDasharray={visual.electronPacketDashArray}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      className="wire-electron-packets"
+                      style={
+                        {
+                          '--wire-flow-duration': `${(visual.flowDurationSec * 1.15).toFixed(2)}s`,
+                        } as React.CSSProperties
+                      }
+                      pointerEvents="none"
+                    />
+                  </>
                 )}
+                {flowMarkers.map((mk, mIdx) => (
+                  <g
+                    key={`flow_mk_${conn.id}_${mIdx}`}
+                    data-testid="wire-flow-chevron"
+                    transform={`translate(${mk.x}, ${mk.y}) rotate(${mk.angle})`}
+                    pointerEvents="none"
+                  >
+                    <circle
+                      cx={0}
+                      cy={0}
+                      r={5.4}
+                      fill={visual.baseStroke}
+                      fillOpacity={0.28}
+                    />
+                    <polygon
+                      points="-4.4,-3.4 5.4,0 -4.4,3.4 -2.2,0"
+                      fill={visual.pulseStroke}
+                      stroke="#0F172A"
+                      strokeWidth={0.95}
+                    />
+                  </g>
+                ))}
+                {simRunning &&
+                  visual.shouldAnimateFlow &&
+                  visual.currentBadgeText &&
+                  !midpoint &&
+                  geometricMidpoint && (
+                    <g
+                      data-testid={`wire-current-flow-badge-${conn.id}`}
+                      transform={`translate(${geometricMidpoint.x}, ${geometricMidpoint.y - 11})`}
+                      pointerEvents="none"
+                    >
+                      <rect
+                        x={-23}
+                        y={-7.5}
+                        width={46}
+                        height={13}
+                        rx={6.5}
+                        fill="#0F172A"
+                        fillOpacity={0.88}
+                        stroke={visual.baseStroke}
+                        strokeWidth={0.95}
+                      />
+                      <text
+                        x={0}
+                        y={1.5}
+                        textAnchor="middle"
+                        fontSize={7.2}
+                        fontFamily="IBM Plex Mono, monospace"
+                        fontWeight={700}
+                        fill={visual.pulseStroke}
+                      >
+                        {visual.currentBadgeText}
+                      </text>
+                    </g>
+                  )}
                 {highlightedSegs &&
                   Array.from(highlightedSegs).map((segIdx) => {
                     const segA = conn.points[segIdx];
@@ -3072,9 +2967,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   );
                 })()}
 
-                {/* World-space Ports with magnetic hover feedback */}
+                {/* World-space Ports with magnetic hover feedback & real-time signal flow indicator nodes */}
                 {ports.map((port) => {
                   const pBar = simState?.portPressures?.[port.label] ?? 0;
+                  const portKey = `${port.compId}::${port.label}`;
+                  const portSignal = connectedPortNodes[portKey];
                   const isHovered =
                     hoverPort?.compId === port.compId && hoverPort?.key === port.key;
                   const isStart =
@@ -3089,20 +2986,26 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   const isPressurizedPort = pBar > 0.5;
                   const dotFill = isHovered || isStart || isDetectingSensorPort
                     ? '#10B981'
-                    : isPressurizedPort
-                      ? '#0284C7'
-                      : '#334155';
+                    : portSignal
+                      ? portSignal.nodeFill
+                      : isPressurizedPort
+                        ? '#0284C7'
+                        : '#334155';
 
                   const sideOrder: Array<'top' | 'right' | 'bottom' | 'left'> = ['top', 'right', 'bottom', 'left'];
                   const sideIdx = sideOrder.indexOf(port.side);
                   const rotSteps = ((Math.round(rot / 90) % 4) + 4) % 4;
                   const worldSide = sideIdx >= 0 ? sideOrder[(sideIdx + rotSteps) % 4] : port.side;
+                  const nx = worldSide === 'left' ? -1 : worldSide === 'right' ? 1 : 0;
+                  const ny = worldSide === 'top' ? -1 : worldSide === 'bottom' ? 1 : 0;
                   const isMcuBoard = MCU_TYPES.has(comp.type);
+                  const flowNodeX = Number((port.pos.x + nx * (isMcuBoard ? 5.2 : 6.4)).toFixed(1));
+                  const flowNodeY = Number((port.pos.y + ny * (isMcuBoard ? 5.2 : 6.4)).toFixed(1));
                   const isPlcPin = comp.type === 'plc_8i8o' && (worldSide === 'top' || worldSide === 'bottom');
                   const isDenseTopBotPin = (isPlcPin || isMcuBoard) && (worldSide === 'top' || worldSide === 'bottom');
                   const showPortLabel = showPinLabels
-                    ? !isMcuBoard || isHovered || isStart || isDetectingSensorPort
-                    : Boolean(wireSession && (isHovered || isStart));
+                    ? !isMcuBoard || isHovered || isStart || isDetectingSensorPort || Boolean(portSignal?.traced)
+                    : Boolean(wireSession && (isHovered || isStart)) || Boolean(portSignal?.traced);
                   const labelX = isDenseTopBotPin
                     ? port.pos.x
                     : worldSide === 'left'
@@ -3128,6 +3031,63 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       className="cursor-crosshair"
                     >
                       <circle cx={port.pos.x} cy={port.pos.y} r={isMcuBoard ? 8.5 : 12} fill="transparent" />
+                      {portSignal && (
+                        <g
+                          data-testid={`port-signal-node-${port.compId}-${port.label}`}
+                          data-port-key={portSignal.portKey}
+                          data-flowing={portSignal.flowing ? 'true' : 'false'}
+                          data-energized={portSignal.energized ? 'true' : 'false'}
+                          data-traced={portSignal.traced ? 'true' : 'false'}
+                          pointerEvents="none"
+                        >
+                          <circle
+                            cx={port.pos.x}
+                            cy={port.pos.y}
+                            r={portSignal.traced ? (isMcuBoard ? 6.8 : 8.2) : isMcuBoard ? 5.2 : 6.4}
+                            fill={
+                              portSignal.traced
+                                ? 'rgba(217, 70, 239, 0.22)'
+                                : portSignal.flowing || portSignal.energized
+                                  ? 'rgba(14, 165, 233, 0.14)'
+                                  : 'rgba(148, 163, 184, 0.12)'
+                            }
+                            stroke={portSignal.ringStroke}
+                            strokeWidth={portSignal.traced ? 1.6 : 1.15}
+                            strokeDasharray={portSignal.flowing ? '3 2' : undefined}
+                            className={
+                              portSignal.flowing && simRunning
+                                ? 'wire-flow-active'
+                                : portSignal.traced
+                                  ? 'sensor-beacon-pulse'
+                                  : undefined
+                            }
+                            style={
+                              portSignal.flowing && simRunning
+                                ? ({
+                                    '--wire-flow-duration': `${portSignal.flowDurationSec}s`,
+                                  } as React.CSSProperties)
+                                : undefined
+                            }
+                          />
+                          <circle
+                            cx={flowNodeX}
+                            cy={flowNodeY}
+                            r={portSignal.traced ? 3.1 : portSignal.flowing ? 2.7 : 2.2}
+                            fill={portSignal.nodeFill}
+                            stroke="#0F172A"
+                            strokeWidth={0.9}
+                          />
+                          <circle
+                            cx={flowNodeX}
+                            cy={flowNodeY}
+                            r={portSignal.traced || portSignal.flowing ? 1.45 : 1.0}
+                            fill={portSignal.coreColor}
+                            className={
+                              simRunning && portSignal.flowing ? 'sensor-beacon-pulse' : undefined
+                            }
+                          />
+                        </g>
+                      )}
                       {isDetectingSensorPort && (
                         <circle
                           cx={port.pos.x}
@@ -3157,11 +3117,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         r={
                           isHovered || isStart
                             ? 4.8
-                            : isValidTarget || isDetectingSensorPort
-                              ? 4.0
-                              : isMcuBoard
-                                ? 2.7
-                                : 3.8
+                            : portSignal?.traced
+                              ? 4.4
+                              : isValidTarget || isDetectingSensorPort
+                                ? 4.0
+                                : isMcuBoard
+                                  ? 2.7
+                                  : 3.8
                         }
                         fill={dotFill}
                         stroke="#FFFFFF"
@@ -3175,14 +3137,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           y={labelY}
                           textAnchor={labelAnchor}
                           fontSize={isMcuBoard ? 8.5 : isPlcPin ? 8 : 9}
-                          fontWeight={600}
+                          fontWeight={portSignal?.traced ? 700 : 600}
                           fontFamily="IBM Plex Mono, monospace"
                           fill={
-                            isHovered || isStart || isDetectingSensorPort
-                              ? '#047857'
-                              : isPressurizedPort
-                                ? '#0369A1'
-                                : '#475569'
+                            portSignal?.traced
+                              ? '#A21CAF'
+                              : isHovered || isStart || isDetectingSensorPort
+                                ? '#047857'
+                                : isPressurizedPort
+                                  ? '#0369A1'
+                                  : '#475569'
                           }
                           stroke="#F8FAFC"
                           strokeWidth={2.5}
@@ -3218,51 +3182,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             );
           })}
 
-          {/* 3b. Real-Time Pin Voltage & Pressure Telemetry Overlay (when simulation is running) */}
-          {pinTelemetryBadges.length > 0 && (
-            <g data-testid="pin-telemetry-overlay" pointerEvents="none">
-              {pinTelemetryBadges.map((badge) => {
-                const rectX =
-                  badge.anchor === 'end'
-                    ? badge.x - badge.width
-                    : badge.anchor === 'start'
-                      ? badge.x
-                      : badge.x - badge.width / 2;
-                const rectY = badge.y - badge.height / 2;
-                return (
-                  <g
-                    key={badge.key}
-                    data-testid={`pin-telemetry-${badge.compId}-${badge.portLabel}`}
-                    data-telemetry-kind={badge.kind}
-                  >
-                    <rect
-                      x={rectX}
-                      y={rectY}
-                      width={badge.width}
-                      height={badge.height}
-                      rx={3}
-                      fill={badge.bgColor}
-                      fillOpacity={0.93}
-                      stroke={badge.strokeColor}
-                      strokeWidth={badge.active ? 1.15 : 0.85}
-                    />
-                    <text
-                      x={rectX + badge.width / 2}
-                      y={badge.y + 3}
-                      textAnchor="middle"
-                      fontSize={8.2}
-                      fontWeight={700}
-                      fontFamily="IBM Plex Mono, monospace"
-                      fill={badge.textColor}
-                    >
-                      {badge.text}
-                    </text>
-                  </g>
-                );
-              })}
-            </g>
-          )}
-
           {/* 4. Ghost Placement Preview */}
           {ghostDef && activeGhostCursor && (() => {
             const gx = snap(activeGhostCursor.x - ghostW / 2);
@@ -3297,7 +3216,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     strokeWidth={3.5}
                     paintOrder="stroke"
                   >
-                    {ghostDef.shortName}
+                    {ghostLabel ?? ghostDef.shortName}
                   </text>
                 )}
               </g>
@@ -4038,6 +3957,43 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 </button>
               )}
 
+              {onOpenInstrumentGraph && (
+                <>
+                  {isGraphCapableComponent(selectedComp.type) && (
+                    <button
+                      type="button"
+                      data-testid="canvas-inspect-instrument-modal-btn"
+                      onClick={() => onOpenInstrumentGraph(selectedComp.id, 'panel')}
+                      title="Inspect what's inside this instrument or oscillator graph (Bode, Dual-Trace Scope, Waveform)"
+                      className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/50 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Activity className="w-3.5 h-3.5" />
+                      <span>Inside Graph</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    data-testid="canvas-open-instrument-graph-btn"
+                    onClick={() => onOpenInstrumentGraph(selectedComp.id, 'scope')}
+                    title="Open live time-domain waveform in 4-Channel Oscilloscope"
+                    className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/40 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <AudioWaveform className="w-3.5 h-3.5" />
+                    <span>Wave</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="canvas-open-instrument-fft-btn"
+                    onClick={() => onOpenInstrumentGraph(selectedComp.id, 'fft')}
+                    title="Open live Harmonic FFT Spectrum & THD analysis for this component"
+                    className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-violet-500/15 text-violet-300 hover:bg-violet-500/25 border border-violet-500/40 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>FFT</span>
+                  </button>
+                </>
+              )}
+
               {onRotateComp && (
                 <button
                   type="button"
@@ -4589,6 +4545,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             )}
             Wire {selectedConn.from_port} → {selectedConn.to_port}
           </span>
+          {signalTrace.active && (
+            <>
+              <div className="h-4 w-px bg-[var(--fs-border)]" />
+              <span
+                data-testid="signal-trace-hud-badge"
+                className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-fuchsia-500/15 border border-fuchsia-500/40 text-[10px] font-mono font-semibold text-fuchsia-300 whitespace-nowrap"
+                title="Continuous Signal Trace path highlighted across connected wires and component ports"
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: SIGNAL_TRACE_PATH_COLOR }}
+                />
+                SIGNAL TRACE · {signalTrace.tracedConnIds.size}{' '}
+                {signalTrace.tracedConnIds.size === 1 ? 'WIRE' : 'WIRES'} ·{' '}
+                {signalTrace.tracedPortKeys.size}{' '}
+                {signalTrace.tracedPortKeys.size === 1 ? 'PORT' : 'PORTS'}
+              </span>
+            </>
+          )}
           {selectedConnVisual?.telemetryText && (
             <>
               <div className="h-4 w-px bg-[var(--fs-border)]" />
@@ -4638,6 +4613,32 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               </button>
             </>
           )}
+          {onUpdateConnectionZIndex && (
+            <>
+              <div className="h-4 w-px bg-[var(--fs-border)]" />
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  data-testid="wire-zindex-front-btn"
+                  onClick={() => onUpdateConnectionZIndex(selectedConn.id, 'front')}
+                  title="Bring wire to front above overlapping wires"
+                  className="flex items-center gap-1 px-1.5 py-1 rounded text-[11px] font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Layers className="w-3 h-3" />
+                  <span>Front</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="wire-zindex-back-btn"
+                  onClick={() => onUpdateConnectionZIndex(selectedConn.id, 'back')}
+                  title="Send wire to back below overlapping wires"
+                  className="flex items-center gap-1 px-1.5 py-1 rounded text-[11px] font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span>Back</span>
+                </button>
+              </div>
+            </>
+          )}
           <div className="h-4 w-px bg-[var(--fs-border)]" />
           <button
             type="button"
@@ -4672,7 +4673,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           {!wireSession &&
             isCanvasDragActive &&
             ghostDef &&
-            `Release to drop ${ghostDef.shortName} onto the grid · Esc to cancel`}
+            `Release to drop ${ghostLabel ?? ghostDef.shortName} onto the grid · Esc to cancel`}
           {!simRunning &&
             !wireSession &&
             !isCanvasDragActive &&
@@ -4683,7 +4684,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             !isCanvasDragActive &&
             activeTool === 'place' &&
             (ghostDef
-              ? `Click on the grid to place ${ghostDef.shortName} · Hold Shift for multiple · Esc to cancel`
+              ? `Click on the grid to place ${ghostLabel ?? ghostDef.shortName} · Hold Shift for multiple · Esc to cancel`
               : 'Choose a part from the left library')}
           {!simRunning &&
             !wireSession &&
@@ -4738,27 +4739,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             <span>Pins</span>
           </button>
         )}
-        <button
-          type="button"
-          data-testid="toggle-pin-telemetry-btn"
-          onClick={handleTogglePinTelemetryClick}
-          aria-pressed={effectiveShowPinTelemetry}
-          title={
-            effectiveShowPinTelemetry
-              ? 'Hide real-time voltage & pressure readouts next to component pins during simulation'
-              : 'Show real-time voltage & pressure readouts next to component pins during simulation'
-          }
-          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium shadow-lg transition-colors whitespace-nowrap cursor-pointer ${
-            effectiveShowPinTelemetry
-              ? simRunning
-                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
-                : 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
-              : 'bg-[var(--fs-surface)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
-          }`}
-        >
-          <Activity className="w-3.5 h-3.5" />
-          <span>Pin V/bar</span>
-        </button>
         {onToggleHeatMap && (
           <button
             type="button"
@@ -4906,30 +4886,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   <span className="hidden sm:inline">CCW</span>
                 </button>
               </>
-            )}
-            {compCount > 0 && onGroupComps && canGroupSelection(components, activeCompIds) && (
-              <button
-                type="button"
-                data-testid="bulk-group-btn"
-                onClick={() => onGroupComps(activeCompIds)}
-                title="Group selected components into a movable container (Ctrl+G)"
-                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-sky-700 bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Group className="w-3.5 h-3.5" />
-                <span>Group</span>
-              </button>
-            )}
-            {compCount > 0 && onUngroupComps && hasGroupedSelection(components, activeCompIds) && (
-              <button
-                type="button"
-                data-testid="bulk-ungroup-btn"
-                onClick={() => onUngroupComps(activeCompIds)}
-                title="Ungroup selected component container (Ctrl+Shift+G)"
-                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Ungroup className="w-3.5 h-3.5" />
-                <span>Ungroup</span>
-              </button>
             )}
             {compCount > 0 && (onDuplicateSelection || (compCount === 1 && onDuplicateComp)) && (
               <button
@@ -5189,49 +5145,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   </div>
                 )}
 
-                {liveComps.length > 0 &&
-                  ((onGroupComps && canGroupSelection(components, liveComps)) ||
-                    (onUngroupComps && hasGroupedSelection(components, liveComps))) && (
-                    <div className="py-1 border-t border-[var(--fs-border)]">
-                      {onGroupComps && canGroupSelection(components, liveComps) && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="ctx-group-components"
-                          onClick={() => {
-                            onGroupComps(liveComps);
-                            setContextMenu(null);
-                          }}
-                          className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2 whitespace-nowrap">
-                            <Group className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
-                            <span>Group Components ({liveComps.length})</span>
-                          </span>
-                          <kbd className="font-mono text-[10px] text-[var(--fs-text-4)]">Ctrl+G</kbd>
-                        </button>
-                      )}
-                      {onUngroupComps && hasGroupedSelection(components, liveComps) && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="ctx-ungroup-components"
-                          onClick={() => {
-                            onUngroupComps(liveComps);
-                            setContextMenu(null);
-                          }}
-                          className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
-                        >
-                          <span className="flex items-center gap-2 whitespace-nowrap">
-                            <Ungroup className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
-                            <span>Ungroup Components</span>
-                          </span>
-                          <kbd className="font-mono text-[10px] text-[var(--fs-text-4)]">Ctrl+Shift+G</kbd>
-                        </button>
-                      )}
-                    </div>
-                  )}
-
                 {liveComps.length > 0 && (onDuplicateSelection || (liveComps.length === 1 && onDuplicateComp)) && (
                   <div className="py-1 border-t border-[var(--fs-border)]">
                     <button
@@ -5352,23 +5265,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     <kbd className="font-mono text-[10px] text-[var(--fs-text-4)]">L</kbd>
                   </button>
                 )}
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="ctx-toggle-pin-telemetry"
-                  onClick={() => {
-                    handleTogglePinTelemetryClick();
-                    setContextMenu(null);
-                  }}
-                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 whitespace-nowrap">
-                    <Activity className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
-                    <span>
-                      {effectiveShowPinTelemetry ? 'Hide Live Pin V/bar' : 'Show Live Pin V/bar'}
-                    </span>
-                  </span>
-                </button>
               </div>
             )}
           </div>

@@ -1,4 +1,4 @@
-import { CIRCUIT_PRESETS } from '../../presets/circuits';
+import { CIRCUIT_PRESETS, CircuitPreset, PNEUMATIC_CONTROL_PRESET_IDS } from '../../presets/circuits';
 import { CircuitData, SimMode } from '../../types/circuit';
 import { ImportedCadModel } from '../cad/types';
 import { FluidSimProject, FsNode } from './types';
@@ -27,7 +27,101 @@ function slugifyCtName(title: string): string {
   return `${base || 'circuit'}.ct`;
 }
 
-/** Creates the default Festo FluidSIM-style project tree seeded with the 5 starter .ct circuits. */
+function buildPresetFsNode(preset: CircuitPreset, now: string, parentId: string): FsNode {
+  const id = `ct_${preset.id}`;
+  const jsonSize = JSON.stringify(preset.data).length;
+  return {
+    id,
+    parentId,
+    name: slugifyCtName(preset.title),
+    kind: 'circuit',
+    extension: '.ct',
+    updatedAt: now,
+    sizeBytes: jsonSize,
+    simMode: preset.mode,
+    circuitData: {
+      ...preset.data,
+      components: preset.data.components.map((c) => ({ ...c, properties: { ...c.properties } })),
+      connections: preset.data.connections.map((c) => ({
+        ...c,
+        points: c.points.map((p) => ({ ...p })),
+      })),
+    },
+  };
+}
+
+/** Ensures newly added starter presets exist in the project's Circuits folder without overwriting user edits. */
+export function syncStarterPresetsIntoProject(project: FluidSimProject): FluidSimProject {
+  const now = new Date().toISOString();
+  let changed = false;
+  const nextNodes: Record<string, FsNode> = { ...project.nodes };
+
+  const circuitsFolderId =
+    nextNodes[DEFAULT_FOLDER_IDS.circuits]?.kind === 'folder'
+      ? DEFAULT_FOLDER_IDS.circuits
+      : Object.values(nextNodes).find((n) => n.kind === 'folder' && n.name === 'Circuits')?.id ??
+        DEFAULT_FOLDER_IDS.circuits;
+
+  if (!nextNodes[circuitsFolderId]) {
+    nextNodes[circuitsFolderId] = {
+      id: circuitsFolderId,
+      parentId: null,
+      name: 'Circuits',
+      kind: 'folder',
+      updatedAt: now,
+    };
+    changed = true;
+  }
+
+  for (const preset of CIRCUIT_PRESETS) {
+    const id = `ct_${preset.id}`;
+    if (!nextNodes[id]) {
+      nextNodes[id] = buildPresetFsNode(preset, now, circuitsFolderId);
+      changed = true;
+    }
+  }
+
+  if (!changed) return project;
+  return {
+    ...project,
+    updatedAt: now,
+    nodes: nextNodes,
+  };
+}
+
+/** Syncs starter presets and opens the requested preset IDs as tabs, activating activePresetId (or the first). */
+export function openPresetsInProject(
+  project: FluidSimProject,
+  presetIds: readonly string[],
+  activePresetId?: string
+): FluidSimProject {
+  const synced = syncStarterPresetsIntoProject(project);
+  const validNodeIds = presetIds
+    .map((id) => `ct_${id}`)
+    .filter((nodeId) => synced.nodes[nodeId]?.kind === 'circuit');
+
+  if (validNodeIds.length === 0) return synced;
+
+  const openTabIds = [...synced.openTabIds];
+  for (const nodeId of validNodeIds) {
+    if (!openTabIds.includes(nodeId)) {
+      openTabIds.push(nodeId);
+    }
+  }
+
+  const desiredActiveId = activePresetId ? `ct_${activePresetId}` : validNodeIds[0];
+  const activeTabId =
+    synced.nodes[desiredActiveId]?.kind === 'circuit' ? desiredActiveId : validNodeIds[0];
+
+  return {
+    ...synced,
+    updatedAt: new Date().toISOString(),
+    openTabIds,
+    activeTabId,
+  };
+}
+
+/** Creates the default Festo FluidSIM-style project tree seeded with starter .ct circuits. */
 export function createDefaultFluidSimProject(): FluidSimProject {
   const now = new Date().toISOString();
   const nodes: Record<string, FsNode> = {
@@ -36,7 +130,6 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'Circuits',
       kind: 'folder',
-      createdAt: now,
       updatedAt: now,
     },
     [DEFAULT_FOLDER_IDS.cad]: {
@@ -44,7 +137,6 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'CAD Models',
       kind: 'folder',
-      createdAt: now,
       updatedAt: now,
     },
     [DEFAULT_FOLDER_IDS.exports]: {
@@ -52,7 +144,6 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'Exports & Data',
       kind: 'folder',
-      createdAt: now,
       updatedAt: now,
     },
   };
@@ -62,27 +153,15 @@ export function createDefaultFluidSimProject(): FluidSimProject {
   for (const preset of CIRCUIT_PRESETS) {
     const id = `ct_${preset.id}`;
     if (!firstCircuitId) firstCircuitId = id;
-    const jsonSize = JSON.stringify(preset.data).length;
-    nodes[id] = {
-      id,
-      parentId: DEFAULT_FOLDER_IDS.circuits,
-      name: slugifyCtName(preset.title),
-      kind: 'circuit',
-      extension: '.ct',
-      createdAt: now,
-      updatedAt: now,
-      sizeBytes: jsonSize,
-      simMode: preset.mode,
-      circuitData: {
-        ...preset.data,
-        components: preset.data.components.map((c) => ({ ...c, properties: { ...c.properties } })),
-        connections: preset.data.connections.map((c) => ({
-          ...c,
-          points: c.points.map((p) => ({ ...p })),
-        })),
-      },
-    };
+    nodes[id] = buildPresetFsNode(preset, now, DEFAULT_FOLDER_IDS.circuits);
   }
+
+  const pneumaticTabIds = PNEUMATIC_CONTROL_PRESET_IDS.map((id) => `ct_${id}`).filter(
+    (id) => Boolean(nodes[id])
+  );
+  const defaultOpenTabs =
+    pneumaticTabIds.length > 0 ? pneumaticTabIds : firstCircuitId ? [firstCircuitId] : [];
+  const defaultActiveTab = defaultOpenTabs[0] ?? firstCircuitId;
 
   return {
     id: 'prj_hydraulics_lab',
@@ -92,8 +171,8 @@ export function createDefaultFluidSimProject(): FluidSimProject {
     createdAt: now,
     updatedAt: now,
     nodes,
-    openTabIds: firstCircuitId ? [firstCircuitId] : [],
-    activeTabId: firstCircuitId,
+    openTabIds: defaultOpenTabs,
+    activeTabId: defaultActiveTab,
   };
 }
 
@@ -111,7 +190,6 @@ export function createFolderNode(
     parentId,
     name: cleanName,
     kind: 'folder',
-    createdAt: now,
     updatedAt: now,
   };
   return {
@@ -150,7 +228,6 @@ export function createCircuitNode(
     name: normalizedName,
     kind: 'circuit',
     extension: normalizedName.slice(normalizedName.lastIndexOf('.')).toLowerCase(),
-    createdAt: now,
     updatedAt: now,
     sizeBytes: JSON.stringify(circuitData).length,
     simMode: mode,
@@ -193,7 +270,6 @@ export function addCadAssetNode(
     name: cadModel.fileName,
     kind: 'cad',
     extension: ext,
-    createdAt: now,
     updatedAt: now,
     sizeBytes: cadModel.fileSize,
     cadModel,
@@ -232,26 +308,6 @@ export function updateCadAssetInProject(
   };
 }
 
-export function setCircuitNodeThumbnail(
-  project: FluidSimProject,
-  nodeId: string,
-  thumbnailDataUrl: string
-): FluidSimProject {
-  const existing = project.nodes[nodeId];
-  if (!existing || existing.kind !== 'circuit' || !thumbnailDataUrl) return project;
-  if (existing.thumbnailDataUrl === thumbnailDataUrl) return project;
-  return {
-    ...project,
-    nodes: {
-      ...project.nodes,
-      [nodeId]: {
-        ...existing,
-        thumbnailDataUrl,
-      },
-    },
-  };
-}
-
 export function addTelemetryNode(
   project: FluidSimProject,
   fileName: string,
@@ -268,7 +324,6 @@ export function addTelemetryNode(
     name: fileName,
     kind: 'telemetry',
     extension: extIdx >= 0 ? fileName.slice(extIdx).toLowerCase() : '.csv',
-    createdAt: now,
     updatedAt: now,
     sizeBytes: content.length,
     textContent: content,
@@ -295,7 +350,6 @@ export function renameFsNode(
   const updatedNode: FsNode = {
     ...node,
     name: trimmed,
-    createdAt: node.createdAt || node.updatedAt || now,
     updatedAt: now,
     circuitData:
       node.kind === 'circuit' && node.circuitData
@@ -364,7 +418,6 @@ export function duplicateFsNode(
     ...src,
     id: newNodeId,
     name: copyName,
-    createdAt: now,
     updatedAt: now,
     circuitData: src.circuitData
       ? {
@@ -401,54 +454,14 @@ export function duplicateFsNode(
   };
 }
 
-export type ProjectNodeSortBy = 'name' | 'updatedAt' | 'createdAt';
-
-export function getChildNodes(
-  project: FluidSimProject,
-  parentId: string | null,
-  sortBy: ProjectNodeSortBy = 'name'
-): FsNode[] {
+export function getChildNodes(project: FluidSimProject, parentId: string | null): FsNode[] {
   return Object.values(project.nodes)
     .filter((n) => n.parentId === parentId)
     .sort((a, b) => {
       if (a.kind === 'folder' && b.kind !== 'folder') return -1;
       if (a.kind !== 'folder' && b.kind === 'folder') return 1;
-      if (a.kind !== 'folder' && sortBy !== 'name') {
-        const aRaw = sortBy === 'createdAt' ? (a.createdAt || a.updatedAt) : a.updatedAt;
-        const bRaw = sortBy === 'createdAt' ? (b.createdAt || b.updatedAt) : b.updatedAt;
-        const aMs = Date.parse(aRaw) || 0;
-        const bMs = Date.parse(bRaw) || 0;
-        if (bMs !== aMs) return bMs - aMs;
-      }
       return a.name.localeCompare(b.name);
     });
-}
-
-export function normalizeProjectTimestamps(project: FluidSimProject): FluidSimProject {
-  const fallbackNow = project.createdAt || project.updatedAt || new Date().toISOString();
-  let changed = false;
-  const normalizedNodes: Record<string, FsNode> = {};
-  for (const [id, node] of Object.entries(project.nodes)) {
-    const resolvedCreated = node.createdAt || node.updatedAt || fallbackNow;
-    const resolvedUpdated = node.updatedAt || resolvedCreated;
-    if (resolvedCreated !== node.createdAt || resolvedUpdated !== node.updatedAt) {
-      changed = true;
-      normalizedNodes[id] = {
-        ...node,
-        createdAt: resolvedCreated,
-        updatedAt: resolvedUpdated,
-      };
-    } else {
-      normalizedNodes[id] = node;
-    }
-  }
-  if (!changed) return project;
-  return {
-    ...project,
-    createdAt: project.createdAt || fallbackNow,
-    updatedAt: project.updatedAt || fallbackNow,
-    nodes: normalizedNodes,
-  };
 }
 
 export function getAllCadModels(project: FluidSimProject): ImportedCadModel[] {
@@ -487,9 +500,7 @@ export async function loadPersistedProject(): Promise<FluidSimProject | null> {
       req.onerror = () => reject(req.error);
     });
     db.close();
-    if (res && res.nodes && Object.keys(res.nodes).length > 0) {
-      return normalizeProjectTimestamps(res);
-    }
+    if (res && res.nodes && Object.keys(res.nodes).length > 0) return res;
   } catch {
     // Fallback to localStorage
   }
@@ -498,9 +509,7 @@ export async function loadPersistedProject(): Promise<FluidSimProject | null> {
     const raw = window.localStorage.getItem(FALLBACK_LS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as FluidSimProject;
-      if (parsed && parsed.nodes && Object.keys(parsed.nodes).length > 0) {
-        return normalizeProjectTimestamps(parsed);
-      }
+      if (parsed && parsed.nodes && Object.keys(parsed.nodes).length > 0) return parsed;
     }
   } catch {
     // Ignore storage errors

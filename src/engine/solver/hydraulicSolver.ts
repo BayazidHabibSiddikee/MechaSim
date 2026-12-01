@@ -13,6 +13,7 @@ import {
   ELECTRICAL_TYPES,
   GAUGE_TYPES,
   MOTOR_TYPES,
+  PNEUMATIC_LOGIC_VALVE_TYPES,
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
   TIME_DELAY_VALVE_TYPES,
@@ -467,7 +468,21 @@ export function propagateNetworkSubstep(
     let qLpm = 0;
 
     if (br.kind === 'orifice') {
-      if (dp >= 0) {
+      if (br.compType === 'quick_exhaust') {
+        const netPPort = getNet(br.compId, 'P');
+        const netAPort = getNet(br.compId, 'A');
+        const pSupply = netPPort >= 0 ? netP[netPPort] : 0;
+        const pAct = netAPort >= 0 ? netP[netAPort] : 0;
+        if (br.netU === netAPort) {
+          // Diaphragm lifts to dump A -> R only when upstream supply P is vented below A
+          if (pSupply < pAct - 0.15 && dp > 0) {
+            qLpm = orificeFlowLpm(dp, br.kv);
+          }
+        } else if (dp > 0) {
+          // Supply P -> A seals exhaust R and pressurizes actuator port A
+          qLpm = orificeFlowLpm(dp, br.kv);
+        }
+      } else if (dp >= 0) {
         qLpm = orificeFlowLpm(dp, br.kv);
       } else if (br.bidirectional) {
         qLpm = orificeFlowLpm(dp, br.reverseKv ?? br.kv);
@@ -876,13 +891,49 @@ export function solveHydraulicSystem(
       st.cavitation =
         (nA >= 0 && accumulators.netStarved[nA] === 1) ||
         (nB >= 0 && accumulators.netStarved[nB] === 1);
-    } else if (DIRECTIONAL_VALVE_TYPES.has(c.type) || TIME_DELAY_VALVE_TYPES.has(c.type)) {
+    } else if (
+      DIRECTIONAL_VALVE_TYPES.has(c.type) ||
+      TIME_DELAY_VALVE_TYPES.has(c.type) ||
+      PNEUMATIC_LOGIC_VALVE_TYPES.has(c.type)
+    ) {
       st.pressureA = Math.max(nextPorts.P ?? 0, nextPorts.A ?? 0, nextPorts.B ?? 0);
       st.pressureB = nextPorts.B ?? nextPorts.T ?? 0;
       st.flowRate = Number(avgFlow.toFixed(2));
-      if (TIME_DELAY_VALVE_TYPES.has(c.type)) {
-        st.open = (st.valvePos ?? 0) === 1;
+      if (TIME_DELAY_VALVE_TYPES.has(c.type) || PNEUMATIC_LOGIC_VALVE_TYPES.has(c.type)) {
+        const isNoTimer =
+          c.type === 'time_delay_valve_no' ||
+          ((c.type === 'pneu_timer' || c.type === 'hyd_timer') && Boolean(c.properties.normally_open));
+        st.open = isNoTimer ? (st.valvePos ?? 0) !== 1 : (st.valvePos ?? 0) === 1;
       }
+    } else if (c.type === 'pneu_indicator') {
+      const pBar = nextPorts.P ?? 0;
+      const thresh = Math.max(0.1, Number(c.properties.trigger_bar ?? 1.5));
+      st.pressureA = pBar;
+      st.reading = pBar;
+      st.open = pBar >= thresh;
+      st.energized = st.open;
+      st.flowRate = 0;
+    } else if (c.type === 'pneu_air_reservoir') {
+      const pIn = nextPorts.P ?? 0;
+      const pOut = nextPorts.A ?? pIn;
+      const pBar = Math.max(pIn, pOut);
+      const volumeL = Math.max(0.2, Number(c.properties.volume ?? 2.0));
+      st.pressureA = pIn;
+      st.pressureB = pOut;
+      st.reading = pBar;
+      st.tankVolumeL = Number((volumeL * (1 + pBar / 1.013)).toFixed(2));
+      st.level = Number(Math.min(1, pBar / 10).toFixed(3));
+      st.flowRate = Number(avgFlow.toFixed(2));
+    } else if (c.type === 'pneu_pressure_regulator') {
+      st.pressureA = nextPorts.P ?? 0;
+      st.pressureB = nextPorts.A ?? 0;
+      st.reading = nextPorts.A ?? 0;
+      st.flowRate = Number(avgFlow.toFixed(2));
+    } else if (c.type === 'pneu_manifold') {
+      const pBar = nextPorts.P ?? nextPorts.A1 ?? 0;
+      st.pressureA = pBar;
+      st.reading = pBar;
+      st.flowRate = Number(avgFlow.toFixed(2));
     } else if (GAUGE_TYPES.has(c.type)) {
       const pBar = nextPorts.P ?? 0;
       st.reading = pBar;

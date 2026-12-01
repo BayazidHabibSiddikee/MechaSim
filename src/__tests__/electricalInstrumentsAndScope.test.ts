@@ -1400,4 +1400,14 @@ describe('Industrial Instruments, Passives, AC/L5 Modules, Efficiency & Scope St
     expect(stackedWithMath).toHaveLength(3);
     expect(stackedWithMath[2]).toMatchObject({ slotIdx: 4, laneIndex: 2, top: 160, height: 80 });
   });
+
+  it('exposes live time-domain waveform & FFT scope channels for 100% of registered components in SYMBOL_LIST', () => {
+    const allComps = SYMBOL_LIST.map((sym, idx) => comp(`c_${idx}_${sym.id}`, sym.id, {}));
+    const channels = discoverScopeChannels(allComps, null);
+    const compIdsWithChannels = new Set(channels.map((ch) => ch.compId));
+
+    const missingComps = allComps.filter((c) => !compIdsWithChannels.has(c.id)).map((c) => c.type);
+    expect(missingComps).toEqual([]);
+  });
 });
+

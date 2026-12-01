@@ -14,16 +14,29 @@ import { CircuitComponent } from '../types/circuit';
 import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
+  ELECTRICAL_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
   LIMIT_SWITCH_TYPES,
+  METER_TYPES,
 } from '../symbols/catalog';
 import { buildTelemetryCsvFilename, formatTelemetryCsv } from '../utils/telemetryCsv';
+import {
+  buildDisplacementStepSvg,
+  buildTelemetryPressureFlowSvg,
+  downloadTextArtifact,
+  exportSvgStringToPng,
+  sanitizeExportSlug,
+} from '../utils/graphExport';
 
 export interface TelemetryPoint {
   t: number;
   pressure: number;
   pressureB?: number;
   flow: number;
+  voltage?: number;
+  currentA?: number;
+  measuredValue?: number;
+  measuredUnit?: string;
 }
 
 export interface DisplacementStepPoint {
@@ -70,6 +83,83 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
     selectedComponent.type !== 'cylinder_single' &&
     selectedComponent.type !== 'plunger_cylinder' &&
     selectedComponent.type !== 'pneu_cylinder_single';
+
+  const isElectricalOrMeter =
+    selectedComponent != null &&
+    (METER_TYPES.has(selectedComponent.type) || ELECTRICAL_TYPES.has(selectedComponent.type));
+
+  const primaryAxisMeta = useMemo(() => {
+    if (!selectedComponent || !isElectricalOrMeter) {
+      return {
+        primaryKey: 'pressure' as const,
+        primaryLabel: isDoubleCylinder ? 'Port A Pressure' : 'Pressure',
+        primaryUnit: 'bar',
+        secondaryKey: 'flow' as const,
+        secondaryLabel: 'Flow Rate',
+        secondaryUnit: 'L/min',
+      };
+    }
+    const t = selectedComponent.type;
+    if (t === 'ammeter' || t === 'current_probe') {
+      return {
+        primaryKey: 'measuredValue' as const,
+        primaryLabel: 'Measured Current',
+        primaryUnit: 'A',
+        secondaryKey: 'voltage' as const,
+        secondaryLabel: 'Node Voltage',
+        secondaryUnit: 'V',
+      };
+    }
+    if (t === 'wattmeter') {
+      return {
+        primaryKey: 'measuredValue' as const,
+        primaryLabel: 'Active Power',
+        primaryUnit: 'W',
+        secondaryKey: 'currentA' as const,
+        secondaryLabel: 'Current',
+        secondaryUnit: 'A',
+      };
+    }
+    if (t === 'bode_plotter') {
+      return {
+        primaryKey: 'measuredValue' as const,
+        primaryLabel: 'Bode Gain',
+        primaryUnit: 'dB',
+        secondaryKey: 'voltage' as const,
+        secondaryLabel: 'Output V',
+        secondaryUnit: 'V',
+      };
+    }
+    if (t === 'frequency_counter') {
+      return {
+        primaryKey: 'measuredValue' as const,
+        primaryLabel: 'Frequency',
+        primaryUnit: 'Hz',
+        secondaryKey: 'voltage' as const,
+        secondaryLabel: 'Signal V',
+        secondaryUnit: 'V',
+      };
+    }
+    if (t === 'voltmeter' || t === 'voltage_probe' || t === 'multimeter' || t === 'oscilloscope_2ch') {
+      const unit = latest?.measuredUnit || 'V';
+      return {
+        primaryKey: 'measuredValue' as const,
+        primaryLabel: t === 'multimeter' ? `DMM (${unit})` : 'Measured Voltage',
+        primaryUnit: unit,
+        secondaryKey: 'currentA' as const,
+        secondaryLabel: 'Current',
+        secondaryUnit: 'A',
+      };
+    }
+    return {
+      primaryKey: 'voltage' as const,
+      primaryLabel: 'Voltage',
+      primaryUnit: 'V',
+      secondaryKey: 'currentA' as const,
+      secondaryLabel: 'Current',
+      secondaryUnit: 'A',
+    };
+  }, [selectedComponent, isElectricalOrMeter, isDoubleCylinder, latest?.measuredUnit]);
 
   // Derive FluidSIM Displacement-Step Diagram tracks dynamically from circuit components + workspace PLC
   const hasLadderActivity = useMemo(() => {
@@ -231,7 +321,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
               }`}
             >
-              Pressure &amp; Flow
+              {isElectricalOrMeter ? 'Instrument & Signal Graph' : 'Pressure & Flow'}
             </button>
             <button
               type="button"
@@ -261,17 +351,34 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
         <div className="flex items-center gap-3 shrink-0">
           {activeTab === 'pressure' && selectedComponent && latest && (
             <div className="hidden sm:flex items-center gap-3 text-[11px] font-mono tabular-nums">
-              <span className="text-sky-400">
-                P{isDoubleCylinder ? 'A' : ''}: {latest.pressure.toFixed(1)} bar
-              </span>
-              {isDoubleCylinder && latest.pressureB !== undefined && (
-                <span className="text-indigo-300">
-                  PB: {latest.pressureB.toFixed(1)} bar
-                </span>
+              {isElectricalOrMeter ? (
+                <>
+                  <span className="text-sky-400">
+                    {primaryAxisMeta.primaryLabel}:{' '}
+                    {Number(latest[primaryAxisMeta.primaryKey] ?? latest.voltage ?? 0).toFixed(2)}{' '}
+                    {primaryAxisMeta.primaryUnit}
+                  </span>
+                  <span className="text-emerald-400">
+                    {primaryAxisMeta.secondaryLabel}:{' '}
+                    {Number(latest[primaryAxisMeta.secondaryKey] ?? 0).toFixed(3)}{' '}
+                    {primaryAxisMeta.secondaryUnit}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-sky-400">
+                    P{isDoubleCylinder ? 'A' : ''}: {latest.pressure.toFixed(1)} bar
+                  </span>
+                  {isDoubleCylinder && latest.pressureB !== undefined && (
+                    <span className="text-indigo-300">
+                      PB: {latest.pressureB.toFixed(1)} bar
+                    </span>
+                  )}
+                  <span className="text-emerald-400">
+                    Q: {latest.flow.toFixed(1)} L/min
+                  </span>
+                </>
               )}
-              <span className="text-emerald-400">
-                Q: {latest.flow.toFixed(1)} L/min
-              </span>
             </div>
           )}
 
@@ -293,53 +400,136 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
           {open && ((activeTab === 'pressure' && series.length > 0) || (activeTab === 'displacement' && displacementSeries.length > 0)) && (
             <div className="flex items-center gap-1">
               {activeTab === 'pressure' && selectedComponent && series.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const csv = formatTelemetryCsv(
-                      selectedComponent.name,
-                      series,
-                      isDoubleCylinder
-                    );
-                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = buildTelemetryCsvFilename(selectedComponent.name);
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                  title="Export telemetry series as CSV"
-                  className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
-                >
-                  <Download className="w-3 h-3" />
-                  <span>CSV</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const csv = formatTelemetryCsv(
+                        selectedComponent.name,
+                        series,
+                        isDoubleCylinder
+                      );
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = buildTelemetryCsvFilename(selectedComponent.name);
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    title="Export telemetry series as CSV"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="telemetry-export-svg-btn"
+                    onClick={() => {
+                      const svg = buildTelemetryPressureFlowSvg(
+                        selectedComponent.name,
+                        series,
+                        isDoubleCylinder
+                      );
+                      downloadTextArtifact(
+                        svg,
+                        `telemetry-${sanitizeExportSlug(selectedComponent.name)}.svg`,
+                        'image/svg+xml;charset=utf-8'
+                      );
+                    }}
+                    title="Export Pressure & Flow graph as vector SVG"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-emerald-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>SVG</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="telemetry-export-png-btn"
+                    onClick={() => {
+                      const svg = buildTelemetryPressureFlowSvg(
+                        selectedComponent.name,
+                        series,
+                        isDoubleCylinder
+                      );
+                      exportSvgStringToPng(
+                        svg,
+                        `telemetry-${sanitizeExportSlug(selectedComponent.name)}.png`
+                      );
+                    }}
+                    title="Export Pressure & Flow graph as high-DPI PNG"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-amber-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>PNG</span>
+                  </button>
+                </>
               )}
               {activeTab === 'displacement' && displacementSeries.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const cols = [...cylTracks, ...digitalTracks];
-                    const header = ['time_s', ...cols.map((c) => `"${c.label.replace(/"/g, '""')}"`)].join(',');
-                    const rows = displacementSeries.map((pt) =>
-                      [pt.t.toFixed(2), ...cols.map((c) => String(pt[c.key] ?? 0))].join(',')
-                    );
-                    const csv = [header, ...rows].join('\n');
-                    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = 'displacement-step-diagram.csv';
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                  title="Export Displacement-Step Diagram as CSV"
-                  className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
-                >
-                  <Download className="w-3 h-3" />
-                  <span>CSV</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const cols = [...cylTracks, ...digitalTracks];
+                      const header = ['time_s', ...cols.map((c) => `"${c.label.replace(/"/g, '""')}"`)].join(',');
+                      const rows = displacementSeries.map((pt) =>
+                        [pt.t.toFixed(2), ...cols.map((c) => String(pt[c.key] ?? 0))].join(',')
+                      );
+                      const csv = [header, ...rows].join('\n');
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'displacement-step-diagram.csv';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    title="Export Displacement-Step Diagram as CSV"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="telemetry-export-svg-btn"
+                    onClick={() => {
+                      const svg = buildDisplacementStepSvg(
+                        displacementSeries,
+                        cylTracks,
+                        digitalTracks
+                      );
+                      downloadTextArtifact(
+                        svg,
+                        'displacement-step-diagram.svg',
+                        'image/svg+xml;charset=utf-8'
+                      );
+                    }}
+                    title="Export Displacement-Step Diagram as vector SVG"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-emerald-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>SVG</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="telemetry-export-png-btn"
+                    onClick={() => {
+                      const svg = buildDisplacementStepSvg(
+                        displacementSeries,
+                        cylTracks,
+                        digitalTracks
+                      );
+                      exportSvgStringToPng(svg, 'displacement-step-diagram.png');
+                    }}
+                    title="Export Displacement-Step Diagram as PNG"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-amber-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>PNG</span>
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -418,10 +608,10 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                     stroke="#0EA5E9"
                     tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-accent-text)' }}
                     width={48}
-                    domain={[0, 'auto']}
-                    tickFormatter={(v: number) => `${Math.round(v)}`}
+                    domain={isElectricalOrMeter ? ['auto', 'auto'] : [0, 'auto']}
+                    tickFormatter={(v: number) => `${Number(v.toFixed(1))}`}
                     label={{
-                      value: 'bar',
+                      value: primaryAxisMeta.primaryUnit,
                       angle: -90,
                       position: 'insideLeft',
                       offset: 8,
@@ -434,10 +624,10 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                     stroke="#10B981"
                     tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-ok-text)' }}
                     width={52}
-                    domain={[0, 'auto']}
-                    tickFormatter={(v: number) => `${Math.round(v)}`}
+                    domain={isElectricalOrMeter ? ['auto', 'auto'] : [0, 'auto']}
+                    tickFormatter={(v: number) => `${Number(v.toFixed(2))}`}
                     label={{
-                      value: 'L/min',
+                      value: primaryAxisMeta.secondaryUnit,
                       angle: 90,
                       position: 'insideRight',
                       offset: 8,
@@ -458,6 +648,18 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                     formatter={(value: unknown, name: unknown) => {
                       const num = Number(value ?? 0);
                       const key = String(name ?? '');
+                      if (isElectricalOrMeter) {
+                        if (key === primaryAxisMeta.secondaryKey) {
+                          return [
+                            `${num.toFixed(3)} ${primaryAxisMeta.secondaryUnit}`,
+                            primaryAxisMeta.secondaryLabel,
+                          ];
+                        }
+                        return [
+                          `${num.toFixed(2)} ${primaryAxisMeta.primaryUnit}`,
+                          primaryAxisMeta.primaryLabel,
+                        ];
+                      }
                       if (key === 'flow') return [`${num.toFixed(1)} L/min`, 'Flow Rate'];
                       if (key === 'pressureB') return [`${num.toFixed(1)} bar`, 'Port B Pressure'];
                       return [
@@ -469,7 +671,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                   <Area
                     yAxisId="pressure"
                     type="monotone"
-                    dataKey="pressure"
+                    dataKey={primaryAxisMeta.primaryKey}
                     stroke="#0EA5E9"
                     strokeWidth={2}
                     fill="url(#pressureFill)"
@@ -491,7 +693,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                   <Line
                     yAxisId="flow"
                     type="monotone"
-                    dataKey="flow"
+                    dataKey={primaryAxisMeta.secondaryKey}
                     stroke="#10B981"
                     strokeWidth={2}
                     dot={false}

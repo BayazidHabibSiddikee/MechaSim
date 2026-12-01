@@ -16,6 +16,7 @@ import {
   ChevronRight,
   Tag,
   Heart,
+  Bookmark,
 } from 'lucide-react';
 import { CircuitComponent, DomainMode, ToolId } from '../types/circuit';
 import {
@@ -32,7 +33,13 @@ import {
   collectMatchingSymbolTypesByTag,
   findComponentsByTag,
   getComponentCustomTags,
+  parseComponentTags,
 } from '../utils/componentTags';
+import {
+  PartSnapshotTemplate,
+  buildSnapshotThumbnailDataUri,
+  encodeSnapshotSymbolId,
+} from '../utils/partSnapshots';
 
 export interface SensorTemplateOverride {
   shortName?: string;
@@ -49,7 +56,6 @@ interface SymbolLibraryPanelProps {
   onSelectTool: (tool: ToolId) => void;
   activeSymbolId: string | null;
   onSelectSymbol: (symbolId: string) => void;
-  onQuickAddSymbol?: (symbolId: string) => void;
   onStartSymbolDrag?: (symbolId: string, clientX: number, clientY: number) => void;
   draggingSymbolId?: string | null;
   activeDomain: DomainMode;
@@ -62,6 +68,8 @@ interface SymbolLibraryPanelProps {
   onSelectComponent?: (compId: string) => void;
   favoriteSymbolIds?: string[];
   onToggleFavoriteSymbol?: (symbolId: string) => void;
+  partSnapshots?: PartSnapshotTemplate[];
+  onDeletePartSnapshot?: (snapshotId: string) => void;
   simRunning?: boolean;
 }
 
@@ -149,7 +157,6 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   onSelectTool,
   activeSymbolId,
   onSelectSymbol,
-  onQuickAddSymbol,
   onStartSymbolDrag,
   draggingSymbolId = null,
   activeDomain,
@@ -161,6 +168,8 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   onSelectComponent,
   favoriteSymbolIds,
   onToggleFavoriteSymbol,
+  partSnapshots = [],
+  onDeletePartSnapshot,
   simRunning = false,
 }) => {
   const [search, setSearch] = useState('');
@@ -168,6 +177,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [masterSubsystem, setMasterSubsystem] = useState<MasterSubsystem>('all');
+  const [snapshotsExpanded, setSnapshotsExpanded] = useState(true);
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({
     instruments: true,
     electrical: true,
@@ -323,6 +333,63 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     hasTagFilter,
     taggedSymbolTypes,
     tagsBySymbolType,
+  ]);
+
+  const scopedTypeSet = useMemo(
+    () => new Set(scopedSymbols.map((s) => s.id)),
+    [scopedSymbols]
+  );
+
+  const filteredPartSnapshots = useMemo(() => {
+    if (partSnapshots.length === 0) return [];
+    const q = search.trim().toLowerCase();
+    const tagQ = activeTagQuery.toLowerCase();
+
+    return partSnapshots.filter((snap) => {
+      const baseDef = SYMBOL_MAP[snap.baseType];
+      if (!baseDef || !scopedTypeSet.has(snap.baseType)) return false;
+
+      if (favoritesOnly) {
+        const snapVirtualId = encodeSnapshotSymbolId(snap.id);
+        if (!favoriteSet.has(snap.baseType) && !favoriteSet.has(snapVirtualId)) {
+          return false;
+        }
+      }
+
+      if (hasTagFilter) {
+        const snapTags = parseComponentTags(snap.properties.custom_tags);
+        if (!snapTags.some((t) => t.toLowerCase().includes(tagQ))) {
+          return false;
+        }
+      }
+
+      if (q) {
+        return (
+          snap.name.toLowerCase().includes(q) ||
+          snap.specSummary.toLowerCase().includes(q) ||
+          (snap.notes?.toLowerCase().includes(q) ?? false) ||
+          snap.baseType.toLowerCase().includes(q) ||
+          baseDef.name.toLowerCase().includes(q) ||
+          baseDef.shortName.toLowerCase().includes(q) ||
+          baseDef.category.toLowerCase().includes(q)
+        );
+      }
+
+      if (effectiveCategory !== 'All' && !hasTagFilter && baseDef.category !== effectiveCategory) {
+        return false;
+      }
+
+      return true;
+    });
+  }, [
+    partSnapshots,
+    scopedTypeSet,
+    favoritesOnly,
+    favoriteSet,
+    hasTagFilter,
+    activeTagQuery,
+    search,
+    effectiveCategory,
   ]);
 
   // Group filtered symbols cleanly by Category (for single-domain or subsystem view)
@@ -528,12 +595,9 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     const isFavorite = favoriteSet.has(sym.id);
     const [tw, th] = sym.defaultSize ?? [80, 60];
     const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
-    const actionHint = onQuickAddSymbol
-      ? 'Drag onto canvas to place or double-click to quick-add'
-      : 'Drag onto canvas to place';
     const tooltip = sym.meta
-      ? `${sym.name} (${sym.meta.wiring} · ${sym.meta.spec} · ${sym.meta.sensing}) — ${actionHint}`
-      : `${sym.name} — ${actionHint}`;
+      ? `${sym.name} (${sym.meta.wiring} · ${sym.meta.spec} · ${sym.meta.sensing}) — Drag onto canvas to place`
+      : `${sym.name} — Drag onto canvas to place`;
 
     return (
       <div key={sym.id} className="relative group">
@@ -556,12 +620,6 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
               return;
             }
             onSelectSymbol(sym.id);
-          }}
-          onDoubleClick={(e) => {
-            e.stopPropagation();
-            pointerDownPosRef.current = null;
-            onSelectSymbol(sym.id);
-            onQuickAddSymbol?.(sym.id);
           }}
           title={simRunning ? undefined : tooltip}
           className={`w-full flex flex-col items-center p-2 rounded-md border text-left transition-colors cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
@@ -608,7 +666,6 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           aria-label={isFavorite ? `Remove ${sym.shortName} from favorites` : `Add ${sym.shortName} to favorites`}
           title={isFavorite ? `Remove ${sym.shortName} from favorites` : `Star ${sym.shortName} as favorite`}
           onPointerDown={(e) => e.stopPropagation()}
-          onDoubleClick={(e) => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation();
             handleToggleFavorite(sym.id);
@@ -627,7 +684,6 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             title={`Edit ${sym.shortName} template data`}
             aria-label={`Edit ${sym.shortName} data`}
             onPointerDown={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               setEditingSensorId((cur) => (cur === sym.id ? null : sym.id));
@@ -639,6 +695,111 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             }`}
           >
             <Pencil className="w-2.5 h-2.5" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const renderPartSnapshotCard = (snap: PartSnapshotTemplate) => {
+    const baseDef = SYMBOL_MAP[snap.baseType];
+    if (!baseDef) return null;
+    const virtualSymbolId = encodeSnapshotSymbolId(snap.id);
+    const isSelected = activeSymbolId === virtualSymbolId;
+    const isBeingDragged = draggingSymbolId === virtualSymbolId;
+    const [tw, th] = baseDef.defaultSize ?? [80, 60];
+    const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
+    const previewProps = { ...baseDef.defaults, ...snap.properties };
+    const storedThumbnailUri = buildSnapshotThumbnailDataUri(snap.thumbnailSvg);
+    const subtitle = snap.notes || snap.specSummary || baseDef.shortName;
+    const tooltip = `${snap.name} (${baseDef.shortName} · ${snap.specSummary}) — Drag onto canvas to place`;
+
+    return (
+      <div key={snap.id} className="relative group">
+        <button
+          type="button"
+          data-testid={`part-snapshot-card-${snap.id}`}
+          data-symbol-id={virtualSymbolId}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+            onStartSymbolDrag?.(virtualSymbolId, e.clientX, e.clientY);
+          }}
+          onClick={(e) => {
+            const down = pointerDownPosRef.current;
+            pointerDownPosRef.current = null;
+            if (
+              e.detail > 0 &&
+              down &&
+              Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5
+            ) {
+              return;
+            }
+            onSelectSymbol(virtualSymbolId);
+          }}
+          title={simRunning ? undefined : tooltip}
+          className={`w-full flex flex-col items-center p-2 rounded-md border text-left transition-colors cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
+            isBeingDragged
+              ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] opacity-60'
+              : isSelected
+                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)]'
+                : 'bg-[var(--fs-elevated)] border-[var(--fs-border)] hover:border-[var(--fs-accent-border)] hover:bg-[var(--fs-elevated-hover)]'
+          }`}
+        >
+          <div className="w-full h-11 bg-[#F8FAFC] rounded border border-slate-300/70 flex items-center justify-center mb-1.5 px-1 overflow-hidden">
+            {storedThumbnailUri ? (
+              <img
+                src={storedThumbnailUri}
+                alt={`${snap.name} SVG thumbnail`}
+                data-testid={`part-snapshot-thumbnail-${snap.id}`}
+                draggable={false}
+                className="w-full h-10 object-contain pointer-events-none select-none"
+              />
+            ) : (
+              <svg
+                data-testid={`part-snapshot-fallback-svg-${snap.id}`}
+                viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
+                preserveAspectRatio="xMidYMid meet"
+                className="w-full h-10"
+              >
+                <SymbolGraphic
+                  type={snap.baseType}
+                  width={tw}
+                  height={th}
+                  properties={previewProps}
+                  thumbnail
+                />
+              </svg>
+            )}
+          </div>
+          <span className="text-[11px] text-[var(--fs-text-1)] font-medium leading-tight text-center line-clamp-1 w-full">
+            {snap.name}
+          </span>
+          {!simRunning && (
+            <div className="mt-0.5 w-full text-center">
+              <div
+                className="text-[9.5px] font-mono leading-tight truncate"
+                style={{ color: 'var(--fs-accent-text)' }}
+              >
+                {subtitle}
+              </div>
+            </div>
+          )}
+        </button>
+        {onDeletePartSnapshot && (
+          <button
+            type="button"
+            data-testid={`delete-part-snapshot-${snap.id}`}
+            aria-label={`Delete snapshot ${snap.name}`}
+            title={`Remove ${snap.name} snapshot`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDeletePartSnapshot(snap.id);
+            }}
+            className="absolute top-1.5 right-1.5 p-1 rounded border opacity-0 group-hover:opacity-100 focus-visible:opacity-100 bg-[var(--fs-surface)] border-[var(--fs-border-strong)] text-[var(--fs-text-3)] hover:text-[var(--fs-err-text)] hover:border-rose-500/40 transition-opacity cursor-pointer"
+          >
+            <Trash2 className="w-2.5 h-2.5" />
           </button>
         )}
       </div>
@@ -697,7 +858,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
               {DOMAIN_TITLES[activeDomain]}
             </div>
             <div className="text-[10.5px] text-[var(--fs-text-4)] font-mono tabular-nums">
-              {filteredSymbols.length} {filteredSymbols.length === 1 ? 'part' : 'parts'} · Drag to canvas or double-click
+              {filteredSymbols.length} {filteredSymbols.length === 1 ? 'part' : 'parts'} · Drag to canvas
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -926,7 +1087,45 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           </section>
         )}
 
-        {filteredSymbols.length === 0 ? (
+        {filteredPartSnapshots.length > 0 && (
+          <section
+            data-testid="saved-part-snapshots-section"
+            aria-label="Saved Part Snapshots"
+            className="rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-surface-alt)]/70 overflow-hidden"
+          >
+            <button
+              type="button"
+              aria-expanded={snapshotsExpanded}
+              onClick={() => setSnapshotsExpanded((v) => !v)}
+              className="w-full px-2.5 py-2 flex items-center justify-between text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                {snapshotsExpanded ? (
+                  <ChevronDown className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                )}
+                <Bookmark className="w-3 h-3 text-[var(--fs-accent-text)] shrink-0" />
+                <span className="text-[11px] font-semibold text-[var(--fs-text-1)] truncate">
+                  Saved Part Snapshots
+                </span>
+              </div>
+              <span className="text-[10.5px] font-mono tabular-nums text-[var(--fs-accent-text)] shrink-0">
+                {filteredPartSnapshots.length}
+              </span>
+            </button>
+
+            {(snapshotsExpanded || Boolean(search.trim()) || hasTagFilter) && (
+              <div className="p-2 pt-1.5 border-t border-[var(--fs-border)]">
+                <div className="grid grid-cols-2 gap-2">
+                  {filteredPartSnapshots.map((snap) => renderPartSnapshotCard(snap))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {filteredSymbols.length === 0 && filteredPartSnapshots.length === 0 ? (
           <div className="text-center py-8 px-3 text-xs text-[var(--fs-text-4)] space-y-2">
             <div>
               {favoritesOnly

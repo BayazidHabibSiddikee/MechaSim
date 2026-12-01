@@ -3867,7 +3867,9 @@ export function solveElectricalAndDigital(
       st.voltage = Number(vDrop.toFixed(2));
       st.currentA = Number(currentA.toFixed(3));
       st.impedanceOhm = Number(rOhm.toFixed(2));
-      st.energized = fault === 'none' && vDrop >= 3.0 && currentA > 0.005;
+      const minEnergizeV = c.type === 'buzzer' ? 1.5 : 3.0;
+      const minEnergizeA = c.type === 'buzzer' ? 0.003 : 0.005;
+      st.energized = fault === 'none' && vDrop >= minEnergizeV && currentA > minEnergizeA;
       st.shortCircuit = fault === 'short_circuit';
       if (c.type === 'buzzer') {
         const defaultBzHz = Math.max(80, Number(c.properties.freq_hz ?? 2400));
