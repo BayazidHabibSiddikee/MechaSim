@@ -885,6 +885,14 @@ export function solveElectricalAndDigital(
   const finalTxAcFreqMap = new Map<string, number>();
   const dtEff = dt > 0 ? dt : 0.02;
 
+  // Convergence / divergence detection state (RSpice-style), preserved across passes
+  // so post-pass graceful degradation can react to solver failure.
+  let gsConverged = false;
+  let gsDiverged = false;
+  let gsDivergenceReason = '';
+  let gsSweepsPerformed = 0;
+  let gsMaxResidual = Infinity;
+
   for (let pass = 0; pass < 5; pass++) {
     const { uf, allPorts, GND_BUS, RAIL_24V_BUS, hasGround, hasRail24V } = buildNets(
       energizedRelayTags,
@@ -2796,13 +2804,26 @@ export function solveElectricalAndDigital(
       }
     }
 
-    // Solve nodal voltages via Gauss-Seidel (120 sweeps handles unequal divider ratios cleanly)
+    // Solve nodal voltages via Gauss-Seidel with RSpice-style convergence failure detection.
+    // Tracks iteration count, per-sweep residual error, and detects divergence
+    // (blow-up, growing residual, or oscillating residual) to avoid emitting NaN/Infinity.
     const netV = new Map<string, number>();
     for (const nr of netRoots) {
       netV.set(nr, fixedVoltage.get(nr) ?? 0);
     }
 
-    for (let iter = 0; iter < 120; iter++) {
+    // Convergence / divergence detection parameters (mirrors RSpice ITL4 behavior).
+    const GS_MAX_SWEEPS = 120;
+    const GS_CONVERGENCE_TOL = 1e-9; // V, max nodal change per sweep to declare converged
+    const GS_DIVERGENCE_GROWTH = 8; // residual growth factor per sweep => diverging
+    const GS_DIVERGENCE_VOLTAGE_LIMIT = 1e6; // V, nodal blow-up threshold
+    const GS_OSCILLATION_WINDOW = 6; // sweeps over which to test residual oscillation
+
+    const gsResidualHistory: number[] = [];
+
+    for (let iter = 0; iter < GS_MAX_SWEEPS; iter++) {
+      gsSweepsPerformed = iter + 1;
+      let sweepMaxResidual = 0;
       for (const nr of netRoots) {
         if (fixedVoltage.has(nr)) {
           netV.set(nr, fixedVoltage.get(nr)!);
@@ -2813,6 +2834,7 @@ export function solveElectricalAndDigital(
           netV.set(nr, 0);
           continue;
         }
+        const vOld = netV.get(nr) ?? 0;
         let sumGV = netIinj.get(nr) ?? 0;
         let sumG = 0;
         for (const e of edges) {
@@ -2820,7 +2842,9 @@ export function solveElectricalAndDigital(
           sumG += e.g;
         }
         if (sumG > 0) {
-          netV.set(nr, sumGV / sumG);
+          const vNew = sumGV / sumG;
+          netV.set(nr, vNew);
+          sweepMaxResidual = Math.max(sweepMaxResidual, Math.abs(vNew - vOld));
         }
       }
       // Enforce current-source compliance ceiling
@@ -2832,6 +2856,63 @@ export function solveElectricalAndDigital(
           netV.set(cs.rootPos, vNeg + cs.maxV);
         } else if (vPos - vNeg < -cs.maxV) {
           netV.set(cs.rootPos, vNeg - cs.maxV);
+        }
+      }
+
+      gsMaxResidual = sweepMaxResidual;
+      gsResidualHistory.push(sweepMaxResidual);
+      if (gsResidualHistory.length > GS_OSCILLATION_WINDOW) {
+        gsResidualHistory.shift();
+      }
+
+      // Converged: residual below tolerance.
+      if (sweepMaxResidual < GS_CONVERGENCE_TOL) {
+        gsConverged = true;
+        break;
+      }
+
+      // Divergence: non-finite or blown-up nodal values.
+      if (!Number.isFinite(sweepMaxResidual) || sweepMaxResidual > GS_DIVERGENCE_VOLTAGE_LIMIT) {
+        gsDiverged = true;
+        gsDivergenceReason = 'nodal voltage blow-up';
+        break;
+      }
+
+      // Divergence: residual growing rapidly between consecutive sweeps.
+      if (gsResidualHistory.length >= 2) {
+        const prev = gsResidualHistory[gsResidualHistory.length - 2];
+        if (prev > 0 && sweepMaxResidual > prev * GS_DIVERGENCE_GROWTH) {
+          gsDiverged = true;
+          gsDivergenceReason = 'growing residual';
+          break;
+        }
+      }
+
+      // Divergence: oscillating residual (direction of change flips every sweep).
+      if (gsResidualHistory.length >= GS_OSCILLATION_WINDOW) {
+        let directionChanges = 0;
+        for (let i = 2; i < gsResidualHistory.length; i++) {
+          const d1 = gsResidualHistory[i - 1] - gsResidualHistory[i - 2];
+          const d2 = gsResidualHistory[i] - gsResidualHistory[i - 1];
+          if ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) {
+            directionChanges++;
+          }
+        }
+        if (directionChanges >= GS_OSCILLATION_WINDOW - 2 && sweepMaxResidual > GS_CONVERGENCE_TOL) {
+          gsDiverged = true;
+          gsDivergenceReason = 'oscillating residual';
+          break;
+        }
+      }
+    }
+
+    // Graceful degradation: when the solver diverged or failed to converge, sanitize
+    // nodal voltages so no NaN/Infinity propagates into connection or component states.
+    if (gsDiverged || !gsConverged) {
+      for (const nr of netRoots) {
+        const v = netV.get(nr) ?? 0;
+        if (!Number.isFinite(v) || Math.abs(v) > GS_DIVERGENCE_VOLTAGE_LIMIT) {
+          netV.set(nr, 0);
         }
       }
     }
@@ -3852,6 +3933,18 @@ export function solveElectricalAndDigital(
     const effProp = Number(c.properties.efficiency ?? 100);
     const fault = getComponentFaultMode(c);
     st.faultMode = fault;
+
+    // Graceful degradation: when the nodal solver diverged or failed to converge,
+    // report safe default values instead of NaN/Infinity or stale partial results.
+    const solverOk = gsConverged && !gsDiverged;
+    if (!solverOk) {
+      st.voltage = 0;
+      st.currentA = 0;
+      st.energized = false;
+      st.shortCircuit = false;
+      st.powerW = 0;
+      continue;
+    }
 
     if (c.type === 'lamp' || c.type === 'buzzer') {
       const vA = finalNodeVoltage.get(`${c.id}::A`) ?? 0;
@@ -5247,14 +5340,22 @@ export function solveElectricalAndDigital(
 
   // Populate connection visual states using exact per-wire nodal voltage & branch current
   for (const ec of elecConns) {
-    const vu = finalNodeVoltage.get(ec.u) ?? 0;
-    const vv = finalNodeVoltage.get(ec.v) ?? 0;
+    const solverOk = gsConverged && !gsDiverged;
+    const vu = solverOk ? (finalNodeVoltage.get(ec.u) ?? 0) : 0;
+    const vv = solverOk ? (finalNodeVoltage.get(ec.v) ?? 0) : 0;
     const wireV = Math.abs(vu) >= Math.abs(vv) ? vu : vv;
     const maxV = Math.max(Math.abs(vu), Math.abs(vv));
-    const energized = maxV >= 2.0;
-    const branchI = connCurrentA.get(ec.conn.id) ?? 0;
+    const energized = solverOk && maxV >= 2.0;
+    const branchI = solverOk ? (connCurrentA.get(ec.conn.id) ?? 0) : 0;
     const isFlowing = ec.domain === 'digital' ? energized : branchI > 0.0005;
     const carrier = netAcCarrier.get(finalUf.find(ec.u));
+
+    const divergenceFault = !solverOk
+      ? {
+          fault: `Electrical solver divergence: nodal iteration failed to converge (${gsDivergenceReason || 'max sweeps reached'})`,
+          faultType: 'solver_divergence' as const,
+        }
+      : {};
 
     connStates[ec.conn.id] = {
       pressureBar: 0,
@@ -5271,6 +5372,7 @@ export function solveElectricalAndDigital(
       energized,
       flowing: isFlowing,
       domain: ec.domain,
+      ...divergenceFault,
     };
   }
 }

@@ -243,7 +243,7 @@ export interface SimulationSnapshot {
       phaseDeg?: number;
       /** Non-empty diagnostic fault when connection crosses incompatible domains or media */
       fault?: string;
-      faultType?: 'cross_domain' | 'medium_mismatch';
+      faultType?: 'cross_domain' | 'medium_mismatch' | 'solver_divergence';
       energized: boolean;
       flowing: boolean;
       domain: 'fluid' | 'electrical' | 'digital';

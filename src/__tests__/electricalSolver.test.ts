@@ -458,4 +458,62 @@ describe('Closed-Loop Electrical & Digital Logic Solver', () => {
     expect(reedNc!.properties.trigger_pos).toBe(5);
     expect(reedNc!.properties.tolerance).toBe(8);
   });
+
+  it('detects convergence failure on a numerically ill-conditioned resistor chain and degrades gracefully', () => {
+    const engine = new FluidSimEngine();
+    const dc = comp('dc1', 'dc_supply', { voltage: 24, running: true });
+
+    // A long series resistor chain between supply and ground.
+    // Gauss-Seidel nodal error propagates roughly one node per sweep, so a chain
+    // far longer than the 120-sweep limit cannot converge within the iteration budget.
+    // This triggers solver divergence detection (failure to converge within max sweeps).
+    const RESISTOR_COUNT = 400;
+    const components: CircuitComponent[] = [dc];
+    const connections: CircuitConnection[] = [];
+    let prevId = 'dc1';
+    let prevPort = '+';
+
+    for (let i = 0; i < RESISTOR_COUNT; i++) {
+      const rid = `r${i}`;
+      components.push(comp(rid, 'resistor', { resistance: 1000 }));
+      connections.push(wire(`wr${i}`, prevId, prevPort, rid, '1'));
+      prevId = rid;
+      prevPort = '2';
+    }
+    components.push(comp('gnd1', 'ground', {}));
+    connections.push(wire('wgnd', prevId, prevPort, 'gnd1', 'G'));
+
+    const snap = engine.step(components, connections);
+
+    // Convergence failure must be flagged on at least one connection.
+    const divergentConns = Object.values(snap.connectionStates).filter(
+      (cs) => cs.faultType === 'solver_divergence'
+    );
+    expect(divergentConns.length).toBeGreaterThan(0);
+
+    // Graceful degradation: no NaN/Infinity anywhere in connection states,
+    // and flagged connections report safe default values.
+    for (const cs of Object.values(snap.connectionStates)) {
+      expect(Number.isFinite(cs.voltage ?? 0)).toBe(true);
+      expect(Number.isFinite(cs.currentA ?? 0)).toBe(true);
+      expect(cs.voltage).not.toBe(Infinity);
+      expect(cs.currentA).not.toBe(Infinity);
+      if (cs.faultType === 'solver_divergence') {
+        expect(cs.fault).toBeTruthy();
+        expect(cs.energized).toBe(false);
+        expect(cs.flowing).toBe(false);
+        expect(cs.voltage).toBe(0);
+        expect(cs.currentA).toBe(0);
+      }
+    }
+
+    // Component states also degraded to safe defaults (no NaN/Infinity).
+    for (let i = 0; i < RESISTOR_COUNT; i++) {
+      const st = snap.componentStates[`r${i}`];
+      expect(st).toBeDefined();
+      expect(Number.isFinite(st.voltage ?? 0)).toBe(true);
+      expect(Number.isFinite(st.currentA ?? 0)).toBe(true);
+      expect(st.energized).toBe(false);
+    }
+  });
 });

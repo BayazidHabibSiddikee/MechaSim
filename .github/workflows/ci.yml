@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     name: Typecheck, Unit Tests & Production Build
@@ -26,18 +30,22 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+        run: npm ci
 
-      - name: TypeScript type check
+      - name: TypeScript type check (tsc --noEmit)
         run: npm run lint
 
-      - name: Run Vitest physics & digital twin test suite
-        run: npm test
+      - name: Run Vitest validation test suite (CI mode)
+        run: npm run test:ci
+
+      - name: Upload Vitest test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitest-results-node-${{ matrix.node-version }}
+          path: vitest-results.xml
+          retention-days: 30
 
       - name: Build production Vite bundle
         run: npm run build
+
