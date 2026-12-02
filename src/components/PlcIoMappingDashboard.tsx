@@ -1064,7 +1064,7 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
   const incompatibleTarget = Boolean(activeTargetDevice && !compatibleTarget);
 
   return (
-    <div role=\"button\" tabIndex={0}
+    <div role="button" tabIndex={0}
       data-terminal-row={address}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
@@ -1149,7 +1149,7 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
           className="flex-1 min-w-[96px] bg-[#101318] border border-[#2A313E] rounded px-2 py-0.5 font-mono text-[11px] text-sky-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
         />
 
-        <div role=\"button\" tabIndex={0}
+        <div role="button" tabIndex={0}
           onClick={(e) => e.stopPropagation()}
           className="flex items-center gap-0.5 shrink-0 font-mono text-[10px] bg-[#111419] p-0.5 rounded border border-[#282F3B]"
         >

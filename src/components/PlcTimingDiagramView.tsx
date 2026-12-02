@@ -546,7 +546,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
               </div>
 
               {/* Right Interactive SVG Waveforms */}
-              <div role=\"button\" tabIndex={0}
+              <div role="button" tabIndex={0}
                 ref={svgContainerRef}
                 onMouseMove={(e) => {
                   const idx = findNearestSampleIndex(e.clientX);
@@ -679,7 +679,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
               </div>
             ) : (
               faults.map((f: TimingSequenceFault) => (
-                <div role=\"button\" tabIndex={0}
+                <div role="button" tabIndex={0}
                   key={f.id}
                   onClick={() => setPinnedSampleIdx(f.sampleIndex)}
                   className={`rounded border px-2.5 py-1.5 text-xs cursor-pointer transition-colors ${

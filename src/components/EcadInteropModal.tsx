@@ -242,12 +242,12 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   };
 
   return (
-    <div role=\"button\" tabIndex={0}
+    <div role="button" tabIndex={0}
       data-testid="ecad-interop-modal"
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
-      <div role=\"button\" tabIndex={0}
+      <div role="button" tabIndex={0}
         className="w-full max-w-5xl h-[88vh] bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-xl shadow-2xl flex flex-col overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}
       >

@@ -22,11 +22,11 @@ export const OriginStoryModal: React.FC<OriginStoryModalProps> = ({ open, onClos
   if (!open) return null;
 
   return (
-    <div role=\"button\" tabIndex={0}
+    <div role="button" tabIndex={0}
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div role=\"button\" tabIndex={0}
+      <div role="button" tabIndex={0}
         role="dialog"
         aria-modal="true"
         aria-label="Origin Story — FluidSim Studio"

@@ -172,7 +172,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
 
     return (
       <div key={node.id}>
-        <div role=\"button\" tabIndex={0}
+        <div role="button" tabIndex={0}
           style={{ paddingLeft: `${8 + depth * 14}px` }}
           onClick={() => {
             if (isFolder) toggleExpand(node.id);
@@ -246,7 +246,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
 
           {/* Hover / Focus actions */}
           {renamingId !== node.id && (
-            <div role=\"button\" tabIndex={0}
+            <div role="button" tabIndex={0}
               className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
               onClick={(e) => e.stopPropagation()}
             >

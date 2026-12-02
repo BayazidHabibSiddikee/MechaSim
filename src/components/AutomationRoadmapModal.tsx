@@ -108,11 +108,11 @@ export const AutomationRoadmapModal: React.FC<AutomationRoadmapModalProps> = ({
   );
 
   return (
-    <div role=\"button\" tabIndex={0}
+    <div role="button" tabIndex={0}
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div role=\"button\" tabIndex={0}
+      <div role="button" tabIndex={0}
         className="w-full max-w-3xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)] flex flex-col max-h-[85vh]"
         onClick={(e) => e.stopPropagation()}
       >

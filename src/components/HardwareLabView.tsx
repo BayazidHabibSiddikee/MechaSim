@@ -1659,7 +1659,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
       {/* Row 2: Flat Arduino-Style Sketch Tabs & Quiet Build Summary */}
       <div className="h-9 px-3 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-1 h-full min-w-0">
-          <div role=\"button\" tabIndex={0}
+          <div role="button" tabIndex={0}
             onClick={() => {
               setFirmwareTab('sketch');
               setShowPinsHeader(false);
