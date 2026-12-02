@@ -22,6 +22,7 @@ import {
 } from '../core/ecad/spiceBridge';
 import { exportCircuitToEdif, importEdifToCircuit } from '../core/ecad/edifExporter';
 import { downloadTextArtifact } from '../utils/graphExport';
+import { runCircuitErc, type ErcReport } from '../engine/validationLab';
 
 export type EcadInteropTab = 'export' | 'import' | 'matrix';
 export type EcadFormatId = 'kicad' | 'spice' | 'edif';
@@ -107,6 +108,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   // Import state
   const [importText, setImportText] = useState('');
   const [importFilename, setImportFilename] = useState('');
+  const [ercReport, setErcReport] = useState<ErcReport | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
@@ -271,6 +273,14 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="ecad-run-erc-btn"
+              onClick={() => setErcReport(runCircuitErc(components, connections))}
+              className="px-2.5 py-1 rounded text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
+            >
+              {ercReport ? (ercReport.passed ? 'ERC: Passed' : `ERC: ${ercReport.errorCount} Errors`) : 'Run ERC Check'}
+            </button>
             <button
               type="button"
               data-testid="ecad-tab-export"
