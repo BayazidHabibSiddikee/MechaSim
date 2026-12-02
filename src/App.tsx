@@ -47,22 +47,10 @@ import { getPolylineMidpoint } from './utils/wireVisuals';
 import { findNearestPointOnConnections, snapCoord } from './utils/wireRouter';
 import { PLCMemory } from './plc/types';
 import { ImportedCadModel } from './core/cad/types';
-import { CIRCUIT_PRESETS, PNEUMATIC_CONTROL_PRESET_IDS } from './presets/circuits';
+import { CIRCUIT_PRESETS } from './presets/circuits';
 import { MCU_TYPES, SYMBOL_MAP } from './symbols/catalog';
 import { SymbolGraphic } from './symbols/renderer';
 import { soundFX } from './utils/sound';
-import {
-  PartSnapshotTemplate,
-  buildPlacedNameForSnapshot,
-  buildSnapshotThumbnailDataUri,
-  createPartSnapshotFromComponent,
-  decodeSnapshotSymbolId,
-  loadPartSnapshotsFromStorage,
-  removePartSnapshot,
-  savePartSnapshotsToStorage,
-  upsertPartSnapshot,
-} from './utils/partSnapshots';
-import { generateComponentThumbnailSvg } from './utils/partSnapshotThumbnail';
 import {
   HardwareRealismConfig,
   REALISM_PRESETS,
@@ -138,11 +126,7 @@ import {
   SpicePcbWorkbenchTab,
 } from './components/SpicePcbWorkbenchModal';
 import { EcadInteropModal, EcadInteropTab } from './components/EcadInteropModal';
-import {
-  PowerElectronicsModal,
-  PvCircuitApplyPatch,
-} from './components/PowerElectronicsModal';
-import { VirtualInstrumentModal } from './components/VirtualInstrumentModal';
+import { PowerElectronicsModal } from './components/PowerElectronicsModal';
 import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
 import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
@@ -154,8 +138,7 @@ function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): 
 }
 
 export function App() {
-  const initialPreset =
-    CIRCUIT_PRESETS.find((p) => p.id === PNEUMATIC_CONTROL_PRESET_IDS[0]) ?? CIRCUIT_PRESETS[0];
+  const initialPreset = CIRCUIT_PRESETS[0];
 
   const [circuitName, setCircuitName] = useState(initialPreset.data.name ?? 'Untitled');
   const [simMode, setSimMode] = useState<SimMode>(initialPreset.mode);
@@ -163,9 +146,7 @@ export function App() {
     initialPreset.recommendedDomain ?? inferCircuitDomain(initialPreset.data.components, initialPreset.mode)
   );
   const [activeTool, setActiveTool] = useState<ToolId>('select');
-  const [activeSymbolId, setActiveSymbolId] = useState<string | null>(
-    initialPreset.mode === 'pneumatic' ? 'pneu_valve_5_2' : 'gear_pump'
-  );
+  const [activeSymbolId, setActiveSymbolId] = useState<string | null>('gear_pump');
 
   const [settings, setSettings] = useState<WorkspaceSettings>(() => loadWorkspaceSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -269,11 +250,6 @@ export function App() {
     channelSlot: number;
     token: number;
   } | null>(null);
-  const [focusedScopeCompEvent, setFocusedScopeCompEvent] = useState<{
-    compId: string;
-    layoutMode?: 'overlay' | 'stacked' | 'fft';
-    token: number;
-  } | null>(null);
   const scopeProbesRef = useRef<ScopeProbeMarker[]>(scopeProbes);
   scopeProbesRef.current = scopeProbes;
   const probeEventTokenRef = useRef(0);
@@ -284,11 +260,10 @@ export function App() {
   const [partsListOpen, setPartsListOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
   const [spicePcbOpen, setSpicePcbOpen] = useState(false);
+  const [powerFftOpen, setPowerFftOpen] = useState(false);
   const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('spice');
   const [ecadBridgeOpen, setEcadBridgeOpen] = useState(false);
   const [ecadBridgeTab, setEcadBridgeTab] = useState<EcadInteropTab>('export');
-  const [powerAnalysisOpen, setPowerAnalysisOpen] = useState(false);
-  const [instrumentModalCompId, setInstrumentModalCompId] = useState<string | null>(null);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -297,9 +272,6 @@ export function App() {
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
   );
   const [sensorTemplates, setSensorTemplates] = useState<Record<string, SensorTemplateOverride>>({});
-  const [partSnapshots, setPartSnapshots] = useState<PartSnapshotTemplate[]>(() =>
-    loadPartSnapshotsFromStorage()
-  );
   const [symbolDragArmed, setSymbolDragArmed] = useState(false);
   const [draggingSymbol, setDraggingSymbol] = useState<{
     symbolId: string;
@@ -527,7 +499,6 @@ export function App() {
     setHardwareTargetId(firstMcu?.id ?? null);
     setMcuEditorCompId((prev) => (prev ? (firstMcu?.id ?? null) : null));
     setPlcEditorCompId(null);
-    setInstrumentModalCompId(null);
     setScopeProbes([]);
     fs.setSelectedCadId(null);
     window.setTimeout(viewport.fitView, 30);
@@ -596,48 +567,6 @@ export function App() {
     []
   );
 
-  useEffect(() => {
-    savePartSnapshotsToStorage(partSnapshots);
-  }, [partSnapshots]);
-
-  const handleSavePartSnapshot = useCallback(
-    (
-      comp: CircuitComponent,
-      snapshotName: string,
-      notes?: string,
-      thumbnailSvg?: string
-    ) => {
-      const capturedSvg = thumbnailSvg || generateComponentThumbnailSvg(comp);
-      setPartSnapshots((prev) => {
-        const created = createPartSnapshotFromComponent(
-          comp,
-          snapshotName,
-          notes,
-          prev.map((s) => s.id),
-          capturedSvg
-        );
-        return upsertPartSnapshot(prev, created);
-      });
-      soundFX.place();
-      setStatusMsg(`Saved part snapshot "${snapshotName}" to Symbol Library`);
-    },
-    []
-  );
-
-  const handleDeletePartSnapshot = useCallback(
-    (snapshotId: string) => {
-      const target = partSnapshots.find((s) => s.id === snapshotId);
-      setPartSnapshots((prev) => removePartSnapshot(prev, snapshotId));
-      if (activeSymbolId === `snapshot:${snapshotId}`) {
-        setActiveSymbolId(target?.baseType ?? null);
-      }
-      if (target) {
-        setStatusMsg(`Removed part snapshot "${target.name}"`);
-      }
-    },
-    [partSnapshots, activeSymbolId]
-  );
-
   const handlePlaceSymbol = useCallback(
     (symbolId: string, pt: Point, keepPlacing = false): string | undefined => {
       const tplOverride = sensorTemplates[symbolId]?.defaults;
@@ -647,7 +576,7 @@ export function App() {
       }
       return placedId;
     },
-    [history, gridSize, snapToGrid, sensorTemplates, partSnapshots]
+    [history, gridSize, snapToGrid, sensorTemplates]
   );
 
   const symbolDragContextRef = useRef({
@@ -800,12 +729,11 @@ export function App() {
       if (selectedConnId && attachedConnIds.has(selectedConnId)) setSelectedConnId(null);
       if (plcEditorCompId === id) setPlcEditorCompId(null);
       if (mcuEditorCompId === id) setMcuEditorCompId(null);
-      if (instrumentModalCompId === id) setInstrumentModalCompId(null);
       setScopeProbes((prev) =>
         prev.map((p) => (p.connId && attachedConnIds.has(p.connId) ? { ...p, connId: null } : p))
       );
     },
-    [history, presentRef, selectedCompId, selectedConnId, plcEditorCompId, mcuEditorCompId, instrumentModalCompId]
+    [history, presentRef, selectedCompId, selectedConnId, plcEditorCompId, mcuEditorCompId]
   );
 
   const handleDeleteConn = useCallback(
@@ -834,7 +762,6 @@ export function App() {
       selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
       setPlcEditorCompId((cur) => (cur && compSet.has(cur) ? null : cur));
       setMcuEditorCompId((cur) => (cur && compSet.has(cur) ? null : cur));
-      setInstrumentModalCompId((cur) => (cur && compSet.has(cur) ? null : cur));
       setScopeProbes((prev) =>
         prev.map((p) => (p.connId && removedConnSet.has(p.connId) ? { ...p, connId: null } : p))
       );
@@ -1070,7 +997,7 @@ export function App() {
     if (fs.project.nodes[presetNodeId]) {
       fs.openCircuitTab(presetNodeId);
     } else {
-      fs.openPresetTabs([preset.id], preset.id);
+      loadFromFsRef.current(preset.data, preset.mode);
     }
     if (preset.recommendedDomain) {
       setActiveDomain(preset.recommendedDomain);
@@ -1081,30 +1008,6 @@ export function App() {
     setPresetsOpen(false);
     setStatusMsg(`Loaded example: ${preset.title}`);
   };
-
-  const handleOpenAllPneumaticLabs = () => {
-    fs.openPresetTabs(
-      PNEUMATIC_CONTROL_PRESET_IDS,
-      'pneu_counter_pulse_batch',
-      'Opened all 8 Pneumatic Control Operations labs in tabs'
-    );
-    setActiveDomain('pneumatic');
-    setSimMode('pneumatic');
-    setPresetsOpen(false);
-  };
-
-  const pneumaticControlPresets = useMemo(
-    () =>
-      PNEUMATIC_CONTROL_PRESET_IDS.map((id) => CIRCUIT_PRESETS.find((p) => p.id === id)).filter(
-        (p): p is (typeof CIRCUIT_PRESETS)[number] => Boolean(p)
-      ),
-    []
-  );
-
-  const otherCircuitPresets = useMemo(() => {
-    const pneuSet = new Set<string>(PNEUMATIC_CONTROL_PRESET_IDS);
-    return CIRCUIT_PRESETS.filter((p) => !pneuSet.has(p.id));
-  }, []);
 
   const handleNewCircuit = () => {
     const count = Object.values(fs.project.nodes).filter((n) => n.kind === 'circuit').length;
@@ -1213,6 +1116,16 @@ export function App() {
     setStatusMsg(next ? 'Component pin labels shown' : 'Component pin labels hidden');
   }, [showPinLabels]);
 
+  const handleToggleWireLayers = useCallback(() => {
+    const next = !settings.showWireLayers;
+    setSettings((prev) => ({ ...prev, showWireLayers: next }));
+    setStatusMsg(
+      next
+        ? 'Wire layer depth badges & elevation shadows shown'
+        : 'Wire layer depth indicators hidden'
+    );
+  }, [settings.showWireLayers]);
+
   const handleUpdateKeybindings = useCallback((nextKeybindings: KeybindingMap) => {
     setSettings((prev) => ({ ...prev, keybindings: nextKeybindings }));
     setStatusMsg('Updated keyboard shortcut customization');
@@ -1227,47 +1140,6 @@ export function App() {
     setSettingsTab(tab);
     setSettingsOpen(true);
   }, []);
-
-  const handleApplyPvOverrides = useCallback(
-    (patch: PvCircuitApplyPatch) => {
-      const { components: curComps, connections: curConns } = presentRef.current;
-      const nextComps = curComps.map((c) => {
-        const nm = `${c.id} ${c.name}`.toLowerCase();
-        if (c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
-          return {
-            ...c,
-            properties: {
-              ...c.properties,
-              spwm_scheme: patch.scheme,
-              freq_hz: patch.f1Hz,
-              fs_khz: patch.fsKhz,
-              dead_time_us: patch.deadTimeUs,
-              dead_time_comp: Boolean(patch.deadTimeComp),
-              mod_index: patch.ma,
-              filter_enabled: patch.filterEnabled,
-              load_mode: patch.loadMode,
-              dc_bus_v: patch.vdc,
-            },
-          };
-        }
-        if ((c.type === 'dc_supply' || c.type === 'battery') && (nm.includes('pv') || nm.includes('dc'))) {
-          return { ...c, properties: { ...c.properties, voltage: patch.vdc, running: true } };
-        }
-        if (c.type === 'dpdt_switch' && nm.includes('filter')) {
-          return { ...c, properties: { ...c.properties, actuated: patch.filterEnabled } };
-        }
-        if (c.type === 'spdt_switch' && nm.includes('load')) {
-          return { ...c, properties: { ...c.properties, actuated: patch.loadMode === 'B' } };
-        }
-        return c;
-      });
-      history.commit({ components: nextComps, connections: curConns });
-      setStatusMsg(
-        `Applied PV inverter parameters (${patch.scheme.toUpperCase()}, Vdc=${patch.vdc}V, Load ${patch.loadMode}, LC ${patch.filterEnabled ? 'ON' : 'Bypass'})`
-      );
-    },
-    [presentRef, history]
-  );
 
   const handleUpdateHardwareRealism = useCallback((nextRealism: HardwareRealismConfig) => {
     setSettings((prev) => ({ ...prev, hardwareRealism: nextRealism }));
@@ -1572,9 +1444,6 @@ export function App() {
         setCadModalOpen(false);
         setSettingsOpen(false);
         setAddonsOpen(false);
-        setSpicePcbOpen(false);
-        setEcadBridgeOpen(false);
-        setPowerAnalysisOpen(false);
         selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
         setPlcEditorCompId(null);
         setMcuEditorCompId(null);
@@ -1608,36 +1477,6 @@ export function App() {
   const selectedCadModel = fs.cadModels.find((m) => m.id === fs.selectedCadId) ?? null;
   const plcEditorComp = components.find((c) => c.id === plcEditorCompId) ?? null;
   const mcuEditorComp = components.find((c) => c.id === mcuEditorCompId) ?? null;
-
-  const handleOpenInstrumentGraph = useCallback(
-    (compId: string, target: 'scope' | 'fft' | 'graph' | 'panel' = 'scope') => {
-      const comp = presentRef.current.components.find((c) => c.id === compId);
-      selectSingleComp(compId);
-      fs.setSelectedCadId(null);
-      if (target === 'panel') {
-        setInstrumentModalCompId(compId);
-        setStatusMsg(`Opened inside graph & front panel for ${comp?.name ?? compId}`);
-      } else if (target === 'graph') {
-        setGraphOpen(true);
-        setStatusMsg(`Opened Telemetry Graph for ${comp?.name ?? compId}`);
-      } else {
-        probeEventTokenRef.current += 1;
-        setScopeOpen(true);
-        setFocusedScopeCompEvent({
-          compId,
-          layoutMode: target === 'fft' ? 'fft' : 'overlay',
-          token: probeEventTokenRef.current,
-        });
-        setStatusMsg(
-          target === 'fft'
-            ? `Analyzing Harmonic FFT Spectrum & THD for ${comp?.name ?? compId}`
-            : `Plotting ${comp?.name ?? compId} in 4-Channel Oscilloscope`
-        );
-      }
-      soundFX.toggle();
-    },
-    [presentRef, selectSingleComp, fs]
-  );
   const fileAcceptString = buildAcceptStringFromAddons(settings.enabledAddons);
   const enabledAddonsCount = FILE_SYSTEM_ADDONS.filter((a) => settings.enabledAddons[a.id]).length;
   const isHardwareView = viewMode === 'hardware';
@@ -1772,42 +1611,8 @@ export function App() {
                 <ChevronDown className="w-3 h-3 text-[var(--fs-text-4)]" />
               </button>
               {presetsOpen && (
-                <div className="absolute left-0 top-full mt-1.5 w-96 max-h-[72vh] overflow-y-auto bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1.5">
-                  <div className="px-3 py-2 border-b border-[var(--fs-border)] bg-[var(--fs-elevated)]/60 flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--fs-accent-text)]">
-                        Pneumatic Control Operations (8 Labs)
-                      </div>
-                      <div className="text-[10px] text-[var(--fs-text-3)]">
-                        Direct, OR, AND, Speed, TON/TOF Timers, Counter, Pulse &amp; Air-Pilot
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      data-testid="open-all-pneu-labs-btn"
-                      onClick={handleOpenAllPneumaticLabs}
-                      className="px-2 py-1 text-[11px] font-semibold rounded bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] hover:brightness-110 transition-all whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Open All 8
-                    </button>
-                  </div>
-                  <div className="py-1 border-b border-[var(--fs-border)]">
-                    {pneumaticControlPresets.map((preset) => (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => handleLoadPreset(preset.id)}
-                        className="w-full text-left px-3.5 py-2 hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
-                      >
-                        <div className="text-xs font-semibold text-[var(--fs-text-1)]">{preset.title}</div>
-                        <div className="text-[11px] text-[var(--fs-text-3)] mt-0.5">{preset.subtitle}</div>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="px-3.5 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--fs-text-4)]">
-                    Other Starter Examples
-                  </div>
-                  {otherCircuitPresets.map((preset) => (
+                <div className="absolute left-0 top-full mt-1.5 w-80 max-h-[70vh] overflow-y-auto bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1.5">
+                  {CIRCUIT_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
@@ -2007,7 +1812,6 @@ export function App() {
                 setSpicePcbTab(tab);
                 setSpicePcbOpen(true);
               }}
-              onOpenPowerAnalysis={() => setPowerAnalysisOpen(true)}
               onOpenEcadBridge={(tab) => {
                 setEcadBridgeTab(tab);
                 setEcadBridgeOpen(true);
@@ -2085,14 +1889,6 @@ export function App() {
                     activeSymbolId={activeSymbolId}
                     onSelectSymbol={(symId) => {
                       setActiveSymbolId(symId);
-                      const snapId = decodeSnapshotSymbolId(symId);
-                      const snap = snapId ? partSnapshots.find((s) => s.id === snapId) : undefined;
-                      if (snap) {
-                        if (activeTool !== 'place') {
-                          setStatusMsg(`Selected snapshot "${snap.name}" — drag onto canvas to place`);
-                        }
-                        return;
-                      }
                       const def = SYMBOL_MAP[symId];
                       if (def && activeTool !== 'place') {
                         setStatusMsg(`Selected ${def.shortName} — drag onto canvas to place`);
@@ -2112,8 +1908,6 @@ export function App() {
                     }}
                     sensorTemplates={sensorTemplates}
                     onUpdateSensorTemplate={handleUpdateSensorTemplate}
-                    partSnapshots={partSnapshots}
-                    onDeletePartSnapshot={handleDeletePartSnapshot}
                     onOpenRoadmap={() => setRoadmapOpen(true)}
                     circuitComponents={components}
                     selectedComponentId={selectedCompId}
@@ -2279,10 +2073,6 @@ export function App() {
               onToggleSimRunning={sim.toggleSim}
               onLoadCircuitPreset={handleLoadPreset}
               onOpenFullIde={(compId) => setMcuEditorCompId(compId)}
-              onOpenSpicePcb={(tab = 'pcb') => {
-                setSpicePcbTab(tab);
-                setSpicePcbOpen(true);
-              }}
               onStatus={setStatusMsg}
             />
           ) : (
@@ -2313,6 +2103,7 @@ export function App() {
                     gridSize={gridSize}
                     snapToGrid={snapToGrid}
                     showPinLabels={showPinLabels}
+                    showWireLayers={settings.showWireLayers}
                     circuitName={circuitName}
                     svgRef={svgRef}
                     onExportPng={handleExportPng}
@@ -2325,7 +2116,6 @@ export function App() {
                     onTogglePinLabels={handleTogglePinLabels}
                     onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
                     onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
-                    onOpenInstrumentGraph={handleOpenInstrumentGraph}
                     onPanChange={viewport.setPan}
                     onCursorMove={viewport.setCursorPos}
                     onSelectComp={(id) => {
@@ -2394,34 +2184,14 @@ export function App() {
                     onToggleHeatMap={() => setHeatMapEnabled((v) => !v)}
                     onChangeHeatMapFocus={setHeatMapFocus}
                     validationResults={validation.validationResults}
-                    externalDragSymbol={(() => {
-                      if (!draggingSymbol) return null;
-                      const snapId = decodeSnapshotSymbolId(draggingSymbol.symbolId);
-                      const snap = snapId ? partSnapshots.find((s) => s.id === snapId) : undefined;
-                      if (snap) {
-                        return {
-                          ...draggingSymbol,
-                          baseType: snap.baseType,
-                          label: snap.name,
-                          properties: snap.properties,
-                        };
-                      }
-                      return {
-                        ...draggingSymbol,
-                        properties: sensorTemplates[draggingSymbol.symbolId]?.defaults,
-                      };
-                    })()}
-                    activeSymbolOverride={(() => {
-                      const snapId = decodeSnapshotSymbolId(activeSymbolId);
-                      const snap = snapId ? partSnapshots.find((s) => s.id === snapId) : undefined;
-                      if (!snap || !activeSymbolId) return null;
-                      return {
-                        symbolId: activeSymbolId,
-                        baseType: snap.baseType,
-                        name: snap.name,
-                        properties: snap.properties,
-                      };
-                    })()}
+                    externalDragSymbol={
+                      draggingSymbol
+                        ? {
+                            ...draggingSymbol,
+                            properties: sensorTemplates[draggingSymbol.symbolId]?.defaults,
+                          }
+                        : null
+                    }
                   />
                 </div>
               )}
@@ -2480,7 +2250,6 @@ export function App() {
                   connections={connections}
                   scopeProbes={scopeProbes}
                   lastSnappedProbeEvent={lastSnappedProbeEvent}
-                  focusedComponentEvent={focusedScopeCompEvent}
                   simSnapshot={sim.simSnapshot}
                   simRunning={sim.simRunning}
                   getScopeFrames={sim.getScopeFrames}
@@ -2595,9 +2364,6 @@ export function App() {
                 onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
                 onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
                 onOpenHardwareLab={handleOpenHardwareLab}
-                onOpenPowerAnalysis={() => setPowerAnalysisOpen(true)}
-                onOpenInstrumentGraph={handleOpenInstrumentGraph}
-                telemetrySeries={selectedComp ? sim.telemetryHistory[selectedComp.id] ?? [] : []}
                 onRotate={() => handleRotateSelected(90)}
                 onDuplicate={handleDuplicateSelected}
                 onDelete={handleDeleteSelected}
@@ -2606,7 +2372,6 @@ export function App() {
                 onUpdateConnectionColor={history.updateConnectionColor}
                 onUpdateConnectionsColor={history.updateConnectionsColor}
                 onUpdateConnectionZIndex={history.updateConnectionZIndex}
-                onSavePartSnapshot={handleSavePartSnapshot}
               />
             </aside>
           </>
@@ -2930,6 +2695,7 @@ export function App() {
         gridSize={gridSize}
         snapToGrid={snapToGrid}
         showPinLabels={showPinLabels}
+        showWireLayers={settings.showWireLayers}
         graphOpen={graphOpen}
         soundEnabled={soundEnabled}
         project={fs.project}
@@ -2939,6 +2705,7 @@ export function App() {
         onGridSizeChange={setGridSize}
         onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
         onTogglePinLabels={handleTogglePinLabels}
+        onToggleWireLayers={handleToggleWireLayers}
         onToggleGraph={() => setGraphOpen((o) => !o)}
         onToggleSound={() => setSoundEnabled((v) => !v)}
         onSaveCircuitFile={handleSaveJSON}
@@ -3007,26 +2774,47 @@ export function App() {
         components={components}
         connections={connections}
         onClose={() => setSpicePcbOpen(false)}
-        onImportCircuit={(importedCircuit, sourceLabel) => {
-          sim.resetSim(true);
-          const rebuilt = rebuildConnections(
-            importedCircuit.components,
-            importedCircuit.connections,
-            gridSize
-          );
-          history.commit({
-            components: importedCircuit.components,
-            connections: rebuilt,
+        onStatus={setStatusMsg}
+      />
+      <PowerElectronicsModal
+        open={powerFftOpen}
+        circuitName={circuitName}
+        components={components}
+        connections={connections}
+        onClose={() => setPowerFftOpen(false)}
+        onLoadPreset={handleLoadPreset}
+        onApplyPvOverrides={(patch) => {
+          const nextComps = components.map((c) => {
+            if (c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
+              return {
+                ...c,
+                properties: {
+                  ...c.properties,
+                  freq_hz: patch.f1Hz,
+                  fs_khz: patch.fsKhz,
+                  dead_time_us: patch.deadTimeUs,
+                  dead_time_comp: Boolean(patch.deadTimeComp),
+                  mod_index: patch.ma,
+                  spwm_scheme: patch.scheme,
+                  filter_enabled: patch.filterEnabled,
+                  load_mode: patch.loadMode,
+                },
+              };
+            }
+            if (c.type === 'dc_supply' && c.id === 'pv_dc') {
+              return { ...c, properties: { ...c.properties, voltage: patch.vdc } };
+            }
+            if (c.type === 'dpdt_switch' && c.id === 'sw_filter') {
+              return { ...c, properties: { ...c.properties, actuated: patch.filterEnabled } };
+            }
+            if (c.type === 'spdt_switch' && c.id === 'sw_load') {
+              return { ...c, properties: { ...c.properties, actuated: patch.loadMode === 'B' } };
+            }
+            return c;
           });
-          setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
-          setSimMode('electrical');
-          setActiveDomain('electrical');
-          setSelectedCompId(importedCircuit.components[0]?.id ?? null);
-          setSelectedCompIds(
-            importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
-          );
+          history.commit({ components: nextComps, connections });
           setStatusMsg(
-            `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
+            `Applied PV inverter params (Vdc=${patch.vdc}V, ma=${patch.ma}, ${patch.scheme.toUpperCase()})`
           );
         }}
         onStatus={setStatusMsg}
@@ -3065,44 +2853,9 @@ export function App() {
         }}
         onStatus={setStatusMsg}
       />
-      <PowerElectronicsModal
-        open={powerAnalysisOpen}
-        circuitName={circuitName}
-        components={components}
-        connections={connections}
-        onClose={() => setPowerAnalysisOpen(false)}
-        onLoadPreset={handleLoadPreset}
-        onApplyPvOverrides={handleApplyPvOverrides}
-        onStatus={setStatusMsg}
-      />
-      <VirtualInstrumentModal
-        isOpen={Boolean(instrumentModalCompId)}
-        onClose={() => setInstrumentModalCompId(null)}
-        selectedCompId={instrumentModalCompId}
-        onSelectCompId={(id) => {
-          setInstrumentModalCompId(id);
-          selectSingleComp(id);
-        }}
-        components={components}
-        connections={connections}
-        componentStates={sim.simSnapshot?.componentStates ?? {}}
-        telemetrySeries={
-          instrumentModalCompId ? sim.telemetryHistory[instrumentModalCompId] ?? [] : []
-        }
-        onUpdateProperty={history.updateProperty}
-        onOpenInScope={(compId, mode) =>
-          handleOpenInstrumentGraph(compId, mode === 'fft' ? 'fft' : 'scope')
-        }
-        onOpenTelemetryGraph={(compId) => {
-          if (compId) selectSingleComp(compId);
-          setGraphOpen(true);
-        }}
-      />
 
       {draggingSymbol && (() => {
-        const snapId = decodeSnapshotSymbolId(draggingSymbol.symbolId);
-        const dragSnap = snapId ? partSnapshots.find((s) => s.id === snapId) : undefined;
-        const dragDef = SYMBOL_MAP[dragSnap ? dragSnap.baseType : draggingSymbol.symbolId];
+        const dragDef = SYMBOL_MAP[draggingSymbol.symbolId];
         if (!dragDef) return null;
         const canDropOnCanvas = viewMode === '2d' || viewMode === 'split';
         const svgRect = canDropOnCanvas ? svgRef.current?.getBoundingClientRect() : undefined;
@@ -3116,15 +2869,10 @@ export function App() {
         if (overCanvas) return null;
         const [tw, th] = dragDef.defaultSize ?? [80, 60];
         const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
-        const effProps = dragSnap
-          ? { ...dragDef.defaults, ...dragSnap.properties }
-          : {
-              ...dragDef.defaults,
-              ...(sensorTemplates[dragDef.id]?.defaults ?? {}),
-            };
-        const dragSnapThumbUri = dragSnap
-          ? buildSnapshotThumbnailDataUri(dragSnap.thumbnailSvg)
-          : null;
+        const effProps = {
+          ...dragDef.defaults,
+          ...(sensorTemplates[dragDef.id]?.defaults ?? {}),
+        };
         return (
           <div
             data-testid="symbol-drag-preview"
@@ -3135,31 +2883,23 @@ export function App() {
             className="fixed z-50 pointer-events-none flex items-center gap-2.5 px-2.5 py-2 rounded-md bg-[var(--fs-surface)] border border-[var(--fs-accent)] shadow-2xl"
           >
             <div className="w-12 h-9 bg-[#F8FAFC] rounded border border-slate-300/80 flex items-center justify-center px-1 overflow-hidden shrink-0">
-              {dragSnapThumbUri ? (
-                <img
-                  src={dragSnapThumbUri}
-                  alt={dragSnap?.name ?? dragDef.shortName}
-                  className="w-full h-8 object-contain"
+              <svg
+                viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
+                preserveAspectRatio="xMidYMid meet"
+                className="w-full h-8"
+              >
+                <SymbolGraphic
+                  type={dragDef.id}
+                  width={tw}
+                  height={th}
+                  properties={effProps}
+                  thumbnail
                 />
-              ) : (
-                <svg
-                  viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
-                  preserveAspectRatio="xMidYMid meet"
-                  className="w-full h-8"
-                >
-                  <SymbolGraphic
-                    type={dragDef.id}
-                    width={tw}
-                    height={th}
-                    properties={effProps}
-                    thumbnail
-                  />
-                </svg>
-              )}
+              </svg>
             </div>
             <div className="min-w-0">
               <div className="text-xs font-semibold text-[var(--fs-text-1)] whitespace-nowrap">
-                {dragSnap ? dragSnap.name : dragDef.shortName}
+                {dragDef.shortName}
               </div>
               <div className="text-[10px] text-[var(--fs-accent-text)] whitespace-nowrap">
                 {canDropOnCanvas ? 'Drop on canvas' : 'Switch to 2D or Split to drop'}

@@ -1,41 +1,54 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
-  AudioWaveform,
   BarChart3,
   CheckCircle2,
-  Cpu,
   Download,
-  ImageDown,
-  Layers,
+  RefreshCw,
   Sliders,
-  Sparkles,
+  UploadCloud,
+  Waves,
   X,
-  Zap,
+  AlertCircle,
+  AlertTriangle,
 } from 'lucide-react';
-import { CircuitComponent, CircuitConnection } from '../types/circuit';
 import {
-  InverterSimConfig,
-  InverterSimResult,
-  LoadSpec,
-  PwmMode,
-} from '../engine/inverterTypes';
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import {
-  createDefaultInverterSimConfig,
-  runInverterSimulation,
-} from '../engine/spwmInverterSolver';
-import { exportDomSvgElement } from '../utils/graphExport';
+  CircuitComponent,
+  CircuitConnection,
+  HarmonicSpectrumPoint,
+} from '../types/circuit';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
+import {
+  DEFAULT_PV_INVERTER_CONFIG,
+  PowerFftSettings,
+  PvInverterConfig,
+  SpwmScheme,
+  analyzeCircuitPowerHarmonics,
+  computeLcCutoffHz,
+} from '../engine/pvInverterAnalysis';
 
 export interface PvCircuitApplyPatch {
-  scheme: PwmMode;
+  vdc: number;
   f1Hz: number;
   fsKhz: number;
   deadTimeUs: number;
   deadTimeComp?: boolean;
   ma: number;
+  scheme: SpwmScheme;
   filterEnabled: boolean;
   loadMode: 'A' | 'B';
-  vdc: number;
 }
 
 export interface PowerElectronicsModalProps {
@@ -45,138 +58,279 @@ export interface PowerElectronicsModalProps {
   connections: CircuitConnection[];
   onClose: () => void;
   onLoadPreset: (presetId: string) => void;
-  onApplyPvOverrides: (patch: PvCircuitApplyPatch) => void;
-  onStatus: (msg: string) => void;
+  onApplyPvOverrides?: (patch: PvCircuitApplyPatch) => void;
+  onStatus?: (msg: string) => void;
 }
 
-const LOAD_A_SPEC: LoadSpec = {
-  name: 'Load A (Resistive 26.45 Ω)',
-  rOhm: 26.45,
-  lHenry: 0,
-};
+type ChartViewMode = 'spectrum' | 'waveform' | 'gates';
+type TraceTarget = 'vOut' | 'vInv' | 'compare' | 'iLoad';
+type SpectrumUnit = 'pct' | 'rms';
+type HarmonicBandFilter = 'low50' | 'all' | 'carrier';
 
-const LOAD_B_SPEC: LoadSpec = {
-  name: 'Load B (Inductive 20 Ω + 35 mH)',
-  rOhm: 20.0,
-  lHenry: 0.035,
-};
+const POWER_PRESET_IDS = [
+  'pv_single_phase_inverter',
+  'ac_rectifier_scope_lab',
+  'multisim_opamp_scope',
+] as const;
 
-interface HarmonicBarBin {
-  order: number;
-  freqHz: number;
-  vInvRms: number;
-  vOutRms: number;
-  vOutPctOfV1: number;
-}
-
-/**
- * Computes odd harmonic magnitudes (n = 1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21)
- * on both unfiltered bridge voltage v_inv and filtered load voltage v_out.
- */
-function computeHarmonicSpectrumBins(result: InverterSimResult): HarmonicBarBin[] {
-  const { vInv, vOut, dtSec } = result.steady;
-  const nSamples = vOut.length;
-  const f1 = result.config.fFundamentalHz;
-  const orders = [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21];
-
-  const computeOrderRms = (arr: Float64Array, order: number): number => {
-    if (nSamples === 0) return 0;
-    const omega = 2 * Math.PI * f1 * order;
-    let sumCos = 0;
-    let sumSin = 0;
-    for (let i = 0; i < nSamples; i++) {
-      const angle = omega * (i * dtSec);
-      const v = arr[i];
-      sumCos += v * Math.cos(angle);
-      sumSin += v * Math.sin(angle);
-    }
-    const a = (2 / nSamples) * sumCos;
-    const b = (2 / nSamples) * sumSin;
-    return Math.hypot(a, b) / Math.SQRT2;
-  };
-
-  const v1Out = Math.max(1e-6, computeOrderRms(vOut, 1));
-
-  return orders.map((order) => {
-    const vInvRms = computeOrderRms(vInv, order);
-    const vOutRms = computeOrderRms(vOut, order);
-    return {
-      order,
-      freqHz: order * f1,
-      vInvRms,
-      vOutRms,
-      vOutPctOfV1: (vOutRms / v1Out) * 100,
-    };
-  });
+function downloadCsvFile(content: string, filename: string) {
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   open,
   circuitName,
   components,
+  connections,
   onClose,
   onLoadPreset,
   onApplyPvOverrides,
   onStatus,
 }) => {
-  const [config, setConfig] = useState<InverterSimConfig>(() =>
-    createDefaultInverterSimConfig()
-  );
-  const [loadMode, setLoadMode] = useState<'A' | 'B'>('A');
-
-  const steadySvgRef = useRef<SVGSVGElement | null>(null);
-  const fftSvgRef = useRef<SVGSVGElement | null>(null);
-  const gateZoomSvgRef = useRef<SVGSVGElement | null>(null);
-
-  const simResult = useMemo(() => {
-    if (!open) return null;
-    return runInverterSimulation(config);
-  }, [open, config]);
-
-  const harmonicBins = useMemo(() => {
-    if (!simResult) return [];
-    return computeHarmonicSpectrumBins(simResult);
-  }, [simResult]);
-
-  if (!open || !simResult) return null;
-
-  const hasPvPresetLoaded = components.some(
-    (c) => c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
+  const hasActivePvInverter = useMemo(
+    () =>
+      components.some(
+        (c) => c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
+      ),
+    [components]
   );
 
-  const applyPresetCase = (
-    label: string,
-    patch: Partial<InverterSimConfig>,
-    nextLoadMode?: 'A' | 'B'
-  ) => {
-    const targetLoadMode = nextLoadMode ?? loadMode;
-    setLoadMode(targetLoadMode);
-    setConfig((prev) => ({
-      ...prev,
-      ...patch,
-      load: targetLoadMode === 'A' ? LOAD_A_SPEC : LOAD_B_SPEC,
+  const hasActivePowerStage = useMemo(
+    () =>
+      hasActivePvInverter ||
+      components.some(
+        (c) =>
+          c.type === 'ac_source' ||
+          c.type === 'three_phase_source' ||
+          c.type === 'bridge_rectifier' ||
+          c.type === 'function_generator' ||
+          c.type === 'vfd_drive'
+      ),
+    [components, hasActivePvInverter]
+  );
+
+  // Default to Active Circuit when it contains a power electronics stage, else PV Inverter example
+  const [selectedSourceId, setSelectedSourceId] = useState<string>(() =>
+    hasActivePowerStage ? 'active' : 'pv_single_phase_inverter'
+  );
+
+  // FFT Settings state (MTE 3201 defaults: f1=50 Hz, 5 final fundamental cycles, fs_fft=81,920 Hz, H1..H250)
+  const [fftSettings, setFftSettings] = useState<PowerFftSettings>({
+    f1Hz: 50,
+    fftWindowCycles: 5,
+    fftSampleRateHz: 81920,
+    maxHarmonicOrder: 250,
+    tSimSec: 0.3,
+  });
+
+  // Optional PV inverter operating overrides
+  const [pvOverride, setPvOverride] = useState<Partial<PvInverterConfig>>({});
+
+  // Chart presentation controls
+  const [chartView, setChartView] = useState<ChartViewMode>('spectrum');
+  const [traceTarget, setTraceTarget] = useState<TraceTarget>('vOut');
+  const [spectrumUnit, setSpectrumUnit] = useState<SpectrumUnit>('pct');
+  const [bandFilter, setBandFilter] = useState<HarmonicBandFilter>('low50');
+  const [excludeFundamental, setExcludeFundamental] = useState<boolean>(false);
+
+  // Reset source selection sensibly when modal opens if current canvas changed
+  useEffect(() => {
+    if (!open) return;
+    setSelectedSourceId((prev) => {
+      if (prev === 'active' || POWER_PRESET_IDS.includes(prev as (typeof POWER_PRESET_IDS)[number])) {
+        if (prev === 'active' && !hasActivePowerStage) return 'pv_single_phase_inverter';
+        return prev;
+      }
+      return hasActivePowerStage ? 'active' : 'pv_single_phase_inverter';
+    });
+  }, [open, hasActivePowerStage]);
+
+  const targetCircuit = useMemo(() => {
+    if (selectedSourceId === 'active') {
+      return {
+        id: 'active',
+        label: `Active Canvas · ${circuitName}`,
+        components,
+        connections,
+      };
+    }
+    const preset =
+      CIRCUIT_PRESETS.find((p) => p.id === selectedSourceId) ??
+      CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter');
+    return {
+      id: preset?.id ?? 'pv_single_phase_inverter',
+      label: preset?.title ?? 'Single-Phase PV Inverter',
+      components: preset?.data.components ?? components,
+      connections: preset?.data.connections ?? connections,
+    };
+  }, [selectedSourceId, circuitName, components, connections]);
+
+  const report = useMemo(
+    () =>
+      analyzeCircuitPowerHarmonics(
+        targetCircuit.components,
+        targetCircuit.connections,
+        fftSettings,
+        pvOverride
+      ),
+    [targetCircuit.components, targetCircuit.connections, fftSettings, pvOverride]
+  );
+
+  // Merged PV settings for controlled inputs
+  const effectivePv = useMemo<PvInverterConfig>(() => {
+    const base = report.extractedPvConfig ?? DEFAULT_PV_INVERTER_CONFIG;
+    return {
+      ...base,
+      ...pvOverride,
+      f1Hz: fftSettings.f1Hz,
+      fftWindowCycles: fftSettings.fftWindowCycles,
+      fftSampleRateHz: fftSettings.fftSampleRateHz,
+      maxHarmonicOrder: fftSettings.maxHarmonicOrder,
+      tSimSec: fftSettings.tSimSec,
+    };
+  }, [report.extractedPvConfig, pvOverride, fftSettings]);
+
+  const nyquistOrderLimit = Math.floor(
+    fftSettings.fftSampleRateHz / (2 * Math.max(1, fftSettings.f1Hz))
+  );
+
+  // Filter harmonic spectrum data for Recharts readability
+  const chartSpectrumData = useMemo(() => {
+    let rows = report.harmonicSpectrum;
+    if (excludeFundamental) {
+      rows = rows.filter((r) => r.order > 1);
+    }
+    if (bandFilter === 'low50') {
+      return rows.filter((r) => r.order <= 50);
+    }
+    if (bandFilter === 'carrier') {
+      const carrierOrder = report.metrics
+        ? Math.round(report.metrics.fsHz / Math.max(1, fftSettings.f1Hz))
+        : 200;
+      const minOrd = Math.max(1, carrierOrder - 25);
+      const maxOrd = carrierOrder + 25;
+      const band = rows.filter(
+        (r) => (r.order >= minOrd && r.order <= maxOrd) || (r.order >= 2 * carrierOrder - 25 && r.order <= 2 * carrierOrder + 25)
+      );
+      return band.length > 0 ? band : rows.slice(-60);
+    }
+    // In 'all' mode up to 500 harmonics, keep up to 120 most significant + low-order bars so SVG renders crisply
+    if (rows.length > 140) {
+      return rows.filter(
+        (r) =>
+          r.order <= 35 ||
+          r.vOutPct >= 0.08 ||
+          r.vInvPct >= 0.4 ||
+          r.iLoadPct >= 0.15
+      );
+    }
+    return rows;
+  }, [report.harmonicSpectrum, report.metrics, bandFilter, excludeFundamental, fftSettings.f1Hz]);
+
+  // Key harmonic breakdown table rows (H1, H3, H5, H7 + top carrier/sideband orders)
+  const keyHarmonicRows = useMemo(() => {
+    const map = new Map<number, HarmonicSpectrumPoint>();
+    for (const pt of report.harmonicSpectrum) {
+      map.set(pt.order, pt);
+    }
+    const baseOrders = [1, 2, 3, 5, 7, 9, 11, 13];
+    const picked = new Map<number, HarmonicSpectrumPoint>();
+    for (const ord of baseOrders) {
+      const hit = map.get(ord);
+      if (hit) picked.set(ord, hit);
+    }
+    // Add top 6 higher-order dominant harmonics (>13)
+    const high = report.harmonicSpectrum
+      .filter((p) => p.order > 13)
+      .slice()
+      .sort((a, b) => Math.max(b.vInvPct, b.vOutPct) - Math.max(a.vInvPct, a.vOutPct))
+      .slice(0, 6);
+    for (const pt of high) picked.set(pt.order, pt);
+    return Array.from(picked.values()).sort((a, b) => a.order - b.order);
+  }, [report.harmonicSpectrum]);
+
+  const stackedGateData = useMemo(() => {
+    const pts = report.gatePulsePreview ?? [];
+    return pts.map((p) => ({
+      tUs: p.tUs,
+      g1Trace: p.g1 + 54,
+      g4Trace: p.g4 + 36,
+      g3Trace: p.g3 + 18,
+      g2Trace: p.g2,
+      g1Raw: p.g1,
+      g4Raw: p.g4,
+      g3Raw: p.g3,
+      g2Raw: p.g2,
+      vInv: p.vInv,
     }));
-    onStatus(`Power Electronics FFT: ${label}`);
+  }, [report.gatePulsePreview]);
+
+  useEffect(() => {
+    if (chartView === 'gates' && (!report.gatePulsePreview || report.gatePulsePreview.length === 0)) {
+      setChartView('spectrum');
+    }
+  }, [chartView, report.gatePulsePreview]);
+
+  if (!open) return null;
+
+  const isPv = report.topologyKind === 'pv_inverter';
+  const m = report.metrics;
+  const thdValuePct =
+    report.topologyKind === 'diode_rectifier'
+      ? report.summary.thdCurrentPct
+      : report.summary.thdSecondaryPct;
+  const thdExceedsTarget = thdValuePct > 5;
+  const v3ExceedsTarget = report.summary.h3Pct > 1;
+  const specLimitFailed = thdExceedsTarget || v3ExceedsTarget;
+
+  const handleExportCsv = () => {
+    const headerLines = [
+      `# RoboSim Power Electronics & FFT Harmonic Report`,
+      `# Circuit: ${targetCircuit.label}`,
+      `# Topology: ${report.topologyLabel}`,
+      `# f1_Hz=${report.fftSettings.f1Hz}, Cycles=${report.fftSettings.fftWindowCycles}, fs_fft_Hz=${report.fftSettings.effectiveSampleRateHz}, FFT_Size=${report.fftSettings.fftSize}, df_Hz=${report.fftSettings.freqResolutionHz}, Window=[${report.fftSettings.tWinStartSec}s..${report.fftSettings.tWinEndSec}s], SolverStep_us=${report.fftSettings.solverStepUs}`,
+      'Order,Freq_Hz,V_PreFilter_Vrms,V_PreFilter_Pct,V_Out_Vrms,V_Out_Pct,I_Load_Arms,I_Load_Pct',
+    ];
+    const body = report.harmonicSpectrum.map(
+      (r) =>
+        `${r.order},${r.freqHz},${r.vInvRms},${r.vInvPct},${r.vOutRms},${r.vOutPct},${r.iLoadRms},${r.iLoadPct}`
+    );
+    const fname = `fft-harmonics-${targetCircuit.id}-${fftSettings.f1Hz}hz-${fftSettings.fftWindowCycles}cyc.csv`;
+    downloadCsvFile([...headerLines, ...body].join('\n'), fname);
+    onStatus?.(`Exported FFT harmonic spectrum CSV: ${fname}`);
   };
 
-  const handleSyncToCanvas = () => {
+  const handleApplyPvToSchematic = () => {
+    if (!onApplyPvOverrides) return;
     onApplyPvOverrides({
-      scheme: config.pwmMode,
-      f1Hz: config.fFundamentalHz,
-      fsKhz: Number((config.fCarrierHz / 1000).toFixed(2)),
-      deadTimeUs: Number((config.deadTimeSec * 1e6).toFixed(2)),
-      deadTimeComp: config.ma >= 0.85,
-      ma: config.ma,
-      filterEnabled: config.filterEnabled,
-      loadMode,
-      vdc: config.vdc,
+      vdc: effectivePv.vdc,
+      f1Hz: effectivePv.f1Hz,
+      fsKhz: Number((effectivePv.fsHz / 1000).toFixed(2)),
+      deadTimeUs: effectivePv.deadTimeUs,
+      deadTimeComp: Boolean(effectivePv.deadTimeComp),
+      ma: Number(effectivePv.ma.toFixed(4)),
+      scheme: effectivePv.scheme,
+      filterEnabled: effectivePv.filterEnabled,
+      loadMode: effectivePv.loadMode,
     });
+    setPvOverride({});
   };
 
   return (
     <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-5 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Power Electronics Analysis and Harmonic Spectrum"
       data-testid="power-electronics-modal"
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 select-none"
     >
       <div className="w-full max-w-[1400px] h-[92vh] max-h-[920px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]">
         {/* Top Modal Header Bar */}
@@ -207,16 +361,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
             </button>
             <button
               type="button"
-              data-testid="power-fft-apply-to-circuit-btn"
-              onClick={handleSyncToCanvas}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors cursor-pointer"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Sync to 2D Circuit</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Close Power Electronics FFT Modal"
+              data-testid="power-modal-close-btn"
               onClick={onClose}
               aria-label="Close Power Electronics Analysis"
               className="p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors"
@@ -285,7 +430,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 <button
                   type="button"
                   onClick={() =>
-                    setConfig((prev) => ({ ...prev, filterEnabled: !prev.filterEnabled }))
+                    setFftSettings({
+                      f1Hz: 50,
+                      fftWindowCycles: 5,
+                      fftSampleRateHz: 81920,
+                      maxHarmonicOrder: 250,
+                      tSimSec: 0.3,
+                    })
                   }
                   className="text-[11px] font-medium text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
                 >
@@ -763,17 +914,6 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       V3/V1 {v3ExceedsTarget ? 'FAIL (>1%)' : 'OK (≤1%)'}
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    min={200}
-                    max={500}
-                    step={5}
-                    value={config.vdc}
-                    onChange={(e) =>
-                      setConfig((prev) => ({ ...prev, vdc: Number(e.target.value) }))
-                    }
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
                 </div>
 
                 {/* Top Metrics KPI Strip */}
@@ -1472,281 +1612,11 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     </table>
                   </div>
                 </div>
-                <SteadyWaveSvgChart svgRef={steadySvgRef} result={simResult} />
-              </div>
-
-              <div className="p-3 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2 flex flex-col">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
-                    <AudioWaveform className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>300 µs Gate-Pulse &amp; Dead-Time Zoom</span>
-                  </span>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void exportDomSvgElement(
-                          gateZoomSvgRef.current,
-                          `${circuitName}-spwm-gate-zoom`,
-                          'svg'
-                        );
-                        onStatus('Exported 300 µs gate-pulse zoom as SVG');
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border border-[var(--fs-border)] cursor-pointer"
-                    >
-                      SVG
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void exportDomSvgElement(
-                          gateZoomSvgRef.current,
-                          `${circuitName}-spwm-gate-zoom`,
-                          'png'
-                        );
-                        onStatus('Exported 300 µs gate-pulse zoom as PNG');
-                      }}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border border-[var(--fs-border)] cursor-pointer"
-                    >
-                      PNG
-                    </button>
-                  </div>
-                </div>
-                <GateZoomSvgChart svgRef={gateZoomSvgRef} result={simResult} />
-              </div>
-            </div>
-          </div>
+              </>
+            )}
+          </main>
         </div>
       </div>
     </div>
-  );
-};
-
-const HarmonicSpectrumSvgChart: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
-  bins: HarmonicBarBin[];
-  result: InverterSimResult;
-}> = ({ svgRef, bins, result }) => {
-  const width = 680;
-  const height = 165;
-  const padL = 42;
-  const padR = 18;
-  const padT = 18;
-  const padB = 30;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
-
-  const colW = plotW / Math.max(1, bins.length);
-
-  return (
-    <svg
-      ref={svgRef}
-      data-testid="power-harmonic-fft-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full h-40 rounded border border-slate-800 bg-[#070c15]"
-    >
-      {/* Horizontal grid lines */}
-      {[0, 0.25, 0.5, 0.75, 1].map((frac, idx) => {
-        const y = padT + plotH * (1 - frac);
-        return (
-          <g key={idx}>
-            <line
-              x1={padL}
-              y1={y}
-              x2={width - padR}
-              y2={y}
-              stroke="#1e293b"
-              strokeDasharray={frac === 0 ? undefined : '3 3'}
-              strokeWidth="0.9"
-            />
-          </g>
-        );
-      })}
-
-      {bins.map((bin, idx) => {
-        // Plot fundamental (n=1) normalized to full height, and higher harmonics magnified 10x for clear visibility
-        const isFundamental = bin.order === 1;
-        const scaledRatio = isFundamental
-          ? Math.min(1, bin.vOutRms / 250)
-          : Math.min(1, (bin.vOutPctOfV1 / 12));
-        const barH = Math.max(2, scaledRatio * (plotH - 12));
-        const x = padL + idx * colW + colW * 0.2;
-        const barW = Math.max(10, colW * 0.6);
-        const y = padT + plotH - barH;
-
-        return (
-          <g key={bin.order}>
-            <rect
-              x={x}
-              y={y}
-              width={barW}
-              height={barH}
-              rx={2}
-              fill={isFundamental ? '#fbbf24' : bin.order === 3 ? '#f43f5e' : '#38bdf8'}
-              opacity={0.9}
-            />
-            <text
-              x={x + barW / 2}
-              y={y - 4}
-              textAnchor="middle"
-              fill={isFundamental ? '#fde047' : '#cbd5e1'}
-              fontSize="8.5"
-              fontFamily="monospace"
-            >
-              {isFundamental
-                ? `${bin.vOutRms.toFixed(1)}V`
-                : `${bin.vOutPctOfV1.toFixed(2)}%`}
-            </text>
-            <text
-              x={x + barW / 2}
-              y={height - 14}
-              textAnchor="middle"
-              fill="#94a3b8"
-              fontSize="9"
-              fontFamily="monospace"
-            >
-              h{bin.order}
-            </text>
-            <text
-              x={x + barW / 2}
-              y={height - 4}
-              textAnchor="middle"
-              fill="#64748b"
-              fontSize="8"
-              fontFamily="monospace"
-            >
-              {bin.freqHz}Hz
-            </text>
-          </g>
-        );
-      })}
-
-      <text x={padL + 6} y={padT + 10} fill="#94a3b8" fontSize="9" fontFamily="monospace">
-        Fundamental V1 = {result.harmonics.fundamentalV1Rms.toFixed(2)} Vrms · 3rd Harmonic V3 = {result.harmonics.thirdHarmonicV3Rms.toFixed(2)} Vrms ({result.harmonics.v3ToV1Pct.toFixed(2)}%) · THD = {result.harmonics.thdPct.toFixed(2)}%
-      </text>
-    </svg>
-  );
-};
-
-const SteadyWaveSvgChart: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
-  result: InverterSimResult;
-}> = ({ svgRef, result }) => {
-  const width = 440;
-  const height = 180;
-  const padL = 32;
-  const padR = 26;
-  const padT = 14;
-  const padB = 22;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
-
-  const { vInv, vOut, iLoad, dtSec } = result.steady;
-  const totalSamples = vOut.length;
-  const twoCyclesSamples = Math.min(
-    totalSamples,
-    Math.max(100, Math.round((2 / result.config.fFundamentalHz) / dtSec))
-  );
-  const startIdx = Math.max(0, totalSamples - twoCyclesSamples);
-  const stride = Math.max(1, Math.floor(twoCyclesSamples / 520));
-
-  const vPeakScale = Math.max(420, result.config.vdc * 1.08);
-  const iPeakScale = Math.max(15, result.metrics.iLoadPeak * 1.25);
-  const midY = padT + plotH / 2;
-
-  const vInvPts: string[] = [];
-  const vOutPts: string[] = [];
-  const iLoadPts: string[] = [];
-
-  for (let offset = 0; offset < twoCyclesSamples; offset += stride) {
-    const idx = startIdx + offset;
-    const x = padL + (offset / Math.max(1, twoCyclesSamples - 1)) * plotW;
-    const yVinv = midY - (vInv[idx] / vPeakScale) * (plotH * 0.44);
-    const yVout = midY - (vOut[idx] / vPeakScale) * (plotH * 0.44);
-    const yIload = midY - (iLoad[idx] / iPeakScale) * (plotH * 0.42);
-    vInvPts.push(`${x.toFixed(1)},${yVinv.toFixed(1)}`);
-    vOutPts.push(`${x.toFixed(1)},${yVout.toFixed(1)}`);
-    iLoadPts.push(`${x.toFixed(1)},${yIload.toFixed(1)}`);
-  }
-
-  return (
-    <svg
-      ref={svgRef}
-      data-testid="power-steady-wave-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full h-40 rounded border border-slate-800 bg-[#070c15]"
-    >
-      <line x1={padL} y1={midY} x2={width - padR} y2={midY} stroke="#1e293b" strokeWidth="1" />
-      <polyline fill="none" stroke="rgba(148,163,184,0.22)" strokeWidth="0.7" points={vInvPts.join(' ')} />
-      <polyline fill="none" stroke="#fbbf24" strokeWidth="1.8" points={vOutPts.join(' ')} />
-      <polyline fill="none" stroke="#38bdf8" strokeWidth="1.5" points={iLoadPts.join(' ')} />
-      <text x={padL + 4} y={height - 6} fill="#fbbf24" fontSize="8.5" fontFamily="monospace">
-        ━ v_out ({result.metrics.vOutRms.toFixed(1)} Vrms)
-      </text>
-      <text x={padL + 150} y={height - 6} fill="#38bdf8" fontSize="8.5" fontFamily="monospace">
-        ━ i_load ({result.metrics.iLoadRms.toFixed(2)} Arms)
-      </text>
-    </svg>
-  );
-};
-
-const GateZoomSvgChart: React.FC<{
-  svgRef?: React.RefObject<SVGSVGElement | null>;
-  result: InverterSimResult;
-}> = ({ svgRef, result }) => {
-  const width = 440;
-  const height = 180;
-  const padL = 32;
-  const padR = 14;
-  const padT = 12;
-  const plotW = width - padL - padR;
-
-  const { tSec, vRef, vTri, g1, g4, g3, g2, vInv } = result.gateZoom;
-  const n = Math.max(1, tSec.length);
-  const carrierMidY = padT + 20;
-  const carrierAmpY = 16;
-
-  const vRefPts: string[] = [];
-  const vTriPts: string[] = [];
-  const g1Pts: string[] = [];
-  const g4Pts: string[] = [];
-  const g3Pts: string[] = [];
-  const g2Pts: string[] = [];
-  const vInvPts: string[] = [];
-
-  for (let i = 0; i < n; i++) {
-    const x = padL + (i / Math.max(1, n - 1)) * plotW;
-    vRefPts.push(`${x.toFixed(1)},${(carrierMidY - vRef[i] * carrierAmpY).toFixed(1)}`);
-    vTriPts.push(`${x.toFixed(1)},${(carrierMidY - vTri[i] * carrierAmpY).toFixed(1)}`);
-    g1Pts.push(`${x.toFixed(1)},${(68 - g1[i] * 10).toFixed(1)}`);
-    g4Pts.push(`${x.toFixed(1)},${(88 - g4[i] * 10).toFixed(1)}`);
-    g3Pts.push(`${x.toFixed(1)},${(108 - g3[i] * 10).toFixed(1)}`);
-    g2Pts.push(`${x.toFixed(1)},${(128 - g2[i] * 10).toFixed(1)}`);
-    vInvPts.push(`${x.toFixed(1)},${(152 - (vInv[i] / Math.max(1, result.config.vdc)) * 12).toFixed(1)}`);
-  }
-
-  return (
-    <svg
-      ref={svgRef}
-      data-testid="power-gate-zoom-svg"
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full h-40 rounded border border-slate-800 bg-[#070c15]"
-    >
-      <polyline fill="none" stroke="#64748b" strokeWidth="1" points={vTriPts.join(' ')} />
-      <polyline fill="none" stroke="#f59e0b" strokeWidth="1.5" points={vRefPts.join(' ')} />
-      <polyline fill="none" stroke="#34d399" strokeWidth="1.3" points={g1Pts.join(' ')} />
-      <polyline fill="none" stroke="#10b981" strokeWidth="1.3" points={g4Pts.join(' ')} />
-      <polyline fill="none" stroke="#38bdf8" strokeWidth="1.3" points={g3Pts.join(' ')} />
-      <polyline fill="none" stroke="#818cf8" strokeWidth="1.3" points={g2Pts.join(' ')} />
-      <polyline fill="none" stroke="#fbbf24" strokeWidth="1.3" points={vInvPts.join(' ')} />
-      <text x={padL - 3} y={66} textAnchor="end" fill="#34d399" fontSize="8" fontFamily="monospace">G1</text>
-      <text x={padL - 3} y={86} textAnchor="end" fill="#10b981" fontSize="8" fontFamily="monospace">G4</text>
-      <text x={padL - 3} y={106} textAnchor="end" fill="#38bdf8" fontSize="8" fontFamily="monospace">G3</text>
-      <text x={padL - 3} y={126} textAnchor="end" fill="#818cf8" fontSize="8" fontFamily="monospace">G2</text>
-      <text x={padL - 3} y={154} textAnchor="end" fill="#fbbf24" fontSize="8" fontFamily="monospace">Vinv</text>
-      <text x={padL + 4} y={height - 6} fill="#94a3b8" fontSize="8.5" fontFamily="monospace">
-        td = {(result.config.deadTimeSec * 1e6).toFixed(1)} µs ({Math.round(result.config.deadTimeSec / result.config.dtSec)} ticks @ 2 MHz)
-      </text>
-    </svg>
   );
 };
