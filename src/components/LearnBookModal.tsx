@@ -92,14 +92,24 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close handbook"
-            className="text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] p-1.5 rounded cursor-pointer shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href="/docs/MechaSim_Complete_Manual.pdf"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--fs-accent)] text-white hover:opacity-90 transition-opacity"
+            >
+              153-Page Manual (PDF)
+            </a>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close handbook"
+              className="text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] p-1.5 rounded cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </header>
 
         {/* Book Body: Left TOC + Right Reading Page */}
