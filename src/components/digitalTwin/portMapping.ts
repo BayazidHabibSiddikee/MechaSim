@@ -459,7 +459,7 @@ export function computeAccumulatorGeometryParams(comp: CircuitComponent): Accumu
 export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModuleParametricDims {
   const isGroundLug = comp.type === 'ground';
   const isPlc = comp.type === 'plc';
-  const isCompactPlc = comp.type === 'plc_8i8o';
+  const isCompactPlc = comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o';
   const isMcu = MCU_TYPES.has(comp.type);
   const isRelayModule = comp.type === 'relay_module';
   const isLcdDisplay = comp.type === 'lcd_16x2';
@@ -1331,6 +1331,7 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   sr_latch: buildDinModulePorts,
   plc: buildDinModulePorts,
   plc_8i8o: buildDinModulePorts,
+  plc_16i16o: buildDinModulePorts,
   esp32_devkit: buildDinModulePorts,
   esp32_s3: buildDinModulePorts,
   esp8266_nodemcu: buildDinModulePorts,

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -14,21 +14,72 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  History,
   Pencil,
+  Redo2,
   RotateCcw,
   Trash2,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
 import { FluidSimProject, FsNode } from '../core/filesystem/types';
-import { DEFAULT_FOLDER_IDS, getChildNodes } from '../core/filesystem/projectStore';
+import {
+  DEFAULT_FOLDER_IDS,
+  FsChildSortOrder,
+  getChildNodes,
+} from '../core/filesystem/projectStore';
 import { CAD_ACCEPT_STRING } from '../core/cad/types';
+import {
+  CircuitComponent,
+  CircuitConnection,
+  SimulationSnapshot,
+} from '../types/circuit';
+import { HistoryTimelineEntry } from '../hooks/useHistoryManager';
+import {
+  computeProjectStatistics,
+  formatPowerWatts,
+  formatWireLengthMeters,
+} from '../utils/projectStats';
+
+export function formatHistoryTime(isoOrMs: string | number): string {
+  const date = typeof isoOrMs === 'number' ? new Date(isoOrMs) : new Date(isoOrMs);
+  if (Number.isNaN(date.getTime())) return '00:00:00';
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  const ss = String(date.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+export function formatCircuitTimestamp(iso?: string): string {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return String(iso);
+  const yyyy = date.getFullYear();
+  const mo = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${yyyy}-${mo}-${dd} ${hh}:${mm}`;
+}
 
 interface ProjectExplorerPanelProps {
   project: FluidSimProject;
   dirtyTabIds: Set<string>;
   selectedCadId: string | null;
   filePickerAccept?: string;
+  activeComponents?: CircuitComponent[];
+  activeConnections?: CircuitConnection[];
+  simSnapshot?: SimulationSnapshot | null;
+  simRunning?: boolean;
+  historyEntries?: HistoryTimelineEntry[];
+  historyIndex?: number;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onJumpToHistory?: (index: number) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onClearHistory?: () => void;
   onOpenCircuit: (nodeId: string) => void;
   onSelectCad: (cadId: string) => void;
   onToggleCadVisibility: (cadId: string) => void;
@@ -73,6 +124,18 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
   dirtyTabIds,
   selectedCadId,
   filePickerAccept,
+  activeComponents,
+  activeConnections,
+  simSnapshot,
+  simRunning,
+  historyEntries,
+  historyIndex,
+  canUndo = false,
+  canRedo = false,
+  onJumpToHistory,
+  onUndo,
+  onRedo,
+  onClearHistory,
   onOpenCircuit,
   onSelectCad,
   onToggleCadVisibility,
@@ -94,6 +157,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
     [DEFAULT_FOLDER_IDS.cad]: true,
     [DEFAULT_FOLDER_IDS.exports]: true,
   });
+  const [sortBy, setSortBy] = useState<FsChildSortOrder>('name');
   const [creatingMode, setCreatingMode] = useState<'circuit' | 'folder' | null>(null);
   const [creatingParentId, setCreatingParentId] = useState<string | null>(DEFAULT_FOLDER_IDS.circuits);
   const [draftName, setDraftName] = useState('');
@@ -105,6 +169,47 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
 
   const filePickerRef = useRef<HTMLInputElement | null>(null);
   const dirPickerRef = useRef<HTMLInputElement | null>(null);
+
+  const stats = useMemo(
+    () =>
+      computeProjectStatistics({
+        project,
+        activeComponents,
+        activeConnections,
+        simSnapshot: simRunning ? simSnapshot : null,
+      }),
+    [project, activeComponents, activeConnections, simSnapshot, simRunning]
+  );
+
+  const resolvedHistoryEntries = useMemo<HistoryTimelineEntry[]>(() => {
+    if (historyEntries && historyEntries.length > 0) return historyEntries;
+    const activeCompCount = activeComponents?.length ?? stats.activeComponents;
+    const activeConnCount = activeConnections?.length ?? stats.activeConnections;
+    return [
+      {
+        id: 'hist_init',
+        index: 0,
+        action: 'initial',
+        label: 'Initial circuit state',
+        timestamp: new Date().toISOString(),
+        compCount: activeCompCount,
+        connCount: activeConnCount,
+        componentCount: activeCompCount,
+        connectionCount: activeConnCount,
+        isCurrent: true,
+        isPast: false,
+        isFuture: false,
+      },
+    ];
+  }, [historyEntries, activeComponents, activeConnections, stats.activeComponents, stats.activeConnections]);
+
+  const currentHistoryIdx =
+    historyIndex !== undefined
+      ? historyIndex
+      : Math.max(
+          0,
+          resolvedHistoryEntries.findIndex((e) => e.isCurrent)
+        );
 
   const toggleExpand = (id: string) => {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -172,26 +277,28 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
     const isActiveCircuit = node.kind === 'circuit' && project.activeTabId === node.id;
     const isActiveCad = node.kind === 'cad' && selectedCadId === node.id;
     const isDirty = dirtyTabIds.has(node.id);
-    const children = isFolder ? getChildNodes(project, node.id) : [];
+    const children = isFolder ? getChildNodes(project, node.id, sortBy) : [];
 
     return (
       <div key={node.id}>
-        <div role="button" tabIndex={0}
+        <div
+          role="button"
+          tabIndex={0}
           style={{ paddingLeft: `${8 + depth * 14}px` }}
           onClick={() => {
             if (isFolder) toggleExpand(node.id);
             else if (node.kind === 'circuit') onOpenCircuit(node.id);
             else if (node.kind === 'cad') onSelectCad(node.id);
           }}
-          className={`group flex items-center justify-between gap-1.5 pr-2 py-1.5 rounded text-xs cursor-pointer transition-colors ${
+          className={`group flex items-start justify-between gap-1.5 pr-2 py-1.5 rounded text-xs cursor-pointer transition-colors ${
             isActiveCircuit || isActiveCad
               ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
               : 'text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)]'
           }`}
         >
-          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <div className="flex items-start gap-1.5 min-w-0 flex-1">
             {isFolder ? (
-              <>
+              <div className="flex items-center gap-1 mt-0.5 shrink-0">
                 {isOpen ? (
                   <ChevronDown className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0" />
                 ) : (
@@ -202,13 +309,33 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                 ) : (
                   <Folder className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--fs-warn-text)' }} />
                 )}
-              </>
+              </div>
             ) : node.kind === 'circuit' ? (
-              <FileCode2 className="w-3.5 h-3.5 shrink-0 ml-3" style={{ color: 'var(--fs-accent-text)' }} />
+              <div
+                data-testid={`circuit-thumbnail-${node.id}`}
+                className="w-10 h-7 rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] overflow-hidden flex items-center justify-center shrink-0 ml-2 mt-0.5"
+              >
+                {node.thumbnailDataUrl ? (
+                  <img
+                    data-testid={`circuit-thumbnail-img-${node.id}`}
+                    src={node.thumbnailDataUrl}
+                    alt={`${node.name} schematic preview`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div
+                    data-testid={`circuit-thumbnail-fallback-${node.id}`}
+                    className="w-full h-full flex items-center justify-center"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5" style={{ color: 'var(--fs-accent-text)' }} />
+                  </div>
+                )}
+              </div>
             ) : node.kind === 'cad' ? (
-              <FileBox className="w-3.5 h-3.5 shrink-0 ml-3" style={{ color: 'var(--fs-ok-text)' }} />
+              <FileBox className="w-3.5 h-3.5 shrink-0 ml-3 mt-0.5" style={{ color: 'var(--fs-ok-text)' }} />
             ) : (
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0 ml-3" />
+              <FileSpreadsheet className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0 ml-3 mt-0.5" />
             )}
 
             {renamingId === node.id ? (
@@ -244,13 +371,28 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                         : formatBytes(node.sizeBytes)}
                   </div>
                 )}
+                {node.kind === 'circuit' && (
+                  <div
+                    data-testid={`circuit-timestamps-${node.id}`}
+                    className="text-[9.5px] text-[var(--fs-text-4)] font-mono tabular-nums leading-tight mt-0.5 space-y-0.5"
+                  >
+                    <div className="truncate">
+                      Created At: {formatCircuitTimestamp(node.createdAt ?? node.updatedAt)}
+                    </div>
+                    <div className="truncate">
+                      Last Modified: {formatCircuitTimestamp(node.updatedAt)}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           {/* Hover / Focus actions */}
           {renamingId !== node.id && (
-            <div role="button" tabIndex={0}
+            <div
+              role="button"
+              tabIndex={0}
               className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
               onClick={(e) => e.stopPropagation()}
             >
@@ -271,19 +413,19 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
               {isFolder &&
                 node.id !== DEFAULT_FOLDER_IDS.cad &&
                 node.id !== DEFAULT_FOLDER_IDS.exports && (
-                <button
-                  type="button"
-                  title="New .ct circuit in folder"
-                  onClick={() => {
-                    setCreatingMode('circuit');
-                    setCreatingParentId(node.id);
-                    setDraftName('new_circuit.ct');
-                  }}
-                  className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-accent-text)] hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
-                >
-                  <FilePlus2 className="w-3 h-3" />
-                </button>
-              )}
+                  <button
+                    type="button"
+                    title="New .ct circuit in folder"
+                    onClick={() => {
+                      setCreatingMode('circuit');
+                      setCreatingParentId(node.id);
+                      setDraftName('new_circuit.ct');
+                    }}
+                    className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-accent-text)] hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
+                  >
+                    <FilePlus2 className="w-3 h-3" />
+                  </button>
+                )}
               {node.kind === 'circuit' && onDownloadCircuit && (
                 <button
                   type="button"
@@ -359,10 +501,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
     );
   };
 
-  const rootNodes = getChildNodes(project, null);
-  const allNodes = Object.values(project.nodes);
-  const circuitCount = allNodes.filter((n) => n.kind === 'circuit').length;
-  const cadCount = allNodes.filter((n) => n.kind === 'cad').length;
+  const rootNodes = getChildNodes(project, null, sortBy);
 
   return (
     <div
@@ -438,7 +577,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                 {project.fileName}
               </div>
               <div className="text-[10px] text-[var(--fs-text-4)] tabular-nums">
-                {circuitCount} circuits · {cadCount} CAD models
+                {stats.circuitCount} circuits · {stats.cadCount} CAD models
               </div>
             </button>
           )}
@@ -501,10 +640,29 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
           </button>
         </div>
 
+        {/* Sort selector */}
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="text-[10px] font-mono uppercase tracking-wider text-[var(--fs-text-4)]">
+            Sort Files
+          </span>
+          <select
+            aria-label="Sort project files"
+            data-testid="project-explorer-sort"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as FsChildSortOrder)}
+            className="bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-1.5 py-0.5 text-[10px] font-mono text-[var(--fs-text-2)] cursor-pointer"
+          >
+            <option value="name">Name (A–Z)</option>
+            <option value="updatedAt">Last Modified</option>
+            <option value="createdAt">Created At</option>
+          </select>
+        </div>
+
         {/* Inline create form */}
         {creatingMode && (
           <form onSubmit={commitCreate} className="flex items-center gap-1 pt-1">
-            <input aria-label="Input"
+            <input
+              aria-label="Input"
               autoFocus
               type="text"
               value={draftName}
@@ -540,9 +698,128 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
         )}
       </div>
 
-      {/* Scrollable Directory Tree */}
-      <div className="flex-1 overflow-y-auto p-1.5 space-y-0.5">
-        {rootNodes.map((node) => renderNode(node, 0))}
+      {/* Scrollable Directory Tree + Summary & History Panels */}
+      <div className="flex-1 overflow-y-auto p-1.5 space-y-2">
+        <div className="space-y-0.5">{rootNodes.map((node) => renderNode(node, 0))}</div>
+
+        {/* Project Summary Panel */}
+        <div
+          data-testid="project-summary-panel"
+          className="mx-1 p-2.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2 text-[11px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-[var(--fs-text-1)]">Project Summary</span>
+            {stats.power.hasLiveTelemetry && (
+              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                LIVE
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 font-mono tabular-nums">
+            <div className="p-1.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)]">
+              <div className="text-[9.5px] text-[var(--fs-text-4)] truncate">Total Components</div>
+              <div className="text-xs font-semibold text-[var(--fs-text-1)]">
+                {stats.totalComponents}
+              </div>
+            </div>
+            <div className="p-1.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)]">
+              <div className="text-[9.5px] text-[var(--fs-text-4)] truncate">Est. Power</div>
+              <div className="text-xs font-semibold text-[var(--fs-accent-text)]">
+                {formatPowerWatts(stats.power.totalPowerW)}
+              </div>
+            </div>
+            <div className="p-1.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)]">
+              <div className="text-[9.5px] text-[var(--fs-text-4)] truncate">Total Wire Length</div>
+              <div className="text-xs font-semibold text-[var(--fs-text-1)]">
+                {formatWireLengthMeters(stats.totalWireLengthM)}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-[var(--fs-text-3)]">
+            <span>Hyd {stats.domainBreakdown.hydraulic}</span>
+            <span>Pneu {stats.domainBreakdown.pneumatic}</span>
+            <span>Elec {stats.domainBreakdown.electrical}</span>
+            <span>Dig {stats.domainBreakdown.digital}</span>
+          </div>
+        </div>
+
+        {/* Edit History Panel */}
+        <div
+          data-testid="project-history-panel"
+          className="mx-1 p-2.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2 text-[11px]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--fs-text-1)]">
+              <History className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+              <span>Edit History</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <span
+                data-testid="history-step-counter"
+                className="font-mono tabular-nums text-[10px] text-[var(--fs-text-3)] mr-1"
+              >
+                {currentHistoryIdx + 1}/{resolvedHistoryEntries.length}
+              </span>
+              <button
+                type="button"
+                data-testid="history-undo-btn"
+                disabled={!canUndo}
+                onClick={onUndo}
+                title="Undo (Ctrl+Z)"
+                className="p-1 rounded bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] disabled:opacity-40 text-[var(--fs-text-2)] cursor-pointer"
+              >
+                <Undo2 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                data-testid="history-redo-btn"
+                disabled={!canRedo}
+                onClick={onRedo}
+                title="Redo (Ctrl+Y)"
+                className="p-1 rounded bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] disabled:opacity-40 text-[var(--fs-text-2)] cursor-pointer"
+              >
+                <Redo2 className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                data-testid="history-clear-btn"
+                onClick={onClearHistory}
+                title="Clear undo/redo history"
+                className="p-1 rounded bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-3)] hover:text-rose-400 cursor-pointer"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+            {resolvedHistoryEntries.map((entry) => {
+              const stateAttr = entry.isCurrent ? 'current' : entry.isPast ? 'past' : 'future';
+              return (
+                <button
+                  key={entry.index}
+                  type="button"
+                  data-testid={`history-entry-${entry.index}`}
+                  data-history-state={stateAttr}
+                  aria-current={entry.isCurrent ? 'step' : undefined}
+                  onClick={() => onJumpToHistory?.(entry.index)}
+                  className={`w-full text-left px-2 py-1 rounded border text-[10.5px] flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                    entry.isCurrent
+                      ? 'border-[var(--fs-accent)] bg-[var(--fs-accent-soft)] text-[var(--fs-text-1)]'
+                      : entry.isPast
+                        ? 'border-[var(--fs-border)] bg-[var(--fs-surface)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
+                        : 'border-dashed border-[var(--fs-border)] bg-[var(--fs-surface)] opacity-65 text-[var(--fs-text-3)] hover:opacity-100'
+                  }`}
+                >
+                  <span className="truncate font-medium">{entry.label}</span>
+                  <span className="font-mono tabular-nums text-[9.5px] text-[var(--fs-text-4)] shrink-0">
+                    {entry.compCount}C · {entry.connCount}W · {formatHistoryTime(entry.timestamp)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Bottom Drop Hint & Quick Disk Upload */}

@@ -35,6 +35,7 @@ export interface CompiledMcuProgram {
   boardType: McuBoardType;
   setupInstrs: IrInstr[];
   loopInstrs: IrInstr[];
+  functions?: Record<string, CompiledUserFunction>;
   defines: Record<string, number | boolean | string>;
   programBytes: number;
   sramBytes: number;
@@ -1802,6 +1803,14 @@ interface Token {
   line: number;
 }
 
+export interface CompiledUserFunction {
+  name: string;
+  params: string[];
+  instrs: IrInstr[];
+}
+
+const THREE_CHAR_OPS = new Set(['<<=', '>>=']);
+
 const TWO_CHAR_OPS = new Set([
   '==',
   '!=',
@@ -1815,6 +1824,10 @@ const TWO_CHAR_OPS = new Set([
   '-=',
   '*=',
   '/=',
+  '%=',
+  '&=',
+  '|=',
+  '^=',
   '<<',
   '>>',
 ]);
@@ -1883,6 +1896,10 @@ function preprocessAndTokenize(
         const v = valRaw.trim();
         if (/^-?\d+(\.\d+)?$/.test(v)) {
           defines[name] = Number(v);
+        } else if (/^0[xX][0-9a-fA-F]+$/.test(v)) {
+          defines[name] = Number.parseInt(v, 16);
+        } else if (/^0[bB][01]+$/.test(v)) {
+          defines[name] = Number.parseInt(v.slice(2), 2);
         } else if (v === 'true' || v === 'HIGH') {
           defines[name] = name === 'HIGH' ? 1 : true;
         } else if (v === 'false' || v === 'LOW') {
@@ -1892,7 +1909,7 @@ function preprocessAndTokenize(
         } else {
           defines[name] = v;
         }
-      } else if (!/^#(include|pragma|ifdef|ifndef|endif)/.test(trimmed)) {
+      } else if (!/^#(include|pragma|ifdef|ifndef|endif|else|elif|undef)/.test(trimmed)) {
         errors.push({ line: ln, message: `Unsupported preprocessor directive "${trimmed}"` });
       }
       bodyLines.push('');
@@ -1939,7 +1956,13 @@ function preprocessAndTokenize(
       idx++;
       let c = '';
       while (idx < code.length && code[idx] !== "'" && code[idx] !== '\n') {
-        c += code[idx++];
+        if (code[idx] === '\\' && idx + 1 < code.length) {
+          const esc = code[idx + 1];
+          c += esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === '0' ? '\0' : esc;
+          idx += 2;
+        } else {
+          c += code[idx++];
+        }
       }
       if (code[idx] === "'") idx++;
       tokens.push({ kind: 'number', value: String(c.charCodeAt(0) || 0), line: startLine });
@@ -1950,12 +1973,23 @@ function preprocessAndTokenize(
       if (ch === '0' && (code[idx + 1] === 'x' || code[idx + 1] === 'X')) {
         idx += 2;
         while (idx < code.length && /[0-9a-fA-F]/.test(code[idx])) idx++;
-        tokens.push({ kind: 'number', value: String(Number.parseInt(code.slice(start, idx), 16)), line });
+        while (idx < code.length && /[uUlL]/.test(code[idx])) idx++;
+        tokens.push({ kind: 'number', value: String(Number.parseInt(code.slice(start, idx), 16) || 0), line });
+        continue;
+      }
+      if (ch === '0' && (code[idx + 1] === 'b' || code[idx + 1] === 'B')) {
+        idx += 2;
+        const binStart = idx;
+        while (idx < code.length && /[01]/.test(code[idx])) idx++;
+        const binStr = code.slice(binStart, idx);
+        while (idx < code.length && /[uUlL]/.test(code[idx])) idx++;
+        tokens.push({ kind: 'number', value: String(Number.parseInt(binStr || '0', 2) || 0), line });
         continue;
       }
       while (idx < code.length && /[0-9.]/.test(code[idx])) idx++;
-      if (code[idx] === 'UL' || code[idx] === 'L' || code[idx] === 'f') idx++;
-      tokens.push({ kind: 'number', value: code.slice(start, idx), line });
+      const numStr = code.slice(start, idx);
+      while (idx < code.length && /[uUlLfF]/.test(code[idx])) idx++;
+      tokens.push({ kind: 'number', value: numStr, line });
       continue;
     }
     if (/[A-Za-z_]/.test(ch)) {
@@ -1974,6 +2008,12 @@ function preprocessAndTokenize(
       } else {
         tokens.push({ kind: 'ident', value: ident, line });
       }
+      continue;
+    }
+    const three = code.slice(idx, idx + 3);
+    if (THREE_CHAR_OPS.has(three)) {
+      tokens.push({ kind: 'op', value: three, line });
+      idx += 3;
       continue;
     }
     const two = code.slice(idx, idx + 2);
@@ -2005,11 +2045,13 @@ export type ExprNode =
   | { kind: 'lit'; value: number | boolean | string }
   | { kind: 'var'; name: string }
   | { kind: 'unary'; op: string; expr: ExprNode }
-  | { kind: 'update'; op: '++' | '--'; name: string; prefix: boolean }
+  | { kind: 'update'; op: '++' | '--'; name: string; prefix: boolean; indexExpr?: ExprNode }
   | { kind: 'binary'; op: string; left: ExprNode; right: ExprNode }
   | { kind: 'ternary'; cond: ExprNode; whenTrue: ExprNode; whenFalse: ExprNode }
   | { kind: 'call'; callee: string; args: ExprNode[]; line: number }
-  | { kind: 'assign'; name: string; op: string; expr: ExprNode };
+  | { kind: 'assign'; name: string; op: string; expr: ExprNode; indexExpr?: ExprNode }
+  | { kind: 'index'; array: string; index: ExprNode }
+  | { kind: 'seq'; exprs: ExprNode[] };
 
 export type IrInstr =
   | { op: 'EXPR'; expr: ExprNode }
@@ -2028,16 +2070,24 @@ const C_TYPE_KEYWORDS = new Set([
   'boolean',
   'byte',
   'char',
+  'word',
+  'size_t',
   'uint8_t',
   'uint16_t',
   'uint32_t',
+  'uint64_t',
   'int8_t',
   'int16_t',
   'int32_t',
+  'int64_t',
   'unsigned',
   'signed',
   'const',
   'static',
+  'volatile',
+  'constexpr',
+  'inline',
+  'PROGMEM',
   'String',
   'Servo',
   'LiquidCrystal',
@@ -2052,10 +2102,30 @@ const OBJECT_CTOR_TYPES = new Set([
   'Adafruit_SSD1306',
 ]);
 
+const ASSIGN_OPS = new Set([
+  '=',
+  '+=',
+  '-=',
+  '*=',
+  '/=',
+  '%=',
+  '&=',
+  '|=',
+  '^=',
+  '<<=',
+  '>>=',
+]);
+
+interface LoopPatchContext {
+  breaks: number[];
+  continues: number[];
+}
+
 class FirmwareParser {
   private pos = 0;
   public errors: McuFirmwareDiagnostic[] = [];
   public warnings: string[] = [];
+  public userFunctions: Record<string, CompiledUserFunction> = {};
 
   constructor(private tokens: Token[]) {}
 
@@ -2089,8 +2159,8 @@ class FirmwareParser {
     return undefined;
   }
 
-  private isTypeStart(): boolean {
-    const t = this.peek();
+  private isTypeStart(offset = 0): boolean {
+    const t = this.peek(offset);
     return Boolean(t && t.kind === 'ident' && C_TYPE_KEYWORDS.has(t.value));
   }
 
@@ -2098,14 +2168,29 @@ class FirmwareParser {
     let last = '';
     while (this.isTypeStart()) {
       last = this.next()!.value;
+      while (this.peek()?.value === '*' || this.peek()?.value === '&') {
+        this.next();
+      }
     }
     return last;
+  }
+
+  private isCastLookahead(): boolean {
+    if (this.peek()?.value !== '(') return false;
+    let look = 1;
+    if (!this.isTypeStart(look)) return false;
+    while (this.isTypeStart(look)) {
+      look++;
+      while (this.peek(look)?.value === '*' || this.peek(look)?.value === '&') look++;
+    }
+    return this.peek(look)?.value === ')';
   }
 
   parseProgram(): {
     globalDecls: ExprNode[];
     setupInstrs: IrInstr[];
     loopInstrs: IrInstr[];
+    functions: Record<string, CompiledUserFunction>;
   } {
     const globalDecls: ExprNode[] = [];
     const setupInstrs: IrInstr[] = [];
@@ -2115,6 +2200,10 @@ class FirmwareParser {
 
     while (this.pos < this.tokens.length) {
       const startPos = this.pos;
+      if (this.peek()?.value === ';') {
+        this.next();
+        continue;
+      }
       if (this.isTypeStart()) {
         const typeSaved = this.pos;
         const typeTok = this.skipTypeSpecifiers();
@@ -2154,8 +2243,25 @@ class FirmwareParser {
         if (this.peek(1)?.value === '(') {
           this.next(); // consume fn name
           this.expect('(');
+          const paramNames: string[] = [];
           while (this.pos < this.tokens.length && this.peek()?.value !== ')') {
-            this.next();
+            if (this.isTypeStart()) {
+              this.skipTypeSpecifiers();
+              const pTok = this.peek();
+              if (pTok && pTok.kind === 'ident') {
+                paramNames.push(this.next()!.value);
+              }
+              if (this.match('[')) {
+                while (this.pos < this.tokens.length && this.peek()?.value !== ']') this.next();
+                this.match(']');
+              }
+              if (this.match('=')) {
+                this.parseExpression();
+              }
+            } else {
+              this.next();
+            }
+            if (!this.match(',')) break;
           }
           this.expect(')', 'Unclosed parameter list "("');
           if (this.peek()?.value === ';') {
@@ -2170,15 +2276,19 @@ class FirmwareParser {
             foundLoop = true;
             loopInstrs.push(...body);
           } else {
-            this.warnings.push(`Helper function "${nameTok.value}()" parsed (inline setup/loop recommended).`);
+            this.userFunctions[nameTok.value] = {
+              name: nameTok.value,
+              params: paramNames,
+              instrs: body,
+            };
           }
           continue;
         }
 
-        // Global variable declaration
+        // Global variable declaration (supports comma-separated declarations and 1D arrays)
         this.pos = typeSaved;
-        const decl = this.parseVarDecl();
-        if (decl) globalDecls.push(decl);
+        const decls = this.parseVarDeclList();
+        globalDecls.push(...decls);
         this.expect(';', 'Missing ";" after variable declaration');
         continue;
       }
@@ -2202,54 +2312,165 @@ class FirmwareParser {
       this.warnings.push('No void loop() defined — firmware will run setup() once.');
     }
 
-    return { globalDecls, setupInstrs, loopInstrs };
+    return { globalDecls, setupInstrs, loopInstrs, functions: this.userFunctions };
   }
 
-  private parseVarDecl(): ExprNode | null {
+  private parseVarDeclList(): ExprNode[] {
     const typeName = this.skipTypeSpecifiers();
-    const idTok = this.peek();
-    if (!idTok || idTok.kind !== 'ident') {
-      this.errors.push({
-        line: idTok?.line ?? 1,
-        message: `Expected variable name after "${typeName}"`,
-      });
-      return null;
-    }
-    this.next();
-    // Optional array size suffix e.g. int pins[4]
-    if (this.match('[')) {
-      while (this.pos < this.tokens.length && this.peek()?.value !== ']') this.next();
-      this.match(']');
-    }
-    if (this.match('=')) {
-      const initExpr = this.parseExpression();
-      return { kind: 'assign', name: idTok.value, op: '=', expr: initExpr };
-    }
+    const out: ExprNode[] = [];
     const defaultVal: number | boolean | string =
       typeName === 'bool' || typeName === 'boolean'
         ? false
         : typeName === 'String'
           ? ''
           : 0;
-    return { kind: 'assign', name: idTok.value, op: '=', expr: { kind: 'lit', value: defaultVal } };
+
+    while (this.pos < this.tokens.length) {
+      while (this.peek()?.value === '*' || this.peek()?.value === '&') {
+        this.next();
+      }
+      const idTok = this.peek();
+      if (!idTok || idTok.kind !== 'ident') {
+        this.errors.push({
+          line: idTok?.line ?? 1,
+          message: `Expected variable name after "${typeName}"`,
+        });
+        break;
+      }
+      this.next();
+
+      // Check for array declaration e.g. int pins[4] = {1, 2, 3, 4};
+      if (this.match('[')) {
+        let fixedLen = 0;
+        if (this.peek()?.value !== ']') {
+          const lenExpr = this.parseExpression();
+          if (lenExpr.kind === 'lit' && typeof lenExpr.value === 'number') {
+            fixedLen = Math.max(0, Math.min(256, Math.floor(lenExpr.value)));
+          }
+        }
+        this.expect(']', 'Expected "]" in array declaration');
+
+        const items: ExprNode[] = [];
+        if (this.match('=')) {
+          if (this.match('{')) {
+            if (this.peek()?.value !== '}') {
+              items.push(this.parseExpression());
+              while (this.match(',')) {
+                if (this.peek()?.value === '}') break;
+                items.push(this.parseExpression());
+              }
+            }
+            this.expect('}', 'Expected "}" after array initializer');
+          } else if (this.peek()?.kind === 'string') {
+            const strTok = this.next()!;
+            for (let c = 0; c < strTok.value.length; c++) {
+              items.push({ kind: 'lit', value: strTok.value.charCodeAt(c) });
+            }
+            items.push({ kind: 'lit', value: 0 });
+          } else {
+            items.push(this.parseExpression());
+          }
+        }
+
+        const totalLen = Math.max(fixedLen, items.length);
+        out.push({
+          kind: 'assign',
+          name: `__arr_len_${idTok.value}`,
+          op: '=',
+          expr: { kind: 'lit', value: totalLen },
+        });
+        for (let i = 0; i < totalLen; i++) {
+          out.push({
+            kind: 'assign',
+            name: idTok.value,
+            indexExpr: { kind: 'lit', value: i },
+            op: '=',
+            expr: items[i] ?? { kind: 'lit', value: defaultVal },
+          });
+        }
+      } else if (this.match('=')) {
+        const initExpr = this.parseExpression();
+        out.push({ kind: 'assign', name: idTok.value, op: '=', expr: initExpr });
+      } else if (OBJECT_CTOR_TYPES.has(typeName) && this.match('(')) {
+        const args: ExprNode[] = [];
+        if (this.peek()?.value !== ')') {
+          args.push(this.parseExpression());
+          while (this.match(',')) {
+            args.push(this.parseExpression());
+          }
+        }
+        this.expect(')', 'Unclosed constructor "("');
+        out.push({
+          kind: 'call',
+          callee: `__ctor.${typeName}.${idTok.value}`,
+          args,
+          line: idTok.line,
+        });
+      } else if (OBJECT_CTOR_TYPES.has(typeName)) {
+        out.push({
+          kind: 'call',
+          callee: `__ctor.${typeName}.${idTok.value}`,
+          args: [],
+          line: idTok.line,
+        });
+      } else {
+        out.push({ kind: 'assign', name: idTok.value, op: '=', expr: { kind: 'lit', value: defaultVal } });
+      }
+
+      if (!this.match(',')) break;
+    }
+
+    return out;
   }
 
-  private parseBlock(): IrInstr[] {
+  private parseVarDeclExpr(): ExprNode | null {
+    const list = this.parseVarDeclList();
+    if (list.length === 0) return null;
+    if (list.length === 1) return list[0];
+    return { kind: 'seq', exprs: list };
+  }
+
+  private parseBlock(loopCtx?: LoopPatchContext): IrInstr[] {
     if (!this.expect('{', 'Expected "{" to open block')) {
       return [];
     }
     const instrs: IrInstr[] = [];
     while (this.pos < this.tokens.length && this.peek()?.value !== '}') {
       const before = this.pos;
-      const stmtInstrs = this.parseStatement();
-      instrs.push(...offsetIrJumps(stmtInstrs, instrs.length));
+      const subCtx: LoopPatchContext | undefined = loopCtx
+        ? { breaks: [], continues: [] }
+        : undefined;
+      const stmtInstrs = this.parseStatement(subCtx);
+      const baseOffset = instrs.length;
+      if (loopCtx && subCtx) {
+        for (const bIdx of subCtx.breaks) loopCtx.breaks.push(bIdx + baseOffset);
+        for (const cIdx of subCtx.continues) loopCtx.continues.push(cIdx + baseOffset);
+      }
+      instrs.push(...offsetIrJumps(stmtInstrs, baseOffset));
       if (this.pos === before) this.pos++;
     }
     this.expect('}', 'Expected "}" to close block');
     return instrs;
   }
 
-  private parseStatement(breakPatches?: number[], continuePatches?: number[]): IrInstr[] {
+  private parseSubStmt(loopCtx?: LoopPatchContext): IrInstr[] {
+    return this.peek()?.value === '{' ? this.parseBlock(loopCtx) : this.parseStatement(loopCtx);
+  }
+
+  private patchLoopControls(instrs: IrInstr[], loopCtx: LoopPatchContext, breakTarget: number, continueTarget: number) {
+    for (const bIdx of loopCtx.breaks) {
+      if (instrs[bIdx]?.op === 'JUMP') {
+        instrs[bIdx] = { op: 'JUMP', target: breakTarget };
+      }
+    }
+    for (const cIdx of loopCtx.continues) {
+      if (instrs[cIdx]?.op === 'JUMP') {
+        instrs[cIdx] = { op: 'JUMP', target: continueTarget };
+      }
+    }
+  }
+
+  private parseStatement(loopCtx?: LoopPatchContext): IrInstr[] {
     const t = this.peek();
     if (!t) return [];
 
@@ -2258,36 +2479,52 @@ class FirmwareParser {
       return [];
     }
     if (t.value === '{') {
-      return this.parseBlock();
+      return this.parseBlock(loopCtx);
     }
     if (t.kind === 'ident' && t.value === 'if') {
       this.next();
       this.expect('(');
       const cond = this.parseExpression();
       this.expect(')');
-      const thenBranch = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement(breakPatches, continuePatches);
+
+      const thenCtx: LoopPatchContext | undefined = loopCtx ? { breaks: [], continues: [] } : undefined;
+      const thenBranch = this.parseSubStmt(thenCtx);
+
+      const elseCtx: LoopPatchContext | undefined = loopCtx ? { breaks: [], continues: [] } : undefined;
       const elseBranch =
         this.peek()?.value === 'else'
-          ? (this.next(),
-            this.peek()?.value === '{'
-              ? this.parseBlock()
-              : this.parseStatement(breakPatches, continuePatches))
+          ? (this.next(), this.parseSubStmt(elseCtx))
           : [];
 
       const out: IrInstr[] = [];
       if (elseBranch.length === 0) {
         const jFalseIdx = out.length;
         out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
-        out.push(...offsetIrJumps(thenBranch, out.length));
+        const thenStart = out.length;
+        out.push(...offsetIrJumps(thenBranch, thenStart));
+        if (loopCtx && thenCtx) {
+          for (const b of thenCtx.breaks) loopCtx.breaks.push(b + thenStart);
+          for (const c of thenCtx.continues) loopCtx.continues.push(c + thenStart);
+        }
         out[jFalseIdx] = { op: 'JUMP_IF_FALSE', cond, target: out.length };
       } else {
         const jFalseIdx = out.length;
         out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
-        out.push(...offsetIrJumps(thenBranch, out.length));
+        const thenStart = out.length;
+        out.push(...offsetIrJumps(thenBranch, thenStart));
+        if (loopCtx && thenCtx) {
+          for (const b of thenCtx.breaks) loopCtx.breaks.push(b + thenStart);
+          for (const c of thenCtx.continues) loopCtx.continues.push(c + thenStart);
+        }
         const jEndIdx = out.length;
         out.push({ op: 'JUMP', target: 0 });
         out[jFalseIdx] = { op: 'JUMP_IF_FALSE', cond, target: out.length };
-        out.push(...offsetIrJumps(elseBranch, out.length));
+        const elseStart = out.length;
+        out.push(...offsetIrJumps(elseBranch, elseStart));
+        if (loopCtx && elseCtx) {
+          for (const b of elseCtx.breaks) loopCtx.breaks.push(b + elseStart);
+          for (const c of elseCtx.continues) loopCtx.continues.push(c + elseStart);
+        }
         out[jEndIdx] = { op: 'JUMP', target: out.length };
       }
       return out;
@@ -2298,13 +2535,38 @@ class FirmwareParser {
       this.expect('(');
       const cond = this.parseExpression();
       this.expect(')');
-      const localBreaks: number[] = [];
-      const localContinues: number[] = [];
-      const body = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement(localBreaks, localContinues);
+      const localCtx: LoopPatchContext = { breaks: [], continues: [] };
+      const body = this.parseSubStmt(localCtx);
       const out: IrInstr[] = [];
-      out.push({ op: 'JUMP_IF_FALSE', cond, target: 1 + body.length + 1 });
-      out.push(...offsetIrJumps(body, out.length));
+      const exitTarget = 1 + body.length + 1;
+      out.push({ op: 'JUMP_IF_FALSE', cond, target: exitTarget });
+      const bodyStart = out.length;
+      out.push(...offsetIrJumps(body, bodyStart));
       out.push({ op: 'JUMP', target: 0 });
+      const shiftedCtx: LoopPatchContext = {
+        breaks: localCtx.breaks.map((i) => i + bodyStart),
+        continues: localCtx.continues.map((i) => i + bodyStart),
+      };
+      this.patchLoopControls(out, shiftedCtx, exitTarget, 0);
+      return out;
+    }
+
+    if (t.kind === 'ident' && t.value === 'do') {
+      this.next();
+      const localCtx: LoopPatchContext = { breaks: [], continues: [] };
+      const body = this.parseSubStmt(localCtx);
+      this.expect('while', 'Expected "while" after do-block');
+      this.expect('(');
+      const cond = this.parseExpression();
+      this.expect(')');
+      this.expect(';');
+
+      const out: IrInstr[] = [...body];
+      const condCheckIdx = out.length;
+      const exitTarget = condCheckIdx + 2;
+      out.push({ op: 'JUMP_IF_FALSE', cond, target: exitTarget });
+      out.push({ op: 'JUMP', target: 0 });
+      this.patchLoopControls(out, localCtx, exitTarget, condCheckIdx);
       return out;
     }
 
@@ -2314,10 +2576,13 @@ class FirmwareParser {
       const initInstrs: IrInstr[] = [];
       if (this.peek()?.value !== ';') {
         if (this.isTypeStart()) {
-          const decl = this.parseVarDecl();
-          if (decl) initInstrs.push({ op: 'EXPR', expr: decl });
+          const decls = this.parseVarDeclList();
+          for (const d of decls) initInstrs.push({ op: 'EXPR', expr: d });
         } else {
           initInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
+          while (this.match(',')) {
+            initInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
+          }
         }
       }
       this.expect(';');
@@ -2327,33 +2592,174 @@ class FirmwareParser {
       const stepInstrs: IrInstr[] = [];
       if (this.peek()?.value !== ')') {
         stepInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
+        while (this.match(',')) {
+          stepInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
+        }
       }
       this.expect(')');
-      const body = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement();
+      const localCtx: LoopPatchContext = { breaks: [], continues: [] };
+      const body = this.parseSubStmt(localCtx);
 
       const out: IrInstr[] = [...initInstrs];
       const condIdx = out.length;
-      const exitTarget = condIdx + 1 + body.length + stepInstrs.length + 1;
+      const stepIdx = condIdx + 1 + body.length;
+      const exitTarget = stepIdx + stepInstrs.length + 1;
       out.push({ op: 'JUMP_IF_FALSE', cond, target: exitTarget });
-      out.push(...offsetIrJumps(body, out.length));
+      const bodyStart = out.length;
+      out.push(...offsetIrJumps(body, bodyStart));
       out.push(...offsetIrJumps(stepInstrs, out.length));
       out.push({ op: 'JUMP', target: condIdx });
+
+      const shiftedCtx: LoopPatchContext = {
+        breaks: localCtx.breaks.map((i) => i + bodyStart),
+        continues: localCtx.continues.map((i) => i + bodyStart),
+      };
+      this.patchLoopControls(out, shiftedCtx, exitTarget, stepIdx);
       return out;
+    }
+
+    if (t.kind === 'ident' && t.value === 'switch') {
+      this.next();
+      this.expect('(');
+      const discExpr = this.parseExpression();
+      this.expect(')');
+      this.expect('{', 'Expected "{" to open switch block');
+
+      const switchVar = `__sw_${this.pos}`;
+      const out: IrInstr[] = [
+        { op: 'EXPR', expr: { kind: 'assign', name: switchVar, op: '=', expr: discExpr } },
+      ];
+
+      interface SwitchCaseArm {
+        values: ExprNode[]; // empty for default
+        body: IrInstr[];
+        breaks: number[];
+      }
+      const arms: SwitchCaseArm[] = [];
+
+      while (this.pos < this.tokens.length && this.peek()?.value !== '}') {
+        const values: ExprNode[] = [];
+        let hasDefault = false;
+        while (
+          this.peek()?.kind === 'ident' &&
+          (this.peek()?.value === 'case' || this.peek()?.value === 'default')
+        ) {
+          const kw = this.next()!.value;
+          if (kw === 'case') {
+            values.push(this.parseExpression());
+            this.expect(':', 'Expected ":" after case value');
+          } else {
+            hasDefault = true;
+            this.expect(':', 'Expected ":" after default');
+          }
+        }
+        if (values.length === 0 && !hasDefault) {
+          this.next();
+          continue;
+        }
+        const armInstrs: IrInstr[] = [];
+        const armBreaks: number[] = [];
+        while (
+          this.pos < this.tokens.length &&
+          this.peek()?.value !== '}' &&
+          !(this.peek()?.kind === 'ident' && (this.peek()?.value === 'case' || this.peek()?.value === 'default'))
+        ) {
+          const subCtx: LoopPatchContext = { breaks: [], continues: [] };
+          const st = this.parseStatement(subCtx);
+          const base = armInstrs.length;
+          for (const b of subCtx.breaks) armBreaks.push(b + base);
+          if (loopCtx) {
+            for (const c of subCtx.continues) loopCtx.continues.push(c + base);
+          }
+          armInstrs.push(...offsetIrJumps(st, base));
+        }
+        arms.push({ values: hasDefault ? [] : values, body: armInstrs, breaks: armBreaks });
+      }
+      this.expect('}', 'Expected "}" to close switch block');
+
+      const allBreaks: number[] = [];
+      let pendingJumpIdx: number | null = null;
+      for (const arm of arms) {
+        if (pendingJumpIdx !== null) {
+          out[pendingJumpIdx] = { op: 'JUMP_IF_FALSE', cond: (out[pendingJumpIdx] as { cond: ExprNode }).cond, target: out.length };
+          pendingJumpIdx = null;
+        }
+        if (arm.values.length > 0) {
+          let cond: ExprNode = {
+            kind: 'binary',
+            op: '==',
+            left: { kind: 'var', name: switchVar },
+            right: arm.values[0],
+          };
+          for (let k = 1; k < arm.values.length; k++) {
+            cond = {
+              kind: 'binary',
+              op: '||',
+              left: cond,
+              right: {
+                kind: 'binary',
+                op: '==',
+                left: { kind: 'var', name: switchVar },
+                right: arm.values[k],
+              },
+            };
+          }
+          pendingJumpIdx = out.length;
+          out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
+        }
+        const armBase = out.length;
+        for (const b of arm.breaks) allBreaks.push(b + armBase);
+        out.push(...offsetIrJumps(arm.body, armBase));
+      }
+      const endTarget = out.length;
+      if (pendingJumpIdx !== null) {
+        out[pendingJumpIdx] = { op: 'JUMP_IF_FALSE', cond: (out[pendingJumpIdx] as { cond: ExprNode }).cond, target: endTarget };
+      }
+      for (const bIdx of allBreaks) {
+        if (out[bIdx]?.op === 'JUMP') {
+          out[bIdx] = { op: 'JUMP', target: endTarget };
+        }
+      }
+      return out;
+    }
+
+    if (t.kind === 'ident' && t.value === 'break') {
+      this.next();
+      this.expect(';');
+      if (loopCtx) {
+        loopCtx.breaks.push(0);
+      }
+      return [{ op: 'JUMP', target: 999999 }];
+    }
+
+    if (t.kind === 'ident' && t.value === 'continue') {
+      this.next();
+      this.expect(';');
+      if (loopCtx) {
+        loopCtx.continues.push(0);
+      }
+      return [{ op: 'JUMP', target: 0 }];
     }
 
     if (t.kind === 'ident' && t.value === 'return') {
       this.next();
+      const out: IrInstr[] = [];
       if (this.peek()?.value !== ';') {
-        this.parseExpression();
+        const retVal = this.parseExpression();
+        out.push({
+          op: 'EXPR',
+          expr: { kind: 'assign', name: '__retVal', op: '=', expr: retVal },
+        });
       }
       this.expect(';');
-      return [{ op: 'JUMP', target: 999999 }];
+      out.push({ op: 'JUMP', target: 999999 });
+      return out;
     }
 
     if (this.isTypeStart()) {
-      const decl = this.parseVarDecl();
+      const decls = this.parseVarDeclList();
       this.expect(';', 'Missing ";" after declaration');
-      return decl ? [{ op: 'EXPR', expr: decl }] : [];
+      return decls.map((expr): IrInstr => ({ op: 'EXPR', expr }));
     }
 
     const expr = this.parseExpression();
@@ -2385,18 +2791,17 @@ class FirmwareParser {
   private parseAssign(): ExprNode {
     const left = this.parseTernary();
     const t = this.peek();
-    if (
-      t &&
-      t.kind === 'op' &&
-      (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=')
-    ) {
-      if (left.kind !== 'var') {
+    if (t && t.kind === 'op' && ASSIGN_OPS.has(t.value)) {
+      if (left.kind !== 'var' && left.kind !== 'index') {
         this.errors.push({ line: t.line, message: 'Invalid left-hand side of assignment' });
         this.next();
         return left;
       }
       const op = this.next()!.value;
       const right = this.parseAssign();
+      if (left.kind === 'index') {
+        return { kind: 'assign', name: left.array, indexExpr: left.index, op, expr: right };
+      }
       return { kind: 'assign', name: left.name, op, expr: right };
     }
     return left;
@@ -2424,8 +2829,38 @@ class FirmwareParser {
   }
 
   private parseLogicalAnd(): ExprNode {
-    let left = this.parseEquality();
+    let left = this.parseBitwiseOr();
     while (this.peek()?.value === '&&') {
+      const op = this.next()!.value;
+      const right = this.parseBitwiseOr();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseBitwiseOr(): ExprNode {
+    let left = this.parseBitwiseXor();
+    while (this.peek()?.value === '|') {
+      const op = this.next()!.value;
+      const right = this.parseBitwiseXor();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseBitwiseXor(): ExprNode {
+    let left = this.parseBitwiseAnd();
+    while (this.peek()?.value === '^') {
+      const op = this.next()!.value;
+      const right = this.parseBitwiseAnd();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseBitwiseAnd(): ExprNode {
+    let left = this.parseEquality();
+    while (this.peek()?.value === '&') {
       const op = this.next()!.value;
       const right = this.parseEquality();
       left = { kind: 'binary', op, left, right };
@@ -2444,13 +2879,23 @@ class FirmwareParser {
   }
 
   private parseRelational(): ExprNode {
-    let left = this.parseAdditive();
+    let left = this.parseShift();
     while (
       this.peek()?.value === '<' ||
       this.peek()?.value === '<=' ||
       this.peek()?.value === '>' ||
       this.peek()?.value === '>='
     ) {
+      const op = this.next()!.value;
+      const right = this.parseShift();
+      left = { kind: 'binary', op, left, right };
+    }
+    return left;
+  }
+
+  private parseShift(): ExprNode {
+    let left = this.parseAdditive();
+    while (this.peek()?.value === '<<' || this.peek()?.value === '>>') {
       const op = this.next()!.value;
       const right = this.parseAdditive();
       left = { kind: 'binary', op, left, right };
@@ -2483,8 +2928,28 @@ class FirmwareParser {
   }
 
   private parseUnary(): ExprNode {
+    if (this.isCastLookahead()) {
+      this.expect('(');
+      const castType = this.skipTypeSpecifiers();
+      this.expect(')');
+      const inner = this.parseUnary();
+      const isIntCast =
+        castType === 'int' ||
+        castType === 'long' ||
+        castType === 'short' ||
+        castType === 'byte' ||
+        castType === 'char' ||
+        castType === 'uint8_t' ||
+        castType === 'uint16_t' ||
+        castType === 'uint32_t' ||
+        castType === 'int8_t' ||
+        castType === 'int16_t' ||
+        castType === 'int32_t';
+      return isIntCast ? { kind: 'unary', op: '(int)', expr: inner } : inner;
+    }
+
     const t = this.peek();
-    if (t && (t.value === '!' || t.value === '-' || t.value === '+')) {
+    if (t && (t.value === '!' || t.value === '-' || t.value === '+' || t.value === '~')) {
       this.next();
       return { kind: 'unary', op: t.value, expr: this.parseUnary() };
     }
@@ -2495,21 +2960,37 @@ class FirmwareParser {
     }
     if (t && (t.value === '++' || t.value === '--')) {
       this.next();
-      const target = this.peek();
-      if (target && target.kind === 'ident') {
-        this.next();
-        return { kind: 'update', op: t.value, name: target.value, prefix: true };
+      const target = this.parsePostfix();
+      if (target.kind === 'var') {
+        return { kind: 'update', op: t.value, name: target.name, prefix: true };
       }
+      if (target.kind === 'index') {
+        return { kind: 'update', op: t.value, name: target.array, indexExpr: target.index, prefix: true };
+      }
+      return target;
     }
     return this.parsePostfix();
   }
 
   private parsePostfix(): ExprNode {
-    const expr = this.parsePrimary();
+    let expr = this.parsePrimary();
+    while (this.match('[')) {
+      const idxExpr = this.parseExpression();
+      this.expect(']', 'Expected "]" after array index');
+      if (expr.kind === 'var') {
+        expr = { kind: 'index', array: expr.name, index: idxExpr };
+      }
+    }
     const t = this.peek();
-    if (t && (t.value === '++' || t.value === '--') && expr.kind === 'var') {
-      this.next();
-      return { kind: 'update', op: t.value, name: expr.name, prefix: false };
+    if (t && (t.value === '++' || t.value === '--')) {
+      if (expr.kind === 'var') {
+        this.next();
+        return { kind: 'update', op: t.value, name: expr.name, prefix: false };
+      }
+      if (expr.kind === 'index') {
+        this.next();
+        return { kind: 'update', op: t.value, name: expr.array, indexExpr: expr.index, prefix: false };
+      }
     }
     return expr;
   }
@@ -2536,6 +3017,21 @@ class FirmwareParser {
       return inner;
     }
     if (t.kind === 'ident') {
+      if (t.value === 'sizeof' && this.peek(1)?.value === '(') {
+        this.next();
+        this.expect('(');
+        if (this.isTypeStart()) {
+          this.skipTypeSpecifiers();
+          this.expect(')');
+          return { kind: 'lit', value: 4 };
+        }
+        const arg = this.parseExpression();
+        this.expect(')');
+        if (arg.kind === 'var') {
+          return { kind: 'call', callee: '__sizeof', args: [{ kind: 'lit', value: arg.name }], line: t.line };
+        }
+        return { kind: 'lit', value: 4 };
+      }
       this.next();
       let calleeName = t.value;
       while (this.peek()?.value === '.' && this.peek(1)?.kind === 'ident') {
@@ -2555,6 +3051,14 @@ class FirmwareParser {
       }
       if (calleeName === 'HIGH' || calleeName === 'true') return { kind: 'lit', value: 1 };
       if (calleeName === 'LOW' || calleeName === 'false') return { kind: 'lit', value: 0 };
+      if (calleeName === 'HEX' || calleeName === 'BIN' || calleeName === 'OCT' || calleeName === 'DEC') {
+        return { kind: 'lit', value: calleeName };
+      }
+      if (calleeName === 'PI') return { kind: 'lit', value: Math.PI };
+      if (calleeName === 'HALF_PI') return { kind: 'lit', value: Math.PI / 2 };
+      if (calleeName === 'TWO_PI') return { kind: 'lit', value: Math.PI * 2 };
+      if (calleeName === 'DEG_TO_RAD') return { kind: 'lit', value: Math.PI / 180 };
+      if (calleeName === 'RAD_TO_DEG') return { kind: 'lit', value: 180 / Math.PI };
       if (calleeName === 'INPUT' || calleeName === 'INPUT_PULLUP' || calleeName === 'OUTPUT') {
         return { kind: 'lit', value: calleeName };
       }
@@ -2567,10 +3071,11 @@ class FirmwareParser {
   }
 }
 
-/** Relocates jump targets in an IR array by an index offset. */
+/** Relocates jump targets in an IR array by an index offset (leaving 999999 RET sentinels intact). */
 function offsetIrJumps(instrs: IrInstr[], offset: number): IrInstr[] {
   return instrs.map((ins) => {
     if (ins.op === 'JUMP' || ins.op === 'JUMP_IF_FALSE') {
+      if (ins.target >= 999999) return ins;
       return { ...ins, target: ins.target + offset };
     }
     return ins;
@@ -2590,7 +3095,8 @@ export function compileMcuFirmware(source: string, boardType: McuBoardType): Mcu
   ];
 
   const ok = errors.length === 0;
-  const instrCount = setupInstrs.length + parsed.loopInstrs.length;
+  const fnInstrCount = Object.values(parsed.functions).reduce((s, fn) => s + fn.instrs.length, 0);
+  const instrCount = setupInstrs.length + parsed.loopInstrs.length + fnInstrCount;
   const programBytes = ok ? profile.baseRuntimeBytes + instrCount * 28 : 0;
   const sramBytes = ok ? profile.baseSramBytes + parsed.globalDecls.length * 4 : 0;
 
@@ -2607,6 +3113,7 @@ export function compileMcuFirmware(source: string, boardType: McuBoardType): Mcu
           boardType,
           setupInstrs,
           loopInstrs: parsed.loopInstrs,
+          functions: parsed.functions,
           defines,
           programBytes,
           sramBytes,
@@ -2639,6 +3146,148 @@ function toBool(v: number | boolean | string): boolean {
   if (typeof v === 'boolean') return v;
   if (typeof v === 'number') return v !== 0;
   return v.length > 0 && v !== '0' && v.toLowerCase() !== 'false' && v.toUpperCase() !== 'LOW';
+}
+
+export function formatSerialArgument(
+  val: number | boolean | string,
+  fmt?: number | boolean | string
+): string {
+  if (fmt === undefined) return String(val);
+  const num = Math.trunc(toNum(val));
+  if (fmt === 'HEX' || fmt === 16) return (num >>> 0).toString(16).toUpperCase();
+  if (fmt === 'BIN' || fmt === 2) return (num >>> 0).toString(2);
+  if (fmt === 'OCT' || fmt === 8) return (num >>> 0).toString(8);
+  if (fmt === 'DEC' || fmt === 10) return String(num);
+  if (typeof val === 'number' && typeof fmt === 'number') {
+    const dec = Math.max(0, Math.min(8, Math.floor(fmt)));
+    return val.toFixed(dec);
+  }
+  return String(val);
+}
+
+export function applyCompoundAssignOp(
+  op: string,
+  cur: number,
+  rNum: number
+): number {
+  switch (op) {
+    case '+=':
+      return cur + rNum;
+    case '-=':
+      return cur - rNum;
+    case '*=':
+      return cur * rNum;
+    case '/=':
+      return rNum !== 0 ? cur / rNum : cur;
+    case '%=':
+      return rNum !== 0 ? cur % rNum : cur;
+    case '&=':
+      return Math.trunc(cur) & Math.trunc(rNum);
+    case '|=':
+      return Math.trunc(cur) | Math.trunc(rNum);
+    case '^=':
+      return Math.trunc(cur) ^ Math.trunc(rNum);
+    case '<<=':
+      return Math.trunc(cur) << (Math.trunc(rNum) & 31);
+    case '>>=':
+      return Math.trunc(cur) >> (Math.trunc(rNum) & 31);
+    default:
+      return rNum;
+  }
+}
+
+export function evalBuiltinMathOrBitCall(
+  fn: string,
+  evalArgs: () => Array<number | boolean | string>,
+  vars: Record<string, number | boolean | string>
+): { handled: boolean; result: number | boolean | string } {
+  switch (fn) {
+    case '__sizeof': {
+      const a = evalArgs();
+      const arrName = String(a[0] ?? '');
+      const len = toNum(vars[`__arr_len_${arrName}`] ?? 1);
+      return { handled: true, result: Math.max(1, len) };
+    }
+    case 'sin':
+      return { handled: true, result: Math.sin(toNum(evalArgs()[0] ?? 0)) };
+    case 'cos':
+      return { handled: true, result: Math.cos(toNum(evalArgs()[0] ?? 0)) };
+    case 'tan':
+      return { handled: true, result: Math.tan(toNum(evalArgs()[0] ?? 0)) };
+    case 'sqrt':
+      return { handled: true, result: Math.sqrt(Math.max(0, toNum(evalArgs()[0] ?? 0))) };
+    case 'pow': {
+      const a = evalArgs();
+      return { handled: true, result: Math.pow(toNum(a[0] ?? 0), toNum(a[1] ?? 1)) };
+    }
+    case 'sq': {
+      const x = toNum(evalArgs()[0] ?? 0);
+      return { handled: true, result: x * x };
+    }
+    case 'floor':
+      return { handled: true, result: Math.floor(toNum(evalArgs()[0] ?? 0)) };
+    case 'ceil':
+      return { handled: true, result: Math.ceil(toNum(evalArgs()[0] ?? 0)) };
+    case 'round':
+      return { handled: true, result: Math.round(toNum(evalArgs()[0] ?? 0)) };
+    case 'atan2': {
+      const a = evalArgs();
+      return { handled: true, result: Math.atan2(toNum(a[0] ?? 0), toNum(a[1] ?? 1)) };
+    }
+    case 'randomSeed': {
+      const a = evalArgs();
+      vars.__rngSeed = Math.trunc(toNum(a[0] ?? 1)) || 1;
+      return { handled: true, result: 0 };
+    }
+    case 'random': {
+      const a = evalArgs();
+      const seed = (Math.trunc(toNum(vars.__rngSeed ?? 12345)) * 1664525 + 1013904223) >>> 0;
+      vars.__rngSeed = seed;
+      const lo = a.length >= 2 ? Math.trunc(toNum(a[0])) : 0;
+      const hi = a.length >= 2 ? Math.trunc(toNum(a[1])) : Math.max(1, Math.trunc(toNum(a[0] ?? 100)));
+      const span = Math.max(1, hi - lo);
+      return { handled: true, result: lo + (seed % span) };
+    }
+    case 'bit': {
+      const n = Math.trunc(toNum(evalArgs()[0] ?? 0)) & 31;
+      return { handled: true, result: 1 << n };
+    }
+    case 'bitRead': {
+      const a = evalArgs();
+      const x = Math.trunc(toNum(a[0] ?? 0));
+      const n = Math.trunc(toNum(a[1] ?? 0)) & 31;
+      return { handled: true, result: (x >> n) & 1 };
+    }
+    case 'bitSet': {
+      const a = evalArgs();
+      const x = Math.trunc(toNum(a[0] ?? 0));
+      const n = Math.trunc(toNum(a[1] ?? 0)) & 31;
+      return { handled: true, result: x | (1 << n) };
+    }
+    case 'bitClear': {
+      const a = evalArgs();
+      const x = Math.trunc(toNum(a[0] ?? 0));
+      const n = Math.trunc(toNum(a[1] ?? 0)) & 31;
+      return { handled: true, result: x & ~(1 << n) };
+    }
+    case 'bitWrite': {
+      const a = evalArgs();
+      const x = Math.trunc(toNum(a[0] ?? 0));
+      const n = Math.trunc(toNum(a[1] ?? 0)) & 31;
+      const b = toBool(a[2] ?? 0);
+      return { handled: true, result: b ? x | (1 << n) : x & ~(1 << n) };
+    }
+    case 'lowByte': {
+      const x = Math.trunc(toNum(evalArgs()[0] ?? 0));
+      return { handled: true, result: x & 0xff };
+    }
+    case 'highByte': {
+      const x = Math.trunc(toNum(evalArgs()[0] ?? 0));
+      return { handled: true, result: (x >> 8) & 0xff };
+    }
+    default:
+      return { handled: false, result: 0 };
+  }
 }
 
 export function createInitialVmState(revision: number): McuVmState {
@@ -2727,20 +3376,37 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
     if (!node) return null;
     if (node.kind === 'var') {
       const direct = resolveMcuPinAlias(node.name, params.boardType);
-      if (direct) return direct;
+      if (direct && state.vars[node.name] === undefined) return direct;
       if (state.vars[node.name] !== undefined) {
         return resolveMcuPinAlias(String(state.vars[node.name]), params.boardType);
       }
-      return null;
+      return direct;
     }
     const v = evalExpr(node);
     return resolveMcuPinAlias(String(v), params.boardType);
+  };
+
+  let callDepth = 0;
+
+  const resolveVarKey = (name: string, indexExpr?: ExprNode): string => {
+    if (!indexExpr) return name;
+    const idx = Math.max(0, Math.floor(toNum(evalExpr(indexExpr))));
+    return `__arr_${name}_${idx}`;
   };
 
   const evalExpr = (node: ExprNode): number | boolean | string => {
     switch (node.kind) {
       case 'lit':
         return node.value;
+      case 'seq': {
+        let last: number | boolean | string = 0;
+        for (const e of node.exprs) last = evalExpr(e);
+        return last;
+      }
+      case 'index': {
+        const idx = Math.max(0, Math.floor(toNum(evalExpr(node.index))));
+        return state.vars[`__arr_${node.array}_${idx}`] ?? 0;
+      }
       case 'var': {
         const alias = resolveMcuPinAlias(node.name, params.boardType);
         if (alias && state.vars[node.name] === undefined) return alias;
@@ -2750,33 +3416,28 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         const v = evalExpr(node.expr);
         if (node.op === '!') return !toBool(v);
         if (node.op === '-') return -toNum(v);
+        if (node.op === '~') return ~Math.trunc(toNum(v));
+        if (node.op === '(int)') return Math.trunc(toNum(v));
         return +toNum(v);
       }
       case 'update': {
-        const cur = toNum(state.vars[node.name] ?? 0);
+        const key = resolveVarKey(node.name, node.indexExpr);
+        const cur = toNum(state.vars[key] ?? 0);
         const next = node.op === '++' ? cur + 1 : cur - 1;
-        state.vars[node.name] = next;
+        state.vars[key] = next;
         return node.prefix ? next : cur;
       }
       case 'assign': {
+        const key = resolveVarKey(node.name, node.indexExpr);
         const rhs = evalExpr(node.expr);
         if (node.op === '=') {
-          state.vars[node.name] = rhs;
+          state.vars[key] = rhs;
           return rhs;
         }
-        const cur = toNum(state.vars[node.name] ?? 0);
+        const cur = toNum(state.vars[key] ?? 0);
         const rNum = toNum(rhs);
-        const updated =
-          node.op === '+='
-            ? cur + rNum
-            : node.op === '-='
-              ? cur - rNum
-              : node.op === '*='
-                ? cur * rNum
-                : rNum !== 0
-                  ? cur / rNum
-                  : cur;
-        state.vars[node.name] = updated;
+        const updated = applyCompoundAssignOp(node.op, cur, rNum);
+        state.vars[key] = updated;
         return updated;
       }
       case 'ternary':
@@ -2802,6 +3463,16 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
             return rn !== 0 ? ln / rn : 0;
           case '%':
             return rn !== 0 ? ln % rn : 0;
+          case '&':
+            return Math.trunc(ln) & Math.trunc(rn);
+          case '|':
+            return Math.trunc(ln) | Math.trunc(rn);
+          case '^':
+            return Math.trunc(ln) ^ Math.trunc(rn);
+          case '<<':
+            return Math.trunc(ln) << (Math.trunc(rn) & 31);
+          case '>>':
+            return Math.trunc(ln) >> (Math.trunc(rn) & 31);
           case '==':
             return typeof l === 'string' && typeof r === 'string' ? l === r : ln === rn;
           case '!=':
@@ -2876,7 +3547,8 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         }
         if (fn === 'Serial.print' || fn === 'Serial.println') {
           const val = node.args[0] ? evalExpr(node.args[0]) : '';
-          appendSerial(String(val), fn === 'Serial.println');
+          const fmt = node.args[1] ? evalExpr(node.args[1]) : undefined;
+          appendSerial(formatSerialArgument(val, fmt), fn === 'Serial.println');
           return 0;
         }
         if (fn === 'map' && node.args.length >= 5) {
@@ -2966,6 +3638,48 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
             delete state.vars[`__toneFreq_${pin}`];
           }
           return 0;
+        }
+        const builtinRes = evalBuiltinMathOrBitCall(fn, () => node.args.map((a) => evalExpr(a)), state.vars);
+        if (builtinRes.handled) {
+          return builtinRes.result;
+        }
+        const userFn = params.program.functions?.[fn];
+        if (userFn && callDepth < 8) {
+          const argValues = node.args.map((a) => evalExpr(a));
+          const savedVars: Record<string, number | boolean | string | undefined> = {};
+          const savedRet = state.vars.__retVal;
+          userFn.params.forEach((pName, pIdx) => {
+            savedVars[pName] = state.vars[pName];
+            state.vars[pName] = argValues[pIdx] ?? 0;
+          });
+          state.vars.__retVal = 0;
+          callDepth++;
+          let fnPc = 0;
+          let fnBudget = 200;
+          while (fnPc < userFn.instrs.length && fnBudget-- > 0) {
+            const fIns = userFn.instrs[fnPc];
+            if (fIns.op === 'EXPR') {
+              evalExpr(fIns.expr);
+              fnPc++;
+            } else if (fIns.op === 'JUMP') {
+              fnPc = fIns.target;
+            } else if (fIns.op === 'JUMP_IF_FALSE') {
+              fnPc = toBool(evalExpr(fIns.cond)) ? fnPc + 1 : fIns.target;
+            } else if (fIns.op === 'DELAY') {
+              const ms = Math.max(0, toNum(evalExpr(fIns.msExpr)));
+              if (ms > 0) state.waitUntilMs = Math.max(state.waitUntilMs, simTimeMs + ms);
+              fnPc++;
+            }
+          }
+          callDepth--;
+          const retResult = state.vars.__retVal ?? 0;
+          if (savedRet === undefined) delete state.vars.__retVal;
+          else state.vars.__retVal = savedRet;
+          userFn.params.forEach((pName) => {
+            if (savedVars[pName] === undefined) delete state.vars[pName];
+            else state.vars[pName] = savedVars[pName]!;
+          });
+          return retResult;
         }
         const evaluatedArgs = node.args.map((a) => evalExpr(a));
         const peripheralRes = handleMcuPeripheralCall(fn, evaluatedArgs, state.vars);

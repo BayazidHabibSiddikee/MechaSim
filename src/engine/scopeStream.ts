@@ -18,6 +18,10 @@ import {
   PRESSURE_SOURCE_TYPES,
 } from '../symbols/catalog';
 import { getMcuBoardSpec } from './mcuEngine';
+import {
+  extractPvInverterConfigFromCircuit,
+  simulatePvInverter,
+} from './pvInverterAnalysis';
 
 export interface ScopeChannelOption {
   id: string;
@@ -129,6 +133,9 @@ export function discoverScopeChannels(
   const channels: ScopeChannelOption[] = [];
   const compById = new Map(components.map((c) => [c.id, c]));
   const connById = new Map(connections.map((c) => [c.id, c]));
+  const hasSpwmPv = components.some(
+    (c) => c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
+  );
 
   // 1. User-placed wire probe markers (isolate individual wires)
   for (const probe of probes) {
@@ -197,6 +204,7 @@ export function discoverScopeChannels(
         maxRange: 5,
       });
     } else if (comp.type === 'oscilloscope_2ch') {
+      const oscBound = hasSpwmPv ? 500 : 20;
       channels.push({
         id: `${comp.id}::ch1`,
         compId: comp.id,
@@ -204,8 +212,8 @@ export function discoverScopeChannels(
         field: 'ch1',
         label: `${labelName} · CH1 (V)`,
         unit: 'V',
-        minRange: -20,
-        maxRange: 20,
+        minRange: -oscBound,
+        maxRange: oscBound,
       });
       channels.push({
         id: `${comp.id}::ch2`,
@@ -214,8 +222,8 @@ export function discoverScopeChannels(
         field: 'ch2',
         label: `${labelName} · CH2 (V)`,
         unit: 'V',
-        minRange: -20,
-        maxRange: 20,
+        minRange: -oscBound,
+        maxRange: oscBound,
       });
     } else if (comp.type === 'opamp_741' || comp.type === 'opamp_lm358' || comp.type === 'inst_amp_ina128' || comp.type === 'dac_4bit') {
       channels.push({
@@ -251,31 +259,77 @@ export function discoverScopeChannels(
       comp.type === 'buck_converter' ||
       comp.type === 'vfd_drive'
     ) {
-      const vRef = Math.max(
-        5,
-        Number(comp.properties.v_out ?? comp.properties.voltage ?? 24)
-      );
       const isVfd = comp.type === 'vfd_drive';
-      channels.push({
-        id: `${comp.id}::voltage`,
-        compId: comp.id,
-        compName: labelName,
-        field: 'voltage',
-        label: `${labelName} · ${isVfd ? 'Out Wave (V)' : 'Voltage (V)'}`,
-        unit: 'V',
-        minRange: isVfd ? -Math.ceil(vRef * 1.6) : 0,
-        maxRange: Math.ceil(vRef * (isVfd ? 1.6 : 1.25)),
-      });
-      channels.push({
-        id: `${comp.id}::currentA`,
-        compId: comp.id,
-        compName: labelName,
-        field: 'currentA',
-        label: `${labelName} · Current (A)`,
-        unit: 'A',
-        minRange: 0,
-        maxRange: 5,
-      });
+      const isSpwmPv = isVfd && String(comp.properties.inverter_mode ?? '') === 'spwm_full_bridge';
+      if (isSpwmPv) {
+        channels.push({
+          id: `${comp.id}::vInv`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'vInv',
+          label: `${labelName} · Bridge V_inv (V)`,
+          unit: 'V',
+          minRange: -500,
+          maxRange: 500,
+        });
+        channels.push({
+          id: `${comp.id}::voltage`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'voltage',
+          label: `${labelName} · Output V_out (V)`,
+          unit: 'V',
+          minRange: -500,
+          maxRange: 500,
+        });
+        channels.push({
+          id: `${comp.id}::currentA`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'currentA',
+          label: `${labelName} · Load Current (A)`,
+          unit: 'A',
+          minRange: -25,
+          maxRange: 25,
+        });
+        for (const gate of ['g1', 'g4', 'g3', 'g2'] as const) {
+          channels.push({
+            id: `${comp.id}::${gate}`,
+            compId: comp.id,
+            compName: labelName,
+            field: gate,
+            label: `${labelName} · Gate ${gate.toUpperCase()} (V)`,
+            unit: 'V',
+            minRange: -2,
+            maxRange: 18,
+          });
+        }
+      } else {
+        const vRef = Math.max(
+          5,
+          Number(comp.properties.v_out ?? comp.properties.voltage ?? 24)
+        );
+        channels.push({
+          id: `${comp.id}::voltage`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'voltage',
+          label: `${labelName} · ${isVfd ? 'Out Wave (V)' : 'Voltage (V)'}`,
+          unit: 'V',
+          minRange: isVfd ? -Math.ceil(vRef * 1.6) : 0,
+          maxRange: Math.ceil(vRef * (isVfd ? 1.6 : 1.25)),
+        });
+        channels.push({
+          id: `${comp.id}::currentA`,
+          compId: comp.id,
+          compName: labelName,
+          field: 'currentA',
+          label: `${labelName} · Current (A)`,
+          unit: 'A',
+          minRange: 0,
+          maxRange: 5,
+        });
+      }
     } else if (comp.type === 'capacitor' || comp.type === 'cap_electrolytic' || comp.type === 'cap_variable') {
       const rated = Math.max(12, Number(comp.properties.rated_v ?? comp.properties.voltage_rating ?? 50));
       channels.push({
@@ -406,6 +460,7 @@ export function discoverScopeChannels(
       LIMIT_SWITCH_TYPES.has(comp.type) ||
       MCU_TYPES.has(comp.type) ||
       comp.type === 'plc_8i8o' ||
+      comp.type === 'plc_16i16o' ||
       comp.type === 'plc'
     ) {
       channels.push({
@@ -606,6 +661,13 @@ export function extractScopeValues(
     ) {
       out[`${comp.id}::voltage`] = st.voltage ?? 0;
       out[`${comp.id}::currentA`] = st.currentA ?? 0;
+      if (comp.type === 'vfd_drive' && String(comp.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
+        out[`${comp.id}::vInv`] = st.instantVoltage ?? st.voltage ?? 0;
+        out[`${comp.id}::g1`] = 0;
+        out[`${comp.id}::g4`] = 0;
+        out[`${comp.id}::g3`] = 0;
+        out[`${comp.id}::g2`] = 0;
+      }
     } else if (comp.type === 'capacitor' || comp.type === 'cap_electrolytic' || comp.type === 'cap_variable') {
       out[`${comp.id}::capVoltage`] = st.capVoltage ?? st.voltage ?? 0;
     } else if (comp.type === 'inductor') {
@@ -641,13 +703,14 @@ export function extractScopeValues(
       LIMIT_SWITCH_TYPES.has(comp.type) ||
       MCU_TYPES.has(comp.type) ||
       comp.type === 'plc_8i8o' ||
+      comp.type === 'plc_16i16o' ||
       comp.type === 'plc'
     ) {
       const mcuOutActive =
         MCU_TYPES.has(comp.type) &&
         Object.values(st.plcOutputs ?? {}).some(Boolean);
       const plcOutActive =
-        comp.type === 'plc_8i8o' &&
+        (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') &&
         Object.values(st.plcOutputs ?? {}).some(Boolean);
       const high =
         Boolean(st.energized) ||
@@ -720,7 +783,60 @@ export function pushStepFrames(
     }
   }
 
-  const effectiveSubs = prevSnapshot && snapshot.time > prevSnapshot.time ? Math.max(1, subSamples) : 1;
+  // Pre-evaluate SPWM full-bridge PV inverter analysis if present
+  const spwmVsi = components.find(
+    (c) => c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
+  );
+  let spwmPvRes: ReturnType<typeof simulatePvInverter> | null = null;
+  if (spwmVsi) {
+    const pvSt = snapshot.componentStates[spwmVsi.id]?.pvInverterMetrics;
+    if (pvSt) {
+      spwmPvRes = simulatePvInverter({
+        vdc: pvSt.vdc,
+        f1Hz: pvSt.f1Hz,
+        fsHz: pvSt.fsHz,
+        deadTimeUs: pvSt.deadTimeUs,
+        deadTimeComp: pvSt.deadTimeComp,
+        ma: pvSt.ma,
+        scheme: pvSt.scheme,
+        filterEnabled: pvSt.filterEnabled,
+        filterCConnected: pvSt.filterCConnected,
+        loadOpen: pvSt.loadOpen,
+        filterL_mH: pvSt.filterL_mH,
+        filterC_uF: pvSt.filterC_uF,
+        loadMode: pvSt.loadMode,
+        tSimSec: pvSt.tSimSec,
+      });
+    } else {
+      const parent = new Map<string, string>();
+      const find = (k: string): string => {
+        let p = parent.get(k);
+        if (p === undefined) {
+          parent.set(k, k);
+          return k;
+        }
+        while (p !== parent.get(p)) p = parent.get(p)!;
+        return p;
+      };
+      const union = (a: string, b: string) => {
+        const ra = find(a);
+        const rb = find(b);
+        if (ra !== rb) parent.set(rb, ra);
+      };
+      for (const conn of connections) {
+        union(`${conn.from_component}::${conn.from_port}`, `${conn.to_component}::${conn.to_port}`);
+      }
+      spwmPvRes = simulatePvInverter(
+        extractPvInverterConfigFromCircuit(spwmVsi, components, find)
+      );
+    }
+  }
+
+  const minSubs = spwmPvRes && subSamples >= 64 ? 800 : 1;
+  const effectiveSubs =
+    prevSnapshot && snapshot.time > prevSnapshot.time
+      ? Math.max(minSubs, subSamples)
+      : 1;
   const tStart = prevSnapshot ? prevSnapshot.time : Math.max(0, snapshot.time - dt);
   const stepSpan = Math.max(1e-5, snapshot.time - tStart);
 
@@ -766,10 +882,25 @@ export function pushStepFrames(
         values[`${comp.id}::phase_L2`] = on ? vPhasePeak * Math.sin(base - (2 * Math.PI) / 3) : 0;
         values[`${comp.id}::phase_L3`] = on ? vPhasePeak * Math.sin(base - (4 * Math.PI) / 3) : 0;
       } else if (comp.type === 'vfd_drive') {
-        const on = Boolean(st.energized);
-        const vRms = on ? Math.max(0, st.rmsVoltage ?? Number(comp.properties.voltage ?? 230)) : 0;
-        const freqHz = Math.max(0.5, st.freqHz ?? Number(comp.properties.freq_hz ?? 50));
-        values[`${comp.id}::voltage`] = on ? vRms * Math.SQRT2 * Math.sin(2 * Math.PI * freqHz * tSub) : 0;
+        if (spwmPvRes && comp.id === spwmVsi?.id) {
+          const sPt = spwmPvRes.sampleAtTime(tSub);
+          values[`${comp.id}::vInv`] = sPt.vInv;
+          values[`${comp.id}::voltage`] = spwmPvRes.metrics.filterEnabled ? sPt.vOut : sPt.vInv;
+          values[`${comp.id}::currentA`] = sPt.iLoad;
+          values[`${comp.id}::g1`] = sPt.g1;
+          values[`${comp.id}::g4`] = sPt.g4;
+          values[`${comp.id}::g3`] = sPt.g3;
+          values[`${comp.id}::g2`] = sPt.g2;
+        } else {
+          const on = Boolean(st.energized);
+          const vRms = on ? Math.max(0, st.rmsVoltage ?? Number(comp.properties.voltage ?? 230)) : 0;
+          const freqHz = Math.max(0.5, st.freqHz ?? Number(comp.properties.freq_hz ?? 50));
+          values[`${comp.id}::voltage`] = on ? vRms * Math.SQRT2 * Math.sin(2 * Math.PI * freqHz * tSub) : 0;
+        }
+      } else if (comp.type === 'oscilloscope_2ch' && spwmPvRes) {
+        const sPt = spwmPvRes.sampleAtTime(tSub);
+        values[`${comp.id}::ch1`] = sPt.vInv;
+        values[`${comp.id}::ch2`] = spwmPvRes.metrics.filterEnabled ? sPt.vOut : sPt.vInv;
       } else if (comp.type === 'bridge_rectifier' && activeMainsAc && activeMainsAc.freqHz > 10) {
         const baseOut = st.voltage ?? 0;
         if (baseOut > 0.2) {

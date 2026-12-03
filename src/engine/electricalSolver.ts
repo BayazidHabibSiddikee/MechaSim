@@ -19,11 +19,18 @@ import {
 } from '../symbols/catalog';
 import {
   DEFAULT_PLC_PROGRAM,
+  MTE3205_PLC_PROGRAM,
+  PLC_16_INPUT_PORTS,
+  PLC_16_OUTPUT_PORTS,
   PLC_INPUT_PORTS,
   PLC_OUTPUT_PORTS,
   PlcScanMemory,
   executePlcScanCycle,
 } from './plcEngine';
+import {
+  extractPvInverterConfigFromCircuit,
+  simulatePvInverter,
+} from './pvInverterAnalysis';
 import {
   McuBoardType,
   McuOperatingMode,
@@ -674,11 +681,13 @@ export function solveElectricalAndDigital(
         if (modState?.ch2) uf.union(k('COM2'), k('NO2'));
       } else if (c.type === 'pressure_switch') {
         register(k('S'));
-      } else if (c.type === 'plc_8i8o') {
+      } else if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
         register(k('24V'));
         register(k('0V'));
-        for (const p of PLC_INPUT_PORTS) register(k(p));
-        for (const p of PLC_OUTPUT_PORTS) register(k(p));
+        const inPorts = c.type === 'plc_16i16o' ? PLC_16_INPUT_PORTS : PLC_INPUT_PORTS;
+        const outPorts = c.type === 'plc_16i16o' ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+        for (const p of inPorts) register(k(p));
+        for (const p of outPorts) register(k(p));
       } else if (MCU_TYPES.has(c.type)) {
         const spec = getMcuBoardSpec(c.type);
         if (spec) {
@@ -892,6 +901,30 @@ export function solveElectricalAndDigital(
   let gsDivergenceReason = '';
   let gsSweepsPerformed = 0;
   let gsMaxResidual = Infinity;
+
+  const stepStartPlcMem = new Map<string, PlcScanMemory | undefined>();
+  for (const c of elecComps) {
+    if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
+      const st = states[c.id];
+      stepStartPlcMem.set(
+        c.id,
+        st?.plcInputs
+          ? {
+              inputs: { ...st.plcInputs },
+              outputs: { ...(st.plcOutputs ?? {}) },
+              markers: { ...(st.plcMarkers ?? {}) },
+              timers: Object.fromEntries(
+                Object.entries(st.plcTimers ?? {}).map(([k, v]) => [k, { ...v }])
+              ),
+              counters: Object.fromEntries(
+                Object.entries(st.plcCounters ?? {}).map(([k, v]) => [k, { ...v }])
+              ),
+              scanCount: st.plcScanCount ?? 0,
+            }
+          : undefined
+      );
+    }
+  }
 
   for (let pass = 0; pass < 5; pass++) {
     const { uf, allPorts, GND_BUS, RAIL_24V_BUS, hasGround, hasRail24V } = buildNets(
@@ -1279,8 +1312,9 @@ export function solveElectricalAndDigital(
             fixedVoltage.set(r, 0);
           }
         };
-        if (c.type === 'plc_8i8o') {
-          for (const outPort of PLC_OUTPUT_PORTS) {
+        if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
+          const outPorts = c.type === 'plc_16i16o' ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+          for (const outPort of outPorts) {
             drive(outPort, Boolean(st.plcOutputs?.[outPort]), 24);
           }
         } else if (MCU_TYPES.has(c.type)) {
@@ -3071,34 +3105,34 @@ export function solveElectricalAndDigital(
         const i1 = isHigh(c.id, 'I1');
         const i2 = isHigh(c.id, 'I2');
         st.logicOut = logicMode === 'OR' ? i1 || i2 : logicMode === 'XOR' ? i1 !== i2 : i1 && i2;
-      } else if (c.type === 'plc_8i8o') {
+      } else if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
+        const is16 = c.type === 'plc_16i16o';
+        const inPorts = is16 ? PLC_16_INPUT_PORTS : PLC_INPUT_PORTS;
+        const outPorts = is16 ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
         const v24Wired = elecConns.some((ec) => ec.u === `${c.id}::24V` || ec.v === `${c.id}::24V`);
         const v24 = netV.get(uf.find(`${c.id}::24V`)) ?? 0;
         const v0 = netV.get(uf.find(`${c.id}::0V`)) ?? 0;
         const powered = v24Wired ? v24 - v0 >= 15 : c.properties.auto_power !== false;
         const inputVoltages: Record<string, number> = {};
-        for (const p of PLC_INPUT_PORTS) {
+        for (const p of inPorts) {
           inputVoltages[p] = netV.get(uf.find(`${c.id}::${p}`)) ?? 0;
         }
-        const prevMem: PlcScanMemory | undefined = st.plcInputs
-          ? {
-              inputs: st.plcInputs,
-              outputs: st.plcOutputs ?? {},
-              markers: st.plcMarkers ?? {},
-              timers: st.plcTimers ?? {},
-              counters: st.plcCounters ?? {},
-              scanCount: st.plcScanCount ?? 0,
-            }
-          : undefined;
-        const programCode = String(c.properties.program ?? DEFAULT_PLC_PROGRAM);
+        const prevMem = stepStartPlcMem.get(c.id);
+        const defaultProg = is16 ? MTE3205_PLC_PROGRAM : DEFAULT_PLC_PROGRAM;
+        const programCode = String(c.properties.program ?? defaultProg);
         const nextMem = executePlcScanCycle(
           programCode,
           inputVoltages,
           prevMem,
           dt,
           powered,
-          pass === 3 && dt > 0
+          pass === 3,
+          inPorts,
+          outPorts
         );
+        if (pass === 3) {
+          stepStartPlcMem.set(c.id, nextMem);
+        }
         st.plcInputs = nextMem.inputs;
         st.plcOutputs = nextMem.outputs;
         st.plcMarkers = nextMem.markers;
@@ -3727,8 +3761,9 @@ export function solveElectricalAndDigital(
         drivePorts.push(`${c.id}::CLK`);
       }
     } else if (DIGITAL_TYPES.has(c.type)) {
-      if (c.type === 'plc_8i8o') {
-        for (const outPort of PLC_OUTPUT_PORTS) {
+      if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
+        const outPorts = c.type === 'plc_16i16o' ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+        for (const outPort of outPorts) {
           if (states[c.id]?.plcOutputs?.[outPort]) drivePorts.push(`${c.id}::${outPort}`);
         }
       } else if (MCU_TYPES.has(c.type)) {
@@ -4247,9 +4282,11 @@ export function solveElectricalAndDigital(
         st.instantVoltage = 0;
       }
     } else if (c.type === 'voltmeter') {
-      const vP = finalNodeVoltage.get(`${c.id}::+`) ?? 0;
-      const vM = finalNodeVoltage.get(`${c.id}::-`) ?? 0;
-      const vDiff = vP - vM;
+      const pWired = wiredPorts.has(`${c.id}::+`);
+      const mWired = wiredPorts.has(`${c.id}::-`);
+      const vP = pWired ? (finalNodeVoltage.get(`${c.id}::+`) ?? 0) : 0;
+      const vM = mWired ? (finalNodeVoltage.get(`${c.id}::-`) ?? 0) : 0;
+      const vDiff = pWired && mWired ? vP - vM : 0;
       st.voltage = Number(vDiff.toFixed(2));
       st.currentA = 0;
       st.measuredValue = st.voltage;
@@ -5286,6 +5323,147 @@ export function solveElectricalAndDigital(
       st.lossW = Number(Math.max(0, pIn - pOut).toFixed(3));
       st.powerW = st.outputPowerW;
     }
+  }
+
+  // SPWM Single-Phase Full-Bridge PV Inverter coupling (populates pvInverterMetrics & AC lab instruments)
+  for (const c of elecComps) {
+    if (c.type !== 'vfd_drive' || String(c.properties.inverter_mode ?? '') !== 'spwm_full_bridge') {
+      continue;
+    }
+    const st = states[c.id];
+    if (!st) continue;
+
+    // Build topology UnionFind of wires + switches + series current meters
+    const pvUf = new UnionFind();
+    for (const comp of elecComps) {
+      if (comp.type === 'ammeter') {
+        if (wiredPorts.has(`${comp.id}::+`) && wiredPorts.has(`${comp.id}::-`)) {
+          pvUf.union(`${comp.id}::+`, `${comp.id}::-`);
+        }
+      } else if (comp.type === 'current_probe') {
+        if (wiredPorts.has(`${comp.id}::IN`) && wiredPorts.has(`${comp.id}::OUT`)) {
+          pvUf.union(`${comp.id}::IN`, `${comp.id}::OUT`);
+        }
+      } else if (comp.type === 'wattmeter') {
+        if (wiredPorts.has(`${comp.id}::IN+`) && wiredPorts.has(`${comp.id}::OUT+`)) {
+          pvUf.union(`${comp.id}::IN+`, `${comp.id}::OUT+`);
+        }
+      } else if (comp.type === 'circuit_breaker' && comp.properties.actuated !== false) {
+        pvUf.union(`${comp.id}::1`, `${comp.id}::2`);
+      } else if (comp.type === 'fuse') {
+        pvUf.union(`${comp.id}::1`, `${comp.id}::2`);
+      } else if (comp.type === 'spdt_switch') {
+        pvUf.union(`${comp.id}::COM`, `${comp.id}::${Boolean(comp.properties.actuated) ? 'NO' : 'NC'}`);
+      } else if (comp.type === 'dpdt_switch') {
+        const act = Boolean(comp.properties.actuated);
+        pvUf.union(`${comp.id}::C1`, `${comp.id}::${act ? 'NO1' : 'NC1'}`);
+        pvUf.union(`${comp.id}::C2`, `${comp.id}::${act ? 'NO2' : 'NC2'}`);
+      }
+    }
+    for (const ec of elecConns) {
+      pvUf.union(ec.u, ec.v);
+    }
+
+    const pvCfg = extractPvInverterConfigFromCircuit(c, elecComps, (pk) => pvUf.find(pk));
+    const pvRes = simulatePvInverter(pvCfg);
+    const m = pvRes.metrics;
+    const sPt = pvRes.sampleAtTime(simTimeSec);
+
+    st.pvInverterMetrics = m;
+    st.rmsVoltage = m.filterEnabled ? m.vOutRms : m.vInvRms;
+    st.voltage = st.rmsVoltage;
+    st.instantVoltage = Number((m.filterEnabled ? sPt.vOut : sPt.vInv).toFixed(2));
+    st.currentA = m.iLoadRms;
+    st.freqHz = m.f1Hz;
+    st.powerW = m.pLoadW;
+    st.outputPowerW = m.pLoadW;
+    st.energized = m.vdc > 12;
+
+    const uRoot = pvUf.find(`${c.id}::U`);
+    const vRoot = pvUf.find(`${c.id}::V`);
+    const l1Root = pvUf.find(`${c.id}::L1`);
+    const nRoot = pvUf.find(`${c.id}::N`);
+
+    for (const inst of elecComps) {
+      const iSt = states[inst.id];
+      if (!iSt) continue;
+      if (inst.type === 'voltmeter') {
+        const pW = wiredPorts.has(`${inst.id}::+`);
+        const mW = wiredPorts.has(`${inst.id}::-`);
+        if (!pW || !mW) {
+          iSt.voltage = 0;
+          iSt.measuredValue = 0;
+          iSt.reading = 0;
+          iSt.energized = false;
+          continue;
+        }
+        const pRoot = pvUf.find(`${inst.id}::+`);
+        const mRoot = pvUf.find(`${inst.id}::-`);
+        if ((pRoot === l1Root && mRoot === nRoot) || (pRoot === nRoot && mRoot === l1Root)) {
+          iSt.voltage = Number(m.vdc.toFixed(2));
+          iSt.measuredValue = iSt.voltage;
+          iSt.reading = iSt.voltage;
+          iSt.energized = m.vdc > 0.5;
+        } else if (mRoot === vRoot || pRoot === vRoot) {
+          const vRead = m.filterEnabled ? m.vOutRms : m.vInvRms;
+          iSt.voltage = Number(vRead.toFixed(2));
+          iSt.measuredValue = iSt.voltage;
+          iSt.reading = iSt.voltage;
+          iSt.energized = vRead > 0.5;
+        }
+      } else if (inst.type === 'ammeter') {
+        const pW = wiredPorts.has(`${inst.id}::+`);
+        const mW = wiredPorts.has(`${inst.id}::-`);
+        const iVal = !pW || !mW || m.loadOpen ? 0 : m.iLoadRms;
+        iSt.currentA = Number(iVal.toFixed(3));
+        iSt.measuredValue = iSt.currentA;
+        iSt.reading = iSt.currentA;
+        iSt.energized = iVal > 1e-3;
+      } else if (inst.type === 'current_probe') {
+        const inW = wiredPorts.has(`${inst.id}::IN`);
+        const outW = wiredPorts.has(`${inst.id}::OUT`);
+        const iVal = !inW || !outW || m.loadOpen ? 0 : m.iLoadRms;
+        iSt.currentA = Number(iVal.toFixed(4));
+        iSt.measuredValue = iSt.currentA;
+        iSt.reading = iSt.currentA;
+        iSt.energized = iVal > 1e-4;
+      } else if (inst.type === 'wattmeter') {
+        const inW = wiredPorts.has(`${inst.id}::IN+`);
+        const outW = wiredPorts.has(`${inst.id}::OUT+`);
+        const gndW = wiredPorts.has(`${inst.id}::GND`);
+        const pVal = !inW || !outW || !gndW || m.loadOpen ? 0 : m.pLoadW;
+        iSt.powerW = Number(pVal.toFixed(2));
+        iSt.measuredValue = iSt.powerW;
+        iSt.reading = iSt.powerW;
+        iSt.voltage = pVal > 0 ? m.vOutRms : 0;
+        iSt.currentA = pVal > 0 ? m.iLoadRms : 0;
+        iSt.energized = pVal > 0.1;
+      } else if (inst.type === 'bode_plotter') {
+        const inPW = wiredPorts.has(`${inst.id}::IN+`);
+        const outPW = wiredPorts.has(`${inst.id}::OUT+`);
+        if (inPW && outPW && m.vdc > 12) {
+          const ratio = Math.max(1.5, m.fsHz / Math.max(10, m.fcHz));
+          const attenDb = m.filterEnabled && m.filterCConnected
+            ? -20 * Math.log10(Math.max(1, ratio * ratio - 1))
+            : 0;
+          iSt.measuredValue = Number(attenDb.toFixed(2));
+          iSt.measuredUnit = 'dB';
+          iSt.energized = true;
+        }
+      } else if (inst.type === 'oscilloscope_2ch') {
+        const ch1V = Number(sPt.vInv.toFixed(2));
+        const ch2V = Number((m.filterEnabled ? sPt.vOut : sPt.vInv).toFixed(2));
+        iSt.voltage = ch1V;
+        iSt.measuredValue = ch2V;
+        iSt.portVoltages = {
+          ...(iSt.portVoltages ?? {}),
+          CH1: ch1V,
+          CH2: ch2V,
+        };
+        iSt.energized = m.vdc > 12;
+      }
+    }
+    void uRoot;
   }
 
   // Build active AC carrier lookup per equipotential net root so wire probes render exact sub-cycle AC waves

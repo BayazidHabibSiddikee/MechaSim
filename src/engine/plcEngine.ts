@@ -29,6 +29,104 @@ export const PLC_OUTPUT_PORTS = [
   'Q0.7',
 ] as const;
 
+export const PLC_16_INPUT_PORTS = [
+  'I0.0',
+  'I0.1',
+  'I0.2',
+  'I0.3',
+  'I0.4',
+  'I0.5',
+  'I0.6',
+  'I0.7',
+  'I1.0',
+  'I1.1',
+  'I1.2',
+  'I1.3',
+  'I1.4',
+  'I1.5',
+  'I1.6',
+  'I1.7',
+] as const;
+
+export const PLC_16_OUTPUT_PORTS = [
+  'Q0.0',
+  'Q0.1',
+  'Q0.2',
+  'Q0.3',
+  'Q0.4',
+  'Q0.5',
+  'Q0.6',
+  'Q0.7',
+  'Q1.0',
+  'Q1.1',
+  'Q1.2',
+  'Q1.3',
+  'Q1.4',
+  'Q1.5',
+  'Q1.6',
+  'Q1.7',
+] as const;
+
+export const MTE3205_PLC_PROGRAM = [
+  '// MTE 3205 — 6-Cylinder Carton Packaging Machine (12-Step Sequential Controller)',
+  '// Sequence: A+ -> B+ -> B- -> C+ -> D+ -> D- -> C- -> E+ -> E- -> A- -> F+ -> F-',
+  '// Batch: CTU C1 = 12 cartons -> 6.0 s TON T1 pause -> auto-reset & resume',
+  'M1.7 = (I0.0 OR M1.7) AND I0.1 AND I0.2',
+  'RESET(M0.0, NOT M1.7)',
+  'RESET(M0.1, NOT M1.7)',
+  'RESET(M0.2, NOT M1.7)',
+  'RESET(M0.3, NOT M1.7)',
+  'RESET(M0.4, NOT M1.7)',
+  'RESET(M0.5, NOT M1.7)',
+  'RESET(M0.6, NOT M1.7)',
+  'RESET(M0.7, NOT M1.7)',
+  'RESET(M1.0, NOT M1.7)',
+  'RESET(M1.1, NOT M1.7)',
+  'RESET(M1.2, NOT M1.7)',
+  'RESET(M1.3, NOT M1.7)',
+  'TON(T1, C1.Q, 6.0)',
+  'CTU_RESET(C1, T1.Q OR NOT M1.7)',
+  'SET(M0.0, M1.7 AND NOT C1.Q AND I0.3 AND I0.5 AND I0.7 AND I1.1 AND I1.3 AND I1.5 AND NOT M0.1 AND NOT M0.2 AND NOT M0.3 AND NOT M0.4 AND NOT M0.5 AND NOT M0.6 AND NOT M0.7 AND NOT M1.0 AND NOT M1.1 AND NOT M1.2 AND NOT M1.3)',
+  'CTU(C1, M1.3 AND I1.5, 12, T1.Q)',
+  'RESET(M1.3, M1.3 AND I1.5)',
+  'SET(M1.3, M1.7 AND M1.2 AND I1.6)',
+  'RESET(M1.2, M1.3)',
+  'SET(M1.2, M1.7 AND M1.1 AND I0.3)',
+  'RESET(M1.1, M1.2)',
+  'SET(M1.1, M1.7 AND M1.0 AND I1.3)',
+  'RESET(M1.0, M1.1)',
+  'SET(M1.0, M1.7 AND M0.7 AND I1.4)',
+  'RESET(M0.7, M1.0)',
+  'SET(M0.7, M1.7 AND M0.6 AND I0.7)',
+  'RESET(M0.6, M0.7)',
+  'SET(M0.6, M1.7 AND M0.5 AND I1.1)',
+  'RESET(M0.5, M0.6)',
+  'SET(M0.5, M1.7 AND M0.4 AND I1.2)',
+  'RESET(M0.4, M0.5)',
+  'SET(M0.4, M1.7 AND M0.3 AND I1.0)',
+  'RESET(M0.3, M0.4)',
+  'SET(M0.3, M1.7 AND M0.2 AND I0.5)',
+  'RESET(M0.2, M0.3)',
+  'SET(M0.2, M1.7 AND M0.1 AND I0.6)',
+  'RESET(M0.1, M0.2)',
+  'SET(M0.1, M1.7 AND M0.0 AND I0.4)',
+  'RESET(M0.0, M0.1)',
+  'Q0.0 = M1.7 AND M0.0',
+  'Q0.1 = M1.7 AND M1.1',
+  'Q0.2 = M1.7 AND M0.1',
+  'Q0.3 = M1.7 AND M0.2',
+  'Q0.4 = M1.7 AND M0.3',
+  'Q0.5 = M1.7 AND M0.6',
+  'Q0.6 = M1.7 AND M0.4',
+  'Q0.7 = M1.7 AND M0.5',
+  'Q1.0 = M1.7 AND M0.7',
+  'Q1.1 = M1.7 AND M1.0',
+  'Q1.2 = M1.7 AND M1.2',
+  'Q1.3 = M1.7 AND M1.3',
+  'Q1.4 = M1.7 AND C1.Q',
+  'Q1.5 = M1.7',
+].join('\n');
+
 export interface PlcTimerState {
   acc: number;
   done: boolean;
@@ -117,17 +215,32 @@ export const PLC_PROGRAM_PRESETS: PlcProgramPreset[] = [
       'Q0.3 = C1',
     ].join('\n'),
   },
+  {
+    id: 'mte3205_carton_machine',
+    name: 'MTE 3205 Carton Packaging Machine (16I/16O)',
+    description:
+      '12-step 6-cylinder carton packaging sequence with CTU C1=12 batch counter and 6.0s TON T1 dwell',
+    code: MTE3205_PLC_PROGRAM,
+  },
 ];
 
 export const DEFAULT_PLC_PROGRAM = PLC_PROGRAM_PRESETS[0].code;
 
-export function createEmptyPlcMemory(): PlcScanMemory {
+export function createEmptyPlcMemory(
+  inputPorts: readonly string[] = PLC_INPUT_PORTS,
+  outputPorts: readonly string[] = PLC_OUTPUT_PORTS
+): PlcScanMemory {
   const inputs: Record<string, boolean> = {};
   const outputs: Record<string, boolean> = {};
   const markers: Record<string, boolean> = {};
-  for (const p of PLC_INPUT_PORTS) inputs[p] = false;
-  for (const p of PLC_OUTPUT_PORTS) outputs[p] = false;
+  for (const p of inputPorts) inputs[p] = false;
+  for (const p of outputPorts) outputs[p] = false;
   for (let i = 0; i < 8; i++) markers[`M${i}`] = false;
+  for (let b = 0; b < 2; b++) {
+    for (let bit = 0; bit < 8; bit++) {
+      markers[`M${b}.${bit}`] = false;
+    }
+  }
   return {
     inputs,
     outputs,
@@ -150,13 +263,14 @@ export function samplePlcInputVoltage(voltage: number, prev: boolean): boolean {
   return prev;
 }
 
-/** Tokenize and recursively evaluate a boolean expression over I0.x, Q0.x, M0..M7, T1..T8, C1..C8. */
+/** Tokenize and recursively evaluate a boolean expression over I0.x..I1.x, Q0.x..Q1.x, M0..M7, M0.x..M1.x, T1..T8(.Q), C1..C8(.Q). */
 export function evaluatePlcBooleanExpr(
   expr: string,
   lookup: (symbol: string) => boolean
 ): boolean {
   const tokens: string[] = [];
-  const regex = /\s*(\(|\)|AND|OR|XOR|NOT|[!&|^~]|[IQ][0-7]\.[0-7]|[MTC]\d+|TRUE|FALSE|1|0)\s*/gi;
+  const regex =
+    /\s*(\(|\)|AND|OR|XOR|NOT|[!&|^~]|[IQ][0-7]\.[0-7]|M\d+(?:\.\d+)?|[TC]\d+(?:\.Q)?|TRUE|FALSE|1|0)\s*/gi;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(expr)) !== null) {
     tokens.push(match[1].toUpperCase());
@@ -219,9 +333,9 @@ export function evaluatePlcBooleanExpr(
 
 /**
  * Execute one deterministic PLC scan cycle:
- *   Step 1: Sample input voltages (I0.0..I0.7)
- *   Step 2: Execute program lines top-to-bottom (TON, TOF, CTU, boolean assignments to M/Q)
- *   Step 3: Return updated memory snapshot (outputs drive 24V onto Q0.0..Q0.7)
+ *   Step 1: Sample input voltages (I0.0..I0.7 or I0.0..I1.7)
+ *   Step 2: Execute program lines top-to-bottom (TON, TOF, CTU, CTU_RESET, SET, RESET, boolean assignments to M/Q)
+ *   Step 3: Return updated memory snapshot (outputs drive 24V onto Q0.0..Q1.7)
  */
 export function executePlcScanCycle(
   programCode: string,
@@ -229,7 +343,9 @@ export function executePlcScanCycle(
   prevMemory: PlcScanMemory | undefined,
   dt: number,
   powered = true,
-  advanceTimers = true
+  advanceTimers = true,
+  inputPorts: readonly string[] = PLC_INPUT_PORTS,
+  outputPorts: readonly string[] = PLC_OUTPUT_PORTS
 ): PlcScanMemory {
   const mem: PlcScanMemory = prevMemory
     ? {
@@ -244,22 +360,30 @@ export function executePlcScanCycle(
         ),
         scanCount: prevMemory.scanCount,
       }
-    : createEmptyPlcMemory();
+    : createEmptyPlcMemory(inputPorts, outputPorts);
+
+  for (const p of inputPorts) {
+    if (!(p in mem.inputs)) mem.inputs[p] = false;
+  }
+  for (const p of outputPorts) {
+    if (!(p in mem.outputs)) mem.outputs[p] = false;
+  }
 
   // If PLC 24V power is absent, all outputs drop safely to 0V
   if (!powered) {
-    for (const p of PLC_INPUT_PORTS) mem.inputs[p] = false;
-    for (const p of PLC_OUTPUT_PORTS) mem.outputs[p] = false;
+    for (const p of inputPorts) mem.inputs[p] = false;
+    for (const p of outputPorts) mem.outputs[p] = false;
     return mem;
   }
 
-  // Step 1: Sample physical I0.x ports (>15V = 1, <5V = 0)
-  for (const port of PLC_INPUT_PORTS) {
+  // Step 1: Sample physical I0.x / I1.x ports (>15V = 1, <5V = 0)
+  for (const port of inputPorts) {
     const v = inputVoltages[port] ?? 0;
     mem.inputs[port] = samplePlcInputVoltage(v, Boolean(mem.inputs[port]));
   }
 
-  const lookup = (sym: string): boolean => {
+  const lookup = (rawSym: string): boolean => {
+    const sym = rawSym.replace(/\.Q$/i, '');
     if (sym.startsWith('I')) return Boolean(mem.inputs[sym]);
     if (sym.startsWith('Q')) return Boolean(mem.outputs[sym]);
     if (sym.startsWith('M')) return Boolean(mem.markers[sym]);
@@ -288,6 +412,8 @@ export function executePlcScanCycle(
         } else {
           cur.acc = 0;
         }
+      } else if (!enable) {
+        cur.acc = 0;
       }
       cur.done = enable && cur.acc >= preset - 1e-4;
       mem.timers[id] = cur;
@@ -315,6 +441,20 @@ export function executePlcScanCycle(
       continue;
     }
 
+    // CTU_RESET(C1, <resetExpr>)
+    const ctuResetMatch = line.match(/^CTU_RESET\s*\(\s*(C\d+)\s*,\s*(.+?)\s*\)$/i);
+    if (ctuResetMatch) {
+      const id = ctuResetMatch[1].toUpperCase();
+      const rst = evaluatePlcBooleanExpr(ctuResetMatch[2], lookup);
+      if (rst) {
+        const cur = mem.counters[id] ?? { acc: 0, done: false, preset: 1, prevClk: false };
+        cur.acc = 0;
+        cur.done = false;
+        mem.counters[id] = cur;
+      }
+      continue;
+    }
+
     // CTU(C1, <clockExpr>, <preset>, <resetExpr?>)
     const ctuMatch = line.match(/^CTU\s*\(\s*(C\d+)\s*,\s*(.+?)\s*,\s*(\d+)(?:\s*,\s*(.+?))?\s*\)$/i);
     if (ctuMatch) {
@@ -337,8 +477,43 @@ export function executePlcScanCycle(
       continue;
     }
 
-    // Standard rung assignment: Q0.0 = <expr>  or  M0 = <expr>
-    const assignMatch = line.match(/^([QM][0-7](?:\.[0-7])?)\s*:?=\s*(.+)$/i);
+    // SET(target, <cond>) or SET target = <cond>
+    const setMatch =
+      line.match(/^SET\s*\(\s*([QM]\d+(?:\.\d+)?)\s*,\s*(.+?)\s*\)$/i) ??
+      line.match(/^SET\s+([QM]\d+(?:\.\d+)?)\s*(?::?=|,)\s*(.+)$/i);
+    if (setMatch) {
+      const target = setMatch[1].toUpperCase();
+      const cond = evaluatePlcBooleanExpr(setMatch[2], lookup);
+      if (cond) {
+        if (target.startsWith('Q')) mem.outputs[target] = true;
+        else if (target.startsWith('M')) mem.markers[target] = true;
+      }
+      continue;
+    }
+
+    // RESET(target, <cond>) or RESET target = <cond>
+    const resetMatch =
+      line.match(/^RESET\s*\(\s*([QMTC]\d+(?:\.\d+)?)\s*,\s*(.+?)\s*\)$/i) ??
+      line.match(/^RESET\s+([QMTC]\d+(?:\.\d+)?)\s*(?::?=|,)\s*(.+)$/i);
+    if (resetMatch) {
+      const target = resetMatch[1].toUpperCase();
+      const cond = evaluatePlcBooleanExpr(resetMatch[2], lookup);
+      if (cond) {
+        if (target.startsWith('Q')) mem.outputs[target] = false;
+        else if (target.startsWith('M')) mem.markers[target] = false;
+        else if (target.startsWith('C') && mem.counters[target]) {
+          mem.counters[target].acc = 0;
+          mem.counters[target].done = false;
+        } else if (target.startsWith('T') && mem.timers[target]) {
+          mem.timers[target].acc = 0;
+          mem.timers[target].done = false;
+        }
+      }
+      continue;
+    }
+
+    // Standard rung assignment: Q0.0 = <expr>, Q1.5 = <expr>, M0 = <expr>, M1.7 = <expr>
+    const assignMatch = line.match(/^([QM]\d+(?:\.\d+)?)\s*:?=\s*(.+)$/i);
     if (assignMatch) {
       const target = assignMatch[1].toUpperCase();
       const val = evaluatePlcBooleanExpr(assignMatch[2], lookup);

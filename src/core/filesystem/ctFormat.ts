@@ -295,6 +295,15 @@ export function exportPrjArchive(project: FluidSimProject): Uint8Array {
     if (node.kind === 'circuit' && node.circuitData) {
       const path = getPath(node);
       files[path] = strToU8(serializeCtFile(node.circuitData));
+      if (node.thumbnailDataUrl && node.thumbnailDataUrl.startsWith('data:image/png;base64,')) {
+        try {
+          const b64 = node.thumbnailDataUrl.split(',')[1];
+          const raw = atob(b64);
+          const arr = new Uint8Array(raw.length);
+          for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+          files[`.thumbnails/${node.id}.png`] = arr;
+        } catch {}
+      }
     } else if (node.kind === 'cad' && node.cadModel) {
       const path = `${getPath(node)}.cad.json`;
       files[path] = strToU8(JSON.stringify(node.cadModel));
@@ -363,6 +372,19 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
         const entry = unzipped[getPath(node)];
         if (entry) {
           node.textContent = strFromU8(entry);
+        }
+      }
+    }
+
+    for (const [filepath, contentBytes] of Object.entries(unzipped)) {
+      if (filepath.startsWith('.thumbnails/') && filepath.endsWith('.png')) {
+        const id = filepath.slice(12, -4);
+        if (nodes[id]) {
+          try {
+            let bin = '';
+            for (let i = 0; i < contentBytes.length; i++) bin += String.fromCharCode(contentBytes[i]);
+            nodes[id].thumbnailDataUrl = `data:image/png;base64,${btoa(bin)}`;
+          } catch {}
         }
       }
     }

@@ -73,6 +73,7 @@ interface SettingsModalProps {
   gridSize: GridSizePx;
   snapToGrid: boolean;
   showPinLabels?: boolean;
+  showWireLayers?: boolean;
   graphOpen: boolean;
   soundEnabled: boolean;
   project: FluidSimProject;
@@ -82,6 +83,7 @@ interface SettingsModalProps {
   onGridSizeChange: (size: GridSizePx) => void;
   onToggleSnapToGrid: () => void;
   onTogglePinLabels?: () => void;
+  onToggleWireLayers?: () => void;
   onToggleGraph: () => void;
   onToggleSound: () => void;
   onSaveCircuitFile: () => void;
@@ -99,6 +101,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   gridSize,
   snapToGrid,
   showPinLabels = true,
+  showWireLayers = false,
   graphOpen,
   soundEnabled,
   project,
@@ -108,6 +111,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onGridSizeChange,
   onToggleSnapToGrid,
   onTogglePinLabels,
+  onToggleWireLayers,
   onToggleGraph,
   onToggleSound,
   onSaveCircuitFile,
@@ -380,6 +384,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onToggle={onTogglePinLabels}
                     />
                   )}
+
+                  <button
+                    type="button"
+                    data-testid="toggle-wire-layers-btn"
+                    aria-pressed={Boolean(showWireLayers)}
+                    onClick={() => {
+                      if (onToggleWireLayers) {
+                        onToggleWireLayers();
+                      } else {
+                        onUpdateSettings((prev) => ({
+                          ...prev,
+                          showWireLayers: !prev.showWireLayers,
+                        }));
+                      }
+                    }}
+                    className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] hover:bg-[var(--fs-elevated)] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--fs-text-1)] truncate">Show Wire Layers</div>
+                      <div className="text-[11px] text-[var(--fs-text-3)] truncate">
+                        Z-order elevation shadows &amp; layer badges on wires
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded font-mono text-[10.5px] font-semibold shrink-0 ${
+                        showWireLayers
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[var(--fs-input)] text-[var(--fs-text-3)] border border-[var(--fs-border)]'
+                      }`}
+                    >
+                      {showWireLayers ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
 
                   <ToggleRow
                     title="Telemetry Oscilloscope"
@@ -1242,16 +1279,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-bold text-[var(--fs-text-1)]">
-                        Support User — Buy a Few Coffees in Hot Winter!
+                        Support User — Buy a Few Coffees in Hot Winter! (Coffees, Kacchi &amp; Foods in Hot Winter)
                       </h3>
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-600 border border-amber-500/30">
                         <Heart className="w-3 h-3" />
-                        <span>Creator Support</span>
+                        <span>Creator Support · Kacchi Biryani · bKash</span>
                       </span>
                     </div>
                     <p className="text-[11.5px] text-[var(--fs-text-2)] leading-relaxed">
-                      Building <strong>MechaSim (From Simulation To Creation)</strong> across Hydraulics, Pneumatics, Electronics, 3D Digital Twin, PLC Ladder, and C++ MCU firmware takes many late winter nights. If MechaSim helps your engineering labs, coursework, or robotics projects, please send a few coffees in this hot winter!
+                      Building <strong>MechaSim (From Simulation To Creation)</strong> across Hydraulics, Pneumatics, Electronics, 3D Digital Twin, PLC Ladder, and C++ MCU firmware takes many late winter nights. If MechaSim helps your engineering labs, coursework, or robotics projects, please send a few coffees or Kacchi Biryani in this hot winter!
                     </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[10.5px] font-mono text-[var(--fs-text-3)]">
+                      <div className="p-1.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] truncate">
+                        SOL: CkWeEgUTzuBuL4ifkeSHr7c5y96y9jeaCQdxvebrGQDS
+                      </div>
+                      <div className="p-1.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] truncate">
+                        ETH/BNB: 0x1Aeb51EeA471f6B7a826DE01e2c1381b8e618894
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1374,7 +1419,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       Direct Developer Email
                     </div>
                     <div className="text-[11px] text-[var(--fs-text-3)]">
-                      Reach out anytime for coffee support, academic labs, or feedback
+                      Reach out anytime for coffee support, academic labs, or feedback (bayazid11008@gmail.com)
                     </div>
                   </div>
                   <Mail className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
@@ -1429,7 +1474,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div>
                     <h4 className="font-semibold text-[var(--fs-text-1)]">
-                      Found Any Bug? Please Contact Me!
+                      Found Any Bug? Please Contact Me! (Found a Bug? Please Contact Me!)
                     </h4>
                     <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5 leading-relaxed">
                       If you encounter any bug, solver mismatch, UI glitch, or missing component, please contact me at{' '}
@@ -1499,7 +1544,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <RoboSimLogoIcon className="w-11 h-11 shrink-0 rounded-xl shadow-md" size={44} />
                   <div>
                     <div className="font-semibold text-[var(--fs-text-1)]">
-                      MechaSim Application Icon &amp; Cross-Platform Readiness
+                      MechaSim Application Icon &amp; Cross-Platform Readiness (Windows, Linux &amp; Apple)
                     </div>
                     <div className="text-[11px] text-[var(--fs-text-3)]">
                       Native icon assets &amp; standalone installation ready for Windows, Linux, and Apple (macOS &amp; iOS)
@@ -1578,7 +1623,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1 text-amber-600 hover:text-amber-500 font-medium cursor-pointer transition-colors"
               >
                 <Coffee className="w-3.5 h-3.5" />
-                <span>Support User &amp; Report Bug</span>
+                <span>Open Support User &amp; Report Bug</span>
               </button>
             )}
           </div>

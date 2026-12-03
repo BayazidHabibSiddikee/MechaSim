@@ -3,10 +3,12 @@ import {
   CircuitConnection,
   CircuitData,
   DomainMode,
+  Point,
   SimMode,
 } from '../types/circuit';
 import { findPortOnComponent, routeOrthogonalWire } from '../symbols/catalog';
-import { DEFAULT_PLC_PROGRAM } from '../engine/plcEngine';
+import { DEFAULT_PLC_PROGRAM, MTE3205_PLC_PROGRAM } from '../engine/plcEngine';
+import { buildManualOrthogonalPath } from '../utils/wireRouter';
 
 export interface CircuitPreset {
   id: string;
@@ -44,6 +46,1130 @@ function buildWiredCircuit(
   });
 
   return { name, mode, components, connections };
+}
+
+interface CustomConnectionDef {
+  id: string;
+  from_component: string;
+  from_port: string;
+  to_component: string;
+  to_port: string;
+  waypoints?: Point[];
+  from_junction?: Point;
+  to_junction?: Point;
+}
+
+function buildCustomWiredCircuit(
+  name: string,
+  mode: SimMode,
+  components: CircuitComponent[],
+  rawConns: CustomConnectionDef[]
+): CircuitData {
+  const compMap = new Map(components.map((c) => [c.id, c]));
+  const connections: CircuitConnection[] = [];
+  for (const rc of rawConns) {
+    const fc = compMap.get(rc.from_component);
+    const tc = compMap.get(rc.to_component);
+    if (!fc || !tc) continue;
+    const fp = findPortOnComponent(fc, rc.from_port);
+    const tp = findPortOnComponent(tc, rc.to_port);
+    if (!fp || !tp) continue;
+    const hasCustomRouting =
+      Boolean(rc.waypoints && rc.waypoints.length > 0) ||
+      Boolean(rc.from_junction) ||
+      Boolean(rc.to_junction);
+    const startPos = rc.from_junction ?? fp.pos;
+    const endPos = rc.to_junction ?? tp.pos;
+    const startSide = rc.from_junction ? undefined : fp.side;
+    const endSide = rc.to_junction ? undefined : tp.side;
+    connections.push({
+      id: rc.id,
+      from_component: rc.from_component,
+      from_port: fp.label,
+      to_component: rc.to_component,
+      to_port: tp.label,
+      ...(rc.waypoints && rc.waypoints.length > 0 ? { waypoints: rc.waypoints } : {}),
+      ...(rc.from_junction ? { from_junction: rc.from_junction } : {}),
+      ...(rc.to_junction ? { to_junction: rc.to_junction } : {}),
+      points: hasCustomRouting
+        ? buildManualOrthogonalPath(startPos, rc.waypoints ?? [], endPos, startSide, endSide)
+        : routeOrthogonalWire(fp.pos, tp.pos, fp.side, tp.side, components, 20),
+    });
+  }
+  return { name, mode, components, connections };
+}
+
+function buildPvSinglePhaseInverterPresetData(): CircuitData {
+  const components: CircuitComponent[] = [
+    {
+      id: 'lbl_stage1',
+      type: 'text_label',
+      name: 'Stage 1 Header',
+      x: 60,
+      y: 15,
+      width: 180,
+      height: 36,
+      rotation: 0,
+      properties: { text: 'Stage 1: 400V PV DC Link', fontSize: 13 },
+    },
+    {
+      id: 'lbl_stage2',
+      type: 'text_label',
+      name: 'Stage 2 Header',
+      x: 280,
+      y: 15,
+      width: 210,
+      height: 36,
+      rotation: 0,
+      properties: { text: 'Stage 2: 1-Φ SPWM Full-Bridge VSI', fontSize: 13 },
+    },
+    {
+      id: 'lbl_stage3',
+      type: 'text_label',
+      name: 'Stage 3 Header',
+      x: 520,
+      y: 15,
+      width: 290,
+      height: 36,
+      rotation: 0,
+      properties: { text: 'Stage 3: LC Low-Pass Filter (L=2mH, C=12.67µF)', fontSize: 13 },
+    },
+    {
+      id: 'lbl_stage4',
+      type: 'text_label',
+      name: 'Stage 4 Header',
+      x: 850,
+      y: 15,
+      width: 340,
+      height: 36,
+      rotation: 0,
+      properties: { text: 'Stage 4: Load Selector (Load A 26.45Ω / Load B 20Ω+35mH)', fontSize: 13 },
+    },
+    {
+      id: 'pv_note',
+      type: 'sticky_note',
+      name: 'Design Note',
+      x: 60,
+      y: 540,
+      width: 420,
+      height: 110,
+      rotation: 0,
+      properties: {
+        text: 'MTE 3201 Single-Phase PV SPWM Inverter: Vdc=400V, Vo=230Vrms 50Hz, fs=10kHz, Lf=2mH, Cf=12.67µF (fc=1kHz), td=2µs.',
+      },
+    },
+    {
+      id: 'pv_dc',
+      type: 'dc_supply',
+      name: 'PV DC Link (400V)',
+      x: 60,
+      y: 220,
+      width: 68,
+      height: 60,
+      rotation: 0,
+      properties: { voltage: 400, current_limit: 25, running: true },
+    },
+    {
+      id: 'vm_dc',
+      type: 'voltmeter',
+      name: 'Vdc Bus Meter',
+      x: 160,
+      y: 220,
+      width: 88,
+      height: 60,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'gnd_dc',
+      type: 'ground',
+      name: 'DC Ground',
+      x: 66,
+      y: 440,
+      width: 56,
+      height: 48,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'vsi_bridge',
+      type: 'vfd_drive',
+      name: '1-Φ Full-Bridge SPWM VSI',
+      x: 310,
+      y: 200,
+      width: 128,
+      height: 100,
+      rotation: 0,
+      properties: {
+        inverter_mode: 'spwm_full_bridge',
+        spwm_scheme: 'unipolar',
+        freq_hz: 50,
+        fs_khz: 10,
+        dead_time_us: 2,
+        dead_time_comp: false,
+        mod_index: 0.85,
+        filter_enabled: true,
+        load_mode: 'A',
+        dc_bus_v: 400,
+        voltage: 230,
+        auto_power: true,
+      },
+    },
+    {
+      id: 'xsc_pv',
+      type: 'oscilloscope_2ch',
+      name: 'Inverter & Filter Scope',
+      x: 500,
+      y: 60,
+      width: 112,
+      height: 100,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'xbp_lc',
+      type: 'bode_plotter',
+      name: 'LC Filter Bode Plotter',
+      x: 680,
+      y: 70,
+      width: 112,
+      height: 80,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'sw_filter',
+      type: 'dpdt_switch',
+      name: 'LC Filter Enable/Bypass',
+      x: 500,
+      y: 200,
+      width: 92,
+      height: 100,
+      rotation: 0,
+      properties: { actuated: true },
+    },
+    {
+      id: 'lf_ind',
+      type: 'inductor',
+      name: 'LC Filter Lf (2mH)',
+      x: 640,
+      y: 191,
+      width: 84,
+      height: 48,
+      rotation: 0,
+      properties: { inductance_mh: 2, dcr_ohm: 0.05 },
+    },
+    {
+      id: 'cf_cap',
+      type: 'capacitor',
+      name: 'LC Filter Cf (12.67µF)',
+      x: 740,
+      y: 314,
+      width: 80,
+      height: 52,
+      rotation: 90,
+      properties: { capacitance_uf: 12.665, esr_ohm: 0.05, voltage_rating: 450 },
+    },
+    {
+      id: 'gnd_ac',
+      type: 'ground',
+      name: 'AC Neutral Ground',
+      x: 600,
+      y: 470,
+      width: 56,
+      height: 48,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'amm_load',
+      type: 'ammeter',
+      name: 'Load Ammeter',
+      x: 850,
+      y: 185,
+      width: 88,
+      height: 60,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'watt_load',
+      type: 'wattmeter',
+      name: 'Load Wattmeter',
+      x: 980,
+      y: 181,
+      width: 104,
+      height: 68,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'ip_load',
+      type: 'current_probe',
+      name: 'Load Current Probe',
+      x: 1124,
+      y: 191,
+      width: 76,
+      height: 48,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'vm_out',
+      type: 'voltmeter',
+      name: 'Vo AC Voltmeter',
+      x: 850,
+      y: 310,
+      width: 88,
+      height: 60,
+      rotation: 0,
+      properties: {},
+    },
+    {
+      id: 'sw_load',
+      type: 'spdt_switch',
+      name: 'Load A/B Selector',
+      x: 1240,
+      y: 165,
+      width: 88,
+      height: 100,
+      rotation: 0,
+      properties: { actuated: false },
+    },
+    {
+      id: 'load_b_r',
+      type: 'resistor',
+      name: 'Load B Resistor (20Ω)',
+      x: 1380,
+      y: 110,
+      width: 84,
+      height: 44,
+      rotation: 0,
+      properties: { resistance: 20, power_rating_w: 2500 },
+    },
+    {
+      id: 'load_b_l',
+      type: 'inductor',
+      name: 'Load B Inductor (35mH)',
+      x: 1504,
+      y: 108,
+      width: 84,
+      height: 48,
+      rotation: 0,
+      properties: { inductance_mh: 35, dcr_ohm: 0.05 },
+    },
+    {
+      id: 'load_a_r',
+      type: 'resistor',
+      name: 'Load A Resistor (26.45Ω)',
+      x: 1380,
+      y: 290,
+      width: 84,
+      height: 44,
+      rotation: 0,
+      properties: { resistance: 26.45, power_rating_w: 2500 },
+    },
+  ];
+
+  const rawConns: CustomConnectionDef[] = [
+    {
+      id: 'pv_dcp_1',
+      from_component: 'pv_dc',
+      from_port: '+',
+      to_component: 'vsi_bridge',
+      to_port: 'L1',
+      waypoints: [
+        { x: 94, y: 180 },
+        { x: 280, y: 180 },
+        { x: 280, y: 225 },
+      ],
+    },
+    {
+      id: 'pv_dcp_vm',
+      from_component: 'pv_dc',
+      from_port: '+',
+      to_component: 'vm_dc',
+      to_port: '+',
+      from_junction: { x: 140, y: 180 },
+      waypoints: [{ x: 140, y: 250 }],
+    },
+    {
+      id: 'pv_dcn_1',
+      from_component: 'pv_dc',
+      from_port: '-',
+      to_component: 'vsi_bridge',
+      to_port: 'N',
+      waypoints: [
+        { x: 94, y: 360 },
+        { x: 280, y: 360 },
+        { x: 280, y: 255 },
+      ],
+    },
+    {
+      id: 'pv_dcn_gnd',
+      from_component: 'pv_dc',
+      from_port: '-',
+      to_component: 'gnd_dc',
+      to_port: 'G',
+      from_junction: { x: 94, y: 360 },
+      waypoints: [{ x: 94, y: 400 }],
+    },
+    {
+      id: 'pv_dcn_vm',
+      from_component: 'pv_dc',
+      from_port: '-',
+      to_component: 'vm_dc',
+      to_port: '-',
+      from_junction: { x: 264, y: 360 },
+      waypoints: [{ x: 264, y: 250 }],
+    },
+    {
+      id: 'pv_u_main',
+      from_component: 'vsi_bridge',
+      from_port: 'U',
+      to_component: 'sw_filter',
+      to_port: 'C1',
+      waypoints: [{ x: 460, y: 230 }],
+    },
+    {
+      id: 'pv_u_ch1',
+      from_component: 'vsi_bridge',
+      from_port: 'U',
+      to_component: 'xsc_pv',
+      to_port: 'CH1',
+      from_junction: { x: 460, y: 230 },
+      waypoints: [{ x: 460, y: 82 }],
+    },
+    {
+      id: 'pv_u_bode',
+      from_component: 'vsi_bridge',
+      from_port: 'U',
+      to_component: 'xbp_lc',
+      to_port: 'IN+',
+      from_junction: { x: 460, y: 82 },
+      waypoints: [
+        { x: 460, y: 54 },
+        { x: 650, y: 54 },
+        { x: 650, y: 94 },
+      ],
+    },
+    {
+      id: 'pv_lf_in',
+      from_component: 'sw_filter',
+      from_port: 'NO1',
+      to_component: 'lf_ind',
+      to_port: '1',
+      waypoints: [{ x: 616, y: 215 }],
+    },
+    {
+      id: 'pv_hot_trunk',
+      from_component: 'lf_ind',
+      from_port: '2',
+      to_component: 'amm_load',
+      to_port: '+',
+      waypoints: [{ x: 780, y: 215 }],
+    },
+    {
+      id: 'pv_byp_nc1',
+      from_component: 'sw_filter',
+      from_port: 'NC1',
+      to_component: 'lf_ind',
+      to_port: '2',
+      to_junction: { x: 740, y: 215 },
+      waypoints: [
+        { x: 616, y: 238 },
+        { x: 616, y: 260 },
+        { x: 740, y: 260 },
+      ],
+    },
+    {
+      id: 'pv_hot_cf',
+      from_component: 'lf_ind',
+      from_port: '2',
+      to_component: 'cf_cap',
+      to_port: '+',
+      from_junction: { x: 780, y: 215 },
+      waypoints: [{ x: 780, y: 250 }],
+    },
+    {
+      id: 'pv_hot_vm',
+      from_component: 'lf_ind',
+      from_port: '2',
+      to_component: 'vm_out',
+      to_port: '+',
+      from_junction: { x: 825, y: 215 },
+      waypoints: [{ x: 825, y: 340 }],
+    },
+    {
+      id: 'pv_hot_bode',
+      from_component: 'lf_ind',
+      from_port: '2',
+      to_component: 'xbp_lc',
+      to_port: 'OUT+',
+      from_junction: { x: 815, y: 215 },
+      waypoints: [{ x: 815, y: 94 }],
+    },
+    {
+      id: 'pv_hot_ch2',
+      from_component: 'lf_ind',
+      from_port: '2',
+      to_component: 'xsc_pv',
+      to_port: 'CH2',
+      from_junction: { x: 815, y: 175 },
+      waypoints: [
+        { x: 480, y: 175 },
+        { x: 480, y: 108 },
+      ],
+    },
+    {
+      id: 'pv_amm_watt',
+      from_component: 'amm_load',
+      from_port: '-',
+      to_component: 'watt_load',
+      to_port: 'IN+',
+      waypoints: [{ x: 960, y: 215 }],
+    },
+    {
+      id: 'pv_watt_ip',
+      from_component: 'watt_load',
+      from_port: 'OUT+',
+      to_component: 'ip_load',
+      to_port: 'IN',
+      waypoints: [{ x: 1104, y: 215 }],
+    },
+    {
+      id: 'pv_ip_sw',
+      from_component: 'ip_load',
+      from_port: 'OUT',
+      to_component: 'sw_load',
+      to_port: 'COM',
+      waypoints: [{ x: 1220, y: 215 }],
+    },
+    {
+      id: 'pv_sw_loada',
+      from_component: 'sw_load',
+      from_port: 'NC',
+      to_component: 'load_a_r',
+      to_port: '1',
+      waypoints: [
+        { x: 1350, y: 237 },
+        { x: 1350, y: 312 },
+      ],
+    },
+    {
+      id: 'pv_sw_loadb',
+      from_component: 'sw_load',
+      from_port: 'NO',
+      to_component: 'load_b_r',
+      to_port: '1',
+      waypoints: [
+        { x: 1350, y: 193 },
+        { x: 1350, y: 132 },
+      ],
+    },
+    {
+      id: 'pv_loadb_rl',
+      from_component: 'load_b_r',
+      from_port: '2',
+      to_component: 'load_b_l',
+      to_port: '1',
+      waypoints: [{ x: 1484, y: 132 }],
+    },
+    {
+      id: 'pv_v_trunk',
+      from_component: 'vsi_bridge',
+      from_port: 'V',
+      to_component: 'load_b_l',
+      to_port: '2',
+      waypoints: [
+        { x: 460, y: 270 },
+        { x: 460, y: 430 },
+        { x: 1620, y: 430 },
+        { x: 1620, y: 132 },
+      ],
+    },
+    {
+      id: 'pv_v_xsc_gnd',
+      from_component: 'xsc_pv',
+      from_port: 'GND',
+      to_component: 'vsi_bridge',
+      to_port: 'V',
+      to_junction: { x: 460, y: 380 },
+      waypoints: [
+        { x: 556, y: 190 },
+        { x: 448, y: 190 },
+        { x: 448, y: 380 },
+      ],
+    },
+    {
+      id: 'pv_v_gnd_ac',
+      from_component: 'gnd_ac',
+      from_port: 'G',
+      to_component: 'vsi_bridge',
+      to_port: 'V',
+      to_junction: { x: 628, y: 430 },
+      waypoints: [{ x: 628, y: 450 }],
+    },
+    {
+      id: 'pv_v_bode_inm',
+      from_component: 'xbp_lc',
+      from_port: 'IN-',
+      to_component: 'vsi_bridge',
+      to_port: 'V',
+      to_junction: { x: 630, y: 430 },
+      waypoints: [{ x: 630, y: 126 }],
+    },
+    {
+      id: 'pv_v_cf',
+      from_component: 'cf_cap',
+      from_port: '-',
+      to_component: 'vsi_bridge',
+      to_port: 'V',
+      to_junction: { x: 780, y: 430 },
+      waypoints: [{ x: 780, y: 405 }],
+    },
+    {
+      id: 'pv_v_bode_outm',
+      from_component: 'xbp_lc',
+      from_port: 'OUT-',
+      to_component: 'vsi_bridge',
+      to_port: 'V',
+      to_junction: { x: 805, y: 430 },
+      waypoints: [{ x: 805, y: 126 }],
+    },
+    {
+      id: 'pv_v_vm_out',
+      from_component: 'vm_out',
+      from_port: '-',
+      to_component: 'vsi_bridge',
+      to_port: 'V',
+      to_junction: { x: 960, y: 430 },
+      waypoints: [{ x: 960, y: 340 }],
+    },
+    {
+      id: 'pv_v_watt_gnd',
+      from_component: 'watt_load',
+      from_port: 'GND',
+      to_component: 'vsi_bridge',
+      to_port: 'V',
+      to_junction: { x: 1032, y: 430 },
+      waypoints: [{ x: 1032, y: 340 }],
+    },
+    {
+      id: 'pv_v_loada',
+      from_component: 'load_a_r',
+      from_port: '2',
+      to_component: 'vsi_bridge',
+      to_port: 'V',
+      to_junction: { x: 1500, y: 430 },
+      waypoints: [{ x: 1500, y: 312 }],
+    },
+  ];
+
+  return buildCustomWiredCircuit(
+    'Single-Phase PV SPWM Inverter (400 VDC → 230 VAC, 50 Hz)',
+    'electrical',
+    components,
+    rawConns
+  );
+}
+
+function buildMte3205PresetData(): CircuitData {
+  const components: CircuitComponent[] = [
+    {
+      id: 'mte_note',
+      type: 'sticky_note',
+      name: 'MTE 3205 Design Note',
+      x: 40,
+      y: 40,
+      width: 220,
+      height: 140,
+      rotation: 0,
+      properties: {
+        text: 'MTE 3205 6-Cylinder Carton Packaging Machine: A+ B+ B- C+ D+ D- C- E+ E- A- F+ F-, CTU C1=12 cartons, TON T1=6.0s batch pause.',
+      },
+    },
+    {
+      id: 'mte_air_src',
+      type: 'air_supply',
+      name: 'Main Air Supply (6 bar)',
+      x: 40,
+      y: 350,
+      width: 64,
+      height: 56,
+      rotation: 0,
+      properties: { pressure: 6.2, flow_rate: 3200, efficiency: 100 },
+    },
+    {
+      id: 'mte_frl',
+      type: 'air_service_unit',
+      name: 'FRL Service Unit',
+      x: 130,
+      y: 302,
+      width: 96,
+      height: 56,
+      rotation: 0,
+      properties: { set_pressure: 6, flow_max: 3200, rated_flow_lpm: 3200, kv: 1500 },
+    },
+    {
+      id: 'mte_gauge_sup',
+      type: 'pressure_gauge',
+      name: 'Manifold Gauge',
+      x: 218,
+      y: 210,
+      width: 64,
+      height: 64,
+      rotation: 0,
+      properties: { range_max: 10 },
+    },
+  ];
+
+  const rawConns: CustomConnectionDef[] = [
+    {
+      id: 'mte_pneu_src_frl',
+      from_component: 'mte_air_src',
+      from_port: 'P',
+      to_component: 'mte_frl',
+      to_port: 'P',
+      waypoints: [{ x: 72, y: 330 }],
+    },
+    {
+      id: 'mte_pneu_sup_trunk',
+      from_component: 'mte_frl',
+      from_port: 'A',
+      to_component: 'mte_v6',
+      to_port: 'P',
+      waypoints: [{ x: 1660, y: 330 }],
+    },
+    {
+      id: 'mte_pneu_sup_gauge',
+      from_component: 'mte_frl',
+      from_port: 'A',
+      to_component: 'mte_gauge_sup',
+      to_port: 'P',
+      from_junction: { x: 250, y: 330 },
+      waypoints: [{ x: 250, y: 300 }],
+    },
+  ];
+
+  const cylSpecs = [
+    { idx: 1, tag: 'C1', letter: 'a', name: 'C1 Flap Folder A', solA: 'Y1', solB: 'Y2', cush: false },
+    { idx: 2, tag: 'C2', letter: 'b', name: 'C2 Stamp Press B', solA: 'Y3', solB: 'Y4', cush: true },
+    { idx: 3, tag: 'C3', letter: 'c', name: 'C3 Carton Clamp C', solA: 'Y5', solB: 'Y6', cush: false },
+    { idx: 4, tag: 'C4', letter: 'd', name: 'C4 Tape Sealer D', solA: 'Y7', solB: 'Y8', cush: false },
+    { idx: 5, tag: 'C5', letter: 'e', name: 'C5 Label Stamper E', solA: 'Y9', solB: 'Y10', cush: false },
+    { idx: 6, tag: 'C6', letter: 'f', name: 'C6 Batch Ejector F', solA: 'Y11', solB: 'Y12', cush: false },
+  ];
+
+  for (let i = 0; i < 6; i++) {
+    const s = cylSpecs[i];
+    const colX = 300 + i * 260;
+    components.push(
+      {
+        id: `mte_c${s.idx}`,
+        type: 'pneu_cylinder_double',
+        name: s.name,
+        tag: s.tag,
+        x: colX,
+        y: 40,
+        width: 120,
+        height: 60,
+        rotation: 0,
+        properties: {
+          bore: 50,
+          stroke: 50,
+          rod_diameter: 16,
+          mass: 0.25,
+          friction: 2,
+          efficiency: 95,
+          cushioning: s.cush,
+          tag: s.tag,
+        },
+      },
+      {
+        id: `mte_v${s.idx}`,
+        type: 'valve_5_2_bistable',
+        name: `5/2 Valve V${s.idx} (${s.solA}/${s.solB})`,
+        x: colX,
+        y: 160,
+        width: 120,
+        height: 56,
+        rotation: 0,
+        properties: {
+          solenoid_a: s.solA,
+          solenoid_b: s.solB,
+          rated_flow_lpm: 1200,
+          kv: 600,
+          valve_pos: 0,
+          actuated: false,
+        },
+      },
+      {
+        id: `mte_sil_r${s.idx}`,
+        type: 'silencer',
+        name: `Silencer R${s.idx}`,
+        x: colX - 10,
+        y: 260,
+        width: 40,
+        height: 36,
+        rotation: 0,
+        properties: {},
+      },
+      {
+        id: `mte_sil_s${s.idx}`,
+        type: 'silencer',
+        name: `Silencer S${s.idx}`,
+        x: colX + 90,
+        y: 260,
+        width: 40,
+        height: 36,
+        rotation: 0,
+        properties: {},
+      }
+    );
+
+    rawConns.push(
+      {
+        id: `mte_va_${s.idx}`,
+        from_component: `mte_v${s.idx}`,
+        from_port: 'A',
+        to_component: `mte_c${s.idx}`,
+        to_port: 'A',
+        waypoints: [
+          { x: colX + 36, y: 130 },
+          { x: colX + 30, y: 130 },
+        ],
+      },
+      {
+        id: `mte_vb_${s.idx}`,
+        from_component: `mte_v${s.idx}`,
+        from_port: 'B',
+        to_component: `mte_c${s.idx}`,
+        to_port: 'B',
+        waypoints: [
+          { x: colX + 84, y: 130 },
+          { x: colX + 90, y: 130 },
+        ],
+      },
+      {
+        id: `mte_vr_${s.idx}`,
+        from_component: `mte_v${s.idx}`,
+        from_port: 'R',
+        to_component: `mte_sil_r${s.idx}`,
+        to_port: 'T',
+        waypoints: [
+          { x: colX + 24, y: 240 },
+          { x: colX + 10, y: 240 },
+        ],
+      },
+      {
+        id: `mte_vs_${s.idx}`,
+        from_component: `mte_v${s.idx}`,
+        from_port: 'S',
+        to_component: `mte_sil_s${s.idx}`,
+        to_port: 'T',
+        waypoints: [
+          { x: colX + 96, y: 240 },
+          { x: colX + 110, y: 240 },
+        ],
+      }
+    );
+    if (i < 5) {
+      rawConns.push({
+        id: `mte_vp_${s.idx}`,
+        from_component: 'mte_frl',
+        from_port: 'A',
+        to_component: `mte_v${s.idx}`,
+        to_port: 'P',
+        from_junction: { x: colX + 60, y: 330 },
+        waypoints: [{ x: colX + 60, y: 270 }],
+      });
+    }
+  }
+
+  // PLC 16I/16O + 24V / 0V Rails
+  components.push(
+    {
+      id: 'mte_24v',
+      type: 'rail_24v',
+      name: '+24V Control Rail',
+      x: 40,
+      y: 420,
+      width: 140,
+      height: 32,
+      rotation: 0,
+      properties: { voltage: 24, running: true },
+    },
+    {
+      id: 'mte_plc',
+      type: 'plc_16i16o',
+      name: 'MTE 3205 PLC 16I/16O Controller',
+      x: 250,
+      y: 700,
+      width: 1500,
+      height: 100,
+      rotation: 0,
+      properties: { program: MTE3205_PLC_PROGRAM, running: true },
+    },
+    {
+      id: 'mte_0v',
+      type: 'rail_0v',
+      name: '0V Return Rail',
+      x: 40,
+      y: 1040,
+      width: 140,
+      height: 32,
+      rotation: 0,
+      properties: {},
+    }
+  );
+
+  // +24V trunk from mte_24v::T1 (59.6, 452) across y=480 to x=1560, and branch down to mte_plc::24V (250, 730)
+  rawConns.push(
+    {
+      id: 'mte_24v_plc',
+      from_component: 'mte_24v',
+      from_port: 'T1',
+      to_component: 'mte_plc',
+      to_port: '24V',
+      waypoints: [
+        { x: 59.6, y: 480 },
+        { x: 200, y: 480 },
+        { x: 200, y: 730 },
+      ],
+    },
+    {
+      id: 'mte_0v_plc',
+      from_component: 'mte_0v',
+      from_port: 'T1',
+      to_component: 'mte_plc',
+      to_port: '0V',
+      waypoints: [
+        { x: 59.6, y: 1010 },
+        { x: 180, y: 1010 },
+        { x: 180, y: 770 },
+      ],
+    }
+  );
+
+  const inputDefs: Array<{
+    id: string;
+    type: string;
+    name: string;
+    plcPort: string;
+    props: Record<string, string | number | boolean>;
+  }> = [
+    { id: 'mte_start', type: 'switch_toggle', name: 'START Cycle', plcPort: 'I0.0', props: { actuated: false } },
+    { id: 'mte_stop', type: 'switch_push_nc', name: 'STOP (NC)', plcPort: 'I0.1', props: { actuated: false } },
+    { id: 'mte_estop', type: 'estop_nc', name: 'E-STOP (NC)', plcPort: 'I0.2', props: { actuated: false } },
+  ];
+
+  const inputPortNames = [
+    'I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7',
+    'I1.0', 'I1.1', 'I1.2', 'I1.3', 'I1.4', 'I1.5', 'I1.6',
+  ];
+
+  for (let cIdx = 0; cIdx < 6; cIdx++) {
+    const s = cylSpecs[cIdx];
+    const p0 = inputPortNames[3 + cIdx * 2];
+    const p1 = inputPortNames[4 + cIdx * 2];
+    inputDefs.push(
+      {
+        id: `mte_s_${s.letter}0`,
+        type: 'limit_switch_no',
+        name: `Reed ${s.letter}0 (${s.tag} Home)`,
+        plcPort: p0,
+        props: {
+          cylinder_tag: s.tag,
+          trigger_pos: 0.03,
+          tolerance: 0.04,
+          tag: `${s.letter}0`,
+          actuated: false,
+        },
+      },
+      {
+        id: `mte_s_${s.letter}1`,
+        type: 'limit_switch_no',
+        name: `Reed ${s.letter}1 (${s.tag} Ext)`,
+        plcPort: p1,
+        props: {
+          cylinder_tag: s.tag,
+          trigger_pos: 0.97,
+          tolerance: 0.04,
+          tag: `${s.letter}1`,
+          actuated: false,
+        },
+      }
+    );
+  }
+
+  for (let i = 0; i < inputDefs.length; i++) {
+    const inp = inputDefs[i];
+    const portX = 325 + i * 90;
+    const compX = portX - 60;
+    components.push({
+      id: inp.id,
+      type: inp.type,
+      name: inp.name,
+      x: compX,
+      y: 550,
+      width: 60,
+      height: 40,
+      rotation: 0,
+      properties: inp.props,
+    });
+
+    if (i === inputDefs.length - 1) {
+      // Main +24V horizontal feeder trunk from (200, 480) to last switch port 1 (compX, 570)
+      rawConns.push({
+        id: `mte_in_24v_${i}`,
+        from_component: 'mte_24v',
+        from_port: 'T1',
+        to_component: inp.id,
+        to_port: '1',
+        from_junction: { x: 200, y: 480 },
+        waypoints: [
+          { x: compX - 10, y: 480 },
+          { x: compX - 10, y: 570 },
+        ],
+      });
+    } else {
+      rawConns.push({
+        id: `mte_in_24v_${i}`,
+        from_component: 'mte_24v',
+        from_port: 'T1',
+        to_component: inp.id,
+        to_port: '1',
+        from_junction: { x: compX - 10, y: 480 },
+        waypoints: [{ x: compX - 10, y: 570 }],
+      });
+    }
+
+    rawConns.push({
+      id: `mte_in_plc_${i}`,
+      from_component: inp.id,
+      from_port: '2',
+      to_component: 'mte_plc',
+      to_port: inp.plcPort,
+      waypoints: [{ x: portX, y: 635 }],
+    });
+  }
+
+  const outputPortNames = [
+    'Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7',
+    'Q1.0', 'Q1.1', 'Q1.2', 'Q1.3', 'Q1.4', 'Q1.5', 'Q1.6', 'Q1.7',
+  ];
+
+  const outputDefs: Array<{
+    id: string;
+    type: string;
+    name: string;
+    tag?: string;
+    plcPort: string;
+    props: Record<string, string | number | boolean>;
+  }> = [];
+
+  for (let yIdx = 1; yIdx <= 12; yIdx++) {
+    const tag = `Y${yIdx}`;
+    outputDefs.push({
+      id: `mte_sol_y${yIdx}`,
+      type: 'solenoid',
+      name: `Solenoid ${tag}`,
+      tag,
+      plcPort: outputPortNames[yIdx - 1],
+      props: { tag, voltage: 24, resistance: 120 },
+    });
+  }
+
+  outputDefs.push(
+    {
+      id: 'mte_lamp_pause',
+      type: 'lamp',
+      name: 'Batch Pause Lamp (T1)',
+      plcPort: 'Q1.4',
+      props: { color: '#F59E0B', voltage: 24 },
+    },
+    {
+      id: 'mte_lamp_run',
+      type: 'lamp',
+      name: 'Auto Run Lamp',
+      plcPort: 'Q1.5',
+      props: { color: '#10B981', voltage: 24 },
+    },
+    {
+      id: 'mte_lamp_batch',
+      type: 'lamp',
+      name: 'Batch Active Lamp',
+      plcPort: 'Q1.6',
+      props: { color: '#3B82F6', voltage: 24 },
+    },
+    {
+      id: 'mte_lamp_ready',
+      type: 'lamp',
+      name: 'Home Ready Lamp',
+      plcPort: 'Q1.7',
+      props: { color: '#22C55E', voltage: 24 },
+    }
+  );
+
+  for (let i = 0; i < outputDefs.length; i++) {
+    const out = outputDefs[i];
+    const portX = 325 + i * 90;
+    components.push({
+      id: out.id,
+      type: out.type,
+      name: out.name,
+      ...(out.tag ? { tag: out.tag } : {}),
+      x: portX,
+      y: 890,
+      width: 60,
+      height: 48,
+      rotation: 0,
+      properties: out.props,
+    });
+
+    rawConns.push({
+      id: `mte_out_plc_${i}`,
+      from_component: 'mte_plc',
+      from_port: out.plcPort,
+      to_component: out.id,
+      to_port: 'A',
+      waypoints: [{ x: portX, y: 850 }],
+    });
+
+    const retX = portX + 70;
+    if (i === outputDefs.length - 1) {
+      rawConns.push({
+        id: `mte_out_0v_${i}`,
+        from_component: out.id,
+        from_port: 'K',
+        to_component: 'mte_0v',
+        to_port: 'T1',
+        to_junction: { x: 180, y: 1010 },
+        waypoints: [
+          { x: retX, y: 914 },
+          { x: retX, y: 1010 },
+        ],
+      });
+    } else {
+      rawConns.push({
+        id: `mte_out_0v_${i}`,
+        from_component: out.id,
+        from_port: 'K',
+        to_component: 'mte_0v',
+        to_port: 'T1',
+        to_junction: { x: retX, y: 1010 },
+        waypoints: [{ x: retX, y: 914 }],
+      });
+    }
+  }
+
+  return buildCustomWiredCircuit(
+    'MTE 3205 — 6-Cylinder Carton Packaging Machine (16I/16O PLC)',
+    'pneumatic',
+    components,
+    rawConns
+  );
 }
 
 export const CIRCUIT_PRESETS: CircuitPreset[] = [
@@ -4142,6 +5268,22 @@ void loop() {
         ['htc_counter', 'A', 'htc_gauge_c', 'P'],
       ]
     ),
+  },
+  {
+    id: 'pv_single_phase_inverter',
+    title: 'Single-Phase PV SPWM Inverter (400 VDC → 230 VAC, 50 Hz)',
+    subtitle: '400V PV DC Link + 1-Φ Full-Bridge Unipolar SPWM VSI + LC Filter (2mH / 12.67µF) + Load A/B',
+    mode: 'electrical',
+    recommendedDomain: 'electrical',
+    data: buildPvSinglePhaseInverterPresetData(),
+  },
+  {
+    id: 'mte3205_carton_packaging_machine',
+    title: 'MTE 3205 — 6-Cylinder Carton Packaging Machine (16I/16O PLC)',
+    subtitle: '6 Double-Acting Cylinders + 6 Bistable 5/2 Valves + 12 Solenoids + 12 Reed Switches + 16I/16O PLC',
+    mode: 'pneumatic',
+    recommendedDomain: 'pneumatic',
+    data: buildMte3205PresetData(),
   },
 ];
 

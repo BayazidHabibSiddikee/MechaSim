@@ -482,4 +482,176 @@ export const PLC_TEMPLATES: PLCTemplate[] = [
       ],
     },
   },
+  {
+    id: 'mte3205_carton_machine',
+    title: 'MTE 3205 Carton Packaging Machine (16I/16O)',
+    subtitle: '12-Step 6-Cylinder Carton Erector & Sealer with CTU C1=12 & TON T1=6.0s',
+    program: {
+      name: 'MTE 3205 Carton Machine',
+      symbolTable: {
+        'I0.0': 'START_NO',
+        'I0.1': 'STOP_NC',
+        'I0.2': 'ESTOP_NC',
+        'I0.3': 'C1_a0',
+        'I0.4': 'C1_a1',
+        'I0.5': 'C2_b0',
+        'I0.6': 'C2_b1',
+        'I0.7': 'C3_c0',
+        'I1.0': 'C3_c1',
+        'I1.1': 'C4_d0',
+        'I1.2': 'C4_d1',
+        'I1.3': 'C5_e0',
+        'I1.4': 'C5_e1',
+        'I1.5': 'C6_f0',
+        'I1.6': 'C6_f1',
+        'Q0.0': 'SOL_1Y1_A_EXT',
+        'Q0.1': 'SOL_1Y2_A_RET',
+        'Q0.2': 'SOL_2Y1_B_EXT',
+        'Q0.3': 'SOL_2Y2_B_RET',
+        'Q0.4': 'SOL_3Y1_C_EXT',
+        'Q0.5': 'SOL_3Y2_C_RET',
+        'Q0.6': 'SOL_4Y1_D_EXT',
+        'Q0.7': 'SOL_4Y2_D_RET',
+        'Q1.0': 'SOL_5Y1_E_EXT',
+        'Q1.1': 'SOL_5Y2_E_RET',
+        'Q1.2': 'SOL_6Y1_F_EXT',
+        'Q1.3': 'SOL_6Y2_F_RET',
+        'Q1.4': 'BATCH_PAUSE_LAMP',
+        'Q1.5': 'SYS_RUN_LAMP',
+        'M1.7': 'SYS_RUN_LATCH',
+      },
+      rungs: [
+        {
+          id: 'mte_r_latch',
+          comment: 'Master Run Latch M1.7 (Start I0.0 + Seal-In M1.7 + Stop NC I0.1 + E-Stop NC I0.2)',
+          root: {
+            id: 's_mte_latch',
+            kind: 'SERIES',
+            children: [
+              {
+                id: 'p_mte_start',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'n_mte_i00', kind: 'NO', address: 'I0.0' },
+                  { id: 'n_mte_m17_seal', kind: 'NO', address: 'M1.7' },
+                ],
+              },
+              { id: 'n_mte_i01', kind: 'NO', address: 'I0.1' },
+              { id: 'n_mte_i02', kind: 'NO', address: 'I0.2' },
+              { id: 'n_mte_m17_coil', kind: 'COIL', address: 'M1.7' },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_run_lamp',
+          comment: 'System Run Indicator Lamp Q1.5',
+          root: {
+            id: 's_mte_lamp',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_mte_m17_l', kind: 'NO', address: 'M1.7' },
+              { id: 'n_mte_q15', kind: 'COIL', address: 'Q1.5' },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step1_done',
+          comment: 'Latch Step 2 Marker M0.1 when Cylinder A reaches a1 (I0.4)',
+          root: {
+            id: 's_mte_s1',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_mte_s1_run', kind: 'NO', address: 'M1.7' },
+              { id: 'n_mte_s1_a1', kind: 'NO', address: 'I0.4' },
+              { id: 'n_mte_s1_set', kind: 'SET', address: 'M0.1' },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step2_done',
+          comment: 'Latch Step 3 Marker M0.2 when Cylinder B reaches b1 (I0.6)',
+          root: {
+            id: 's_mte_s2',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_mte_s2_run', kind: 'NO', address: 'M1.7' },
+              { id: 'n_mte_s2_m01', kind: 'NO', address: 'M0.1' },
+              { id: 'n_mte_s2_b1', kind: 'NO', address: 'I0.6' },
+              { id: 'n_mte_s2_set', kind: 'SET', address: 'M0.2' },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_q00',
+          comment: 'Step 1 Output: Cylinder A Extend (Q0.0 = A+)',
+          root: {
+            id: 's_mte_q00',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_mte_q00_run', kind: 'NO', address: 'M1.7' },
+              { id: 'n_mte_q00_nc_c1', kind: 'NC', address: 'C1.Q' },
+              { id: 'n_mte_q00_a0', kind: 'NO', address: 'I0.3' },
+              { id: 'n_mte_q00_nc_m01', kind: 'NC', address: 'M0.1' },
+              { id: 'n_mte_q00_coil', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_q01',
+          comment: 'Step 10 Output: Cylinder A Retract (Q0.1 = A-)',
+          root: {
+            id: 's_mte_q01',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_mte_q01_run', kind: 'NO', address: 'M1.7' },
+              { id: 'n_mte_q01_m11', kind: 'NO', address: 'M1.1' },
+              { id: 'n_mte_q01_nc_m12', kind: 'NC', address: 'M1.2' },
+              { id: 'n_mte_q01_coil', kind: 'COIL', address: 'Q0.1' },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_q02',
+          comment: 'Step 2 Output: Cylinder B Extend (Q0.2 = B+)',
+          root: {
+            id: 's_mte_q02',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_mte_q02_run', kind: 'NO', address: 'M1.7' },
+              { id: 'n_mte_q02_m01', kind: 'NO', address: 'M0.1' },
+              { id: 'n_mte_q02_nc_m02', kind: 'NC', address: 'M0.2' },
+              { id: 'n_mte_q02_coil', kind: 'COIL', address: 'Q0.2' },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_ctu',
+          comment: 'Batch Counter CTU C1 (PV = 12 cartons)',
+          root: {
+            id: 's_mte_ctu',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_mte_ctu_m13', kind: 'NO', address: 'M1.3' },
+              { id: 'n_mte_ctu_f0', kind: 'NO', address: 'I1.5' },
+              { id: 'n_mte_ctu_box', kind: 'CTU', address: 'C1', preset: 12 },
+              { id: 'n_mte_q14_coil', kind: 'COIL', address: 'Q1.4' },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_ton',
+          comment: 'Batch Pause Timer TON T1 (PT = 6.0 s)',
+          root: {
+            id: 's_mte_ton',
+            kind: 'SERIES',
+            children: [
+              { id: 'n_mte_ton_c1q', kind: 'NO', address: 'C1.Q' },
+              { id: 'n_mte_ton_box', kind: 'TON', address: 'T1', presetMs: 6000 },
+              { id: 'n_mte_crst', kind: 'CTU_RESET', address: 'C1' },
+            ],
+          },
+        },
+      ],
+    },
+  },
 ];

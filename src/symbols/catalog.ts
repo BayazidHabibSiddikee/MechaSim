@@ -1,5 +1,12 @@
 import { CircuitComponent, DomainMode, Point, PortDef, PortSide, WorldPort } from '../types/circuit';
-import { DEFAULT_PLC_PROGRAM, PLC_INPUT_PORTS, PLC_OUTPUT_PORTS } from '../engine/plcEngine';
+import {
+  DEFAULT_PLC_PROGRAM,
+  MTE3205_PLC_PROGRAM,
+  PLC_16_INPUT_PORTS,
+  PLC_16_OUTPUT_PORTS,
+  PLC_INPUT_PORTS,
+  PLC_OUTPUT_PORTS,
+} from '../engine/plcEngine';
 import { MCU_BOARD_SPECS } from '../engine/mcuEngine';
 import { routeOrthogonalWireAvoidObstacles } from '../utils/wireRouter';
 
@@ -2146,6 +2153,29 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { program: DEFAULT_PLC_PROGRAM, auto_power: true },
     defaultSize: [280, 100],
+  },
+  {
+    id: 'plc_16i16o',
+    name: 'Industrial PLC (16 DI / 16 DO · Dual-Byte)',
+    shortName: 'PLC 16I/16O',
+    domain: 'digital',
+    category: 'Controllers',
+    ports: [
+      { side: 'left', label: '24V', offset: 0.3 },
+      { side: 'left', label: '0V', offset: 0.7 },
+      ...PLC_16_INPUT_PORTS.map((lbl, idx) => ({
+        side: 'top' as PortSide,
+        label: lbl,
+        offset: Number((0.05 + idx * (0.9 / 15)).toFixed(4)),
+      })),
+      ...PLC_16_OUTPUT_PORTS.map((lbl, idx) => ({
+        side: 'bottom' as PortSide,
+        label: lbl,
+        offset: Number((0.05 + idx * (0.9 / 15)).toFixed(4)),
+      })),
+    ],
+    defaults: { program: MTE3205_PLC_PROGRAM, auto_power: true },
+    defaultSize: [520, 110],
   },
   {
     id: 'esp32_devkit',
@@ -4953,6 +4983,7 @@ export const DIGITAL_TYPES = new Set([
   ...EXTRA_DIGITAL_LOGIC_TYPES,
   'plc',
   'plc_8i8o',
+  'plc_16i16o',
   ...MCU_TYPES,
 ]);
 
@@ -5113,6 +5144,16 @@ export function isActuatable(type: string): boolean {
   );
 }
 
+const PORT_SIDE_ORDER: readonly PortSide[] = ['top', 'right', 'bottom', 'left'];
+
+/** Rotates a local port side clockwise by a component's rotation angle (0/90/180/270 deg). */
+export function getWorldPortSide(side: PortSide, rotationDeg = 0): PortSide {
+  const baseIdx = PORT_SIDE_ORDER.indexOf(side);
+  if (baseIdx < 0) return side;
+  const steps = ((Math.round((rotationDeg || 0) / 90) % 4) + 4) % 4;
+  return PORT_SIDE_ORDER[(baseIdx + steps) % 4];
+}
+
 /**
  * Compute rotated world-space port coordinates for a component.
  * Guarantees ports, hitboxes, and rendered SVG symbols stay 100% aligned at any rotation.
@@ -5127,7 +5168,8 @@ export function getComponentPorts(comp: CircuitComponent): WorldPort[] {
   const { x, y, width: w, height: h } = comp;
   const cx = x + w / 2;
   const cy = y + h / 2;
-  const rad = ((comp.rotation || 0) * Math.PI) / 180;
+  const rotDeg = comp.rotation || 0;
+  const rad = (rotDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
 
@@ -5159,10 +5201,11 @@ export function getComponentPorts(comp: CircuitComponent): WorldPort[] {
     const dy = ly - cy;
     const wx = cx + dx * cos - dy * sin;
     const wy = cy + dx * sin + dy * cos;
+    const worldSide = getWorldPortSide(pd.side, rotDeg);
 
     return {
       compId: comp.id,
-      side: pd.side,
+      side: worldSide,
       label: pd.label,
       key: `${pd.side}:${pd.label}`,
       pos: { x: Math.round(wx * 100) / 100, y: Math.round(wy * 100) / 100 },

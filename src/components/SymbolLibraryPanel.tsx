@@ -17,6 +17,7 @@ import {
   Tag,
   Heart,
   Type,
+  Bookmark,
 } from 'lucide-react';
 import { CircuitComponent, DomainMode, ToolId } from '../types/circuit';
 import {

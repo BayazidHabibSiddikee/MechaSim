@@ -36,6 +36,7 @@ function buildPresetFsNode(preset: CircuitPreset, now: string, parentId: string)
     name: slugifyCtName(preset.title),
     kind: 'circuit',
     extension: '.ct',
+    createdAt: now,
     updatedAt: now,
     sizeBytes: jsonSize,
     simMode: preset.mode,
@@ -47,6 +48,30 @@ function buildPresetFsNode(preset: CircuitPreset, now: string, parentId: string)
         points: c.points.map((p) => ({ ...p })),
       })),
     },
+  };
+}
+
+/** Backfills createdAt on legacy project nodes that only stored updatedAt. */
+export function normalizeProjectTimestamps(project: FluidSimProject): FluidSimProject {
+  const fallbackNow = project.createdAt || project.updatedAt || new Date().toISOString();
+  let changed = false;
+  const nextNodes: Record<string, FsNode> = {};
+  for (const [id, node] of Object.entries(project.nodes)) {
+    if (!node.createdAt) {
+      nextNodes[id] = {
+        ...node,
+        createdAt: node.updatedAt || fallbackNow,
+      };
+      changed = true;
+    } else {
+      nextNodes[id] = node;
+    }
+  }
+  if (!changed) return project;
+  return {
+    ...project,
+    createdAt: project.createdAt || fallbackNow,
+    nodes: nextNodes,
   };
 }
 
@@ -68,6 +93,7 @@ export function syncStarterPresetsIntoProject(project: FluidSimProject): FluidSi
       parentId: null,
       name: 'Circuits',
       kind: 'folder',
+      createdAt: now,
       updatedAt: now,
     };
     changed = true;
@@ -130,6 +156,7 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'Circuits',
       kind: 'folder',
+      createdAt: now,
       updatedAt: now,
     },
     [DEFAULT_FOLDER_IDS.cad]: {
@@ -137,6 +164,7 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'CAD Models',
       kind: 'folder',
+      createdAt: now,
       updatedAt: now,
     },
     [DEFAULT_FOLDER_IDS.exports]: {
@@ -144,6 +172,7 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'Exports & Data',
       kind: 'folder',
+      createdAt: now,
       updatedAt: now,
     },
   };
@@ -190,6 +219,7 @@ export function createFolderNode(
     parentId,
     name: cleanName,
     kind: 'folder',
+    createdAt: now,
     updatedAt: now,
   };
   return {
@@ -228,6 +258,7 @@ export function createCircuitNode(
     name: normalizedName,
     kind: 'circuit',
     extension: normalizedName.slice(normalizedName.lastIndexOf('.')).toLowerCase(),
+    createdAt: now,
     updatedAt: now,
     sizeBytes: JSON.stringify(circuitData).length,
     simMode: mode,
@@ -270,6 +301,7 @@ export function addCadAssetNode(
     name: cadModel.fileName,
     kind: 'cad',
     extension: ext,
+    createdAt: now,
     updatedAt: now,
     sizeBytes: cadModel.fileSize,
     cadModel,
@@ -301,9 +333,34 @@ export function updateCadAssetInProject(
       ...project.nodes,
       [cadId]: {
         ...existing,
+        createdAt: existing.createdAt ?? existing.updatedAt,
         updatedAt: now,
         cadModel: updated,
       },
+    },
+  };
+}
+
+export function setCircuitNodeThumbnail(
+  project: FluidSimProject,
+  nodeId: string,
+  thumbnailDataUrl: string | undefined
+): FluidSimProject {
+  const existing = project.nodes[nodeId];
+  if (!existing || existing.kind !== 'circuit') return project;
+  if (existing.thumbnailDataUrl === thumbnailDataUrl) return project;
+  const nextNode: FsNode = {
+    ...existing,
+    thumbnailDataUrl,
+  };
+  if (thumbnailDataUrl === undefined) {
+    delete nextNode.thumbnailDataUrl;
+  }
+  return {
+    ...project,
+    nodes: {
+      ...project.nodes,
+      [nodeId]: nextNode,
     },
   };
 }
@@ -324,6 +381,7 @@ export function addTelemetryNode(
     name: fileName,
     kind: 'telemetry',
     extension: extIdx >= 0 ? fileName.slice(extIdx).toLowerCase() : '.csv',
+    createdAt: now,
     updatedAt: now,
     sizeBytes: content.length,
     textContent: content,
@@ -350,6 +408,7 @@ export function renameFsNode(
   const updatedNode: FsNode = {
     ...node,
     name: trimmed,
+    createdAt: node.createdAt ?? node.updatedAt,
     updatedAt: now,
     circuitData:
       node.kind === 'circuit' && node.circuitData
@@ -418,6 +477,7 @@ export function duplicateFsNode(
     ...src,
     id: newNodeId,
     name: copyName,
+    createdAt: now,
     updatedAt: now,
     circuitData: src.circuitData
       ? {
@@ -454,12 +514,27 @@ export function duplicateFsNode(
   };
 }
 
-export function getChildNodes(project: FluidSimProject, parentId: string | null): FsNode[] {
+export type FsChildSortOrder = 'name' | 'updatedAt' | 'createdAt';
+
+export function getChildNodes(
+  project: FluidSimProject,
+  parentId: string | null,
+  sortBy: FsChildSortOrder = 'name'
+): FsNode[] {
   return Object.values(project.nodes)
     .filter((n) => n.parentId === parentId)
     .sort((a, b) => {
       if (a.kind === 'folder' && b.kind !== 'folder') return -1;
       if (a.kind !== 'folder' && b.kind === 'folder') return 1;
+      if (sortBy === 'updatedAt') {
+        const diff = (b.updatedAt || '').localeCompare(a.updatedAt || '');
+        if (diff !== 0) return diff;
+      } else if (sortBy === 'createdAt') {
+        const aCreated = a.createdAt ?? a.updatedAt ?? '';
+        const bCreated = b.createdAt ?? b.updatedAt ?? '';
+        const diff = bCreated.localeCompare(aCreated);
+        if (diff !== 0) return diff;
+      }
       return a.name.localeCompare(b.name);
     });
 }

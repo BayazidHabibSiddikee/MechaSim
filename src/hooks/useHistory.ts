@@ -1,8 +1,18 @@
-export type { CircuitSnapshot, HistoryState } from './useHistoryManager';
+export type {
+  CircuitSnapshot,
+  HistoryEntryAction,
+  HistoryEntryMeta,
+  HistoryState,
+  HistoryTimelineEntry,
+} from './useHistoryManager';
 export {
+  clearHistoryStacks,
   cloneCircuit,
   commitHistoryState,
   createHistoryState,
+  getHistoryTimeline,
+  inferHistoryEntryMeta,
+  jumpToHistoryIndex,
   rebuildConnections,
   redoHistoryState,
   replacePresentState,

@@ -2345,6 +2345,14 @@ export function App() {
                   onDownloadCad={(cadId) => void handleDownloadCadNode(cadId, 'glb')}
                   onRenameProject={fs.renameProject}
                   onResetWorkspace={fs.resetToDefaultWorkspace}
+                  historyEntries={history.historyEntries}
+                  historyIndex={history.historyIndex}
+                  canUndo={history.canUndo}
+                  canRedo={history.canRedo}
+                  onJumpToHistory={history.jumpToHistory}
+                  onUndo={history.undo}
+                  onRedo={history.redo}
+                  onClearHistory={history.clearHistory}
                 />
               )}
             </aside>
@@ -2543,6 +2551,9 @@ export function App() {
                     onRotateComps={history.rotateComps}
                     onDuplicateComp={history.duplicateComp}
                     onDuplicateSelection={(compIds) => handleDuplicateSelection(compIds)}
+                    onGroupComps={history.groupComps}
+                    onUngroupComps={history.ungroupComps}
+                    onRenameGroup={history.renameGroup}
                     onToggleActuation={history.toggleActuation}
                     onUpdateField={history.updateField}
                     onUpdateProperty={history.updateProperty}

@@ -19,7 +19,9 @@ export type ShortcutActionId =
   | 'fit_view'
   | 'toggle_grid_snap'
   | 'toggle_pin_labels'
-  | 'toggle_heat_map';
+  | 'toggle_heat_map'
+  | 'group_comps'
+  | 'ungroup_comps';
 
 export type KeybindingMap = Record<ShortcutActionId, string>;
 
@@ -57,6 +59,8 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   toggle_grid_snap: 'g',
   toggle_pin_labels: 'l',
   toggle_heat_map: 'h',
+  group_comps: 'ctrl+g',
+  ungroup_comps: 'ctrl+shift+g',
 };
 
 export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [

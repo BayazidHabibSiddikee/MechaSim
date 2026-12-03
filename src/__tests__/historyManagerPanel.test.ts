@@ -59,7 +59,7 @@ describe('Edit History Management & Project Explorer History Panel', () => {
 
     const timeline = getHistoryTimeline(hist);
     expect(timeline).toHaveLength(6);
-    expect(timeline.map((e) => e.meta.label)).toEqual([
+    expect(timeline.map((e) => e.label)).toEqual([
       'Empty canvas',
       'Place DC Source 1',
       'Place Lamp 1',
@@ -81,7 +81,7 @@ describe('Edit History Management & Project Explorer History Panel', () => {
     ).toBe('rotate');
     expect(
       inferHistoryEntryMeta({ components: [c1, c2], connections: [] }, { components: [], connections: [] })
-    ).toEqual({ action: 'delete', label: 'Delete 2 components' });
+    ).toMatchObject({ action: 'delete', label: 'Delete 2 components' });
   });
 
   it('jumps directly to past or future edit history checkpoints and preserves undo/redo continuity', () => {
@@ -225,6 +225,6 @@ describe('Edit History Management & Project Explorer History Panel', () => {
     expect(html).toContain('aria-current="step"');
     expect(html).toContain('Place DC Source 1');
     expect(html).toContain('Move DC Source 1');
-    expect(formatHistoryTime(timeline[1].meta.timestamp)).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(formatHistoryTime(timeline[1].timestamp)).toMatch(/^\d{2}:\d{2}:\d{2}$/);
   });
 });

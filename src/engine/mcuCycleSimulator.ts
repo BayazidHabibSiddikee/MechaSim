@@ -9,7 +9,10 @@ import {
   McuFirmwareDiagnostic,
   McuPinModeSetting,
   McuVmState,
+  applyCompoundAssignOp,
   compileMcuFirmware,
+  evalBuiltinMathOrBitCall,
+  formatSerialArgument,
   handleMcuPeripheralCall,
   resolveMcuPinAlias,
 } from './mcuFirmwareCompiler';
@@ -552,12 +555,20 @@ export function formatIrExpr(node: ExprNode): string {
       return typeof node.value === 'string' ? `"${node.value}"` : String(node.value);
     case 'var':
       return node.name;
+    case 'index':
+      return `${node.array}[${formatIrExpr(node.index)}]`;
+    case 'seq':
+      return node.exprs.map(formatIrExpr).join(', ');
     case 'unary':
       return `${node.op}${formatIrExpr(node.expr)}`;
-    case 'update':
-      return node.prefix ? `${node.op}${node.name}` : `${node.name}${node.op}`;
-    case 'assign':
-      return `${node.name} ${node.op} ${formatIrExpr(node.expr)}`;
+    case 'update': {
+      const target = node.indexExpr ? `${node.name}[${formatIrExpr(node.indexExpr)}]` : node.name;
+      return node.prefix ? `${node.op}${target}` : `${target}${node.op}`;
+    }
+    case 'assign': {
+      const target = node.indexExpr ? `${node.name}[${formatIrExpr(node.indexExpr)}]` : node.name;
+      return `${target} ${node.op} ${formatIrExpr(node.expr)}`;
+    }
     case 'ternary':
       return `${formatIrExpr(node.cond)} ? ${formatIrExpr(node.whenTrue)} : ${formatIrExpr(node.whenFalse)}`;
     case 'binary':
@@ -572,11 +583,20 @@ export function getExprCycleCost(node: ExprNode, timing: McuArchTimingProfile): 
     case 'lit':
     case 'var':
       return 0;
+    case 'index':
+      return timing.aluCycles + getExprCycleCost(node.index, timing);
+    case 'seq':
+      return node.exprs.reduce((sum, e) => sum + getExprCycleCost(e, timing), 0);
     case 'unary':
       return timing.aluCycles + getExprCycleCost(node.expr, timing);
     case 'update':
+      return timing.aluCycles + (node.indexExpr ? getExprCycleCost(node.indexExpr, timing) : 0);
     case 'assign':
-      return timing.aluCycles + (node.kind === 'assign' ? getExprCycleCost(node.expr, timing) : 0);
+      return (
+        timing.aluCycles +
+        getExprCycleCost(node.expr, timing) +
+        (node.indexExpr ? getExprCycleCost(node.indexExpr, timing) : 0)
+      );
     case 'ternary':
       return (
         timing.branchCycles +
@@ -1030,20 +1050,39 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
     if (!node) return null;
     if (node.kind === 'var') {
       const direct = resolveMcuPinAlias(node.name, params.boardType);
-      if (direct) return direct;
+      if (direct && state.vars[node.name] === undefined) return direct;
       if (state.vars[node.name] !== undefined) {
         return resolveMcuPinAlias(String(state.vars[node.name]), params.boardType);
       }
-      return null;
+      return direct;
     }
     const v = evalExpr(node);
     return resolveMcuPinAlias(String(v), params.boardType);
+  };
+
+  let callDepth = 0;
+
+  const resolveVarKey = (name: string, indexExpr?: ExprNode): string => {
+    if (!indexExpr) return name;
+    const idx = Math.max(0, Math.floor(toNum(evalExpr(indexExpr))));
+    return `__arr_${name}_${idx}`;
   };
 
   const evalExpr = (node: ExprNode): number | boolean | string => {
     switch (node.kind) {
       case 'lit':
         return node.value;
+      case 'seq': {
+        let last: number | boolean | string = 0;
+        for (const e of node.exprs) last = evalExpr(e);
+        return last;
+      }
+      case 'index': {
+        const idx = Math.max(0, Math.floor(toNum(evalExpr(node.index))));
+        const val = state.vars[`__arr_${node.array}_${idx}`] ?? 0;
+        writeReg(24, toNum(val));
+        return val;
+      }
       case 'var': {
         const alias = resolveMcuPinAlias(node.name, params.boardType);
         if (alias && state.vars[node.name] === undefined) return alias;
@@ -1053,43 +1092,47 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
         const v = evalExpr(node.expr);
         if (node.op === '!') return !toBool(v);
         if (node.op === '-') return -toNum(v);
+        if (node.op === '~') {
+          const inv = ~Math.trunc(toNum(v));
+          writeReg(24, inv);
+          syncLogicFlags(inv);
+          return inv;
+        }
+        if (node.op === '(int)') {
+          const tr = Math.trunc(toNum(v));
+          writeReg(24, tr);
+          return tr;
+        }
         return +toNum(v);
       }
       case 'update': {
-        const cur = toNum(state.vars[node.name] ?? 0);
+        const key = resolveVarKey(node.name, node.indexExpr);
+        const cur = toNum(state.vars[key] ?? 0);
         const next = node.op === '++' ? cur + 1 : cur - 1;
-        state.vars[node.name] = next;
-        const regSlot = varRegisterSlot(node.name);
+        state.vars[key] = next;
+        const regSlot = varRegisterSlot(key);
         writeReg(regSlot, next);
         writeReg(24, next);
         updateAluFlags(cur, 1, next, node.op === '--');
         return node.prefix ? next : cur;
       }
       case 'assign': {
+        const key = resolveVarKey(node.name, node.indexExpr);
         const rhs = evalExpr(node.expr);
         if (node.op === '=') {
-          state.vars[node.name] = rhs;
+          state.vars[key] = rhs;
           const rNum = toNum(rhs);
-          const regSlot = varRegisterSlot(node.name);
+          const regSlot = varRegisterSlot(key);
           writeReg(regSlot, rNum);
           writeReg(24, rNum);
           syncLogicFlags(rNum);
           return rhs;
         }
-        const cur = toNum(state.vars[node.name] ?? 0);
+        const cur = toNum(state.vars[key] ?? 0);
         const rNum = toNum(rhs);
-        const updated =
-          node.op === '+='
-            ? cur + rNum
-            : node.op === '-='
-              ? cur - rNum
-              : node.op === '*='
-                ? cur * rNum
-                : rNum !== 0
-                  ? cur / rNum
-                  : cur;
-        state.vars[node.name] = updated;
-        const regSlot = varRegisterSlot(node.name);
+        const updated = applyCompoundAssignOp(node.op, cur, rNum);
+        state.vars[key] = updated;
+        const regSlot = varRegisterSlot(key);
         writeReg(1, rNum);
         writeReg(regSlot, updated);
         writeReg(24, updated);
@@ -1147,6 +1190,36 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           }
           case '%': {
             const res = rn !== 0 ? ln % rn : 0;
+            writeReg(24, res);
+            syncLogicFlags(res);
+            return res;
+          }
+          case '&': {
+            const res = Math.trunc(ln) & Math.trunc(rn);
+            writeReg(24, res);
+            syncLogicFlags(res);
+            return res;
+          }
+          case '|': {
+            const res = Math.trunc(ln) | Math.trunc(rn);
+            writeReg(24, res);
+            syncLogicFlags(res);
+            return res;
+          }
+          case '^': {
+            const res = Math.trunc(ln) ^ Math.trunc(rn);
+            writeReg(24, res);
+            syncLogicFlags(res);
+            return res;
+          }
+          case '<<': {
+            const res = Math.trunc(ln) << (Math.trunc(rn) & 31);
+            writeReg(24, res);
+            syncLogicFlags(res);
+            return res;
+          }
+          case '>>': {
+            const res = Math.trunc(ln) >> (Math.trunc(rn) & 31);
             writeReg(24, res);
             syncLogicFlags(res);
             return res;
@@ -1284,7 +1357,9 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
           return 0;
         }
         if (fn === 'Serial.print' || fn === 'Serial.println') {
-          const text = String(node.args[0] ? evalExpr(node.args[0]) : '');
+          const val = node.args[0] ? evalExpr(node.args[0]) : '';
+          const fmt = node.args[1] ? evalExpr(node.args[1]) : undefined;
+          const text = formatSerialArgument(val, fmt);
           appendSerial(text, fn === 'Serial.println');
           const lastByte = text.length > 0 ? text.charCodeAt(text.length - 1) : 0x0a;
           writeReg(14, lastByte);
@@ -1407,6 +1482,50 @@ export function executeMcuCycleSlice(params: McuCycleSliceInput): McuCycleVmStat
             delete state.vars[`__toneFreq_${pin}`];
           }
           return 0;
+        }
+        const builtinRes = evalBuiltinMathOrBitCall(fn, () => node.args.map((a) => evalExpr(a)), state.vars);
+        if (builtinRes.handled) {
+          writeReg(24, toNum(builtinRes.result));
+          return builtinRes.result;
+        }
+        const userFn = params.program.functions?.[fn];
+        if (userFn && callDepth < 8) {
+          const argValues = node.args.map((a) => evalExpr(a));
+          const savedVars: Record<string, number | boolean | string | undefined> = {};
+          const savedRet = state.vars.__retVal;
+          userFn.params.forEach((pName, pIdx) => {
+            savedVars[pName] = state.vars[pName];
+            state.vars[pName] = argValues[pIdx] ?? 0;
+          });
+          state.vars.__retVal = 0;
+          callDepth++;
+          let fnPc = 0;
+          let fnBudget = 200;
+          while (fnPc < userFn.instrs.length && fnBudget-- > 0) {
+            const fIns = userFn.instrs[fnPc];
+            if (fIns.op === 'EXPR') {
+              evalExpr(fIns.expr);
+              fnPc++;
+            } else if (fIns.op === 'JUMP') {
+              fnPc = fIns.target;
+            } else if (fIns.op === 'JUMP_IF_FALSE') {
+              fnPc = toBool(evalExpr(fIns.cond)) ? fnPc + 1 : fIns.target;
+            } else if (fIns.op === 'DELAY') {
+              const ms = Math.max(0, toNum(evalExpr(fIns.msExpr)));
+              if (ms > 0) state.waitUntilMs = Math.max(state.waitUntilMs, simTimeMs + ms);
+              fnPc++;
+            }
+          }
+          callDepth--;
+          const retResult = state.vars.__retVal ?? 0;
+          if (savedRet === undefined) delete state.vars.__retVal;
+          else state.vars.__retVal = savedRet;
+          userFn.params.forEach((pName) => {
+            if (savedVars[pName] === undefined) delete state.vars[pName];
+            else state.vars[pName] = savedVars[pName]!;
+          });
+          writeReg(24, toNum(retResult));
+          return retResult;
         }
         const evaluatedArgs = node.args.map((a) => evalExpr(a));
         const peripheralRes = handleMcuPeripheralCall(fn, evaluatedArgs, state.vars);

@@ -9,9 +9,12 @@ export interface FsNode {
   name: string;
   kind: FsNodeKind;
   extension?: string; // '.ct', '.json', '.FCStd', '.f3d', '.sldprt', '.step', '.csv', etc.
+  createdAt?: string;
   updatedAt: string;
   sizeBytes?: number;
   simMode?: SimMode;
+  /** Optional cached mini-map thumbnail SVG/PNG data URL */
+  thumbnailDataUrl?: string;
   /** Stored circuit schematic for kind === 'circuit' (.ct / .json) */
   circuitData?: CircuitData;
   /** Stored parsed CAD asset for kind === 'cad' */

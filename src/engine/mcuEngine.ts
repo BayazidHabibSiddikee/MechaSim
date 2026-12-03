@@ -2212,7 +2212,7 @@ export function executeMcuStep(params: McuStepInput): McuRuntimeMemory {
     }
     const period = 1 / hz;
     const pulse = (nextBlinkAcc % period) < period * 0.5;
-    const enable = !spec.inputPins[0] || !params.inputVoltages[spec.inputPins[0]] || inputs[spec.inputPins[0]] || true;
+    const enable = !spec.inputPins[0] || params.inputVoltages[spec.inputPins[0]] === undefined || Boolean(inputs[spec.inputPins[0]]);
     const gate = params.inputVoltages[spec.inputPins[1]] !== undefined ? !inputs[spec.inputPins[1]] : true;
     const active = enable && gate && pulse;
     outputs[spec.outputPins[0]] = active;

@@ -16,9 +16,10 @@ export function listComponentsHandler(args: { category?: string; search?: string
   const q = args.search?.trim().toLowerCase();
   const matches = SYMBOL_LIST.filter((s) => {
     const sCat = (s.category ?? '').toLowerCase();
+    const sDomain = (s.domain ?? '').toLowerCase();
     const sName = (s.name ?? '').toLowerCase();
-    const sType = (s.type ?? '').toLowerCase();
-    if (cat && sCat !== cat) return false;
+    const sType = (s.id ?? '').toLowerCase();
+    if (cat && sCat !== cat && sDomain !== cat) return false;
     if (q && !sName.includes(q) && !sType.includes(q)) return false;
     return true;
   }).slice(0, 100);
@@ -26,11 +27,12 @@ export function listComponentsHandler(args: { category?: string; search?: string
   return {
     total: matches.length,
     components: matches.map((s) => ({
-      type: s.type,
+      type: s.id,
       name: s.name,
+      domain: s.domain,
       category: s.category,
-      ports: s.ports.map((p) => ({ id: p.id, type: p.type, label: p.label })),
-      defaultProperties: s.defaultProperties ?? {},
+      ports: s.ports.map((p) => ({ id: p.label, side: p.side, label: p.label })),
+      defaultProperties: s.defaults ?? {},
     })),
   };
 }
@@ -47,13 +49,12 @@ export function runSimulationHandler(args: {
 }) {
   const durationMs = Math.max(10, Math.min(args.durationMs ?? 500, 10000));
   const stepMs = Math.max(5, Math.min(args.stepMs ?? 20, 200));
-  const dt = stepMs / 1000;
   const steps = Math.floor(durationMs / stepMs);
 
   const engine = new FluidSimEngine();
   let state: unknown = null;
   for (let i = 0; i < steps; i++) {
-    state = engine.step(args.components, args.connections, dt);
+    state = engine.step(args.components, args.connections);
   }
   return {
     stepsExecuted: steps,
@@ -165,9 +166,13 @@ async function main() {
   await server.connect(transport);
 }
 
-if (typeof process !== 'undefined' && process.argv[1]?.endsWith('server.ts')) {
+const nodeProcess = (globalThis as unknown as {
+  process?: { argv?: string[]; exit?: (code: number) => void };
+}).process;
+
+if (nodeProcess && Array.isArray(nodeProcess.argv) && nodeProcess.argv[1]?.endsWith('server.ts')) {
   main().catch((err) => {
     console.error('MCP server error:', err);
-    process.exit(1);
+    nodeProcess.exit?.(1);
   });
 }
