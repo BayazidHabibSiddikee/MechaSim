@@ -70,8 +70,9 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
-      <div role="button" tabIndex={0}
+      <div
         role="dialog"
+        aria-modal="true"
         aria-label="RoboSim Handbook"
         className="w-full max-w-5xl h-[88vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}

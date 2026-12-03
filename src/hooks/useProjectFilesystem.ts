@@ -36,9 +36,14 @@ import {
   createDefaultEnabledAddons,
   resolveFileSupportStatus,
 } from '../core/workspace/workspaceSettings';
+import { importKiCadPcb, importKiCadSchematic } from '../core/ecad/kicadBridge';
+import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
+import { importEdifToCircuit } from '../core/ecad/edifExporter';
+import type { PcbLayoutResult } from '../engine/ultiboardPcbEngine';
 
 export interface UseProjectFilesystemOptions {
   onOpenCircuit: (data: CircuitData, mode: SimMode, nodeId: string) => void;
+  onOpenKiCadPcb?: (pcbLayout: PcbLayoutResult, boardTitle: string) => void;
   onStatus: (msg: string) => void;
   fileSettings?: Partial<FileSettings>;
   enabledAddons?: Record<FileSystemAddonId, boolean>;
@@ -46,6 +51,7 @@ export interface UseProjectFilesystemOptions {
 
 export function useProjectFilesystem({
   onOpenCircuit,
+  onOpenKiCadPcb,
   onStatus,
   fileSettings,
   enabledAddons,
@@ -63,8 +69,8 @@ export function useProjectFilesystem({
   const autoSaveHideTimerRef = useRef<number | null>(null);
   const autoSaveTokenRef = useRef(0);
 
-  const callbacksRef = useRef({ onOpenCircuit, onStatus });
-  callbacksRef.current = { onOpenCircuit, onStatus };
+  const callbacksRef = useRef({ onOpenCircuit, onOpenKiCadPcb, onStatus });
+  callbacksRef.current = { onOpenCircuit, onOpenKiCadPcb, onStatus };
 
   const activeAddons = enabledAddons ?? createDefaultEnabledAddons();
   const storageBackend = fileSettings?.storageBackend ?? 'indexeddb';
@@ -576,6 +582,52 @@ export function useProjectFilesystem({
             setSelectedCadId(adjustedModel.id);
             callbacksRef.current.onStatus(
               `Imported CAD ${file.name} (${adjustedModel.metadata.software})`
+            );
+          } else if (lower.endsWith('.kicad_pcb')) {
+            const text = await file.text();
+            const fallbackTitle = file.name.replace(/\.[^.]+$/, '') || 'Imported KiCad PCB';
+            const impPcb = importKiCadPcb(text, fallbackTitle);
+            callbacksRef.current.onOpenKiCadPcb?.(impPcb.layout, impPcb.boardTitle);
+            callbacksRef.current.onStatus(
+              `Opened KiCad PCB "${impPcb.boardTitle}" (${impPcb.footprintCount} footprints, ${impPcb.traceCount} traces)`
+            );
+          } else if (
+            lower.endsWith('.kicad_sch') ||
+            lower.endsWith('.edf') ||
+            lower.endsWith('.edif') ||
+            lower.endsWith('.cir') ||
+            lower.endsWith('.sp') ||
+            lower.endsWith('.net') ||
+            lower.endsWith('.spice')
+          ) {
+            const text = await file.text();
+            const baseTitle = file.name.replace(/\.[^.]+$/, '') || 'Imported ECAD';
+            const imported = lower.endsWith('.kicad_sch')
+              ? importKiCadSchematic(text)
+              : lower.endsWith('.edf') || lower.endsWith('.edif')
+                ? importEdifToCircuit(text)
+                : importSpiceNetlistToCircuit(text, baseTitle);
+            const circuit: CircuitData = {
+              ...imported.circuit,
+              name: imported.circuit.name || baseTitle,
+              mode: imported.circuit.mode ?? 'electrical',
+            };
+            const res = createCircuitNode(
+              projectRef.current,
+              file.name,
+              circuit,
+              targetFolderId ?? DEFAULT_FOLDER_IDS.circuits
+            );
+            setProject(res.project);
+            projectRef.current = res.project;
+            importedCircuitIds.push(res.nodeId);
+            callbacksRef.current.onOpenCircuit(
+              circuit,
+              circuit.mode ?? 'electrical',
+              res.nodeId
+            );
+            callbacksRef.current.onStatus(
+              `Imported ${file.name} (${imported.componentCount} parts, ${imported.connectionCount} wires)`
             );
           } else if (lower.endsWith('.csv') || lower.endsWith('.txt') || lower.endsWith('.svg')) {
             const text = await file.text();

@@ -432,9 +432,9 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                   >
                     <span className="flex items-center gap-2">
                       <ArrowDownUp className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                      <span>KiCad / Multisim / Proteus</span>
+                      <span>Import &amp; Export Hub (Presets)</span>
                     </span>
-                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ECAD</span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ALL</span>
                   </button>
                 )}
                 <button

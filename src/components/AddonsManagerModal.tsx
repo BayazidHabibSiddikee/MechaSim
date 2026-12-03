@@ -99,7 +99,7 @@ export const AddonsManagerModal: React.FC<AddonsManagerModalProps> = ({
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div role="button" tabIndex={0}
+      <div
         role="dialog"
         aria-modal="true"
         aria-label="File System Add-ons Manager"

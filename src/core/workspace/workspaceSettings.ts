@@ -575,7 +575,19 @@ export function resolveFileSupportStatus(
 export function buildAcceptStringFromAddons(
   enabledAddons: Record<FileSystemAddonId, boolean>
 ): string {
-  const exts = new Set<string>(['.ct', '.json', '.prj']);
+  const exts = new Set<string>([
+    '.ct',
+    '.json',
+    '.prj',
+    '.kicad_sch',
+    '.kicad_pcb',
+    '.cir',
+    '.sp',
+    '.net',
+    '.spice',
+    '.edf',
+    '.edif',
+  ]);
   for (const addon of FILE_SYSTEM_ADDONS) {
     if (!enabledAddons[addon.id]) continue;
     for (const ext of addon.extensions) {

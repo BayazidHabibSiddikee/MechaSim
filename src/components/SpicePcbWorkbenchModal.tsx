@@ -78,6 +78,7 @@ export interface SpicePcbWorkbenchModalProps {
   circuitName: string;
   components: CircuitComponent[];
   connections: CircuitConnection[];
+  externalKiCadPcb?: { layout: PcbLayoutResult; title: string; token: number } | null;
   onClose: () => void;
   onStatus?: (msg: string) => void;
   onImportCircuit?: (circuit: CircuitData, summaryMessage: string) => void;
@@ -258,6 +259,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   circuitName,
   components: propComponents,
   connections: propConnections,
+  externalKiCadPcb,
   onClose,
   onStatus,
   onImportCircuit,
@@ -333,6 +335,32 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
       setActiveTab(initialTab);
     }
   }, [open, initialTab]);
+
+  React.useEffect(() => {
+    if (!externalKiCadPcb) return;
+    setImportedKiCadPcbLayout(externalKiCadPcb.layout);
+    setPcbConfig(externalKiCadPcb.layout.config);
+    setSelectedFootprintId(null);
+    setSelectedNetName(null);
+    setActiveTab('pcb');
+    setPcbSubMode('artwork');
+    setEcadImportBanner({
+      kind: 'ok',
+      message: `Loaded KiCad PCB "${externalKiCadPcb.title}" (${externalKiCadPcb.layout.footprints.length} footprints)`,
+    });
+  }, [externalKiCadPcb]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   // Active schematic components & connections (local override or props)
   const components = localCircuitOverride ? localCircuitOverride.components : propComponents;
@@ -521,12 +549,15 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     pcbLayout.footprints.find((f) => f.compId === selectedFootprintId) ?? null;
 
   return (
-    <div role="button" tabIndex={0}
+    <div
       data-testid="spice-pcb-workbench-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4"
       onClick={onClose}
     >
-      <div role="button" tabIndex={0}
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="SPICE and Ultiboard PCB Workbench"
         className="w-full max-w-[1440px] h-[93vh] rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >

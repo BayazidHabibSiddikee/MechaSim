@@ -31,9 +31,10 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
           const active = project.activeTabId === node.id;
           const dirty = dirtyTabIds.has(node.id);
           return (
-            <div role="button" tabIndex={0}
+            <div
               key={node.id}
               role="tab"
+              tabIndex={0}
               aria-selected={active}
               onClick={() => onSelectTab(node.id)}
               title={dirty ? `${node.name} (unsaved changes)` : node.name}

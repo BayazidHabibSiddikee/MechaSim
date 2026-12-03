@@ -26,8 +26,14 @@
   --fs-accent-text: #0369a1;
   --fs-accent-border: rgba(2, 132, 199, 0.45);
   --fs-ok-text: #047857;
+  --fs-ok-soft: rgba(16, 185, 129, 0.12);
+  --fs-ok-border: rgba(5, 150, 105, 0.35);
   --fs-warn-text: #b45309;
+  --fs-warn-soft: rgba(245, 158, 11, 0.12);
+  --fs-warn-border: rgba(217, 119, 6, 0.35);
   --fs-err-text: #be123c;
+  --fs-err-soft: rgba(244, 63, 94, 0.12);
+  --fs-err-border: rgba(225, 29, 72, 0.35);
   --fs-grid-stroke: #dbe3ed;
   color-scheme: light;
 }
@@ -52,8 +58,14 @@
   --fs-accent-text: #7dd3fc;
   --fs-accent-border: rgba(56, 189, 248, 0.45);
   --fs-ok-text: #34d399;
+  --fs-ok-soft: rgba(16, 185, 129, 0.14);
+  --fs-ok-border: rgba(52, 211, 153, 0.38);
   --fs-warn-text: #fbbf24;
+  --fs-warn-soft: rgba(245, 158, 11, 0.14);
+  --fs-warn-border: rgba(251, 191, 36, 0.38);
   --fs-err-text: #fb7185;
+  --fs-err-soft: rgba(244, 63, 94, 0.14);
+  --fs-err-border: rgba(251, 113, 133, 0.38);
   --fs-grid-stroke: #252b36;
   color-scheme: dark;
 }
@@ -78,8 +90,14 @@
   --fs-accent-text: #7dd3fc;
   --fs-accent-border: rgba(56, 189, 248, 0.5);
   --fs-ok-text: #34d399;
+  --fs-ok-soft: rgba(16, 185, 129, 0.15);
+  --fs-ok-border: rgba(52, 211, 153, 0.4);
   --fs-warn-text: #fbbf24;
+  --fs-warn-soft: rgba(245, 158, 11, 0.15);
+  --fs-warn-border: rgba(251, 191, 36, 0.4);
   --fs-err-text: #fb7185;
+  --fs-err-soft: rgba(244, 63, 94, 0.15);
+  --fs-err-border: rgba(251, 113, 133, 0.4);
   --fs-grid-stroke: #1c3554;
   color-scheme: dark;
 }
@@ -104,8 +122,14 @@
   --fs-accent-text: #6ee7b7;
   --fs-accent-border: rgba(52, 211, 153, 0.48);
   --fs-ok-text: #6ee7b7;
+  --fs-ok-soft: rgba(16, 185, 129, 0.16);
+  --fs-ok-border: rgba(110, 231, 183, 0.4);
   --fs-warn-text: #fbbf24;
+  --fs-warn-soft: rgba(245, 158, 11, 0.15);
+  --fs-warn-border: rgba(251, 191, 36, 0.4);
   --fs-err-text: #fb7185;
+  --fs-err-soft: rgba(244, 63, 94, 0.15);
+  --fs-err-border: rgba(251, 113, 133, 0.4);
   --fs-grid-stroke: #1b3127;
   color-scheme: dark;
 }
@@ -130,8 +154,14 @@
   --fs-accent-text: #f9a8d4;
   --fs-accent-border: rgba(244, 114, 182, 0.48);
   --fs-ok-text: #34d399;
+  --fs-ok-soft: rgba(16, 185, 129, 0.15);
+  --fs-ok-border: rgba(52, 211, 153, 0.4);
   --fs-warn-text: #fbbf24;
+  --fs-warn-soft: rgba(245, 158, 11, 0.15);
+  --fs-warn-border: rgba(251, 191, 36, 0.4);
   --fs-err-text: #fda4af;
+  --fs-err-soft: rgba(244, 63, 94, 0.16);
+  --fs-err-border: rgba(253, 164, 175, 0.4);
   --fs-grid-stroke: #382235;
   color-scheme: dark;
 }

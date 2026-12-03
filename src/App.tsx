@@ -28,6 +28,10 @@ import {
   Maximize2,
   FileText,
   BarChart3,
+  ArrowDownUp,
+  Download,
+  ImageDown,
+  Upload,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -130,7 +134,8 @@ import { PowerElectronicsModal } from './components/PowerElectronicsModal';
 import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
 import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
-import { exportSvgElementToPng } from './utils/exportPng';
+import { PngExportOptions, exportSvgElementToPng } from './utils/exportPng';
+import type { PcbLayoutResult } from './engine/ultiboardPcbEngine';
 
 function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
   if (fallbackMode === 'master') return 'all';
@@ -262,6 +267,11 @@ export function App() {
   const [spicePcbOpen, setSpicePcbOpen] = useState(false);
   const [powerFftOpen, setPowerFftOpen] = useState(false);
   const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('spice');
+  const [externalKiCadPcb, setExternalKiCadPcb] = useState<{
+    layout: PcbLayoutResult;
+    title: string;
+    token: number;
+  } | null>(null);
   const [ecadBridgeOpen, setEcadBridgeOpen] = useState(false);
   const [ecadBridgeTab, setEcadBridgeTab] = useState<EcadInteropTab>('export');
   const [presetsOpen, setPresetsOpen] = useState(false);
@@ -476,6 +486,11 @@ export function App() {
   // 5. Actual FluidSIM Filesystem (.prj workspace, .ct multi-document tabs, CAD model store)
   const fs = useProjectFilesystem({
     onOpenCircuit: (data, mode) => loadFromFsRef.current(data, mode),
+    onOpenKiCadPcb: (pcbLayout, boardTitle) => {
+      setExternalKiCadPcb({ layout: pcbLayout, title: boardTitle, token: Date.now() });
+      setSpicePcbTab('pcb');
+      setSpicePcbOpen(true);
+    },
     onStatus: setStatusMsg,
     fileSettings: settings.fileSettings,
     enabledAddons: settings.enabledAddons,
@@ -1312,18 +1327,55 @@ export function App() {
     setStatusMsg(`Exported ${a.download}`);
   }, [circuitName, settings.enabledAddons.telemetry_data_export]);
 
-  const handleExportPng = useCallback(async () => {
-    if (!svgRef.current) return;
-    try {
-      const res = await exportSvgElementToPng(svgRef.current, circuitName);
-      setStatusMsg(`Exported high-res PNG (${res.widthPx}×${res.heightPx}): ${res.filename}`);
-      appendSimLog('status', 'system', `Exported high-resolution PNG schematic: ${res.filename} (${res.widthPx}×${res.heightPx}px @ ${res.scale}x).`);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to export PNG image.';
-      setStatusMsg(msg);
-      appendSimLog('error', 'system', `PNG export failed: ${msg}`);
-    }
-  }, [appendSimLog, circuitName]);
+  const handleExportPng = useCallback(
+    async (options?: PngExportOptions) => {
+      if (!svgRef.current) return;
+      try {
+        const res = await exportSvgElementToPng(svgRef.current, circuitName, options);
+        setStatusMsg(`Exported high-res PNG (${res.widthPx}×${res.heightPx} @ ${res.scale}×): ${res.filename}`);
+        appendSimLog(
+          'status',
+          'system',
+          `Exported high-resolution PNG schematic: ${res.filename} (${res.widthPx}×${res.heightPx}px @ ${res.scale}x).`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to export PNG image.';
+        setStatusMsg(msg);
+        appendSimLog('error', 'system', `PNG export failed: ${msg}`);
+      }
+    },
+    [appendSimLog, circuitName]
+  );
+
+  const handleImportEcadCircuit = useCallback(
+    (importedCircuit: CircuitData, sourceLabel: string) => {
+      sim.resetSim(true);
+      const rebuilt = rebuildConnections(
+        importedCircuit.components,
+        importedCircuit.connections,
+        gridSize
+      );
+      history.commit({
+        components: importedCircuit.components,
+        connections: rebuilt,
+      });
+      setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
+      setSimMode('electrical');
+      setActiveDomain('electrical');
+      setSelectedCompId(importedCircuit.components[0]?.id ?? null);
+      setSelectedCompIds(
+        importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
+      );
+      setSelectedConnId(null);
+      setViewMode('2d');
+      soundFX.toggle();
+      window.setTimeout(viewport.fitView, 30);
+      setStatusMsg(
+        `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
+      );
+    },
+    [sim, gridSize, history, viewport]
+  );
 
   // Global keyboard shortcuts (driven by customizable WorkspaceSettings.keybindings)
   useEffect(() => {
@@ -1444,6 +1496,10 @@ export function App() {
         setCadModalOpen(false);
         setSettingsOpen(false);
         setAddonsOpen(false);
+        setEcadBridgeOpen(false);
+        setSpicePcbOpen(false);
+        setPowerFftOpen(false);
+        setRoadmapOpen(false);
         selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
         setPlcEditorCompId(null);
         setMcuEditorCompId(null);
@@ -1555,7 +1611,7 @@ export function App() {
               {fileMenuOpen && (
                 <div
                   data-testid="header-file-menu"
-                  className="absolute left-0 top-full mt-1.5 w-48 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1 text-xs"
+                  className="absolute left-0 top-full mt-1.5 w-64 bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl z-40 py-1 text-xs"
                 >
                   <button
                     type="button"
@@ -1577,7 +1633,7 @@ export function App() {
                     className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
                   >
                     <FolderOpen className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
-                    <span>Open File...</span>
+                    <span>Open / Import Any File...</span>
                   </button>
                   <button
                     type="button"
@@ -1589,6 +1645,87 @@ export function App() {
                   >
                     <Save className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
                     <span>Save Circuit (.ct)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      fs.downloadProjectPrj();
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
+                    <span>Export Project (.prj)</span>
+                  </button>
+                  <div className="my-1 border-t border-[var(--fs-border)]" />
+                  <button
+                    type="button"
+                    data-testid="file-menu-export-hub-btn"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      setEcadBridgeTab('export');
+                      setEcadBridgeOpen(true);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[var(--fs-accent-text)] font-semibold hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ArrowDownUp className="w-3.5 h-3.5" />
+                      <span>Export Presets &amp; ECAD...</span>
+                    </span>
+                    <span className="font-mono text-[10px]">ALL</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="file-menu-import-ecad-btn"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      setEcadBridgeTab('import');
+                      setEcadBridgeOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-[var(--fs-ok-text)]" />
+                    <span>Import KiCad / SPICE / EDIF...</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      setCadModalOpen(true);
+                    }}
+                    className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <Box className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
+                    <span>Import CAD (.STEP / .STL)...</span>
+                  </button>
+                  <div className="my-1 border-t border-[var(--fs-border)]" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      handleExportSVG();
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Download className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Export Vector SVG</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.svg</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      void handleExportPng();
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ImageDown className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Export High-Res PNG</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.png</span>
                   </button>
                 </div>
               )}
@@ -2773,7 +2910,9 @@ export function App() {
         circuitName={circuitName}
         components={components}
         connections={connections}
+        externalKiCadPcb={externalKiCadPcb}
         onClose={() => setSpicePcbOpen(false)}
+        onImportCircuit={(circuit, summary) => handleImportEcadCircuit(circuit, summary)}
         onStatus={setStatusMsg}
       />
       <PowerElectronicsModal
@@ -2826,31 +2965,19 @@ export function App() {
         components={components}
         connections={connections}
         onClose={() => setEcadBridgeOpen(false)}
-        onImportCircuit={(importedCircuit, sourceLabel) => {
-          sim.resetSim(true);
-          const rebuilt = rebuildConnections(
-            importedCircuit.components,
-            importedCircuit.connections,
-            gridSize
-          );
-          history.commit({
-            components: importedCircuit.components,
-            connections: rebuilt,
-          });
-          setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
-          setSimMode('electrical');
-          setActiveDomain('electrical');
-          setSelectedCompId(importedCircuit.components[0]?.id ?? null);
-          setSelectedCompIds(
-            importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
-          );
-          setSelectedConnId(null);
-          setViewMode('2d');
-          soundFX.toggle();
-          setStatusMsg(
-            `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
-          );
+        onImportCircuit={handleImportEcadCircuit}
+        onImportKiCadPcb={(pcbLayout, boardTitle, sourceLabel) => {
+          setExternalKiCadPcb({ layout: pcbLayout, title: boardTitle, token: Date.now() });
+          setSpicePcbTab('pcb');
+          setSpicePcbOpen(true);
+          setStatusMsg(`Opened ${boardTitle} from ${sourceLabel}`);
         }}
+        onExportCt={handleSaveJSON}
+        onExportPrj={fs.downloadProjectPrj}
+        onExportSvg={handleExportSVG}
+        onExportPng={handleExportPng}
+        onExportLogs={handleExportLogs}
+        onOpenCadModal={() => setCadModalOpen(true)}
         onStatus={setStatusMsg}
       />
 

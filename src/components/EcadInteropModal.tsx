@@ -1,31 +1,66 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownUp,
+  Bookmark,
   Check,
   CheckCircle2,
+  ClipboardList,
   Copy,
   Cpu,
   Download,
+  FileBox,
   FileCode2,
   FolderOpen,
+  ImageDown,
   Layers,
+  Package,
+  Plus,
   Sparkles,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { CircuitComponent, CircuitConnection, CircuitData } from '../types/circuit';
-import { exportCircuitToKiCadSch, importKiCadSchematic } from '../core/ecad/kicadBridge';
+import {
+  exportCircuitToKiCadSch,
+  exportPcbLayoutToKiCadPcb,
+  importKiCadPcb,
+  importKiCadSchematic,
+} from '../core/ecad/kicadBridge';
 import {
   exportCircuitToSpiceNetlist,
   importSpiceNetlistToCircuit,
 } from '../core/ecad/spiceBridge';
 import { exportCircuitToEdif, importEdifToCircuit } from '../core/ecad/edifExporter';
+import {
+  buildPcbLayoutFromCircuit,
+  createDefaultPcbBoardConfig,
+  exportGerberBundle,
+  type PcbLayoutResult,
+} from '../engine/ultiboardPcbEngine';
 import { downloadTextArtifact } from '../utils/graphExport';
+import { exportPartsListCsv } from '../utils/partsList';
+import { PngExportOptions } from '../utils/exportPng';
+import {
+  ExportBackgroundId,
+  ExportBomFormatId,
+  ExportPngScaleId,
+  ExportPresetSettings,
+  NamedExportPreset,
+  areExportSettingsEqual,
+  buildBomJsonArtifact,
+  clonePresetSettings,
+  deleteNamedExportPreset,
+  getPngExportOptionsForPreset,
+  loadNamedExportPresets,
+  saveNamedExportPreset,
+  summarizeExportPresetSettings,
+} from '../utils/exportPresets';
 import { runCircuitErc, type ErcReport } from '../engine/validationLab';
 
 export type EcadInteropTab = 'export' | 'import' | 'matrix';
-export type EcadFormatId = 'kicad' | 'spice' | 'edif';
+export type EcadFormatId = 'kicad' | 'kicad_pcb' | 'spice' | 'edif' | 'bom';
 
 export interface EcadInteropModalProps {
   open: boolean;
@@ -35,6 +70,13 @@ export interface EcadInteropModalProps {
   connections: CircuitConnection[];
   onClose: () => void;
   onImportCircuit: (circuit: CircuitData, sourceFormatLabel: string) => void;
+  onImportKiCadPcb?: (pcbLayout: PcbLayoutResult, boardTitle: string, sourceLabel: string) => void;
+  onExportCt?: () => void;
+  onExportPrj?: () => void;
+  onExportSvg?: () => void;
+  onExportPng?: (options?: PngExportOptions) => void | Promise<void>;
+  onExportLogs?: () => void;
+  onOpenCadModal?: () => void;
   onStatus?: (msg: string) => void;
 }
 
@@ -75,18 +117,39 @@ const SAMPLE_KICAD_SCH = `(kicad_sch
   )
 )`;
 
-function detectImportFormat(text: string, filename = ''): EcadFormatId | null {
+type DetectedImportKind = 'kicad' | 'kicad_pcb' | 'edif' | 'spice' | 'circuit_json';
+
+function detectImportFormat(text: string, filename = ''): DetectedImportKind | null {
   const lowerFile = filename.toLowerCase();
+  if (lowerFile.endsWith('.kicad_pcb')) return 'kicad_pcb';
   if (lowerFile.endsWith('.kicad_sch')) return 'kicad';
   if (lowerFile.endsWith('.edf') || lowerFile.endsWith('.edif')) return 'edif';
-  if (lowerFile.endsWith('.cir') || lowerFile.endsWith('.net') || lowerFile.endsWith('.sp')) {
+  if (lowerFile.endsWith('.ct') || lowerFile.endsWith('.json') || lowerFile.endsWith('.fct')) {
+    return 'circuit_json';
+  }
+  if (
+    lowerFile.endsWith('.cir') ||
+    lowerFile.endsWith('.net') ||
+    lowerFile.endsWith('.sp') ||
+    lowerFile.endsWith('.spice')
+  ) {
     return 'spice';
   }
   const trimmed = text.trim();
   if (!trimmed) return null;
+  if (trimmed.startsWith('(kicad_pcb')) return 'kicad_pcb';
   if (trimmed.startsWith('(kicad_sch')) return 'kicad';
   if (trimmed.startsWith('(edif')) return 'edif';
+  if (trimmed.startsWith('{')) return 'circuit_json';
   return 'spice';
+}
+
+function mapPresetTargetToPreviewFormat(target: ExportPresetSettings['primaryTarget']): EcadFormatId {
+  if (target === 'kicad_pcb' || target === 'gerber') return 'kicad_pcb';
+  if (target === 'spice') return 'spice';
+  if (target === 'edif') return 'edif';
+  if (target === 'bom_csv') return 'bom';
+  return 'kicad';
 }
 
 export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
@@ -97,12 +160,24 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   connections,
   onClose,
   onImportCircuit,
+  onImportKiCadPcb,
+  onExportCt,
+  onExportPrj,
+  onExportSvg,
+  onExportPng,
+  onExportLogs,
+  onOpenCadModal,
   onStatus,
 }) => {
   const [activeTab, setActiveTab] = useState<EcadInteropTab>(initialTab);
+  const [presets, setPresets] = useState<NamedExportPreset[]>(() => loadNamedExportPresets());
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('preset_web_friendly');
+  const [exportSettings, setExportSettings] = useState<ExportPresetSettings>(() =>
+    clonePresetSettings(loadNamedExportPresets()[0].settings)
+  );
   const [exportFormat, setExportFormat] = useState<EcadFormatId>('kicad');
-  const [includePwrFlags, setIncludePwrFlags] = useState(true);
-  const [inductiveSolenoid, setInductiveSolenoid] = useState(true);
+  const [presetNameDraft, setPresetNameDraft] = useState('');
+  const [presetBanner, setPresetBanner] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   // Import state
@@ -111,11 +186,82 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   const [ercReport, setErcReport] = useState<ErcReport | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  React.useEffect(() => {
+  useEffect(() => {
     if (open && initialTab) {
       setActiveTab(initialTab);
     }
   }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  const activePreset = useMemo(
+    () => presets.find((p) => p.id === selectedPresetId) ?? presets[0],
+    [presets, selectedPresetId]
+  );
+
+  const isPresetModified = useMemo(
+    () => Boolean(activePreset && !areExportSettingsEqual(activePreset.settings, exportSettings)),
+    [activePreset, exportSettings]
+  );
+
+  const updateSetting = <K extends keyof ExportPresetSettings>(
+    key: K,
+    value: ExportPresetSettings[K]
+  ) => {
+    setExportSettings((prev) => ({ ...prev, [key]: value }));
+    setPresetBanner(null);
+  };
+
+  const applyNamedPreset = (preset: NamedExportPreset) => {
+    setSelectedPresetId(preset.id);
+    setExportSettings(clonePresetSettings(preset.settings));
+    setExportFormat(mapPresetTargetToPreviewFormat(preset.settings.primaryTarget));
+    setPresetBanner(`Applied preset "${preset.name}"`);
+    onStatus?.(`Applied export preset: ${preset.name}`);
+  };
+
+  const handleSaveNamedPreset = () => {
+    const clean = presetNameDraft.trim();
+    if (!clean) {
+      setPresetBanner('Enter a preset name first (e.g. Lab Report or Client PDF).');
+      return;
+    }
+    const { presets: nextList, savedPreset, replaced } = saveNamedExportPreset(
+      presets,
+      clean,
+      exportSettings
+    );
+    setPresets(nextList);
+    setSelectedPresetId(savedPreset.id);
+    setPresetNameDraft('');
+    const msg = replaced
+      ? `Updated preset "${savedPreset.name}"`
+      : `Saved preset "${savedPreset.name}"`;
+    setPresetBanner(msg);
+    onStatus?.(msg);
+  };
+
+  const handleDeleteCustomPreset = (presetId: string, presetName: string) => {
+    const nextList = deleteNamedExportPreset(presets, presetId);
+    setPresets(nextList);
+    if (selectedPresetId === presetId && nextList[0]) {
+      setSelectedPresetId(nextList[0].id);
+      setExportSettings(clonePresetSettings(nextList[0].settings));
+    }
+    const msg = `Deleted custom preset "${presetName}"`;
+    setPresetBanner(msg);
+    onStatus?.(msg);
+  };
 
   const circuitData = useMemo<CircuitData>(
     () => ({
@@ -127,48 +273,115 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
     [circuitName, components, connections]
   );
 
-  const kicadExport = useMemo(
-    () => exportCircuitToKiCadSch(circuitData, { includePwrFlags }),
-    [circuitData, includePwrFlags]
+  const cleanSlug = useMemo(
+    () =>
+      (circuitName || 'robosim_circuit')
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]+/g, '_') || 'robosim_circuit',
+    [circuitName]
   );
+
+  const kicadExport = useMemo(
+    () =>
+      exportCircuitToKiCadSch(circuitData, {
+        includePwrFlags: exportSettings.kicadIncludePwrFlags,
+      }),
+    [circuitData, exportSettings.kicadIncludePwrFlags]
+  );
+
+  const pcbLayout = useMemo(
+    () =>
+      buildPcbLayoutFromCircuit(components, connections, {
+        ...createDefaultPcbBoardConfig(cleanSlug),
+        excludeFluidComponents: exportSettings.excludeFluidParts,
+      }),
+    [components, connections, cleanSlug, exportSettings.excludeFluidParts]
+  );
+
+  const kicadPcbExport = useMemo(() => exportPcbLayoutToKiCadPcb(pcbLayout), [pcbLayout]);
 
   const spiceExport = useMemo(
     () =>
       exportCircuitToSpiceNetlist(circuitData, {
-        inductiveSolenoidModel: inductiveSolenoid,
+        inductiveSolenoidModel: exportSettings.spiceInductiveSolenoid,
         includeDeviceModels: true,
       }),
-    [circuitData, inductiveSolenoid]
+    [circuitData, exportSettings.spiceInductiveSolenoid]
   );
 
   const edifExport = useMemo(() => exportCircuitToEdif(circuitData), [circuitData]);
 
+  const bomExport = useMemo(() => {
+    if (exportSettings.bomFormat === 'json') {
+      return {
+        filename: `${cleanSlug}_parts_list.json`,
+        content: buildBomJsonArtifact(components, circuitName),
+        mime: 'application/json;charset=utf-8',
+      };
+    }
+    return {
+      filename: `${cleanSlug}_parts_list.csv`,
+      content: exportPartsListCsv(components, circuitName),
+      mime: 'text/csv;charset=utf-8',
+    };
+  }, [cleanSlug, components, circuitName, exportSettings.bomFormat]);
+
   const activeExportContent =
     exportFormat === 'kicad'
       ? kicadExport.content
-      : exportFormat === 'spice'
-        ? spiceExport.content
-        : edifExport.content;
+      : exportFormat === 'kicad_pcb'
+        ? kicadPcbExport.content
+        : exportFormat === 'spice'
+          ? spiceExport.content
+          : exportFormat === 'edif'
+            ? edifExport.content
+            : bomExport.content;
 
   const activeExportFilename =
     exportFormat === 'kicad'
       ? kicadExport.filename
-      : exportFormat === 'spice'
-        ? spiceExport.filename
-        : edifExport.filename;
+      : exportFormat === 'kicad_pcb'
+        ? kicadPcbExport.filename
+        : exportFormat === 'spice'
+          ? spiceExport.filename
+          : exportFormat === 'edif'
+            ? edifExport.filename
+            : bomExport.filename;
 
   const parsedImport = useMemo(() => {
     const fmt = detectImportFormat(importText, importFilename);
     if (!fmt || !importText.trim()) return null;
     try {
+      if (fmt === 'kicad_pcb') {
+        const fallbackBoard = importFilename
+          ? importFilename.replace(/\.[^.]+$/, '')
+          : circuitName || 'Imported_KiCad_PCB';
+        const res = importKiCadPcb(importText, fallbackBoard);
+        return {
+          format: 'kicad_pcb' as const,
+          formatLabel: 'KiCad 8/9 PCB Layout (.kicad_pcb)',
+          circuit: null as CircuitData | null,
+          pcbLayout: res.layout,
+          boardTitle: res.boardTitle,
+          componentCount: res.footprintCount,
+          connectionCount: res.traceCount,
+          viaCount: res.viaCount,
+          warnings: res.warnings,
+          error: null as string | null,
+        };
+      }
       if (fmt === 'kicad') {
         const res = importKiCadSchematic(importText);
         return {
           format: 'kicad' as const,
           formatLabel: 'KiCad 8/9 (.kicad_sch)',
           circuit: res.circuit,
+          pcbLayout: null as PcbLayoutResult | null,
+          boardTitle: res.circuit.name ?? 'KiCad Schematic',
           componentCount: res.componentCount,
           connectionCount: res.connectionCount,
+          viaCount: 0,
           warnings: res.warnings,
           error: null as string | null,
         };
@@ -179,9 +392,33 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
           format: 'edif' as const,
           formatLabel: 'Proteus / OrCAD EDIF 2.0 (.edf)',
           circuit: res.circuit,
+          pcbLayout: null as PcbLayoutResult | null,
+          boardTitle: res.circuit.name ?? 'EDIF Schematic',
           componentCount: res.componentCount,
           connectionCount: res.connectionCount,
+          viaCount: 0,
           warnings: res.warnings,
+          error: null as string | null,
+        };
+      }
+      if (fmt === 'circuit_json') {
+        const parsed = JSON.parse(importText) as CircuitData;
+        if (!parsed || !Array.isArray(parsed.components) || !Array.isArray(parsed.connections)) {
+          throw new Error('JSON file does not contain valid components and connections arrays.');
+        }
+        return {
+          format: 'circuit_json' as const,
+          formatLabel: 'FluidSim / RoboSim Circuit (.ct / .json)',
+          circuit: {
+            ...parsed,
+            name: parsed.name || importFilename.replace(/\.[^.]+$/, '') || 'Imported Circuit',
+          },
+          pcbLayout: null as PcbLayoutResult | null,
+          boardTitle: parsed.name || 'Imported Circuit',
+          componentCount: parsed.components.length,
+          connectionCount: parsed.connections.length,
+          viaCount: 0,
+          warnings: [] as string[],
           error: null as string | null,
         };
       }
@@ -193,8 +430,11 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
         format: 'spice' as const,
         formatLabel: 'Multisim / Universal SPICE (.cir)',
         circuit: res.circuit,
+        pcbLayout: null as PcbLayoutResult | null,
+        boardTitle: res.circuit.name ?? 'Imported SPICE Netlist',
         componentCount: res.componentCount,
         connectionCount: res.connectionCount,
+        viaCount: 0,
         warnings: res.warnings,
         error: null as string | null,
       };
@@ -202,19 +442,26 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
       return {
         format: fmt,
         formatLabel:
-          fmt === 'kicad'
-            ? 'KiCad (.kicad_sch)'
-            : fmt === 'edif'
-              ? 'EDIF 2.0 (.edf)'
-              : 'SPICE (.cir)',
+          fmt === 'kicad_pcb'
+            ? 'KiCad PCB (.kicad_pcb)'
+            : fmt === 'kicad'
+              ? 'KiCad (.kicad_sch)'
+              : fmt === 'edif'
+                ? 'EDIF 2.0 (.edf)'
+                : fmt === 'circuit_json'
+                  ? 'Circuit JSON (.ct / .json)'
+                  : 'SPICE (.cir)',
         circuit: null,
+        pcbLayout: null,
+        boardTitle: '',
         componentCount: 0,
         connectionCount: 0,
+        viaCount: 0,
         warnings: [],
-        error: err instanceof Error ? err.message : 'Failed to parse ECAD file.',
+        error: err instanceof Error ? err.message : 'Failed to parse file.',
       };
     }
-  }, [importText, importFilename]);
+  }, [importText, importFilename, circuitName]);
 
   if (!open) return null;
 
@@ -227,8 +474,96 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   };
 
   const handleDownload = () => {
-    downloadTextArtifact(activeExportContent, activeExportFilename, 'text/plain;charset=utf-8');
+    const mime = exportFormat === 'bom' ? bomExport.mime : 'text/plain;charset=utf-8';
+    downloadTextArtifact(activeExportContent, activeExportFilename, mime);
     onStatus?.(`Exported ${activeExportFilename}`);
+  };
+
+  const handleDownloadBom = () => {
+    downloadTextArtifact(bomExport.content, bomExport.filename, bomExport.mime);
+    onStatus?.(`Exported BOM (${bomExport.filename})`);
+  };
+
+  const handleDownloadCircuitJson = () => {
+    downloadTextArtifact(
+      JSON.stringify(circuitData, null, 2),
+      `${cleanSlug}.json`,
+      'application/json;charset=utf-8'
+    );
+    onStatus?.(`Exported ${cleanSlug}.json`);
+  };
+
+  const handleDownloadGerberBundle = () => {
+    const gerbers = exportGerberBundle(pcbLayout);
+    const combinedManifest = gerbers
+      .map(
+        (g) =>
+          `====================================================================\nFILE: ${g.filename} (${g.format} — ${g.layerLabel})\n====================================================================\n${g.content}\n`
+      )
+      .join('\n');
+    downloadTextArtifact(
+      combinedManifest,
+      `${cleanSlug}_gerber_cam.txt`,
+      'text/plain;charset=utf-8'
+    );
+    onStatus?.(`Exported 7-layer Gerber CAM bundle (${cleanSlug}_gerber_cam.txt)`);
+  };
+
+  const handleExportPresetBundle = async () => {
+    const exportedNames: string[] = [];
+
+    if (exportSettings.includeSchematic) {
+      if (exportSettings.primaryTarget === 'svg' && onExportSvg) {
+        onExportSvg();
+        exportedNames.push(`${cleanSlug}.svg`);
+      } else if (exportSettings.primaryTarget === 'png' && onExportPng) {
+        await onExportPng(getPngExportOptionsForPreset(exportSettings));
+        exportedNames.push(`${cleanSlug}.png`);
+      } else if (exportSettings.primaryTarget === 'ct' && onExportCt) {
+        onExportCt();
+        exportedNames.push(`${cleanSlug}.ct`);
+      } else {
+        downloadTextArtifact(kicadExport.content, kicadExport.filename, 'text/plain;charset=utf-8');
+        exportedNames.push(kicadExport.filename);
+      }
+    }
+
+    if (exportSettings.primaryTarget === 'svg' && onExportPng && !exportSettings.includeBom && !exportSettings.includeNetlist) {
+      // Web-Friendly preset only needs crisp SVG by default; keep quick single-file feel
+    } else if (exportSettings.primaryTarget === 'png' && exportSettings.includeSchematic) {
+      downloadTextArtifact(kicadExport.content, kicadExport.filename, 'text/plain;charset=utf-8');
+      exportedNames.push(kicadExport.filename);
+    }
+
+    if (exportSettings.includeBom) {
+      downloadTextArtifact(bomExport.content, bomExport.filename, bomExport.mime);
+      exportedNames.push(bomExport.filename);
+    }
+
+    if (exportSettings.includeNetlist) {
+      if (exportSettings.primaryTarget === 'edif') {
+        downloadTextArtifact(edifExport.content, edifExport.filename, 'text/plain;charset=utf-8');
+        exportedNames.push(edifExport.filename);
+      } else {
+        downloadTextArtifact(spiceExport.content, spiceExport.filename, 'text/plain;charset=utf-8');
+        exportedNames.push(spiceExport.filename);
+      }
+    }
+
+    if (exportSettings.includePcbCam) {
+      downloadTextArtifact(kicadPcbExport.content, kicadPcbExport.filename, 'text/plain;charset=utf-8');
+      exportedNames.push(kicadPcbExport.filename);
+    }
+
+    if (exportedNames.length === 0) {
+      handleDownload();
+      return;
+    }
+
+    const label = activePreset ? activePreset.name : 'Custom Preset';
+    const msg = `Exported "${label}" (${exportedNames.join(', ')})`;
+    setPresetBanner(msg);
+    onStatus?.(msg);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -244,13 +579,16 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   };
 
   return (
-    <div role="button" tabIndex={0}
+    <div
       data-testid="ecad-interop-modal"
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
-      <div role="button" tabIndex={0}
-        className="w-full max-w-5xl h-[88vh] bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-xl shadow-2xl flex flex-col overflow-hidden text-[var(--fs-text-1)]"
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Import and Export Hub"
+        className="w-full max-w-5xl h-[90vh] bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-xl shadow-2xl flex flex-col overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -261,13 +599,13 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
             </div>
             <div>
               <h2 className="text-sm font-bold tracking-tight">
-                ECAD Interoperability Bridge — KiCad, Multisim &amp; Proteus
+                Import &amp; Export Hub — KiCad, Multisim, Proteus, Images &amp; BOM
               </h2>
               <p className="text-[11px] text-[var(--fs-text-3)]">
-                Unified Electrical Netlist + 2D Schematic Graph · Round-trip{' '}
-                <span className="font-mono">.kicad_sch</span>, SPICE{' '}
-                <span className="font-mono">.cir</span>, &amp; EDIF 2.0{' '}
-                <span className="font-mono">.edf</span>
+                Simple 1-click file exchange · Save Named Export Presets · Round-trip{' '}
+                <span className="font-mono">.kicad_sch / .kicad_pcb</span>,{' '}
+                <span className="font-mono">.cir</span>, <span className="font-mono">.edf</span>,{' '}
+                <span className="font-mono">.svg/.png</span> &amp; <span className="font-mono">.csv</span>
               </p>
             </div>
           </div>
@@ -279,7 +617,11 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
               onClick={() => setErcReport(runCircuitErc(components, connections))}
               className="px-2.5 py-1 rounded text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-500 cursor-pointer"
             >
-              {ercReport ? (ercReport.passed ? 'ERC: Passed' : `ERC: ${ercReport.errorCount} Errors`) : 'Run ERC Check'}
+              {ercReport
+                ? ercReport.passed
+                  ? 'ERC: Passed'
+                  : `ERC: ${ercReport.errorCount} Errors`
+                : 'Run ERC Check'}
             </button>
             <button
               type="button"
@@ -292,7 +634,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
               }`}
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export ECAD</span>
+              <span>Export</span>
             </button>
             <button
               type="button"
@@ -305,7 +647,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
               }`}
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>Import ECAD</span>
+              <span>Import</span>
             </button>
             <button
               type="button"
@@ -323,7 +665,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close ECAD Interoperability Bridge"
+              aria-label="Close Import and Export Hub"
               className="ml-1 p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
             >
               <X className="w-4 h-4" />
@@ -331,228 +673,546 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
           </div>
         </div>
 
+        {/* Inline ERC Diagnostic Result Strip (visible after clicking Run ERC Check) */}
+        {ercReport && (
+          <div
+            data-testid="ecad-erc-panel"
+            className={`px-4 py-2 border-b text-xs flex flex-wrap items-center justify-between gap-2 shrink-0 ${
+              ercReport.passed
+                ? 'bg-[var(--fs-ok-soft)] border-[var(--fs-ok-border)] text-[var(--fs-ok-text)]'
+                : 'bg-[var(--fs-warn-soft)] border-[var(--fs-warn-border)] text-[var(--fs-warn-text)]'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {ercReport.passed ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+              )}
+              <span className="font-semibold">
+                {ercReport.passed
+                  ? `ERC Passed (${ercReport.warningCount} warning${ercReport.warningCount === 1 ? '' : 's'})`
+                  : `ERC Found ${ercReport.errorCount} error(s) & ${ercReport.warningCount} warning(s)`}
+              </span>
+              {ercReport.diagnostics.length > 0 && (
+                <span className="truncate font-mono text-[11px] opacity-90">
+                  — {ercReport.diagnostics[0].message}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setErcReport(null)}
+              className="text-[11px] underline hover:opacity-80 cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* ================================================================= */}
         {/* EXPORT TAB                                                        */}
         {/* ================================================================= */}
         {activeTab === 'export' && (
           <div
             data-testid="ecad-panel-export"
-            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+            className="flex-1 min-h-0 flex flex-col overflow-hidden"
           >
-            {/* Left format selector & options */}
-            <div className="w-full lg:w-72 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                Target ECAD Format
+            {/* Named Export Presets Bar */}
+            <div
+              data-testid="export-presets-bar"
+              className="px-4 py-2.5 bg-[var(--fs-surface-muted)] border-b border-[var(--fs-border)] space-y-2 shrink-0 text-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mr-1">
+                    <Bookmark className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+                    <span>Named Export Presets:</span>
+                  </span>
+                  {presets.map((preset) => {
+                    const isSelected = preset.id === selectedPresetId;
+                    return (
+                      <div key={preset.id} className="inline-flex items-center">
+                        <button
+                          type="button"
+                          data-testid={`export-preset-pill-${preset.id}`}
+                          aria-pressed={isSelected}
+                          onClick={() => applyNamedPreset(preset)}
+                          title={preset.description}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold border transition-colors cursor-pointer ${
+                            !preset.builtIn ? 'rounded-l-md' : 'rounded-md'
+                          } ${
+                            isSelected
+                              ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)]'
+                              : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border-strong)] hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          <span>{preset.name}</span>
+                          {isSelected && isPresetModified && (
+                            <span className="text-[9.5px] opacity-90 font-mono">*</span>
+                          )}
+                        </button>
+                        {!preset.builtIn && (
+                          <button
+                            type="button"
+                            data-testid={`export-preset-delete-${preset.id}`}
+                            onClick={() => handleDeleteCustomPreset(preset.id, preset.name)}
+                            aria-label={`Delete preset ${preset.name}`}
+                            title={`Delete "${preset.name}"`}
+                            className={`px-1.5 py-1 rounded-r-md border border-l-0 text-[11px] cursor-pointer ${
+                              isSelected
+                                ? 'bg-[var(--fs-accent)] text-white/90 border-[var(--fs-accent)] hover:text-white'
+                                : 'bg-[var(--fs-surface)] text-[var(--fs-text-3)] border-[var(--fs-border-strong)] hover:text-[var(--fs-err-text)] hover:bg-[var(--fs-elevated)]'
+                            }`}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    data-testid="export-preset-name-input"
+                    value={presetNameDraft}
+                    onChange={(e) => setPresetNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveNamedPreset();
+                      }
+                    }}
+                    placeholder="Save settings as preset..."
+                    className="w-44 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-[11px] text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                  <button
+                    type="button"
+                    data-testid="export-preset-save-btn"
+                    onClick={handleSaveNamedPreset}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Save Preset</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="export-preset-bundle-btn"
+                    onClick={() => void handleExportPresetBundle()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold cursor-pointer"
+                    title={summarizeExportPresetSettings(exportSettings)}
+                  >
+                    <Package className="w-3.5 h-3.5" />
+                    <span>Export Selected Bundle</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  data-testid="ecad-format-kicad"
-                  onClick={() => setExportFormat('kicad')}
-                  className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
-                    exportFormat === 'kicad'
-                      ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
-                      : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-bold">
-                    <span>KiCad 8 / 9 Schematic</span>
-                    <span className="font-mono text-[10px]">.kicad_sch</span>
-                  </div>
-                  <div className="text-[10.5px] opacity-80 mt-0.5">
-                    Full 2D round-trip · Embedded lib_symbols, 2.54 mm grid, Y-flip &amp; T-junctions
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="ecad-format-spice"
-                  onClick={() => setExportFormat('spice')}
-                  className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
-                    exportFormat === 'spice'
-                      ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
-                      : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-bold">
-                    <span>Multisim / SPICE Netlist</span>
-                    <span className="font-mono text-[10px]">.cir</span>
-                  </div>
-                  <div className="text-[10.5px] opacity-80 mt-0.5">
-                    Universal SPICE3f5 netlist for NI Multisim, LTspice &amp; Proteus SPICE
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="ecad-format-edif"
-                  onClick={() => setExportFormat('edif')}
-                  className={`w-full text-left p-2.5 rounded-lg border transition-colors cursor-pointer ${
-                    exportFormat === 'edif'
-                      ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
-                      : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between font-bold">
-                    <span>Proteus EDIF 2.0.0</span>
-                    <span className="font-mono text-[10px]">.edf</span>
-                  </div>
-                  <div className="text-[10.5px] opacity-80 mt-0.5">
-                    OrCAD v9.2/v17.2 dialect · 100-mil grid, Union-Find nets &amp; PARTS_LIB
-                  </div>
-                </button>
-              </div>
-
-              {/* Format-specific export toggles */}
-              <div className="pt-2 border-t border-[var(--fs-border)] space-y-2">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Export Rules
-                </div>
-                {exportFormat === 'kicad' && (
-                  <label className="flex items-start gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includePwrFlags}
-                      onChange={(e) => setIncludePwrFlags(e.target.checked)}
-                      className="mt-0.5 accent-sky-600"
-                    />
-                    <span className="text-[11px] text-[var(--fs-text-2)]">
-                      Embed <span className="font-mono">power:PWR_FLAG</span> on +24V / GND rails for zero-warning KiCad ERC
-                    </span>
-                  </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--fs-text-3)]">
+                <span className="font-mono">
+                  Active config: <strong className="text-[var(--fs-text-1)]">{activePreset?.name ?? 'Custom'}</strong>
+                  {isPresetModified ? ' (Modified)' : ''} — {summarizeExportPresetSettings(exportSettings)}
+                </span>
+                {presetBanner && (
+                  <span
+                    data-testid="export-preset-feedback"
+                    className="font-medium text-[var(--fs-ok-text)]"
+                  >
+                    {presetBanner}
+                  </span>
                 )}
-                {exportFormat === 'spice' && (
-                  <label className="flex items-start gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={inductiveSolenoid}
-                      onChange={(e) => setInductiveSolenoid(e.target.checked)}
-                      className="mt-0.5 accent-sky-600"
-                    />
-                    <span className="text-[11px] text-[var(--fs-text-2)]">
-                      Export solenoid coils (Y1/Y2) as inductive <span className="font-mono">100mH + 120Ω</span> loads for flyback simulation
-                    </span>
-                  </label>
-                )}
-                {exportFormat === 'edif' && (
-                  <div className="text-[11px] text-[var(--fs-text-2)] leading-relaxed">
-                    Enforces 100-mil spacing (<span className="font-mono">scale 254e-6</span>),{' '}
-                    <span className="font-mono">&amp;</span> identifier escaping, and unified{' '}
-                    <span className="font-mono">VCC_24V</span> / <span className="font-mono">GND</span> nets.
-                  </div>
-                )}
-              </div>
-
-              {/* Tag Boundary Extraction Summary */}
-              <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Subgraph Extraction Summary
-                </div>
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2.5 font-mono text-[11px] space-y-1 tabular-nums">
-                  <div className="flex justify-between">
-                    <span className="text-[var(--fs-text-3)]">Electrical / PLC:</span>
-                    <span className="font-bold text-[var(--fs-ok-text)]">
-                      {kicadExport.symbolCount} parts
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-[var(--fs-text-3)]">Fluid Filtered:</span>
-                    <span className="text-[var(--fs-text-2)]">
-                      {kicadExport.filteredFluidCount} parts
-                    </span>
-                  </div>
-                  {exportFormat === 'kicad' && (
-                    <>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--fs-text-3)]">KiCad Wires:</span>
-                        <span>{kicadExport.wireSegmentCount} segs</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--fs-text-3)]">T-Junctions:</span>
-                        <span>{kicadExport.junctionCount} dots</span>
-                      </div>
-                    </>
-                  )}
-                  {exportFormat === 'spice' && (
-                    <>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--fs-text-3)]">SPICE Elements:</span>
-                        <span>{spiceExport.elementCount}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--fs-text-3)]">Merged Nets:</span>
-                        <span>{spiceExport.netCount}</span>
-                      </div>
-                    </>
-                  )}
-                  {exportFormat === 'edif' && (
-                    <>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--fs-text-3)]">EDIF Instances:</span>
-                        <span>{edifExport.instanceCount}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-[var(--fs-text-3)]">Disjoint Nets:</span>
-                        <span>{edifExport.netCount}</span>
-                      </div>
-                    </>
-                  )}
-                </div>
               </div>
             </div>
 
-            {/* Right code preview & download bar */}
-            <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <FileCode2 className="w-4 h-4 text-[var(--fs-accent-text)]" />
-                  <span className="font-mono font-bold">{activeExportFilename}</span>
-                  <span className="text-[11px] font-mono text-[var(--fs-text-3)]">
-                    ({(activeExportContent.length / 1024).toFixed(1)} KB)
-                  </span>
+            <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+              {/* Left format selector, preset settings & quick exports */}
+              <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3.5 text-xs">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mb-1.5">
+                    ECAD &amp; BOM Preview Format
+                  </div>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      data-testid="ecad-format-kicad"
+                      onClick={() => setExportFormat('kicad')}
+                      className={`w-full text-left p-2 rounded-lg border transition-colors cursor-pointer ${
+                        exportFormat === 'kicad'
+                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-bold">
+                        <span>KiCad 8 / 9 Schematic</span>
+                        <span className="font-mono text-[10px]">.kicad_sch</span>
+                      </div>
+                      <div className="text-[10.5px] opacity-80 mt-0.5">
+                        Full 2D symbols, wires, T-junctions &amp; net labels
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="ecad-format-kicad-pcb"
+                      onClick={() => setExportFormat('kicad_pcb')}
+                      className={`w-full text-left p-2 rounded-lg border transition-colors cursor-pointer ${
+                        exportFormat === 'kicad_pcb'
+                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-bold">
+                        <span>KiCad 8 / 9 PCB Board</span>
+                        <span className="font-mono text-[10px]">.kicad_pcb</span>
+                      </div>
+                      <div className="text-[10.5px] opacity-80 mt-0.5">
+                        2-layer footprints, copper traces, pads &amp; vias
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="ecad-format-spice"
+                      onClick={() => setExportFormat('spice')}
+                      className={`w-full text-left p-2 rounded-lg border transition-colors cursor-pointer ${
+                        exportFormat === 'spice'
+                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-bold">
+                        <span>Multisim / SPICE Netlist</span>
+                        <span className="font-mono text-[10px]">.cir</span>
+                      </div>
+                      <div className="text-[10.5px] opacity-80 mt-0.5">
+                        SPICE3f5 netlist for Multisim, LTspice &amp; Proteus
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="ecad-format-edif"
+                      onClick={() => setExportFormat('edif')}
+                      className={`w-full text-left p-2 rounded-lg border transition-colors cursor-pointer ${
+                        exportFormat === 'edif'
+                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-bold">
+                        <span>Proteus EDIF 2.0.0</span>
+                        <span className="font-mono text-[10px]">.edf</span>
+                      </div>
+                      <div className="text-[10.5px] opacity-80 mt-0.5">
+                        OrCAD EDIF 2.0 dialect with Union-Find nets
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="ecad-format-bom"
+                      onClick={() => setExportFormat('bom')}
+                      className={`w-full text-left p-2 rounded-lg border transition-colors cursor-pointer ${
+                        exportFormat === 'bom'
+                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between font-bold">
+                        <span>Parts List / BOM</span>
+                        <span className="font-mono text-[10px]">.{exportSettings.bomFormat}</span>
+                      </div>
+                      <div className="text-[10.5px] opacity-80 mt-0.5">
+                        Itemized bill of materials ({components.length} parts)
+                      </div>
+                    </button>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="ecad-copy-export-btn"
-                    onClick={handleCopy}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-xs font-semibold cursor-pointer"
-                  >
-                    {copied ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
+
+                {/* Preset Settings & Rules */}
+                <div className="pt-2 border-t border-[var(--fs-border)] space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
+                    Preset Configuration
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exportSettings.includeSchematic}
+                        onChange={(e) => updateSetting('includeSchematic', e.target.checked)}
+                        className="accent-sky-600"
+                      />
+                      <span>Schematic</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exportSettings.includeBom}
+                        onChange={(e) => updateSetting('includeBom', e.target.checked)}
+                        className="accent-sky-600"
+                      />
+                      <span>BOM / Parts</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exportSettings.includeNetlist}
+                        onChange={(e) => updateSetting('includeNetlist', e.target.checked)}
+                        className="accent-sky-600"
+                      />
+                      <span>SPICE / EDIF</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exportSettings.includePcbCam}
+                        onChange={(e) => updateSetting('includePcbCam', e.target.checked)}
+                        className="accent-sky-600"
+                      />
+                      <span>KiCad PCB</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1.5 pt-1">
+                    <label className="block space-y-0.5">
+                      <span className="text-[10.5px] text-[var(--fs-text-3)]">PNG Quality</span>
+                      <select
+                        data-testid="export-setting-png-scale"
+                        value={exportSettings.pngScale}
+                        onChange={(e) =>
+                          updateSetting('pngScale', e.target.value as ExportPngScaleId)
+                        }
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-1 text-[11px]"
+                      >
+                        <option value="standard_1x">1× Compact</option>
+                        <option value="web_2x">2× Web-Friendly</option>
+                        <option value="print_4x">4× Print-HighRes</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-0.5">
+                      <span className="text-[10.5px] text-[var(--fs-text-3)]">Background</span>
+                      <select
+                        data-testid="export-setting-png-bg"
+                        value={exportSettings.pngBackground}
+                        onChange={(e) =>
+                          updateSetting('pngBackground', e.target.value as ExportBackgroundId)
+                        }
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-1 text-[11px]"
+                      >
+                        <option value="paper">Paper (#F8FAFC)</option>
+                        <option value="white">Pure White</option>
+                        <option value="dark">Dark Slate</option>
+                        <option value="transparent">Transparent</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-[var(--fs-text-2)]">BOM Format</span>
+                    <select
+                      data-testid="export-setting-bom-format"
+                      value={exportSettings.bomFormat}
+                      onChange={(e) =>
+                        updateSetting('bomFormat', e.target.value as ExportBomFormatId)
+                      }
+                      className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[11px]"
+                    >
+                      <option value="csv">Spreadsheet (.csv)</option>
+                      <option value="json">Structured (.json)</option>
+                    </select>
+                  </label>
+
+                  <div className="space-y-1.5 pt-1">
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exportSettings.kicadIncludePwrFlags}
+                        onChange={(e) => updateSetting('kicadIncludePwrFlags', e.target.checked)}
+                        className="mt-0.5 accent-sky-600"
+                      />
+                      <span className="text-[11px] text-[var(--fs-text-2)]">
+                        Embed KiCad <span className="font-mono">PWR_FLAG</span> on power rails
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exportSettings.spiceInductiveSolenoid}
+                        onChange={(e) =>
+                          updateSetting('spiceInductiveSolenoid', e.target.checked)
+                        }
+                        className="mt-0.5 accent-sky-600"
+                      />
+                      <span className="text-[11px] text-[var(--fs-text-2)]">
+                        Inductive SPICE coils (<span className="font-mono">100mH + 120Ω</span>)
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={exportSettings.excludeFluidParts}
+                        onChange={(e) => updateSetting('excludeFluidParts', e.target.checked)}
+                        className="mt-0.5 accent-sky-600"
+                      />
+                      <span className="text-[11px] text-[var(--fs-text-2)]">
+                        Filter non-electrical fluid parts from PCB
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Simple 1-Click Quick Exports */}
+                <div
+                  data-testid="quick-export-buttons"
+                  className="pt-2 border-t border-[var(--fs-border)] space-y-1.5"
+                >
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
+                    1-Click File &amp; Image Exports
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {onExportSvg && (
+                      <button
+                        type="button"
+                        data-testid="quick-export-svg-btn"
+                        onClick={onExportSvg}
+                        className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-sky-400" />
+                        <span>SVG</span>
+                      </button>
                     )}
-                    <span>{copied ? 'Copied' : 'Copy Source'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="ecad-download-export-btn"
-                    onClick={handleDownload}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download {activeExportFilename}</span>
-                  </button>
+                    {onExportPng && (
+                      <button
+                        type="button"
+                        data-testid="quick-export-png-btn"
+                        onClick={() => void onExportPng(getPngExportOptionsForPreset(exportSettings))}
+                        className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                      >
+                        <ImageDown className="w-3 h-3 text-emerald-400" />
+                        <span>
+                          PNG ({exportSettings.pngScale === 'print_4x' ? '4×' : exportSettings.pngScale === 'web_2x' ? '2×' : '1×'})
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="quick-export-bom-btn"
+                      onClick={handleDownloadBom}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                    >
+                      <ClipboardList className="w-3 h-3 text-amber-400" />
+                      <span>BOM .{exportSettings.bomFormat}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="quick-export-gerber-btn"
+                      onClick={handleDownloadGerberBundle}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                    >
+                      <Layers className="w-3 h-3 text-emerald-500" />
+                      <span>Gerber CAM</span>
+                    </button>
+                    {onExportCt && (
+                      <button
+                        type="button"
+                        data-testid="quick-export-ct-btn"
+                        onClick={onExportCt}
+                        className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-[var(--fs-accent-text)]" />
+                        <span>Circuit .ct</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="quick-export-json-btn"
+                      onClick={handleDownloadCircuitJson}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                    >
+                      <FileCode2 className="w-3 h-3 text-[var(--fs-text-2)]" />
+                      <span>JSON</span>
+                    </button>
+                    {onExportPrj && (
+                      <button
+                        type="button"
+                        data-testid="quick-export-prj-btn"
+                        onClick={onExportPrj}
+                        className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                      >
+                        <Package className="w-3 h-3 text-violet-400" />
+                        <span>Project .prj</span>
+                      </button>
+                    )}
+                    {onExportLogs && (
+                      <button
+                        type="button"
+                        data-testid="quick-export-logs-btn"
+                        onClick={onExportLogs}
+                        className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                      >
+                        <Download className="w-3 h-3 text-[var(--fs-text-3)]" />
+                        <span>Sim Logs</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              {kicadExport.symbolCount === 0 && (
-                <div className="rounded-lg border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] p-3 text-xs text-[var(--fs-warn-text)] flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>
-                    The current canvas contains only hydraulic/pneumatic symbols ({kicadExport.filteredFluidCount} fluid parts filtered). Add electrical components (24V rail, switches, relays, solenoids, PLC 8I/8O, resistors, or transistors) to populate the ECAD schematic export.
-                  </span>
+              {/* Right code preview & download bar */}
+              <div className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <FileCode2 className="w-4 h-4 text-[var(--fs-accent-text)]" />
+                    <span className="font-mono font-bold">{activeExportFilename}</span>
+                    <span className="text-[11px] font-mono text-[var(--fs-text-3)]">
+                      ({(activeExportContent.length / 1024).toFixed(1)} KB · {kicadExport.symbolCount} elec / {kicadExport.filteredFluidCount} fluid)
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="ecad-copy-export-btn"
+                      onClick={handleCopy}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-xs font-semibold cursor-pointer"
+                    >
+                      {copied ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copied ? 'Copied' : 'Copy Source'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="ecad-download-export-btn"
+                      onClick={handleDownload}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download {activeExportFilename}</span>
+                    </button>
+                  </div>
                 </div>
-              )}
 
-              <pre
-                data-testid="ecad-export-preview"
-                className="flex-1 min-h-0 overflow-auto rounded-lg border border-[var(--fs-border-strong)] bg-[#070c15] p-3 font-mono text-[11px] leading-relaxed text-sky-100 select-text"
-              >
-                {activeExportContent}
-              </pre>
+                {kicadExport.symbolCount === 0 && exportFormat !== 'bom' && (
+                  <div className="rounded-lg border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] p-3 text-xs text-[var(--fs-warn-text)] flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      The current canvas contains only hydraulic/pneumatic symbols ({kicadExport.filteredFluidCount} fluid parts filtered). Use SVG, PNG, BOM, or .ct exports above, or add electrical parts for ECAD files.
+                    </span>
+                  </div>
+                )}
+
+                <pre
+                  data-testid="ecad-export-preview"
+                  className="flex-1 min-h-0 overflow-auto rounded-lg border border-[var(--fs-border-strong)] bg-[#070c15] p-3 font-mono text-[11px] leading-relaxed text-sky-100 select-text"
+                >
+                  {activeExportContent}
+                </pre>
+              </div>
             </div>
           </div>
         )}
@@ -570,7 +1230,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".kicad_sch,.cir,.net,.txt,.edf,.edif,.sp"
+                  accept=".kicad_sch,.kicad_pcb,.cir,.net,.spice,.txt,.edf,.edif,.sp,.ct,.json,.fct"
                   onChange={handleFileChange}
                   className="hidden"
                 />
@@ -581,8 +1241,22 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--fs-accent)] hover:opacity-90 text-white font-semibold cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
-                  <span>Open .kicad_sch / .cir / .edf File</span>
+                  <span>Open .kicad_sch / .kicad_pcb / .cir / .edf / .ct</span>
                 </button>
+                {onOpenCadModal && (
+                  <button
+                    type="button"
+                    data-testid="ecad-open-cad-import-btn"
+                    onClick={() => {
+                      onClose();
+                      onOpenCadModal();
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] font-medium cursor-pointer"
+                  >
+                    <FileBox className="w-3.5 h-3.5 text-[var(--fs-ok-text)]" />
+                    <span>Import 3D CAD (.STEP / .STL)...</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="ecad-load-sample-kicad"
@@ -592,7 +1266,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   }}
                   className="px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] font-medium cursor-pointer"
                 >
-                  Load Sample KiCad
+                  Sample KiCad
                 </button>
                 <button
                   type="button"
@@ -603,7 +1277,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   }}
                   className="px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] font-medium cursor-pointer"
                 >
-                  Load Sample Multisim SPICE
+                  Sample SPICE
                 </button>
                 <button
                   type="button"
@@ -614,7 +1288,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   }}
                   className="px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] font-medium cursor-pointer"
                 >
-                  Test EDIF 2.0 Round-Trip
+                  Test EDIF 2.0
                 </button>
               </div>
 
@@ -636,13 +1310,35 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   </span>
                 </button>
               )}
+
+              {parsedImport?.pcbLayout && onImportKiCadPcb && (
+                <button
+                  type="button"
+                  data-testid="ecad-commit-pcb-btn"
+                  onClick={() => {
+                    if (!parsedImport.pcbLayout) return;
+                    onImportKiCadPcb(
+                      parsedImport.pcbLayout,
+                      parsedImport.boardTitle,
+                      parsedImport.formatLabel
+                    );
+                    onClose();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>
+                    Open PCB ({parsedImport.componentCount} Footprints, {parsedImport.connectionCount} Traces)
+                  </span>
+                </button>
+              )}
             </div>
 
             <textarea
               data-testid="ecad-import-textarea"
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
-              placeholder="Paste KiCad (.kicad_sch), Multisim/LTspice SPICE netlist (.cir), or Proteus EDIF 2.0 (.edf) content here, or click Open File above..."
+              placeholder="Paste KiCad (.kicad_sch or .kicad_pcb), SPICE netlist (.cir), Proteus EDIF 2.0 (.edf), or Circuit JSON (.ct/.json) content here, or click Open File above..."
               className="flex-1 min-h-[240px] w-full rounded-lg border border-[var(--fs-border-strong)] bg-[#070c15] p-3 font-mono text-[11px] text-emerald-100 focus:outline-none focus:border-[var(--fs-accent)]"
             />
 
@@ -669,7 +1365,9 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   </span>
                   {!parsedImport.error && (
                     <span className="font-mono text-[11px]">
-                      {parsedImport.componentCount} Components · {parsedImport.connectionCount} Wires
+                      {parsedImport.pcbLayout
+                        ? `${parsedImport.componentCount} Footprints · ${parsedImport.connectionCount} Copper Traces · ${parsedImport.viaCount} Vias`
+                        : `${parsedImport.componentCount} Components · ${parsedImport.connectionCount} Wires`}
                     </span>
                   )}
                 </div>
@@ -706,12 +1404,12 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                 <tbody className="divide-y divide-[var(--fs-border)]">
                   <tr>
                     <td className="py-2 px-3 font-bold">KiCad 6–9</td>
-                    <td className="py-2 px-3 font-mono">.kicad_sch</td>
+                    <td className="py-2 px-3 font-mono">.kicad_sch / .kicad_pcb</td>
                     <td className="py-2 px-3 text-[var(--fs-ok-text)] font-semibold">
-                      Full 2D Layout + Wires
+                      Full 2D Layout + PCB Viewer
                     </td>
                     <td className="py-2 px-3 text-[var(--fs-ok-text)] font-semibold">
-                      Full Valid .kicad_sch
+                      Valid .kicad_sch &amp; .kicad_pcb
                     </td>
                     <td className="py-2 px-3 text-[var(--fs-text-2)]">
                       Self-contained <span className="font-mono">lib_symbols</span>, Y-flip, 2.54 mm grid, T-junctions &amp; <span className="font-mono">PWR_FLAG</span>
