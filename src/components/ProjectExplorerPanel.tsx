@@ -40,6 +40,8 @@ interface ProjectExplorerPanelProps {
   onOpenCadModal: () => void;
   onImportFiles: (files: FileList | File[], targetFolderId?: string | null) => void;
   onExportPrj: () => void;
+  onDownloadCircuit?: (nodeId: string) => void;
+  onDownloadCad?: (nodeId: string) => void;
   onRenameProject: (name: string) => void;
   onResetWorkspace: () => void;
 }
@@ -82,6 +84,8 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
   onOpenCadModal,
   onImportFiles,
   onExportPrj,
+  onDownloadCircuit,
+  onDownloadCad,
   onRenameProject,
   onResetWorkspace,
 }) => {
@@ -278,6 +282,28 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
                   className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-accent-text)] hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
                 >
                   <FilePlus2 className="w-3 h-3" />
+                </button>
+              )}
+              {node.kind === 'circuit' && onDownloadCircuit && (
+                <button
+                  type="button"
+                  data-testid={`explorer-download-circuit-${node.id}`}
+                  title={`Download ${node.name}`}
+                  onClick={() => onDownloadCircuit(node.id)}
+                  className="p-1 rounded text-[var(--fs-text-3)] hover:text-emerald-400 hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                </button>
+              )}
+              {node.kind === 'cad' && onDownloadCad && (
+                <button
+                  type="button"
+                  data-testid={`explorer-download-cad-${node.id}`}
+                  title={`Download ${node.name} as .glb`}
+                  onClick={() => onDownloadCad(node.id)}
+                  className="p-1 rounded text-[var(--fs-text-3)] hover:text-emerald-400 hover:bg-[var(--fs-elevated-hover)] cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
                 </button>
               )}
               <button

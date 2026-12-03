@@ -149,7 +149,7 @@ export function createFluidsimMcpServer(): McpServer {
 
   server.tool(
     'run_validation_suite',
-    'Run the built-in RoboSim Validation Lab reference benchmark suite.',
+    'Run the built-in MechaSim Validation Lab reference benchmark suite.',
     {},
     async () => ({
       content: [{ type: 'text', text: JSON.stringify(runReferenceValidationSuite(), null, 2) }],

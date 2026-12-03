@@ -1989,7 +1989,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'D6', offset: 0.86 },
       { side: 'bottom', label: 'D7', offset: 0.94 },
     ],
-    defaults: { line1: 'RoboSim', line2: 'Ready 5.0V', backlight_color: 'green', auto_power: true },
+    defaults: { line1: 'MechaSim', line2: 'Ready 5.0V', backlight_color: 'green', auto_power: true },
     defaultSize: [176, 96],
     meta: {
       spec: 'HD44780 4-Bit Bus · 16×2 Backlit',

@@ -440,7 +440,7 @@ export function exportCircuitToEdif(
   const pxPer100Mil = options.pxPer100Mil ?? 20;
   const graph = extractUnifiedEcadGraph(circuit);
   const now = new Date();
-  const designName = toEdifName(graph.title || 'RoboSim_Design');
+  const designName = toEdifName(graph.title || 'MechaSim_Design');
 
   // Convert 2D canvas coordinates (Y-DOWN) -> EDIF schematic coordinates (Y-UP, 10-unit grid)
   const canvasToEdif = (x: number, y: number) => ({
@@ -583,7 +583,7 @@ export function exportCircuitToEdif(
   (status
     (written
       (timeStamp ${now.getUTCFullYear()} ${now.getUTCMonth() + 1} ${now.getUTCDate()} ${now.getUTCHours()} ${now.getUTCMinutes()} ${now.getUTCSeconds()})
-      (program "RoboSim FluidSim Studio" (version "1.0"))
+      (program "MechaSim" (version "1.0"))
     )
   )
   (library PARTS_LIB
@@ -615,7 +615,7 @@ ${netBlocks.join('\n')}
 )
 `;
 
-  const safeFile = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Proteus';
+  const safeFile = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Proteus';
   return {
     content,
     filename: `${safeFile}.edf`,

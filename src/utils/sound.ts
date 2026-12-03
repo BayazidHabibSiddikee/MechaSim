@@ -199,7 +199,7 @@ export function detectElectricalFailureEvents(
 }
 
 /**
- * Procedural Web Audio synthesizer for RoboSim:
+ * Procedural Web Audio synthesizer for MechaSim:
  * - Zero external audio files (100% synthesized, zero 404s)
  * - Domain-aware musical cues for component placement, hose/wire connection, actuation, and 3D collisions
  * - Live continuous working soundscape (pump hum, fluid flow/cylinder stroke, relief hiss, relay clicks)

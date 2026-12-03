@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "FluidSim Studio",
+  "productName": "MechaSim",
   "version": "1.0.0",
   "identifier": "io.github.bayazidhabibsiddikee.fluidsim",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "FluidSim Studio — Mechatronics & Circuit Digital Twin",
+        "title": "MechaSim — From Simulation To Creation",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
@@ -35,7 +35,7 @@
     ],
     "category": "Education",
     "shortDescription": "Cross-platform hydraulic, pneumatic, electrical, MCU & 3D simulator",
-    "longDescription": "FluidSim Studio unifies ISO 1219 hydraulic and pneumatic simulation, electrical circuits, IEC 61131-3 PLC ladder logic, Arduino/ESP32/STM32 firmware execution, and a live 3D Digital Twin across Linux, Windows, and macOS.",
+    "longDescription": "MechaSim — From Simulation To Creation unifies ISO 1219 hydraulic and pneumatic simulation, electrical circuits, IEC 61131-3 PLC ladder logic, Arduino/ESP32/STM32 firmware execution, and a live 3D Digital Twin across Linux, Windows, and macOS.",
     "linux": {
       "deb": {
         "depends": []

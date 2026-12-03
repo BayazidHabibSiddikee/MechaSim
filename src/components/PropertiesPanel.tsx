@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   Cpu,
+  Download,
   Eye,
   EyeOff,
   FileBox,
@@ -20,6 +21,15 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  downloadExported3DModel,
+  exportCadModelTo3DModel,
+} from '../utils/export3dModel';
+import {
+  PreExportValidationReport,
+  validateCircuitConnectivityForExport,
+} from '../utils/exportValidation';
+import { PreExportValidationModal } from './PreExportValidationModal';
 import {
   CircuitComponent,
   CircuitConnection,
@@ -148,6 +158,7 @@ interface PropertiesPanelProps {
   onDelete: () => void;
   onUpdateCadModel?: (cadId: string, updater: (m: ImportedCadModel) => ImportedCadModel) => void;
   onDeleteCadModel?: (cadId: string) => void;
+  onExportCadModel?: (cadId: string, format: 'glb' | 'stl') => void | Promise<void>;
   onUpdateConnectionColor?: (connId: string, color: string | undefined, coalesce?: boolean) => void;
   onUpdateConnectionsColor?: (connIds: string[], color: string | undefined, coalesce?: boolean) => void;
   onUpdateConnectionZIndex?: (
@@ -196,6 +207,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   onDelete,
   onUpdateCadModel,
   onDeleteCadModel,
+  onExportCadModel,
   onUpdateConnectionColor,
   onUpdateConnectionsColor,
   onUpdateConnectionZIndex,
@@ -213,6 +225,11 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   const [bulkCompareIdA, setBulkCompareIdA] = useState<string | null>(null);
   const [bulkCompareIdB, setBulkCompareIdB] = useState<string | null>(null);
   const [singleCompareTargetId, setSingleCompareTargetId] = useState<string | null>(null);
+  const [pendingCadExport, setPendingCadExport] = useState<{
+    model: ImportedCadModel;
+    format: 'glb' | 'stl';
+    report: PreExportValidationReport;
+  } | null>(null);
   const snapshotSvgRef = useRef<SVGSVGElement | null>(null);
 
   useEffect(() => {
@@ -411,6 +428,61 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               </div>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                title="Download CAD model as .glb"
+                onClick={() => {
+                  if (onExportCadModel) {
+                    void onExportCadModel(selectedCadModel.id, 'glb');
+                    return;
+                  }
+                  const report = validateCircuitConnectivityForExport({
+                    components: [],
+                    connections: [],
+                    cadModels: [selectedCadModel],
+                    targetKind: 'cad_model',
+                    targetLabel: `CAD 3D Model (.glb)`,
+                  });
+                  if (report.hasIssues) {
+                    setPendingCadExport({ model: selectedCadModel, format: 'glb', report });
+                    return;
+                  }
+                  void exportCadModelTo3DModel(selectedCadModel, 'glb').then(
+                    downloadExported3DModel
+                  );
+                }}
+                className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-[var(--fs-elevated)] text-emerald-400 hover:bg-[var(--fs-elevated-hover)] text-[10px] font-mono font-semibold cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                <span>.glb</span>
+              </button>
+              <button
+                type="button"
+                title="Download CAD model as .stl"
+                onClick={() => {
+                  if (onExportCadModel) {
+                    void onExportCadModel(selectedCadModel.id, 'stl');
+                    return;
+                  }
+                  const report = validateCircuitConnectivityForExport({
+                    components: [],
+                    connections: [],
+                    cadModels: [selectedCadModel],
+                    targetKind: 'cad_model',
+                    targetLabel: `CAD 3D Model (.stl)`,
+                  });
+                  if (report.hasIssues) {
+                    setPendingCadExport({ model: selectedCadModel, format: 'stl', report });
+                    return;
+                  }
+                  void exportCadModelTo3DModel(selectedCadModel, 'stl').then(
+                    downloadExported3DModel
+                  );
+                }}
+                className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-[var(--fs-elevated)] text-sky-400 hover:bg-[var(--fs-elevated-hover)] text-[10px] font-mono font-semibold cursor-pointer"
+              >
+                <span>.stl</span>
+              </button>
               <button
                 type="button"
                 title={selectedCadModel.visible ? 'Hide in 3D' : 'Show in 3D'}
@@ -641,6 +713,18 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             )}
           </div>
         </CollapsibleSection>
+        <PreExportValidationModal
+          open={Boolean(pendingCadExport)}
+          report={pendingCadExport?.report ?? null}
+          onCancel={() => setPendingCadExport(null)}
+          onExportAnyway={async () => {
+            if (!pendingCadExport) return;
+            const { model, format } = pendingCadExport;
+            setPendingCadExport(null);
+            const artifact = await exportCadModelTo3DModel(model, format);
+            downloadExported3DModel(artifact);
+          }}
+        />
       </div>
     );
   }
@@ -3910,7 +3994,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <input
                 type="text"
                 maxLength={16}
-                value={String(props.line1 ?? 'RoboSim')}
+                value={String(props.line1 ?? 'MechaSim')}
                 onChange={(e) => onUpdateProperty(component.id, 'line1', e.target.value)}
                 className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               />

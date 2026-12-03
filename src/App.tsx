@@ -135,6 +135,19 @@ import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
 import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
 import { PngExportOptions, exportSvgElementToPng } from './utils/exportPng';
+import { sanitizeDownloadFilename, triggerTextDownload } from './utils/download';
+import {
+  Model3DExportFormat,
+  downloadExported3DModel,
+  exportCadModelTo3DModel,
+  exportCircuitAssemblyTo3DModel,
+} from './utils/export3dModel';
+import {
+  ExportTargetKind,
+  PreExportValidationReport,
+  validateCircuitConnectivityForExport,
+} from './utils/exportValidation';
+import { PreExportValidationModal } from './components/PreExportValidationModal';
 import type { PcbLayoutResult } from './engine/ultiboardPcbEngine';
 
 function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
@@ -189,7 +202,7 @@ export function App() {
       timestamp: Date.now() - 2000,
       level: 'status',
       category: 'system',
-      message: 'RoboSim simulation engine initialized successfully.',
+      message: 'MechaSim simulation engine initialized successfully.',
     },
     {
       id: 'init-2',
@@ -222,7 +235,7 @@ export function App() {
   }, []);
 
   const handleExportLogs = useCallback(() => {
-    const header = `# RoboSim Simulation Logs (${new Date().toISOString()})`;
+    const header = `# MechaSim Simulation Logs (${new Date().toISOString()})`;
     const body =
       simLogs.length > 0
         ? simLogs
@@ -232,16 +245,8 @@ export function App() {
             )
             .join('\n')
         : '[INFO] No simulation log events recorded yet.';
-    const blob = new Blob([`${header}\n${body}\n`], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    const filename = `robosim-simulation-logs-${new Date().toISOString().slice(0, 10)}.txt`;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const filename = `mechasim-simulation-logs-${new Date().toISOString().slice(0, 10)}.txt`;
+    triggerTextDownload(`${header}\n${body}\n`, filename, 'text/plain;charset=utf-8');
     soundFX.toggle();
     setStatusMsg(`Exported simulation logs: ${filename}`);
   }, [simLogs]);
@@ -274,6 +279,11 @@ export function App() {
   } | null>(null);
   const [ecadBridgeOpen, setEcadBridgeOpen] = useState(false);
   const [ecadBridgeTab, setEcadBridgeTab] = useState<EcadInteropTab>('export');
+  const [pendingPreExport, setPendingPreExport] = useState<{
+    report: PreExportValidationReport;
+    proceed: () => void | Promise<void>;
+  } | null>(null);
+  const [preExportBusy, setPreExportBusy] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
@@ -1031,7 +1041,37 @@ export function App() {
     soundFX.place();
   };
 
-  const handleSaveJSON = useCallback(() => {
+  const requestExportWithValidation = useCallback(
+    (
+      targetKind: ExportTargetKind,
+      targetLabel: string,
+      proceed: () => void | Promise<void>,
+      overrideData?: {
+        components?: CircuitComponent[];
+        connections?: CircuitConnection[];
+        cadModels?: ImportedCadModel[];
+      }
+    ) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const report = validateCircuitConnectivityForExport({
+        components: overrideData?.components ?? curComps,
+        connections: overrideData?.connections ?? curConns,
+        cadModels: overrideData?.cadModels ?? fs.cadModels,
+        targetKind,
+        targetLabel,
+      });
+      if (report.hasIssues) {
+        soundFX.error();
+        setPendingPreExport({ report, proceed });
+        setStatusMsg(report.summary);
+        return;
+      }
+      void proceed();
+    },
+    [fs.cadModels, presentRef]
+  );
+
+  const performSaveCtDirect = useCallback(() => {
     const { components: curComps, connections: curConns } = presentRef.current;
     const payload: CircuitData = {
       name: circuitName,
@@ -1045,6 +1085,22 @@ export function App() {
     }
     soundFX.place();
   }, [circuitName, simMode, presentRef, fs, settings.fileSettings.autoBackupOnSave, settings.enabledAddons.project_snapshots]);
+
+  const handleSaveJSON = useCallback(() => {
+    requestExportWithValidation(
+      'circuit_file',
+      sanitizeDownloadFilename(circuitName || 'circuit', 'ct', 'circuit'),
+      performSaveCtDirect
+    );
+  }, [circuitName, performSaveCtDirect, requestExportWithValidation]);
+
+  const handleDownloadProjectPrj = useCallback(() => {
+    requestExportWithValidation(
+      'project_bundle',
+      sanitizeDownloadFilename(fs.project.name || circuitName || 'project', 'prj', 'project'),
+      fs.downloadProjectPrj
+    );
+  }, [circuitName, fs.downloadProjectPrj, fs.project.name, requestExportWithValidation]);
 
   const handleSaveToDiskHandle = useCallback(() => {
     const { components: curComps, connections: curConns } = presentRef.current;
@@ -1310,24 +1366,31 @@ export function App() {
     [fs, selectSingleComp, handleSwitchViewMode]
   );
 
-  const handleExportSVG = useCallback(() => {
+  const performExportSvgDirect = useCallback(() => {
     if (!settings.enabledAddons.telemetry_data_export) {
       setStatusMsg('Enable "Telemetry CSV & Vector SVG Exporter" in Add-ons Manager to export SVG.');
       return;
     }
     if (!svgRef.current) return;
     const raw = new XMLSerializer().serializeToString(svgRef.current);
-    const blob = new Blob([raw], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${circuitName.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'circuit'}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatusMsg(`Exported ${a.download}`);
+    const filename = sanitizeDownloadFilename(circuitName || 'circuit', 'svg', 'circuit');
+    triggerTextDownload(raw, filename, 'image/svg+xml;charset=utf-8');
+    setStatusMsg(`Exported ${filename}`);
   }, [circuitName, settings.enabledAddons.telemetry_data_export]);
 
-  const handleExportPng = useCallback(
+  const handleExportSVG = useCallback(() => {
+    if (!settings.enabledAddons.telemetry_data_export) {
+      setStatusMsg('Enable "Telemetry CSV & Vector SVG Exporter" in Add-ons Manager to export SVG.');
+      return;
+    }
+    requestExportWithValidation(
+      'circuit_file',
+      sanitizeDownloadFilename(circuitName || 'circuit', 'svg', 'circuit'),
+      performExportSvgDirect
+    );
+  }, [circuitName, performExportSvgDirect, requestExportWithValidation, settings.enabledAddons.telemetry_data_export]);
+
+  const performExportPngDirect = useCallback(
     async (options?: PngExportOptions) => {
       if (!svgRef.current) return;
       try {
@@ -1345,6 +1408,135 @@ export function App() {
       }
     },
     [appendSimLog, circuitName]
+  );
+
+  const handleExportPng = useCallback(
+    async (options?: PngExportOptions) => {
+      if (!svgRef.current) return;
+      requestExportWithValidation(
+        'circuit_file',
+        sanitizeDownloadFilename(circuitName || 'circuit', 'png', 'circuit'),
+        () => performExportPngDirect(options)
+      );
+    },
+    [circuitName, performExportPngDirect, requestExportWithValidation]
+  );
+
+  const handleDownloadCircuitJson = useCallback(() => {
+    const filename = sanitizeDownloadFilename(circuitName || 'circuit', 'json', 'circuit');
+    requestExportWithValidation('circuit_file', filename, () => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const payload: CircuitData = {
+        name: circuitName,
+        mode: simMode,
+        components: curComps,
+        connections: curConns,
+      };
+      triggerTextDownload(JSON.stringify(payload, null, 2), filename, 'application/json;charset=utf-8');
+      soundFX.place();
+      setStatusMsg(`Downloaded circuit JSON: ${filename}`);
+    });
+  }, [circuitName, simMode, presentRef, requestExportWithValidation]);
+
+  const handleDownloadCircuitNode = useCallback(
+    (nodeId: string) => {
+      const node = fs.project.nodes[nodeId];
+      if (!node || node.kind !== 'circuit') return;
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const isActive = nodeId === fs.project.activeTabId;
+      const targetCircuit: CircuitData = isActive
+        ? {
+            name: circuitName,
+            mode: simMode,
+            components: curComps,
+            connections: curConns,
+          }
+        : (node.circuitData ?? { name: node.name, mode: simMode, components: [], connections: [] });
+
+      requestExportWithValidation(
+        'circuit_file',
+        node.name || `${circuitName || 'circuit'}.ct`,
+        () => {
+          fs.downloadCircuitNode(nodeId, targetCircuit);
+          soundFX.place();
+        },
+        {
+          components: targetCircuit.components,
+          connections: targetCircuit.connections,
+          cadModels: [],
+        }
+      );
+    },
+    [circuitName, simMode, presentRef, fs, requestExportWithValidation]
+  );
+
+  const handleDownloadCadNode = useCallback(
+    async (cadId: string, format: Model3DExportFormat = 'glb') => {
+      const target = fs.cadModels.find((m) => m.id === cadId);
+      if (!target) return;
+      requestExportWithValidation(
+        'cad_model',
+        sanitizeDownloadFilename(target.name || 'cad_model', format, 'cad_model'),
+        async () => {
+          try {
+            const artifact = await exportCadModelTo3DModel(target, format);
+            downloadExported3DModel(artifact);
+            soundFX.place();
+            setStatusMsg(
+              `Exported 3D CAD ${format.toUpperCase()}: ${artifact.filename} (${artifact.meshCount} meshes)`
+            );
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : 'Failed to export CAD 3D model.';
+            setStatusMsg(msg);
+            appendSimLog('error', 'system', `CAD 3D export failed: ${msg}`);
+          }
+        },
+        {
+          components: [],
+          connections: [],
+          cadModels: [target],
+        }
+      );
+    },
+    [appendSimLog, fs.cadModels, requestExportWithValidation]
+  );
+
+  const performExport3DModelDirect = useCallback(
+    async (format: Model3DExportFormat = 'glb') => {
+      try {
+        const { components: curComps, connections: curConns } = presentRef.current;
+        const artifact = await exportCircuitAssemblyTo3DModel(
+          {
+            components: curComps,
+            connections: curConns,
+            cadModels: fs.cadModels,
+            circuitName: circuitName || 'MechaSim_Assembly',
+          },
+          format
+        );
+        downloadExported3DModel(artifact);
+        soundFX.place();
+        const msg = `Exported 3D ${format.toUpperCase()} (${artifact.filename} · ${artifact.meshCount} meshes)`;
+        setStatusMsg(msg);
+        appendSimLog('status', 'system', msg);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `Failed to export 3D .${format} model.`;
+        setStatusMsg(msg);
+        appendSimLog('error', 'system', `3D export failed: ${msg}`);
+      }
+    },
+    [appendSimLog, circuitName, fs.cadModels, presentRef]
+  );
+
+  const handleExport3DModel = useCallback(
+    async (format: Model3DExportFormat = 'glb') => {
+      requestExportWithValidation(
+        '3d_assembly',
+        sanitizeDownloadFilename(circuitName || 'MechaSim_Assembly', format, 'mechasim_3d_assembly'),
+        () => performExport3DModelDirect(format)
+      );
+    },
+    [circuitName, performExport3DModelDirect, requestExportWithValidation]
   );
 
   const handleImportEcadCircuit = useCallback(
@@ -1555,10 +1747,10 @@ export function App() {
           <RoboSimLogoIcon className="w-7 h-7 shrink-0 rounded-md shadow-sm" size={28} />
           <div className="flex flex-col leading-none shrink-0">
             <span className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] whitespace-nowrap">
-              RoboSim
+              MechaSim
             </span>
             <span className="text-[10px] font-medium tracking-wide text-[var(--fs-text-3)] whitespace-nowrap mt-0.5">
-              From Simulation to Creation
+              From Simulation To Creation
             </span>
           </div>
           <div className="hidden sm:block h-4 w-px bg-[var(--fs-border)] shrink-0" />
@@ -1648,9 +1840,24 @@ export function App() {
                   </button>
                   <button
                     type="button"
+                    data-testid="file-menu-download-json-btn"
                     onClick={() => {
                       setFileMenuOpen(false);
-                      fs.downloadProjectPrj();
+                      handleDownloadCircuitJson();
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Download className="w-3.5 h-3.5 text-[var(--fs-text-3)]" />
+                      <span>Download Circuit (.json)</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.json</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      handleDownloadProjectPrj();
                     }}
                     className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
                   >
@@ -1699,6 +1906,36 @@ export function App() {
                     <span>Import CAD (.STEP / .STL)...</span>
                   </button>
                   <div className="my-1 border-t border-[var(--fs-border)]" />
+                  <button
+                    type="button"
+                    data-testid="file-menu-export-glb-btn"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      void handleExport3DModel('glb');
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Box className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Export 3D Assembly (.glb)</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.glb</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="file-menu-export-stl-btn"
+                    onClick={() => {
+                      setFileMenuOpen(false);
+                      void handleExport3DModel('stl');
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Box className="w-3.5 h-3.5 text-indigo-400" />
+                      <span>Export 3D Mesh (.stl)</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">.stl</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1956,7 +2193,7 @@ export function App() {
               onExportLogs={handleExportLogs}
               onExportSvg={handleExportSVG}
               onExportPng={() => void handleExportPng()}
-              onExportPrj={fs.downloadProjectPrj}
+              onExportPrj={handleDownloadProjectPrj}
               onChangeTheme={handleChangeTheme}
               onOpenSettings={handleOpenSettings}
               onOpenAddons={() => setAddonsOpen(true)}
@@ -2103,7 +2340,9 @@ export function App() {
                       }
                     });
                   }}
-                  onExportPrj={fs.downloadProjectPrj}
+                  onExportPrj={handleDownloadProjectPrj}
+                  onDownloadCircuit={handleDownloadCircuitNode}
+                  onDownloadCad={(cadId) => void handleDownloadCadNode(cadId, 'glb')}
                   onRenameProject={fs.renameProject}
                   onResetWorkspace={fs.resetToDefaultWorkspace}
                 />
@@ -2339,12 +2578,14 @@ export function App() {
                     components={components}
                     connections={connections}
                     cadModels={fs.cadModels}
+                    circuitName={circuitName}
                     selectedCompId={selectedCompId}
                     selectedCadId={fs.selectedCadId}
                     activeTool={activeTool}
                     simSnapshot={sim.simSnapshot}
                     simRunning={sim.simRunning}
                     simMode={simMode}
+                    onStatus={setStatusMsg}
                     heatMapEnabled={heatMapEnabled}
                     heatMapFocus={heatMapFocus}
                     heatMapConfig={settings.heatMap}
@@ -2506,6 +2747,7 @@ export function App() {
                 onDelete={handleDeleteSelected}
                 onUpdateCadModel={fs.updateCadModel}
                 onDeleteCadModel={fs.deleteNode}
+                onExportCadModel={(cadId, format) => handleDownloadCadNode(cadId, format)}
                 onUpdateConnectionColor={history.updateConnectionColor}
                 onUpdateConnectionsColor={history.updateConnectionsColor}
                 onUpdateConnectionZIndex={history.updateConnectionZIndex}
@@ -2847,7 +3089,7 @@ export function App() {
         onToggleSound={() => setSoundEnabled((v) => !v)}
         onSaveCircuitFile={handleSaveJSON}
         onSaveToDiskHandle={handleSaveToDiskHandle}
-        onExportProjectPrj={fs.downloadProjectPrj}
+        onExportProjectPrj={handleDownloadProjectPrj}
         onOpenAddonsManager={() => {
           setSettingsOpen(false);
           setAddonsOpen(true);
@@ -2964,6 +3206,7 @@ export function App() {
         circuitName={circuitName}
         components={components}
         connections={connections}
+        cadModels={fs.cadModels}
         onClose={() => setEcadBridgeOpen(false)}
         onImportCircuit={handleImportEcadCircuit}
         onImportKiCadPcb={(pcbLayout, boardTitle, sourceLabel) => {
@@ -2972,13 +3215,53 @@ export function App() {
           setSpicePcbOpen(true);
           setStatusMsg(`Opened ${boardTitle} from ${sourceLabel}`);
         }}
-        onExportCt={handleSaveJSON}
+        onExportCt={performSaveCtDirect}
         onExportPrj={fs.downloadProjectPrj}
-        onExportSvg={handleExportSVG}
-        onExportPng={handleExportPng}
+        onExportSvg={performExportSvgDirect}
+        onExportPng={performExportPngDirect}
         onExportLogs={handleExportLogs}
+        onExport3DModel={performExport3DModelDirect}
+        onSelectComponent={(compId) => {
+          selectSingleComp(compId);
+          setSelectedConnId(null);
+          fs.setSelectedCadId(null);
+          setViewMode((m) => (m === 'plc' || m === 'hardware' ? '2d' : m));
+        }}
         onOpenCadModal={() => setCadModalOpen(true)}
         onStatus={setStatusMsg}
+      />
+
+      <PreExportValidationModal
+        open={Boolean(pendingPreExport)}
+        report={pendingPreExport?.report ?? null}
+        busy={preExportBusy}
+        onCancel={() => {
+          if (!preExportBusy) setPendingPreExport(null);
+        }}
+        onInspectComponent={(compId) => {
+          setPendingPreExport(null);
+          selectSingleComp(compId);
+          setSelectedConnId(null);
+          fs.setSelectedCadId(null);
+          setViewMode((m) => (m === 'plc' || m === 'hardware' ? '2d' : m));
+        }}
+        onInspectCad={(cadId) => {
+          setPendingPreExport(null);
+          selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
+          fs.setSelectedCadId(cadId);
+          handleSwitchViewMode('3d');
+        }}
+        onExportAnyway={async () => {
+          if (!pendingPreExport) return;
+          const action = pendingPreExport.proceed;
+          setPreExportBusy(true);
+          try {
+            await action();
+          } finally {
+            setPreExportBusy(false);
+            setPendingPreExport(null);
+          }
+        }}
       />
 
       {draggingSymbol && (() => {

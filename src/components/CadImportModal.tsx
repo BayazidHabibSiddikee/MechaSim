@@ -25,6 +25,7 @@ import {
   createDefaultEnabledAddons,
   resolveFileSupportStatus,
 } from '../core/workspace/workspaceSettings';
+import { triggerBinaryDownload } from '../utils/download';
 
 interface CadImportModalProps {
   open: boolean;
@@ -136,13 +137,7 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
 
   const handleDownloadSample = (spec: SampleCadSpec) => {
     const buffer = spec.generate();
-    const blob = new Blob([buffer], { type: 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = spec.fileName;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBinaryDownload(buffer, spec.fileName, 'application/octet-stream');
   };
 
   const handleCommit = () => {

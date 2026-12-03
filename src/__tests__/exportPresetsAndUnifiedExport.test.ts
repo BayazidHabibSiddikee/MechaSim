@@ -6,6 +6,7 @@ import {
   EXPORT_PRESETS_STORAGE_KEY,
   buildBomJsonArtifact,
   deleteNamedExportPreset,
+  filterExportPresets,
   getPngExportOptionsForPreset,
   loadNamedExportPresets,
   saveNamedExportPreset,
@@ -198,10 +199,51 @@ describe('Named Export Presets & Unified Import/Export Hub', () => {
     expect(html).toContain('data-testid="ecad-format-kicad-pcb"');
     expect(html).toContain('data-testid="ecad-format-bom"');
     expect(html).toContain('data-testid="quick-export-buttons"');
+    expect(html).toContain('data-testid="export-presets-dropdown-trigger"');
+    expect(html).toContain('Export Presets:');
     expect(html).toContain('data-testid="quick-export-svg-btn"');
     expect(html).toContain('data-testid="quick-export-png-btn"');
     expect(html).toContain('data-testid="quick-export-bom-btn"');
     expect(html).toContain('data-testid="quick-export-gerber-btn"');
+  });
+
+  it('filters built-in and saved named presets and renders a search bar inside the Export Presets dropdown', () => {
+    installMockLocalStorage();
+    const saved = saveNamedExportPreset(loadNamedExportPresets(), 'Thesis Final PDF', {
+      ...BUILTIN_EXPORT_PRESETS[1].settings,
+      pngScale: 'print_4x',
+    });
+
+    // Filtering by preset name, format/summary, and custom tag
+    expect(filterExportPresets(saved.presets, '').length).toBe(saved.presets.length);
+    expect(filterExportPresets(saved.presets, 'thesis').map((p) => p.name)).toEqual([
+      'Thesis Final PDF',
+    ]);
+    expect(filterExportPresets(saved.presets, '4× print').length).toBeGreaterThanOrEqual(2);
+    expect(filterExportPresets(saved.presets, 'saved').map((p) => p.name)).toEqual([
+      'Thesis Final PDF',
+    ]);
+    expect(filterExportPresets(saved.presets, 'nonexistent_xyz')).toEqual([]);
+
+    const openDropdownHtml = renderToStaticMarkup(
+      React.createElement(EcadInteropModal, {
+        open: true,
+        initialTab: 'export',
+        initialPresetDropdownOpen: true,
+        circuitName: 'Solenoid Bench',
+        components: TEST_COMPONENTS,
+        connections: TEST_CONNECTIONS,
+        onClose: () => {},
+        onImportCircuit: () => {},
+      })
+    );
+
+    expect(openDropdownHtml).toContain('data-testid="export-presets-dropdown-menu"');
+    expect(openDropdownHtml).toContain('data-testid="export-preset-search-input"');
+    expect(openDropdownHtml).toContain('Search saved export presets...');
+    expect(openDropdownHtml).toContain('data-testid="export-preset-option-preset_web_friendly"');
+    expect(openDropdownHtml).toContain(`data-testid="export-preset-option-${saved.savedPreset.id}"`);
+    expect(openDropdownHtml).toContain('Thesis Final PDF');
   });
 
   it('includes KiCad, SPICE, and EDIF extensions in File -> Open accept string', () => {

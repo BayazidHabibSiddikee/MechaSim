@@ -76,17 +76,13 @@ interface McuIdeDrawerProps {
   onOpenHardwareLab?: (compId: string) => void;
   onClose: () => void;
 }
+import { triggerBlobDownload } from '../utils/download';
 
 const PLOT_COLORS = ['#38bdf8', '#34d399', '#fbbf24', '#f472b6'];
 
 function downloadBlob(data: BlobPart, filename: string, mime = 'application/octet-stream') {
   const blob = new Blob([data], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, filename);
 }
 
 function autoFormatArduinoSketch(code: string): string {

@@ -8,6 +8,7 @@ import {
   parseCtFile,
   serializeCtFile,
 } from '../core/filesystem/ctFormat';
+import { triggerBinaryDownload, triggerTextDownload } from '../utils/download';
 import {
   DEFAULT_FOLDER_IDS,
   addCadAssetNode,
@@ -404,13 +405,7 @@ export function useProjectFilesystem({
         ? rawName
         : `${rawName}${ext}`;
       const ctText = serializeCtFile(circuit);
-      const blob = new Blob([ctText], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = downloadName;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerTextDownload(ctText, downloadName, 'application/octet-stream');
       if (projectRef.current.activeTabId) {
         setDirtyTabIds((prev) => {
           const next = new Set(prev);
@@ -418,7 +413,39 @@ export function useProjectFilesystem({
           return next;
         });
       }
-      callbacksRef.current.onStatus(`Saved FluidSIM circuit ${downloadName}`);
+      callbacksRef.current.onStatus(`Downloaded circuit file ${downloadName}`);
+    },
+    [defaultCircuitFormat]
+  );
+
+  /** Downloads a specific circuit node (.ct / .json / .fct) from the Project Explorer. */
+  const downloadCircuitNode = useCallback(
+    (nodeId: string, activeOverride?: CircuitData): boolean => {
+      const node = projectRef.current.nodes[nodeId];
+      if (!node || node.kind !== 'circuit') return false;
+      const circuit =
+        nodeId === projectRef.current.activeTabId && activeOverride
+          ? activeOverride
+          : node.circuitData;
+      if (!circuit) return false;
+      const ext = defaultCircuitFormat;
+      const downloadName = /\.(ct|json|fct)$/i.test(node.name) ? node.name : `${node.name}${ext}`;
+      const ok = triggerTextDownload(
+        serializeCtFile(circuit),
+        downloadName,
+        'application/octet-stream'
+      );
+      if (ok) {
+        if (nodeId === projectRef.current.activeTabId) {
+          setDirtyTabIds((prev) => {
+            const next = new Set(prev);
+            next.delete(nodeId);
+            return next;
+          });
+        }
+        callbacksRef.current.onStatus(`Downloaded circuit file ${downloadName}`);
+      }
+      return ok;
     },
     [defaultCircuitFormat]
   );
@@ -485,22 +512,15 @@ export function useProjectFilesystem({
     [activeAddons.disk_fs_bridge, defaultCircuitFormat, downloadActiveCtFile]
   );
 
-  /** Exports the entire FluidSIM project workspace as a real .prj ZIP archive. */
+  /** Exports the entire MechaSim project workspace as a real .prj ZIP archive. */
   const downloadProjectPrj = useCallback(() => {
     const bytes = exportPrjArchive(projectRef.current);
-    const copy = new Uint8Array(bytes.byteLength);
-    copy.set(bytes);
-    const blob = new Blob([copy.buffer], { type: 'application/zip' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = projectRef.current.fileName.endsWith('.prj')
+    const prjFilename = projectRef.current.fileName.endsWith('.prj')
       ? projectRef.current.fileName
       : `${projectRef.current.name}.prj`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerBinaryDownload(bytes, prjFilename, 'application/octet-stream');
     setDirtyTabIds(new Set());
-    callbacksRef.current.onStatus(`Exported FluidSIM project archive ${a.download}`);
+    callbacksRef.current.onStatus(`Exported MechaSim project archive ${prjFilename}`);
   }, []);
 
   /** Imports one or more files from disk (.ct, .json, .prj, or any add-on-permitted CAD/telemetry file). */
@@ -709,6 +729,7 @@ export function useProjectFilesystem({
     updateCadModel,
     saveTelemetryCsv,
     downloadActiveCtFile,
+    downloadCircuitNode,
     saveActiveToDiskHandle,
     downloadProjectPrj,
     importFilesFromDisk,

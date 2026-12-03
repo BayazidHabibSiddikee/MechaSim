@@ -123,21 +123,16 @@ export async function exportSvgElementToPng(
       canvas.toBlob((b) => resolve(b), 'image/png')
     );
 
-    const a = document.createElement('a');
     if (pngBlob) {
-      const pngUrl = URL.createObjectURL(pngBlob);
-      a.href = pngUrl;
-      a.download = filename;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+      const { triggerBlobDownload } = await import('./download');
+      triggerBlobDownload(pngBlob, filename);
     } else {
-      a.href = canvas.toDataURL('image/png');
-      a.download = filename;
-      a.click();
+      const { triggerDataUrlDownload } = await import('./download');
+      triggerDataUrlDownload(canvas.toDataURL('image/png'), filename);
     }
 
     return { filename, widthPx, heightPx, scale };
   } finally {
-    URL.revokeObjectURL(svgUrl);
+    window.setTimeout(() => URL.revokeObjectURL(svgUrl), 5000);
   }
 }

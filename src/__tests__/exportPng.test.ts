@@ -125,12 +125,12 @@ describe('CircuitCanvas Export to PNG & Header Integration', () => {
     expect(html).toContain('top-14 lg:top-3');
   });
 
-  it('renders App with RoboSim branding, motto, Electronics mode label, and CircuitCanvas Export to PNG button cleanly', () => {
+  it('renders App with MechaSim branding, motto, Electronics mode label, and CircuitCanvas Export to PNG button cleanly', () => {
     installMockWindow();
     const html = renderToStaticMarkup(React.createElement(App));
 
-    expect(html).toContain('RoboSim');
-    expect(html).toContain('From Simulation to Creation');
+    expect(html).toContain('MechaSim');
+    expect(html).toContain('From Simulation To Creation');
     expect(html).toContain('>Electronics</option>');
     expect(html).not.toContain('Electronics / Multisim');
     expect(html).not.toContain('Electronics &amp; Multisim');

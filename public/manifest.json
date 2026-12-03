@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "RoboSim — From Simulation to Creation",
-  "short_name": "RoboSim",
+  "name": "MechaSim — From Simulation To Creation",
+  "short_name": "MechaSim",
   "description": "Multi-domain Hydraulic, Pneumatic, Electronics, Analog/RF SPICE, Ultiboard PCB, 3D Digital Twin, PLC & C++ MCU Mechatronics Simulator for Windows, Linux, and macOS.",
   "theme_color": "#ffffff",
   "background_color": "#ffffff",

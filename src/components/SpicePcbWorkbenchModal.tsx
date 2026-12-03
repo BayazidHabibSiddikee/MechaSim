@@ -22,6 +22,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { CircuitComponent, CircuitConnection, CircuitData } from '../types/circuit';
+import { triggerBlobDownload, triggerDataUrlDownload, triggerTextDownload } from '../utils/download';
 import {
   MonteCarloConfig,
   MonteCarloResult,
@@ -176,7 +177,7 @@ const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
   (via (at 76.54 41.0) (size 0.9) (drill 0.45) (layers "F.Cu" "B.Cu") (net 3))
 )`;
 
-const SAMPLE_SPICE_RF_AMP_DECK = `* RoboSim SPICE3f5 Common-Emitter RF / Analog Amplifier Deck
+const SAMPLE_SPICE_RF_AMP_DECK = `* MechaSim SPICE3f5 Common-Emitter RF / Analog Amplifier Deck
 V1 VCC 0 DC 12V
 R1 VCC N_COL 2.2k
 R2 VCC N_BASE 15k
@@ -195,15 +196,7 @@ function formatFreq(hz: number): string {
 }
 
 function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  triggerTextDownload(content, filename, mime);
 }
 
 function exportDomSvgElement(svgEl: SVGSVGElement, filename: string, format: 'svg' | 'png') {
@@ -237,18 +230,22 @@ function exportDomSvgElement(svgEl: SVGSVGElement, filename: string, format: 'sv
       ctx.fillStyle = '#070c15';
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      const pngUrl = canvas.toDataURL('image/png');
-      const a = document.createElement('a');
-      a.href = pngUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      if (typeof canvas.toBlob === 'function') {
+        canvas.toBlob((pngBlob) => {
+          if (pngBlob) {
+            triggerBlobDownload(pngBlob, filename);
+          } else {
+            triggerDataUrlDownload(canvas.toDataURL('image/png'), filename);
+          }
+        }, 'image/png');
+      } else {
+        triggerDataUrlDownload(canvas.toDataURL('image/png'), filename);
+      }
     }
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
   };
   img.onerror = () => {
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
   img.src = url;
 }
@@ -277,7 +274,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   );
 
   const cleanInitialBoardName =
-    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB';
+    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_PCB';
 
   const [pcbConfig, setPcbConfig] = useState<PcbBoardConfig>(() => ({
     ...createDefaultPcbBoardConfig(cleanInitialBoardName),
@@ -368,7 +365,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const activeCircuitTitle = localCircuitOverride?.name || circuitName || 'Untitled Schematic';
 
   const cleanBoardName = useMemo(
-    () => activeCircuitTitle.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB',
+    () => activeCircuitTitle.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_PCB',
     [activeCircuitTitle]
   );
 

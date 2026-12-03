@@ -16,6 +16,7 @@ import {
   Usb,
   X,
 } from 'lucide-react';
+import { triggerTextDownload } from '../utils/download';
 
 export interface ParsedSerialEntry {
   index: number;
@@ -183,14 +184,8 @@ export const SerialMonitorTerminal: React.FC<SerialMonitorTerminalProps> = ({
   const handleExport = () => {
     const text = buildPlainLogText();
     if (!text) return;
-    const blob = new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const safeName = (mcuName || 'mcu').replace(/[^A-Za-z0-9_-]+/g, '_').toLowerCase();
-    a.href = url;
-    a.download = `${safeName}_serial.log`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerTextDownload(`${text}\n`, `${safeName}_serial.log`, 'text/plain;charset=utf-8');
   };
 
   const isUsbSource = sourceMode === 'usb';

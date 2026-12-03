@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowDownUp,
   Bookmark,
+  Box,
   Check,
   CheckCircle2,
+  ChevronDown,
   ClipboardList,
   Copy,
   Cpu,
@@ -16,12 +18,15 @@ import {
   Layers,
   Package,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { CircuitComponent, CircuitConnection, CircuitData } from '../types/circuit';
+import type { ImportedCadModel } from '../core/cad/types';
+import { serializeCtFile } from '../core/filesystem/ctFormat';
 import {
   exportCircuitToKiCadSch,
   exportPcbLayoutToKiCadPcb,
@@ -43,6 +48,17 @@ import { downloadTextArtifact } from '../utils/graphExport';
 import { exportPartsListCsv } from '../utils/partsList';
 import { PngExportOptions } from '../utils/exportPng';
 import {
+  Model3DExportFormat,
+  downloadExported3DModel,
+  exportCircuitAssemblyTo3DModel,
+} from '../utils/export3dModel';
+import {
+  ExportTargetKind,
+  PreExportValidationReport,
+  validateCircuitConnectivityForExport,
+} from '../utils/exportValidation';
+import { PreExportValidationModal } from './PreExportValidationModal';
+import {
   ExportBackgroundId,
   ExportBomFormatId,
   ExportPngScaleId,
@@ -52,6 +68,7 @@ import {
   buildBomJsonArtifact,
   clonePresetSettings,
   deleteNamedExportPreset,
+  filterExportPresets,
   getPngExportOptionsForPreset,
   loadNamedExportPresets,
   saveNamedExportPreset,
@@ -65,9 +82,11 @@ export type EcadFormatId = 'kicad' | 'kicad_pcb' | 'spice' | 'edif' | 'bom';
 export interface EcadInteropModalProps {
   open: boolean;
   initialTab?: EcadInteropTab;
+  initialPresetDropdownOpen?: boolean;
   circuitName: string;
   components: CircuitComponent[];
   connections: CircuitConnection[];
+  cadModels?: ImportedCadModel[];
   onClose: () => void;
   onImportCircuit: (circuit: CircuitData, sourceFormatLabel: string) => void;
   onImportKiCadPcb?: (pcbLayout: PcbLayoutResult, boardTitle: string, sourceLabel: string) => void;
@@ -76,6 +95,8 @@ export interface EcadInteropModalProps {
   onExportSvg?: () => void;
   onExportPng?: (options?: PngExportOptions) => void | Promise<void>;
   onExportLogs?: () => void;
+  onExport3DModel?: (format: Model3DExportFormat) => void | Promise<void>;
+  onSelectComponent?: (compId: string) => void;
   onOpenCadModal?: () => void;
   onStatus?: (msg: string) => void;
 }
@@ -155,9 +176,11 @@ function mapPresetTargetToPreviewFormat(target: ExportPresetSettings['primaryTar
 export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   open,
   initialTab = 'export',
+  initialPresetDropdownOpen = false,
   circuitName,
   components,
   connections,
+  cadModels = [],
   onClose,
   onImportCircuit,
   onImportKiCadPcb,
@@ -166,6 +189,8 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   onExportSvg,
   onExportPng,
   onExportLogs,
+  onExport3DModel,
+  onSelectComponent,
   onOpenCadModal,
   onStatus,
 }) => {
@@ -176,15 +201,24 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
     clonePresetSettings(loadNamedExportPresets()[0].settings)
   );
   const [exportFormat, setExportFormat] = useState<EcadFormatId>('kicad');
+  const [presetDropdownOpen, setPresetDropdownOpen] = useState<boolean>(initialPresetDropdownOpen);
+  const [presetSearchQuery, setPresetSearchQuery] = useState<string>('');
   const [presetNameDraft, setPresetNameDraft] = useState('');
   const [presetBanner, setPresetBanner] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [pendingValidation, setPendingValidation] = useState<{
+    report: PreExportValidationReport;
+    proceed: () => void | Promise<void>;
+  } | null>(null);
+  const [validationBusy, setValidationBusy] = useState(false);
 
   // Import state
   const [importText, setImportText] = useState('');
   const [importFilename, setImportFilename] = useState('');
   const [ercReport, setErcReport] = useState<ErcReport | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const presetDropdownRef = useRef<HTMLDivElement | null>(null);
+  const presetSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open && initialTab) {
@@ -193,20 +227,50 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   }, [open, initialTab]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setPresetDropdownOpen(false);
+      setPresetSearchQuery('');
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        if (presetDropdownOpen) {
+          setPresetDropdownOpen(false);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
+  }, [open, presetDropdownOpen, onClose]);
+
+  useEffect(() => {
+    if (!presetDropdownOpen) return;
+    const timer = window.setTimeout(() => {
+      presetSearchInputRef.current?.focus();
+    }, 10);
+    const handlePointerDown = (e: MouseEvent) => {
+      if (presetDropdownRef.current && !presetDropdownRef.current.contains(e.target as Node)) {
+        setPresetDropdownOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [presetDropdownOpen]);
 
   const activePreset = useMemo(
     () => presets.find((p) => p.id === selectedPresetId) ?? presets[0],
     [presets, selectedPresetId]
+  );
+
+  const filteredPresets = useMemo(
+    () => filterExportPresets(presets, presetSearchQuery),
+    [presets, presetSearchQuery]
   );
 
   const isPresetModified = useMemo(
@@ -226,6 +290,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
     setSelectedPresetId(preset.id);
     setExportSettings(clonePresetSettings(preset.settings));
     setExportFormat(mapPresetTargetToPreviewFormat(preset.settings.primaryTarget));
+    setPresetDropdownOpen(false);
     setPresetBanner(`Applied preset "${preset.name}"`);
     onStatus?.(`Applied export preset: ${preset.name}`);
   };
@@ -265,7 +330,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
 
   const circuitData = useMemo<CircuitData>(
     () => ({
-      name: circuitName || 'RoboSim_Circuit',
+      name: circuitName || 'MechaSim_Circuit',
       mode: 'electrical',
       components,
       connections,
@@ -275,10 +340,10 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
 
   const cleanSlug = useMemo(
     () =>
-      (circuitName || 'robosim_circuit')
+      (circuitName || 'mechasim_circuit')
         .trim()
         .toLowerCase()
-        .replace(/[^a-z0-9-_]+/g, '_') || 'robosim_circuit',
+        .replace(/[^a-z0-9-_]+/g, '_') || 'mechasim_circuit',
     [circuitName]
   );
 
@@ -408,7 +473,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
         }
         return {
           format: 'circuit_json' as const,
-          formatLabel: 'FluidSim / RoboSim Circuit (.ct / .json)',
+          formatLabel: 'MechaSim Circuit (.ct / .json)',
           circuit: {
             ...parsed,
             name: parsed.name || importFilename.replace(/\.[^.]+$/, '') || 'Imported Circuit',
@@ -473,43 +538,115 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
     }
   };
 
+  const runWithPreExportCheck = (
+    targetKind: ExportTargetKind,
+    targetLabel: string,
+    proceed: () => void | Promise<void>
+  ) => {
+    const report = validateCircuitConnectivityForExport({
+      components,
+      connections,
+      cadModels,
+      targetKind,
+      targetLabel,
+    });
+    if (report.hasIssues) {
+      setPendingValidation({ report, proceed });
+      setPresetBanner(report.summary);
+      onStatus?.(report.summary);
+      return;
+    }
+    void proceed();
+  };
+
   const handleDownload = () => {
-    const mime = exportFormat === 'bom' ? bomExport.mime : 'text/plain;charset=utf-8';
-    downloadTextArtifact(activeExportContent, activeExportFilename, mime);
-    onStatus?.(`Exported ${activeExportFilename}`);
+    runWithPreExportCheck('ecad_export', activeExportFilename, () => {
+      const mime = exportFormat === 'bom' ? bomExport.mime : 'text/plain;charset=utf-8';
+      downloadTextArtifact(activeExportContent, activeExportFilename, mime);
+      onStatus?.(`Exported ${activeExportFilename}`);
+    });
   };
 
   const handleDownloadBom = () => {
-    downloadTextArtifact(bomExport.content, bomExport.filename, bomExport.mime);
-    onStatus?.(`Exported BOM (${bomExport.filename})`);
+    runWithPreExportCheck('ecad_export', bomExport.filename, () => {
+      downloadTextArtifact(bomExport.content, bomExport.filename, bomExport.mime);
+      onStatus?.(`Exported BOM (${bomExport.filename})`);
+    });
+  };
+
+  const executeDownloadCircuitCt = () => {
+    if (onExportCt) {
+      onExportCt();
+      return;
+    }
+    const ctFilename = `${cleanSlug}.ct`;
+    downloadTextArtifact(serializeCtFile(circuitData), ctFilename, 'application/octet-stream');
+    onStatus?.(`Downloaded circuit file ${ctFilename}`);
+  };
+
+  const handleDownloadCircuitCt = () => {
+    runWithPreExportCheck('circuit_file', `${cleanSlug}.ct`, executeDownloadCircuitCt);
+  };
+
+  const handleQuickExport3D = (format: Model3DExportFormat) => {
+    runWithPreExportCheck('3d_assembly', `3D Model (.${format})`, async () => {
+      try {
+        if (onExport3DModel) {
+          await onExport3DModel(format);
+          setPresetBanner(`Exported 3D ${format.toUpperCase()} assembly (${cleanSlug}.${format})`);
+          return;
+        }
+        const artifact = await exportCircuitAssemblyTo3DModel(
+          {
+            components,
+            connections,
+            cadModels,
+            circuitName: circuitName || 'MechaSim_Assembly',
+          },
+          format
+        );
+        downloadExported3DModel(artifact);
+        const msg = `Exported 3D ${format.toUpperCase()} (${artifact.filename})`;
+        setPresetBanner(msg);
+        onStatus?.(msg);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : `Failed to export 3D .${format} model.`;
+        setPresetBanner(msg);
+        onStatus?.(msg);
+      }
+    });
   };
 
   const handleDownloadCircuitJson = () => {
-    downloadTextArtifact(
-      JSON.stringify(circuitData, null, 2),
-      `${cleanSlug}.json`,
-      'application/json;charset=utf-8'
-    );
-    onStatus?.(`Exported ${cleanSlug}.json`);
+    runWithPreExportCheck('circuit_file', `${cleanSlug}.json`, () => {
+      downloadTextArtifact(
+        JSON.stringify(circuitData, null, 2),
+        `${cleanSlug}.json`,
+        'application/json;charset=utf-8'
+      );
+      onStatus?.(`Exported ${cleanSlug}.json`);
+    });
   };
 
   const handleDownloadGerberBundle = () => {
-    const gerbers = exportGerberBundle(pcbLayout);
-    const combinedManifest = gerbers
-      .map(
-        (g) =>
-          `====================================================================\nFILE: ${g.filename} (${g.format} — ${g.layerLabel})\n====================================================================\n${g.content}\n`
-      )
-      .join('\n');
-    downloadTextArtifact(
-      combinedManifest,
-      `${cleanSlug}_gerber_cam.txt`,
-      'text/plain;charset=utf-8'
-    );
-    onStatus?.(`Exported 7-layer Gerber CAM bundle (${cleanSlug}_gerber_cam.txt)`);
+    runWithPreExportCheck('ecad_export', `${cleanSlug}_gerber_cam.txt`, () => {
+      const gerbers = exportGerberBundle(pcbLayout);
+      const combinedManifest = gerbers
+        .map(
+          (g) =>
+            `====================================================================\nFILE: ${g.filename} (${g.format} — ${g.layerLabel})\n====================================================================\n${g.content}\n`
+        )
+        .join('\n');
+      downloadTextArtifact(
+        combinedManifest,
+        `${cleanSlug}_gerber_cam.txt`,
+        'text/plain;charset=utf-8'
+      );
+      onStatus?.(`Exported 7-layer Gerber CAM bundle (${cleanSlug}_gerber_cam.txt)`);
+    });
   };
 
-  const handleExportPresetBundle = async () => {
+  const executeExportPresetBundle = async () => {
     const exportedNames: string[] = [];
 
     if (exportSettings.includeSchematic) {
@@ -519,9 +656,12 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
       } else if (exportSettings.primaryTarget === 'png' && onExportPng) {
         await onExportPng(getPngExportOptionsForPreset(exportSettings));
         exportedNames.push(`${cleanSlug}.png`);
-      } else if (exportSettings.primaryTarget === 'ct' && onExportCt) {
-        onExportCt();
+      } else if (exportSettings.primaryTarget === 'ct') {
+        executeDownloadCircuitCt();
         exportedNames.push(`${cleanSlug}.ct`);
+      } else if (exportSettings.primaryTarget === 'prj' && onExportPrj) {
+        onExportPrj();
+        exportedNames.push(`${cleanSlug}.prj`);
       } else {
         downloadTextArtifact(kicadExport.content, kicadExport.filename, 'text/plain;charset=utf-8');
         exportedNames.push(kicadExport.filename);
@@ -556,7 +696,9 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
     }
 
     if (exportedNames.length === 0) {
-      handleDownload();
+      const mime = exportFormat === 'bom' ? bomExport.mime : 'text/plain;charset=utf-8';
+      downloadTextArtifact(activeExportContent, activeExportFilename, mime);
+      onStatus?.(`Exported ${activeExportFilename}`);
       return;
     }
 
@@ -564,6 +706,11 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
     const msg = `Exported "${label}" (${exportedNames.join(', ')})`;
     setPresetBanner(msg);
     onStatus?.(msg);
+  };
+
+  const handleExportPresetBundle = () => {
+    const label = activePreset ? activePreset.name : 'Custom Preset';
+    runWithPreExportCheck('ecad_export', `${label} Export Bundle`, executeExportPresetBundle);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -725,10 +872,165 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mr-1">
-                    <Bookmark className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
-                    <span>Named Export Presets:</span>
-                  </span>
+                  {/* Searchable Export Presets Dropdown */}
+                  <div ref={presetDropdownRef} className="relative mr-1">
+                    <button
+                      type="button"
+                      data-testid="export-presets-dropdown-trigger"
+                      aria-haspopup="listbox"
+                      aria-expanded={presetDropdownOpen}
+                      onClick={() => setPresetDropdownOpen((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold text-[var(--fs-text-1)] cursor-pointer transition-colors"
+                    >
+                      <Bookmark className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                      <span className="text-[var(--fs-text-3)] font-bold uppercase tracking-wider text-[10px]">
+                        Export Presets:
+                      </span>
+                      <span className="text-[var(--fs-text-1)] truncate max-w-[140px]">
+                        {activePreset?.name ?? 'Custom'}
+                        {isPresetModified ? '*' : ''}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 text-[var(--fs-text-3)] transition-transform ${
+                          presetDropdownOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {presetDropdownOpen && (
+                      <div
+                        data-testid="export-presets-dropdown-menu"
+                        className="absolute left-0 top-full mt-1.5 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] shadow-xl z-40 overflow-hidden"
+                      >
+                        {/* Search Bar inside Export Presets Dropdown */}
+                        <div className="p-2 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)]">
+                          <div className="relative flex items-center">
+                            <Search className="w-3.5 h-3.5 text-[var(--fs-text-3)] absolute left-2.5 pointer-events-none" />
+                            <input
+                              ref={presetSearchInputRef}
+                              type="text"
+                              data-testid="export-preset-search-input"
+                              value={presetSearchQuery}
+                              onChange={(e) => setPresetSearchQuery(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Escape') {
+                                  e.stopPropagation();
+                                  setPresetDropdownOpen(false);
+                                } else if (e.key === 'Enter' && filteredPresets.length > 0) {
+                                  e.preventDefault();
+                                  applyNamedPreset(filteredPresets[0]);
+                                }
+                              }}
+                              placeholder="Search saved export presets..."
+                              aria-label="Search export presets"
+                              className="w-full pl-8 pr-7 py-1.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border-strong)] text-[11px] text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+                            />
+                            {presetSearchQuery && (
+                              <button
+                                type="button"
+                                data-testid="export-preset-search-clear-btn"
+                                onClick={() => {
+                                  setPresetSearchQuery('');
+                                  presetSearchInputRef.current?.focus();
+                                }}
+                                aria-label="Clear preset search"
+                                className="absolute right-1.5 p-0.5 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="mt-1 flex items-center justify-between text-[10px] text-[var(--fs-text-3)] px-0.5">
+                            <span>
+                              {filteredPresets.length} of {presets.length} presets
+                            </span>
+                            {presets.some((p) => !p.builtIn) && (
+                              <span>
+                                {presets.filter((p) => !p.builtIn).length} saved custom
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Preset Options List */}
+                        <div
+                          role="listbox"
+                          aria-label="Export Presets"
+                          className="max-h-60 overflow-y-auto p-1 space-y-0.5"
+                        >
+                          {filteredPresets.length === 0 ? (
+                            <div
+                              data-testid="export-preset-search-empty"
+                              className="px-3 py-4 text-center text-[11px] text-[var(--fs-text-3)]"
+                            >
+                              No export presets match &ldquo;{presetSearchQuery.trim()}&rdquo;.
+                            </div>
+                          ) : (
+                            filteredPresets.map((preset) => {
+                              const isSelected = preset.id === selectedPresetId;
+                              return (
+                                <div
+                                  key={preset.id}
+                                  className={`flex items-start gap-1.5 rounded-md p-1.5 transition-colors ${
+                                    isSelected
+                                      ? 'bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)]'
+                                      : 'hover:bg-[var(--fs-elevated)] border border-transparent'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isSelected}
+                                    data-testid={`export-preset-option-${preset.id}`}
+                                    onClick={() => applyNamedPreset(preset)}
+                                    className="flex-1 min-w-0 text-left cursor-pointer"
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="font-semibold text-[11.5px] text-[var(--fs-text-1)] truncate">
+                                        {preset.name}
+                                      </span>
+                                      <span
+                                        className={`px-1.5 py-0.5 rounded text-[9px] font-mono uppercase shrink-0 ${
+                                          preset.builtIn
+                                            ? 'bg-[var(--fs-surface-alt)] text-[var(--fs-text-3)] border border-[var(--fs-border)]'
+                                            : 'bg-emerald-500/15 text-[var(--fs-ok-text)] border border-emerald-500/30'
+                                        }`}
+                                      >
+                                        {preset.builtIn ? 'Built-in' : 'Saved'}
+                                      </span>
+                                      {isSelected && (
+                                        <Check className="w-3.5 h-3.5 text-[var(--fs-accent-text)] ml-auto shrink-0" />
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-[var(--fs-text-3)] truncate mt-0.5">
+                                      {preset.description}
+                                    </div>
+                                  </button>
+                                  {!preset.builtIn && (
+                                    <button
+                                      type="button"
+                                      data-testid={`export-preset-dropdown-delete-${preset.id}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDeleteCustomPreset(preset.id, preset.name);
+                                      }}
+                                      aria-label={`Delete preset ${preset.name}`}
+                                      title={`Delete "${preset.name}"`}
+                                      className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-err-text)] hover:bg-[var(--fs-surface)] cursor-pointer shrink-0"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Quick 1-click preset pills */}
                   {presets.map((preset) => {
                     const isSelected = preset.id === selectedPresetId;
                     return (
@@ -1077,7 +1379,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                       <button
                         type="button"
                         data-testid="quick-export-svg-btn"
-                        onClick={onExportSvg}
+                        onClick={() => runWithPreExportCheck('circuit_file', `${cleanSlug}.svg`, onExportSvg)}
                         className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
                       >
                         <Download className="w-3 h-3 text-sky-400" />
@@ -1088,7 +1390,11 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                       <button
                         type="button"
                         data-testid="quick-export-png-btn"
-                        onClick={() => void onExportPng(getPngExportOptionsForPreset(exportSettings))}
+                        onClick={() =>
+                          runWithPreExportCheck('circuit_file', `${cleanSlug}.png`, () =>
+                            onExportPng(getPngExportOptionsForPreset(exportSettings))
+                          )
+                        }
                         className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
                       >
                         <ImageDown className="w-3 h-3 text-emerald-400" />
@@ -1115,17 +1421,15 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                       <Layers className="w-3 h-3 text-emerald-500" />
                       <span>Gerber CAM</span>
                     </button>
-                    {onExportCt && (
-                      <button
-                        type="button"
-                        data-testid="quick-export-ct-btn"
-                        onClick={onExportCt}
-                        className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
-                      >
-                        <Download className="w-3 h-3 text-[var(--fs-accent-text)]" />
-                        <span>Circuit .ct</span>
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      data-testid="quick-export-ct-btn"
+                      onClick={handleDownloadCircuitCt}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3 h-3 text-[var(--fs-accent-text)]" />
+                      <span>Circuit .ct</span>
+                    </button>
                     <button
                       type="button"
                       data-testid="quick-export-json-btn"
@@ -1135,11 +1439,38 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                       <FileCode2 className="w-3 h-3 text-[var(--fs-text-2)]" />
                       <span>JSON</span>
                     </button>
+                    <button
+                      type="button"
+                      data-testid="quick-export-glb-btn"
+                      onClick={() => handleQuickExport3D('glb')}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                    >
+                      <Box className="w-3 h-3 text-cyan-400" />
+                      <span>3D .glb</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="quick-export-stl-btn"
+                      onClick={() => handleQuickExport3D('stl')}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                    >
+                      <Box className="w-3 h-3 text-indigo-400" />
+                      <span>3D .stl</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="quick-export-obj-btn"
+                      onClick={() => handleQuickExport3D('obj')}
+                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
+                    >
+                      <Box className="w-3 h-3 text-teal-400" />
+                      <span>3D .obj</span>
+                    </button>
                     {onExportPrj && (
                       <button
                         type="button"
                         data-testid="quick-export-prj-btn"
-                        onClick={onExportPrj}
+                        onClick={() => runWithPreExportCheck('project_bundle', `${cleanSlug}.prj`, onExportPrj)}
                         className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-semibold cursor-pointer"
                       >
                         <Package className="w-3 h-3 text-violet-400" />
@@ -1396,8 +1727,8 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   <tr>
                     <th className="py-2 px-3">EDA Tool</th>
                     <th className="py-2 px-3">Native File</th>
-                    <th className="py-2 px-3">Import Into RoboSim</th>
-                    <th className="py-2 px-3">Export From RoboSim</th>
+                    <th className="py-2 px-3">Import Into MechaSim</th>
+                    <th className="py-2 px-3">Export From MechaSim</th>
                     <th className="py-2 px-3">Practical Workflow</th>
                   </tr>
                 </thead>
@@ -1475,6 +1806,35 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
           </div>
         )}
       </div>
+
+      <PreExportValidationModal
+        open={Boolean(pendingValidation)}
+        report={pendingValidation?.report ?? null}
+        busy={validationBusy}
+        onCancel={() => {
+          if (!validationBusy) setPendingValidation(null);
+        }}
+        onInspectComponent={
+          onSelectComponent
+            ? (compId) => {
+                setPendingValidation(null);
+                onClose();
+                onSelectComponent(compId);
+              }
+            : undefined
+        }
+        onExportAnyway={async () => {
+          if (!pendingValidation) return;
+          const action = pendingValidation.proceed;
+          setValidationBusy(true);
+          try {
+            await action();
+          } finally {
+            setValidationBusy(false);
+            setPendingValidation(null);
+          }
+        }}
+      />
     </div>
   );
 };

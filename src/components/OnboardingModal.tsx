@@ -42,10 +42,10 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onLoadPreset }
             <CircuitBoard className="w-5 h-5 text-[var(--fs-accent-text)]" />
             <div>
               <h1 id="onboarding-title" className="text-base font-bold text-[var(--fs-text-1)] leading-tight">
-                Welcome to RoboSim
+                Welcome to MechaSim
               </h1>
               <p className="text-[11px] font-medium text-[var(--fs-accent-text)]">
-                From Simulation to Creation
+                From Simulation To Creation
               </p>
             </div>
           </div>

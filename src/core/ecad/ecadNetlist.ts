@@ -327,7 +327,7 @@ export function extractUnifiedEcadGraph(circuit: CircuitData): UnifiedEcadGraph 
   }
 
   return {
-    title: circuit.name || 'RoboSim_Electrical_Export',
+    title: circuit.name || 'MechaSim_Electrical_Export',
     electricalComponents,
     filteredFluidCount,
     electricalConnections,
@@ -336,7 +336,7 @@ export function extractUnifiedEcadGraph(circuit: CircuitData): UnifiedEcadGraph 
   };
 }
 
-/** Returns a concise human-readable electrical value string for a RoboSim component. */
+/** Returns a concise human-readable electrical value string for a MechaSim component. */
 export function getComponentElectricalValue(comp: CircuitComponent): string {
   const p = comp.properties ?? {};
   switch (comp.type) {

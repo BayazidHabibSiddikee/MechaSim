@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Compass,
   Crosshair,
+  Download,
   FileBox,
   Flame,
   Grid3x3,
@@ -80,11 +81,23 @@ import {
   CollisionIssue3D,
   detectDigitalTwinCollisions,
 } from './collisionDetection';
+import {
+  Model3DExportFormat,
+  downloadExported3DModel,
+  exportCircuitAssemblyTo3DModel,
+  exportLiveSceneTo3DModel,
+} from '../../utils/export3dModel';
+import {
+  PreExportValidationReport,
+  validateCircuitConnectivityForExport,
+} from '../../utils/exportValidation';
+import { PreExportValidationModal } from '../PreExportValidationModal';
 
 export interface DigitalTwinViewProps {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   cadModels?: ImportedCadModel[];
+  circuitName?: string;
   selectedCompId: string | null;
   selectedCadId?: string | null;
   activeTool?: ToolId;
@@ -104,6 +117,7 @@ export interface DigitalTwinViewProps {
   onCommitMove?: (id: string, oldX: number, oldY: number, newX: number, newY: number) => void;
   onRotateComp?: (id: string) => void;
   onUpdateCadTransform?: (cadId: string, transform: ImportedCadModel['transform']) => void;
+  onStatus?: (msg: string) => void;
 }
 
 export interface DigitalTwinClickOutcome {
@@ -605,6 +619,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   components,
   connections,
   cadModels = [],
+  circuitName = 'MechaSim 3D Assembly',
   selectedCompId,
   selectedCadId = null,
   activeTool = 'select',
@@ -624,6 +639,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   onCommitMove,
   onRotateComp,
   onUpdateCadTransform,
+  onStatus,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
@@ -639,6 +655,13 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   const [heatTierFilter, setHeatTierFilter] = useState<HeatSeverity | null>(null);
   const [hoveredHeatCompId, setHoveredHeatCompId] = useState<string | null>(null);
   const [heatLegendCollapsed, setHeatLegendCollapsed] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exporting3d, setExporting3d] = useState(false);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [pending3dValidation, setPending3dValidation] = useState<{
+    format: Model3DExportFormat;
+    report: PreExportValidationReport;
+  } | null>(null);
 
   const isHeatEnabled = heatMapEnabled ?? internalHeatEnabled;
   const resolvedHeatFocus = heatMapFocus ?? internalHeatFocus;
@@ -761,6 +784,8 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   const recenterBenchRef = useRef<(() => void) | null>(null);
   const requestRenderRef = useRef<(() => void) | null>(null);
   const evaluateCollisionsRef = useRef<(() => void) | null>(null);
+  const exportRootsRef = useRef<THREE.Object3D[]>([]);
+  const exportNoticeTimerRef = useRef<number | null>(null);
   const activeDragRef = useRef<
     | { kind: 'comp'; compId: string; oldX: number; oldY: number }
     | { kind: 'cad'; cadId: string }
@@ -865,6 +890,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
 
     const cadGroup = new THREE.Group();
     scene.add(cadGroup);
+    exportRootsRef.current = [assemblyGroup, cadGroup];
 
     const collisionMarkerGeo = new THREE.SphereGeometry(0.085, 14, 12);
     const collisionMarkersGroup = new THREE.Group();
@@ -1884,7 +1910,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
           } else if (rig.compType === 'lcd_16x2') {
             const powered = st ? Boolean(st.energized) : comp.properties.auto_power !== false;
             const lines = st?.displayLines ?? [
-              String(comp.properties.line1 ?? 'RoboSim'),
+              String(comp.properties.line1 ?? 'MechaSim'),
               String(comp.properties.line2 ?? 'Ready 5.0V'),
             ];
             updateRigMultiLineDisplay(rig, lines, {
@@ -2175,6 +2201,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       recenterBenchRef.current = null;
       evaluateCollisionsRef.current = null;
       requestRenderRef.current = null;
+      exportRootsRef.current = [];
     };
   }, []);
 
@@ -2273,6 +2300,52 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         });
       }
     }
+  };
+
+  const performExport3D = async (format: Model3DExportFormat) => {
+    setExportMenuOpen(false);
+    setExporting3d(true);
+    try {
+      const liveRoots = exportRootsRef.current;
+      const hasLive = liveRoots.some((r) => r.children.length > 0);
+      const artifact = hasLive
+        ? await exportLiveSceneTo3DModel(liveRoots, circuitName, format)
+        : await exportCircuitAssemblyTo3DModel(
+            { components, connections, cadModels, circuitName },
+            format
+          );
+      downloadExported3DModel(artifact);
+      const msg = `Exported 3D model ${artifact.filename} (${(artifact.byteLength / 1024).toFixed(1)} KB)`;
+      setExportNotice(msg);
+      onStatus?.(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : `Failed to export .${format} 3D model.`;
+      setExportNotice(msg);
+      onStatus?.(msg);
+    } finally {
+      setExporting3d(false);
+      if (exportNoticeTimerRef.current) {
+        window.clearTimeout(exportNoticeTimerRef.current);
+      }
+      exportNoticeTimerRef.current = window.setTimeout(() => setExportNotice(null), 3500);
+    }
+  };
+
+  const handleExport3D = async (format: Model3DExportFormat) => {
+    setExportMenuOpen(false);
+    const report = validateCircuitConnectivityForExport({
+      components,
+      connections,
+      cadModels,
+      targetKind: '3d_assembly',
+      targetLabel: `3D Model (.${format})`,
+    });
+    if (report.hasIssues) {
+      setPending3dValidation({ format, report });
+      onStatus?.(report.summary);
+      return;
+    }
+    await performExport3D(format);
   };
 
   return (
@@ -2565,9 +2638,91 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                 </button>
               </>
             )}
+
+            {/* 3D Model Export (.glb / .stl / .obj / .gltf) */}
+            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
+            <div className="relative flex items-center">
+              <button
+                type="button"
+                data-testid="twin-export-glb-btn"
+                disabled={exporting3d || (components.length === 0 && cadModels.length === 0)}
+                onClick={() => void handleExport3D('glb')}
+                title="Download 3D assembly as binary glTF (.glb)"
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-l text-[11px] font-medium border transition-colors whitespace-nowrap ${
+                  components.length === 0 && cadModels.length === 0
+                    ? 'text-slate-600 border-[#2E3542] cursor-not-allowed'
+                    : 'bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/50 text-emerald-200 cursor-pointer'
+                }`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{exporting3d ? 'Exporting...' : 'Export .glb'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="twin-export-3d-menu-btn"
+                disabled={exporting3d || (components.length === 0 && cadModels.length === 0)}
+                onClick={() => setExportMenuOpen((o) => !o)}
+                aria-label="More 3D export formats"
+                title="Choose 3D export format (.glb, .stl, .obj, .gltf)"
+                className={`px-1.5 py-1 rounded-r border border-l-0 transition-colors ${
+                  components.length === 0 && cadModels.length === 0
+                    ? 'text-slate-600 border-[#2E3542] cursor-not-allowed'
+                    : 'bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/50 text-emerald-200 cursor-pointer'
+                }`}
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+              </button>
+
+              {exportMenuOpen && (
+                <div
+                  data-testid="twin-export-3d-menu"
+                  className="absolute right-0 bottom-full mb-1.5 w-48 rounded-lg border border-[#313948] bg-[#1B1F26] shadow-2xl py-1 text-xs z-30"
+                >
+                  {(
+                    [
+                      { fmt: 'glb', label: 'glTF Binary', ext: '.glb' },
+                      { fmt: 'stl', label: '3D Print Mesh', ext: '.stl' },
+                      { fmt: 'obj', label: 'Wavefront Mesh', ext: '.obj' },
+                      { fmt: 'gltf', label: 'glTF JSON', ext: '.gltf' },
+                    ] as const
+                  ).map((item) => (
+                    <button
+                      key={item.fmt}
+                      type="button"
+                      data-testid={`twin-export-${item.fmt}-option`}
+                      onClick={() => void handleExport3D(item.fmt)}
+                      className="w-full flex items-center justify-between px-3 py-1.5 text-left text-slate-200 hover:bg-[#262D3A] cursor-pointer"
+                    >
+                      <span>{item.label}</span>
+                      <span className="font-mono text-[10px] text-emerald-300">{item.ext}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        {exportNotice && (
+          <div className="mt-1.5 px-2.5 py-1 rounded bg-[#1B1F26] border border-emerald-500/40 text-[11px] text-emerald-300 shadow-lg">
+            {exportNotice}
           </div>
         )}
       </div>
+
+      <PreExportValidationModal
+        open={Boolean(pending3dValidation)}
+        report={pending3dValidation?.report ?? null}
+        busy={exporting3d}
+        onCancel={() => setPending3dValidation(null)}
+        onInspectComponent={(compId) => onSelectComp(compId)}
+        onInspectCad={(cadId) => onSelectCad?.(cadId)}
+        onExportAnyway={async () => {
+          if (!pending3dValidation) return;
+          const fmt = pending3dValidation.format;
+          setPending3dValidation(null);
+          await performExport3D(fmt);
+        }}
+      />
     </div>
   );
 };

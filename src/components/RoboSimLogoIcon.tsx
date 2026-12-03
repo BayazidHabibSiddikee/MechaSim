@@ -15,7 +15,7 @@ export const RoboSimLogoIcon: React.FC<RoboSimLogoIconProps> = ({
     width={size}
     height={size}
     role="img"
-    aria-label="RoboSim Application Icon"
+    aria-label="MechaSim Application Icon"
     data-testid="robosim-app-icon"
     className={className}
   >
@@ -151,3 +151,5 @@ export const RoboSimLogoIcon: React.FC<RoboSimLogoIconProps> = ({
     />
   </svg>
 );
+
+export const MechaSimLogoIcon = RoboSimLogoIcon;

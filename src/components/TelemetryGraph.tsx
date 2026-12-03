@@ -409,13 +409,11 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                         series,
                         isDoubleCylinder
                       );
-                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = buildTelemetryCsvFilename(selectedComponent.name);
-                      a.click();
-                      URL.revokeObjectURL(url);
+                      downloadTextArtifact(
+                        csv,
+                        buildTelemetryCsvFilename(selectedComponent.name),
+                        'text/csv;charset=utf-8'
+                      );
                     }}
                     title="Export telemetry series as CSV"
                     className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
@@ -477,13 +475,11 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                         [pt.t.toFixed(2), ...cols.map((c) => String(pt[c.key] ?? 0))].join(',')
                       );
                       const csv = [header, ...rows].join('\n');
-                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = 'displacement-step-diagram.csv';
-                      a.click();
-                      URL.revokeObjectURL(url);
+                      downloadTextArtifact(
+                        csv,
+                        'displacement-step-diagram.csv',
+                        'text/csv;charset=utf-8'
+                      );
                     }}
                     title="Export Displacement-Step Diagram as CSV"
                     className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"

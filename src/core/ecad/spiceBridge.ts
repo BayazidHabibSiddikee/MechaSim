@@ -138,7 +138,7 @@ export function exportCircuitToSpiceNetlist(
   const graph = extractUnifiedEcadGraph(circuit);
 
   const lines: string[] = [
-    `* ${graph.title} - Exported from RoboSim (FluidSim Studio)`,
+    `* ${graph.title} - Exported from MechaSim (From Simulation To Creation)`,
     `* Compatible with NI Multisim, LTspice, KiCad ngspice & Proteus SPICE`,
     `* Electrical/PLC components: ${graph.electricalComponents.length} | Filtered fluid parts: ${graph.filteredFluidCount}`,
   ];
@@ -390,7 +390,7 @@ export function exportCircuitToSpiceNetlist(
           ref: nextRef('X', comp),
           kind: 'subckt',
           nodes: pinOrder.map((p) => netFor(comp.id, p)),
-          value: 'ROBOSIM_PLC_8I8O',
+          value: 'MECHASIM_PLC_8I8O',
         });
         break;
       }
@@ -429,16 +429,16 @@ export function exportCircuitToSpiceNetlist(
     }
     if (needsPlcSubckt) {
       lines.push(
-        '.SUBCKT ROBOSIM_PLC_8I8O P24V P0V I00 I01 I02 I03 I04 I05 I06 I07 Q00 Q01 Q02 Q03 Q04 Q05 Q06 Q07',
+        '.SUBCKT MECHASIM_PLC_8I8O P24V P0V I00 I01 I02 I03 I04 I05 I06 I07 Q00 Q01 Q02 Q03 Q04 Q05 Q06 Q07',
         'R_PWR P24V P0V 1k',
-        '.ENDS ROBOSIM_PLC_8I8O'
+        '.ENDS MECHASIM_PLC_8I8O'
       );
     }
   }
 
   lines.push('.TRAN 1m 200m', '.END');
 
-  const safeName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Netlist';
+  const safeName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Netlist';
   return {
     content: `${lines.join('\n')}\n`,
     filename: `${safeName}.cir`,

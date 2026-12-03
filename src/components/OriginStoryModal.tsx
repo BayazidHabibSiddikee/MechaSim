@@ -29,7 +29,7 @@ export const OriginStoryModal: React.FC<OriginStoryModalProps> = ({ open, onClos
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Origin Story — FluidSim Studio"
+        aria-label="Origin Story — MechaSim"
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-3xl max-h-[86vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
       >
@@ -41,7 +41,7 @@ export const OriginStoryModal: React.FC<OriginStoryModalProps> = ({ open, onClos
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[var(--fs-text-1)] truncate">
-                Origin Story — Why FluidSim Studio Was Built
+                Origin Story — Why MechaSim Was Built
               </h2>
               <p className="text-[11px] text-[var(--fs-text-3)] truncate">
                 From bridging the Linux fluid-simulation gap to unified electronics, microcontrollers &amp; 3D
@@ -80,7 +80,7 @@ export const OriginStoryModal: React.FC<OriginStoryModalProps> = ({ open, onClos
                 Built for Linux First
               </h4>
               <p className="text-xs text-[var(--fs-text-3)] leading-relaxed">
-                FluidSim Studio began as a clean, browser- and desktop-ready simulator so Linux users could finally design ISO 1219 hydraulic and pneumatic circuits natively with zero legacy OS lock-in.
+                MechaSim began as a clean, browser- and desktop-ready simulator so Linux users could finally design ISO 1219 hydraulic and pneumatic circuits natively with zero legacy OS lock-in.
               </p>
             </div>
 
@@ -124,7 +124,7 @@ export const OriginStoryModal: React.FC<OriginStoryModalProps> = ({ open, onClos
         {/* Footer */}
         <footer className="shrink-0 flex items-center justify-between px-5 py-3 bg-[var(--fs-surface-alt)] border-t border-[var(--fs-border)] text-xs">
           <span className="text-[var(--fs-text-3)] font-mono text-[11px]">
-            FluidSim Studio · Cross-Platform Mechatronics Simulator
+            MechaSim · From Simulation To Creation
           </span>
           <button
             type="button"

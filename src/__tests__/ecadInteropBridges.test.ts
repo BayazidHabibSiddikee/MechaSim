@@ -241,7 +241,7 @@ describe('ECAD Interoperability Bridges (KiCad 8/9, Multisim SPICE, Proteus EDIF
     expect(exp.content).toContain('R_Y1');
     expect(exp.content).toContain('L_Y1');
     expect(exp.content).toContain('100m');
-    expect(exp.content).toContain('ROBOSIM_PLC_8I8O');
+    expect(exp.content).toContain('MECHASIM_PLC_8I8O');
     expect(exp.content).toContain('.END');
 
     const parsed = parseSpiceNetlist(`

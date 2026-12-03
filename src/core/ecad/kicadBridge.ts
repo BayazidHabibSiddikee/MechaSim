@@ -609,7 +609,7 @@ export function exportCircuitToKiCadSch(
   let uuidSeq = 1;
   const nextUuid = (salt: string) => makeDeterministicUuid(uuidSeq++, salt);
   const rootUuid = nextUuid(`root:${graph.title}`);
-  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Project';
+  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Project';
 
   const originOffsetX = 50.8;
   const originOffsetY = 38.1;
@@ -785,7 +785,7 @@ ${pinUuidLines.join('\n')}
 
   const content = `(kicad_sch
   (version 20231120)
-  (generator "robosim_fluidsim_studio")
+  (generator "mechasim")
   (generator_version "1.0")
   (uuid "${rootUuid}")
   (paper "A4")
@@ -1880,7 +1880,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   const lines: string[] = [
     `(kicad_pcb`,
     `  (version 20240108)`,
-    `  (generator "robosim_fluidsim_studio")`,
+    `  (generator "mechasim")`,
     `  (generator_version "1.0")`,
     `  (general (thickness 1.6))`,
     `  (paper "A4")`,
@@ -1909,7 +1909,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   // Footprints + Pads
   for (const fp of layout.footprints) {
     lines.push(
-      `  (footprint "RoboSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
+      `  (footprint "MechaSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
       `    (property "Reference" "${esc(fp.designator)}" (at 0 ${(-fp.heightMm / 2 - 1.5).toFixed(2)} 0) (layer "F.SilkS"))`,
       `    (property "Value" "${esc(fp.compName)}" (at 0 ${(fp.heightMm / 2 + 1.5).toFixed(2)} 0) (layer "F.Fab"))`
     );

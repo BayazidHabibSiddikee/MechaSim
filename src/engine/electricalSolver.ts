@@ -4935,7 +4935,7 @@ export function solveElectricalAndDigital(
       }
       st.displayLines = powered
         ? mcuLcdLines ?? [
-            String(c.properties.line1 ?? 'RoboSim').slice(0, 16),
+            String(c.properties.line1 ?? 'MechaSim').slice(0, 16),
             String(c.properties.line2 ?? 'Ready 5.0V').slice(0, 16),
           ]
         : ['                ', '     LCD OFF    '];

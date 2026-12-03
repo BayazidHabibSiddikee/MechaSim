@@ -24,6 +24,7 @@ import {
   WebSerialPortLike,
   identifyUsbSerialDevice,
 } from '../core/mcu/webSerialFlasher';
+import { triggerTextDownload } from '../utils/download';
 import {
   DEFAULT_SERIAL_BREAKPOINT_CONFIG,
   SerialBreakpointConfig,
@@ -192,7 +193,7 @@ export function buildSerialExportContent(
   }
 
   const modeLabel = meta.mode === 'usb' ? 'USB Hardware' : 'Simulation';
-  const header = `# FluidSim Studio — ${modeLabel} Serial Monitor (${meta.targetName} @ ${meta.baudRate} baud)`;
+  const header = `# MechaSim — ${modeLabel} Serial Monitor (${meta.targetName} @ ${meta.baudRate} baud)`;
   const body = entries
     .map((e) => {
       const tag = (e.source ?? meta.mode).toUpperCase();
@@ -504,15 +505,7 @@ export const SimSerialMonitorPanel: React.FC<SimSerialMonitorPanelProps> = ({
       }
     }
 
-    const blob = new Blob([content], { type: mimeType });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    triggerTextDownload(content, fileName, mimeType);
     setExportedFmt(format);
     window.setTimeout(() => setExportedFmt(null), 1800);
   };

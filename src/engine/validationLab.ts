@@ -1124,7 +1124,7 @@ function stepCircuit(
 
 /**
  * RSpice + MCUSim-inspired Quantitative Reference Validation Suite.
- * Runs RoboSim's real FluidSimEngine & KiCad Bridge on 7 benchmark circuits and
+ * Runs MechaSim's real FluidSimEngine & KiCad Bridge on 7 benchmark circuits and
  * verifies numerical outputs against closed-form analytical / reference truths.
  */
 export function runReferenceValidationSuite(): ReferenceValidationSuiteResult {

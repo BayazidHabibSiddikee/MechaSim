@@ -32,6 +32,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { triggerBinaryDownload, triggerTextDownload } from '../utils/download';
 import {
   CircuitComponent,
   CircuitConnection,
@@ -161,16 +162,11 @@ export function extractPlotValues(line: string): number[] {
 }
 
 function downloadBlob(data: Uint8Array | string, filename: string, mime = 'application/octet-stream') {
-  const part: BlobPart = typeof data === 'string' ? data : new Uint8Array(data).buffer;
-  const blob = new Blob([part], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  if (typeof data === 'string') {
+    triggerTextDownload(data, filename, mime);
+  } else {
+    triggerBinaryDownload(data, filename, mime);
+  }
 }
 
 function buildPinsHeaderText(boardType: McuBoardType): string {

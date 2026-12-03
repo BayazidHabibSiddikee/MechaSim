@@ -23,6 +23,7 @@ import {
   buildTimingTracks,
   extractTimingTransitions,
 } from '../plc/timingDiagram';
+import { triggerTextDownload } from '../utils/download';
 
 export interface PlcTimingDiagramViewProps {
   program: PLCProgram;
@@ -205,13 +206,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
       ].join(',')
     );
     const csv = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `plc-timing-trace-${Date.now()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerTextDownload(csv, `plc-timing-trace-${Date.now()}.csv`, 'text/csv;charset=utf-8');
   };
 
   const buildStepPath = (track: TimingTrack): { line: string; area: string } => {

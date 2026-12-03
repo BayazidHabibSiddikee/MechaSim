@@ -3,6 +3,7 @@ import { ClipboardList, Download, Search, X } from 'lucide-react';
 import { CircuitComponent } from '../types/circuit';
 import { buildPartsList, exportPartsListCsv } from '../utils/partsList';
 import { getFaultLabel } from '../engine/faultSimulation';
+import { triggerTextDownload } from '../utils/download';
 
 interface PartsListModalProps {
   open: boolean;
@@ -65,13 +66,8 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
 
   const handleDownloadCsv = () => {
     const csv = exportPartsListCsv(components, circuitName);
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(circuitName || 'fluidsim-circuit').toLowerCase().replace(/[^a-z0-9-_]+/g, '_')}_parts_list.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const filename = `${(circuitName || 'mechasim-circuit').toLowerCase().replace(/[^a-z0-9-_]+/g, '_')}_parts_list.csv`;
+    triggerTextDownload(csv, filename, 'text/csv;charset=utf-8');
   };
 
   return (

@@ -340,6 +340,31 @@ export function summarizeExportPresetSettings(settings: ExportPresetSettings): s
   return `${parts.join(' + ')} · ${pngLabel}`;
 }
 
+export function filterExportPresets(
+  presets: NamedExportPreset[],
+  query: string
+): NamedExportPreset[] {
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return presets;
+
+  return presets.filter((preset) => {
+    const haystack = [
+      preset.name,
+      preset.description,
+      summarizeExportPresetSettings(preset.settings),
+      preset.settings.primaryTarget,
+      preset.builtIn ? 'built-in builtin' : 'custom saved',
+    ]
+      .join(' ')
+      .toLowerCase();
+    return tokens.every((tok) => haystack.includes(tok));
+  });
+}
+
 export function buildBomJsonArtifact(
   components: CircuitComponent[],
   circuitName: string

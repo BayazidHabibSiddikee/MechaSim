@@ -29,6 +29,7 @@ import {
   CircuitConnection,
   HarmonicSpectrumPoint,
 } from '../types/circuit';
+import { triggerTextDownload } from '../utils/download';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   DEFAULT_PV_INVERTER_CONFIG,
@@ -74,15 +75,7 @@ const POWER_PRESET_IDS = [
 ] as const;
 
 function downloadCsvFile(content: string, filename: string) {
-  const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  triggerTextDownload(content, filename, 'text/csv;charset=utf-8');
 }
 
 export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
@@ -293,7 +286,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
   const handleExportCsv = () => {
     const headerLines = [
-      `# RoboSim Power Electronics & FFT Harmonic Report`,
+      `# MechaSim Power Electronics & FFT Harmonic Report`,
       `# Circuit: ${targetCircuit.label}`,
       `# Topology: ${report.topologyLabel}`,
       `# f1_Hz=${report.fftSettings.f1Hz}, Cycles=${report.fftSettings.fftWindowCycles}, fs_fft_Hz=${report.fftSettings.effectiveSampleRateHz}, FFT_Size=${report.fftSettings.fftSize}, df_Hz=${report.fftSettings.freqResolutionHz}, Window=[${report.fftSettings.tWinStartSec}s..${report.fftSettings.tWinEndSec}s], SolverStep_us=${report.fftSettings.solverStepUs}`,
