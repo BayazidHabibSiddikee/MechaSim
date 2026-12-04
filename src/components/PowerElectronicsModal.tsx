@@ -1,16 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
+  AlertTriangle,
   BarChart3,
+  Check,
   CheckCircle2,
+  Copy,
+  Crosshair,
   Download,
+  Layers,
   RefreshCw,
   Sliders,
   UploadCloud,
   Waves,
   X,
-  AlertCircle,
-  AlertTriangle,
 } from 'lucide-react';
 import {
   Bar,
@@ -18,6 +22,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceDot,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -33,11 +38,21 @@ import { triggerTextDownload } from '../utils/download';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   DEFAULT_PV_INVERTER_CONFIG,
+  DetectedSpectrumPeak,
+  FFT_WINDOW_OPTIONS,
+  FftWindowFunction,
+  FundamentalHarmonicMarker,
   PowerFftSettings,
   PvInverterConfig,
   SpwmScheme,
   analyzeCircuitPowerHarmonics,
+  buildPowerFftCsv,
+  buildPowerFftCsvFilename,
   computeLcCutoffHz,
+  computeSpectrumThdSummary,
+  detectSpectrumPeaks,
+  extractFundamentalHarmonicMarkers,
+  getFftWindowMetadata,
 } from '../engine/pvInverterAnalysis';
 
 export interface PvCircuitApplyPatch {
@@ -61,12 +76,15 @@ export interface PowerElectronicsModalProps {
   onLoadPreset: (presetId: string) => void;
   onApplyPvOverrides?: (patch: PvCircuitApplyPatch) => void;
   onStatus?: (msg: string) => void;
+  defaultShowHarmonicMarkers?: boolean;
 }
 
 type ChartViewMode = 'spectrum' | 'waveform' | 'gates';
 type TraceTarget = 'vOut' | 'vInv' | 'compare' | 'iLoad';
-type SpectrumUnit = 'pct' | 'rms';
+type SpectrumUnit = 'pct' | 'rms' | 'db';
 type HarmonicBandFilter = 'low50' | 'all' | 'carrier';
+type TableFilterMode = 'key' | 'odd' | 'over1';
+type BottomTrayTab = 'table' | 'diagnostics';
 
 const POWER_PRESET_IDS = [
   'pv_single_phase_inverter',
@@ -74,9 +92,63 @@ const POWER_PRESET_IDS = [
   'multisim_opamp_scope',
 ] as const;
 
+const DB_FLOOR = -80;
+
+function pctToDb(pct: number): number {
+  if (!Number.isFinite(pct) || pct <= 0) return DB_FLOOR;
+  const db = 20 * Math.log10(pct / 100);
+  return Math.max(DB_FLOOR, Number(db.toFixed(2)));
+}
+
+function computeFilterAttenDb(vInvRms: number, vOutRms: number): string {
+  if (vInvRms <= 1e-6 || vOutRms <= 1e-6) return '—';
+  const db = 20 * Math.log10(vInvRms / vOutRms);
+  if (!Number.isFinite(db)) return '—';
+  return `${db >= 0 ? '−' : '+'}${Math.abs(db).toFixed(1)} dB`;
+}
+
 function downloadCsvFile(content: string, filename: string) {
   triggerTextDownload(content, filename, 'text/csv;charset=utf-8');
 }
+
+interface PvQuickScenario {
+  id: string;
+  label: string;
+  hint: string;
+  patch: Partial<PvInverterConfig>;
+  matches: (cfg: PvInverterConfig) => boolean;
+}
+
+const PV_QUICK_SCENARIOS: PvQuickScenario[] = [
+  {
+    id: 'ideal',
+    label: 'Ideal Filtered',
+    hint: 'td=0 µs · Unipolar',
+    patch: { scheme: 'unipolar', filterEnabled: true, deadTimeUs: 0, deadTimeComp: false, ma: 0.8132 },
+    matches: (c) => c.scheme === 'unipolar' && c.filterEnabled && c.deadTimeUs === 0,
+  },
+  {
+    id: 'practical',
+    label: 'Dead-Time 2µs',
+    hint: 'Uncompensated V3',
+    patch: { scheme: 'unipolar', filterEnabled: true, deadTimeUs: 2, deadTimeComp: false, ma: 0.8132 },
+    matches: (c) => c.scheme === 'unipolar' && c.filterEnabled && c.deadTimeUs > 0 && !c.deadTimeComp,
+  },
+  {
+    id: 'compensated',
+    label: 'Compensated',
+    hint: 'td=2 µs · Comp ON',
+    patch: { scheme: 'unipolar', filterEnabled: true, deadTimeUs: 2, deadTimeComp: true, ma: 0.8132 },
+    matches: (c) => c.scheme === 'unipolar' && c.filterEnabled && c.deadTimeUs > 0 && Boolean(c.deadTimeComp),
+  },
+  {
+    id: 'unfiltered',
+    label: 'Unfiltered Bridge',
+    hint: 'LC Filter Bypass',
+    patch: { scheme: 'unipolar', filterEnabled: false },
+    matches: (c) => !c.filterEnabled,
+  },
+];
 
 export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   open,
@@ -87,6 +159,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   onLoadPreset,
   onApplyPvOverrides,
   onStatus,
+  defaultShowHarmonicMarkers = false,
 }) => {
   const hasActivePvInverter = useMemo(
     () =>
@@ -110,31 +183,48 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     [components, hasActivePvInverter]
   );
 
-  // Default to Active Circuit when it contains a power electronics stage, else PV Inverter example
   const [selectedSourceId, setSelectedSourceId] = useState<string>(() =>
     hasActivePowerStage ? 'active' : 'pv_single_phase_inverter'
   );
 
-  // FFT Settings state (MTE 3201 defaults: f1=50 Hz, 5 final fundamental cycles, fs_fft=81,920 Hz, H1..H250)
   const [fftSettings, setFftSettings] = useState<PowerFftSettings>({
     f1Hz: 50,
     fftWindowCycles: 5,
     fftSampleRateHz: 81920,
     maxHarmonicOrder: 250,
     tSimSec: 0.3,
+    windowFunction: 'rectangular',
   });
 
-  // Optional PV inverter operating overrides
   const [pvOverride, setPvOverride] = useState<Partial<PvInverterConfig>>({});
-
-  // Chart presentation controls
   const [chartView, setChartView] = useState<ChartViewMode>('spectrum');
   const [traceTarget, setTraceTarget] = useState<TraceTarget>('vOut');
   const [spectrumUnit, setSpectrumUnit] = useState<SpectrumUnit>('pct');
   const [bandFilter, setBandFilter] = useState<HarmonicBandFilter>('low50');
   const [excludeFundamental, setExcludeFundamental] = useState<boolean>(false);
+  const [showPeakMarkers, setShowPeakMarkers] = useState<boolean>(true);
+  const [showFundamentalHarmonics, setShowFundamentalHarmonics] = useState<boolean>(
+    defaultShowHarmonicMarkers
+  );
+  const [tableFilter, setTableFilter] = useState<TableFilterMode>('key');
+  const [bottomTab, setBottomTab] = useState<BottomTrayTab>('table');
+  const [selectedOrder, setSelectedOrder] = useState<number | null>(null);
+  const [copiedSummary, setCopiedSummary] = useState<boolean>(false);
+  const [exportedCsvScope, setExportedCsvScope] = useState<'full' | 'view' | null>(null);
 
-  // Reset source selection sensibly when modal opens if current canvas changed
+  // Escape key closes modal cleanly
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   useEffect(() => {
     if (!open) return;
     setSelectedSourceId((prev) => {
@@ -177,7 +267,6 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     [targetCircuit.components, targetCircuit.connections, fftSettings, pvOverride]
   );
 
-  // Merged PV settings for controlled inputs
   const effectivePv = useMemo<PvInverterConfig>(() => {
     const base = report.extractedPvConfig ?? DEFAULT_PV_INVERTER_CONFIG;
     return {
@@ -188,6 +277,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       fftSampleRateHz: fftSettings.fftSampleRateHz,
       maxHarmonicOrder: fftSettings.maxHarmonicOrder,
       tSimSec: fftSettings.tSimSec,
+      windowFunction: fftSettings.windowFunction ?? 'rectangular',
     };
   }, [report.extractedPvConfig, pvOverride, fftSettings]);
 
@@ -195,29 +285,27 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     fftSettings.fftSampleRateHz / (2 * Math.max(1, fftSettings.f1Hz))
   );
 
-  // Filter harmonic spectrum data for Recharts readability
   const chartSpectrumData = useMemo(() => {
     let rows = report.harmonicSpectrum;
     if (excludeFundamental) {
       rows = rows.filter((r) => r.order > 1);
     }
     if (bandFilter === 'low50') {
-      return rows.filter((r) => r.order <= 50);
-    }
-    if (bandFilter === 'carrier') {
+      rows = rows.filter((r) => r.order <= 50);
+    } else if (bandFilter === 'carrier') {
       const carrierOrder = report.metrics
         ? Math.round(report.metrics.fsHz / Math.max(1, fftSettings.f1Hz))
         : 200;
       const minOrd = Math.max(1, carrierOrder - 25);
       const maxOrd = carrierOrder + 25;
       const band = rows.filter(
-        (r) => (r.order >= minOrd && r.order <= maxOrd) || (r.order >= 2 * carrierOrder - 25 && r.order <= 2 * carrierOrder + 25)
+        (r) =>
+          (r.order >= minOrd && r.order <= maxOrd) ||
+          (r.order >= 2 * carrierOrder - 25 && r.order <= 2 * carrierOrder + 25)
       );
-      return band.length > 0 ? band : rows.slice(-60);
-    }
-    // In 'all' mode up to 500 harmonics, keep up to 120 most significant + low-order bars so SVG renders crisply
-    if (rows.length > 140) {
-      return rows.filter(
+      rows = band.length > 0 ? band : rows.slice(-60);
+    } else if (rows.length > 140) {
+      rows = rows.filter(
         (r) =>
           r.order <= 35 ||
           r.vOutPct >= 0.08 ||
@@ -225,11 +313,162 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
           r.iLoadPct >= 0.15
       );
     }
-    return rows;
+
+    return rows.map((r) => ({
+      ...r,
+      vOutDb: Number((pctToDb(r.vOutPct) - DB_FLOOR).toFixed(2)),
+      vInvDb: Number((pctToDb(r.vInvPct) - DB_FLOOR).toFixed(2)),
+      iLoadDb: Number((pctToDb(r.iLoadPct) - DB_FLOOR).toFixed(2)),
+    }));
   }, [report.harmonicSpectrum, report.metrics, bandFilter, excludeFundamental, fftSettings.f1Hz]);
 
-  // Key harmonic breakdown table rows (H1, H3, H5, H7 + top carrier/sideband orders)
-  const keyHarmonicRows = useMemo(() => {
+  const detectedPeaks = useMemo(() => {
+    const rawPeaks = detectSpectrumPeaks(chartSpectrumData, {
+      channel: traceTarget,
+      maxPeaks: 5,
+      minOrderSpacing: bandFilter === 'all' ? 4 : 2,
+      dbFloor: DB_FLOOR,
+    });
+    if (rawPeaks.length === 0) return [];
+
+    const orderToIdx = new Map<number, number>();
+    chartSpectrumData.forEach((row, idx) => orderToIdx.set(row.order, idx));
+
+    const getY = (p: DetectedSpectrumPeak) =>
+      spectrumUnit === 'pct'
+        ? p.magnitudePct
+        : spectrumUnit === 'db'
+          ? Number((p.magnitudeDb - DB_FLOOR).toFixed(2))
+          : p.magnitudeRms;
+
+    const maxY = Math.max(
+      1e-6,
+      ...rawPeaks.map(getY),
+      spectrumUnit === 'db' ? -DB_FLOOR : 0
+    );
+    const minIdxGap = Math.max(3, Math.round(chartSpectrumData.length * 0.11));
+
+    const placed: Array<{ idx: number; yNorm: number; labelOffset: number }> = [];
+    return rawPeaks.map((peak) => {
+      const idx = orderToIdx.get(peak.order) ?? 0;
+      const yVal = getY(peak);
+      const yNorm = yVal / maxY;
+      let labelOffset = 7;
+      for (const prev of placed) {
+        if (Math.abs(prev.idx - idx) < minIdxGap && Math.abs(prev.yNorm - yNorm) < 0.18) {
+          labelOffset = Math.max(labelOffset, prev.labelOffset + 13);
+        }
+      }
+      placed.push({ idx, yNorm, labelOffset });
+      const valueText =
+        spectrumUnit === 'pct'
+          ? `${peak.magnitudePct.toFixed(peak.magnitudePct >= 10 ? 1 : 2)}%`
+          : spectrumUnit === 'db'
+            ? `${peak.magnitudeDb.toFixed(1)} dBc`
+            : `${peak.magnitudeRms.toFixed(peak.channel === 'iLoad' ? 2 : 1)}${peak.channel === 'iLoad' ? ' A' : ' V'}`;
+      return {
+        ...peak,
+        chartY: yVal,
+        labelOffset,
+        valueText,
+      };
+    });
+  }, [chartSpectrumData, traceTarget, bandFilter, spectrumUnit]);
+
+  const fundamentalHarmonicMarkers = useMemo(() => {
+    const raw = extractFundamentalHarmonicMarkers(report.harmonicSpectrum, {
+      channel: traceTarget,
+      harmonicCount: 3,
+      dbFloor: DB_FLOOR,
+    });
+    if (raw.length === 0) return [];
+
+    const visibleOrders = new Set<number>(chartSpectrumData.map((r) => r.order));
+    const orderToIdx = new Map<number, number>();
+    chartSpectrumData.forEach((row, idx) => orderToIdx.set(row.order, idx));
+
+    const getY = (m: FundamentalHarmonicMarker) =>
+      spectrumUnit === 'pct'
+        ? m.magnitudePct
+        : spectrumUnit === 'db'
+          ? Number((m.magnitudeDb - DB_FLOOR).toFixed(2))
+          : m.magnitudeRms;
+
+    const maxY = Math.max(
+      1e-6,
+      ...chartSpectrumData.map((row) => {
+        const key =
+          traceTarget === 'vInv'
+            ? spectrumUnit === 'pct'
+              ? row.vInvPct
+              : spectrumUnit === 'db'
+                ? row.vInvDb
+                : row.vInvRms
+            : traceTarget === 'iLoad'
+              ? spectrumUnit === 'pct'
+                ? row.iLoadPct
+                : spectrumUnit === 'db'
+                  ? row.iLoadDb
+                  : row.iLoadRms
+              : spectrumUnit === 'pct'
+                ? row.vOutPct
+                : spectrumUnit === 'db'
+                  ? row.vOutDb
+                  : row.vOutRms;
+        return key;
+      }),
+      spectrumUnit === 'db' ? -DB_FLOOR : 0
+    );
+
+    const minIdxGap = Math.max(3, Math.round(chartSpectrumData.length * 0.11));
+    const placed: Array<{ idx: number; yNorm: number; labelOffset: number }> = [];
+
+    return raw.map((marker) => {
+      const visibleOnChart = visibleOrders.has(marker.order);
+      const idx = orderToIdx.get(marker.order) ?? -1;
+      const chartY = getY(marker);
+      const yNorm = chartY / maxY;
+      let labelOffset = 7;
+      if (visibleOnChart) {
+        for (const prev of placed) {
+          if (Math.abs(prev.idx - idx) < minIdxGap && Math.abs(prev.yNorm - yNorm) < 0.22) {
+            labelOffset = Math.max(labelOffset, prev.labelOffset + 13);
+          }
+        }
+        placed.push({ idx, yNorm, labelOffset });
+      }
+      const valueText =
+        spectrumUnit === 'pct'
+          ? `${marker.magnitudePct.toFixed(marker.magnitudePct >= 10 ? 1 : 2)}%`
+          : spectrumUnit === 'db'
+            ? `${marker.magnitudeDb.toFixed(1)} dBc`
+            : `${marker.magnitudeRms.toFixed(marker.channel === 'iLoad' ? 2 : 1)}${marker.channel === 'iLoad' ? ' A' : ' V'}`;
+      return {
+        ...marker,
+        visibleOnChart,
+        chartY,
+        labelOffset,
+        valueText,
+      };
+    });
+  }, [report.harmonicSpectrum, chartSpectrumData, traceTarget, spectrumUnit]);
+
+  const thdSummary = useMemo(
+    () => computeSpectrumThdSummary(report.harmonicSpectrum, report.topologyKind),
+    [report.harmonicSpectrum, report.topologyKind]
+  );
+
+  const tableHarmonicRows = useMemo(() => {
+    if (tableFilter === 'odd') {
+      return report.harmonicSpectrum
+        .filter((p) => p.order % 2 === 1 && p.order <= 49)
+        .slice(0, 25);
+    }
+    if (tableFilter === 'over1') {
+      return report.harmonicSpectrum
+        .filter((p) => p.order === 1 || p.vOutPct >= 0.5 || p.vInvPct >= 2 || p.iLoadPct >= 1)
+        .slice(0, 30);
+    }
     const map = new Map<number, HarmonicSpectrumPoint>();
     for (const pt of report.harmonicSpectrum) {
       map.set(pt.order, pt);
@@ -240,7 +479,6 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       const hit = map.get(ord);
       if (hit) picked.set(ord, hit);
     }
-    // Add top 6 higher-order dominant harmonics (>13)
     const high = report.harmonicSpectrum
       .filter((p) => p.order > 13)
       .slice()
@@ -248,7 +486,12 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       .slice(0, 6);
     for (const pt of high) picked.set(pt.order, pt);
     return Array.from(picked.values()).sort((a, b) => a.order - b.order);
-  }, [report.harmonicSpectrum]);
+  }, [report.harmonicSpectrum, tableFilter]);
+
+  const pinnedHarmonic = useMemo(
+    () => (selectedOrder !== null ? report.harmonicSpectrum.find((p) => p.order === selectedOrder) ?? null : null),
+    [report.harmonicSpectrum, selectedOrder]
+  );
 
   const stackedGateData = useMemo(() => {
     const pts = report.gatePulsePreview ?? [];
@@ -283,22 +526,57 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   const thdExceedsTarget = thdValuePct > 5;
   const v3ExceedsTarget = report.summary.h3Pct > 1;
   const specLimitFailed = thdExceedsTarget || v3ExceedsTarget;
+  const lcCutoffHz = computeLcCutoffHz(effectivePv.filterL_mH, effectivePv.filterC_uF);
+  const activeWindowMeta = getFftWindowMetadata(report.fftSettings.windowFunction);
 
   const handleExportCsv = () => {
-    const headerLines = [
-      `# MechaSim Power Electronics & FFT Harmonic Report`,
-      `# Circuit: ${targetCircuit.label}`,
-      `# Topology: ${report.topologyLabel}`,
-      `# f1_Hz=${report.fftSettings.f1Hz}, Cycles=${report.fftSettings.fftWindowCycles}, fs_fft_Hz=${report.fftSettings.effectiveSampleRateHz}, FFT_Size=${report.fftSettings.fftSize}, df_Hz=${report.fftSettings.freqResolutionHz}, Window=[${report.fftSettings.tWinStartSec}s..${report.fftSettings.tWinEndSec}s], SolverStep_us=${report.fftSettings.solverStepUs}`,
-      'Order,Freq_Hz,V_PreFilter_Vrms,V_PreFilter_Pct,V_Out_Vrms,V_Out_Pct,I_Load_Arms,I_Load_Pct',
-    ];
-    const body = report.harmonicSpectrum.map(
-      (r) =>
-        `${r.order},${r.freqHz},${r.vInvRms},${r.vInvPct},${r.vOutRms},${r.vOutPct},${r.iLoadRms},${r.iLoadPct}`
-    );
-    const fname = `fft-harmonics-${targetCircuit.id}-${fftSettings.f1Hz}hz-${fftSettings.fftWindowCycles}cyc.csv`;
-    downloadCsvFile([...headerLines, ...body].join('\n'), fname);
+    const csv = buildPowerFftCsv(report, {
+      circuitLabel: targetCircuit.label,
+      dbFloor: DB_FLOOR,
+    });
+    const fname = buildPowerFftCsvFilename(targetCircuit.id, report);
+    downloadCsvFile(csv, fname);
+    setExportedCsvScope('full');
     onStatus?.(`Exported FFT harmonic spectrum CSV: ${fname}`);
+    window.setTimeout(() => setExportedCsvScope((prev) => (prev === 'full' ? null : prev)), 1800);
+  };
+
+  const handleExportVisibleSpectrumCsv = () => {
+    const scopeText =
+      bandFilter === 'low50'
+        ? `Low-Order (${excludeFundamental ? 'H2-H50' : 'H1-H50'})`
+        : bandFilter === 'carrier'
+          ? 'Carrier Sidebands'
+          : `Displayed Range (${excludeFundamental ? 'H2' : 'H1'}-H${report.fftSettings.maxOrderEvaluated})`;
+    const csv = buildPowerFftCsv(report, {
+      circuitLabel: targetCircuit.label,
+      spectrum: chartSpectrumData,
+      scopeLabel: scopeText,
+      dbFloor: DB_FLOOR,
+    });
+    const fname = buildPowerFftCsvFilename(targetCircuit.id, report, bandFilter);
+    downloadCsvFile(csv, fname);
+    setExportedCsvScope('view');
+    onStatus?.(`Exported current spectral view CSV (${chartSpectrumData.length} bins): ${fname}`);
+    window.setTimeout(() => setExportedCsvScope((prev) => (prev === 'view' ? null : prev)), 1800);
+  };
+
+  const handleCopySummary = () => {
+    const lines = [
+      `MechaSim Power FFT Summary — ${targetCircuit.label}`,
+      `Topology: ${report.topologyLabel}`,
+      `Output Vo,rms: ${report.summary.vSecondaryRms.toFixed(2)} V (V1 = ${report.summary.vFundRms.toFixed(2)} V)`,
+      `${report.topologyKind === 'diode_rectifier' ? 'AC Line THDi' : 'Output THDv'}: ${thdValuePct.toFixed(2)}% (${thdExceedsTarget ? 'FAIL >5%' : 'PASS ≤5%'})`,
+      `Low-Order Harmonics: V3/V1 = ${report.summary.h3Pct.toFixed(2)}% (${v3ExceedsTarget ? 'FAIL >1%' : 'OK ≤1%'}), V5/V1 = ${report.summary.h5Pct.toFixed(2)}%`,
+      `Load Current: ${report.summary.iLoadRms.toFixed(2)} Arms (Peak ${report.summary.iLoadPk.toFixed(2)} A, P = ${report.summary.pLoadW.toFixed(0)} W)`,
+      `FFT Window: ${activeWindowMeta.label}, f1=${report.fftSettings.f1Hz} Hz, ${report.fftSettings.fftWindowCycles} cycles, fs=${report.fftSettings.effectiveSampleRateHz} Hz, N=${report.fftSettings.fftSize}, df=${report.fftSettings.freqResolutionHz} Hz`,
+    ];
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(lines.join('\n')).catch(() => {});
+    }
+    setCopiedSummary(true);
+    onStatus?.('Copied Power FFT report summary to clipboard');
+    window.setTimeout(() => setCopiedSummary(false), 1800);
   };
 
   const handleApplyPvToSchematic = () => {
@@ -317,23 +595,32 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     setPvOverride({});
   };
 
+  const getDataKey = (channel: 'vOut' | 'vInv' | 'iLoad') => {
+    if (spectrumUnit === 'pct') return `${channel}Pct`;
+    if (spectrumUnit === 'db') return `${channel}Db`;
+    return `${channel}Rms`;
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3 sm:p-5 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2.5 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Power Electronics Analysis and Harmonic Spectrum"
       data-testid="power-electronics-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-[1400px] h-[92vh] max-h-[920px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]">
-        {/* Top Modal Header Bar */}
-        <header className="h-13 shrink-0 px-5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="w-full max-w-[1440px] h-[94vh] max-h-[940px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]">
+        {/* Top Instrument Header Bar */}
+        <header className="min-h-12 shrink-0 px-4 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             <BarChart3 className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
             <h2 className="text-sm font-semibold tracking-tight whitespace-nowrap shrink-0">
               Power Electronics Analysis
             </h2>
-            <span className="hidden md:inline text-xs text-[var(--fs-text-3)] truncate">
+            <span className="hidden xl:inline text-xs text-[var(--fs-text-3)] truncate">
               <span aria-hidden="true">· </span>
               {report.topologyLabel}
               <span aria-hidden="true"> · </span>
@@ -341,55 +628,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              data-testid="power-export-csv-btn"
-              disabled={!report.hasPowerStage}
-              onClick={handleExportCsv}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-elevated)] hover:border-[var(--fs-accent-border)] hover:bg-[var(--fs-elevated-hover)] text-xs font-medium text-[var(--fs-text-1)] disabled:opacity-40 whitespace-nowrap cursor-pointer transition-colors"
-            >
-              <Download className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
-              <span>Export FFT CSV</span>
-            </button>
-            <button
-              type="button"
-              data-testid="power-modal-close-btn"
-              onClick={onClose}
-              aria-label="Close Power Electronics Analysis"
-              className="p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </header>
-
-        {/* Main 2-Column Analytical Body */}
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          {/* Left Configuration Column */}
-          <aside className="w-full lg:w-[336px] shrink-0 bg-[var(--fs-surface-alt)] border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] p-4 overflow-y-auto space-y-5 max-h-[38vh] lg:max-h-none">
-            {/* Section 1: Circuit Under Test */}
-            <section className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold tracking-tight text-[var(--fs-text-2)]">
-                  Circuit Under Test
-                </span>
-                {selectedSourceId !== 'active' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onLoadPreset(selectedSourceId);
-                      setSelectedSourceId('active');
-                      setPvOverride({});
-                    }}
-                    className="flex items-center gap-1 text-xs font-medium text-[var(--fs-accent-text)] hover:underline whitespace-nowrap cursor-pointer"
-                  >
-                    <UploadCloud className="w-3.5 h-3.5 shrink-0" />
-                    <span>Load on Canvas</span>
-                  </button>
-                )}
-              </div>
-
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <select
                 data-testid="power-circuit-select"
                 aria-label="Select circuit for power electronics analysis"
@@ -397,8 +637,9 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 onChange={(e) => {
                   setSelectedSourceId(e.target.value);
                   setPvOverride({});
+                  setSelectedOrder(null);
                 }}
-                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-2 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+                className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer max-w-[230px]"
               >
                 <option value="active">Active Canvas ({circuitName})</option>
                 {POWER_PRESET_IDS.map((pid) => {
@@ -411,232 +652,86 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   );
                 })}
               </select>
-            </section>
 
-            {/* Section 2: FFT Configuration (MTE 3201 Guideline #5) */}
-            <section className="pt-4 border-t border-[var(--fs-border)] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold tracking-tight text-[var(--fs-text-2)] flex items-center gap-1.5">
-                  <Activity className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
-                  <span>FFT Settings (MTE 3201)</span>
-                </span>
+              {selectedSourceId !== 'active' && (
                 <button
                   type="button"
-                  onClick={() =>
-                    setFftSettings({
-                      f1Hz: 50,
-                      fftWindowCycles: 5,
-                      fftSampleRateHz: 81920,
-                      maxHarmonicOrder: 250,
-                      tSimSec: 0.3,
-                    })
-                  }
-                  className="text-[11px] font-medium text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                  onClick={() => {
+                    onLoadPreset(selectedSourceId);
+                    setSelectedSourceId('active');
+                    setPvOverride({});
+                  }}
+                  title="Load this example circuit onto the main schematic canvas"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-xs font-medium text-[var(--fs-accent-text)] hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer transition-opacity"
                 >
-                  Defaults
+                  <UploadCloud className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">Load on Canvas</span>
                 </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-3)]">Fundamental f1 (Hz)</span>
-                  <input
-                    type="number"
-                    data-testid="fft-f1-input"
-                    aria-label="Fundamental frequency Hz"
-                    min={10}
-                    max={400}
-                    step={1}
-                    value={fftSettings.f1Hz}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (Number.isFinite(val) && val >= 1) {
-                        setFftSettings((s) => ({ ...s, f1Hz: Math.min(400, val) }));
-                      }
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-3)]">Window Cycles</span>
-                  <input
-                    type="number"
-                    data-testid="fft-cycles-input"
-                    aria-label="Fundamental cycles in FFT window"
-                    min={1}
-                    max={25}
-                    step={1}
-                    value={fftSettings.fftWindowCycles}
-                    onChange={(e) => {
-                      const val = Math.round(Number(e.target.value));
-                      if (Number.isFinite(val) && val >= 1) {
-                        setFftSettings((s) => ({ ...s, fftWindowCycles: Math.min(25, val) }));
-                      }
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <div className="grid grid-cols-2 p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]">
-                  {[50, 60].map((hz) => (
-                    <button
-                      key={hz}
-                      type="button"
-                      onClick={() => setFftSettings((s) => ({ ...s, f1Hz: hz }))}
-                      className={`py-1 rounded text-[11px] font-mono tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
-                        fftSettings.f1Hz === hz
-                          ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
-                          : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                      }`}
-                    >
-                      {hz} Hz
-                    </button>
-                  ))}
-                </div>
-                <div className="grid grid-cols-3 p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]">
-                  {[1, 5, 10].map((cyc) => (
-                    <button
-                      key={cyc}
-                      type="button"
-                      onClick={() => setFftSettings((s) => ({ ...s, fftWindowCycles: cyc }))}
-                      className={`py-1 rounded text-[11px] font-mono tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
-                        fftSettings.fftWindowCycles === cyc
-                          ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
-                          : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                      }`}
-                    >
-                      {cyc}c
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-3)]">Sampling Frequency fs_fft (Hz)</span>
-                  <input
-                    type="number"
-                    data-testid="fft-samplerate-input"
-                    aria-label="FFT sampling frequency Hz"
-                    min={2000}
-                    max={200000}
-                    step={1000}
-                    value={fftSettings.fftSampleRateHz}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (Number.isFinite(val) && val >= 2000) {
-                        setFftSettings((s) => ({ ...s, fftSampleRateHz: Math.min(200000, val) }));
-                      }
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  />
-                </label>
-
-                <div className="grid grid-cols-4 p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]">
-                  {[
-                    { label: '20k', hz: 20000 },
-                    { label: '50k', hz: 50000 },
-                    { label: '81.92k', hz: 81920 },
-                    { label: '100k', hz: 100000 },
-                  ].map((opt) => (
-                    <button
-                      key={opt.hz}
-                      type="button"
-                      onClick={() => setFftSettings((s) => ({ ...s, fftSampleRateHz: opt.hz }))}
-                      className={`py-1 rounded text-[11px] font-mono tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
-                        fftSettings.fftSampleRateHz === opt.hz
-                          ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
-                          : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-3)]">Max Harmonic (Hmax)</span>
-                  <input
-                    type="number"
-                    data-testid="fft-max-order-input"
-                    aria-label="Maximum harmonic order"
-                    min={10}
-                    max={500}
-                    step={5}
-                    value={fftSettings.maxHarmonicOrder}
-                    onChange={(e) => {
-                      const val = Math.round(Number(e.target.value));
-                      if (Number.isFinite(val) && val >= 10) {
-                        setFftSettings((s) => ({ ...s, maxHarmonicOrder: Math.min(500, val) }));
-                      }
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-3)]">Duration Tsim (s)</span>
-                  <input
-                    type="number"
-                    data-testid="fft-tsim-input"
-                    aria-label="Simulation duration seconds"
-                    min={0.15}
-                    max={2.0}
-                    step={0.05}
-                    value={fftSettings.tSimSec}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (Number.isFinite(val) && val >= 0.1) {
-                        setFftSettings((s) => ({ ...s, tSimSec: Math.min(2.0, val) }));
-                      }
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-3 p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]">
-                {[50, 250, 450].map((ord) => (
-                  <button
-                    key={ord}
-                    type="button"
-                    onClick={() => setFftSettings((s) => ({ ...s, maxHarmonicOrder: ord }))}
-                    className={`py-1 rounded text-[11px] font-mono tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
-                      fftSettings.maxHarmonicOrder === ord
-                        ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
-                        : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                    }`}
-                  >
-                    H1–H{ord}
-                  </button>
-                ))}
-              </div>
-
-              {fftSettings.maxHarmonicOrder > nyquistOrderLimit && (
-                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-[11px] text-[var(--fs-warn-text)] leading-snug">
-                  Nyquist cap at {fftSettings.fftSampleRateHz.toLocaleString()} Hz limits resolvable harmonics to H{nyquistOrderLimit}. Raise fs_fft to inspect higher orders.
-                </div>
               )}
-            </section>
+            </div>
 
-            {/* Section 3: Inverter & Load Operating Overrides (PV Inverter Only) */}
+            <div className="h-4 w-px bg-[var(--fs-border)] hidden sm:block shrink-0" />
+
+            <button
+              type="button"
+              data-testid="power-copy-summary-btn"
+              disabled={!report.hasPowerStage}
+              onClick={handleCopySummary}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              {copiedSummary ? (
+                <Check className="w-3.5 h-3.5 text-[var(--fs-ok-text)] shrink-0" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-[var(--fs-text-3)] shrink-0" />
+              )}
+              <span className="hidden md:inline">{copiedSummary ? 'Copied' : 'Copy Summary'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="power-export-csv-btn"
+              disabled={!report.hasPowerStage}
+              onClick={handleExportCsv}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-xs font-medium text-white disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              {exportedCsvScope === 'full' ? (
+                <Check className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Download className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{exportedCsvScope === 'full' ? 'CSV Exported' : 'Export FFT CSV'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="power-modal-close-btn"
+              onClick={onClose}
+              aria-label="Close Power Electronics Analysis"
+              title="Close (Esc)"
+              className="p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Main 2-Column Analytical Split Console */}
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          {/* Left Parameter Console */}
+          <aside className="w-full lg:w-[316px] shrink-0 bg-[var(--fs-surface-alt)] border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] p-4 overflow-y-auto space-y-5 max-h-[36vh] lg:max-h-none">
+            {/* Section 1: PV Inverter Stage Controls & Quick Lab Scenarios */}
             {isPv && (
-              <section className="pt-4 border-t border-[var(--fs-border)] space-y-3">
+              <section className="space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold tracking-tight text-[var(--fs-text-2)] flex items-center gap-1.5">
-                    <Sliders className="w-3.5 h-3.5 text-[var(--fs-warn-text)] shrink-0" />
+                  <span className="text-xs font-semibold tracking-tight text-[var(--fs-text-1)] flex items-center gap-1.5">
+                    <Sliders className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
                     <span>PV Inverter Stage</span>
                   </span>
                   {Object.keys(pvOverride).length > 0 && (
                     <button
                       type="button"
                       onClick={() => setPvOverride({})}
-                      className="flex items-center gap-1 text-[11px] font-medium text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                      className="flex items-center gap-1 text-[11px] font-medium text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer whitespace-nowrap"
                     >
                       <RefreshCw className="w-3 h-3 shrink-0" />
                       <span>Reset</span>
@@ -644,6 +739,34 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   )}
                 </div>
 
+                {/* 1-Click Quick Scenarios */}
+                <div data-testid="power-quick-scenarios" className="grid grid-cols-2 gap-1.5">
+                  {PV_QUICK_SCENARIOS.map((sc) => {
+                    const active = sc.matches(effectivePv);
+                    return (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        data-testid={`power-scenario-${sc.id}`}
+                        onClick={() => setPvOverride((prev) => ({ ...prev, ...sc.patch }))}
+                        className={`text-left px-2.5 py-1.5 rounded-md border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                            : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:border-[var(--fs-border-strong)] hover:text-[var(--fs-text-1)]'
+                        }`}
+                      >
+                        <div className="text-[11px] font-semibold leading-tight truncate">
+                          {sc.label}
+                        </div>
+                        <div className="text-[10px] font-mono text-[var(--fs-text-3)] truncate mt-0.5">
+                          {sc.hint}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Switching / Filter / Load Mode Matrix */}
                 <div className="space-y-1.5">
                   <div className="grid grid-cols-2 gap-1 p-0.5 bg-[var(--fs-input)] rounded-md border border-[var(--fs-border)]">
                     {(['unipolar', 'bipolar'] as const).map((sch) => (
@@ -651,13 +774,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         key={sch}
                         type="button"
                         onClick={() => setPvOverride((p) => ({ ...p, scheme: sch }))}
-                        className={`py-1.5 text-[11px] font-semibold rounded whitespace-nowrap cursor-pointer transition-colors ${
+                        className={`py-1.5 text-[11px] font-medium rounded whitespace-nowrap cursor-pointer transition-colors ${
                           effectivePv.scheme === sch
-                            ? 'bg-[var(--fs-accent)] text-white'
+                            ? 'bg-[var(--fs-accent)] text-white font-semibold'
                             : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                         }`}
                       >
-                        {sch === 'unipolar' ? 'Unipolar' : 'Bipolar'}
+                        {sch === 'unipolar' ? 'Unipolar SPWM' : 'Bipolar SPWM'}
                       </button>
                     ))}
                   </div>
@@ -665,15 +788,15 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   <div className="grid grid-cols-2 gap-1 p-0.5 bg-[var(--fs-input)] rounded-md border border-[var(--fs-border)]">
                     {[
                       { val: true, label: 'LC Filter ON' },
-                      { val: false, label: 'Unfiltered' },
+                      { val: false, label: 'Filter Bypass' },
                     ].map((opt) => (
                       <button
                         key={String(opt.val)}
                         type="button"
                         onClick={() => setPvOverride((p) => ({ ...p, filterEnabled: opt.val }))}
-                        className={`py-1.5 text-[11px] font-semibold rounded whitespace-nowrap cursor-pointer transition-colors ${
+                        className={`py-1.5 text-[11px] font-medium rounded whitespace-nowrap cursor-pointer transition-colors ${
                           effectivePv.filterEnabled === opt.val
-                            ? 'bg-emerald-600 text-white'
+                            ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold shadow-xs'
                             : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                         }`}
                       >
@@ -688,9 +811,9 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         key={lm}
                         type="button"
                         onClick={() => setPvOverride((p) => ({ ...p, loadMode: lm }))}
-                        className={`py-1.5 text-[11px] font-semibold rounded whitespace-nowrap cursor-pointer transition-colors ${
+                        className={`py-1.5 text-[11px] font-medium rounded whitespace-nowrap cursor-pointer transition-colors ${
                           effectivePv.loadMode === lm
-                            ? 'bg-amber-600 text-white'
+                            ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold shadow-xs'
                             : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                         }`}
                       >
@@ -700,10 +823,32 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   </div>
                 </div>
 
+                {/* Calibrated Operating Parameters */}
                 <div className="grid grid-cols-2 gap-2.5">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-3)]">DC Link Vdc (V)</span>
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <label htmlFor="pv-vdc-input" className="text-[11px] text-[var(--fs-text-3)]">
+                        DC Link Vdc
+                      </label>
+                      <div className="flex items-center gap-1 font-mono text-[10px]">
+                        {[400, 320].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => setPvOverride((p) => ({ ...p, vdc: v }))}
+                            className={`px-1 rounded cursor-pointer ${
+                              effectivePv.vdc === v
+                                ? 'text-[var(--fs-accent-text)] font-semibold underline'
+                                : 'text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            {v}V
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <input
+                      id="pv-vdc-input"
                       type="number"
                       min={100}
                       max={800}
@@ -715,10 +860,32 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       }}
                       className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     />
-                  </label>
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-3)]">Modulation ma</span>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <label htmlFor="pv-ma-input" className="text-[11px] text-[var(--fs-text-3)]">
+                        Modulation ma
+                      </label>
+                      <div className="flex items-center gap-1 font-mono text-[10px]">
+                        {[0.8132, 0.865].map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setPvOverride((p) => ({ ...p, ma: val }))}
+                            className={`px-0.5 rounded cursor-pointer ${
+                              Math.abs(effectivePv.ma - val) < 0.001
+                                ? 'text-[var(--fs-accent-text)] font-semibold underline'
+                                : 'text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            {val === 0.8132 ? '.81' : '.86'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <input
+                      id="pv-ma-input"
                       type="number"
                       min={0.1}
                       max={1.2}
@@ -730,45 +897,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       }}
                       className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     />
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="grid grid-cols-2 p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]">
-                    {[400, 320].map((vdcPreset) => (
-                      <button
-                        key={vdcPreset}
-                        type="button"
-                        onClick={() => setPvOverride((p) => ({ ...p, vdc: vdcPreset }))}
-                        className={`py-1 rounded text-[10.5px] font-mono tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
-                          effectivePv.vdc === vdcPreset
-                            ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
-                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                        }`}
-                      >
-                        {vdcPreset}V
-                      </button>
-                    ))}
                   </div>
-                  <div className="grid grid-cols-2 p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]">
-                    {[0.8132, 0.865].map((maPreset) => (
-                      <button
-                        key={maPreset}
-                        type="button"
-                        onClick={() => setPvOverride((p) => ({ ...p, ma: maPreset }))}
-                        className={`py-1 rounded text-[10.5px] font-mono tabular-nums whitespace-nowrap cursor-pointer transition-colors ${
-                          Math.abs(effectivePv.ma - maPreset) < 0.001
-                            ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
-                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                        }`}
-                      >
-                        {maPreset}
-                      </button>
-                    ))}
-                  </div>
-                </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
                   <label className="block space-y-1">
                     <span className="text-[11px] text-[var(--fs-text-3)]">Carrier fs (kHz)</span>
                     <input
@@ -786,6 +916,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                     />
                   </label>
+
                   <label className="block space-y-1">
                     <span className="text-[11px] text-[var(--fs-text-3)]">Dead Time td (µs)</span>
                     <input
@@ -814,17 +945,17 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   aria-pressed={Boolean(effectivePv.deadTimeComp)}
                   className={`w-full py-1.5 px-2.5 rounded-md text-xs font-mono border flex items-center justify-between cursor-pointer transition-colors ${
                     effectivePv.deadTimeComp
-                      ? 'bg-emerald-500/15 border-emerald-500/50 text-[var(--fs-ok-text)] font-semibold'
+                      ? 'bg-[var(--fs-ok-soft)] border-[var(--fs-ok-border)] text-[var(--fs-ok-text)] font-semibold'
                       : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
                   }`}
                 >
-                  <span>Dead-Time Compensation</span>
+                  <span className="font-sans font-medium">Dead-Time Compensation</span>
                   <span>td-Comp: {effectivePv.deadTimeComp ? 'ON' : 'OFF'}</span>
                 </button>
 
                 <div className="text-[11px] font-mono tabular-nums text-[var(--fs-text-3)] leading-relaxed">
-                  LC Tank: L = {effectivePv.filterL_mH} mH · C = {effectivePv.filterC_uF.toFixed(2)} µF · fc ={' '}
-                  {computeLcCutoffHz(effectivePv.filterL_mH, effectivePv.filterC_uF).toFixed(1)} Hz
+                  LC Tank · L = {effectivePv.filterL_mH} mH · C = {effectivePv.filterC_uF.toFixed(2)} µF · fc ={' '}
+                  {lcCutoffHz.toFixed(1)} Hz
                 </div>
 
                 {selectedSourceId === 'active' && hasActivePvInverter && onApplyPvOverrides && (
@@ -839,9 +970,275 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 )}
               </section>
             )}
+
+            {/* Section 2: FFT Acquisition Parameters (MTE 3201 Guideline #5) */}
+            <section className={`${isPv ? 'pt-4 border-t border-[var(--fs-border)]' : ''} space-y-3`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tracking-tight text-[var(--fs-text-1)] flex items-center gap-1.5">
+                  <Activity className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                  <span>FFT Acquisition (MTE 3201)</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFftSettings({
+                      f1Hz: 50,
+                      fftWindowCycles: 5,
+                      fftSampleRateHz: 81920,
+                      maxHarmonicOrder: 250,
+                      tSimSec: 0.3,
+                      windowFunction: 'rectangular',
+                    })
+                  }
+                  className="text-[11px] font-medium text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer whitespace-nowrap"
+                >
+                  Defaults
+                </button>
+              </div>
+
+              {/* FFT Windowing Function Selector */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <label htmlFor="fft-window-field" className="text-[11px] text-[var(--fs-text-3)]">
+                    Window Function
+                  </label>
+                  <span className="text-[10px] font-mono tabular-nums text-[var(--fs-text-4)]">
+                    {activeWindowMeta.sidelobeDb.toFixed(1)} dB · ENBW {activeWindowMeta.enbwBins.toFixed(2)}
+                  </span>
+                </div>
+                <select
+                  id="fft-window-field"
+                  data-testid="fft-window-select"
+                  aria-label="FFT windowing function"
+                  value={fftSettings.windowFunction ?? 'rectangular'}
+                  onChange={(e) =>
+                    setFftSettings((s) => ({
+                      ...s,
+                      windowFunction: e.target.value as FftWindowFunction,
+                    }))
+                  }
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+                >
+                  {FFT_WINDOW_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10.5px] text-[var(--fs-text-4)] leading-snug">
+                  {activeWindowMeta.summary}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <label htmlFor="fft-f1-field" className="text-[11px] text-[var(--fs-text-3)]">
+                      f1 (Hz)
+                    </label>
+                    <div className="flex items-center gap-1 font-mono text-[10px]">
+                      {[50, 60].map((hz) => (
+                        <button
+                          key={hz}
+                          type="button"
+                          onClick={() => setFftSettings((s) => ({ ...s, f1Hz: hz }))}
+                          className={`px-1 rounded cursor-pointer ${
+                            fftSettings.f1Hz === hz
+                              ? 'text-[var(--fs-accent-text)] font-semibold underline'
+                              : 'text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          {hz}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    id="fft-f1-field"
+                    type="number"
+                    data-testid="fft-f1-input"
+                    aria-label="Fundamental frequency Hz"
+                    min={10}
+                    max={400}
+                    step={1}
+                    value={fftSettings.f1Hz}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val) && val >= 1) {
+                        setFftSettings((s) => ({ ...s, f1Hz: Math.min(400, val) }));
+                      }
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <label htmlFor="fft-cycles-field" className="text-[11px] text-[var(--fs-text-3)]">
+                      Cycles
+                    </label>
+                    <div className="flex items-center gap-1 font-mono text-[10px]">
+                      {[1, 5, 10].map((cyc) => (
+                        <button
+                          key={cyc}
+                          type="button"
+                          onClick={() => setFftSettings((s) => ({ ...s, fftWindowCycles: cyc }))}
+                          className={`px-0.5 rounded cursor-pointer ${
+                            fftSettings.fftWindowCycles === cyc
+                              ? 'text-[var(--fs-accent-text)] font-semibold underline'
+                              : 'text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          {cyc}c
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    id="fft-cycles-field"
+                    type="number"
+                    data-testid="fft-cycles-input"
+                    aria-label="Fundamental cycles in FFT window"
+                    min={1}
+                    max={25}
+                    step={1}
+                    value={fftSettings.fftWindowCycles}
+                    onChange={(e) => {
+                      const val = Math.round(Number(e.target.value));
+                      if (Number.isFinite(val) && val >= 1) {
+                        setFftSettings((s) => ({ ...s, fftWindowCycles: Math.min(25, val) }));
+                      }
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1">
+                  <label htmlFor="fft-fs-field" className="text-[11px] text-[var(--fs-text-3)]">
+                    Sampling fs_fft (Hz)
+                  </label>
+                  <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                    {[
+                      { label: '20k', hz: 20000 },
+                      { label: '50k', hz: 50000 },
+                      { label: '81.9k', hz: 81920 },
+                      { label: '100k', hz: 100000 },
+                    ].map((opt) => (
+                      <button
+                        key={opt.hz}
+                        type="button"
+                        onClick={() => setFftSettings((s) => ({ ...s, fftSampleRateHz: opt.hz }))}
+                        className={`rounded cursor-pointer ${
+                          fftSettings.fftSampleRateHz === opt.hz
+                            ? 'text-[var(--fs-accent-text)] font-semibold underline'
+                            : 'text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  id="fft-fs-field"
+                  type="number"
+                  data-testid="fft-samplerate-input"
+                  aria-label="FFT sampling frequency Hz"
+                  min={2000}
+                  max={200000}
+                  step={1000}
+                  value={fftSettings.fftSampleRateHz}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (Number.isFinite(val) && val >= 2000) {
+                      setFftSettings((s) => ({ ...s, fftSampleRateHz: Math.min(200000, val) }));
+                    }
+                  }}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <label htmlFor="fft-hmax-field" className="text-[11px] text-[var(--fs-text-3)]">
+                      Hmax
+                    </label>
+                    <div className="flex items-center gap-1 font-mono text-[10px]">
+                      {[50, 250, 450].map((ord) => (
+                        <button
+                          key={ord}
+                          type="button"
+                          onClick={() => setFftSettings((s) => ({ ...s, maxHarmonicOrder: ord }))}
+                          className={`rounded cursor-pointer ${
+                            fftSettings.maxHarmonicOrder === ord
+                              ? 'text-[var(--fs-accent-text)] font-semibold underline'
+                              : 'text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          {ord}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <input
+                    id="fft-hmax-field"
+                    type="number"
+                    data-testid="fft-max-order-input"
+                    aria-label="Maximum harmonic order"
+                    min={10}
+                    max={500}
+                    step={5}
+                    value={fftSettings.maxHarmonicOrder}
+                    onChange={(e) => {
+                      const val = Math.round(Number(e.target.value));
+                      if (Number.isFinite(val) && val >= 10) {
+                        setFftSettings((s) => ({ ...s, maxHarmonicOrder: Math.min(500, val) }));
+                      }
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-3)]">Duration Tsim (s)</span>
+                  <input
+                    type="number"
+                    data-testid="fft-tsim-input"
+                    aria-label="Simulation duration seconds"
+                    min={0.15}
+                    max={2.0}
+                    step={0.05}
+                    value={fftSettings.tSimSec}
+                    onChange={(e) => {
+                      const val = Number(e.target.value);
+                      if (Number.isFinite(val) && val >= 0.1) {
+                        setFftSettings((s) => ({ ...s, tSimSec: Math.min(2.0, val) }));
+                      }
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </label>
+              </div>
+
+              {fftSettings.maxHarmonicOrder > nyquistOrderLimit && (
+                <div className="rounded-md border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] px-2.5 py-2 text-[11px] text-[var(--fs-warn-text)] leading-snug">
+                  Nyquist cap at {fftSettings.fftSampleRateHz.toLocaleString()} Hz limits resolvable harmonics to H{nyquistOrderLimit}. Raise fs_fft to inspect higher orders.
+                </div>
+              )}
+
+              {fftSettings.fftWindowCycles < 4 &&
+                (activeWindowMeta.id === 'blackman_harris' || activeWindowMeta.id === 'flattop') && (
+                  <div className="rounded-md border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] px-2.5 py-2 text-[11px] text-[var(--fs-warn-text)] leading-snug">
+                    {activeWindowMeta.label} has a wide main lobe. Use ≥ 5 cycles to keep adjacent integer harmonics fully separated.
+                  </div>
+                )}
+            </section>
           </aside>
 
-          {/* Right Chart & Harmonic Data Viewport */}
+          {/* Right Analytical Viewport */}
           <main className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3.5 overflow-y-auto bg-[var(--fs-bg)]">
             {!report.hasPowerStage ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center gap-4 p-8 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)]">
@@ -864,213 +1261,185 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
               </div>
             ) : (
               <>
-                {/* Assignment Spec Compliance Indicator (Red highlight when THD > 5% or V3/V1 > 1%) */}
-                <div
-                  data-testid="power-spec-compliance-indicator"
-                  role="status"
-                  className={`px-3.5 py-2.5 rounded-lg border flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 ${
-                    specLimitFailed
-                      ? 'border-red-500/60 bg-red-950/30 text-[var(--fs-err-text)]'
-                      : 'border-emerald-500/40 bg-emerald-500/10 text-[var(--fs-ok-text)]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {specLimitFailed ? (
-                      <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-                    ) : (
-                      <CheckCircle2 className="w-4 h-4 text-[var(--fs-ok-text)] shrink-0" />
-                    )}
-                    <span className="font-semibold">
-                      {specLimitFailed
-                        ? 'Spec Limit Exceeded:'
-                        : 'Assignment Spec Targets Met:'}
-                    </span>
-                    <span className="font-mono tabular-nums text-[11px] text-[var(--fs-text-1)]">
-                      {specLimitFailed
-                        ? [
-                            thdExceedsTarget
-                              ? `${report.topologyKind === 'diode_rectifier' ? 'THDi' : 'THDv'} ${thdValuePct.toFixed(2)}% > 5%`
-                              : null,
-                            v3ExceedsTarget ? `V3/V1 ${report.summary.h3Pct.toFixed(2)}% > 1%` : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : `THD ${thdValuePct.toFixed(2)}% ≤ 5% · V3/V1 ${report.summary.h3Pct.toFixed(2)}% ≤ 1%`}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2.5 font-mono tabular-nums text-[11px]">
-                    <span className={thdExceedsTarget ? 'text-red-400 font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
-                      THD {thdExceedsTarget ? 'FAIL (>5%)' : 'OK (≤5%)'}
-                    </span>
-                    <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
-                    <span className={v3ExceedsTarget ? 'text-red-400 font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
-                      V3/V1 {v3ExceedsTarget ? 'FAIL (>1%)' : 'OK (≤1%)'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Top Metrics KPI Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2.5 shrink-0">
-                  <div className="p-3 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)]">
-                    <div className="text-[11px] text-[var(--fs-text-3)]">
-                      {isPv ? 'Output Voltage Vo,rms' : 'Secondary RMS'}
-                    </div>
-                    <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums">
-                      <span className="text-lg font-bold text-[var(--fs-text-1)]">
-                        {report.summary.vSecondaryRms.toFixed(2)}
-                        <span className="text-xs font-normal text-[var(--fs-text-3)] ml-1">V</span>
+                {/* Tier 1: Unified Spec Compliance & KPI Telemetry Panel (Single flat surface, hairline dividers) */}
+                <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                  {/* Compliance Header Strip */}
+                  <div
+                    data-testid="power-spec-compliance-indicator"
+                    role="status"
+                    className={`px-3.5 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      specLimitFailed
+                        ? 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)]'
+                        : 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {specLimitFailed ? (
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      )}
+                      <span className="font-semibold whitespace-nowrap">
+                        {specLimitFailed
+                          ? 'Spec Limit Exceeded:'
+                          : 'Assignment Spec Targets Met:'}
                       </span>
-                      {m && (
+                      <span className="font-mono tabular-nums text-[11px] text-[var(--fs-text-1)] truncate">
+                        {specLimitFailed
+                          ? [
+                              thdExceedsTarget
+                                ? `${report.topologyKind === 'diode_rectifier' ? 'THDi' : 'THDv'} ${thdValuePct.toFixed(2)}% > 5%`
+                                : null,
+                              v3ExceedsTarget ? `V3/V1 ${report.summary.h3Pct.toFixed(2)}% > 1%` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')
+                          : `THD ${thdValuePct.toFixed(2)}% ≤ 5% · V3/V1 ${report.summary.h3Pct.toFixed(2)}% ≤ 1%`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2.5 font-mono tabular-nums text-[11px] shrink-0">
+                      <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
+                        THD {thdExceedsTarget ? 'FAIL (>5%)' : 'OK (≤5%)'}
+                      </span>
+                      <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
+                      <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
+                        V3/V1 {v3ExceedsTarget ? 'FAIL (>1%)' : 'OK (≤1%)'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Unified Hairline KPI Strip */}
+                  <div className={`grid grid-cols-2 sm:grid-cols-3 ${m ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} divide-y sm:divide-y-0 sm:divide-x divide-[var(--fs-border)]`}>
+                    <div className="px-3.5 py-2.5">
+                      <div className="text-[11px] text-[var(--fs-text-3)] truncate">
+                        {isPv ? 'Output Voltage Vo,rms' : 'Secondary RMS'}
+                      </div>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
+                        <span className="text-lg font-bold text-[var(--fs-text-1)]">
+                          {report.summary.vSecondaryRms.toFixed(2)}
+                          <span className="text-[11px] font-normal text-[var(--fs-text-3)] ml-1">V</span>
+                        </span>
+                        {m && (
+                          <span
+                            className={`text-[10.5px] font-semibold whitespace-nowrap ${
+                              m.targetVoltageOk ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-warn-text)]'
+                            }`}
+                          >
+                            {m.targetVoltageOk ? '230V OK' : 'OUT BAND'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
+                        V1 = {report.summary.vFundRms.toFixed(1)} V · Pre = {report.summary.vPrimaryRms.toFixed(0)} V
+                      </div>
+                    </div>
+
+                    <div
+                      data-testid="kpi-thd-card"
+                      className={`px-3.5 py-2.5 transition-colors ${
+                        thdExceedsTarget ? 'bg-[var(--fs-err-soft)]' : ''
+                      }`}
+                    >
+                      <div className={`text-[11px] truncate ${thdExceedsTarget ? 'text-[var(--fs-err-text)] font-medium' : 'text-[var(--fs-text-3)]'}`}>
+                        {report.topologyKind === 'diode_rectifier' ? 'AC Line Current THDi' : 'Output Voltage THDv'}
+                      </div>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
+                        <span className={`text-lg font-bold ${thdExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-accent-text)]'}`}>
+                          {thdValuePct.toFixed(2)}
+                          <span className="text-[11px] font-normal ml-0.5">%</span>
+                        </span>
                         <span
+                          data-testid="kpi-thd-status"
                           className={`text-[10.5px] font-semibold whitespace-nowrap ${
-                            m.targetVoltageOk ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-warn-text)]'
+                            thdExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-ok-text)]'
                           }`}
                         >
-                          {m.targetVoltageOk ? '230V±5% OK' : 'OUT OF BAND'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
-                      V1 = {report.summary.vFundRms.toFixed(2)} V · Pre = {report.summary.vPrimaryRms.toFixed(1)} V
-                    </div>
-                  </div>
-
-                  <div
-                    data-testid="kpi-thd-card"
-                    className={`p-3 rounded-lg border transition-colors ${
-                      thdExceedsTarget
-                        ? 'border-red-500/60 bg-red-950/25'
-                        : 'border-[var(--fs-border)] bg-[var(--fs-surface)]'
-                    }`}
-                  >
-                    <div className={`text-[11px] ${thdExceedsTarget ? 'text-[var(--fs-err-text)] font-medium' : 'text-[var(--fs-text-3)]'}`}>
-                      {report.topologyKind === 'diode_rectifier' ? 'AC Line Current THDi' : 'Output Voltage THDv'}
-                    </div>
-                    <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums">
-                      <span className={`text-lg font-bold ${thdExceedsTarget ? 'text-red-400' : 'text-[var(--fs-accent-text)]'}`}>
-                        {thdValuePct.toFixed(2)}%
-                      </span>
-                      <span
-                        data-testid="kpi-thd-status"
-                        className={`text-[10.5px] font-semibold whitespace-nowrap ${
-                          thdExceedsTarget ? 'text-red-400' : 'text-[var(--fs-ok-text)]'
-                        }`}
-                      >
-                        {thdExceedsTarget ? '> 5% FAIL' : '≤ 5% PASS'}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
-                      {m
-                        ? `Pre THD = ${m.vInvThdPct.toFixed(1)}% · ≤50th = ${m.vOutThd50Pct.toFixed(2)}%`
-                        : `Primary THDv = ${report.summary.thdPrimaryPct.toFixed(2)}%`}
-                    </div>
-                  </div>
-
-                  <div
-                    data-testid="kpi-v3-card"
-                    className={`p-3 rounded-lg border transition-colors ${
-                      v3ExceedsTarget
-                        ? 'border-red-500/60 bg-red-950/25'
-                        : 'border-[var(--fs-border)] bg-[var(--fs-surface)]'
-                    }`}
-                  >
-                    <div className={`text-[11px] ${v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-medium' : 'text-[var(--fs-text-3)]'}`}>
-                      Low-Order Harmonics (V3 / V5)
-                    </div>
-                    <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums">
-                      <span className={`text-lg font-bold ${v3ExceedsTarget ? 'text-red-400' : 'text-[var(--fs-text-1)]'}`}>
-                        {report.summary.h3Pct.toFixed(2)}% / {report.summary.h5Pct.toFixed(2)}%
-                      </span>
-                      <span
-                        data-testid="kpi-v3-status"
-                        className={`text-[10.5px] font-semibold whitespace-nowrap ${
-                          v3ExceedsTarget ? 'text-red-400' : 'text-[var(--fs-ok-text)]'
-                        }`}
-                      >
-                        {v3ExceedsTarget ? 'V3 > 1% FAIL' : 'V3 ≤ 1% OK'}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
-                      {m
-                        ? `V3 = ${m.vOutH3Rms.toFixed(2)}V · V5 = ${m.vOutH5Rms.toFixed(2)}V`
-                        : `${3 * report.fftSettings.f1Hz} Hz / ${5 * report.fftSettings.f1Hz} Hz`}
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)]">
-                    <div className="text-[11px] text-[var(--fs-text-3)]">Load Current &amp; Power</div>
-                    <div className="mt-1 flex items-baseline justify-between gap-1 font-mono tabular-nums">
-                      <span className="text-lg font-bold text-[var(--fs-ok-text)]">
-                        {report.summary.iLoadRms.toFixed(2)}
-                        <span className="text-xs font-normal text-[var(--fs-text-3)] ml-1">A</span>
-                      </span>
-                      <span className="text-[10.5px] text-[var(--fs-text-2)] whitespace-nowrap">
-                        Ipk {report.summary.iLoadPk.toFixed(2)} A
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
-                      P = {report.summary.pLoadW.toFixed(0)} W · {report.summary.loadLabel}
-                    </div>
-                  </div>
-
-                  {m && (
-                    <div className="p-3 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] col-span-2 sm:col-span-2 xl:col-span-1">
-                      <div className="text-[11px] text-[var(--fs-text-3)] truncate">
-                        Switch Rating ({m.switchRatingV}V / {m.switchRatingA}A +{m.safetyMarginPct}%)
-                      </div>
-                      <div className="mt-1 flex items-center gap-1.5 font-mono tabular-nums">
-                        {m.switchVoltageOk && m.switchCurrentOk ? (
-                          <CheckCircle2 className="w-4 h-4 text-[var(--fs-ok-text)] shrink-0" />
-                        ) : (
-                          <AlertTriangle className="w-4 h-4 text-[var(--fs-warn-text)] shrink-0" />
-                        )}
-                        <span className="text-base font-bold text-[var(--fs-text-1)]">
-                          {m.vSwitchReqV}V / {m.iSwitchReqA}A
+                          {thdExceedsTarget ? '> 5% FAIL' : '≤ 5% PASS'}
                         </span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
-                        ma,ideal = {m.maIdealFor230V.toFixed(4)} · Active = {m.ma.toFixed(4)}
+                        {m
+                          ? `Pre = ${m.vInvThdPct.toFixed(1)}% · ≤50th = ${m.vOutThd50Pct.toFixed(2)}%`
+                          : `Primary = ${report.summary.thdPrimaryPct.toFixed(2)}%`}
                       </div>
                     </div>
-                  )}
-                </div>
 
-                {/* Explicit FFT Window & Solver Metadata Line (MTE 3201 Guideline #5) */}
-                <div
-                  data-testid="power-fft-metadata"
-                  className="px-3.5 py-2 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] text-[11px] font-mono tabular-nums text-[var(--fs-text-3)] flex flex-wrap items-center gap-x-2.5 gap-y-1 shrink-0"
-                >
-                  <span>
-                    f1 = <strong className="text-[var(--fs-text-1)] font-semibold">{report.fftSettings.f1Hz} Hz</strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Cycles = <strong className="text-[var(--fs-text-1)] font-semibold">{report.fftSettings.fftWindowCycles}</strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    Window = [{report.fftSettings.tWinStartSec.toFixed(4)}s .. {report.fftSettings.tWinEndSec.toFixed(4)}s]
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    fs_fft = <strong className="text-[var(--fs-text-1)] font-semibold">{report.fftSettings.effectiveSampleRateHz.toLocaleString()} Hz</strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>N = {report.fftSettings.fftSize.toLocaleString()} pts</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Δf = {report.fftSettings.freqResolutionHz} Hz</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Δt_solver = {report.fftSettings.solverStepUs} µs</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Range = H1–H{report.fftSettings.maxOrderEvaluated}</span>
-                </div>
+                    <div
+                      data-testid="kpi-v3-card"
+                      className={`px-3.5 py-2.5 transition-colors ${
+                        v3ExceedsTarget ? 'bg-[var(--fs-err-soft)]' : ''
+                      }`}
+                    >
+                      <div className={`text-[11px] truncate ${v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-medium' : 'text-[var(--fs-text-3)]'}`}>
+                        Low-Order (V3 / V5)
+                      </div>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
+                        <span className={`text-lg font-bold ${v3ExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-text-1)]'}`}>
+                          {report.summary.h3Pct.toFixed(2)}%
+                          <span className="text-xs font-normal text-[var(--fs-text-3)] mx-1">/</span>
+                          <span className="text-sm font-semibold">{report.summary.h5Pct.toFixed(2)}%</span>
+                        </span>
+                        <span
+                          data-testid="kpi-v3-status"
+                          className={`text-[10.5px] font-semibold whitespace-nowrap ${
+                            v3ExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-ok-text)]'
+                          }`}
+                        >
+                          {v3ExceedsTarget ? 'V3 > 1% FAIL' : 'V3 ≤ 1% OK'}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
+                        {m
+                          ? `V3 = ${m.vOutH3Rms.toFixed(2)}V · V5 = ${m.vOutH5Rms.toFixed(2)}V`
+                          : `${3 * report.fftSettings.f1Hz} Hz / ${5 * report.fftSettings.f1Hz} Hz`}
+                      </div>
+                    </div>
 
-                {/* Primary Recharts Visualization Card */}
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3.5 shrink-0 space-y-3">
-                  {/* Chart Controls Toolbar */}
-                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="px-3.5 py-2.5">
+                      <div className="text-[11px] text-[var(--fs-text-3)] truncate">Load Current &amp; Power</div>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
+                        <span className="text-lg font-bold text-[var(--fs-ok-text)]">
+                          {report.summary.iLoadRms.toFixed(2)}
+                          <span className="text-[11px] font-normal text-[var(--fs-text-3)] ml-1">A</span>
+                        </span>
+                        <span className="text-[10.5px] text-[var(--fs-text-2)] whitespace-nowrap">
+                          Ipk {report.summary.iLoadPk.toFixed(2)} A
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
+                        P = {report.summary.pLoadW.toFixed(0)} W · {report.summary.loadLabel}
+                      </div>
+                    </div>
+
+                    {m && (
+                      <div className="px-3.5 py-2.5 col-span-2 sm:col-span-2 xl:col-span-1">
+                        <div className="text-[11px] text-[var(--fs-text-3)] truncate">
+                          Switch Rating ({m.switchRatingV}V / {m.switchRatingA}A)
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono tabular-nums">
+                          {m.switchVoltageOk && m.switchCurrentOk ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-[var(--fs-ok-text)] shrink-0" />
+                          ) : (
+                            <AlertTriangle className="w-3.5 h-3.5 text-[var(--fs-warn-text)] shrink-0" />
+                          )}
+                          <span className="text-base font-bold text-[var(--fs-text-1)]">
+                            {m.vSwitchReqV}V / {m.iSwitchReqA}A
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
+                          ma,ideal = {m.maIdealFor230V.toFixed(4)} · +{m.safetyMarginPct}% margin
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                {/* Tier 2: Dominant Primary Spectrum / Waveform / Gate Stage */}
+                <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                  {/* Chart Controls Header */}
+                  <div className="px-3.5 py-2.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center p-0.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)]">
+                      <div className="flex items-center p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]">
                         <button
                           type="button"
                           data-testid="power-view-spectrum-btn"
@@ -1132,36 +1501,38 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         </select>
                       ) : (
                         <span className="text-[11px] font-mono text-[var(--fs-text-3)] px-1">
-                          Leg A (G1/G4) · Leg B (G3/G2) · td = {m?.deadTimeUs ?? 2} µs · Vinv (V)
+                          Leg A (G1/G4) · Leg B (G3/G2) · td = {m?.deadTimeUs ?? 2} µs
                         </span>
                       )}
                     </div>
 
                     {chartView === 'spectrum' && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <div className="flex items-center p-0.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)]">
-                          <button
-                            type="button"
-                            onClick={() => setSpectrumUnit('pct')}
-                            className={`px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap cursor-pointer ${
-                              spectrumUnit === 'pct'
-                                ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
-                                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                            }`}
-                          >
-                            % Fund
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setSpectrumUnit('rms')}
-                            className={`px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap cursor-pointer ${
-                              spectrumUnit === 'rms'
-                                ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
-                                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                            }`}
-                          >
-                            RMS (V/A)
-                          </button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div
+                          data-testid="power-spectrum-unit-toggle"
+                          className="flex items-center p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]"
+                        >
+                          {(
+                            [
+                              { id: 'pct', label: '% Fund' },
+                              { id: 'rms', label: 'RMS' },
+                              { id: 'db', label: 'dBc' },
+                            ] as const
+                          ).map((u) => (
+                            <button
+                              key={u.id}
+                              type="button"
+                              data-testid={`power-unit-${u.id}`}
+                              onClick={() => setSpectrumUnit(u.id)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap cursor-pointer transition-colors ${
+                                spectrumUnit === u.id
+                                  ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
+                                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                              }`}
+                            >
+                              {u.label}
+                            </button>
+                          ))}
                         </div>
 
                         <select
@@ -1172,49 +1543,101 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         >
                           <option value="low50">Low-Order (H1–H50)</option>
                           <option value="all">Full Range (H1–H{report.fftSettings.maxOrderEvaluated})</option>
-                          {isPv && <option value="carrier">Switching Carrier Sidebands</option>}
+                          {isPv && <option value="carrier">Carrier Sidebands</option>}
                         </select>
 
-                        <label className="flex items-center gap-1.5 text-xs text-[var(--fs-text-2)] cursor-pointer select-none whitespace-nowrap">
-                          <input
-                            type="checkbox"
-                            checked={excludeFundamental}
-                            onChange={(e) => setExcludeFundamental(e.target.checked)}
-                            className="accent-sky-500 cursor-pointer"
-                          />
-                          <span>Hide H1</span>
-                        </label>
+                        <button
+                          type="button"
+                          data-testid="power-hide-h1-btn"
+                          aria-pressed={excludeFundamental}
+                          onClick={() => setExcludeFundamental((v) => !v)}
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            excludeFundamental
+                              ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
+                              : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          {excludeFundamental ? 'H1 Hidden' : 'Hide H1'}
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="power-peaks-toggle-btn"
+                          aria-pressed={showPeakMarkers}
+                          onClick={() => setShowPeakMarkers((v) => !v)}
+                          title="Automatically highlight and label peak amplitude frequencies"
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            showPeakMarkers
+                              ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
+                              : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          <Crosshair className="w-3 h-3 shrink-0" />
+                          <span>Peaks</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="power-harmonics-toggle-btn"
+                          aria-pressed={showFundamentalHarmonics}
+                          onClick={() => setShowFundamentalHarmonics((v) => !v)}
+                          title="Mark and label the fundamental frequency (f1) and its first three harmonics (2f1, 3f1, 4f1)"
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            showFundamentalHarmonics
+                              ? 'bg-[#7C3AED]/15 border-[#7C3AED]/50 text-[#7C3AED] font-semibold'
+                              : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          <Layers className="w-3 h-3 shrink-0" />
+                          <span>f1–4f1</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="power-spectrum-export-csv-btn"
+                          disabled={chartSpectrumData.length === 0}
+                          onClick={handleExportVisibleSpectrumCsv}
+                          title="Export the currently displayed spectral frequencies and magnitudes as a CSV file"
+                          className="flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-[11px] font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] disabled:opacity-40 whitespace-nowrap cursor-pointer transition-colors"
+                        >
+                          {exportedCsvScope === 'view' ? (
+                            <Check className="w-3 h-3 text-[var(--fs-ok-text)] shrink-0" />
+                          ) : (
+                            <Download className="w-3 h-3 shrink-0" />
+                          )}
+                          <span>{exportedCsvScope === 'view' ? 'Saved CSV' : 'Export CSV'}</span>
+                        </button>
                       </div>
                     )}
                   </div>
 
-                  {/* Active Trace Color Legend */}
-                  <div
-                    data-testid="power-chart-legend"
-                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] text-[11px] font-mono text-[var(--fs-text-2)]"
-                  >
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {/* Quiet Legend + Coherent FFT Metadata Ribbon */}
+                  <div className="px-3.5 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-muted)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                    <div
+                      data-testid="power-chart-legend"
+                      className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[var(--fs-text-2)]"
+                    >
                       {chartView === 'gates' ? (
                         <>
                           <span className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-0.5 bg-[#38BDF8] inline-block" />
-                            <span>G1 (Leg A+)</span>
+                            <span className="w-2.5 h-0.5 bg-[#0EA5E9] inline-block" />
+                            <span>G1</span>
                           </span>
                           <span className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-0.5 bg-[#A78BFA] inline-block" />
-                            <span>G4 (Leg A−)</span>
+                            <span className="w-2.5 h-0.5 bg-[#8B5CF6] inline-block" />
+                            <span>G4</span>
                           </span>
                           <span className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-0.5 bg-[#34D399] inline-block" />
-                            <span>G3 (Leg B+)</span>
+                            <span className="w-2.5 h-0.5 bg-[#10B981] inline-block" />
+                            <span>G3</span>
                           </span>
                           <span className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-0.5 bg-[#F472B6] inline-block" />
-                            <span>G2 (Leg B−)</span>
+                            <span className="w-2.5 h-0.5 bg-[#EC4899] inline-block" />
+                            <span>G2</span>
                           </span>
                           <span className="flex items-center gap-1.5">
                             <span className="w-2.5 h-0.5 bg-[#F59E0B] inline-block" />
-                            <span>Bridge Vinv (V)</span>
+                            <span>Bridge Vinv</span>
                           </span>
                         </>
                       ) : (
@@ -1237,26 +1660,65 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               <span>Load Current Iload</span>
                             </span>
                           )}
+                          {chartView === 'spectrum' && showPeakMarkers && detectedPeaks.length > 0 && (
+                            <span className="flex items-center gap-1.5">
+                              <span className="w-2 h-2 rounded-full bg-[#EF4444] inline-block" />
+                              <span>Peak Markers ({detectedPeaks.length})</span>
+                            </span>
+                          )}
+                          {chartView === 'spectrum' &&
+                            showFundamentalHarmonics &&
+                            fundamentalHarmonicMarkers.length > 0 && (
+                              <span className="flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-[#7C3AED] inline-block" />
+                                <span>Harmonics (f1–4f1)</span>
+                              </span>
+                            )}
                         </>
                       )}
                     </div>
-                    {chartView === 'spectrum' && spectrumUnit === 'pct' && excludeFundamental && (
-                      <span className="text-[10.5px] text-[var(--fs-text-3)]">
-                        Dashed limits: 5% THD · 1% V3/V1
-                      </span>
-                    )}
+
+                    <div
+                      data-testid="power-fft-metadata"
+                      className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[var(--fs-text-3)]"
+                    >
+                      <span>Win={activeWindowMeta.shortLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>f1={report.fftSettings.f1Hz}Hz</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{report.fftSettings.fftWindowCycles}cyc [{report.fftSettings.tWinStartSec.toFixed(2)}–{report.fftSettings.tWinEndSec.toFixed(2)}s]</span>
+                      <span aria-hidden="true">·</span>
+                      <span>fs={report.fftSettings.effectiveSampleRateHz.toLocaleString()}Hz</span>
+                      <span aria-hidden="true">·</span>
+                      <span>N={report.fftSettings.fftSize.toLocaleString()}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Δf={report.fftSettings.freqResolutionHz}Hz</span>
+                      <span aria-hidden="true">·</span>
+                      <span>H1–H{report.fftSettings.maxOrderEvaluated}</span>
+                    </div>
                   </div>
 
                   {/* Chart Stage */}
                   <div
                     data-testid="power-recharts-container"
-                    className="h-[300px] min-h-[260px] w-full"
+                    className="h-[320px] xl:h-[360px] w-full px-2 pt-3 pb-2"
                   >
                     {chartView === 'spectrum' ? (
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart
                           data={chartSpectrumData}
-                          margin={{ top: 12, right: 20, left: 10, bottom: 24 }}
+                          margin={{
+                            top: showFundamentalHarmonics ? 44 : showPeakMarkers ? 28 : 12,
+                            right: 24,
+                            left: 10,
+                            bottom: 22,
+                          }}
+                          onClick={(state) => {
+                            const ord = Number(state?.activeLabel);
+                            if (Number.isFinite(ord) && ord >= 1) {
+                              setSelectedOrder((prev) => (prev === ord ? null : ord));
+                            }
+                          }}
                         >
                           <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" vertical={false} />
                           <XAxis
@@ -1268,24 +1730,31 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             label={{
                               value: `Harmonic Order (f1 = ${report.fftSettings.f1Hz} Hz)`,
                               position: 'insideBottom',
-                              offset: -16,
+                              offset: -14,
                               style: { fill: 'var(--fs-text-3)', fontSize: 10.5, fontFamily: 'IBM Plex Mono, monospace' },
                             }}
                           />
                           <YAxis
                             stroke="#64748B"
+                            domain={spectrumUnit === 'db' ? [0, -DB_FLOOR] : [0, 'auto']}
                             tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-3)' }}
                             width={58}
                             tickFormatter={(v: number) =>
-                              spectrumUnit === 'pct' ? `${v}%` : `${v}`
+                              spectrumUnit === 'pct'
+                                ? `${v}%`
+                                : spectrumUnit === 'db'
+                                  ? `${v + DB_FLOOR}dB`
+                                  : `${v}`
                             }
                             label={{
                               value:
                                 spectrumUnit === 'pct'
                                   ? '% of Fundamental'
-                                  : traceTarget === 'iLoad'
-                                    ? 'RMS (A)'
-                                    : 'RMS (V)',
+                                  : spectrumUnit === 'db'
+                                    ? 'Magnitude (dBc)'
+                                    : traceTarget === 'iLoad'
+                                      ? 'RMS (A)'
+                                      : 'RMS (V)',
                               angle: -90,
                               position: 'insideLeft',
                               offset: 4,
@@ -1314,9 +1783,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             formatter={(value: unknown, name: unknown) => {
                               const num = Number(value ?? 0);
                               const key = String(name ?? '');
-                              if (key.includes('Pct')) return [`${num.toFixed(2)}%`, key === 'vInvPct' ? 'Pre-Filter Vinv' : key === 'iLoadPct' ? 'Load Current' : 'Output Vo'];
-                              if (key === 'iLoadRms') return [`${num.toFixed(3)} Arms`, 'Load Current'];
-                              return [`${num.toFixed(2)} Vrms`, key === 'vInvRms' ? 'Pre-Filter Vinv' : 'Output Vo'];
+                              const chLabel =
+                                key.startsWith('vInv')
+                                  ? 'Pre-Filter Vinv'
+                                  : key.startsWith('iLoad')
+                                    ? 'Load Current'
+                                    : 'Output Vo';
+                              if (key.endsWith('Pct')) return [`${num.toFixed(2)}%`, chLabel];
+                              if (key.endsWith('Db')) return [`${(num + DB_FLOOR).toFixed(1)} dBc`, chLabel];
+                              if (key === 'iLoadRms') return [`${num.toFixed(3)} Arms`, chLabel];
+                              return [`${num.toFixed(2)} Vrms`, chLabel];
                             }}
                           />
                           {spectrumUnit === 'pct' && excludeFundamental && (
@@ -1345,10 +1821,23 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               />
                             </>
                           )}
+                          {spectrumUnit === 'db' && (
+                            <ReferenceLine
+                              y={-40 - DB_FLOOR}
+                              stroke="#10B981"
+                              strokeDasharray="3 3"
+                              label={{
+                                value: '−40 dBc (1%)',
+                                fill: '#10B981',
+                                fontSize: 10,
+                                position: 'insideTopRight',
+                              }}
+                            />
+                          )}
                           {(traceTarget === 'vInv' || traceTarget === 'compare') && (
                             <Bar
-                              dataKey={spectrumUnit === 'pct' ? 'vInvPct' : 'vInvRms'}
-                              name={spectrumUnit === 'pct' ? 'vInvPct' : 'vInvRms'}
+                              dataKey={getDataKey('vInv')}
+                              name={getDataKey('vInv')}
                               fill="#F59E0B"
                               radius={[2, 2, 0, 0]}
                               isAnimationActive={false}
@@ -1356,8 +1845,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           )}
                           {(traceTarget === 'vOut' || traceTarget === 'compare') && (
                             <Bar
-                              dataKey={spectrumUnit === 'pct' ? 'vOutPct' : 'vOutRms'}
-                              name={spectrumUnit === 'pct' ? 'vOutPct' : 'vOutRms'}
+                              dataKey={getDataKey('vOut')}
+                              name={getDataKey('vOut')}
                               fill="#0EA5E9"
                               radius={[2, 2, 0, 0]}
                               isAnimationActive={false}
@@ -1365,20 +1854,98 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           )}
                           {traceTarget === 'iLoad' && (
                             <Bar
-                              dataKey={spectrumUnit === 'pct' ? 'iLoadPct' : 'iLoadRms'}
-                              name={spectrumUnit === 'pct' ? 'iLoadPct' : 'iLoadRms'}
+                              dataKey={getDataKey('iLoad')}
+                              name={getDataKey('iLoad')}
                               fill="#10B981"
                               radius={[2, 2, 0, 0]}
                               isAnimationActive={false}
                             />
                           )}
+                          {showPeakMarkers &&
+                            detectedPeaks
+                              .filter((peak) => !(showFundamentalHarmonics && peak.order <= 4))
+                              .map((peak) => {
+                                const isSelected = selectedOrder === peak.order;
+                                const isAlertPeak =
+                                  peak.rank === 1 || (peak.order === 3 && peak.magnitudePct > 1);
+                                const markerColor = isAlertPeak
+                                  ? '#EF4444'
+                                  : peak.channel === 'vInv'
+                                    ? '#D97706'
+                                    : peak.channel === 'iLoad'
+                                      ? '#059669'
+                                      : '#0284C7';
+                                return (
+                                  <React.Fragment key={`peak-${peak.order}`}>
+                                    <ReferenceLine
+                                      x={peak.order}
+                                      stroke={markerColor}
+                                      strokeOpacity={isSelected ? 0.85 : 0.35}
+                                      strokeDasharray="2 3"
+                                    />
+                                    <ReferenceDot
+                                      x={peak.order}
+                                      y={peak.chartY}
+                                      r={isSelected ? 5 : 3.75}
+                                      fill={markerColor}
+                                      stroke="var(--fs-surface)"
+                                      strokeWidth={1.5}
+                                      ifOverflow="extendDomain"
+                                      label={{
+                                        value: `H${peak.order} · ${peak.freqLabel}`,
+                                        position: 'top',
+                                        offset: peak.labelOffset,
+                                        fill: markerColor,
+                                        fontSize: 9.5,
+                                        fontWeight: 600,
+                                        fontFamily: 'IBM Plex Mono, monospace',
+                                      }}
+                                    />
+                                  </React.Fragment>
+                                );
+                              })}
+                          {showFundamentalHarmonics &&
+                            fundamentalHarmonicMarkers
+                              .filter((hm) => hm.visibleOnChart)
+                              .map((hm) => {
+                                const isSelected = selectedOrder === hm.order;
+                                const harmonicColor = hm.order === 1 ? '#6D28D9' : '#7C3AED';
+                                return (
+                                  <React.Fragment key={`harm-${hm.order}`}>
+                                    <ReferenceLine
+                                      x={hm.order}
+                                      stroke={harmonicColor}
+                                      strokeOpacity={isSelected ? 0.9 : 0.5}
+                                      strokeDasharray="3 2"
+                                    />
+                                    <ReferenceDot
+                                      x={hm.order}
+                                      y={hm.chartY}
+                                      r={isSelected ? 5.5 : 4.25}
+                                      fill={harmonicColor}
+                                      stroke="var(--fs-surface)"
+                                      strokeWidth={1.5}
+                                      ifOverflow="extendDomain"
+                                      label={{
+                                        value: `${hm.harmonicLabel} · ${hm.freqLabel}`,
+                                        position: 'top',
+                                        offset: hm.labelOffset,
+                                        fill: harmonicColor,
+                                        fontSize: 9.5,
+                                        fontWeight: 700,
+                                        fontFamily: 'IBM Plex Mono, monospace',
+                                      }}
+                                    />
+                                  </React.Fragment>
+                                );
+                              })}
                         </BarChart>
                       </ResponsiveContainer>
                     ) : chartView === 'gates' ? (
                       <ResponsiveContainer width="100%" height="100%">
                         <ComposedChart
                           data={stackedGateData}
-                          margin={{ top: 12, right: 20, left: 10, bottom: 24 }}
+                          margin={{ top: 10, right: 20, left: 10, bottom: 22 }}
                         >
                           <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" vertical={false} />
                           <XAxis
@@ -1391,7 +1958,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             label={{
                               value: `Switching Gate Pulses (fs = ${m ? (m.fsHz / 1000).toFixed(1) : 10} kHz, td = ${m?.deadTimeUs ?? 2} µs)`,
                               position: 'insideBottom',
-                              offset: -16,
+                              offset: -14,
                               style: { fill: 'var(--fs-text-3)', fontSize: 10.5, fontFamily: 'IBM Plex Mono, monospace' },
                             }}
                           />
@@ -1403,7 +1970,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             tickFormatter={(v: number) =>
                               v >= 54 ? 'G1' : v >= 36 ? 'G4' : v >= 18 ? 'G3' : 'G2'
                             }
-                            stroke="#38BDF8"
+                            stroke="#0EA5E9"
                             width={44}
                             tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-2)' }}
                           />
@@ -1442,10 +2009,10 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               return [`${n.toFixed(1)} V`, 'Bridge Vinv'];
                             }}
                           />
-                          <Line yAxisId="gate" type="stepAfter" dataKey="g1Trace" stroke="#38BDF8" strokeWidth={1.6} dot={false} isAnimationActive={false} />
-                          <Line yAxisId="gate" type="stepAfter" dataKey="g4Trace" stroke="#A78BFA" strokeWidth={1.6} dot={false} isAnimationActive={false} />
-                          <Line yAxisId="gate" type="stepAfter" dataKey="g3Trace" stroke="#34D399" strokeWidth={1.6} dot={false} isAnimationActive={false} />
-                          <Line yAxisId="gate" type="stepAfter" dataKey="g2Trace" stroke="#F472B6" strokeWidth={1.6} dot={false} isAnimationActive={false} />
+                          <Line yAxisId="gate" type="stepAfter" dataKey="g1Trace" stroke="#0EA5E9" strokeWidth={1.6} dot={false} isAnimationActive={false} />
+                          <Line yAxisId="gate" type="stepAfter" dataKey="g4Trace" stroke="#8B5CF6" strokeWidth={1.6} dot={false} isAnimationActive={false} />
+                          <Line yAxisId="gate" type="stepAfter" dataKey="g3Trace" stroke="#10B981" strokeWidth={1.6} dot={false} isAnimationActive={false} />
+                          <Line yAxisId="gate" type="stepAfter" dataKey="g2Trace" stroke="#EC4899" strokeWidth={1.6} dot={false} isAnimationActive={false} />
                           <Line yAxisId="vinv" type="stepAfter" dataKey="vInv" stroke="#F59E0B" strokeWidth={1.5} dot={false} isAnimationActive={false} />
                         </ComposedChart>
                       </ResponsiveContainer>
@@ -1453,7 +2020,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       <ResponsiveContainer width="100%" height="100%">
                         <ComposedChart
                           data={report.waveformPreview}
-                          margin={{ top: 12, right: 20, left: 10, bottom: 24 }}
+                          margin={{ top: 10, right: 20, left: 10, bottom: 22 }}
                         >
                           <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" vertical={false} />
                           <XAxis
@@ -1466,7 +2033,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             label={{
                               value: `Time in Coherent FFT Window (${report.fftSettings.fftWindowCycles} cycles @ ${report.fftSettings.f1Hz} Hz)`,
                               position: 'insideBottom',
-                              offset: -16,
+                              offset: -14,
                               style: { fill: 'var(--fs-text-3)', fontSize: 10.5, fontFamily: 'IBM Plex Mono, monospace' },
                             }}
                           />
@@ -1552,59 +2119,428 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       </ResponsiveContainer>
                     )}
                   </div>
-                </div>
 
-                {/* Key Harmonic Orders Breakdown Table */}
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
-                  <div className="px-3.5 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between text-xs font-semibold text-[var(--fs-text-2)]">
-                    <span>Harmonic Component Breakdown (Low-Order + Switching Sidebands)</span>
-                    <span className="font-mono font-normal text-[11px] text-[var(--fs-text-3)]">
-                      {keyHarmonicRows.length} orders displayed
-                    </span>
-                  </div>
-                  <div className="max-h-56 overflow-x-auto overflow-y-auto">
-                    <table className="w-full min-w-[640px] text-right border-collapse text-[11px] font-mono tabular-nums">
-                      <thead className="sticky top-0 bg-[var(--fs-surface-alt)] text-[var(--fs-text-3)] border-b border-[var(--fs-border)]">
-                        <tr>
-                          <th className="px-3 py-1.5 text-left font-medium">Order</th>
-                          <th className="px-3 py-1.5 font-medium">Freq (Hz)</th>
-                          <th className="px-3 py-1.5 font-medium">Vinv (Vrms)</th>
-                          <th className="px-3 py-1.5 font-medium">Vinv (%)</th>
-                          <th className="px-3 py-1.5 font-medium">Vo (Vrms)</th>
-                          <th className="px-3 py-1.5 font-medium">Vo (%)</th>
-                          <th className="px-3 py-1.5 font-medium">Iload (Arms)</th>
-                          <th className="px-3 py-1.5 font-medium">Iload (%)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[var(--fs-border)]">
-                        {keyHarmonicRows.map((row) => {
-                          const isH3OverLimit = row.order === 3 && row.vOutPct > 1;
+                  {/* Fundamental & First 3 Harmonics (f1–4f1) Telemetry Strip */}
+                  {chartView === 'spectrum' &&
+                    showFundamentalHarmonics &&
+                    fundamentalHarmonicMarkers.length > 0 && (
+                      <div
+                        data-testid="power-fundamental-harmonics-bar"
+                        className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums"
+                      >
+                        <span className="text-[10.5px] font-sans font-semibold text-[var(--fs-text-3)] mr-1 whitespace-nowrap flex items-center gap-1">
+                          <Layers className="w-3 h-3 text-[#7C3AED] shrink-0" />
+                          <span>Fundamental &amp; Harmonics</span>
+                        </span>
+                        {fundamentalHarmonicMarkers.map((hm) => {
+                          const isSelected = selectedOrder === hm.order;
                           return (
-                            <tr key={row.order} className="hover:bg-[var(--fs-elevated)]/60">
-                              <td className={`px-3 py-1.5 text-left font-semibold ${isH3OverLimit ? 'text-red-400' : 'text-[var(--fs-accent-text)]'}`}>
-                                H{row.order}
-                                {isH3OverLimit && (
-                                  <span className="ml-1.5 text-[10px] font-semibold text-[var(--fs-err-text)]">
-                                    (&gt;1%)
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-3 py-1.5 text-[var(--fs-text-2)]">{row.freqHz.toFixed(0)}</td>
-                              <td className="px-3 py-1.5 text-[var(--fs-warn-text)]">{row.vInvRms.toFixed(2)}</td>
-                              <td className="px-3 py-1.5 text-[var(--fs-warn-text)] opacity-85">{row.vInvPct.toFixed(2)}%</td>
-                              <td className="px-3 py-1.5 text-[var(--fs-text-1)]">{row.vOutRms.toFixed(2)}</td>
-                              <td className={`px-3 py-1.5 ${isH3OverLimit ? 'text-red-400 font-semibold' : 'text-[var(--fs-accent-text)]'}`}>
-                                {row.vOutPct.toFixed(2)}%
-                              </td>
-                              <td className="px-3 py-1.5 text-[var(--fs-ok-text)]">{row.iLoadRms.toFixed(3)}</td>
-                              <td className="px-3 py-1.5 text-[var(--fs-ok-text)] opacity-85">{row.iLoadPct.toFixed(2)}%</td>
-                            </tr>
+                            <button
+                              key={`harm-chip-${hm.order}`}
+                              type="button"
+                              data-testid={`power-harmonic-marker-${hm.order}`}
+                              onClick={() =>
+                                setSelectedOrder((prev) => (prev === hm.order ? null : hm.order))
+                              }
+                              title={
+                                hm.visibleOnChart
+                                  ? `Inspect ${hm.harmonicLabel} (H${hm.order} · ${hm.freqLabel})`
+                                  : `${hm.harmonicLabel} (${hm.freqLabel}) is outside the current chart filter`
+                              }
+                              className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-[10.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                                isSelected
+                                  ? 'bg-[#7C3AED]/15 border-[#7C3AED]/60 text-[#7C3AED] font-semibold'
+                                  : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:border-[var(--fs-border-strong)] hover:text-[var(--fs-text-1)]'
+                              } ${hm.visibleOnChart ? '' : 'opacity-60'}`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  hm.order === 1 ? 'bg-[#6D28D9]' : 'bg-[#7C3AED]'
+                                }`}
+                              />
+                              <span className="font-semibold text-[#7C3AED]">
+                                {hm.harmonicLabel}
+                              </span>
+                              <span className="text-[var(--fs-text-3)]">H{hm.order}</span>
+                              <span>{hm.freqLabel}</span>
+                              <span className="text-[var(--fs-text-3)]">{hm.valueText}</span>
+                            </button>
                           );
                         })}
-                      </tbody>
-                    </table>
+                      </div>
+                    )}
+
+                  {/* Detected Peak Frequencies Telemetry Strip */}
+                  {chartView === 'spectrum' && showPeakMarkers && detectedPeaks.length > 0 && (
+                    <div
+                      data-testid="power-peak-markers-bar"
+                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums"
+                    >
+                      <span className="text-[10.5px] font-sans font-semibold text-[var(--fs-text-3)] mr-1 whitespace-nowrap flex items-center gap-1">
+                        <Crosshair className="w-3 h-3 text-[#EF4444] shrink-0" />
+                        <span>Detected Peaks</span>
+                      </span>
+                      {detectedPeaks.map((peak) => {
+                        const isSelected = selectedOrder === peak.order;
+                        const isPrimary = peak.rank === 1;
+                        return (
+                          <button
+                            key={`peak-chip-${peak.order}`}
+                            type="button"
+                            data-testid={`power-peak-marker-${peak.order}`}
+                            onClick={() =>
+                              setSelectedOrder((prev) => (prev === peak.order ? null : peak.order))
+                            }
+                            className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-[10.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                              isSelected
+                                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
+                                : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:border-[var(--fs-border-strong)] hover:text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                isPrimary
+                                  ? 'bg-[#EF4444]'
+                                  : peak.channel === 'vInv'
+                                    ? 'bg-[#D97706]'
+                                    : peak.channel === 'iLoad'
+                                      ? 'bg-[#059669]'
+                                      : 'bg-[#0284C7]'
+                              }`}
+                            />
+                            <span className="font-semibold text-[var(--fs-text-1)]">
+                              P{peak.rank}
+                            </span>
+                            <span className="text-[var(--fs-accent-text)]">H{peak.order}</span>
+                            <span>{peak.freqLabel}</span>
+                            <span className="text-[var(--fs-text-3)]">{peak.valueText}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Pinned Harmonic Inspection Bar (when user clicks a bar or table row) */}
+                  {pinnedHarmonic && (
+                    <div
+                      data-testid="power-pinned-harmonic"
+                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-accent-soft)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                    >
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--fs-text-1)]">
+                        <span className="font-semibold text-[var(--fs-accent-text)]">
+                          Inspecting H{pinnedHarmonic.order} ({pinnedHarmonic.freqHz.toFixed(0)} Hz)
+                        </span>
+                        <span>Vo = {pinnedHarmonic.vOutRms.toFixed(2)} V ({pinnedHarmonic.vOutPct.toFixed(2)}% · {pctToDb(pinnedHarmonic.vOutPct).toFixed(1)} dBc)</span>
+                        <span>Vinv = {pinnedHarmonic.vInvRms.toFixed(2)} V</span>
+                        <span>Filter Atten = {computeFilterAttenDb(pinnedHarmonic.vInvRms, pinnedHarmonic.vOutRms)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrder(null)}
+                        className="text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </section>
+
+                {/* Tier 2.5: Total Harmonic Distortion (THD) Summary Table */}
+                {thdSummary.rows.length > 0 && (
+                  <section
+                    data-testid="power-thd-summary-section"
+                    className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0"
+                  >
+                    <div className="px-3.5 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold tracking-tight text-[var(--fs-text-1)]">
+                        Total Harmonic Distortion (THD) Summary
+                      </span>
+                      <span className="text-[10.5px] font-mono tabular-nums text-[var(--fs-text-3)]">
+                        THD-F = √(Σ H2..H{thdSummary.maxOrderEvaluated}²) / H1 × 100% · f1 ={' '}
+                        {thdSummary.fundamentalHz.toFixed(0)} Hz ({thdSummary.harmonicCount}{' '}
+                        harmonics)
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table
+                        data-testid="power-thd-summary-table"
+                        className="w-full min-w-[740px] text-right border-collapse text-[11px] font-mono tabular-nums"
+                      >
+                        <thead className="bg-[var(--fs-surface-muted)] text-[var(--fs-text-3)] border-b border-[var(--fs-border)]">
+                          <tr>
+                            <th className="px-3 py-1.5 text-left font-medium font-sans">
+                              Signal Channel
+                            </th>
+                            <th className="px-3 py-1.5 font-medium">Fundamental (H1)</th>
+                            <th className="px-3 py-1.5 font-medium">Harmonic RMS</th>
+                            <th className="px-3 py-1.5 font-medium">THD-F (%)</th>
+                            <th className="px-3 py-1.5 font-medium">THD-R (%)</th>
+                            <th className="px-3 py-1.5 font-medium">THD ≤50th</th>
+                            <th className="px-3 py-1.5 font-medium">Dist. Factor</th>
+                            <th className="px-3 py-1.5 text-right font-medium">
+                              Dominant Harmonic
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--fs-border)]">
+                          {thdSummary.rows.map((row) => {
+                            const isActiveTrace =
+                              traceTarget === row.channel ||
+                              (traceTarget === 'compare' &&
+                                (row.channel === 'vOut' || row.channel === 'vInv'));
+                            const targetFailed = row.isComplianceTarget && row.thdFPct > 5;
+                            const thdToneClass = row.isComplianceTarget
+                              ? targetFailed
+                                ? 'text-[var(--fs-err-text)] font-bold'
+                                : 'text-[var(--fs-ok-text)] font-bold'
+                              : row.channel === 'vInv'
+                                ? 'text-[var(--fs-warn-text)] font-semibold'
+                                : 'text-[var(--fs-text-1)] font-semibold';
+                            const dotColor =
+                              row.channel === 'vOut'
+                                ? 'bg-[#0EA5E9]'
+                                : row.channel === 'vInv'
+                                  ? 'bg-[#F59E0B]'
+                                  : 'bg-[#10B981]';
+                            const digits = row.unit === 'A' ? 3 : 2;
+                            return (
+                              <tr
+                                key={row.channel}
+                                data-testid={`power-thd-row-${row.channel}`}
+                                onClick={() => setTraceTarget(row.channel)}
+                                className={`cursor-pointer transition-colors ${
+                                  isActiveTrace
+                                    ? 'bg-[var(--fs-accent-soft)]/45'
+                                    : 'hover:bg-[var(--fs-elevated)]/60'
+                                }`}
+                              >
+                                <td className="px-3 py-1.5 text-left font-sans font-medium text-[var(--fs-text-1)] whitespace-nowrap">
+                                  <span className="inline-flex items-center gap-2">
+                                    <span className={`w-2 h-2 rounded-xs ${dotColor} shrink-0`} />
+                                    <span>{row.label}</span>
+                                  </span>
+                                </td>
+                                <td className="px-3 py-1.5 text-[var(--fs-text-1)]">
+                                  {row.fundamentalRms.toFixed(digits)} {row.unit}
+                                </td>
+                                <td className="px-3 py-1.5 text-[var(--fs-text-2)]">
+                                  {row.harmonicRms.toFixed(digits)} {row.unit}
+                                </td>
+                                <td
+                                  data-testid={`power-thd-f-${row.channel}`}
+                                  className={`px-3 py-1.5 ${thdToneClass}`}
+                                >
+                                  {row.thdFPct.toFixed(2)}%
+                                </td>
+                                <td className="px-3 py-1.5 text-[var(--fs-text-2)]">
+                                  {row.thdRPct.toFixed(2)}%
+                                </td>
+                                <td className="px-3 py-1.5 text-[var(--fs-text-2)]">
+                                  {row.thd50Pct.toFixed(2)}%
+                                </td>
+                                <td className="px-3 py-1.5 text-[var(--fs-text-3)]">
+                                  {row.distortionFactor.toFixed(4)}
+                                </td>
+                                <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                                  {row.dominantOrder !== null ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelectedOrder((prev) =>
+                                          prev === row.dominantOrder ? null : row.dominantOrder
+                                        );
+                                      }}
+                                      className="text-[var(--fs-accent-text)] hover:underline cursor-pointer"
+                                    >
+                                      H{row.dominantOrder} · {row.dominantFreqLabel} (
+                                      {row.dominantPct.toFixed(2)}%)
+                                    </button>
+                                  ) : (
+                                    <span className="text-[var(--fs-text-4)]">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </section>
+                )}
+
+                {/* Tier 3: Tabbed Harmonic Breakdown & Diagnostics Tray */}
+                <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                  <div className="px-3.5 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid="power-tray-table-tab"
+                        onClick={() => setBottomTab('table')}
+                        className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          bottomTab === 'table'
+                            ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
+                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                        }`}
+                      >
+                        Harmonic Component Breakdown
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="power-tray-diag-tab"
+                        onClick={() => setBottomTab('diagnostics')}
+                        className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                          bottomTab === 'diagnostics'
+                            ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
+                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                        }`}
+                      >
+                        Compliance &amp; Filter Diagnostics
+                      </button>
+                    </div>
+
+                    {bottomTab === 'table' ? (
+                      <div className="flex items-center gap-2">
+                        <div className="flex items-center p-0.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)]">
+                          {(
+                            [
+                              { id: 'key', label: 'Key Orders' },
+                              { id: 'odd', label: 'Odd H1–H49' },
+                              { id: 'over1', label: 'Dominant' },
+                            ] as const
+                          ).map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setTableFilter(f.id)}
+                              className={`px-2 py-0.5 rounded text-[10.5px] whitespace-nowrap cursor-pointer transition-colors ${
+                                tableFilter === f.id
+                                  ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
+                                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                              }`}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
+                        <span className="font-mono text-[11px] text-[var(--fs-text-3)] whitespace-nowrap">
+                          {tableHarmonicRows.length} rows
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="font-mono text-[11px] text-[var(--fs-text-3)]">
+                        IEEE 519 / MTE 3201 Verification
+                      </span>
+                    )}
                   </div>
-                </div>
+
+                  {bottomTab === 'table' ? (
+                    <div className="max-h-56 overflow-x-auto overflow-y-auto">
+                      <table className="w-full min-w-[700px] text-right border-collapse text-[11px] font-mono tabular-nums">
+                        <thead className="sticky top-0 bg-[var(--fs-surface-alt)] text-[var(--fs-text-3)] border-b border-[var(--fs-border)]">
+                          <tr>
+                            <th className="px-3 py-1.5 text-left font-medium">Order</th>
+                            <th className="px-3 py-1.5 font-medium">Freq (Hz)</th>
+                            <th className="px-3 py-1.5 font-medium">Vinv (Vrms)</th>
+                            <th className="px-3 py-1.5 font-medium">Vinv (%)</th>
+                            <th className="px-3 py-1.5 font-medium">Vo (Vrms)</th>
+                            <th className="px-3 py-1.5 font-medium">Vo (% Fund)</th>
+                            <th className="px-3 py-1.5 font-medium">Filter Atten</th>
+                            <th className="px-3 py-1.5 font-medium">Iload (Arms)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--fs-border)]">
+                          {tableHarmonicRows.map((row) => {
+                            const isH3OverLimit = row.order === 3 && row.vOutPct > 1;
+                            const isSelected = selectedOrder === row.order;
+                            const barWidth = Math.min(100, Math.max(0, row.vOutPct));
+                            return (
+                              <tr
+                                key={row.order}
+                                onClick={() => setSelectedOrder((prev) => (prev === row.order ? null : row.order))}
+                                className={`cursor-pointer transition-colors ${
+                                  isSelected
+                                    ? 'bg-[var(--fs-accent-soft)]'
+                                    : 'hover:bg-[var(--fs-elevated)]/60'
+                                }`}
+                              >
+                                <td className={`px-3 py-1.5 text-left font-semibold ${isH3OverLimit ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-accent-text)]'}`}>
+                                  H{row.order}
+                                  {isH3OverLimit && (
+                                    <span className="ml-1.5 text-[10px] font-semibold text-[var(--fs-err-text)]">
+                                      (&gt;1%)
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-3 py-1.5 text-[var(--fs-text-2)]">{row.freqHz.toFixed(0)}</td>
+                                <td className="px-3 py-1.5 text-[var(--fs-warn-text)]">{row.vInvRms.toFixed(2)}</td>
+                                <td className="px-3 py-1.5 text-[var(--fs-warn-text)] opacity-85">{row.vInvPct.toFixed(2)}%</td>
+                                <td className="px-3 py-1.5 text-[var(--fs-text-1)]">{row.vOutRms.toFixed(2)}</td>
+                                <td className="px-3 py-1.5">
+                                  <div className="flex items-center justify-end gap-2">
+                                    <div className="w-12 h-1.5 rounded-xs bg-[var(--fs-elevated)] overflow-hidden hidden sm:block">
+                                      <div
+                                        className={`h-full ${isH3OverLimit ? 'bg-rose-500' : 'bg-sky-500'}`}
+                                        style={{ width: `${Math.max(barWidth > 0 ? 4 : 0, barWidth)}%` }}
+                                      />
+                                    </div>
+                                    <span className={isH3OverLimit ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-accent-text)]'}>
+                                      {row.vOutPct.toFixed(2)}%
+                                    </span>
+                                  </div>
+                                </td>
+                                <td className="px-3 py-1.5 text-[var(--fs-text-3)]">
+                                  {computeFilterAttenDb(row.vInvRms, row.vOutRms)}
+                                </td>
+                                <td className="px-3 py-1.5 text-[var(--fs-ok-text)]">{row.iLoadRms.toFixed(3)}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                      <div className="space-y-2">
+                        <div className="font-semibold text-[var(--fs-text-2)]">Compliance Verification</div>
+                        <div className="space-y-1.5 font-mono tabular-nums text-[11px]">
+                          <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
+                            <span className="text-[var(--fs-text-3)]">Total Harmonic Distortion (≤ 5%)</span>
+                            <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
+                              {thdValuePct.toFixed(2)}% · {thdExceedsTarget ? 'FAIL' : 'PASS'}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
+                            <span className="text-[var(--fs-text-3)]">3rd Harmonic Ratio V3/V1 (≤ 1%)</span>
+                            <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
+                              {report.summary.h3Pct.toFixed(2)}% · {v3ExceedsTarget ? 'FAIL' : 'PASS'}
+                            </span>
+                          </div>
+                          {m && (
+                            <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
+                              <span className="text-[var(--fs-text-3)]">Output Voltage Band (230V ± 5%)</span>
+                              <span className={m.targetVoltageOk ? 'text-[var(--fs-ok-text)] font-semibold' : 'text-[var(--fs-warn-text)] font-semibold'}>
+                                {report.summary.vSecondaryRms.toFixed(2)} V · {m.targetVoltageOk ? 'PASS' : 'ADJUST ma'}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="font-semibold text-[var(--fs-text-2)]">Solver &amp; Filter Notes</div>
+                        <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
+                          {report.note || `Coherent ${report.fftSettings.fftWindowCycles}-cycle Bluestein DFT (${activeWindowMeta.label} window, sidelobe ${activeWindowMeta.sidelobeDb.toFixed(1)} dB, ENBW ${activeWindowMeta.enbwBins.toFixed(2)} bins) from ${report.fftSettings.tWinStartSec.toFixed(3)}s to ${report.fftSettings.tWinEndSec.toFixed(3)}s with ${report.fftSettings.freqResolutionHz} Hz bin spacing and ${report.fftSettings.solverStepUs} µs solver step.`}
+                        </p>
+                        {isPv && (
+                          <div className="text-[11px] font-mono tabular-nums text-[var(--fs-text-2)]">
+                            LC Cutoff fc = {lcCutoffHz.toFixed(1)} Hz · Carrier Ratio mf = {Math.round(effectivePv.fsHz / Math.max(1, effectivePv.f1Hz))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </section>
               </>
             )}
           </main>

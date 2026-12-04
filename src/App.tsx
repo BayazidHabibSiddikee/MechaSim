@@ -2554,6 +2554,9 @@ export function App() {
                     onGroupComps={history.groupComps}
                     onUngroupComps={history.ungroupComps}
                     onRenameGroup={history.renameGroup}
+                    onAlignComps={(compIds, axis) =>
+                      history.alignComps(compIds, axis, { gridSize, snapToGrid })
+                    }
                     onToggleActuation={history.toggleActuation}
                     onUpdateField={history.updateField}
                     onUpdateProperty={history.updateProperty}

@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignStartHorizontal,
+  AlignStartVertical,
   AudioWaveform,
   BarChart3,
   Copy,
@@ -114,6 +120,7 @@ import {
   collectComponentGroups,
   hasGroupedSelection,
 } from '../utils/componentGroups';
+import { AlignmentAxis, alignSelectedComponents } from '../utils/componentAlignment';
 import { collectPinTelemetryBadges } from '../utils/pinTelemetryOverlay';
 import { HeatMapLegendOverlay } from './HeatMapLegendOverlay';
 
@@ -151,6 +158,7 @@ interface CircuitCanvasProps {
   onGroupComps?: (compIds?: string[]) => void;
   onUngroupComps?: (compIds?: string[]) => void;
   onRenameGroup?: (groupId: string, newName: string) => void;
+  onAlignComps?: (compIds: string[], axis: AlignmentAxis) => void;
   onOpenPlcEditor?: (compId: string) => void;
   onOpenMcuIde?: (compId: string) => void;
   onOpenInstrumentGraph?: (compId: string, target?: 'scope' | 'fft' | 'graph' | 'panel') => void;
@@ -290,6 +298,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onGroupComps,
   onUngroupComps,
   onRenameGroup: _onRenameGroup,
+  onAlignComps,
   onOpenPlcEditor,
   onOpenMcuIde,
   onOpenInstrumentGraph,
@@ -2008,6 +2017,27 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       }
     },
     [onRotateComp, onRotateComps]
+  );
+
+  const alignTargetComps = useCallback(
+    (ids: string[], axis: AlignmentAxis) => {
+      if (ids.length < 2) return;
+      if (onAlignComps) {
+        onAlignComps(ids, axis);
+        return;
+      }
+      if (!onCommitMoves) return;
+      const res = alignSelectedComponents(components, ids, axis, { gridSize, snapToGrid });
+      if (res.movedCount === 0) return;
+      const origPositions: Record<string, Point> = {};
+      for (const comp of components) {
+        if (comp.id in res.positions) {
+          origPositions[comp.id] = { x: comp.x, y: comp.y };
+        }
+      }
+      onCommitMoves(origPositions, res.positions);
+    },
+    [components, gridSize, onAlignComps, onCommitMoves, snapToGrid]
   );
 
   const deleteTargetSelection = useCallback(
@@ -5207,6 +5237,79 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 <span className="hidden sm:inline">Duplicate</span>
               </button>
             )}
+            {compCount >= 2 && (onAlignComps || onCommitMoves) && (
+              <>
+                <div className="h-4 w-px bg-[var(--fs-border)] shrink-0" />
+                <div
+                  data-testid="bulk-align-controls"
+                  className="flex items-center gap-0.5 shrink-0"
+                  role="group"
+                  aria-label="Align selected components"
+                >
+                  <button
+                    type="button"
+                    data-testid="bulk-align-left"
+                    onClick={() => alignTargetComps(activeCompIds, 'left')}
+                    title="Align left edges"
+                    aria-label="Align left edges"
+                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
+                  >
+                    <AlignStartVertical className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="bulk-align-vertical"
+                    onClick={() => alignTargetComps(activeCompIds, 'vertical')}
+                    title="Align centers along vertical axis"
+                    aria-label="Align centers along vertical axis"
+                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
+                  >
+                    <AlignCenterVertical className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="bulk-align-right"
+                    onClick={() => alignTargetComps(activeCompIds, 'right')}
+                    title="Align right edges"
+                    aria-label="Align right edges"
+                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
+                  >
+                    <AlignEndVertical className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="h-3.5 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
+                  <button
+                    type="button"
+                    data-testid="bulk-align-top"
+                    onClick={() => alignTargetComps(activeCompIds, 'top')}
+                    title="Align top edges"
+                    aria-label="Align top edges"
+                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
+                  >
+                    <AlignStartHorizontal className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="bulk-align-horizontal"
+                    onClick={() => alignTargetComps(activeCompIds, 'horizontal')}
+                    title="Align centers along horizontal axis"
+                    aria-label="Align centers along horizontal axis"
+                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
+                  >
+                    <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="bulk-align-bottom"
+                    onClick={() => alignTargetComps(activeCompIds, 'bottom')}
+                    title="Align bottom edges"
+                    aria-label="Align bottom edges"
+                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
+                  >
+                    <AlignEndHorizontal className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </>
+            )}
             {compCount >= 2 && onGroupComps && canGroupSelection(components, activeCompIds) && (
               <button
                 type="button"
@@ -5364,6 +5467,98 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         <span>Rotate 180°</span>
                       </span>
                     </button>
+                  </div>
+                )}
+
+                {liveComps.length >= 2 && (onAlignComps || onCommitMoves) && (
+                  <div className="px-3 py-1.5 border-t border-[var(--fs-border)]">
+                    <div className="text-[10px] font-medium text-[var(--fs-text-3)] mb-1">
+                      Align
+                    </div>
+                    <div
+                      className="grid grid-cols-6 gap-1"
+                      role="group"
+                      aria-label="Align selected components"
+                    >
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title="Align left edges"
+                        aria-label="Align left edges"
+                        onClick={() => {
+                          alignTargetComps(liveComps, 'left');
+                          setContextMenu(null);
+                        }}
+                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
+                      >
+                        <AlignStartVertical className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title="Align centers along vertical axis"
+                        aria-label="Align centers along vertical axis"
+                        onClick={() => {
+                          alignTargetComps(liveComps, 'vertical');
+                          setContextMenu(null);
+                        }}
+                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
+                      >
+                        <AlignCenterVertical className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title="Align right edges"
+                        aria-label="Align right edges"
+                        onClick={() => {
+                          alignTargetComps(liveComps, 'right');
+                          setContextMenu(null);
+                        }}
+                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
+                      >
+                        <AlignEndVertical className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title="Align top edges"
+                        aria-label="Align top edges"
+                        onClick={() => {
+                          alignTargetComps(liveComps, 'top');
+                          setContextMenu(null);
+                        }}
+                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
+                      >
+                        <AlignStartHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title="Align centers along horizontal axis"
+                        aria-label="Align centers along horizontal axis"
+                        onClick={() => {
+                          alignTargetComps(liveComps, 'horizontal');
+                          setContextMenu(null);
+                        }}
+                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
+                      >
+                        <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        title="Align bottom edges"
+                        aria-label="Align bottom edges"
+                        onClick={() => {
+                          alignTargetComps(liveComps, 'bottom');
+                          setContextMenu(null);
+                        }}
+                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
+                      >
+                        <AlignEndHorizontal className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 )}
 

@@ -25,6 +25,11 @@ import {
   applyUngroupComponents,
   pruneSingletonGroups,
 } from '../utils/componentGroups';
+import {
+  AlignComponentsOptions,
+  AlignmentAxis,
+  alignSelectedComponents,
+} from '../utils/componentAlignment';
 
 export interface WireRouteOptions {
   waypoints?: Point[];
@@ -1514,6 +1519,21 @@ export function useHistoryManager({
     [commit]
   );
 
+  const alignComps = useCallback(
+    (compIds: string[], axis: AlignmentAxis, options?: AlignComponentsOptions): number => {
+      if (compIds.length < 2) return 0;
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const res = alignSelectedComponents(curComps, compIds, axis, options);
+      if (res.movedCount === 0) return 0;
+      const nextConns = rebuildConnections(res.components, curConns, options?.gridSize ?? 20);
+      commit({ components: res.components, connections: nextConns }, undefined, res.historyLabel);
+      callbacksRef.current.onStatus?.(res.historyLabel);
+      callbacksRef.current.onCircuitMutated?.(res.components, nextConns);
+      return res.movedCount;
+    },
+    [commit]
+  );
+
   const historyEntries = getHistoryTimeline(history);
   const historyIndex = history.past.length;
 
@@ -1565,5 +1585,6 @@ export function useHistoryManager({
     groupComps,
     ungroupComps,
     renameGroup,
+    alignComps,
   };
 }
