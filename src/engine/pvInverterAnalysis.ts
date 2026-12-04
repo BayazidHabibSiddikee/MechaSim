@@ -12,6 +12,7 @@ export type FftWindowFunction =
   | 'rectangular'
   | 'hanning'
   | 'hamming'
+  | 'blackman'
   | 'blackman_harris'
   | 'flattop';
 
@@ -54,6 +55,15 @@ export const FFT_WINDOW_OPTIONS: readonly FftWindowMetadata[] = [
     summary: 'Suppresses first sidelobe to −42.7 dB for resolving closely spaced harmonics.',
   },
   {
+    id: 'blackman',
+    label: 'Blackman',
+    shortLabel: 'Blackman',
+    sidelobeDb: -58.1,
+    enbwBins: 1.73,
+    coherentGain: 0.42,
+    summary: 'Classic 3-term taper with −58 dB sidelobes and strong spectral leakage rejection.',
+  },
+  {
     id: 'blackman_harris',
     label: 'Blackman-Harris (4-Term)',
     shortLabel: 'Blackman-H',
@@ -74,9 +84,11 @@ export const FFT_WINDOW_OPTIONS: readonly FftWindowMetadata[] = [
 ] as const;
 
 export function normalizeFftWindowFunction(val: unknown): FftWindowFunction {
+  if (val === 'hann') return 'hanning';
   if (
     val === 'hanning' ||
     val === 'hamming' ||
+    val === 'blackman' ||
     val === 'blackman_harris' ||
     val === 'flattop' ||
     val === 'rectangular'
@@ -339,6 +351,9 @@ export function applyFftWindow(
       w = 0.5 * (1 - Math.cos(theta));
     } else if (windowFn === 'hamming') {
       w = 0.54 - 0.46 * Math.cos(theta);
+    } else if (windowFn === 'blackman') {
+      // Standard 3-term Blackman (-58.1 dB peak sidelobe, coherent gain = 0.42)
+      w = 0.42 - 0.5 * Math.cos(theta) + 0.08 * Math.cos(2 * theta);
     } else if (windowFn === 'blackman_harris') {
       // Exact 4-term Blackman-Harris (Harris 1978, -92 dB peak sidelobe)
       w =

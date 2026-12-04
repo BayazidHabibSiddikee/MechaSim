@@ -15,6 +15,7 @@ import {
   exactDftReal,
   extractFundamentalHarmonicMarkers,
   formatFrequencyCompact,
+  normalizeFftWindowFunction,
   simulatePvInverter,
 } from '../engine/pvInverterAnalysis';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
@@ -117,9 +118,14 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
       rectangular: 1.0,
       hanning: 0.5,
       hamming: 0.54,
+      blackman: 0.42,
       blackman_harris: 0.35875,
       flattop: 0.21557895,
     };
+
+    expect(normalizeFftWindowFunction('hann')).toBe('hanning');
+    expect(normalizeFftWindowFunction('blackman')).toBe('blackman');
+    expect(normalizeFftWindowFunction('unknown')).toBe('rectangular');
 
     for (const meta of FFT_WINDOW_OPTIONS) {
       const { windowed, coherentGain, enbwBins } = applyFftWindow(coherent, meta.id);
@@ -157,11 +163,14 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     const rectLeak = measureFarLeakageRms('rectangular');
     const hannLeak = measureFarLeakageRms('hanning');
     const hammLeak = measureFarLeakageRms('hamming');
+    const blackmanLeak = measureFarLeakageRms('blackman');
     const bhLeak = measureFarLeakageRms('blackman_harris');
 
     expect(rectLeak).toBeGreaterThan(1.0);
     expect(hannLeak).toBeLessThan(rectLeak * 0.05);
     expect(hammLeak).toBeLessThan(rectLeak * 0.25);
+    expect(blackmanLeak).toBeLessThan(hannLeak);
+    expect(blackmanLeak).toBeLessThan(rectLeak * 0.01);
     expect(bhLeak).toBeLessThan(rectLeak * 0.002); // >50 dB suppression vs rectangular
   });
 
@@ -169,7 +178,7 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter')!;
     const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
 
-    for (const win of ['hanning', 'hamming', 'blackman_harris', 'flattop'] as const) {
+    for (const win of ['hanning', 'hamming', 'blackman', 'blackman_harris', 'flattop'] as const) {
       const pvRep = analyzeCircuitPowerHarmonics(
         pvPreset.data.components,
         pvPreset.data.connections,
@@ -479,11 +488,15 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(openHtml).toContain('data-testid="fft-max-order-input"');
     expect(openHtml).toContain('data-testid="fft-tsim-input"');
     expect(openHtml).toContain('data-testid="fft-window-select"');
+    expect(openHtml).toContain('data-testid="power-spectrum-window-select"');
     expect(openHtml).toContain('Rectangular (Uniform)');
     expect(openHtml).toContain('Hanning (Hann)');
     expect(openHtml).toContain('Hamming');
+    expect(openHtml).toContain('Blackman');
     expect(openHtml).toContain('Blackman-Harris (4-Term)');
     expect(openHtml).toContain('Flat-Top (5-Term)');
+    expect(openHtml).toContain('Window: Hann');
+    expect(openHtml).toContain('Window: Blackman');
     expect(openHtml).toContain('Win=Rect');
     expect(openHtml).toContain('data-testid="power-fft-metadata"');
     expect(openHtml).toContain('data-testid="power-chart-legend"');

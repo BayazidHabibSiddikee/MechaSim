@@ -1229,10 +1229,11 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 </div>
               )}
 
-              {fftSettings.fftWindowCycles < 4 &&
-                (activeWindowMeta.id === 'blackman_harris' || activeWindowMeta.id === 'flattop') && (
+              {((fftSettings.fftWindowCycles < 4 &&
+                (activeWindowMeta.id === 'blackman_harris' || activeWindowMeta.id === 'flattop')) ||
+                (fftSettings.fftWindowCycles < 3 && activeWindowMeta.id === 'blackman')) && (
                   <div className="rounded-md border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] px-2.5 py-2 text-[11px] text-[var(--fs-warn-text)] leading-snug">
-                    {activeWindowMeta.label} has a wide main lobe. Use ≥ 5 cycles to keep adjacent integer harmonics fully separated.
+                    {activeWindowMeta.label} has a wide main lobe. Use ≥ {activeWindowMeta.id === 'blackman' ? '3' : '5'} cycles to keep adjacent integer harmonics fully separated.
                   </div>
                 )}
             </section>
@@ -1544,6 +1545,26 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           <option value="low50">Low-Order (H1–H50)</option>
                           <option value="all">Full Range (H1–H{report.fftSettings.maxOrderEvaluated})</option>
                           {isPv && <option value="carrier">Carrier Sidebands</option>}
+                        </select>
+
+                        <select
+                          data-testid="power-spectrum-window-select"
+                          aria-label="Spectrum window function"
+                          title={`${activeWindowMeta.label} — ${activeWindowMeta.summary} (Sidelobe ${activeWindowMeta.sidelobeDb.toFixed(1)} dB, ENBW ${activeWindowMeta.enbwBins.toFixed(2)} bins)`}
+                          value={fftSettings.windowFunction ?? 'rectangular'}
+                          onChange={(e) =>
+                            setFftSettings((s) => ({
+                              ...s,
+                              windowFunction: e.target.value as FftWindowFunction,
+                            }))
+                          }
+                          className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs text-[var(--fs-text-1)] cursor-pointer focus:outline-none focus:border-[var(--fs-accent)]"
+                        >
+                          {FFT_WINDOW_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              Window: {opt.shortLabel}
+                            </option>
+                          ))}
                         </select>
 
                         <button
