@@ -1353,7 +1353,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               )}
 
               {/* Primary Vector SVG Graph */}
-              <div className="flex-1 min-h-[340px] rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
+              <div className="flex-1 min-h-[340px] rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
                 <SpiceSweepSvgGraph
                   svgRef={spiceSvgRef}
                   result={spiceResult}
@@ -1364,7 +1364,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Optional SPICE3f5 Netlist Drawer */}
               {showNetlistDrawer && (
-                <div className="rounded-lg border border-[var(--fs-border-strong)] bg-[#080d17] p-3 font-mono text-[11px] text-emerald-300 max-h-48 overflow-y-auto shrink-0">
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 font-mono text-[11px] text-[var(--fs-ok-text)] max-h-48 overflow-y-auto shrink-0">
                   <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1.5 mb-1.5 border-b border-slate-800">
                     <span>BERKELEY SPICE3F5 / RF NETLIST DECK ({cleanBoardName}.cir)</span>
                     <span>Z0 = {spiceConfig.z0Ohm} Ω · Tj = {spiceConfig.ambientTempC} °C</span>
@@ -1656,7 +1656,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 flex-1 min-h-[340px]">
-                <div className="rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
+                <div className="rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
                   <div className="flex items-center justify-between gap-2 pb-1.5">
                     <span className="text-[11px] font-bold text-slate-300 font-mono">
                       Monte Carlo Min/Max &amp; ±1σ Dispersion Fan
@@ -1700,7 +1700,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </div>
                   <MonteCarloEnvelopeSvg svgRef={mcEnvelopeSvgRef} result={mcResult} />
                 </div>
-                <div className="rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
+                <div className="rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
                   <div className="flex items-center justify-between gap-2 pb-1.5">
                     <span className="text-[11px] font-bold text-slate-300 font-mono">
                       Statistical Yield Histogram &amp; LSL/USL Spec Limits
@@ -2316,7 +2316,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Primary 2-Layer PCB SVG Viewport (Always rendered so pcbSvgRef & data-testid="ultiboard-pcb-svg-canvas" are present) */}
               <div
-                className={`flex-1 min-h-[360px] rounded-xl border border-[var(--fs-border-strong)] bg-[#050d09] p-3 flex flex-col overflow-auto ${
+                className={`flex-1 min-h-[360px] rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 flex flex-col overflow-auto ${
                   pcbSubMode !== 'artwork' ? 'max-h-[260px]' : ''
                 }`}
               >
@@ -2473,7 +2473,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Bottom Selected Gerber File Inspector */}
               {(pcbSubMode === 'gerber' || pcbSubMode === 'artwork') && activeGerber && (
-                <div className="rounded-lg border border-[var(--fs-border-strong)] bg-[#080d17] p-3 font-mono text-[11px] text-emerald-300 max-h-40 overflow-y-auto shrink-0">
+                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 font-mono text-[11px] text-[var(--fs-ok-text)] max-h-40 overflow-y-auto shrink-0">
                   <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1.5 mb-1.5 border-b border-slate-800">
                     <span>
                       LIVE CAM PREVIEW: {activeGerber.filename} ({activeGerber.layerLabel} ·{' '}
