@@ -86,6 +86,24 @@ type HarmonicBandFilter = 'low50' | 'all' | 'carrier';
 type TableFilterMode = 'key' | 'odd' | 'over1';
 type BottomTrayTab = 'table' | 'diagnostics';
 
+export function handlePowerTabKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const tabs = Array.from(
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+  );
+  if (tabs.length === 0) return;
+  const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  const nextIndex =
+    e.key === 'Home'
+      ? 0
+      : e.key === 'End'
+        ? tabs.length - 1
+        : (currentIndex + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  e.preventDefault();
+  tabs[nextIndex]?.focus();
+  tabs[nextIndex]?.click();
+}
+
 const POWER_PRESET_IDS = [
   'pv_single_phase_inverter',
   'ac_rectifier_scope_lab',
@@ -603,7 +621,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2.5 sm:p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2.5 sm:p-4 backdrop-blur-xs [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--fs-accent)] [&_input:focus-visible]:outline-2 [&_input:focus-visible]:outline-offset-2 [&_input:focus-visible]:outline-[var(--fs-accent)] [&_select:focus-visible]:outline-2 [&_select:focus-visible]:outline-offset-2 [&_select:focus-visible]:outline-[var(--fs-accent)]"
       role="dialog"
       aria-modal="true"
       aria-label="Power Electronics Analysis and Harmonic Spectrum"
@@ -612,7 +630,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[1440px] h-[94vh] max-h-[940px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]">
+      <div className="w-full max-w-[1560px] h-[94vh] max-h-[960px] flex flex-col rounded-lg bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]">
         {/* Top Instrument Header Bar */}
         <header className="min-h-12 shrink-0 px-4 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -639,7 +657,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   setPvOverride({});
                   setSelectedOrder(null);
                 }}
-                className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer max-w-[230px]"
+                className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2.5 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer max-w-[260px]"
               >
                 <option value="active">Active Canvas ({circuitName})</option>
                 {POWER_PRESET_IDS.map((pid) => {
@@ -718,7 +736,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
         {/* Main 2-Column Analytical Split Console */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
           {/* Left Parameter Console */}
-          <aside className="w-full lg:w-[316px] shrink-0 bg-[var(--fs-surface-alt)] border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] p-4 overflow-y-auto space-y-5 max-h-[36vh] lg:max-h-none">
+          <aside aria-label="Power and FFT analysis controls" className="w-full lg:w-[304px] xl:w-[320px] shrink-0 bg-[var(--fs-surface-alt)] border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] p-3.5 lg:p-4 overflow-y-auto space-y-5 max-h-[40vh] lg:max-h-none">
             {/* Section 1: PV Inverter Stage Controls & Quick Lab Scenarios */}
             {isPv && (
               <section className="space-y-3.5">
@@ -1240,7 +1258,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
           </aside>
 
           {/* Right Analytical Viewport */}
-          <main className="flex-1 min-w-0 min-h-0 flex flex-col p-4 gap-3.5 overflow-y-auto bg-[var(--fs-bg)]">
+          <main aria-label="Power electronics analysis results" className="flex-1 min-w-0 min-h-0 flex flex-col p-3 sm:p-4 gap-3 overflow-y-auto bg-[var(--fs-bg)]">
             {!report.hasPowerStage ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center gap-4 p-8 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)]">
                 <Waves className="w-10 h-10 text-[var(--fs-accent-text)]" />
@@ -1263,7 +1281,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
             ) : (
               <>
                 {/* Tier 1: Unified Spec Compliance & KPI Telemetry Panel (Single flat surface, hairline dividers) */}
-                <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                <section className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
                   {/* Compliance Header Strip */}
                   <div
                     data-testid="power-spec-compliance-indicator"
@@ -1436,18 +1454,28 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 </section>
 
                 {/* Tier 2: Dominant Primary Spectrum / Waveform / Gate Stage */}
-                <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                <section className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
                   {/* Chart Controls Header */}
                   <div className="px-3.5 py-2.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <div className="flex items-center p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]">
+                      <div
+                        role="tablist"
+                        aria-label="Power analysis view"
+                        onKeyDown={handlePowerTabKeyDown}
+                        className="flex items-center p-0.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)]"
+                      >
                         <button
                           type="button"
+                          id="power-view-spectrum-tab"
+                          role="tab"
+                          tabIndex={chartView === 'spectrum' ? 0 : -1}
+                          aria-selected={chartView === 'spectrum'}
+                          aria-controls="power-analysis-panel"
                           data-testid="power-view-spectrum-btn"
                           onClick={() => setChartView('spectrum')}
                           className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                             chartView === 'spectrum'
-                              ? 'bg-[var(--fs-accent)] text-white'
+                              ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
                               : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                           }`}
                         >
@@ -1456,11 +1484,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         </button>
                         <button
                           type="button"
+                          id="power-view-waveform-tab"
+                          role="tab"
+                          tabIndex={chartView === 'waveform' ? 0 : -1}
+                          aria-selected={chartView === 'waveform'}
+                          aria-controls="power-analysis-panel"
                           data-testid="power-view-waveform-btn"
                           onClick={() => setChartView('waveform')}
                           className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                             chartView === 'waveform'
-                              ? 'bg-[var(--fs-accent)] text-white'
+                              ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
                               : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                           }`}
                         >
@@ -1470,11 +1503,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         {isPv && (report.gatePulsePreview?.length ?? 0) > 0 && (
                           <button
                             type="button"
+                            id="power-view-gates-tab"
+                            role="tab"
+                            tabIndex={chartView === 'gates' ? 0 : -1}
+                            aria-selected={chartView === 'gates'}
+                            aria-controls="power-analysis-panel"
                             data-testid="power-view-gates-btn"
                             onClick={() => setChartView('gates')}
                             className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
                               chartView === 'gates'
-                                ? 'bg-[var(--fs-accent)] text-white'
+                                ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
                                 : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                             }`}
                           >
@@ -1605,7 +1643,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           title="Mark and label the fundamental frequency (f1) and its first three harmonics (2f1, 3f1, 4f1)"
                           className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                             showFundamentalHarmonics
-                              ? 'bg-[#7C3AED]/15 border-[#7C3AED]/50 text-[#7C3AED] font-semibold'
+                              ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
                               : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
                           }`}
                         >
@@ -1691,7 +1729,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             showFundamentalHarmonics &&
                             fundamentalHarmonicMarkers.length > 0 && (
                               <span className="flex items-center gap-1.5">
-                                <span className="w-2 h-2 rounded-full bg-[#7C3AED] inline-block" />
+                                <span className="w-2 h-2 rounded-full bg-[var(--fs-accent)] inline-block" />
                                 <span>Harmonics (f1–4f1)</span>
                               </span>
                             )}
@@ -1721,8 +1759,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
                   {/* Chart Stage */}
                   <div
+                    id="power-analysis-panel"
+                    role="tabpanel"
+                    tabIndex={0}
+                    aria-labelledby={`power-view-${chartView}-tab`}
+                    aria-label="Power waveform and harmonic analysis"
                     data-testid="power-recharts-container"
-                    className="h-[320px] xl:h-[360px] w-full px-2 pt-3 pb-2"
+                    className="h-[320px] lg:h-[360px] 2xl:h-[400px] w-full px-2 pt-3 pb-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]"
                   >
                     {chartView === 'spectrum' ? (
                       <ResponsiveContainer width="100%" height="100%">
@@ -1930,7 +1973,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               .filter((hm) => hm.visibleOnChart)
                               .map((hm) => {
                                 const isSelected = selectedOrder === hm.order;
-                                const harmonicColor = hm.order === 1 ? '#6D28D9' : '#7C3AED';
+                                const harmonicColor = 'var(--fs-accent)';
                                 return (
                                   <React.Fragment key={`harm-${hm.order}`}>
                                     <ReferenceLine
@@ -2150,7 +2193,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums"
                       >
                         <span className="text-[10.5px] font-sans font-semibold text-[var(--fs-text-3)] mr-1 whitespace-nowrap flex items-center gap-1">
-                          <Layers className="w-3 h-3 text-[#7C3AED] shrink-0" />
+                          <Layers className="w-3 h-3 text-[var(--fs-accent-text)] shrink-0" />
                           <span>Fundamental &amp; Harmonics</span>
                         </span>
                         {fundamentalHarmonicMarkers.map((hm) => {
@@ -2170,16 +2213,12 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               }
                               className={`flex items-center gap-1.5 px-2 py-0.5 rounded border text-[10.5px] transition-colors cursor-pointer whitespace-nowrap ${
                                 isSelected
-                                  ? 'bg-[#7C3AED]/15 border-[#7C3AED]/60 text-[#7C3AED] font-semibold'
+                                  ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
                                   : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:border-[var(--fs-border-strong)] hover:text-[var(--fs-text-1)]'
                               } ${hm.visibleOnChart ? '' : 'opacity-60'}`}
                             >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  hm.order === 1 ? 'bg-[#6D28D9]' : 'bg-[#7C3AED]'
-                                }`}
-                              />
-                              <span className="font-semibold text-[#7C3AED]">
+                              <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--fs-accent)]" />
+                              <span className="font-semibold text-[var(--fs-accent-text)]">
                                 {hm.harmonicLabel}
                               </span>
                               <span className="text-[var(--fs-text-3)]">H{hm.order}</span>
@@ -2393,9 +2432,19 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 {/* Tier 3: Tabbed Harmonic Breakdown & Diagnostics Tray */}
                 <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
                   <div className="px-3.5 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
+                    <div
+                      role="tablist"
+                      aria-label="Harmonic detail panels"
+                      onKeyDown={handlePowerTabKeyDown}
+                      className="flex items-center gap-1"
+                    >
                       <button
                         type="button"
+                        id="power-tray-table-tab"
+                        role="tab"
+                        tabIndex={bottomTab === 'table' ? 0 : -1}
+                        aria-selected={bottomTab === 'table'}
+                        aria-controls="power-tray-table-panel"
                         data-testid="power-tray-table-tab"
                         onClick={() => setBottomTab('table')}
                         className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
@@ -2408,6 +2457,11 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       </button>
                       <button
                         type="button"
+                        id="power-tray-diagnostics-tab"
+                        role="tab"
+                        tabIndex={bottomTab === 'diagnostics' ? 0 : -1}
+                        aria-selected={bottomTab === 'diagnostics'}
+                        aria-controls="power-tray-diagnostics-panel"
                         data-testid="power-tray-diag-tab"
                         onClick={() => setBottomTab('diagnostics')}
                         className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
@@ -2456,7 +2510,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   </div>
 
                   {bottomTab === 'table' ? (
-                    <div className="max-h-56 overflow-x-auto overflow-y-auto">
+                    <div
+                      id="power-tray-table-panel"
+                      role="tabpanel"
+                      tabIndex={0}
+                      aria-labelledby="power-tray-table-tab"
+                      className="max-h-56 overflow-x-auto overflow-y-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]"
+                    >
                       <table className="w-full min-w-[700px] text-right border-collapse text-[11px] font-mono tabular-nums">
                         <thead className="sticky top-0 bg-[var(--fs-surface-alt)] text-[var(--fs-text-3)] border-b border-[var(--fs-border)]">
                           <tr>
@@ -2521,7 +2581,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       </table>
                     </div>
                   ) : (
-                    <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div
+                      id="power-tray-diagnostics-panel"
+                      role="tabpanel"
+                      tabIndex={0}
+                      aria-labelledby="power-tray-diagnostics-tab"
+                      className="p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]"
+                    >
                       <div className="space-y-2">
                         <div className="font-semibold text-[var(--fs-text-2)]">Compliance Verification</div>
                         <div className="space-y-1.5 font-mono tabular-nums text-[11px]">

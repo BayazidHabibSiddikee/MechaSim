@@ -73,6 +73,24 @@ export type WorkbenchTabId = 'spice' | 'montecarlo' | 'pcb' | 'inverter' | 'vali
 export type SpicePcbWorkbenchTab = WorkbenchTabId;
 export type PcbViewportSubMode = 'artwork' | 'inspector' | 'gerber';
 
+export function handleWorkbenchTabKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const tabs = Array.from(
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+  );
+  if (tabs.length === 0) return;
+  const currentIndex = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  const nextIndex =
+    e.key === 'Home'
+      ? 0
+      : e.key === 'End'
+        ? tabs.length - 1
+        : (currentIndex + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+  e.preventDefault();
+  tabs[nextIndex]?.focus();
+  tabs[nextIndex]?.click();
+}
+
 export interface SpicePcbWorkbenchModalProps {
   open: boolean;
   initialTab?: WorkbenchTabId;
@@ -555,7 +573,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label="SPICE and Ultiboard PCB Workbench"
-        className="w-full max-w-[1440px] h-[93vh] rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[1480px] h-[94vh] rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[var(--fs-accent)] [&_input:focus-visible]:outline-2 [&_input:focus-visible]:outline-offset-2 [&_input:focus-visible]:outline-[var(--fs-accent)] [&_select:focus-visible]:outline-2 [&_select:focus-visible]:outline-offset-2 [&_select:focus-visible]:outline-[var(--fs-accent)] [&_textarea:focus-visible]:outline-2 [&_textarea:focus-visible]:outline-offset-2 [&_textarea:focus-visible]:outline-[var(--fs-accent)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Hidden File Input for Direct KiCad (.kicad_sch / .kicad_pcb), SPICE (.cir), and EDIF (.edf) Import */}
@@ -628,8 +646,9 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               type="button"
               data-testid="workbench-Close-btn"
               onClick={onClose}
+              aria-label="Close SPICE and PCB Workbench"
+              title="Close SPICE and PCB Workbench"
               className="p-1.5 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
-              title="Close SPICE & PCB Workbench"
             >
               <X className="w-4 h-4" />
             </button>
@@ -640,14 +659,24 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         {/* TIER 2: SINGLE-LINE SEGMENTED MODULE NAVIGATION BAR                   */}
         {/* ===================================================================== */}
         <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface)] flex items-center justify-between gap-2 overflow-x-auto shrink-0">
-          <div className="flex items-center gap-1.5">
+          <div
+            role="tablist"
+            aria-label="Engineering workbench modules"
+            onKeyDown={handleWorkbenchTabKeyDown}
+            className="flex items-center gap-1.5"
+          >
             <button
               type="button"
+              id="workbench-tab-spice"
+              role="tab"
+              tabIndex={activeTab === 'spice' ? 0 : -1}
+              aria-selected={activeTab === 'spice'}
+              aria-controls="workbench-panel-spice"
               data-testid="workbench-tab-spice"
               onClick={() => setActiveTab('spice')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'spice'
-                  ? 'bg-sky-600 text-white shadow-xs'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] shadow-xs'
                   : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
               }`}
             >
@@ -657,11 +686,16 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
             <button
               type="button"
+              id="workbench-tab-montecarlo"
+              role="tab"
+              tabIndex={activeTab === 'montecarlo' ? 0 : -1}
+              aria-selected={activeTab === 'montecarlo'}
+              aria-controls="workbench-panel-montecarlo"
               data-testid="workbench-tab-montecarlo"
               onClick={() => setActiveTab('montecarlo')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'montecarlo'
-                  ? 'bg-amber-600 text-white shadow-xs'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] shadow-xs'
                   : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
               }`}
             >
@@ -671,11 +705,16 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
             <button
               type="button"
+              id="workbench-tab-pcb"
+              role="tab"
+              tabIndex={activeTab === 'pcb' ? 0 : -1}
+              aria-selected={activeTab === 'pcb'}
+              aria-controls="workbench-panel-pcb"
               data-testid="workbench-tab-pcb"
               onClick={() => setActiveTab('pcb')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'pcb'
-                  ? 'bg-emerald-600 text-white shadow-xs'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] shadow-xs'
                   : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
               }`}
             >
@@ -696,11 +735,16 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
             <button
               type="button"
+              id="workbench-tab-inverter"
+              role="tab"
+              tabIndex={activeTab === 'inverter' ? 0 : -1}
+              aria-selected={activeTab === 'inverter'}
+              aria-controls="workbench-panel-inverter"
               data-testid="workbench-tab-inverter"
               onClick={() => setActiveTab('inverter')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'inverter'
-                  ? 'bg-violet-600 text-white shadow-xs'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] shadow-xs'
                   : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
               }`}
             >
@@ -710,11 +754,16 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
             <button
               type="button"
+              id="workbench-tab-validation"
+              role="tab"
+              tabIndex={activeTab === 'validation' ? 0 : -1}
+              aria-selected={activeTab === 'validation'}
+              aria-controls="workbench-panel-validation"
               data-testid="workbench-tab-validation"
               onClick={() => setActiveTab('validation')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 activeTab === 'validation'
-                  ? 'bg-teal-600 text-white shadow-xs'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] shadow-xs'
                   : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
               }`}
             >
@@ -928,8 +977,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         {/* ===================================================================== */}
         {activeTab === 'spice' && (
           <div
+            id="workbench-panel-spice"
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby="workbench-tab-spice"
             data-testid="workbench-panel-spice"
-            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]"
           >
             {/* Left Parameter Sweep Controls */}
             <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
@@ -1353,7 +1406,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               )}
 
               {/* Primary Vector SVG Graph */}
-              <div className="flex-1 min-h-[340px] rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
+              <div role="region" aria-label="SPICE sweep graph viewport" className="flex-1 min-h-[340px] rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
                 <SpiceSweepSvgGraph
                   svgRef={spiceSvgRef}
                   result={spiceResult}
@@ -1364,13 +1417,13 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Optional SPICE3f5 Netlist Drawer */}
               {showNetlistDrawer && (
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 font-mono text-[11px] text-[var(--fs-ok-text)] max-h-48 overflow-y-auto shrink-0">
-                  <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1.5 mb-1.5 border-b border-slate-800">
+                <section aria-label="Generated Berkeley SPICE netlist" className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 font-mono text-[11px] text-[var(--fs-text-1)] max-h-48 overflow-y-auto shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[10px] text-[var(--fs-text-3)] pb-1.5 mb-1.5 border-b border-[var(--fs-border)]">
                     <span>BERKELEY SPICE3F5 / RF NETLIST DECK ({cleanBoardName}.cir)</span>
                     <span>Z0 = {spiceConfig.z0Ohm} Ω · Tj = {spiceConfig.ambientTempC} °C</span>
                   </div>
-                  <pre className="whitespace-pre-wrap leading-relaxed">{spiceResult.netlistCir}</pre>
-                </div>
+                  <pre className="whitespace-pre-wrap break-words leading-relaxed text-[var(--fs-text-2)]">{spiceResult.netlistCir}</pre>
+                </section>
               )}
             </div>
           </div>
@@ -1381,8 +1434,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         {/* ===================================================================== */}
         {activeTab === 'montecarlo' && (
           <div
+            id="workbench-panel-montecarlo"
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby="workbench-tab-montecarlo"
             data-testid="workbench-panel-montecarlo"
-            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]"
           >
             {/* Left Tolerance & Seed Controls */}
             <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
@@ -1754,8 +1811,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         {/* ===================================================================== */}
         {activeTab === 'pcb' && (
           <div
+            id="workbench-panel-pcb"
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby="workbench-tab-pcb"
             data-testid="workbench-panel-pcb"
-            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]"
           >
             {/* Left PCB Design Rules, Layer Toggles & Gerber CAM Bundle */}
             <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
@@ -2192,7 +2253,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     onClick={() => setPcbSubMode('artwork')}
                     className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
                       pcbSubMode === 'artwork'
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
                         : 'text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
                     }`}
                   >
@@ -2203,7 +2264,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     onClick={() => setPcbSubMode('inspector')}
                     className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
                       pcbSubMode === 'inspector'
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
                         : 'text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
                     }`}
                   >
@@ -2214,7 +2275,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     onClick={() => setPcbSubMode('gerber')}
                     className={`px-2.5 py-1 rounded text-xs font-semibold cursor-pointer ${
                       pcbSubMode === 'gerber'
-                        ? 'bg-emerald-600 text-white'
+                        ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
                         : 'text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
                     }`}
                   >
@@ -2287,7 +2348,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     }}
                     className={`px-2 py-0.5 rounded text-[11px] font-mono border cursor-pointer shrink-0 ${
                       selectedNetName === null && selectedFootprintId === null
-                        ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)] font-semibold'
+                        ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent-border)] font-semibold'
                         : 'bg-[var(--fs-surface-alt)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
                     }`}
                   >
@@ -2302,7 +2363,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       }
                       className={`px-2 py-0.5 rounded text-[11px] font-mono border cursor-pointer shrink-0 ${
                         selectedNetName === net.netName
-                          ? 'bg-emerald-600 text-white border-emerald-600 font-semibold'
+                          ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent-border)] font-semibold'
                           : net.isPowerOrGround
                             ? 'bg-[var(--fs-warn-soft)] border-[var(--fs-warn-border)] text-[var(--fs-warn-text)]'
                             : 'bg-[var(--fs-surface-alt)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)]'
@@ -2316,7 +2377,9 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Primary 2-Layer PCB SVG Viewport (Always rendered so pcbSvgRef & data-testid="ultiboard-pcb-svg-canvas" are present) */}
               <div
-                className={`flex-1 min-h-[360px] rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 flex flex-col overflow-auto ${
+                role="region"
+                aria-label="Interactive two-layer PCB artwork viewport"
+                className={`flex-1 min-h-[360px] rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface-muted)] p-3 flex flex-col overflow-auto ${
                   pcbSubMode !== 'artwork' ? 'max-h-[260px]' : ''
                 }`}
               >
@@ -2473,15 +2536,15 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Bottom Selected Gerber File Inspector */}
               {(pcbSubMode === 'gerber' || pcbSubMode === 'artwork') && activeGerber && (
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 font-mono text-[11px] text-[var(--fs-ok-text)] max-h-40 overflow-y-auto shrink-0">
-                  <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1.5 mb-1.5 border-b border-slate-800">
+                <div role="region" aria-label="Gerber CAM preview" className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 font-mono text-[11px] text-[var(--fs-text-1)] max-h-40 overflow-y-auto shrink-0">
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-[10px] text-[var(--fs-text-3)] pb-1.5 mb-1.5 border-b border-[var(--fs-border)]">
                     <span>
                       LIVE CAM PREVIEW: {activeGerber.filename} ({activeGerber.layerLabel} ·{' '}
                       {activeGerber.format})
                     </span>
                     <span>{activeGerber.sizeBytes} bytes</span>
                   </div>
-                  <pre className="whitespace-pre-wrap leading-relaxed">{activeGerber.content}</pre>
+                  <pre className="whitespace-pre-wrap break-words leading-relaxed text-[var(--fs-text-2)]">{activeGerber.content}</pre>
                 </div>
               )}
             </div>
@@ -2493,8 +2556,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         {/* ===================================================================== */}
         {activeTab === 'inverter' && invResult && (
           <div
+            id="workbench-panel-inverter"
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby="workbench-tab-inverter"
             data-testid="workbench-panel-inverter"
-            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]"
           >
             {/* Left Inverter Parameters & Question Presets */}
             <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
@@ -2894,8 +2961,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         {/* ===================================================================== */}
         {activeTab === 'validation' && ercReport && coverageReport && referenceSuiteResult && (
           <div
+            id="workbench-panel-validation"
+            role="tabpanel"
+            tabIndex={0}
+            aria-labelledby="workbench-tab-validation"
             data-testid="validation-lab-panel"
-            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+            className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]"
           >
             {/* Left Audit Summary Sidebar */}
             <div className="w-full lg:w-76 shrink-0 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3.5 overflow-y-auto space-y-3 text-xs">
@@ -3287,14 +3358,14 @@ const SpiceSweepSvgGraph: React.FC<{
       }}
       onMouseLeave={() => setHoverIdx(null)}
     >
-      <rect x={0} y={0} width={W} height={H} fill="#070c15" rx={8} />
+      <rect x={0} y={0} width={W} height={H} fill="var(--fs-surface, #070c15)" rx={8} />
       <rect
         x={padL}
         y={padT}
         width={plotW}
         height={plotH}
-        fill="#0b1322"
-        stroke="#1e293b"
+        fill="var(--fs-surface-muted, #0b1322)"
+        stroke="var(--fs-border-strong, #1e293b)"
         strokeWidth={1}
       />
 
@@ -3310,14 +3381,14 @@ const SpiceSweepSvgGraph: React.FC<{
               y1={yPx}
               x2={padL + plotW}
               y2={yPx}
-              stroke="#1e293b"
+              stroke="var(--fs-border, #1e293b)"
               strokeDasharray="3 3"
             />
             <text
               x={padL - 8}
               y={yPx + 4}
               textAnchor="end"
-              fill="#94a3b8"
+              fill="var(--fs-text-2, #94a3b8)"
               fontSize={10}
               fontFamily="monospace"
             >
@@ -3328,7 +3399,7 @@ const SpiceSweepSvgGraph: React.FC<{
                 x={padL + plotW + 8}
                 y={yPx + 4}
                 textAnchor="start"
-                fill="#64748b"
+                fill="var(--fs-text-3, #64748b)"
                 fontSize={10}
                 fontFamily="monospace"
               >
@@ -3356,14 +3427,14 @@ const SpiceSweepSvgGraph: React.FC<{
               y1={padT}
               x2={xPx}
               y2={padT + plotH}
-              stroke="#1e293b"
+              stroke="var(--fs-border, #1e293b)"
               strokeDasharray="3 3"
             />
             <text
               x={xPx}
               y={padT + plotH + 16}
               textAnchor="middle"
-              fill="#94a3b8"
+              fill="var(--fs-text-2, #94a3b8)"
               fontSize={10}
               fontFamily="monospace"
             >
@@ -3429,7 +3500,7 @@ const SpiceSweepSvgGraph: React.FC<{
             y1={padT}
             x2={mapX(hoveredPoint.x)}
             y2={padT + plotH}
-            stroke="#38bdf8"
+            stroke="var(--fs-accent, #38bdf8)"
             strokeWidth={1.2}
             strokeDasharray="3 3"
           />
@@ -3443,7 +3514,7 @@ const SpiceSweepSvgGraph: React.FC<{
                 cy={mapYPrimary(pt.yPrimary)}
                 r={3.5}
                 fill={tr.color}
-                stroke="#070c15"
+                stroke="var(--fs-surface, #070c15)"
                 strokeWidth={1.2}
               />
             );
@@ -3454,14 +3525,14 @@ const SpiceSweepSvgGraph: React.FC<{
             width={255}
             height={22}
             rx={4}
-            fill="#070c15"
+            fill="var(--fs-surface, #070c15)"
             fillOpacity={0.9}
-            stroke="#334155"
+            stroke="var(--fs-border-strong, #334155)"
           />
           <text
             x={padL + 18}
             y={padT + 22}
-            fill="#e2e8f0"
+            fill="var(--fs-text-1, #e2e8f0)"
             fontSize={10}
             fontFamily="monospace"
             fontWeight="bold"
@@ -3479,7 +3550,7 @@ const SpiceSweepSvgGraph: React.FC<{
       <text
         x={padL}
         y={18}
-        fill="#e2e8f0"
+        fill="var(--fs-text-1, #e2e8f0)"
         fontSize={11}
         fontWeight="bold"
         fontFamily="monospace"
@@ -3491,7 +3562,7 @@ const SpiceSweepSvgGraph: React.FC<{
           x={padL + plotW}
           y={18}
           textAnchor="end"
-          fill="#38bdf8"
+          fill="var(--fs-accent, #38bdf8)"
           fontSize={11}
           fontFamily="monospace"
         >

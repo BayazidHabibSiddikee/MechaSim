@@ -1,8 +1,11 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { PowerElectronicsModal } from '../components/PowerElectronicsModal';
+import {
+  handlePowerTabKeyDown,
+  PowerElectronicsModal,
+} from '../components/PowerElectronicsModal';
 import {
   FFT_WINDOW_OPTIONS,
   FftWindowFunction,
@@ -41,6 +44,7 @@ function installMockWindow() {
 describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () => {
   afterEach(() => {
     delete (globalThis as { window?: unknown }).window;
+    vi.unstubAllGlobals();
   });
 
   it('exactDftReal computes zero-leakage Bluestein DFT on non-power-of-2 arbitrary sample sizes', () => {
@@ -554,6 +558,27 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(harmonicsOnHtml).toContain('Harmonics (f1–4f1)');
     expect(harmonicsOnHtml).toContain('100 Hz');
     expect(harmonicsOnHtml).toContain('200 Hz');
+  });
+
+  it('PowerFFT chart tabs move focus and activate the next view with ArrowRight', () => {
+    const tabs = Array.from({ length: 3 }, () => ({
+      focus: vi.fn(),
+      click: vi.fn(),
+    }));
+    vi.stubGlobal('document', { activeElement: tabs[0] });
+    const preventDefault = vi.fn();
+    const event = {
+      key: 'ArrowRight',
+      currentTarget: { querySelectorAll: vi.fn().mockReturnValue(tabs) },
+      preventDefault,
+    } as unknown as React.KeyboardEvent<HTMLDivElement>;
+
+    handlePowerTabKeyDown(event);
+
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(tabs[1].focus).toHaveBeenCalledOnce();
+    expect(tabs[1].click).toHaveBeenCalledOnce();
+    expect(tabs[0].focus).not.toHaveBeenCalled();
   });
 
   it('highlights THD > 5% and V3/V1 > 1% indicators in error tokens while passing circuits render ok targets met', () => {
