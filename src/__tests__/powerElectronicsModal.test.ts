@@ -4,19 +4,35 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { PowerElectronicsModal } from '../components/PowerElectronicsModal';
 import {
+  FFT_SIGNAL_AVERAGING_OPTIONS,
   FFT_WINDOW_OPTIONS,
   FftWindowFunction,
+  SpectrogramTimeSeriesBuffer,
   analyzeCircuitPowerHarmonics,
   applyFftWindow,
+  averageHarmonicSpectraFrames,
   buildPowerFftCsv,
   buildPowerFftCsvFilename,
+  clampSignalAveragingCount,
+  computePeakBasedThd,
+  computePowerSpectrogram,
+  computeSignalAveragedSpectrum,
   computeSpectrumThdSummary,
   detectSpectrumPeaks,
   exactDftReal,
   extractFundamentalHarmonicMarkers,
+  extractHighlightedHarmonicMultiples,
+  extractPrimaryAndSecondaryPeaks,
   formatFrequencyCompact,
+  measureFftHarmonicCursors,
+  measureSpectrogramCursors,
+  normalizeFftSignalAveragingMode,
   normalizeFftWindowFunction,
+  parseHarmonicMultiplesSpec,
+  resolveHarmonicMultipleOrders,
   simulatePvInverter,
+  snapToNearestIntegerHarmonic,
+  stepHarmonicCursorOrder,
 } from '../engine/pvInverterAnalysis';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
 
@@ -229,24 +245,52 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
       maxHarmonicOrder: 450,
     });
 
-    // Low-order output spectrum: H1 (50 Hz) is peak #1, H3 (150 Hz) is peak #2
+    // Low-order output spectrum: H1 (50 Hz) is Primary (#1), H3 (150 Hz) is Secondary (#2)
     const low50 = res.harmonicSpectrum.filter((pt) => pt.order <= 50);
-    const outPeaks = detectSpectrumPeaks(low50, { channel: 'vOut', maxPeaks: 4, minOrderSpacing: 2 });
+    const outSummary = extractPrimaryAndSecondaryPeaks(low50, {
+      channel: 'vOut',
+      maxPeaks: 4,
+      minOrderSpacing: 2,
+    });
+    const outPeaks = outSummary.peaks;
     expect(outPeaks.length).toBeGreaterThanOrEqual(2);
     expect(outPeaks[0].rank).toBe(1);
+    expect(outPeaks[0].tier).toBe('primary');
+    expect(outPeaks[0].tierLabel).toBe('Primary');
     expect(outPeaks[0].order).toBe(1);
     expect(outPeaks[0].freqLabel).toBe('50 Hz');
+    expect(outSummary.primary?.order).toBe(1);
+    expect(outPeaks[1].tier).toBe('secondary');
+    expect(outPeaks[1].tierLabel).toBe('Secondary');
     expect(outPeaks[1].order).toBe(3);
     expect(outPeaks[1].freqLabel).toBe('150 Hz');
+    expect(outSummary.secondary?.order).toBe(3);
 
-    // Excluding fundamental surfaces H3 (150 Hz) as peak #1 and H5 (250 Hz) among top peaks
-    const noH1Peaks = detectSpectrumPeaks(
+    // Excluding fundamental promotes H3 (150 Hz) to Primary and H5 (250 Hz) to Secondary
+    const noH1Summary = extractPrimaryAndSecondaryPeaks(
       low50.filter((pt) => pt.order > 1),
       { channel: 'vOut', maxPeaks: 4, minOrderSpacing: 2 }
     );
+    const noH1Peaks = noH1Summary.peaks;
+    expect(noH1Summary.primary?.order).toBe(3);
+    expect(noH1Summary.primary?.tier).toBe('primary');
     expect(noH1Peaks[0].order).toBe(3);
     expect(noH1Peaks[0].freqHz).toBe(150);
+    expect(noH1Summary.secondary?.tier).toBe('secondary');
     expect(noH1Peaks.some((p) => p.order === 5 && p.freqLabel === '250 Hz')).toBe(true);
+
+    // Low-distortion filtered spectrum still detects a secondary peak below default 0.15% threshold
+    const ultraCleanSynthetic = [
+      { order: 1, freqHz: 60, vInvRms: 230, vInvPct: 100, vOutRms: 230, vOutPct: 100, iLoadRms: 8.7, iLoadPct: 100 },
+      { order: 3, freqHz: 180, vInvRms: 0.4, vInvPct: 0.17, vOutRms: 0.09, vOutPct: 0.04, iLoadRms: 0.003, iLoadPct: 0.04 },
+      { order: 5, freqHz: 300, vInvRms: 0.2, vInvPct: 0.09, vOutRms: 0.02, vOutPct: 0.01, iLoadRms: 0.001, iLoadPct: 0.01 },
+    ];
+    const cleanSummary = extractPrimaryAndSecondaryPeaks(ultraCleanSynthetic, { channel: 'vOut' });
+    expect(cleanSummary.primary?.order).toBe(1);
+    expect(cleanSummary.primary?.freqLabel).toBe('60 Hz');
+    expect(cleanSummary.secondary?.order).toBe(3);
+    expect(cleanSummary.secondary?.freqLabel).toBe('180 Hz');
+    expect(cleanSummary.secondary?.tier).toBe('secondary');
 
     // Pre-filter unipolar SPWM spectrum highlights 2*fs (~20 kHz, around H399/H401) carrier sidebands
     const invPeaks = detectSpectrumPeaks(
@@ -340,6 +384,43 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(liveOut.thd50Pct).toBeCloseTo(pvRes.metrics.vOutThd50Pct, 1);
     expect(liveOut.dominantOrder).toBe(3);
     expect(liveOut.dominantFreqLabel).toBe('150 Hz');
+  });
+
+  it('computePeakBasedThd calculates THD-F and THD-R directly from identified spectral peaks', () => {
+    expect(computePeakBasedThd([]).thdPct).toBe(0);
+
+    // 3-4-5 triangle peak benchmark: Primary H1 = 200 Vrms, Secondary H3 = 30 Vrms, P3 H5 = 40 Vrms -> Peak THD-F = 25.00%
+    const synthetic = [
+      { order: 1, freqHz: 50, vInvRms: 200, vInvPct: 100, vOutRms: 200, vOutPct: 100, iLoadRms: 10, iLoadPct: 100 },
+      { order: 3, freqHz: 150, vInvRms: 60, vInvPct: 30, vOutRms: 30, vOutPct: 15, iLoadRms: 1.5, iLoadPct: 15 },
+      { order: 5, freqHz: 250, vInvRms: 80, vInvPct: 40, vOutRms: 40, vOutPct: 20, iLoadRms: 2.0, iLoadPct: 20 },
+    ];
+    const peaks = detectSpectrumPeaks(synthetic, { channel: 'vOut', maxPeaks: 5, minOrderSpacing: 2 });
+    const peakThd = computePeakBasedThd(peaks);
+    expect(peakThd.peakCount).toBe(3);
+    expect(peakThd.primaryPeak?.order).toBe(1);
+    expect(peakThd.harmonicPeaks.map((p) => p.order)).toEqual([5, 3]);
+    expect(peakThd.harmonicPeaksRms).toBeCloseTo(50, 3);
+    expect(peakThd.thdPct).toBeCloseTo(25.0, 2);
+    expect(peakThd.thdRPct).toBeCloseTo((50 / Math.hypot(200, 50)) * 100, 2);
+    expect(peakThd.usingTrueFundamentalRef).toBe(false);
+
+    // When H1 is hidden (e.g. Hide H1 toggle), fundamentalRmsOverride preserves exact THD vs H1
+    const noH1Peaks = detectSpectrumPeaks(synthetic.slice(1), {
+      channel: 'vOut',
+      maxPeaks: 5,
+      minOrderSpacing: 2,
+    });
+    const peakThdNoH1 = computePeakBasedThd(noH1Peaks, { fundamentalRmsOverride: 200 });
+    expect(peakThdNoH1.usingTrueFundamentalRef).toBe(true);
+    expect(peakThdNoH1.harmonicPeaks.map((p) => p.order)).toEqual([5, 3]);
+    expect(peakThdNoH1.thdPct).toBeCloseTo(25.0, 2);
+
+    // Single fundamental peak with no harmonic peaks yields 0% THD
+    const singlePeakThd = computePeakBasedThd(peaks.slice(0, 1));
+    expect(singlePeakThd.thdPct).toBe(0);
+    expect(singlePeakThd.thdRPct).toBe(0);
+    expect(singlePeakThd.harmonicPeaks).toHaveLength(0);
   });
 
   it('buildPowerFftCsv serializes spectral frequencies, RMS/%/dBc magnitudes, window metadata, and THD headers', () => {
@@ -505,6 +586,17 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(openHtml).toContain('data-testid="power-quick-scenarios"');
     expect(openHtml).toContain('data-testid="power-unit-db"');
     expect(openHtml).toContain('data-testid="power-peaks-toggle-btn"');
+    expect(openHtml).toContain('data-testid="power-primary-secondary-peaks"');
+    expect(openHtml).toContain('data-testid="power-primary-peak-readout"');
+    expect(openHtml).toContain('data-testid="power-secondary-peak-readout"');
+    expect(openHtml).toContain('data-testid="power-peak-thd-display"');
+    expect(openHtml).toContain('data-testid="power-peak-thd-value"');
+    expect(openHtml).toContain('Peak THD:');
+    expect(openHtml).toContain('Peak-Est. THD =');
+    expect(openHtml).toContain('Primary (1°)');
+    expect(openHtml).toContain('Secondary (2°)');
+    expect(openHtml).toContain('1° Primary');
+    expect(openHtml).toContain('2° Secondary');
     expect(openHtml).toContain('data-testid="power-harmonics-toggle-btn"');
     expect(openHtml).toContain('f1–4f1');
     expect(openHtml).not.toContain('data-testid="power-fundamental-harmonics-bar"');
@@ -645,4 +737,462 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(html).toContain('data-testid="header-open-power-fft-btn"');
     expect(html).toContain('Power FFT');
   });
+
+  it('computePowerSpectrogram and measureSpectrogramCursors resolve transient harmonic events and cursor measurements', () => {
+    // 1. Construct a synthetic time-series buffer where a 3rd harmonic (150 Hz) burst occurs in the first half
+    //    and a 5th harmonic (250 Hz) burst occurs in the second half.
+    const f1Hz = 50;
+    const samplesPerCycle = 128;
+    const sampleRateHz = f1Hz * samplesPerCycle;
+    const totalCycles = 12;
+    const totalSamples = totalCycles * samplesPerCycle;
+    const vOut: number[] = new Array(totalSamples);
+    const vInv: number[] = new Array(totalSamples);
+    const iLoad: number[] = new Array(totalSamples);
+    const sqrt2 = Math.SQRT2;
+
+    for (let i = 0; i < totalSamples; i++) {
+      const t = i / sampleRateHz;
+      const w1 = 2 * Math.PI * f1Hz * t;
+      const inFirstHalf = t < 0.12;
+      const h3Rms = inFirstHalf ? 30 : 2;
+      const h5Rms = inFirstHalf ? 2 : 40;
+      const sample =
+        100 * sqrt2 * Math.sin(w1) +
+        h3Rms * sqrt2 * Math.sin(3 * w1) +
+        h5Rms * sqrt2 * Math.sin(5 * w1);
+      vOut[i] = sample;
+      vInv[i] = sample;
+      iLoad[i] = sample / 10;
+    }
+
+    const buffer: SpectrogramTimeSeriesBuffer = {
+      f1Hz,
+      sampleRateHz,
+      samplesPerCycle,
+      totalDurationSec: totalCycles / f1Hz,
+      vOut,
+      vInv,
+      iLoad,
+    };
+
+    const spec = computePowerSpectrogram(buffer, {
+      channel: 'vOut',
+      windowFunction: 'hanning',
+      windowCycles: 2,
+      frameCount: 16,
+      maxHarmonicOrder: 15,
+      transientProfile: 'raw_stft',
+    });
+
+    expect(spec.frames.length).toBe(16);
+    expect(spec.orders[0]).toBe(1);
+    expect(spec.orders).toContain(3);
+    expect(spec.orders).toContain(5);
+    expect(spec.transientEvent).not.toBeNull();
+
+    // Measure early time cursor (frame 1 -> inside first half where H3 = 30 Vrms, 30%)
+    const earlyH3 = measureSpectrogramCursors(spec, {
+      timeFrameIndex: 1,
+      harmonicOrder: 3,
+      deltaTimeFrameIndex: 13,
+      deltaHarmonicOrder: 3,
+    });
+    expect(earlyH3.order).toBe(3);
+    expect(earlyH3.freqHz).toBe(150);
+    expect(earlyH3.magnitudeRms).toBeCloseTo(30, 0);
+    expect(earlyH3.magnitudePct).toBeCloseTo(30, 0);
+    expect(earlyH3.deltaReadout).not.toBeNull();
+    // In late frame 13, H3 dropped from 30% to ~2%, so deltaPct is roughly -28%
+    expect(earlyH3.deltaReadout!.deltaPct).toBeLessThan(-20);
+    expect(earlyH3.deltaReadout!.deltaTimeMs).toBeGreaterThan(100);
+
+    // Measure late time cursor (frame 13 -> inside second half where H5 = 40 Vrms, 40%)
+    const lateH5 = measureSpectrogramCursors(spec, {
+      timeFrameIndex: 13,
+      harmonicOrder: 5,
+    });
+    expect(lateH5.order).toBe(5);
+    expect(lateH5.freqHz).toBe(250);
+    expect(lateH5.magnitudeRms).toBeCloseTo(40, 0);
+    expect(lateH5.magnitudePct).toBeCloseTo(40, 0);
+    expect(lateH5.freqTemporalStats.peakPct).toBeGreaterThan(35);
+    expect(lateH5.freqTemporalStats.transientCrestFactor).toBeGreaterThan(1.3);
+    expect(lateH5.timeProfileAtFreq.length).toBe(16);
+    expect(lateH5.spectrumSliceAtTime.length).toBe(spec.orders.length);
+  });
+
+  it('renders PowerElectronicsModal Spectrogram view (2D heatmap and 3D waterfall) with interactive time and frequency cursors', () => {
+    const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter');
+    expect(pvPreset).toBeDefined();
+    if (!pvPreset) return;
+
+    const noop = () => {};
+    const heatmapHtml = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: pvPreset.title,
+        components: pvPreset.data.components,
+        connections: pvPreset.data.connections,
+        onClose: noop,
+        onLoadPreset: noop,
+        defaultChartView: 'spectrogram',
+        defaultSpectrogramMode: 'heatmap',
+      })
+    );
+
+    expect(heatmapHtml).toContain('data-testid="power-view-spectrogram-btn"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-mode-toggle"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-transient-select"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-cursor-bar"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-time-cursor-input"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-freq-cursor-select"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-c1-readout"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-delta-readout"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-svg"');
+    expect(heatmapHtml).toContain('data-mode="heatmap"');
+    expect(heatmapHtml).toContain('data-testid="spectrogram-time-cursor-line"');
+    expect(heatmapHtml).toContain('data-testid="spectrogram-freq-cursor-line"');
+    expect(heatmapHtml).toContain('data-testid="spectrogram-cursor-crosshair"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-cursor-profiles"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-time-profile-svg"');
+    expect(heatmapHtml).toContain('data-testid="power-spectrogram-freq-slice-svg"');
+
+    const waterfallHtml = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: pvPreset.title,
+        components: pvPreset.data.components,
+        connections: pvPreset.data.connections,
+        onClose: noop,
+        onLoadPreset: noop,
+        defaultChartView: 'spectrogram',
+        defaultSpectrogramMode: 'waterfall',
+      })
+    );
+
+    expect(waterfallHtml).toContain('data-mode="waterfall"');
+    expect(waterfallHtml).toContain('data-testid="spectrogram-waterfall-active-ridge"');
+    expect(waterfallHtml).toContain('3D Waterfall STFT');
+  });
+
+  it('parses integer multiples specs, resolves preset orders, and calculates highlighted multiple distortion shares and group THD', () => {
+    expect(parseHarmonicMultiplesSpec('3, 5, 7-11, 15f1, H17', 25)).toEqual([
+      3, 5, 7, 8, 9, 10, 11, 15, 17,
+    ]);
+    expect(resolveHarmonicMultipleOrders('odd', '', 11)).toEqual([3, 5, 7, 9, 11]);
+    expect(resolveHarmonicMultipleOrders('even', '', 10)).toEqual([2, 4, 6, 8, 10]);
+    expect(resolveHarmonicMultipleOrders('triplen', '', 15)).toEqual([3, 6, 9, 12, 15]);
+    expect(resolveHarmonicMultipleOrders('first10', '', 25)).toEqual([
+      2, 3, 4, 5, 6, 7, 8, 9, 10,
+    ]);
+    expect(resolveHarmonicMultipleOrders('off', '3, 5', 25)).toEqual([]);
+
+    // Analytical 3-4-5 benchmark: V1 = 100 V, V3 = 30 V, V5 = 40 V -> Total THD = 50%
+    const synthSpectrum = [
+      { order: 1, freqHz: 50, vInvRms: 100, vInvPct: 100, vOutRms: 100, vOutPct: 100, iLoadRms: 10, iLoadPct: 100 },
+      { order: 2, freqHz: 100, vInvRms: 0, vInvPct: 0, vOutRms: 0, vOutPct: 0, iLoadRms: 0, iLoadPct: 0 },
+      { order: 3, freqHz: 150, vInvRms: 30, vInvPct: 30, vOutRms: 30, vOutPct: 30, iLoadRms: 3, iLoadPct: 30 },
+      { order: 4, freqHz: 200, vInvRms: 0, vInvPct: 0, vOutRms: 0, vOutPct: 0, iLoadRms: 0, iLoadPct: 0 },
+      { order: 5, freqHz: 250, vInvRms: 40, vInvPct: 40, vOutRms: 40, vOutPct: 40, iLoadRms: 4, iLoadPct: 40 },
+    ];
+
+    const summary = extractHighlightedHarmonicMultiples(synthSpectrum, {
+      mode: 'custom',
+      customSpec: '3, 5',
+      maxOrder: 25,
+    });
+
+    expect(summary.fundamentalHz).toBe(50);
+    expect(summary.fundamentalRms).toBe(100);
+    expect(summary.orders).toEqual([3, 5]);
+    expect(summary.items).toHaveLength(2);
+    expect(summary.items[0].order).toBe(3);
+    expect(summary.items[0].multipleLabel).toBe('3×f1');
+    expect(summary.items[0].distortionSharePct).toBeCloseTo(36, 4);
+    expect(summary.items[1].order).toBe(5);
+    expect(summary.items[1].multipleLabel).toBe('5×f1');
+    expect(summary.items[1].distortionSharePct).toBeCloseTo(64, 4);
+    expect(summary.groupThdPct).toBeCloseTo(50, 4);
+    expect(summary.totalHarmonicThdPct).toBeCloseTo(50, 4);
+    expect(summary.groupShareOfTotalThdPct).toBeCloseTo(100, 4);
+  });
+
+  it('renders integer multiple highlighting controls, distortion level strip, and custom multiple input in PowerElectronicsModal', () => {
+    const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter');
+    expect(pvPreset).toBeDefined();
+    if (!pvPreset) return;
+
+    const noop = () => {};
+    const oddHtml = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: pvPreset.title,
+        components: pvPreset.data.components,
+        connections: pvPreset.data.connections,
+        onClose: noop,
+        onLoadPreset: noop,
+        defaultChartView: 'spectrum',
+        defaultHighlightMultiplesMode: 'odd',
+      })
+    );
+
+    expect(oddHtml).toContain('data-testid="power-harmonic-multiples-select"');
+    expect(oddHtml).toContain('data-testid="power-legend-harmonic-multiples"');
+    expect(oddHtml).toContain('data-testid="power-highlighted-multiples-bar"');
+    expect(oddHtml).toContain('data-testid="power-highlighted-multiples-thd"');
+    expect(oddHtml).toContain('data-testid="power-highlighted-multiples-thd-value"');
+    expect(oddHtml).toContain('data-testid="power-harmonic-multiple-chip-3"');
+    expect(oddHtml).toContain('data-testid="power-harmonic-multiple-chip-5"');
+    expect(oddHtml).toContain('3×f1');
+    expect(oddHtml).toContain('5×f1');
+
+    const customHtml = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: pvPreset.title,
+        components: pvPreset.data.components,
+        connections: pvPreset.data.connections,
+        onClose: noop,
+        onLoadPreset: noop,
+        defaultChartView: 'spectrum',
+        defaultHighlightMultiplesMode: 'custom',
+        defaultCustomMultiplesSpec: '3, 5, 7, 11',
+      })
+    );
+
+    expect(customHtml).toContain('data-testid="power-harmonic-multiples-custom-input"');
+    expect(customHtml).toContain('value="3, 5, 7, 11"');
+    expect(customHtml).toContain('data-testid="power-harmonic-multiple-chip-11"');
+  });
+
+  it('computes exact RMS, Vector (coherent phase), Exponential, and Peak-Hold signal averaging across adjustable N samples', () => {
+    expect(FFT_SIGNAL_AVERAGING_OPTIONS.map((o) => o.id)).toEqual([
+      'off',
+      'rms',
+      'vector',
+      'exponential',
+      'peak_hold',
+    ]);
+    expect(normalizeFftSignalAveragingMode('welch')).toBe('rms');
+    expect(normalizeFftSignalAveragingMode('coherent')).toBe('vector');
+    expect(normalizeFftSignalAveragingMode('ema')).toBe('exponential');
+    expect(clampSignalAveragingCount(0, 8)).toBe(1);
+    expect(clampSignalAveragingCount(120, 8)).toBe(64);
+
+    // 2-frame analytical benchmark:
+    // - Order 1 (50 Hz): coherent 100 V at phase 0 in both frames
+    // - Order 3 (150 Hz): coherent 20 V at phase 0 in both frames
+    // - Order 5 (250 Hz): non-synchronous noise of 10 V at phase 0 in frame 0 and phase π (180°) in frame 1
+    // - Order 7 (350 Hz): fluctuating amplitude 6 V in frame 0 and 8 V in frame 1 (phase 0)
+    const frames = [
+      [
+        { order: 1, freqHz: 50, vInvRms: 100, vInvPhaseRad: 0, vOutRms: 100, vOutPhaseRad: 0, iLoadRms: 10, iLoadPhaseRad: 0 },
+        { order: 3, freqHz: 150, vInvRms: 20, vInvPhaseRad: 0, vOutRms: 20, vOutPhaseRad: 0, iLoadRms: 2, iLoadPhaseRad: 0 },
+        { order: 5, freqHz: 250, vInvRms: 10, vInvPhaseRad: 0, vOutRms: 10, vOutPhaseRad: 0, iLoadRms: 1, iLoadPhaseRad: 0 },
+        { order: 7, freqHz: 350, vInvRms: 6, vInvPhaseRad: 0, vOutRms: 6, vOutPhaseRad: 0, iLoadRms: 0.6, iLoadPhaseRad: 0 },
+      ],
+      [
+        { order: 1, freqHz: 50, vInvRms: 100, vInvPhaseRad: 0, vOutRms: 100, vOutPhaseRad: 0, iLoadRms: 10, iLoadPhaseRad: 0 },
+        { order: 3, freqHz: 150, vInvRms: 20, vInvPhaseRad: 0, vOutRms: 20, vOutPhaseRad: 0, iLoadRms: 2, iLoadPhaseRad: 0 },
+        { order: 5, freqHz: 250, vInvRms: 10, vInvPhaseRad: Math.PI, vOutRms: 10, vOutPhaseRad: Math.PI, iLoadRms: 1, iLoadPhaseRad: Math.PI },
+        { order: 7, freqHz: 350, vInvRms: 8, vInvPhaseRad: 0, vOutRms: 8, vOutPhaseRad: 0, iLoadRms: 0.8, iLoadPhaseRad: 0 },
+      ],
+    ];
+
+    // 1. RMS (Power) Averaging:
+    // H5 = sqrt((10^2 + 10^2)/2) = 10 V
+    // H7 = sqrt((6^2 + 8^2)/2) = sqrt(100/2) = 7.071 V
+    const rmsRes = averageHarmonicSpectraFrames(frames, { mode: 'rms', averagingCount: 2 });
+    expect(rmsRes.metrics.effectiveFrames).toBe(2);
+    expect(rmsRes.metrics.snrGainDb).toBeCloseTo(5 * Math.log10(2), 2);
+    expect(rmsRes.spectrum.find((p) => p.order === 3)?.vOutRms).toBeCloseTo(20, 3);
+    expect(rmsRes.spectrum.find((p) => p.order === 5)?.vOutRms).toBeCloseTo(10, 3);
+    expect(rmsRes.spectrum.find((p) => p.order === 7)?.vOutRms).toBeCloseTo(Math.SQRT1_2 * 10, 3);
+
+    // 2. Vector (Coherent Phase) Averaging:
+    // H3 coherent in-phase -> (20 + 20)/2 = 20 V
+    // H5 anti-phase noise (0 vs π) -> |(10 + 10*e^(jπ))/2| = 0 V (complete coherent noise cancellation!)
+    // H7 in-phase -> (6 + 8)/2 = 7 V
+    const vecRes = averageHarmonicSpectraFrames(frames, { mode: 'vector', averagingCount: 2 });
+    expect(vecRes.metrics.effectiveFrames).toBe(2);
+    expect(vecRes.metrics.snrGainDb).toBeCloseTo(10 * Math.log10(2), 2);
+    expect(vecRes.spectrum.find((p) => p.order === 3)?.vOutRms).toBeCloseTo(20, 3);
+    expect(vecRes.spectrum.find((p) => p.order === 5)?.vOutRms).toBeCloseTo(0, 3);
+    expect(vecRes.spectrum.find((p) => p.order === 7)?.vOutRms).toBeCloseTo(7, 3);
+
+    // 3. Peak-Hold Envelope:
+    // H7 = max(6, 8) = 8 V
+    const pkRes = averageHarmonicSpectraFrames(frames, { mode: 'peak_hold', averagingCount: 2 });
+    expect(pkRes.spectrum.find((p) => p.order === 7)?.vOutRms).toBeCloseTo(8, 3);
+
+    // 4. Multi-sample dynamic ensemble smoothing (N=16 vs N=2)
+    const baseSpec = [
+      { order: 1, freqHz: 50, vInvRms: 230, vInvPct: 100, vOutRms: 230, vOutPct: 100, iLoadRms: 10, iLoadPct: 100 },
+      { order: 2, freqHz: 100, vInvRms: 0.1, vInvPct: 0.043, vOutRms: 0.05, vOutPct: 0.022, iLoadRms: 0.002, iLoadPct: 0.02 },
+      { order: 3, freqHz: 150, vInvRms: 5.0, vInvPct: 2.174, vOutRms: 2.5, vOutPct: 1.087, iLoadRms: 0.11, iLoadPct: 1.1 },
+      { order: 4, freqHz: 200, vInvRms: 0.1, vInvPct: 0.043, vOutRms: 0.05, vOutPct: 0.022, iLoadRms: 0.002, iLoadPct: 0.02 },
+    ];
+    const dynVec2 = computeSignalAveragedSpectrum(baseSpec, { mode: 'vector', averagingCount: 2 });
+    const dynVec16 = computeSignalAveragedSpectrum(baseSpec, { mode: 'vector', averagingCount: 16 });
+    expect(dynVec16.metrics.snrGainDb).toBeGreaterThan(dynVec2.metrics.snrGainDb);
+    expect(dynVec16.metrics.noiseFloorAfterPct).toBeLessThan(dynVec16.metrics.noiseFloorBeforePct);
+  });
+
+  it('renders Signal Averaging mode selectors, adjustable sample count controls, and telemetry strip in PowerElectronicsModal', () => {
+    const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter');
+    expect(pvPreset).toBeDefined();
+    if (!pvPreset) return;
+
+    const noop = () => {};
+    const html = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: pvPreset.title,
+        components: pvPreset.data.components,
+        connections: pvPreset.data.connections,
+        onClose: noop,
+        onLoadPreset: noop,
+        defaultChartView: 'spectrum',
+        defaultAveragingMode: 'vector',
+        defaultAveragingCount: 16,
+      })
+    );
+
+    expect(html).toContain('data-testid="fft-averaging-mode-select"');
+    expect(html).toContain('data-testid="fft-averaging-count-slider"');
+    expect(html).toContain('data-testid="fft-averaging-count-input"');
+    expect(html).toContain('data-testid="fft-averaging-preset-16"');
+    expect(html).toContain('data-testid="power-spectrum-averaging-mode-select"');
+    expect(html).toContain('data-testid="power-spectrum-averaging-count-input"');
+    expect(html).toContain('data-testid="power-legend-signal-averaging"');
+    expect(html).toContain('data-testid="power-signal-averaging-bar"');
+    expect(html).toContain('data-testid="power-signal-averaging-mode-badge"');
+    expect(html).toContain('data-testid="power-signal-averaging-snr-gain"');
+    expect(html).toContain('data-testid="power-signal-averaging-variance-reduction"');
+    expect(html).toContain('data-testid="power-signal-averaging-noise-floor"');
+    expect(html).toContain('data-testid="power-averaging-overlay-toggle"');
+    expect(html).toContain('Vector (Coherent Phase) · N = 16 Samples');
+  });
+
+  it('snaps FFT cursors to integer harmonics of the fundamental frequency and computes exact frequencies and relative magnitude differences', () => {
+    const syntheticSpectrum = [
+      { order: 1, freqHz: 50, vInvRms: 220, vInvPct: 100, vOutRms: 200, vOutPct: 100, iLoadRms: 10, iLoadPct: 100 },
+      { order: 2, freqHz: 100, vInvRms: 4.4, vInvPct: 2, vOutRms: 2, vOutPct: 1, iLoadRms: 0.1, iLoadPct: 1 },
+      { order: 3, freqHz: 150, vInvRms: 44, vInvPct: 20, vOutRms: 20, vOutPct: 10, iLoadRms: 1.0, iLoadPct: 10 },
+      { order: 4, freqHz: 200, vInvRms: 2.2, vInvPct: 1, vOutRms: 1, vOutPct: 0.5, iLoadRms: 0.05, iLoadPct: 0.5 },
+      { order: 5, freqHz: 250, vInvRms: 22, vInvPct: 10, vOutRms: 10, vOutPct: 5, iLoadRms: 0.5, iLoadPct: 5 },
+    ];
+
+    // Continuous frequency query (162 Hz) snaps to nearest integer harmonic H3 (3 * 50 Hz = 150 Hz)
+    const snappedH3 = snapToNearestIntegerHarmonic(syntheticSpectrum, {
+      targetFreqHz: 162,
+      fundamentalHz: 50,
+      snapFilter: 'all',
+    });
+    expect(snappedH3?.order).toBe(3);
+    expect(snappedH3?.freqHz).toBe(150);
+
+    // Odd-only snap filter snaps 110 Hz (between H1=50 Hz and H3=150 Hz, closer to 150 Hz) to H3
+    const snappedOdd = snapToNearestIntegerHarmonic(syntheticSpectrum, {
+      targetFreqHz: 110,
+      fundamentalHz: 50,
+      snapFilter: 'odd',
+    });
+    expect(snappedOdd?.order).toBe(3);
+
+    // Even-only snap filter snaps 185 Hz (near H4=200 Hz) to nearest even integer harmonic H4
+    const snappedEven = snapToNearestIntegerHarmonic(syntheticSpectrum, {
+      targetFreqHz: 185,
+      fundamentalHz: 50,
+      snapFilter: 'even',
+    });
+    expect(snappedEven?.order).toBe(4);
+    expect(snappedEven?.freqHz).toBe(200);
+
+    // Stepping integer harmonic cursor orders with odd filter
+    expect(stepHarmonicCursorOrder(syntheticSpectrum, 1, 1, 'odd')).toBe(3);
+    expect(stepHarmonicCursorOrder(syntheticSpectrum, 3, 1, 'odd')).toBe(5);
+    expect(stepHarmonicCursorOrder(syntheticSpectrum, 5, -1, 'odd')).toBe(3);
+
+    // Full harmonic cursor measurement between C1 = H1 (50 Hz, 200 V) and C2 = H3 (150 Hz, 20 V)
+    const measurement = measureFftHarmonicCursors(syntheticSpectrum, {
+      channel: 'vOut',
+      cursor1Order: 1,
+      cursor2Order: 3,
+      snapFilter: 'all',
+    });
+
+    expect(measurement.fundamentalHz).toBe(50);
+    expect(measurement.fundamentalRms).toBe(200);
+    expect(measurement.cursor1?.order).toBe(1);
+    expect(measurement.cursor1?.freqHz).toBe(50);
+    expect(measurement.cursor1?.magnitudeRms).toBe(200);
+    expect(measurement.cursor1?.diffFromFundamentalDb).toBeCloseTo(0, 5);
+
+    expect(measurement.cursor2?.order).toBe(3);
+    expect(measurement.cursor2?.freqHz).toBe(150);
+    expect(measurement.cursor2?.magnitudeRms).toBe(20);
+    expect(measurement.cursor2?.magnitudePct).toBeCloseTo(10, 5);
+    expect(measurement.cursor2?.diffFromFundamentalRms).toBeCloseTo(-180, 5);
+    expect(measurement.cursor2?.diffFromFundamentalPct).toBeCloseTo(-90, 5);
+    expect(measurement.cursor2?.diffFromFundamentalDb).toBeCloseTo(-20, 4);
+
+    // Relative difference Δ(C2 vs C1)
+    expect(measurement.delta).not.toBeNull();
+    expect(measurement.delta?.deltaOrder).toBe(2);
+    expect(measurement.delta?.deltaFreqHz).toBe(100);
+    expect(measurement.delta?.freqRatio).toBeCloseTo(3, 5);
+    expect(measurement.delta?.deltaRms).toBeCloseTo(-180, 5);
+    expect(measurement.delta?.deltaPctPoints).toBeCloseTo(-90, 5);
+    expect(measurement.delta?.relativeDiffPctOfC1).toBeCloseTo(-90, 5);
+    expect(measurement.delta?.magnitudeRatioC2ToC1).toBeCloseTo(0.1, 5);
+    expect(measurement.delta?.deltaDb).toBeCloseTo(-20, 4);
+
+    // Per-harmonic relative table verifies relative differences against H1 and C1
+    const rowH5 = measurement.harmonicRows.find((r) => r.order === 5);
+    expect(rowH5).toBeDefined();
+    expect(rowH5?.freqHz).toBe(250);
+    expect(rowH5?.deltaVsH1Db).toBeCloseTo(-26.02, 2);
+    expect(rowH5?.deltaVsC1Db).toBeCloseTo(-26.02, 2);
+  });
+
+  it('renders interactive FFT harmonic cursor controls, C1/C2 readouts, delta badge, and per-harmonic relative strip in PowerElectronicsModal', () => {
+    const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter');
+    expect(pvPreset).toBeDefined();
+    if (!pvPreset) return;
+
+    const noop = () => {};
+    const html = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: pvPreset.title,
+        components: pvPreset.data.components,
+        connections: pvPreset.data.connections,
+        onClose: noop,
+        onLoadPreset: noop,
+        defaultChartView: 'spectrum',
+        defaultShowFftHarmonicCursors: true,
+        defaultFftCursor1Order: 1,
+        defaultFftCursor2Order: 3,
+      })
+    );
+
+    expect(html).toContain('data-testid="power-fft-cursors-toggle-btn"');
+    expect(html).toContain('data-testid="power-legend-fft-cursors"');
+    expect(html).toContain('data-testid="power-fft-harmonic-cursor-bar"');
+    expect(html).toContain('data-testid="power-fft-cursor-snap-filter"');
+    expect(html).toContain('data-testid="power-fft-cursor-c1-select"');
+    expect(html).toContain('data-testid="power-fft-cursor-c1-slider"');
+    expect(html).toContain('data-testid="power-fft-cursor-c1-readout"');
+    expect(html).toContain('data-testid="power-fft-cursor-c2-select"');
+    expect(html).toContain('data-testid="power-fft-cursor-c2-slider"');
+    expect(html).toContain('data-testid="power-fft-cursor-c2-readout"');
+    expect(html).toContain('data-testid="power-fft-cursor-delta-readout"');
+    expect(html).toContain('data-testid="power-fft-harmonic-diff-strip"');
+    expect(html).toContain('data-testid="power-fft-cursor-harmonic-chip-1"');
+    expect(html).toContain('data-testid="power-fft-cursor-harmonic-chip-3"');
+    expect(html).toContain('data-testid="power-fft-cursor-harmonic-chip-5"');
+  });
 });
+

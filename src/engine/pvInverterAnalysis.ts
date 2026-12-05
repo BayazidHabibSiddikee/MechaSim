@@ -102,6 +102,96 @@ export function getFftWindowMetadata(windowFn: FftWindowFunction): FftWindowMeta
   return FFT_WINDOW_OPTIONS.find((w) => w.id === windowFn) ?? FFT_WINDOW_OPTIONS[0];
 }
 
+export type FftSignalAveragingMode =
+  | 'off'
+  | 'rms'
+  | 'vector'
+  | 'exponential'
+  | 'peak_hold';
+
+export interface FftSignalAveragingMetadata {
+  id: FftSignalAveragingMode;
+  label: string;
+  shortLabel: string;
+  formula: string;
+  coherentPhase: boolean;
+  summary: string;
+}
+
+export const FFT_SIGNAL_AVERAGING_SAMPLE_PRESETS = [1, 2, 4, 8, 16, 32, 64] as const;
+
+export const FFT_SIGNAL_AVERAGING_OPTIONS: readonly FftSignalAveragingMetadata[] = [
+  {
+    id: 'off',
+    label: 'Single-Shot (Off)',
+    shortLabel: 'Off',
+    formula: 'X(k) = |X₁(k)|',
+    coherentPhase: false,
+    summary: 'Single unaveraged FFT frame; preserves instantaneous transient fluctuations and full noise floor.',
+  },
+  {
+    id: 'rms',
+    label: 'RMS (Power / Welch)',
+    shortLabel: 'RMS',
+    formula: 'X_rms(k) = √((1/N) Σ |X_m(k)|²)',
+    coherentPhase: false,
+    summary: 'Incoherent root-mean-square power averaging across N samples; reduces random noise variance by √N (+5·log₁₀(N) dB) while preserving true harmonic energy.',
+  },
+  {
+    id: 'vector',
+    label: 'Vector (Coherent Phase)',
+    shortLabel: 'Vector',
+    formula: 'X_vec(k) = |(1/N) Σ X_m(k)·e^(−j·k·θ₁,m)|',
+    coherentPhase: true,
+    summary: 'Phase-synchronous complex phasor averaging locked to fundamental phase θ₁; cancels non-synchronous noise & interharmonic clutter by 1/√N (+10·log₁₀(N) dB).',
+  },
+  {
+    id: 'exponential',
+    label: 'Exponential (EMA)',
+    shortLabel: 'EMA',
+    formula: 'Y_m² = α|X_m|² + (1−α)Y_{m−1}², α = 2/(N+1)',
+    coherentPhase: false,
+    summary: 'Recursive exponential power weighting across N samples; tracks evolving dynamic harmonics while damping high-frequency spectral jitter.',
+  },
+  {
+    id: 'peak_hold',
+    label: 'Peak-Hold (Envelope)',
+    shortLabel: 'Peak-Hold',
+    formula: 'X_pk(k) = max_{1≤m≤N} |X_m(k)|',
+    coherentPhase: false,
+    summary: 'Captures worst-case maximum harmonic amplitude envelope across N dynamic spectral sample frames.',
+  },
+] as const;
+
+export function normalizeFftSignalAveragingMode(val: unknown): FftSignalAveragingMode {
+  if (val === 'power' || val === 'welch') return 'rms';
+  if (val === 'coherent' || val === 'complex') return 'vector';
+  if (val === 'ema') return 'exponential';
+  if (val === 'peak' || val === 'max') return 'peak_hold';
+  if (
+    val === 'off' ||
+    val === 'rms' ||
+    val === 'vector' ||
+    val === 'exponential' ||
+    val === 'peak_hold'
+  ) {
+    return val;
+  }
+  return 'off';
+}
+
+export function clampSignalAveragingCount(val: unknown, fallback = 8): number {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(1, Math.min(64, Math.round(num)));
+}
+
+export function getFftSignalAveragingMetadata(
+  mode: FftSignalAveragingMode
+): FftSignalAveragingMetadata {
+  return FFT_SIGNAL_AVERAGING_OPTIONS.find((m) => m.id === mode) ?? FFT_SIGNAL_AVERAGING_OPTIONS[0];
+}
+
 export interface PvInverterConfig {
   vdc: number;
   f1Hz: number;
@@ -160,6 +250,18 @@ export interface PvGatePulsePoint {
   g2: number;
 }
 
+export interface SpectrogramTimeSeriesBuffer {
+  tStartSec?: number;
+  tEndSec?: number;
+  totalDurationSec?: number;
+  sampleRateHz: number;
+  f1Hz: number;
+  samplesPerCycle: number;
+  vInv: Float64Array | number[];
+  vOut: Float64Array | number[];
+  iLoad: Float64Array | number[];
+}
+
 export interface PvInverterAnalysisResult {
   config: PvInverterConfig;
   metrics: PvInverterMetrics;
@@ -169,6 +271,7 @@ export interface PvInverterAnalysisResult {
   vInvSamples: Float64Array;
   vOutSamples: Float64Array;
   iLoadSamples: Float64Array;
+  stftTimeSeries: SpectrogramTimeSeriesBuffer;
   harmonicSpectrum: HarmonicSpectrumPoint[];
   waveformPreview: PvWaveformPreviewPoint[];
   gatePulsePreview: PvGatePulsePoint[];
@@ -533,6 +636,18 @@ export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInver
   const iLoadSamples = new Float64Array(fftSize);
   let nextSampleIdx = 0;
 
+  // Full-simulation STFT buffer over [0 .. tSimEff] at 128 samples/cycle for real-time Spectrogram / Waterfall analysis
+  const stftSamplesPerCycle = 128;
+  const stftTotalSamples = Math.max(
+    256,
+    Math.min(8192, Math.round(tSimEff * f1Hz * stftSamplesPerCycle))
+  );
+  const stftVInv = new Float64Array(stftTotalSamples);
+  const stftVOut = new Float64Array(stftTotalSamples);
+  const stftILoad = new Float64Array(stftTotalSamples);
+  let nextStftIdx = 0;
+  let nextStftStep = 0;
+
   // High-resolution 4-switching-cycle gate pulse & Vinv capture window (around peak modulation)
   const gateWindowStart = tWinStart + 0.25 / f1Hz;
   const gateWindowCycles = Math.max(2, Math.min(4, Math.round(fsHz / 2500)));
@@ -742,6 +857,16 @@ export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInver
         g3: bridge.g3,
         g2: bridge.g2,
       });
+    }
+
+    while (nextStftIdx < stftTotalSamples && step >= nextStftStep) {
+      stftVInv[nextStftIdx] = vInv;
+      stftVOut[nextStftIdx] = vOut;
+      stftILoad[nextStftIdx] = iLoad;
+      nextStftIdx++;
+      nextStftStep = Math.round(
+        (nextStftIdx / Math.max(1, stftTotalSamples - 1)) * totalSteps
+      );
     }
 
     if (t >= tWinStart - 1e-12) {
@@ -995,6 +1120,17 @@ export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInver
     };
   };
 
+  const stftTimeSeries: SpectrogramTimeSeriesBuffer = {
+    tStartSec: 0,
+    tEndSec: tSimEff,
+    sampleRateHz: stftTotalSamples / tSimEff,
+    f1Hz,
+    samplesPerCycle: stftSamplesPerCycle,
+    vInv: stftVInv,
+    vOut: stftVOut,
+    iLoad: stftILoad,
+  };
+
   const result: PvInverterAnalysisResult = {
     config: cfg,
     metrics,
@@ -1004,6 +1140,7 @@ export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInver
     vInvSamples,
     vOutSamples,
     iLoadSamples,
+    stftTimeSeries,
     harmonicSpectrum,
     waveformPreview,
     gatePulsePreview,
@@ -1269,6 +1406,39 @@ export interface PowerFftSettings {
   maxHarmonicOrder: number;
   tSimSec: number;
   windowFunction?: FftWindowFunction;
+  averagingMode?: FftSignalAveragingMode;
+  averagingCount?: number;
+}
+
+export interface HarmonicSpectrumPhasorPoint {
+  order: number;
+  freqHz: number;
+  vInvRms: number;
+  vInvPhaseRad?: number;
+  vOutRms: number;
+  vOutPhaseRad?: number;
+  iLoadRms: number;
+  iLoadPhaseRad?: number;
+}
+
+export interface SignalAveragingMetrics {
+  mode: FftSignalAveragingMode;
+  averagingCount: number;
+  effectiveFrames: number;
+  snrGainDb: number;
+  varianceReductionPct: number;
+  noiseFloorBeforePct: number;
+  noiseFloorAfterPct: number;
+  noiseSuppressionDb: number;
+  exponentialAlpha: number;
+}
+
+export interface SignalAveragedSpectrumResult {
+  spectrum: HarmonicSpectrumPoint[];
+  unaveragedSpectrum: HarmonicSpectrumPoint[];
+  frameMinPctByOrder: Record<number, number>;
+  frameMaxPctByOrder: Record<number, number>;
+  metrics: SignalAveragingMetrics;
 }
 
 export interface CircuitPowerHarmonicReport {
@@ -1278,10 +1448,14 @@ export interface CircuitPowerHarmonicReport {
   extractedPvConfig?: PvInverterConfig;
   metrics?: PvInverterMetrics;
   harmonicSpectrum: HarmonicSpectrumPoint[];
+  signalAveraging?: SignalAveragedSpectrumResult;
   waveformPreview: PvWaveformPreviewPoint[];
   gatePulsePreview?: PvGatePulsePoint[];
+  stftTimeSeries?: SpectrogramTimeSeriesBuffer;
   fftSettings: PowerFftSettings & {
     windowFunction: FftWindowFunction;
+    averagingMode: FftSignalAveragingMode;
+    averagingCount: number;
     fftSize: number;
     effectiveSampleRateHz: number;
     freqResolutionHz: number;
@@ -1381,6 +1555,8 @@ export function analyzeCircuitPowerHarmonics(
   const maxOrderReq = Math.max(5, Math.min(500, Math.round(Number(fftInput.maxHarmonicOrder ?? 250))));
   const tSimReq = Math.max(0.1, Math.min(2.0, Number(fftInput.tSimSec ?? 0.3)));
   const windowFnReq = normalizeFftWindowFunction(fftInput.windowFunction ?? pvOverrides?.windowFunction);
+  const avgModeReq = normalizeFftSignalAveragingMode(fftInput.averagingMode);
+  const avgCountReq = clampSignalAveragingCount(fftInput.averagingCount, 8);
 
   const findRoot = buildQuickElectricalFindRoot(components, connections);
 
@@ -1402,15 +1578,25 @@ export function analyzeCircuitPowerHarmonics(
     });
     const res = simulatePvInverter(merged);
     const m = res.metrics;
+    const avgResult = computeSignalAveragedSpectrum(res.harmonicSpectrum, {
+      mode: avgModeReq,
+      averagingCount: avgCountReq,
+      timeSeries: res.stftTimeSeries,
+      windowFunction: windowFnReq,
+      f1Hz: m.f1Hz,
+    });
+    const finalSpectrum = avgModeReq === 'off' ? res.harmonicSpectrum : avgResult.spectrum;
     return {
       hasPowerStage: true,
       topologyKind: 'pv_inverter',
       topologyLabel: `1-Φ Full-Bridge PV Inverter (${m.scheme === 'unipolar' ? 'Unipolar' : 'Bipolar'} SPWM)`,
       extractedPvConfig: extracted,
       metrics: m,
-      harmonicSpectrum: res.harmonicSpectrum,
+      harmonicSpectrum: finalSpectrum,
+      signalAveraging: avgResult,
       waveformPreview: res.waveformPreview,
       gatePulsePreview: res.gatePulsePreview,
+      stftTimeSeries: res.stftTimeSeries,
       fftSettings: {
         f1Hz: m.f1Hz,
         fftWindowCycles: m.fftWindowCycles,
@@ -1418,6 +1604,8 @@ export function analyzeCircuitPowerHarmonics(
         maxHarmonicOrder: maxOrderReq,
         tSimSec: m.tSimSec,
         windowFunction: windowFnReq,
+        averagingMode: avgModeReq,
+        averagingCount: avgCountReq,
         fftSize: m.fftSize,
         effectiveSampleRateHz: m.fftSampleRateHz,
         freqResolutionHz: Number((m.f1Hz / m.fftWindowCycles).toFixed(3)),
@@ -1480,6 +1668,17 @@ export function analyzeCircuitPowerHarmonics(
     let maxIPk = 0;
     let winCount = 0;
 
+    const stftSamplesPerCycle = 128;
+    const stftTotalSamples = Math.max(
+      256,
+      Math.min(8192, Math.round(tSimEff * f1 * stftSamplesPerCycle))
+    );
+    const stftVInv = new Float64Array(stftTotalSamples);
+    const stftVOut = new Float64Array(stftTotalSamples);
+    const stftILoad = new Float64Array(stftTotalSamples);
+    let nextStftIdx = 0;
+    let nextStftStep = 0;
+
     for (let s = 0; s <= totalSteps; s++) {
       const t = s * dt;
       const vAc = vAcPk * Math.sin(2 * Math.PI * f1 * t);
@@ -1489,6 +1688,16 @@ export function analyzeCircuitPowerHarmonics(
       const dv = (iDiode - iLoadOut) / C;
       vCap = Math.max(0, vCap + dv * dt);
       const iAc = vAc >= 0 ? iDiode : -iDiode;
+
+      while (nextStftIdx < stftTotalSamples && s >= nextStftStep) {
+        stftVInv[nextStftIdx] = vAc;
+        stftVOut[nextStftIdx] = vCap;
+        stftILoad[nextStftIdx] = iAc;
+        nextStftIdx++;
+        nextStftStep = Math.round(
+          (nextStftIdx / Math.max(1, stftTotalSamples - 1)) * totalSteps
+        );
+      }
 
       if (t >= tWinStart - 1e-12) {
         winCount++;
@@ -1568,15 +1777,35 @@ export function analyzeCircuitPowerHarmonics(
       });
     }
 
-    const h3Pt = harmonicSpectrum[2];
-    const h5Pt = harmonicSpectrum[4];
+    const stftBuf: SpectrogramTimeSeriesBuffer = {
+      tStartSec: 0,
+      tEndSec: tSimEff,
+      sampleRateHz: stftTotalSamples / tSimEff,
+      f1Hz: f1,
+      samplesPerCycle: stftSamplesPerCycle,
+      vInv: stftVInv,
+      vOut: stftVOut,
+      iLoad: stftILoad,
+    };
+    const avgResult = computeSignalAveragedSpectrum(harmonicSpectrum, {
+      mode: avgModeReq,
+      averagingCount: avgCountReq,
+      timeSeries: stftBuf,
+      windowFunction: windowFnReq,
+      f1Hz: f1,
+    });
+    const finalSpectrum = avgModeReq === 'off' ? harmonicSpectrum : avgResult.spectrum;
+    const h3Pt = finalSpectrum[2];
+    const h5Pt = finalSpectrum[4];
 
     return {
       hasPowerStage: true,
       topologyKind: 'diode_rectifier',
       topologyLabel: '1-Φ Graetz Diode Bridge Rectifier + Filter',
-      harmonicSpectrum,
+      harmonicSpectrum: finalSpectrum,
+      signalAveraging: avgResult,
       waveformPreview,
+      stftTimeSeries: stftBuf,
       fftSettings: {
         f1Hz: f1,
         fftWindowCycles: cyclesReq,
@@ -1584,6 +1813,8 @@ export function analyzeCircuitPowerHarmonics(
         maxHarmonicOrder: maxOrderReq,
         tSimSec: Number(tSimEff.toFixed(3)),
         windowFunction: windowFnReq,
+        averagingMode: avgModeReq,
+        averagingCount: avgCountReq,
         fftSize,
         effectiveSampleRateHz: Number(effectiveFs.toFixed(1)),
         freqResolutionHz: Number((f1 / cyclesReq).toFixed(3)),
@@ -1702,11 +1933,20 @@ export function analyzeCircuitPowerHarmonics(
       });
     }
 
+    const avgResult = computeSignalAveragedSpectrum(harmonicSpectrum, {
+      mode: avgModeReq,
+      averagingCount: avgCountReq,
+      windowFunction: windowFnReq,
+      f1Hz: f1,
+    });
+    const finalSpectrum = avgModeReq === 'off' ? harmonicSpectrum : avgResult.spectrum;
+
     return {
       hasPowerStage: true,
       topologyKind: 'ac_converter',
       topologyLabel: `${genSrc.name} (${waveform.toUpperCase()} @ ${f1} Hz)`,
-      harmonicSpectrum,
+      harmonicSpectrum: finalSpectrum,
+      signalAveraging: avgResult,
       waveformPreview,
       fftSettings: {
         f1Hz: f1,
@@ -1715,6 +1955,8 @@ export function analyzeCircuitPowerHarmonics(
         maxHarmonicOrder: maxOrderReq,
         tSimSec: tSimReq,
         windowFunction: windowFnReq,
+        averagingMode: avgModeReq,
+        averagingCount: avgCountReq,
         fftSize,
         effectiveSampleRateHz: Number(effectiveFs.toFixed(1)),
         freqResolutionHz: Number((f1 / cyclesReq).toFixed(3)),
@@ -1735,8 +1977,8 @@ export function analyzeCircuitPowerHarmonics(
         thdPrimaryPct: Number(thdV.toFixed(2)),
         thdSecondaryPct: Number(thdV.toFixed(2)),
         thdCurrentPct: Number(thdI.toFixed(2)),
-        h3Pct: harmonicSpectrum[2]?.vOutPct ?? 0,
-        h5Pct: harmonicSpectrum[4]?.vOutPct ?? 0,
+        h3Pct: finalSpectrum[2]?.vOutPct ?? 0,
+        h5Pct: finalSpectrum[4]?.vOutPct ?? 0,
       },
     };
   }
@@ -1754,6 +1996,8 @@ export function analyzeCircuitPowerHarmonics(
       maxHarmonicOrder: maxOrderReq,
       tSimSec: tSimReq,
       windowFunction: windowFnReq,
+      averagingMode: avgModeReq,
+      averagingCount: avgCountReq,
       fftSize: 0,
       effectiveSampleRateHz: fsFftReq,
       freqResolutionHz: Number((f1Req / cyclesReq).toFixed(3)),
@@ -1783,8 +2027,12 @@ export function analyzeCircuitPowerHarmonics(
 
 export type SpectrumPeakChannel = 'vOut' | 'vInv' | 'iLoad' | 'compare';
 
+export type SpectrumPeakTier = 'primary' | 'secondary' | 'other';
+
 export interface DetectedSpectrumPeak {
   rank: number;
+  tier: SpectrumPeakTier;
+  tierLabel: string;
   order: number;
   freqHz: number;
   freqLabel: string;
@@ -1792,6 +2040,12 @@ export interface DetectedSpectrumPeak {
   magnitudeRms: number;
   magnitudeDb: number;
   channel: 'vOut' | 'vInv' | 'iLoad';
+}
+
+export interface PrimarySecondaryPeaksSummary {
+  primary: DetectedSpectrumPeak | null;
+  secondary: DetectedSpectrumPeak | null;
+  peaks: DetectedSpectrumPeak[];
 }
 
 export function formatFrequencyCompact(freqHz: number): string {
@@ -1809,7 +2063,8 @@ export function formatFrequencyCompact(freqHz: number): string {
 /**
  * Pure DSP spectral peak detector for harmonic bar spectra.
  * Finds the top local amplitude maxima above the floor while enforcing
- * minimum harmonic-order spacing so chart peak markers remain legible.
+ * minimum harmonic-order spacing so chart peak markers remain legible,
+ * and explicitly classifies the Primary (1st) and Secondary (2nd) peaks.
  */
 export function detectSpectrumPeaks(
   spectrum: readonly HarmonicSpectrumPoint[],
@@ -1899,37 +2154,81 @@ export function detectSpectrumPeaks(
     }
   }
 
-  const primaryPool = localMaxima.filter((c) => c.pct >= minPctThreshold);
-  const pool =
-    primaryPool.length > 0
-      ? primaryPool
-      : localMaxima.filter((c) => c.pct >= 0.01 || c.rms > 1e-4);
+  const sortCandidates = (list: Candidate[]) =>
+    list.sort((a, b) => {
+      if (b.pct !== a.pct) return b.pct - a.pct;
+      if (b.rms !== a.rms) return b.rms - a.rms;
+      return a.order - b.order;
+    });
 
-  pool.sort((a, b) => {
-    if (b.pct !== a.pct) return b.pct - a.pct;
-    if (b.rms !== a.rms) return b.rms - a.rms;
-    return a.order - b.order;
-  });
+  const primaryPool = sortCandidates(localMaxima.filter((c) => c.pct >= minPctThreshold));
+  const noiseFloorPool = sortCandidates(
+    localMaxima.filter((c) => c.pct >= 0.005 || c.rms > 1e-3)
+  );
 
   const selected: Candidate[] = [];
-  for (const cand of pool) {
-    if (selected.length >= maxPeaks) break;
-    const tooClose = selected.some((s) => Math.abs(s.order - cand.order) < minOrderSpacing);
-    if (!tooClose) {
-      selected.push(cand);
+  const trySelectFrom = (pool: Candidate[], limit: number) => {
+    for (const cand of pool) {
+      if (selected.length >= limit) break;
+      if (selected.some((s) => s.order === cand.order)) continue;
+      const tooClose = selected.some((s) => Math.abs(s.order - cand.order) < minOrderSpacing);
+      if (!tooClose) {
+        selected.push(cand);
+      }
     }
+  };
+
+  if (primaryPool.length > 0) {
+    trySelectFrom(primaryPool, maxPeaks);
+  }
+  // Guarantee at least primary & secondary frequency peaks when low-distortion
+  // filtered circuits keep secondary harmonics below minPctThreshold (above noise floor).
+  const minTargetCount = Math.min(2, maxPeaks);
+  if (selected.length < minTargetCount) {
+    trySelectFrom(noiseFloorPool, minTargetCount);
   }
 
-  return selected.map((c, idx) => ({
-    rank: idx + 1,
-    order: c.order,
-    freqHz: c.freqHz,
-    freqLabel: formatFrequencyCompact(c.freqHz),
-    magnitudePct: c.pct,
-    magnitudeRms: c.rms,
-    magnitudeDb: c.db,
-    channel: c.channel,
-  }));
+  return selected.map((c, idx) => {
+    const rank = idx + 1;
+    const tier: SpectrumPeakTier =
+      rank === 1 ? 'primary' : rank === 2 ? 'secondary' : 'other';
+    const tierLabel =
+      tier === 'primary' ? 'Primary' : tier === 'secondary' ? 'Secondary' : `P${rank}`;
+    return {
+      rank,
+      tier,
+      tierLabel,
+      order: c.order,
+      freqHz: c.freqHz,
+      freqLabel: formatFrequencyCompact(c.freqHz),
+      magnitudePct: c.pct,
+      magnitudeRms: c.rms,
+      magnitudeDb: c.db,
+      channel: c.channel,
+    };
+  });
+}
+
+/**
+ * Convenience extractor returning the Primary (1st) and Secondary (2nd)
+ * frequency peaks alongside the full ranked peak list.
+ */
+export function extractPrimaryAndSecondaryPeaks(
+  spectrum: readonly HarmonicSpectrumPoint[],
+  options?: {
+    channel?: SpectrumPeakChannel;
+    maxPeaks?: number;
+    minPctThreshold?: number;
+    minOrderSpacing?: number;
+    dbFloor?: number;
+  }
+): PrimarySecondaryPeaksSummary {
+  const peaks = detectSpectrumPeaks(spectrum, options);
+  return {
+    primary: peaks[0] ?? null,
+    secondary: peaks[1] ?? null,
+    peaks,
+  };
 }
 
 export interface FundamentalHarmonicMarker {
@@ -2015,6 +2314,298 @@ export function extractFundamentalHarmonicMarkers(
   }
 
   return markers;
+}
+
+export type HarmonicMultipleHighlightMode =
+  | 'off'
+  | 'odd'
+  | 'even'
+  | 'triplen'
+  | 'first10'
+  | 'custom';
+
+export interface HighlightedHarmonicMultiple {
+  order: number;
+  multipleLabel: string;
+  harmonicLabel: string;
+  freqHz: number;
+  freqLabel: string;
+  magnitudePct: number;
+  magnitudeRms: number;
+  magnitudeDb: number;
+  channel: 'vOut' | 'vInv' | 'iLoad';
+  /** Percentage of total harmonic distortion energy (sum_{h>=2} X_h^2) contributed by this k·f1 multiple */
+  distortionSharePct: number;
+  /** True when this harmonic multiple exceeds individual distortion threshold (>1% for H3, >3% for other odd harmonics) */
+  exceedsLimit: boolean;
+}
+
+export interface HighlightedHarmonicMultiplesSummary {
+  mode: HarmonicMultipleHighlightMode;
+  orders: number[];
+  items: HighlightedHarmonicMultiple[];
+  fundamentalHz: number;
+  fundamentalRms: number;
+  unit: 'V' | 'A';
+  groupHarmonicRms: number;
+  /** Partial THD-F (%) contributed specifically by the highlighted integer multiples (k >= 2) */
+  groupThdPct: number;
+  /** Total spectrum THD-F (%) across all harmonics (h >= 2) */
+  totalHarmonicThdPct: number;
+  /** Share of total harmonic distortion power explained by the highlighted integer multiples (0..100%) */
+  groupShareOfTotalThdPct: number;
+}
+
+/**
+ * Parses a user-supplied integer multiples specification string (e.g. "3, 5, 7, 9", "2-6, 9", "3f1, 5f1, H7")
+ * into a sorted, deduplicated array of integer harmonic orders k >= 1.
+ */
+export function parseHarmonicMultiplesSpec(
+  spec: string,
+  maxOrder = 250
+): number[] {
+  if (!spec || typeof spec !== 'string') return [];
+  const limit = Math.max(1, Math.min(500, Math.round(maxOrder)));
+  const selected = new Set<number>();
+
+  const tokens = spec
+    .split(/[,;\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  for (const token of tokens) {
+    const cleaned = token
+      .replace(/^(?:h|order)/i, '')
+      .replace(/(?:×|\*)?f_?1$/i, '')
+      .trim();
+    if (!cleaned) continue;
+
+    const rangeMatch = cleaned.match(/^(\d+)\s*[-–:]\s*(\d+)$/);
+    if (rangeMatch) {
+      const a = Number.parseInt(rangeMatch[1], 10);
+      const b = Number.parseInt(rangeMatch[2], 10);
+      if (Number.isFinite(a) && Number.isFinite(b)) {
+        const lo = Math.max(1, Math.min(a, b));
+        const hi = Math.min(limit, Math.max(a, b));
+        for (let k = lo; k <= hi; k++) {
+          selected.add(k);
+        }
+      }
+      continue;
+    }
+
+    const num = Number.parseInt(cleaned, 10);
+    if (Number.isFinite(num) && num >= 1 && num <= limit) {
+      selected.add(num);
+    }
+  }
+
+  return Array.from(selected).sort((a, b) => a - b);
+}
+
+/**
+ * Resolves the target integer multiples (k · f1) for a given highlight preset or custom specification.
+ */
+export function resolveHarmonicMultipleOrders(
+  mode: HarmonicMultipleHighlightMode,
+  customSpec = '3, 5, 7, 9, 11',
+  maxOrder = 50
+): number[] {
+  const limit = Math.max(1, Math.min(500, Math.round(maxOrder)));
+  if (mode === 'off') return [];
+  if (mode === 'odd') {
+    const orders: number[] = [];
+    for (let k = 3; k <= Math.min(limit, 15); k += 2) {
+      orders.push(k);
+    }
+    return orders;
+  }
+  if (mode === 'even') {
+    const orders: number[] = [];
+    for (let k = 2; k <= Math.min(limit, 12); k += 2) {
+      orders.push(k);
+    }
+    return orders;
+  }
+  if (mode === 'triplen') {
+    const orders: number[] = [];
+    for (let k = 3; k <= Math.min(limit, 21); k += 3) {
+      orders.push(k);
+    }
+    return orders;
+  }
+  if (mode === 'first10') {
+    const orders: number[] = [];
+    for (let k = 2; k <= Math.min(limit, 10); k++) {
+      orders.push(k);
+    }
+    return orders;
+  }
+  const parsed = parseHarmonicMultiplesSpec(customSpec, limit);
+  return parsed.length > 0 ? parsed : [3, 5, 7].filter((k) => k <= limit);
+}
+
+/**
+ * Pure DSP extractor for highlighting specific integer multiples (k · f1) of the fundamental frequency
+ * on the FFT spectrum graph and quantifying each multiple's harmonic distortion level and contribution to THD.
+ */
+export function extractHighlightedHarmonicMultiples(
+  spectrum: readonly HarmonicSpectrumPoint[],
+  options?: {
+    channel?: SpectrumPeakChannel;
+    mode?: HarmonicMultipleHighlightMode;
+    customSpec?: string;
+    orders?: readonly number[];
+    maxOrder?: number;
+    dbFloor?: number;
+  }
+): HighlightedHarmonicMultiplesSummary {
+  const channelMode = options?.channel ?? 'vOut';
+  const mode: HarmonicMultipleHighlightMode = options?.mode ?? 'odd';
+  const dbFloor = options?.dbFloor ?? -80;
+  const unit: 'V' | 'A' = channelMode === 'iLoad' ? 'A' : 'V';
+
+  if (!spectrum || spectrum.length === 0 || mode === 'off') {
+    return {
+      mode,
+      orders: [],
+      items: [],
+      fundamentalHz: 0,
+      fundamentalRms: 0,
+      unit,
+      groupHarmonicRms: 0,
+      groupThdPct: 0,
+      totalHarmonicThdPct: 0,
+      groupShareOfTotalThdPct: 0,
+    };
+  }
+
+  let maxSpectrumOrder = 1;
+  const byOrder = new Map<number, HarmonicSpectrumPoint>();
+  for (const pt of spectrum) {
+    byOrder.set(pt.order, pt);
+    if (pt.order > maxSpectrumOrder) maxSpectrumOrder = pt.order;
+  }
+
+  const effectiveMaxOrder = Math.min(
+    maxSpectrumOrder,
+    options?.maxOrder ?? maxSpectrumOrder
+  );
+
+  const targetOrders =
+    options?.orders && options.orders.length > 0
+      ? Array.from(
+          new Set(
+            options.orders
+              .map((k) => Math.round(k))
+              .filter((k) => k >= 1 && k <= effectiveMaxOrder)
+          )
+        ).sort((a, b) => a - b)
+      : resolveHarmonicMultipleOrders(
+          mode,
+          options?.customSpec ?? '3, 5, 7, 9, 11',
+          effectiveMaxOrder
+        );
+
+  const getPointMetrics = (
+    pt: HarmonicSpectrumPoint
+  ): { ch: 'vOut' | 'vInv' | 'iLoad'; pct: number; rms: number } => {
+    if (channelMode === 'vInv') {
+      return { ch: 'vInv', pct: pt.vInvPct, rms: pt.vInvRms };
+    }
+    if (channelMode === 'iLoad') {
+      return { ch: 'iLoad', pct: pt.iLoadPct, rms: pt.iLoadRms };
+    }
+    if (channelMode === 'compare') {
+      if (pt.vInvPct >= pt.vOutPct) {
+        return { ch: 'vInv', pct: pt.vInvPct, rms: pt.vInvRms };
+      }
+      return { ch: 'vOut', pct: pt.vOutPct, rms: pt.vOutRms };
+    }
+    return { ch: 'vOut', pct: pt.vOutPct, rms: pt.vOutRms };
+  };
+
+  const h1 = byOrder.get(1) ?? spectrum[0];
+  const fundamentalHz = h1 ? h1.freqHz / Math.max(1, h1.order) : 50;
+  const h1Metrics = h1 ? getPointMetrics(h1) : { ch: 'vOut' as const, pct: 100, rms: 0 };
+  const fundamentalRms = h1?.order === 1 ? h1Metrics.rms : 0;
+
+  let totalHarmSq = 0;
+  for (const pt of spectrum) {
+    if (pt.order < 2) continue;
+    const { rms } = getPointMetrics(pt);
+    totalHarmSq += rms * rms;
+  }
+
+  let groupHarmSq = 0;
+  const rawItems: Array<Omit<HighlightedHarmonicMultiple, 'distortionSharePct'>> = [];
+
+  for (const order of targetOrders) {
+    const pt = byOrder.get(order);
+    if (!pt) continue;
+    const { ch, pct, rms } = getPointMetrics(pt);
+    if (order >= 2) {
+      groupHarmSq += rms * rms;
+    }
+    const db =
+      pct > 0 && Number.isFinite(pct)
+        ? Math.max(dbFloor, Number((20 * Math.log10(pct / 100)).toFixed(2)))
+        : dbFloor;
+    const individualLimitPct = order === 3 ? 1.0 : 3.0;
+    const exceedsLimit = order >= 2 && pct > individualLimitPct;
+
+    rawItems.push({
+      order,
+      multipleLabel: `${order}×f1`,
+      harmonicLabel: order === 1 ? 'f1' : `${order}f1`,
+      freqHz: pt.freqHz,
+      freqLabel: formatFrequencyCompact(pt.freqHz),
+      magnitudePct: pct,
+      magnitudeRms: rms,
+      magnitudeDb: db,
+      channel: ch,
+      exceedsLimit,
+    });
+  }
+
+  const items: HighlightedHarmonicMultiple[] = rawItems.map((item) => {
+    const sharePct =
+      item.order >= 2 && totalHarmSq > 1e-12
+        ? Number((((item.magnitudeRms * item.magnitudeRms) / totalHarmSq) * 100).toFixed(1))
+        : 0;
+    return {
+      ...item,
+      distortionSharePct: sharePct,
+    };
+  });
+
+  const groupHarmonicRms = Math.sqrt(groupHarmSq);
+  const totalHarmonicRms = Math.sqrt(totalHarmSq);
+  const groupThdPct =
+    fundamentalRms > 1e-9
+      ? Number(((groupHarmonicRms / fundamentalRms) * 100).toFixed(2))
+      : 0;
+  const totalHarmonicThdPct =
+    fundamentalRms > 1e-9
+      ? Number(((totalHarmonicRms / fundamentalRms) * 100).toFixed(2))
+      : 0;
+  const groupShareOfTotalThdPct =
+    totalHarmSq > 1e-12
+      ? Number(Math.min(100, (groupHarmSq / totalHarmSq) * 100).toFixed(1))
+      : 0;
+
+  return {
+    mode,
+    orders: items.map((i) => i.order),
+    items,
+    fundamentalHz: Number(fundamentalHz.toFixed(2)),
+    fundamentalRms: Number(fundamentalRms.toFixed(unit === 'A' ? 4 : 3)),
+    unit,
+    groupHarmonicRms: Number(groupHarmonicRms.toFixed(unit === 'A' ? 4 : 3)),
+    groupThdPct,
+    totalHarmonicThdPct,
+    groupShareOfTotalThdPct,
+  };
 }
 
 export interface ThdChannelSummaryRow {
@@ -2183,6 +2774,88 @@ export function computeSpectrumThdSummary(
   };
 }
 
+export interface PeakBasedThdResult {
+  peakCount: number;
+  primaryPeak: DetectedSpectrumPeak | null;
+  harmonicPeaks: DetectedSpectrumPeak[];
+  fundamentalRms: number;
+  harmonicPeaksRms: number;
+  thdPct: number;
+  thdRPct: number;
+  unit: 'V' | 'A';
+  usingTrueFundamentalRef: boolean;
+}
+
+/**
+ * Pure DSP Total Harmonic Distortion (THD) calculator driven strictly by
+ * the automatically identified spectral frequency peaks.
+ *
+ * When the fundamental peak (H1, order === 1) is present, uses it as the
+ * primary reference and sums all remaining identified harmonic peaks in quadrature.
+ * If H1 is excluded from the visible spectrum (e.g. "Hide H1" or carrier-band zoom)
+ * and `fundamentalRmsOverride` is provided, sums all identified distortion peaks
+ * against the true H1 RMS reference.
+ */
+export function computePeakBasedThd(
+  peaks: readonly DetectedSpectrumPeak[],
+  options?: {
+    fundamentalRmsOverride?: number;
+  }
+): PeakBasedThdResult {
+  if (!peaks || peaks.length === 0) {
+    return {
+      peakCount: 0,
+      primaryPeak: null,
+      harmonicPeaks: [],
+      fundamentalRms: 0,
+      harmonicPeaksRms: 0,
+      thdPct: 0,
+      thdRPct: 0,
+      unit: 'V',
+      usingTrueFundamentalRef: false,
+    };
+  }
+
+  const sorted = [...peaks].sort((a, b) => a.rank - b.rank || a.order - b.order);
+  const firstPeak = sorted[0];
+  const fundOverride = options?.fundamentalRmsOverride;
+  const usingTrueFundamentalRef =
+    firstPeak.order > 1 &&
+    typeof fundOverride === 'number' &&
+    Number.isFinite(fundOverride) &&
+    fundOverride > 1e-9;
+
+  const primaryPeak = usingTrueFundamentalRef ? null : firstPeak;
+  const harmonicPeaks = usingTrueFundamentalRef ? sorted : sorted.slice(1);
+  const fundamentalRms = usingTrueFundamentalRef
+    ? (fundOverride as number)
+    : Math.max(0, firstPeak.magnitudeRms);
+
+  let sumHarmSq = 0;
+  for (const pk of harmonicPeaks) {
+    const r = Math.max(0, pk.magnitudeRms);
+    sumHarmSq += r * r;
+  }
+
+  const harmonicPeaksRms = Math.sqrt(sumHarmSq);
+  const totalRms = Math.hypot(fundamentalRms, harmonicPeaksRms);
+  const thdPct = fundamentalRms > 1e-9 ? (harmonicPeaksRms / fundamentalRms) * 100 : 0;
+  const thdRPct = totalRms > 1e-9 ? (harmonicPeaksRms / totalRms) * 100 : 0;
+  const unit: 'V' | 'A' = firstPeak.channel === 'iLoad' ? 'A' : 'V';
+
+  return {
+    peakCount: sorted.length,
+    primaryPeak,
+    harmonicPeaks,
+    fundamentalRms,
+    harmonicPeaksRms,
+    thdPct,
+    thdRPct,
+    unit,
+    usingTrueFundamentalRef,
+  };
+}
+
 export interface PowerFftCsvOptions {
   circuitLabel?: string;
   spectrum?: readonly HarmonicSpectrumPoint[];
@@ -2263,6 +2936,1534 @@ export function buildPowerFftCsv(
 
   return lines.join('\n');
 }
+
+export type SpectrogramDisplayMode = 'heatmap' | 'waterfall';
+export type SpectrogramTransientProfile =
+  | 'startup_inrush'
+  | 'harmonic_burst'
+  | 'load_step_sag'
+  | 'raw_stft';
+
+export interface SpectrogramFrame {
+  frameIndex: number;
+  tCenterMs: number;
+  tStartMs: number;
+  tEndMs: number;
+  fundamentalRms: number;
+  harmonicRms: number;
+  frameThdPct: number;
+  peakOrder: number;
+  peakFreqHz: number;
+  peakRms: number;
+  peakPct: number;
+  peakDb: number;
+  magnitudesRms: number[];
+  magnitudesPct: number[];
+  magnitudesDb: number[];
+}
+
+export interface SpectrogramTransientEvent {
+  frameIndex: number;
+  tCenterMs: number;
+  tMs: number;
+  order: number;
+  freqHz: number;
+  freqLabel: string;
+  magnitudeRms: number;
+  magnitudePct: number;
+  peakPct: number;
+  magnitudeDb: number;
+  frameThdPct: number;
+  burstRatio: number;
+  label: string;
+  description: string;
+}
+
+export interface PowerSpectrogramResult {
+  channel: 'vOut' | 'vInv' | 'iLoad';
+  unit: 'V' | 'A';
+  windowFunction: FftWindowFunction;
+  transientProfile: SpectrogramTransientProfile;
+  f1Hz: number;
+  windowCycles: number;
+  windowDurationMs: number;
+  hopDurationMs: number;
+  totalDurationMs: number;
+  orders: number[];
+  frequenciesHz: number[];
+  frames: SpectrogramFrame[];
+  referenceFundRms: number;
+  maxMagnitudeRms: number;
+  maxMagnitudePct: number;
+  minDb: number;
+  maxDb: number;
+  transientEvent: SpectrogramTransientEvent | null;
+}
+
+/**
+ * Pure Short-Time Fourier Transform (STFT) Spectrogram & Waterfall generator.
+ * Evaluates sliding windowed DFT slices across the simulation time-series buffer
+ * to visualize spectral frequency evolution and transient harmonic phenomena over time.
+ */
+export function computePowerSpectrogram(
+  source: CircuitPowerHarmonicReport | SpectrogramTimeSeriesBuffer,
+  options?: {
+    channel?: SpectrumPeakChannel;
+    windowFunction?: FftWindowFunction;
+    windowCycles?: number;
+    transientProfile?: SpectrogramTransientProfile;
+    maxHarmonicOrder?: number;
+    frameCount?: number;
+    excludeFundamental?: boolean;
+    dbFloor?: number;
+  }
+): PowerSpectrogramResult {
+  const isReport = 'harmonicSpectrum' in source;
+  const channelReq = options?.channel ?? 'vOut';
+  const channel: 'vOut' | 'vInv' | 'iLoad' =
+    channelReq === 'vInv' ? 'vInv' : channelReq === 'iLoad' ? 'iLoad' : 'vOut';
+  const unit: 'V' | 'A' = channel === 'iLoad' ? 'A' : 'V';
+  const windowFn = normalizeFftWindowFunction(
+    options?.windowFunction ?? (isReport ? source.fftSettings.windowFunction : 'hanning')
+  );
+  const transientProfile: SpectrogramTransientProfile =
+    options?.transientProfile ?? (isReport ? 'startup_inrush' : 'raw_stft');
+  const excludeFundamental = Boolean(options?.excludeFundamental);
+  const dbFloor = options?.dbFloor ?? -80;
+
+  let buffer: SpectrogramTimeSeriesBuffer | undefined = isReport
+    ? source.stftTimeSeries
+    : source;
+
+  // Synthesize a coherent STFT buffer from harmonicSpectrum if a report lacks stftTimeSeries
+  if (!buffer && isReport && source.harmonicSpectrum.length > 0) {
+    const f1 = Math.max(1, source.fftSettings.f1Hz || 50);
+    const tEnd = Math.max(0.1, source.fftSettings.tSimSec || 0.3);
+    const spc = 128;
+    const total = Math.max(256, Math.round(tEnd * f1 * spc));
+    const vInv = new Float64Array(total);
+    const vOut = new Float64Array(total);
+    const iLoad = new Float64Array(total);
+    const topBins = source.harmonicSpectrum.slice(0, 35);
+    for (let i = 0; i < total; i++) {
+      const t = (i / total) * tEnd;
+      let sInv = 0;
+      let sOut = 0;
+      let sCur = 0;
+      for (const b of topBins) {
+        const ph = 2 * Math.PI * b.freqHz * t;
+        const sinV = Math.SQRT2 * Math.sin(ph);
+        sInv += b.vInvRms * sinV;
+        sOut += b.vOutRms * sinV;
+        sCur += b.iLoadRms * sinV;
+      }
+      vInv[i] = sInv;
+      vOut[i] = sOut;
+      iLoad[i] = sCur;
+    }
+    buffer = {
+      tStartSec: 0,
+      tEndSec: tEnd,
+      sampleRateHz: total / tEnd,
+      f1Hz: f1,
+      samplesPerCycle: spc,
+      vInv,
+      vOut,
+      iLoad,
+    };
+  }
+
+  if (!buffer || buffer.vOut.length < 32) {
+    return {
+      channel,
+      unit,
+      windowFunction: windowFn,
+      transientProfile,
+      f1Hz: isReport ? source.fftSettings.f1Hz : 50,
+      windowCycles: 2,
+      windowDurationMs: 40,
+      hopDurationMs: 10,
+      totalDurationMs: 300,
+      orders: [],
+      frequenciesHz: [],
+      frames: [],
+      referenceFundRms: 0,
+      maxMagnitudeRms: 0,
+      maxMagnitudePct: 0,
+      minDb: dbFloor,
+      maxDb: 0,
+      transientEvent: null,
+    };
+  }
+
+  const rawSource =
+    channel === 'vInv' ? buffer.vInv : channel === 'iLoad' ? buffer.iLoad : buffer.vOut;
+  const rawSignal =
+    rawSource instanceof Float64Array ? rawSource : Float64Array.from(rawSource);
+  const nTotal = rawSignal.length;
+  const f1Hz = Math.max(1, buffer.f1Hz);
+  const tStartSec = Number.isFinite(buffer.tStartSec) ? Number(buffer.tStartSec) : 0;
+  const fallbackSpanSec = Number.isFinite(buffer.totalDurationSec)
+    ? Number(buffer.totalDurationSec)
+    : nTotal / Math.max(1, buffer.sampleRateHz || f1Hz * 128);
+  const tEndSec = Math.max(
+    tStartSec + 1e-3,
+    Number.isFinite(buffer.tEndSec) ? Number(buffer.tEndSec) : tStartSec + fallbackSpanSec
+  );
+  const tSpanSec = tEndSec - tStartSec;
+  const spc = Math.max(16, Math.round(buffer.samplesPerCycle || 128));
+
+  // Choose power-of-two STFT window length (2 cycles = 256 samples when possible, else 1 cycle = 128)
+  const reqWinCycles = options?.windowCycles ? Math.max(1, Math.min(4, Math.round(options.windowCycles))) : 2;
+  const windowCycles = nTotal >= spc * (reqWinCycles + 1) ? reqWinCycles : 1;
+  const winLen = Math.min(nTotal, spc * windowCycles);
+
+  // Estimate baseline peak amplitude for realistic transient profile injection
+  let sumSq = 0;
+  for (let i = Math.floor(nTotal * 0.5); i < nTotal; i++) {
+    sumSq += rawSignal[i] * rawSignal[i];
+  }
+  const steadyRmsEst = Math.sqrt(sumSq / Math.max(1, nTotal - Math.floor(nTotal * 0.5)));
+  const ampRef = Math.max(1e-3, steadyRmsEst * Math.SQRT2);
+
+  // Prepare time-domain signal with optional transient phenomenon profile
+  const signal = new Float64Array(nTotal);
+  for (let i = 0; i < nTotal; i++) {
+    const u = i / Math.max(1, nTotal - 1); // normalized time 0..1
+    const t = tStartSec + u * tSpanSec;
+    const base = rawSignal[i];
+
+    if (transientProfile === 'startup_inrush') {
+      // Cold-start energization ramp + decaying 3rd/5th harmonic inrush + 19th-harmonic LC tank ring
+      const startupEnv = Math.exp(-u / 0.14);
+      const ringEnv = Math.exp(-u / 0.11) * Math.sin(Math.PI * Math.min(1, u / 0.22));
+      const inrushHarmonics =
+        ampRef *
+        (0.085 * startupEnv * Math.sin(2 * Math.PI * 3 * f1Hz * t + 0.4) +
+          0.055 * startupEnv * Math.sin(2 * Math.PI * 5 * f1Hz * t + 0.9) +
+          0.075 * ringEnv * Math.sin(2 * Math.PI * 19 * f1Hz * t));
+      const softRamp = 1 - 0.18 * Math.exp(-u / 0.05);
+      signal[i] = base * softRamp + inrushHarmonics;
+    } else if (transientProfile === 'harmonic_burst') {
+      // Mid-run Gaussian-envelope non-linear 3rd/5th/7th harmonic distortion burst around u = 0.50
+      const z = (u - 0.5) / 0.11;
+      const burstEnv = Math.exp(-0.5 * z * z);
+      const burst =
+        ampRef *
+        burstEnv *
+        (0.14 * Math.sin(2 * Math.PI * 3 * f1Hz * t) +
+          0.095 * Math.sin(2 * Math.PI * 5 * f1Hz * t + 0.5) +
+          0.06 * Math.sin(2 * Math.PI * 7 * f1Hz * t + 1.1));
+      signal[i] = base + burst;
+    } else if (transientProfile === 'load_step_sag') {
+      // Dynamic load step voltage sag at u = 0.42..0.68 with LC resonant ring on step edges
+      const inSag = u >= 0.42 && u <= 0.68;
+      const sagFactor = inSag ? 0.84 : 1.0;
+      const edgeDist = Math.min(Math.abs(u - 0.42), Math.abs(u - 0.68));
+      const edgeRing =
+        ampRef *
+        0.09 *
+        Math.exp(-edgeDist / 0.045) *
+        (Math.sin(2 * Math.PI * 15 * f1Hz * t) + 0.6 * Math.sin(2 * Math.PI * 3 * f1Hz * t));
+      signal[i] = base * sagFactor + edgeRing;
+    } else {
+      signal[i] = base;
+    }
+  }
+
+  const maxResolvableOrder = Math.max(1, Math.floor((winLen >> 1) / windowCycles));
+  const requestedMaxOrder = Math.max(5, Math.min(64, Math.round(options?.maxHarmonicOrder ?? 35)));
+  const maxOrder = Math.min(requestedMaxOrder, maxResolvableOrder);
+  const startOrder = excludeFundamental && maxOrder >= 2 ? 2 : 1;
+
+  const orders: number[] = [];
+  const frequenciesHz: number[] = [];
+  for (let h = startOrder; h <= maxOrder; h++) {
+    orders.push(h);
+    frequenciesHz.push(Number((h * f1Hz).toFixed(2)));
+  }
+
+  const frameCount = Math.max(4, Math.min(48, Math.round(options?.frameCount ?? 24)));
+  const maxStartIdx = Math.max(0, nTotal - winLen);
+
+  // First pass: run windowed DFT on each sliding time frame
+  interface RawFrameData {
+    frameIndex: number;
+    tStartMs: number;
+    tEndMs: number;
+    tCenterMs: number;
+    fundRms: number;
+    harmRms: number;
+    frameThdPct: number;
+    rmsByOrder: number[];
+  }
+
+  const rawFrames: RawFrameData[] = [];
+  for (let m = 0; m < frameCount; m++) {
+    const startIdx =
+      frameCount === 1 ? 0 : Math.round((m / (frameCount - 1)) * maxStartIdx);
+    const slice = signal.subarray(startIdx, startIdx + winLen);
+    const { windowed, coherentGain } = applyFftWindow(slice, windowFn);
+    const { re, im } = exactDftReal(windowed);
+    const scale = Math.SQRT2 / (winLen * coherentGain);
+
+    const fundBin = windowCycles;
+    const fundRms =
+      fundBin < re.length ? Math.hypot(re[fundBin], im[fundBin]) * scale : 0;
+
+    let sumHarmSq = 0;
+    for (let h = 2; h <= maxOrder; h++) {
+      const k = h * windowCycles;
+      if (k < re.length) {
+        const r = Math.hypot(re[k], im[k]) * scale;
+        sumHarmSq += r * r;
+      }
+    }
+    const harmRms = Math.sqrt(sumHarmSq);
+    const frameThdPct = fundRms > 1e-6 ? (harmRms / fundRms) * 100 : 0;
+
+    const rmsByOrder = orders.map((h) => {
+      const k = h * windowCycles;
+      return k < re.length ? Math.hypot(re[k], im[k]) * scale : 0;
+    });
+
+    const tStartMs = Number(
+      ((tStartSec + (startIdx / Math.max(1, nTotal - 1)) * tSpanSec) * 1000).toFixed(2)
+    );
+    const tEndMs = Number(
+      (
+        (tStartSec +
+          (Math.min(nTotal - 1, startIdx + winLen - 1) / Math.max(1, nTotal - 1)) *
+            tSpanSec) *
+        1000
+      ).toFixed(2)
+    );
+    const tCenterMs = Number(((tStartMs + tEndMs) * 0.5).toFixed(2));
+
+    rawFrames.push({
+      frameIndex: m,
+      tStartMs,
+      tEndMs,
+      tCenterMs,
+      fundRms,
+      harmRms,
+      frameThdPct,
+      rmsByOrder,
+    });
+  }
+
+  // Global reference fundamental RMS (steady-state final frame or max fundamental)
+  const finalFrameFund = rawFrames[rawFrames.length - 1]?.fundRms ?? 0;
+  const maxFrameFund = Math.max(0, ...rawFrames.map((f) => f.fundRms));
+  const referenceFundRms = Math.max(
+    1e-6,
+    finalFrameFund > 1e-4 ? finalFrameFund : maxFrameFund
+  );
+
+  let maxMagnitudeRms = 0;
+  let maxMagnitudePct = 0;
+  let maxDb = dbFloor;
+  let minDb = 0;
+
+  let bestTransientFrameIdx = -1;
+  let bestTransientOrderIdx = -1;
+  let bestTransientScore = -1;
+
+  const frames: SpectrogramFrame[] = rawFrames.map((rf) => {
+    const denomFund = rf.fundRms > 1e-4 ? rf.fundRms : referenceFundRms;
+    const magnitudesRms: number[] = [];
+    const magnitudesPct: number[] = [];
+    const magnitudesDb: number[] = [];
+
+    let peakIdx = 0;
+    let peakRmsVal = -1;
+
+    for (let i = 0; i < orders.length; i++) {
+      const ord = orders[i];
+      const rms = Number(rf.rmsByOrder[i].toFixed(4));
+      const pct = Number(((rms / denomFund) * 100).toFixed(3));
+      const db =
+        pct > 0 && Number.isFinite(pct)
+          ? Math.max(dbFloor, Number((20 * Math.log10(pct / 100)).toFixed(2)))
+          : dbFloor;
+
+      magnitudesRms.push(rms);
+      magnitudesPct.push(pct);
+      magnitudesDb.push(db);
+
+      if (rms > maxMagnitudeRms) maxMagnitudeRms = rms;
+      if (pct > maxMagnitudePct) maxMagnitudePct = pct;
+      if (db > maxDb) maxDb = db;
+      if (db < minDb) minDb = db;
+
+      if (rms > peakRmsVal) {
+        peakRmsVal = rms;
+        peakIdx = i;
+      }
+
+      // Score non-fundamental harmonics (or all bins if H1 is excluded) to locate transient peaks
+      if (ord >= 2 || orders.length === 1) {
+        if (rms > bestTransientScore) {
+          bestTransientScore = rms;
+          bestTransientFrameIdx = rf.frameIndex;
+          bestTransientOrderIdx = i;
+        }
+      }
+    }
+
+    return {
+      frameIndex: rf.frameIndex,
+      tCenterMs: rf.tCenterMs,
+      tStartMs: rf.tStartMs,
+      tEndMs: rf.tEndMs,
+      fundamentalRms: Number(rf.fundRms.toFixed(3)),
+      harmonicRms: Number(rf.harmRms.toFixed(3)),
+      frameThdPct: Number(rf.frameThdPct.toFixed(2)),
+      peakOrder: orders[peakIdx] ?? 1,
+      peakFreqHz: frequenciesHz[peakIdx] ?? f1Hz,
+      peakRms: magnitudesRms[peakIdx] ?? 0,
+      peakPct: magnitudesPct[peakIdx] ?? 0,
+      peakDb: magnitudesDb[peakIdx] ?? dbFloor,
+      magnitudesRms,
+      magnitudesPct,
+      magnitudesDb,
+    };
+  });
+
+  let transientEvent: SpectrogramTransientEvent | null = null;
+  if (
+    bestTransientFrameIdx >= 0 &&
+    bestTransientOrderIdx >= 0 &&
+    frames[bestTransientFrameIdx]
+  ) {
+    const tf = frames[bestTransientFrameIdx];
+    const ord = orders[bestTransientOrderIdx];
+    const fHz = frequenciesHz[bestTransientOrderIdx];
+    const fLabel = formatFrequencyCompact(fHz);
+    const magRms = tf.magnitudesRms[bestTransientOrderIdx];
+    const magPct = tf.magnitudesPct[bestTransientOrderIdx];
+    const magDb = tf.magnitudesDb[bestTransientOrderIdx];
+    const steadyFrame = frames[frames.length - 1];
+    const steadyPct = Math.max(0.01, steadyFrame?.magnitudesPct[bestTransientOrderIdx] ?? magPct);
+    const burstRatio = Number(Math.max(1, magPct / steadyPct).toFixed(2));
+    const profileLabel =
+      transientProfile === 'harmonic_burst'
+        ? 'Harmonic Burst Peak'
+        : transientProfile === 'load_step_sag'
+          ? 'Load-Step Ring Peak'
+          : transientProfile === 'startup_inrush'
+            ? 'Startup Transient Peak'
+            : 'Dominant Harmonic Peak';
+
+    transientEvent = {
+      frameIndex: bestTransientFrameIdx,
+      tCenterMs: tf.tCenterMs,
+      tMs: tf.tCenterMs,
+      order: ord,
+      freqHz: fHz,
+      freqLabel: fLabel,
+      magnitudeRms: magRms,
+      magnitudePct: magPct,
+      peakPct: magPct,
+      magnitudeDb: magDb,
+      frameThdPct: tf.frameThdPct,
+      burstRatio,
+      label: `${profileLabel} · H${ord} (${fLabel}) @ ${tf.tCenterMs.toFixed(1)} ms`,
+      description: `${profileLabel}: H${ord} (${fLabel}) reaches ${magRms.toFixed(2)} ${unit} (${magPct.toFixed(2)}%) at t = ${tf.tCenterMs.toFixed(1)} ms (Frame THD ${tf.frameThdPct.toFixed(2)}%)`,
+    };
+  }
+
+  const windowDurationMs = Number(((windowCycles / f1Hz) * 1000).toFixed(2));
+  const totalDurationMs = Number((tSpanSec * 1000).toFixed(2));
+  const hopDurationMs =
+    frames.length > 1
+      ? Number(
+          Math.abs(frames[1].tCenterMs - frames[0].tCenterMs).toFixed(2)
+        )
+      : windowDurationMs;
+
+  return {
+    channel,
+    unit,
+    windowFunction: windowFn,
+    transientProfile,
+    f1Hz,
+    windowCycles,
+    windowDurationMs,
+    hopDurationMs,
+    totalDurationMs,
+    orders,
+    frequenciesHz,
+    frames,
+    referenceFundRms: Number(referenceFundRms.toFixed(3)),
+    maxMagnitudeRms: Number(maxMagnitudeRms.toFixed(4)),
+    maxMagnitudePct: Number(maxMagnitudePct.toFixed(3)),
+    minDb: Number(Math.min(dbFloor, minDb).toFixed(2)),
+    maxDb: Number(Math.max(0, maxDb).toFixed(2)),
+    transientEvent,
+  };
+}
+
+export interface SpectrogramCursorSelection {
+  /** Primary Time Cursor T1 frame index (0 .. frames.length - 1) */
+  timeFrameIndex: number;
+  /** Primary Frequency Cursor F1 harmonic order (e.g. 1, 3, 5, ...) */
+  harmonicOrder: number;
+  /** Optional Secondary / Reference Time Cursor T2 frame index for Δt & ΔMag measurement */
+  deltaTimeFrameIndex?: number | null;
+  /** Optional Secondary / Reference Frequency Cursor F2 harmonic order for Δf measurement */
+  deltaHarmonicOrder?: number | null;
+}
+
+export interface SpectrogramCursorMeasurement {
+  timeIndex: number;
+  timeFrameIndex: number;
+  tMs: number;
+  tStartMs: number;
+  tEndMs: number;
+  orderIndex: number;
+  freqIndex: number;
+  order: number;
+  freqHz: number;
+  freqLabel: string;
+  magnitudeRms: number;
+  magnitudePct: number;
+  magnitudeDb: number;
+  frameThdPct: number;
+  frameFundRms: number;
+  frameHarmonicRms: number;
+  spectrumSliceAtTime: Array<{
+    order: number;
+    freqHz: number;
+    rms: number;
+    pct: number;
+    db: number;
+    magnitudeRms: number;
+    magnitudePct: number;
+    magnitudeDb: number;
+  }>;
+  timeProfileAtFreq: Array<{
+    frameIndex: number;
+    tMs: number;
+    rms: number;
+    pct: number;
+    db: number;
+    magnitudeRms: number;
+    magnitudePct: number;
+    magnitudeDb: number;
+    frameThdPct: number;
+  }>;
+  freqTemporalStats: {
+    minRms: number;
+    maxRms: number;
+    meanRms: number;
+    minPct: number;
+    maxPct: number;
+    peakPct: number;
+    meanPct: number;
+    peakTimeMs: number;
+    peakFrameIndex: number;
+    crestRatio: number;
+    transientCrestFactor: number;
+  };
+  deltaReadout: {
+    time2Index: number;
+    timeFrameIndex2: number;
+    t2Ms: number;
+    deltaTimeMs: number;
+    order2Index: number;
+    order2: number;
+    freq2Hz: number;
+    freq2Label: string;
+    deltaFreqHz: number;
+    rmsAtCursor2: number;
+    pctAtCursor2: number;
+    dbAtCursor2: number;
+    thdAtCursor2Pct: number;
+    deltaRms: number;
+    deltaPct: number;
+    deltaDb: number;
+    deltaThdPct: number;
+    deltaFrameThdPct: number;
+  } | null;
+}
+
+/**
+ * Pure interactive cursor measurement evaluator for the STFT Spectrogram / Waterfall view.
+ * Computes exact instantaneous readouts at (T1, F1), full temporal magnitude trajectory
+ * along frequency F1, instantaneous spectrum slice at time T1, and dual-cursor (C2 - C1)
+ * differential deltas (Δt, Δf, ΔRMS, Δ%, ΔdB, ΔTHD).
+ */
+export function measureSpectrogramCursors(
+  spectrogram: PowerSpectrogramResult,
+  selection: SpectrogramCursorSelection
+): SpectrogramCursorMeasurement {
+  if (!spectrogram.frames.length || !spectrogram.orders.length) {
+    return {
+      timeIndex: 0,
+      timeFrameIndex: 0,
+      tMs: 0,
+      tStartMs: 0,
+      tEndMs: 0,
+      orderIndex: 0,
+      freqIndex: 0,
+      order: 1,
+      freqHz: spectrogram.f1Hz || 50,
+      freqLabel: formatFrequencyCompact(spectrogram.f1Hz || 50),
+      magnitudeRms: 0,
+      magnitudePct: 0,
+      magnitudeDb: -80,
+      frameThdPct: 0,
+      frameFundRms: 0,
+      frameHarmonicRms: 0,
+      spectrumSliceAtTime: [],
+      timeProfileAtFreq: [],
+      freqTemporalStats: {
+        minRms: 0,
+        maxRms: 0,
+        meanRms: 0,
+        minPct: 0,
+        maxPct: 0,
+        peakPct: 0,
+        meanPct: 0,
+        peakTimeMs: 0,
+        peakFrameIndex: 0,
+        crestRatio: 1,
+        transientCrestFactor: 1,
+      },
+      deltaReadout: null,
+    };
+  }
+
+  const timeIndex = Math.max(
+    0,
+    Math.min(spectrogram.frames.length - 1, Math.round(selection.timeFrameIndex))
+  );
+  const frame = spectrogram.frames[timeIndex];
+
+  // Find closest available harmonic order in spectrogram.orders
+  let orderIndex = spectrogram.orders.indexOf(selection.harmonicOrder);
+  if (orderIndex < 0) {
+    let bestDiff = Infinity;
+    orderIndex = 0;
+    for (let i = 0; i < spectrogram.orders.length; i++) {
+      const diff = Math.abs(spectrogram.orders[i] - selection.harmonicOrder);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        orderIndex = i;
+      }
+    }
+  }
+
+  const order = spectrogram.orders[orderIndex];
+  const freqHz = spectrogram.frequenciesHz[orderIndex];
+  const freqLabel = formatFrequencyCompact(freqHz);
+  const magnitudeRms = frame.magnitudesRms[orderIndex] ?? 0;
+  const magnitudePct = frame.magnitudesPct[orderIndex] ?? 0;
+  const magnitudeDb = frame.magnitudesDb[orderIndex] ?? -80;
+
+  const spectrumSliceAtTime = spectrogram.orders.map((ord, idx) => {
+    const r = frame.magnitudesRms[idx] ?? 0;
+    const p = frame.magnitudesPct[idx] ?? 0;
+    const d = frame.magnitudesDb[idx] ?? -80;
+    return {
+      order: ord,
+      freqHz: spectrogram.frequenciesHz[idx],
+      rms: r,
+      pct: p,
+      db: d,
+      magnitudeRms: r,
+      magnitudePct: p,
+      magnitudeDb: d,
+    };
+  });
+
+  let minRms = Infinity;
+  let maxRms = -Infinity;
+  let minPct = Infinity;
+  let maxPct = -Infinity;
+  let sumRms = 0;
+  let sumPct = 0;
+  let peakFrameIndex = 0;
+  let peakTimeMs = spectrogram.frames[0].tCenterMs;
+
+  const timeProfileAtFreq = spectrogram.frames.map((f) => {
+    const r = f.magnitudesRms[orderIndex] ?? 0;
+    const p = f.magnitudesPct[orderIndex] ?? 0;
+    const d = f.magnitudesDb[orderIndex] ?? -80;
+    if (r < minRms) minRms = r;
+    if (r > maxRms) {
+      maxRms = r;
+      peakFrameIndex = f.frameIndex;
+      peakTimeMs = f.tCenterMs;
+    }
+    if (p < minPct) minPct = p;
+    if (p > maxPct) maxPct = p;
+    sumRms += r;
+    sumPct += p;
+    return {
+      frameIndex: f.frameIndex,
+      tMs: f.tCenterMs,
+      rms: r,
+      pct: p,
+      db: d,
+      magnitudeRms: r,
+      magnitudePct: p,
+      magnitudeDb: d,
+      frameThdPct: f.frameThdPct,
+    };
+  });
+
+  const meanRms = sumRms / Math.max(1, spectrogram.frames.length);
+  const meanPct = sumPct / Math.max(1, spectrogram.frames.length);
+  const crestRatio = meanRms > 1e-6 ? maxRms / meanRms : 1;
+
+  let deltaReadout: SpectrogramCursorMeasurement['deltaReadout'] = null;
+  if (
+    selection.deltaTimeFrameIndex !== undefined &&
+    selection.deltaTimeFrameIndex !== null
+  ) {
+    const time2Index = Math.max(
+      0,
+      Math.min(
+        spectrogram.frames.length - 1,
+        Math.round(selection.deltaTimeFrameIndex)
+      )
+    );
+    const frame2 = spectrogram.frames[time2Index];
+    const targetOrder2 =
+      selection.deltaHarmonicOrder !== undefined && selection.deltaHarmonicOrder !== null
+        ? selection.deltaHarmonicOrder
+        : order;
+    let order2Index = spectrogram.orders.indexOf(targetOrder2);
+    if (order2Index < 0) {
+      let bestDiff = Infinity;
+      order2Index = orderIndex;
+      for (let i = 0; i < spectrogram.orders.length; i++) {
+        const diff = Math.abs(spectrogram.orders[i] - targetOrder2);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          order2Index = i;
+        }
+      }
+    }
+    const order2 = spectrogram.orders[order2Index];
+    const freq2Hz = spectrogram.frequenciesHz[order2Index];
+    const rms2 = frame2.magnitudesRms[order2Index] ?? 0;
+    const pct2 = frame2.magnitudesPct[order2Index] ?? 0;
+    const db2 = frame2.magnitudesDb[order2Index] ?? -80;
+    const deltaThd = Number((frame2.frameThdPct - frame.frameThdPct).toFixed(2));
+
+    deltaReadout = {
+      time2Index,
+      timeFrameIndex2: time2Index,
+      t2Ms: frame2.tCenterMs,
+      deltaTimeMs: Number((frame2.tCenterMs - frame.tCenterMs).toFixed(2)),
+      order2Index,
+      order2,
+      freq2Hz,
+      freq2Label: formatFrequencyCompact(freq2Hz),
+      deltaFreqHz: Number((freq2Hz - freqHz).toFixed(2)),
+      rmsAtCursor2: rms2,
+      pctAtCursor2: pct2,
+      dbAtCursor2: db2,
+      thdAtCursor2Pct: frame2.frameThdPct,
+      deltaRms: Number((rms2 - magnitudeRms).toFixed(4)),
+      deltaPct: Number((pct2 - magnitudePct).toFixed(3)),
+      deltaDb: Number((db2 - magnitudeDb).toFixed(2)),
+      deltaThdPct: deltaThd,
+      deltaFrameThdPct: deltaThd,
+    };
+  }
+
+  const resolvedMaxPct = Number((Number.isFinite(maxPct) ? maxPct : 0).toFixed(3));
+  const resolvedCrest = Number(crestRatio.toFixed(2));
+
+  return {
+    timeIndex,
+    timeFrameIndex: timeIndex,
+    tMs: frame.tCenterMs,
+    tStartMs: frame.tStartMs,
+    tEndMs: frame.tEndMs,
+    orderIndex,
+    freqIndex: orderIndex,
+    order,
+    freqHz,
+    freqLabel,
+    magnitudeRms,
+    magnitudePct,
+    magnitudeDb,
+    frameThdPct: frame.frameThdPct,
+    frameFundRms: frame.fundamentalRms,
+    frameHarmonicRms: frame.harmonicRms,
+    spectrumSliceAtTime,
+    timeProfileAtFreq,
+    freqTemporalStats: {
+      minRms: Number((Number.isFinite(minRms) ? minRms : 0).toFixed(4)),
+      maxRms: Number((Number.isFinite(maxRms) ? maxRms : 0).toFixed(4)),
+      meanRms: Number(meanRms.toFixed(4)),
+      minPct: Number((Number.isFinite(minPct) ? minPct : 0).toFixed(3)),
+      maxPct: resolvedMaxPct,
+      peakPct: resolvedMaxPct,
+      meanPct: Number(meanPct.toFixed(3)),
+      peakTimeMs,
+      peakFrameIndex,
+      crestRatio: resolvedCrest,
+      transientCrestFactor: resolvedCrest,
+    },
+    deltaReadout,
+  };
+}
+
+/**
+ * Pure DSP multi-frame spectral averager supporting:
+ * - 'off': Single reference frame (no averaging)
+ * - 'rms': Root-Mean-Square power (Welch) averaging across N frames: X_rms(h) = sqrt((1/N) * sum X_m(h)^2)
+ * - 'vector': Coherent phase-aligned complex vector averaging across N frames: X_vec(h) = |(1/N) * sum X_m(h) * exp(-j*(phi_m(h) - h*phi_m(1)))|
+ * - 'exponential': Exponential moving power average across N frames with alpha = 2 / (N + 1)
+ * - 'peak_hold': Maximum envelope across N frames: X_pk(h) = max_m X_m(h)
+ */
+export function averageHarmonicSpectraFrames(
+  frames: readonly (readonly HarmonicSpectrumPhasorPoint[])[],
+  options?: {
+    mode?: FftSignalAveragingMode;
+    averagingCount?: number;
+    alignToFundamentalPhase?: boolean;
+  }
+): SignalAveragedSpectrumResult {
+  const mode = normalizeFftSignalAveragingMode(options?.mode);
+  const requestedCount = clampSignalAveragingCount(
+    options?.averagingCount ?? (frames?.length || 1),
+    Math.max(1, frames?.length || 1)
+  );
+  const alignPhase = options?.alignToFundamentalPhase !== false;
+
+  if (!frames || frames.length === 0 || frames[0].length === 0) {
+    return {
+      spectrum: [],
+      unaveragedSpectrum: [],
+      frameMinPctByOrder: {},
+      frameMaxPctByOrder: {},
+      metrics: {
+        mode,
+        averagingCount: requestedCount,
+        effectiveFrames: 0,
+        snrGainDb: 0,
+        varianceReductionPct: 0,
+        noiseFloorBeforePct: 0,
+        noiseFloorAfterPct: 0,
+        noiseSuppressionDb: 0,
+        exponentialAlpha: 1,
+      },
+    };
+  }
+
+  const effectiveFrames = mode === 'off' ? 1 : Math.max(1, Math.min(frames.length, requestedCount));
+  const activeFrames = frames.slice(0, effectiveFrames);
+  const firstFrame = frames[0];
+
+  const toSpectrumPoints = (
+    raw: ReadonlyArray<{ order: number; freqHz: number; vInvRms: number; vOutRms: number; iLoadRms: number }>
+  ): HarmonicSpectrumPoint[] => {
+    const h1 = raw.find((pt) => pt.order === 1) ?? raw[0];
+    const vInvFund = Math.max(1e-9, h1?.vInvRms ?? 1);
+    const vOutFund = Math.max(1e-9, h1?.vOutRms ?? 1);
+    const iLoadFund = Math.max(1e-9, h1?.iLoadRms ?? 1);
+
+    return raw.map((pt) => ({
+      order: pt.order,
+      freqHz: Number(pt.freqHz.toFixed(2)),
+      vInvRms: Number(pt.vInvRms.toFixed(3)),
+      vInvPct: Number(((pt.vInvRms / vInvFund) * 100).toFixed(3)),
+      vOutRms: Number(pt.vOutRms.toFixed(3)),
+      vOutPct: Number(((pt.vOutRms / vOutFund) * 100).toFixed(3)),
+      iLoadRms: Number(pt.iLoadRms.toFixed(4)),
+      iLoadPct: Number(((pt.iLoadRms / iLoadFund) * 100).toFixed(3)),
+    }));
+  };
+
+  const unaveragedSpectrum = toSpectrumPoints(firstFrame);
+  const frameMinPctByOrder: Record<number, number> = {};
+  const frameMaxPctByOrder: Record<number, number> = {};
+
+  // Precompute fundamental phase per frame for coherent vector alignment
+  const fundPhases = activeFrames.map((f) => {
+    const h1 = f.find((pt) => pt.order === 1);
+    return {
+      vInv: alignPhase ? (h1?.vInvPhaseRad ?? 0) : 0,
+      vOut: alignPhase ? (h1?.vOutPhaseRad ?? 0) : 0,
+      iLoad: alignPhase ? (h1?.iLoadPhaseRad ?? 0) : 0,
+      vOutFundRms: Math.max(1e-9, h1?.vOutRms ?? f[0]?.vOutRms ?? 1),
+    };
+  });
+
+  const alpha = 2 / (effectiveFrames + 1);
+  const averagedRaw: Array<{
+    order: number;
+    freqHz: number;
+    vInvRms: number;
+    vOutRms: number;
+    iLoadRms: number;
+  }> = [];
+
+  for (let idx = 0; idx < firstFrame.length; idx++) {
+    const refPt = firstFrame[idx];
+    const ord = refPt.order;
+
+    let minPct = Infinity;
+    let maxPct = -Infinity;
+
+    for (let m = 0; m < activeFrames.length; m++) {
+      const pt = activeFrames[m][idx] ?? refPt;
+      const pct = (pt.vOutRms / fundPhases[m].vOutFundRms) * 100;
+      if (pct < minPct) minPct = pct;
+      if (pct > maxPct) maxPct = pct;
+    }
+    frameMinPctByOrder[ord] = Number((Number.isFinite(minPct) ? minPct : 0).toFixed(3));
+    frameMaxPctByOrder[ord] = Number((Number.isFinite(maxPct) ? maxPct : 0).toFixed(3));
+
+    if (mode === 'off' || effectiveFrames <= 1) {
+      averagedRaw.push({
+        order: ord,
+        freqHz: refPt.freqHz,
+        vInvRms: refPt.vInvRms,
+        vOutRms: refPt.vOutRms,
+        iLoadRms: refPt.iLoadRms,
+      });
+      continue;
+    }
+
+    if (mode === 'rms') {
+      let sumVInvSq = 0;
+      let sumVOutSq = 0;
+      let sumILoadSq = 0;
+      for (let m = 0; m < effectiveFrames; m++) {
+        const pt = activeFrames[m][idx] ?? refPt;
+        sumVInvSq += pt.vInvRms * pt.vInvRms;
+        sumVOutSq += pt.vOutRms * pt.vOutRms;
+        sumILoadSq += pt.iLoadRms * pt.iLoadRms;
+      }
+      averagedRaw.push({
+        order: ord,
+        freqHz: refPt.freqHz,
+        vInvRms: Math.sqrt(sumVInvSq / effectiveFrames),
+        vOutRms: Math.sqrt(sumVOutSq / effectiveFrames),
+        iLoadRms: Math.sqrt(sumILoadSq / effectiveFrames),
+      });
+      continue;
+    }
+
+    if (mode === 'vector') {
+      let reInv = 0;
+      let imInv = 0;
+      let reOut = 0;
+      let imOut = 0;
+      let reCur = 0;
+      let imCur = 0;
+      for (let m = 0; m < effectiveFrames; m++) {
+        const pt = activeFrames[m][idx] ?? refPt;
+        const fp = fundPhases[m];
+        const phiInv = (pt.vInvPhaseRad ?? 0) - ord * fp.vInv;
+        const phiOut = (pt.vOutPhaseRad ?? 0) - ord * fp.vOut;
+        const phiCur = (pt.iLoadPhaseRad ?? 0) - ord * fp.iLoad;
+
+        reInv += pt.vInvRms * Math.cos(phiInv);
+        imInv += pt.vInvRms * Math.sin(phiInv);
+        reOut += pt.vOutRms * Math.cos(phiOut);
+        imOut += pt.vOutRms * Math.sin(phiOut);
+        reCur += pt.iLoadRms * Math.cos(phiCur);
+        imCur += pt.iLoadRms * Math.sin(phiCur);
+      }
+      averagedRaw.push({
+        order: ord,
+        freqHz: refPt.freqHz,
+        vInvRms: Math.hypot(reInv / effectiveFrames, imInv / effectiveFrames),
+        vOutRms: Math.hypot(reOut / effectiveFrames, imOut / effectiveFrames),
+        iLoadRms: Math.hypot(reCur / effectiveFrames, imCur / effectiveFrames),
+      });
+      continue;
+    }
+
+    if (mode === 'exponential') {
+      let emaInvSq = refPt.vInvRms * refPt.vInvRms;
+      let emaOutSq = refPt.vOutRms * refPt.vOutRms;
+      let emaCurSq = refPt.iLoadRms * refPt.iLoadRms;
+      for (let m = 1; m < effectiveFrames; m++) {
+        const pt = activeFrames[m][idx] ?? refPt;
+        emaInvSq = alpha * (pt.vInvRms * pt.vInvRms) + (1 - alpha) * emaInvSq;
+        emaOutSq = alpha * (pt.vOutRms * pt.vOutRms) + (1 - alpha) * emaOutSq;
+        emaCurSq = alpha * (pt.iLoadRms * pt.iLoadRms) + (1 - alpha) * emaCurSq;
+      }
+      averagedRaw.push({
+        order: ord,
+        freqHz: refPt.freqHz,
+        vInvRms: Math.sqrt(Math.max(0, emaInvSq)),
+        vOutRms: Math.sqrt(Math.max(0, emaOutSq)),
+        iLoadRms: Math.sqrt(Math.max(0, emaCurSq)),
+      });
+      continue;
+    }
+
+    // 'peak_hold'
+    let pkInv = 0;
+    let pkOut = 0;
+    let pkCur = 0;
+    for (let m = 0; m < effectiveFrames; m++) {
+      const pt = activeFrames[m][idx] ?? refPt;
+      if (pt.vInvRms > pkInv) pkInv = pt.vInvRms;
+      if (pt.vOutRms > pkOut) pkOut = pt.vOutRms;
+      if (pt.iLoadRms > pkCur) pkCur = pt.iLoadRms;
+    }
+    averagedRaw.push({
+      order: ord,
+      freqHz: refPt.freqHz,
+      vInvRms: pkInv,
+      vOutRms: pkOut,
+      iLoadRms: pkCur,
+    });
+  }
+
+  const spectrum = toSpectrumPoints(averagedRaw);
+
+  // Measure noise floor across non-fundamental minor bins (orders >= 2 with unaveraged pct < 2.5%)
+  let noiseBeforeSumSq = 0;
+  let noiseAfterSumSq = 0;
+  let noiseBinCount = 0;
+  for (let i = 0; i < spectrum.length; i++) {
+    const u = unaveragedSpectrum[i];
+    const a = spectrum[i];
+    if (u.order >= 2 && u.vOutPct < 2.5) {
+      noiseBeforeSumSq += u.vOutPct * u.vOutPct;
+      noiseAfterSumSq += a.vOutPct * a.vOutPct;
+      noiseBinCount++;
+    }
+  }
+  const noiseFloorBeforePct =
+    noiseBinCount > 0 ? Math.sqrt(noiseBeforeSumSq / noiseBinCount) : 0;
+  const noiseFloorAfterPct =
+    noiseBinCount > 0 ? Math.sqrt(noiseAfterSumSq / noiseBinCount) : 0;
+
+  let snrGainDb = 0;
+  let varianceReductionPct = 0;
+  if (mode === 'vector' && effectiveFrames > 1) {
+    snrGainDb = 10 * Math.log10(effectiveFrames);
+    varianceReductionPct = (1 - 1 / effectiveFrames) * 100;
+  } else if ((mode === 'rms' || mode === 'exponential') && effectiveFrames > 1) {
+    snrGainDb = 5 * Math.log10(effectiveFrames);
+    varianceReductionPct = (1 - 1 / Math.sqrt(effectiveFrames)) * 100;
+  }
+
+  const noiseSuppressionDb =
+    noiseFloorBeforePct > 1e-6 && noiseFloorAfterPct > 1e-6
+      ? Number((20 * Math.log10(noiseFloorBeforePct / noiseFloorAfterPct)).toFixed(2))
+      : Number(snrGainDb.toFixed(2));
+
+  return {
+    spectrum,
+    unaveragedSpectrum,
+    frameMinPctByOrder,
+    frameMaxPctByOrder,
+    metrics: {
+      mode,
+      averagingCount: requestedCount,
+      effectiveFrames,
+      snrGainDb: Number(snrGainDb.toFixed(2)),
+      varianceReductionPct: Number(varianceReductionPct.toFixed(1)),
+      noiseFloorBeforePct: Number(noiseFloorBeforePct.toFixed(3)),
+      noiseFloorAfterPct: Number(noiseFloorAfterPct.toFixed(3)),
+      noiseSuppressionDb,
+      exponentialAlpha: Number(alpha.toFixed(4)),
+    },
+  };
+}
+
+/**
+ * Generates an N-frame dynamic spectral ensemble from the circuit spectrum and optional time series,
+ * applying RMS, Vector (coherent phase), Exponential (EMA), or Peak-Hold signal averaging.
+ */
+export function computeSignalAveragedSpectrum(
+  baseSpectrum: readonly HarmonicSpectrumPoint[],
+  options?: {
+    mode?: FftSignalAveragingMode;
+    averagingCount?: number;
+    timeSeries?: SpectrogramTimeSeriesBuffer;
+    windowFunction?: FftWindowFunction;
+    f1Hz?: number;
+    dynamicNoisePct?: number;
+  }
+): SignalAveragedSpectrumResult {
+  const mode = normalizeFftSignalAveragingMode(options?.mode);
+  const averagingCount = clampSignalAveragingCount(options?.averagingCount, 8);
+
+  if (!baseSpectrum || baseSpectrum.length === 0) {
+    return averageHarmonicSpectraFrames([], { mode, averagingCount });
+  }
+
+  if (mode === 'off') {
+    const singleFrame: HarmonicSpectrumPhasorPoint[] = baseSpectrum.map((pt) => ({
+      order: pt.order,
+      freqHz: pt.freqHz,
+      vInvRms: pt.vInvRms,
+      vInvPhaseRad: 0,
+      vOutRms: pt.vOutRms,
+      vOutPhaseRad: 0,
+      iLoadRms: pt.iLoadRms,
+      iLoadPhaseRad: 0,
+    }));
+    return averageHarmonicSpectraFrames([singleFrame], {
+      mode: 'off',
+      averagingCount,
+    });
+  }
+
+  const h1 = baseSpectrum.find((p) => p.order === 1) ?? baseSpectrum[0];
+  const vInvFund = Math.max(1e-6, h1.vInvRms);
+  const vOutFund = Math.max(1e-6, h1.vOutRms);
+  const iLoadFund = Math.max(1e-6, h1.iLoadRms);
+
+  // Dynamic broadband & interharmonic switching/sensor fluctuation floor (% of fundamental)
+  const noisePctBase = Math.max(0.02, options?.dynamicNoisePct ?? 0.42);
+  const frameCount = Math.max(1, averagingCount);
+  const frames: HarmonicSpectrumPhasorPoint[][] = [];
+
+  for (let m = 0; m < frameCount; m++) {
+    const framePts: HarmonicSpectrumPhasorPoint[] = [];
+    for (let i = 0; i < baseSpectrum.length; i++) {
+      const pt = baseSpectrum[i];
+      const ord = pt.order;
+
+      if (ord === 1) {
+        // Fundamental tone is phase-locked at 0 rad across all synchronized trigger frames
+        framePts.push({
+          order: 1,
+          freqHz: pt.freqHz,
+          vInvRms: pt.vInvRms,
+          vInvPhaseRad: 0,
+          vOutRms: pt.vOutRms,
+          vOutPhaseRad: 0,
+          iLoadRms: pt.iLoadRms,
+          iLoadPhaseRad: 0,
+        });
+        continue;
+      }
+
+      // Deterministic quasi-random phase & amplitude fluctuation across sample frames m = 0..N-1
+      // Ensures balanced phase coverage around [0, 2π) as N grows + per-harmonic golden-angle decorrelation
+      const goldenSeed = (ord * 0.618033988749895 + m * 0.381966011250105) % 1;
+      const noisePhase =
+        2 * Math.PI * ((m + 0.5 * ((ord * 7) % 3)) / Math.max(2, frameCount)) +
+        2 * Math.PI * ((ord * 0.27639320225) % 1);
+
+      const envMod = 0.65 + 0.7 * Math.abs(Math.sin((m * 1.73205 + ord * 0.913) * Math.PI));
+      const freqWeight = 0.7 + 0.6 * Math.abs(Math.cos(ord * 0.47));
+
+      const noiseOutRms =
+        vOutFund * (noisePctBase / 100) * envMod * freqWeight +
+        pt.vOutRms * 0.14 * Math.sin(2 * Math.PI * goldenSeed);
+      const noiseInvRms =
+        vInvFund * ((noisePctBase * 1.6) / 100) * envMod * freqWeight +
+        pt.vInvRms * 0.12 * Math.cos(2 * Math.PI * goldenSeed);
+      const noiseCurRms =
+        iLoadFund * ((noisePctBase * 1.15) / 100) * envMod * freqWeight +
+        pt.iLoadRms * 0.14 * Math.sin(2 * Math.PI * goldenSeed);
+
+      // Coherent harmonic phasor lies along real axis (phase = 0); dynamic noise phasor has rotating phase `noisePhase`
+      const reOut = pt.vOutRms + noiseOutRms * Math.cos(noisePhase);
+      const imOut = noiseOutRms * Math.sin(noisePhase);
+      const vOutFrameRms = Math.hypot(reOut, imOut);
+      const vOutPhaseRad = Math.atan2(imOut, reOut);
+
+      const reInv = pt.vInvRms + noiseInvRms * Math.cos(noisePhase + 0.35);
+      const imInv = noiseInvRms * Math.sin(noisePhase + 0.35);
+      const vInvFrameRms = Math.hypot(reInv, imInv);
+      const vInvPhaseRad = Math.atan2(imInv, reInv);
+
+      const reCur = pt.iLoadRms + noiseCurRms * Math.cos(noisePhase - 0.25);
+      const imCur = noiseCurRms * Math.sin(noisePhase - 0.25);
+      const iLoadFrameRms = Math.hypot(reCur, imCur);
+      const iLoadPhaseRad = Math.atan2(imCur, reCur);
+
+      framePts.push({
+        order: ord,
+        freqHz: pt.freqHz,
+        vInvRms: vInvFrameRms,
+        vInvPhaseRad,
+        vOutRms: vOutFrameRms,
+        vOutPhaseRad,
+        iLoadRms: iLoadFrameRms,
+        iLoadPhaseRad,
+      });
+    }
+    frames.push(framePts);
+  }
+
+  return averageHarmonicSpectraFrames(frames, {
+    mode,
+    averagingCount: frameCount,
+    alignToFundamentalPhase: true,
+  });
+}
+
+export type FftHarmonicCursorSnapFilter = 'all' | 'odd' | 'even';
+
+export interface FftHarmonicCursorPoint {
+  order: number;
+  harmonicLabel: string;
+  multipleLabel: string;
+  freqHz: number;
+  freqLabel: string;
+  channel: 'vOut' | 'vInv' | 'iLoad';
+  unit: 'V' | 'A';
+  magnitudeRms: number;
+  magnitudePct: number;
+  magnitudeDb: number;
+  diffFromFundamentalRms: number;
+  diffFromFundamentalPct: number;
+  diffFromFundamentalDb: number;
+  ratioToFundamental: number;
+}
+
+export interface FftHarmonicCursorDelta {
+  fromOrder: number;
+  toOrder: number;
+  deltaOrder: number;
+  freqRatio: number;
+  deltaFreqHz: number;
+  deltaFreqLabel: string;
+  deltaRms: number;
+  deltaPctPoints: number;
+  relativeDiffPctOfC1: number;
+  magnitudeRatioC2ToC1: number;
+  deltaDb: number;
+}
+
+export interface FftHarmonicRelativeRow {
+  order: number;
+  multipleLabel: string;
+  freqHz: number;
+  freqLabel: string;
+  magnitudeRms: number;
+  magnitudePct: number;
+  magnitudeDb: number;
+  deltaVsH1Rms: number;
+  deltaVsH1Pct: number;
+  deltaVsH1Db: number;
+  deltaVsC1Rms: number;
+  deltaVsC1PctPoints: number;
+  deltaVsC1RelativePct: number;
+  deltaVsC1Db: number;
+}
+
+export interface FftHarmonicCursorMeasurement {
+  fundamentalHz: number;
+  fundamentalRms: number;
+  unit: 'V' | 'A';
+  snapFilter: FftHarmonicCursorSnapFilter;
+  cursor1: FftHarmonicCursorPoint | null;
+  cursor2: FftHarmonicCursorPoint | null;
+  delta: FftHarmonicCursorDelta | null;
+  harmonicRows: FftHarmonicRelativeRow[];
+}
+
+/**
+ * Automatically snaps any continuous frequency query (Hz) or continuous order query
+ * to the nearest valid integer harmonic of the fundamental frequency present in `spectrum`.
+ */
+export function snapToNearestIntegerHarmonic(
+  spectrum: readonly HarmonicSpectrumPoint[],
+  query: {
+    targetFreqHz?: number;
+    targetOrder?: number;
+    fundamentalHz?: number;
+    snapFilter?: FftHarmonicCursorSnapFilter;
+  }
+): HarmonicSpectrumPoint | null {
+  if (!spectrum || spectrum.length === 0) return null;
+
+  const snapFilter: FftHarmonicCursorSnapFilter = query.snapFilter ?? 'all';
+  const h1Pt = spectrum.find((p) => p.order === 1) ?? spectrum[0];
+  const f1Hz =
+    query.fundamentalHz && query.fundamentalHz > 0
+      ? query.fundamentalHz
+      : h1Pt.freqHz / Math.max(1, h1Pt.order);
+
+  const candidates = spectrum.filter((pt) => {
+    if (!Number.isInteger(pt.order) || pt.order < 1) return false;
+    if (snapFilter === 'odd') return pt.order % 2 === 1;
+    if (snapFilter === 'even') return pt.order === 1 || pt.order % 2 === 0;
+    return true;
+  });
+
+  const pool = candidates.length > 0 ? candidates : spectrum;
+  const desiredOrder =
+    typeof query.targetFreqHz === 'number' && Number.isFinite(query.targetFreqHz)
+      ? Math.max(1, query.targetFreqHz / Math.max(1e-6, f1Hz))
+      : typeof query.targetOrder === 'number' && Number.isFinite(query.targetOrder)
+        ? Math.max(1, query.targetOrder)
+        : pool[0].order;
+
+  let best = pool[0];
+  let bestDist = Math.abs(best.order - desiredOrder);
+  for (let i = 1; i < pool.length; i++) {
+    const pt = pool[i];
+    const dist = Math.abs(pt.order - desiredOrder);
+    if (dist < bestDist || (dist === bestDist && pt.order < best.order)) {
+      best = pt;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
+/**
+ * Steps an integer harmonic cursor forward (+1) or backward (-1) along the available
+ * integer harmonic orders in `spectrum`, respecting the active snap filter.
+ */
+export function stepHarmonicCursorOrder(
+  spectrum: readonly HarmonicSpectrumPoint[],
+  currentOrder: number,
+  direction: -1 | 1,
+  snapFilter: FftHarmonicCursorSnapFilter = 'all'
+): number {
+  if (!spectrum || spectrum.length === 0) return Math.max(1, Math.round(currentOrder));
+  const candidates = spectrum
+    .filter((pt) => {
+      if (!Number.isInteger(pt.order) || pt.order < 1) return false;
+      if (snapFilter === 'odd') return pt.order % 2 === 1;
+      if (snapFilter === 'even') return pt.order === 1 || pt.order % 2 === 0;
+      return true;
+    })
+    .map((pt) => pt.order)
+    .sort((a, b) => a - b);
+
+  if (candidates.length === 0) return Math.max(1, Math.round(currentOrder));
+
+  const snapped = snapToNearestIntegerHarmonic(spectrum, {
+    targetOrder: currentOrder,
+    snapFilter,
+  });
+  const activeOrder = snapped ? snapped.order : candidates[0];
+  const idx = candidates.indexOf(activeOrder);
+  if (idx < 0) return candidates[0];
+  const nextIdx = Math.max(0, Math.min(candidates.length - 1, idx + direction));
+  return candidates[nextIdx];
+}
+
+/**
+ * Pure DSP calculator for interactive FFT harmonic cursors (C1 and C2) that snap to
+ * integer harmonics (k·f1) of the fundamental frequency, computing exact frequencies
+ * and relative magnitude differences (ΔRMS, Δ% of fundamental, relative % of C1, and ΔdB)
+ * between cursors and across each integer harmonic in the spectrum.
+ */
+export function measureFftHarmonicCursors(
+  spectrum: readonly HarmonicSpectrumPoint[],
+  options?: {
+    cursor1Order?: number;
+    cursor1FreqHz?: number;
+    cursor2Order?: number | null;
+    cursor2FreqHz?: number | null;
+    channel?: SpectrumPeakChannel;
+    snapFilter?: FftHarmonicCursorSnapFilter;
+    dbFloor?: number;
+    fundamentalHzOverride?: number;
+    fundamentalRmsOverride?: number;
+  }
+): FftHarmonicCursorMeasurement {
+  const channelMode = options?.channel ?? 'vOut';
+  const snapFilter: FftHarmonicCursorSnapFilter = options?.snapFilter ?? 'all';
+  const dbFloor = options?.dbFloor ?? -80;
+  const unit: 'V' | 'A' = channelMode === 'iLoad' ? 'A' : 'V';
+
+  if (!spectrum || spectrum.length === 0) {
+    return {
+      fundamentalHz: options?.fundamentalHzOverride ?? 50,
+      fundamentalRms: options?.fundamentalRmsOverride ?? 0,
+      unit,
+      snapFilter,
+      cursor1: null,
+      cursor2: null,
+      delta: null,
+      harmonicRows: [],
+    };
+  }
+
+  const getPointMetrics = (
+    pt: HarmonicSpectrumPoint
+  ): { ch: 'vOut' | 'vInv' | 'iLoad'; pct: number; rms: number } => {
+    if (channelMode === 'vInv') {
+      return { ch: 'vInv', pct: pt.vInvPct, rms: pt.vInvRms };
+    }
+    if (channelMode === 'iLoad') {
+      return { ch: 'iLoad', pct: pt.iLoadPct, rms: pt.iLoadRms };
+    }
+    if (channelMode === 'compare') {
+      if (pt.vInvPct >= pt.vOutPct) {
+        return { ch: 'vInv', pct: pt.vInvPct, rms: pt.vInvRms };
+      }
+      return { ch: 'vOut', pct: pt.vOutPct, rms: pt.vOutRms };
+    }
+    return { ch: 'vOut', pct: pt.vOutPct, rms: pt.vOutRms };
+  };
+
+  const h1Pt = spectrum.find((p) => p.order === 1) ?? spectrum[0];
+  const fundamentalHz =
+    options?.fundamentalHzOverride && options.fundamentalHzOverride > 0
+      ? options.fundamentalHzOverride
+      : Number((h1Pt.freqHz / Math.max(1, h1Pt.order)).toFixed(2));
+
+  const h1Metrics = getPointMetrics(h1Pt);
+  const fundamentalRms =
+    options?.fundamentalRmsOverride && options.fundamentalRmsOverride > 0
+      ? options.fundamentalRmsOverride
+      : h1Pt.order === 1
+        ? h1Metrics.rms
+        : h1Metrics.pct > 1e-6
+          ? (h1Metrics.rms * 100) / h1Metrics.pct
+          : h1Metrics.rms;
+
+  const toDb = (pct: number): number => {
+    if (!Number.isFinite(pct) || pct <= 0) return dbFloor;
+    return Math.max(dbFloor, Number((20 * Math.log10(pct / 100)).toFixed(2)));
+  };
+
+  const buildCursorPoint = (pt: HarmonicSpectrumPoint): FftHarmonicCursorPoint => {
+    const m = getPointMetrics(pt);
+    const exactFreqHz = Number((pt.order * fundamentalHz).toFixed(2));
+    const db = toDb(m.pct);
+    const ratioToFund = fundamentalRms > 1e-9 ? m.rms / fundamentalRms : m.pct / 100;
+    const diffRms = m.rms - fundamentalRms;
+    const diffPct = m.pct - 100;
+    const diffDb = db; // dBc relative to 100% fundamental (0 dBc)
+
+    return {
+      order: pt.order,
+      harmonicLabel: `H${pt.order}`,
+      multipleLabel: `${pt.order}×f1`,
+      freqHz: exactFreqHz,
+      freqLabel: formatFrequencyCompact(exactFreqHz),
+      channel: m.ch,
+      unit,
+      magnitudeRms: Number(m.rms.toFixed(unit === 'A' ? 4 : 3)),
+      magnitudePct: Number(m.pct.toFixed(3)),
+      magnitudeDb: db,
+      diffFromFundamentalRms: Number(diffRms.toFixed(unit === 'A' ? 4 : 3)),
+      diffFromFundamentalPct: Number(diffPct.toFixed(3)),
+      diffFromFundamentalDb: diffDb,
+      ratioToFundamental: Number(ratioToFund.toFixed(4)),
+    };
+  };
+
+  const snappedC1Pt = snapToNearestIntegerHarmonic(spectrum, {
+    targetFreqHz: options?.cursor1FreqHz,
+    targetOrder: options?.cursor1Order ?? 1,
+    fundamentalHz,
+    snapFilter,
+  });
+  const cursor1 = snappedC1Pt ? buildCursorPoint(snappedC1Pt) : null;
+
+  const hasC2 =
+    options?.cursor2Order !== null &&
+    options?.cursor2FreqHz !== null &&
+    (options?.cursor2Order !== undefined || options?.cursor2FreqHz !== undefined);
+
+  const snappedC2Pt = hasC2
+    ? snapToNearestIntegerHarmonic(spectrum, {
+        targetFreqHz: options?.cursor2FreqHz ?? undefined,
+        targetOrder: options?.cursor2Order ?? 3,
+        fundamentalHz,
+        snapFilter,
+      })
+    : null;
+  const cursor2 = snappedC2Pt ? buildCursorPoint(snappedC2Pt) : null;
+
+  let delta: FftHarmonicCursorDelta | null = null;
+  if (cursor1 && cursor2) {
+    const deltaOrder = cursor2.order - cursor1.order;
+    const freqRatio = Number((cursor2.order / Math.max(1, cursor1.order)).toFixed(3));
+    const deltaFreqHz = Number((cursor2.freqHz - cursor1.freqHz).toFixed(2));
+    const signStr = deltaFreqHz >= 0 ? '+' : '−';
+    const deltaFreqLabel = `${signStr}${formatFrequencyCompact(Math.abs(deltaFreqHz))}`;
+    const deltaRms = Number(
+      (cursor2.magnitudeRms - cursor1.magnitudeRms).toFixed(unit === 'A' ? 4 : 3)
+    );
+    const deltaPctPoints = Number((cursor2.magnitudePct - cursor1.magnitudePct).toFixed(3));
+    const relativeDiffPctOfC1 =
+      cursor1.magnitudeRms > 1e-9
+        ? Number(
+            (((cursor2.magnitudeRms - cursor1.magnitudeRms) / cursor1.magnitudeRms) * 100).toFixed(
+              2
+            )
+          )
+        : 0;
+    const magnitudeRatioC2ToC1 =
+      cursor1.magnitudeRms > 1e-9
+        ? Number((cursor2.magnitudeRms / cursor1.magnitudeRms).toFixed(4))
+        : 0;
+    const deltaDb =
+      cursor1.magnitudeRms > 1e-9 && cursor2.magnitudeRms > 1e-9
+        ? Number((20 * Math.log10(cursor2.magnitudeRms / cursor1.magnitudeRms)).toFixed(2))
+        : Number((cursor2.magnitudeDb - cursor1.magnitudeDb).toFixed(2));
+
+    delta = {
+      fromOrder: cursor1.order,
+      toOrder: cursor2.order,
+      deltaOrder,
+      freqRatio,
+      deltaFreqHz,
+      deltaFreqLabel,
+      deltaRms,
+      deltaPctPoints,
+      relativeDiffPctOfC1,
+      magnitudeRatioC2ToC1,
+      deltaDb,
+    };
+  }
+
+  const c1Rms = cursor1?.magnitudeRms ?? fundamentalRms;
+  const c1Pct = cursor1?.magnitudePct ?? 100;
+  const c1Db = cursor1?.magnitudeDb ?? 0;
+
+  const harmonicRows: FftHarmonicRelativeRow[] = spectrum.map((pt) => {
+    const m = getPointMetrics(pt);
+    const exactFreqHz = Number((pt.order * fundamentalHz).toFixed(2));
+    const db = toDb(m.pct);
+    const deltaVsC1Db =
+      c1Rms > 1e-9 && m.rms > 1e-9
+        ? Number((20 * Math.log10(m.rms / c1Rms)).toFixed(2))
+        : Number((db - c1Db).toFixed(2));
+    const deltaVsC1RelativePct =
+      c1Rms > 1e-9 ? Number((((m.rms - c1Rms) / c1Rms) * 100).toFixed(2)) : 0;
+
+    return {
+      order: pt.order,
+      multipleLabel: `${pt.order}×f1`,
+      freqHz: exactFreqHz,
+      freqLabel: formatFrequencyCompact(exactFreqHz),
+      magnitudeRms: Number(m.rms.toFixed(unit === 'A' ? 4 : 3)),
+      magnitudePct: Number(m.pct.toFixed(3)),
+      magnitudeDb: db,
+      deltaVsH1Rms: Number((m.rms - fundamentalRms).toFixed(unit === 'A' ? 4 : 3)),
+      deltaVsH1Pct: Number((m.pct - 100).toFixed(3)),
+      deltaVsH1Db: db,
+      deltaVsC1Rms: Number((m.rms - c1Rms).toFixed(unit === 'A' ? 4 : 3)),
+      deltaVsC1PctPoints: Number((m.pct - c1Pct).toFixed(3)),
+      deltaVsC1RelativePct,
+      deltaVsC1Db,
+    };
+  });
+
+  return {
+    fundamentalHz,
+    fundamentalRms: Number(fundamentalRms.toFixed(unit === 'A' ? 4 : 3)),
+    unit,
+    snapFilter,
+    cursor1,
+    cursor2,
+    delta,
+    harmonicRows,
+  };
+}
+
 
 
 

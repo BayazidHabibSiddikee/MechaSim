@@ -20,6 +20,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Line,
   ReferenceDot,
@@ -39,20 +40,43 @@ import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   DEFAULT_PV_INVERTER_CONFIG,
   DetectedSpectrumPeak,
+  FFT_SIGNAL_AVERAGING_OPTIONS,
+  FFT_SIGNAL_AVERAGING_SAMPLE_PRESETS,
   FFT_WINDOW_OPTIONS,
+  FftHarmonicCursorMeasurement,
+  FftHarmonicCursorPoint,
+  FftHarmonicCursorSnapFilter,
+  FftSignalAveragingMode,
   FftWindowFunction,
   FundamentalHarmonicMarker,
+  HarmonicMultipleHighlightMode,
+  HighlightedHarmonicMultiple,
   PowerFftSettings,
+  PowerSpectrogramResult,
   PvInverterConfig,
+  SpectrogramCursorMeasurement,
+  SpectrogramDisplayMode,
+  SpectrogramTransientProfile,
   SpwmScheme,
   analyzeCircuitPowerHarmonics,
   buildPowerFftCsv,
   buildPowerFftCsvFilename,
+  clampSignalAveragingCount,
   computeLcCutoffHz,
+  computePeakBasedThd,
+  computePowerSpectrogram,
   computeSpectrumThdSummary,
   detectSpectrumPeaks,
   extractFundamentalHarmonicMarkers,
+  extractHighlightedHarmonicMultiples,
+  extractPrimaryAndSecondaryPeaks,
+  formatFrequencyCompact,
+  getFftSignalAveragingMetadata,
   getFftWindowMetadata,
+  measureFftHarmonicCursors,
+  measureSpectrogramCursors,
+  snapToNearestIntegerHarmonic,
+  stepHarmonicCursorOrder,
 } from '../engine/pvInverterAnalysis';
 
 export interface PvCircuitApplyPatch {
@@ -67,6 +91,13 @@ export interface PvCircuitApplyPatch {
   loadMode: 'A' | 'B';
 }
 
+export type ChartViewMode = 'spectrum' | 'spectrogram' | 'waveform' | 'gates';
+type TraceTarget = 'vOut' | 'vInv' | 'compare' | 'iLoad';
+type SpectrumUnit = 'pct' | 'rms' | 'db';
+type HarmonicBandFilter = 'low50' | 'all' | 'carrier';
+type TableFilterMode = 'key' | 'odd' | 'over1';
+type BottomTrayTab = 'table' | 'diagnostics';
+
 export interface PowerElectronicsModalProps {
   open: boolean;
   circuitName: string;
@@ -77,14 +108,17 @@ export interface PowerElectronicsModalProps {
   onApplyPvOverrides?: (patch: PvCircuitApplyPatch) => void;
   onStatus?: (msg: string) => void;
   defaultShowHarmonicMarkers?: boolean;
+  defaultHighlightMultiplesMode?: HarmonicMultipleHighlightMode;
+  defaultCustomMultiplesSpec?: string;
+  defaultAveragingMode?: FftSignalAveragingMode;
+  defaultAveragingCount?: number;
+  defaultShowFftHarmonicCursors?: boolean;
+  defaultFftCursor1Order?: number;
+  defaultFftCursor2Order?: number;
+  defaultFftCursorSnapFilter?: FftHarmonicCursorSnapFilter;
+  defaultChartView?: ChartViewMode;
+  defaultSpectrogramMode?: SpectrogramDisplayMode;
 }
-
-type ChartViewMode = 'spectrum' | 'waveform' | 'gates';
-type TraceTarget = 'vOut' | 'vInv' | 'compare' | 'iLoad';
-type SpectrumUnit = 'pct' | 'rms' | 'db';
-type HarmonicBandFilter = 'low50' | 'all' | 'carrier';
-type TableFilterMode = 'key' | 'odd' | 'over1';
-type BottomTrayTab = 'table' | 'diagnostics';
 
 const POWER_PRESET_IDS = [
   'pv_single_phase_inverter',
@@ -98,6 +132,30 @@ function pctToDb(pct: number): number {
   if (!Number.isFinite(pct) || pct <= 0) return DB_FLOOR;
   const db = 20 * Math.log10(pct / 100);
   return Math.max(DB_FLOOR, Number(db.toFixed(2)));
+}
+
+function spectrogramHeatColor(norm01: number): string {
+  const t = Math.max(0, Math.min(1, Number.isFinite(norm01) ? norm01 : 0));
+  const stops: Array<{ p: number; r: number; g: number; b: number }> = [
+    { p: 0.0, r: 15, g: 23, b: 42 },     // #0F172A deep slate
+    { p: 0.18, r: 30, g: 58, b: 138 },   // #1E3A8A royal indigo
+    { p: 0.4, r: 2, g: 132, b: 199 },    // #0284C7 electric cyan
+    { p: 0.62, r: 16, g: 185, b: 129 },  // #10B981 emerald
+    { p: 0.82, r: 245, g: 158, b: 11 },  // #F59E0B amber
+    { p: 1.0, r: 239, g: 68, b: 68 },    // #EF4444 crimson peak
+  ];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    if (t >= a.p && t <= b.p) {
+      const u = (t - a.p) / Math.max(1e-6, b.p - a.p);
+      const r = Math.round(a.r + u * (b.r - a.r));
+      const g = Math.round(a.g + u * (b.g - a.g));
+      const bl = Math.round(a.b + u * (b.b - a.b));
+      return `rgb(${r}, ${g}, ${bl})`;
+    }
+  }
+  return 'rgb(239, 68, 68)';
 }
 
 function computeFilterAttenDb(vInvRms: number, vOutRms: number): string {
@@ -160,6 +218,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   onApplyPvOverrides,
   onStatus,
   defaultShowHarmonicMarkers = false,
+  defaultHighlightMultiplesMode = 'odd',
+  defaultCustomMultiplesSpec = '3, 5, 7, 9, 11',
+  defaultAveragingMode = 'off',
+  defaultAveragingCount = 8,
+  defaultShowFftHarmonicCursors = true,
+  defaultFftCursor1Order = 1,
+  defaultFftCursor2Order = 3,
+  defaultFftCursorSnapFilter = 'all',
+  defaultChartView = 'spectrum',
+  defaultSpectrogramMode = 'heatmap',
 }) => {
   const hasActivePvInverter = useMemo(
     () =>
@@ -194,10 +262,21 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     maxHarmonicOrder: 250,
     tSimSec: 0.3,
     windowFunction: 'rectangular',
+    averagingMode: defaultAveragingMode,
+    averagingCount: clampSignalAveragingCount(defaultAveragingCount, 8),
   });
 
   const [pvOverride, setPvOverride] = useState<Partial<PvInverterConfig>>({});
-  const [chartView, setChartView] = useState<ChartViewMode>('spectrum');
+  const [chartView, setChartView] = useState<ChartViewMode>(defaultChartView);
+  const [spectrogramMode, setSpectrogramMode] =
+    useState<SpectrogramDisplayMode>(defaultSpectrogramMode);
+  const [transientProfile, setTransientProfile] =
+    useState<SpectrogramTransientProfile>('startup_inrush');
+  const [cursorTimeIdx, setCursorTimeIdx] = useState<number>(3);
+  const [cursorOrder, setCursorOrder] = useState<number>(3);
+  const [enableDeltaCursor, setEnableDeltaCursor] = useState<boolean>(true);
+  const [deltaTimeIdx, setDeltaTimeIdx] = useState<number>(18);
+  const [deltaOrder, setDeltaOrder] = useState<number>(3);
   const [traceTarget, setTraceTarget] = useState<TraceTarget>('vOut');
   const [spectrumUnit, setSpectrumUnit] = useState<SpectrumUnit>('pct');
   const [bandFilter, setBandFilter] = useState<HarmonicBandFilter>('low50');
@@ -206,6 +285,21 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   const [showFundamentalHarmonics, setShowFundamentalHarmonics] = useState<boolean>(
     defaultShowHarmonicMarkers
   );
+  const [highlightMultiplesMode, setHighlightMultiplesMode] =
+    useState<HarmonicMultipleHighlightMode>(defaultHighlightMultiplesMode);
+  const [customMultiplesSpec, setCustomMultiplesSpec] = useState<string>(
+    defaultCustomMultiplesSpec
+  );
+  const [showUnaveragedOverlay, setShowUnaveragedOverlay] = useState<boolean>(true);
+  const [showFftHarmonicCursors, setShowFftHarmonicCursors] = useState<boolean>(
+    defaultShowFftHarmonicCursors
+  );
+  const [fftCursor1Order, setFftCursor1Order] = useState<number>(defaultFftCursor1Order);
+  const [fftCursor2Order, setFftCursor2Order] = useState<number>(defaultFftCursor2Order);
+  const [enableFftCursor2, setEnableFftCursor2] = useState<boolean>(true);
+  const [fftCursorSnapFilter, setFftCursorSnapFilter] =
+    useState<FftHarmonicCursorSnapFilter>(defaultFftCursorSnapFilter);
+  const [activeClickTargetCursor, setActiveClickTargetCursor] = useState<'c1' | 'c2'>('c2');
   const [tableFilter, setTableFilter] = useState<TableFilterMode>('key');
   const [bottomTab, setBottomTab] = useState<BottomTrayTab>('table');
   const [selectedOrder, setSelectedOrder] = useState<number | null>(null);
@@ -314,22 +408,54 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       );
     }
 
-    return rows.map((r) => ({
-      ...r,
-      vOutDb: Number((pctToDb(r.vOutPct) - DB_FLOOR).toFixed(2)),
-      vInvDb: Number((pctToDb(r.vInvPct) - DB_FLOOR).toFixed(2)),
-      iLoadDb: Number((pctToDb(r.iLoadPct) - DB_FLOOR).toFixed(2)),
-    }));
-  }, [report.harmonicSpectrum, report.metrics, bandFilter, excludeFundamental, fftSettings.f1Hz]);
+    const unavgByOrder = new Map<number, HarmonicSpectrumPoint>();
+    for (const pt of report.signalAveraging?.unaveragedSpectrum ?? []) {
+      unavgByOrder.set(pt.order, pt);
+    }
 
-  const detectedPeaks = useMemo(() => {
-    const rawPeaks = detectSpectrumPeaks(chartSpectrumData, {
+    return rows.map((r) => {
+      const u = unavgByOrder.get(r.order) ?? r;
+      return {
+        ...r,
+        vOutDb: Number((pctToDb(r.vOutPct) - DB_FLOOR).toFixed(2)),
+        vInvDb: Number((pctToDb(r.vInvPct) - DB_FLOOR).toFixed(2)),
+        iLoadDb: Number((pctToDb(r.iLoadPct) - DB_FLOOR).toFixed(2)),
+        unavgVOutPct: u.vOutPct,
+        unavgVOutRms: u.vOutRms,
+        unavgVOutDb: Number((pctToDb(u.vOutPct) - DB_FLOOR).toFixed(2)),
+        unavgVInvPct: u.vInvPct,
+        unavgVInvRms: u.vInvRms,
+        unavgVInvDb: Number((pctToDb(u.vInvPct) - DB_FLOOR).toFixed(2)),
+        unavgILoadPct: u.iLoadPct,
+        unavgILoadRms: u.iLoadRms,
+        unavgILoadDb: Number((pctToDb(u.iLoadPct) - DB_FLOOR).toFixed(2)),
+      };
+    });
+  }, [
+    report.harmonicSpectrum,
+    report.signalAveraging,
+    report.metrics,
+    bandFilter,
+    excludeFundamental,
+    fftSettings.f1Hz,
+  ]);
+
+  const peakSummary = useMemo(() => {
+    const summary = extractPrimaryAndSecondaryPeaks(chartSpectrumData, {
       channel: traceTarget,
       maxPeaks: 5,
       minOrderSpacing: bandFilter === 'all' ? 4 : 2,
       dbFloor: DB_FLOOR,
     });
-    if (rawPeaks.length === 0) return [];
+    if (summary.peaks.length === 0) {
+      return {
+        primary: null,
+        secondary: null,
+        peaks: [] as Array<
+          DetectedSpectrumPeak & { chartY: number; labelOffset: number; valueText: string; isEdgeLeft: boolean }
+        >,
+      };
+    }
 
     const orderToIdx = new Map<number, number>();
     chartSpectrumData.forEach((row, idx) => orderToIdx.set(row.order, idx));
@@ -343,20 +469,20 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
     const maxY = Math.max(
       1e-6,
-      ...rawPeaks.map(getY),
+      ...summary.peaks.map(getY),
       spectrumUnit === 'db' ? -DB_FLOOR : 0
     );
     const minIdxGap = Math.max(3, Math.round(chartSpectrumData.length * 0.11));
 
     const placed: Array<{ idx: number; yNorm: number; labelOffset: number }> = [];
-    return rawPeaks.map((peak) => {
+    const enriched = summary.peaks.map((peak) => {
       const idx = orderToIdx.get(peak.order) ?? 0;
       const yVal = getY(peak);
       const yNorm = yVal / maxY;
-      let labelOffset = 7;
+      let labelOffset = peak.tier === 'primary' ? 10 : peak.tier === 'secondary' ? 8 : 7;
       for (const prev of placed) {
-        if (Math.abs(prev.idx - idx) < minIdxGap && Math.abs(prev.yNorm - yNorm) < 0.18) {
-          labelOffset = Math.max(labelOffset, prev.labelOffset + 13);
+        if (Math.abs(prev.idx - idx) < minIdxGap && Math.abs(prev.yNorm - yNorm) < 0.22) {
+          labelOffset = Math.max(labelOffset, prev.labelOffset + 14);
         }
       }
       placed.push({ idx, yNorm, labelOffset });
@@ -371,9 +497,34 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
         chartY: yVal,
         labelOffset,
         valueText,
+        isEdgeLeft: idx <= 1,
       };
     });
+
+    return {
+      primary: enriched.find((p) => p.tier === 'primary') ?? null,
+      secondary: enriched.find((p) => p.tier === 'secondary') ?? null,
+      peaks: enriched,
+    };
   }, [chartSpectrumData, traceTarget, bandFilter, spectrumUnit]);
+
+  const detectedPeaks = peakSummary.peaks;
+  const primaryPeak = peakSummary.primary;
+  const secondaryPeak = peakSummary.secondary;
+
+  const peakThd = useMemo(() => {
+    const h1 = report.harmonicSpectrum.find((pt) => pt.order === 1) ?? report.harmonicSpectrum[0];
+    const h1Override = h1
+      ? traceTarget === 'vInv'
+        ? h1.vInvRms
+        : traceTarget === 'iLoad'
+          ? h1.iLoadRms
+          : h1.vOutRms
+      : undefined;
+    return computePeakBasedThd(detectedPeaks, {
+      fundamentalRmsOverride: h1Override,
+    });
+  }, [detectedPeaks, report.harmonicSpectrum, traceTarget]);
 
   const fundamentalHarmonicMarkers = useMemo(() => {
     const raw = extractFundamentalHarmonicMarkers(report.harmonicSpectrum, {
@@ -453,10 +604,157 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     });
   }, [report.harmonicSpectrum, chartSpectrumData, traceTarget, spectrumUnit]);
 
+  const highlightedMultiplesSummary = useMemo(
+    () =>
+      extractHighlightedHarmonicMultiples(report.harmonicSpectrum, {
+        channel: traceTarget,
+        mode: highlightMultiplesMode,
+        customSpec: customMultiplesSpec,
+        maxOrder: bandFilter === 'low50' ? 50 : report.fftSettings.maxOrderEvaluated,
+        dbFloor: DB_FLOOR,
+      }),
+    [
+      report.harmonicSpectrum,
+      traceTarget,
+      highlightMultiplesMode,
+      customMultiplesSpec,
+      bandFilter,
+      report.fftSettings.maxOrderEvaluated,
+    ]
+  );
+
+  const highlightedOrderSet = useMemo(
+    () => new Set<number>(highlightedMultiplesSummary.orders),
+    [highlightedMultiplesSummary.orders]
+  );
+
+  const highlightedMultiplesOnChart = useMemo(() => {
+    if (highlightedMultiplesSummary.items.length === 0) return [];
+
+    const visibleOrders = new Set<number>(chartSpectrumData.map((r) => r.order));
+    const orderToIdx = new Map<number, number>();
+    chartSpectrumData.forEach((row, idx) => orderToIdx.set(row.order, idx));
+
+    const getY = (m: HighlightedHarmonicMultiple) =>
+      spectrumUnit === 'pct'
+        ? m.magnitudePct
+        : spectrumUnit === 'db'
+          ? Number((m.magnitudeDb - DB_FLOOR).toFixed(2))
+          : m.magnitudeRms;
+
+    const maxY = Math.max(
+      1e-6,
+      ...chartSpectrumData.map((row) => {
+        if (traceTarget === 'vInv') {
+          return spectrumUnit === 'pct'
+            ? row.vInvPct
+            : spectrumUnit === 'db'
+              ? row.vInvDb
+              : row.vInvRms;
+        }
+        if (traceTarget === 'iLoad') {
+          return spectrumUnit === 'pct'
+            ? row.iLoadPct
+            : spectrumUnit === 'db'
+              ? row.iLoadDb
+              : row.iLoadRms;
+        }
+        return spectrumUnit === 'pct'
+          ? row.vOutPct
+          : spectrumUnit === 'db'
+            ? row.vOutDb
+            : row.vOutRms;
+      }),
+      spectrumUnit === 'db' ? -DB_FLOOR : 0
+    );
+
+    const minIdxGap = Math.max(2, Math.round(chartSpectrumData.length * 0.08));
+    const placed: Array<{ idx: number; yNorm: number; labelOffset: number }> = [];
+
+    return highlightedMultiplesSummary.items.map((item) => {
+      const visibleOnChart = visibleOrders.has(item.order);
+      const idx = orderToIdx.get(item.order) ?? -1;
+      const chartY = getY(item);
+      const yNorm = chartY / maxY;
+      let labelOffset = 9;
+      if (visibleOnChart) {
+        for (const prev of placed) {
+          if (Math.abs(prev.idx - idx) < minIdxGap && Math.abs(prev.yNorm - yNorm) < 0.2) {
+            labelOffset = Math.max(labelOffset, prev.labelOffset + 13);
+          }
+        }
+        placed.push({ idx, yNorm, labelOffset });
+      }
+      const valueText =
+        spectrumUnit === 'pct'
+          ? `${item.magnitudePct.toFixed(item.magnitudePct >= 10 ? 1 : 2)}%`
+          : spectrumUnit === 'db'
+            ? `${item.magnitudeDb.toFixed(1)} dBc`
+            : `${item.magnitudeRms.toFixed(item.channel === 'iLoad' ? 2 : 1)}${item.channel === 'iLoad' ? ' A' : ' V'}`;
+      return {
+        ...item,
+        visibleOnChart,
+        chartY,
+        labelOffset,
+        valueText,
+      };
+    });
+  }, [highlightedMultiplesSummary.items, chartSpectrumData, traceTarget, spectrumUnit]);
+
   const thdSummary = useMemo(
     () => computeSpectrumThdSummary(report.harmonicSpectrum, report.topologyKind),
     [report.harmonicSpectrum, report.topologyKind]
   );
+
+  const fftCursorMeasurement = useMemo<FftHarmonicCursorMeasurement>(() => {
+    const h1True =
+      report.harmonicSpectrum.find((pt) => pt.order === 1) ?? report.harmonicSpectrum[0];
+    const h1RmsOverride = h1True
+      ? traceTarget === 'vInv'
+        ? h1True.vInvRms
+        : traceTarget === 'iLoad'
+          ? h1True.iLoadRms
+          : traceTarget === 'compare'
+            ? Math.max(h1True.vInvRms, h1True.vOutRms)
+            : h1True.vOutRms
+      : undefined;
+
+    return measureFftHarmonicCursors(chartSpectrumData, {
+      cursor1Order: fftCursor1Order,
+      cursor2Order: enableFftCursor2 ? fftCursor2Order : null,
+      channel: traceTarget,
+      snapFilter: fftCursorSnapFilter,
+      dbFloor: DB_FLOOR,
+      fundamentalHzOverride: report.fftSettings.f1Hz,
+      fundamentalRmsOverride: h1RmsOverride,
+    });
+  }, [
+    chartSpectrumData,
+    report.harmonicSpectrum,
+    report.fftSettings.f1Hz,
+    fftCursor1Order,
+    fftCursor2Order,
+    enableFftCursor2,
+    traceTarget,
+    fftCursorSnapFilter,
+  ]);
+
+  const getCursorChartY = (cp: FftHarmonicCursorPoint | null): number => {
+    if (!cp) return 0;
+    if (spectrumUnit === 'pct') return cp.magnitudePct;
+    if (spectrumUnit === 'db') return Number((cp.magnitudeDb - DB_FLOOR).toFixed(2));
+    return cp.magnitudeRms;
+  };
+
+  const formatCursorMagText = (cp: FftHarmonicCursorPoint): string => {
+    if (spectrumUnit === 'pct') {
+      return `${cp.magnitudePct.toFixed(cp.magnitudePct >= 10 ? 1 : 2)}%`;
+    }
+    if (spectrumUnit === 'db') {
+      return `${cp.magnitudeDb.toFixed(1)} dBc`;
+    }
+    return `${cp.magnitudeRms.toFixed(cp.unit === 'A' ? 2 : 1)} ${cp.unit}`;
+  };
 
   const tableHarmonicRows = useMemo(() => {
     if (tableFilter === 'odd') {
@@ -509,6 +807,57 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     }));
   }, [report.gatePulsePreview]);
 
+  const spectrogramMaxOrder = useMemo(() => {
+    if (bandFilter === 'low50') return 25;
+    return Math.min(45, report.fftSettings.maxOrderEvaluated);
+  }, [bandFilter, report.fftSettings.maxOrderEvaluated]);
+
+  const spectrogram = useMemo<PowerSpectrogramResult>(
+    () =>
+      computePowerSpectrogram(report, {
+        channel: traceTarget,
+        windowFunction: fftSettings.windowFunction ?? 'hanning',
+        windowCycles: 2,
+        frameCount: 24,
+        maxHarmonicOrder: spectrogramMaxOrder,
+        excludeFundamental,
+        transientProfile,
+        dbFloor: DB_FLOOR,
+      }),
+    [
+      report,
+      traceTarget,
+      fftSettings.windowFunction,
+      spectrogramMaxOrder,
+      excludeFundamental,
+      transientProfile,
+    ]
+  );
+
+  const cursorMeasurement = useMemo<SpectrogramCursorMeasurement>(
+    () =>
+      measureSpectrogramCursors(spectrogram, {
+        timeFrameIndex: cursorTimeIdx,
+        harmonicOrder: cursorOrder,
+        deltaTimeFrameIndex: enableDeltaCursor ? deltaTimeIdx : null,
+        deltaHarmonicOrder: enableDeltaCursor ? deltaOrder : null,
+      }),
+    [spectrogram, cursorTimeIdx, cursorOrder, enableDeltaCursor, deltaTimeIdx, deltaOrder]
+  );
+
+  const handleSnapToTransient = () => {
+    const evt = spectrogram.transientEvent;
+    if (!evt) return;
+    setCursorTimeIdx(evt.frameIndex);
+    setCursorOrder(evt.order);
+    if (enableDeltaCursor && spectrogram.frames.length > 2) {
+      const steadyIdx =
+        evt.frameIndex < spectrogram.frames.length - 4 ? spectrogram.frames.length - 2 : 1;
+      setDeltaTimeIdx(steadyIdx);
+      setDeltaOrder(evt.order);
+    }
+  };
+
   useEffect(() => {
     if (chartView === 'gates' && (!report.gatePulsePreview || report.gatePulsePreview.length === 0)) {
       setChartView('spectrum');
@@ -528,6 +877,20 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   const specLimitFailed = thdExceedsTarget || v3ExceedsTarget;
   const lcCutoffHz = computeLcCutoffHz(effectivePv.filterL_mH, effectivePv.filterC_uF);
   const activeWindowMeta = getFftWindowMetadata(report.fftSettings.windowFunction);
+  const activeAveragingMode = report.fftSettings.averagingMode ?? 'off';
+  const activeAveragingCount = report.fftSettings.averagingCount ?? 8;
+  const activeAveragingMeta = getFftSignalAveragingMetadata(activeAveragingMode);
+  const averagingMetrics = report.signalAveraging?.metrics ?? {
+    mode: activeAveragingMode,
+    averagingCount: activeAveragingCount,
+    effectiveFrames: activeAveragingMode === 'off' ? 1 : activeAveragingCount,
+    snrGainDb: 0,
+    varianceReductionPct: 0,
+    noiseFloorBeforePct: 0,
+    noiseFloorAfterPct: 0,
+    noiseSuppressionDb: 0,
+    exponentialAlpha: 1,
+  };
 
   const handleExportCsv = () => {
     const csv = buildPowerFftCsv(report, {
@@ -988,6 +1351,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       maxHarmonicOrder: 250,
                       tSimSec: 0.3,
                       windowFunction: 'rectangular',
+                      averagingMode: 'off',
+                      averagingCount: 8,
                     })
                   }
                   className="text-[11px] font-medium text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer whitespace-nowrap"
@@ -1027,6 +1392,125 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 </select>
                 <p className="text-[10.5px] text-[var(--fs-text-4)] leading-snug">
                   {activeWindowMeta.summary}
+                </p>
+              </div>
+
+              {/* FFT Signal Averaging (RMS / Vector / EMA / Peak-Hold) & Adjustable Sample Count N */}
+              <div className="space-y-1.5 pt-1.5 border-t border-[var(--fs-border)]">
+                <div className="flex items-center justify-between gap-1">
+                  <label htmlFor="fft-averaging-mode-field" className="text-[11px] text-[var(--fs-text-3)]">
+                    Signal Averaging
+                  </label>
+                  <span className="text-[10px] font-mono tabular-nums text-[#06B6D4]">
+                    {activeAveragingMode === 'off'
+                      ? 'N = 1 (Instant)'
+                      : `N = ${activeAveragingCount} · +${averagingMetrics.snrGainDb.toFixed(1)} dB`}
+                  </span>
+                </div>
+                <select
+                  id="fft-averaging-mode-field"
+                  data-testid="fft-averaging-mode-select"
+                  aria-label="FFT signal averaging mode"
+                  value={fftSettings.averagingMode ?? 'off'}
+                  onChange={(e) =>
+                    setFftSettings((s) => ({
+                      ...s,
+                      averagingMode: e.target.value as FftSignalAveragingMode,
+                    }))
+                  }
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[#06B6D4] cursor-pointer"
+                >
+                  {FFT_SIGNAL_AVERAGING_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex items-center justify-between gap-1">
+                    <label
+                      htmlFor="fft-averaging-count-field"
+                      className="text-[11px] text-[var(--fs-text-3)]"
+                    >
+                      Averaging Samples (N)
+                    </label>
+                    <div className="flex items-center gap-1 font-mono text-[10px]">
+                      {FFT_SIGNAL_AVERAGING_SAMPLE_PRESETS.map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          data-testid={`fft-averaging-preset-${n}`}
+                          onClick={() =>
+                            setFftSettings((s) => ({
+                              ...s,
+                              averagingMode:
+                                n > 1 && (s.averagingMode ?? 'off') === 'off'
+                                  ? 'rms'
+                                  : s.averagingMode,
+                              averagingCount: n,
+                            }))
+                          }
+                          className={`px-1 rounded cursor-pointer ${
+                            (fftSettings.averagingCount ?? 8) === n
+                              ? 'text-[#06B6D4] font-semibold underline'
+                              : 'text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          {n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="range"
+                      data-testid="fft-averaging-count-slider"
+                      aria-label="Averaging sample count slider"
+                      min={1}
+                      max={64}
+                      step={1}
+                      value={fftSettings.averagingCount ?? 8}
+                      onChange={(e) => {
+                        const val = clampSignalAveragingCount(e.target.value, 8);
+                        setFftSettings((s) => ({
+                          ...s,
+                          averagingMode:
+                            val > 1 && (s.averagingMode ?? 'off') === 'off'
+                              ? 'rms'
+                              : s.averagingMode,
+                          averagingCount: val,
+                        }));
+                      }}
+                      className="flex-1 accent-[#06B6D4] cursor-pointer"
+                    />
+                    <input
+                      id="fft-averaging-count-field"
+                      type="number"
+                      data-testid="fft-averaging-count-input"
+                      aria-label="Averaging sample count N"
+                      min={1}
+                      max={64}
+                      step={1}
+                      value={fftSettings.averagingCount ?? 8}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val) && val >= 1) {
+                          const clamped = clampSignalAveragingCount(val, 8);
+                          setFftSettings((s) => ({
+                            ...s,
+                            averagingCount: clamped,
+                          }));
+                        }
+                      }}
+                      className="w-14 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[#06B6D4]"
+                    />
+                  </div>
+                </div>
+
+                <p className="text-[10.5px] text-[var(--fs-text-4)] leading-snug">
+                  <span className="font-mono text-[var(--fs-text-2)]">{activeAveragingMeta.formula}</span> —{' '}
+                  {activeAveragingMeta.summary}
                 </p>
               </div>
 
@@ -1456,6 +1940,19 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         </button>
                         <button
                           type="button"
+                          data-testid="power-view-spectrogram-btn"
+                          onClick={() => setChartView('spectrogram')}
+                          className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            chartView === 'spectrogram'
+                              ? 'bg-[var(--fs-accent)] text-white'
+                              : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          <Layers className="w-3.5 h-3.5 shrink-0" />
+                          <span>Spectrogram</span>
+                        </button>
+                        <button
+                          type="button"
                           data-testid="power-view-waveform-btn"
                           onClick={() => setChartView('waveform')}
                           className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
@@ -1567,6 +2064,59 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           ))}
                         </select>
 
+                        <div className="inline-flex items-center gap-1">
+                          <select
+                            data-testid="power-spectrum-averaging-mode-select"
+                            aria-label="Spectrum signal averaging mode"
+                            title={`${activeAveragingMeta.label} (${activeAveragingMeta.formula}) — ${activeAveragingMeta.summary}`}
+                            value={fftSettings.averagingMode ?? 'off'}
+                            onChange={(e) =>
+                              setFftSettings((s) => ({
+                                ...s,
+                                averagingMode: e.target.value as FftSignalAveragingMode,
+                              }))
+                            }
+                            className={`rounded-md border px-2 py-1 text-xs cursor-pointer focus:outline-none focus:border-[#06B6D4] transition-colors ${
+                              activeAveragingMode !== 'off'
+                                ? 'bg-[#06B6D4]/12 border-[#06B6D4]/55 text-[#06B6D4] font-semibold'
+                                : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            {FFT_SIGNAL_AVERAGING_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                Avg: {opt.shortLabel}
+                              </option>
+                            ))}
+                          </select>
+
+                          <label
+                            className="inline-flex items-center gap-1 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-input)] px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-2)]"
+                            title="Number of spectral samples (N) used for signal averaging"
+                          >
+                            <span className="text-[10px] text-[var(--fs-text-3)]">N=</span>
+                            <input
+                              type="number"
+                              data-testid="power-spectrum-averaging-count-input"
+                              aria-label="Spectrum averaging sample count N"
+                              min={1}
+                              max={64}
+                              step={1}
+                              value={fftSettings.averagingCount ?? 8}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (Number.isFinite(val) && val >= 1) {
+                                  const clamped = clampSignalAveragingCount(val, 8);
+                                  setFftSettings((s) => ({
+                                    ...s,
+                                    averagingCount: clamped,
+                                  }));
+                                }
+                              }}
+                              className="w-10 bg-transparent text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none"
+                            />
+                          </label>
+                        </div>
+
                         <button
                           type="button"
                           data-testid="power-hide-h1-btn"
@@ -1615,6 +2165,58 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
                         <button
                           type="button"
+                          data-testid="power-fft-cursors-toggle-btn"
+                          aria-pressed={showFftHarmonicCursors}
+                          onClick={() => setShowFftHarmonicCursors((v) => !v)}
+                          title="Interactive FFT harmonic cursors (C1 & C2) that snap to integer harmonics of the fundamental frequency"
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            showFftHarmonicCursors
+                              ? 'bg-[#0284C7]/15 border-[#0284C7]/55 text-[#38BDF8] font-semibold'
+                              : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          <Crosshair className="w-3 h-3 shrink-0" />
+                          <span>Harmonic Cursors</span>
+                        </button>
+
+                        <select
+                          data-testid="power-harmonic-multiples-select"
+                          aria-label="Highlight integer multiples of fundamental frequency"
+                          title="Highlight specific integer multiples (k·f1) of the fundamental frequency on the FFT graph"
+                          value={highlightMultiplesMode}
+                          onChange={(e) =>
+                            setHighlightMultiplesMode(
+                              e.target.value as HarmonicMultipleHighlightMode
+                            )
+                          }
+                          className={`rounded-md border px-2 py-1 text-xs cursor-pointer focus:outline-none focus:border-[#EC4899] transition-colors ${
+                            highlightMultiplesMode !== 'off'
+                              ? 'bg-[#EC4899]/12 border-[#EC4899]/50 text-[#EC4899] font-semibold'
+                              : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          <option value="odd">Multiples: Odd (3f1–15f1)</option>
+                          <option value="even">Multiples: Even (2f1–12f1)</option>
+                          <option value="triplen">Multiples: Triplen (3k·f1)</option>
+                          <option value="first10">Multiples: Low-Order (2f1–10f1)</option>
+                          <option value="custom">Multiples: Custom (k·f1)</option>
+                          <option value="off">Multiples: Off</option>
+                        </select>
+
+                        {highlightMultiplesMode === 'custom' && (
+                          <input
+                            type="text"
+                            data-testid="power-harmonic-multiples-custom-input"
+                            aria-label="Custom harmonic integer multiples"
+                            value={customMultiplesSpec}
+                            onChange={(e) => setCustomMultiplesSpec(e.target.value)}
+                            placeholder="e.g. 3, 5, 7, 9-13"
+                            className="w-32 bg-[var(--fs-input)] border border-[#EC4899]/60 rounded-md px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[#EC4899]"
+                          />
+                        )}
+
+                        <button
+                          type="button"
                           data-testid="power-spectrum-export-csv-btn"
                           disabled={chartSpectrumData.length === 0}
                           onClick={handleExportVisibleSpectrumCsv}
@@ -1628,6 +2230,144 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           )}
                           <span>{exportedCsvScope === 'view' ? 'Saved CSV' : 'Export CSV'}</span>
                         </button>
+                      </div>
+                    )}
+
+                    {chartView === 'spectrogram' && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div
+                          data-testid="power-spectrogram-mode-toggle"
+                          className="flex items-center p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]"
+                        >
+                          <button
+                            type="button"
+                            data-testid="power-spectrogram-mode-heatmap"
+                            onClick={() => setSpectrogramMode('heatmap')}
+                            className={`px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap cursor-pointer transition-colors ${
+                              spectrogramMode === 'heatmap'
+                                ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
+                                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            2D Spectrogram
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="power-spectrogram-mode-waterfall"
+                            onClick={() => setSpectrogramMode('waterfall')}
+                            className={`px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap cursor-pointer transition-colors ${
+                              spectrogramMode === 'waterfall'
+                                ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
+                                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            3D Waterfall
+                          </button>
+                        </div>
+
+                        <select
+                          data-testid="power-spectrogram-transient-select"
+                          aria-label="Transient harmonic phenomenon profile"
+                          value={transientProfile}
+                          onChange={(e) =>
+                            setTransientProfile(e.target.value as SpectrogramTransientProfile)
+                          }
+                          className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs text-[var(--fs-text-1)] cursor-pointer focus:outline-none focus:border-[var(--fs-accent)]"
+                        >
+                          <option value="startup_inrush">Phenomenon: Startup Inrush &amp; LC Ring</option>
+                          <option value="harmonic_burst">Phenomenon: Mid-Window Harmonic Burst</option>
+                          <option value="load_step_sag">Phenomenon: Load Step &amp; Odd-Order Sag</option>
+                          <option value="raw_stft">Phenomenon: Unmodified Raw STFT</option>
+                        </select>
+
+                        <div
+                          data-testid="power-spectrum-unit-toggle"
+                          className="flex items-center p-0.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)]"
+                        >
+                          {(
+                            [
+                              { id: 'pct', label: '% Fund' },
+                              { id: 'rms', label: 'RMS' },
+                              { id: 'db', label: 'dBc' },
+                            ] as const
+                          ).map((u) => (
+                            <button
+                              key={u.id}
+                              type="button"
+                              data-testid={`power-unit-${u.id}`}
+                              onClick={() => setSpectrumUnit(u.id)}
+                              className={`px-2 py-0.5 rounded text-[11px] font-mono whitespace-nowrap cursor-pointer transition-colors ${
+                                spectrumUnit === u.id
+                                  ? 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] font-semibold'
+                                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                              }`}
+                            >
+                              {u.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <select
+                          data-testid="power-spectrum-window-select"
+                          aria-label="Spectrum window function"
+                          value={fftSettings.windowFunction ?? 'rectangular'}
+                          onChange={(e) =>
+                            setFftSettings((s) => ({
+                              ...s,
+                              windowFunction: e.target.value as FftWindowFunction,
+                            }))
+                          }
+                          className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2 py-1 text-xs text-[var(--fs-text-1)] cursor-pointer focus:outline-none focus:border-[var(--fs-accent)]"
+                        >
+                          {FFT_WINDOW_OPTIONS.map((opt) => (
+                            <option key={opt.id} value={opt.id}>
+                              Window: {opt.shortLabel}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          data-testid="power-hide-h1-btn"
+                          aria-pressed={excludeFundamental}
+                          onClick={() => setExcludeFundamental((v) => !v)}
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            excludeFundamental
+                              ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
+                              : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          {excludeFundamental ? 'H1 Hidden' : 'Hide H1'}
+                        </button>
+
+                        <button
+                          type="button"
+                          data-testid="power-spectrogram-delta-cursor-btn"
+                          aria-pressed={enableDeltaCursor}
+                          onClick={() => setEnableDeltaCursor((v) => !v)}
+                          title="Enable secondary reference cursor C2 (T2, F2) for differential Δt, Δf, and ΔMagnitude measurement"
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            enableDeltaCursor
+                              ? 'bg-[#F59E0B]/15 border-[#F59E0B]/50 text-[var(--fs-warn-text)] font-semibold'
+                              : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          <Crosshair className="w-3 h-3 shrink-0" />
+                          <span>Dual Cursor ΔC2</span>
+                        </button>
+
+                        {spectrogram.transientEvent && (
+                          <button
+                            type="button"
+                            data-testid="power-spectrogram-snap-transient-btn"
+                            onClick={handleSnapToTransient}
+                            title={`Snap T1 & F1 cursors to peak transient harmonic event (${spectrogram.transientEvent.label})`}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[11px] font-semibold text-[var(--fs-accent-text)] hover:opacity-90 whitespace-nowrap cursor-pointer transition-opacity"
+                          >
+                            <Crosshair className="w-3 h-3 shrink-0" />
+                            <span>Snap Transient Peak</span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1661,6 +2401,33 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             <span>Bridge Vinv</span>
                           </span>
                         </>
+                      ) : chartView === 'spectrogram' ? (
+                        <>
+                          <span className="flex items-center gap-1.5">
+                            <span
+                              className="w-14 h-2 rounded-xs inline-block border border-white/15"
+                              style={{
+                                background:
+                                  'linear-gradient(90deg, #0F172A 0%, #1E3A8A 22%, #0284C7 45%, #10B981 65%, #F59E0B 82%, #EF4444 100%)',
+                              }}
+                            />
+                            <span>STFT Magnitude ({DB_FLOOR} to 0 dBc)</span>
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2.5 h-0.5 bg-[#38BDF8] inline-block" />
+                            <span>Time Cursor T1</span>
+                          </span>
+                          <span className="flex items-center gap-1.5">
+                            <span className="w-2.5 h-0.5 bg-[#F43F5E] inline-block" />
+                            <span>Freq Cursor F1</span>
+                          </span>
+                          {enableDeltaCursor && (
+                            <span className="flex items-center gap-1.5">
+                              <span className="w-2.5 h-0.5 bg-[#F59E0B] inline-block" />
+                              <span>Ref Cursor C2 (T2/F2)</span>
+                            </span>
+                          )}
+                        </>
                       ) : (
                         <>
                           {(traceTarget === 'vInv' || traceTarget === 'compare') && (
@@ -1682,10 +2449,26 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             </span>
                           )}
                           {chartView === 'spectrum' && showPeakMarkers && detectedPeaks.length > 0 && (
-                            <span className="flex items-center gap-1.5">
-                              <span className="w-2 h-2 rounded-full bg-[#EF4444] inline-block" />
-                              <span>Peak Markers ({detectedPeaks.length})</span>
-                            </span>
+                            <>
+                              {primaryPeak && (
+                                <span className="flex items-center gap-1.5">
+                                  <span className="w-2 h-2 rounded-full bg-[#EF4444] inline-block" />
+                                  <span>1° Primary</span>
+                                </span>
+                              )}
+                              {secondaryPeak && (
+                                <span className="flex items-center gap-1.5">
+                                  <span className="w-2 h-2 rounded-full bg-[#EA580C] inline-block" />
+                                  <span>2° Secondary</span>
+                                </span>
+                              )}
+                              {detectedPeaks.length > 2 && (
+                                <span className="flex items-center gap-1.5">
+                                  <span className="w-2 h-2 rounded-full bg-[#0284C7] inline-block" />
+                                  <span>Peaks ({detectedPeaks.length})</span>
+                                </span>
+                              )}
+                            </>
                           )}
                           {chartView === 'spectrum' &&
                             showFundamentalHarmonics &&
@@ -1693,6 +2476,46 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               <span className="flex items-center gap-1.5">
                                 <span className="w-2 h-2 rounded-full bg-[#7C3AED] inline-block" />
                                 <span>Harmonics (f1–4f1)</span>
+                              </span>
+                            )}
+                          {chartView === 'spectrum' &&
+                            highlightMultiplesMode !== 'off' &&
+                            highlightedMultiplesSummary.items.length > 0 && (
+                              <span
+                                data-testid="power-legend-harmonic-multiples"
+                                className="flex items-center gap-1.5"
+                              >
+                                <span className="w-2.5 h-2.5 rounded-xs bg-[#EC4899] inline-block" />
+                                <span>
+                                  Highlighted k·f1 Multiples ({highlightedMultiplesSummary.orders.length})
+                                </span>
+                              </span>
+                            )}
+                          {chartView === 'spectrum' && activeAveragingMode !== 'off' && (
+                            <span
+                              data-testid="power-legend-signal-averaging"
+                              className="flex items-center gap-1.5 text-[#06B6D4]"
+                            >
+                              <span className="w-2 h-2 rounded-full bg-[#06B6D4] inline-block" />
+                              <span>
+                                {activeAveragingMeta.shortLabel} Averaged (N={activeAveragingCount})
+                              </span>
+                            </span>
+                          )}
+                          {chartView === 'spectrum' &&
+                            showFftHarmonicCursors &&
+                            fftCursorMeasurement.cursor1 && (
+                              <span
+                                data-testid="power-legend-fft-cursors"
+                                className="flex items-center gap-1.5 text-[#38BDF8]"
+                              >
+                                <span className="w-2.5 h-0.5 bg-[#38BDF8] inline-block" />
+                                <span>
+                                  Snapped Cursors C1 (H{fftCursorMeasurement.cursor1.order})
+                                  {fftCursorMeasurement.cursor2
+                                    ? ` / C2 (H${fftCursorMeasurement.cursor2.order})`
+                                    : ''}
+                                </span>
                               </span>
                             )}
                         </>
@@ -1705,38 +2528,1585 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     >
                       <span>Win={activeWindowMeta.shortLabel}</span>
                       <span aria-hidden="true">·</span>
+                      <span>
+                        Avg={activeAveragingMeta.shortLabel}
+                        {activeAveragingMode !== 'off' ? `(N=${activeAveragingCount})` : ''}
+                      </span>
+                      <span aria-hidden="true">·</span>
                       <span>f1={report.fftSettings.f1Hz}Hz</span>
                       <span aria-hidden="true">·</span>
-                      <span>{report.fftSettings.fftWindowCycles}cyc [{report.fftSettings.tWinStartSec.toFixed(2)}–{report.fftSettings.tWinEndSec.toFixed(2)}s]</span>
-                      <span aria-hidden="true">·</span>
-                      <span>fs={report.fftSettings.effectiveSampleRateHz.toLocaleString()}Hz</span>
-                      <span aria-hidden="true">·</span>
-                      <span>N={report.fftSettings.fftSize.toLocaleString()}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Δf={report.fftSettings.freqResolutionHz}Hz</span>
-                      <span aria-hidden="true">·</span>
-                      <span>H1–H{report.fftSettings.maxOrderEvaluated}</span>
+                      {chartView === 'spectrogram' ? (
+                        <>
+                          <span>STFT={spectrogram.frames.length} frames × {spectrogram.windowCycles}cyc ({spectrogram.windowDurationMs.toFixed(0)}ms)</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Step={spectrogram.hopDurationMs.toFixed(1)}ms</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Span=0–{spectrogram.totalDurationMs.toFixed(0)}ms</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>{report.fftSettings.fftWindowCycles}cyc [{report.fftSettings.tWinStartSec.toFixed(2)}–{report.fftSettings.tWinEndSec.toFixed(2)}s]</span>
+                          <span aria-hidden="true">·</span>
+                          <span>fs={report.fftSettings.effectiveSampleRateHz.toLocaleString()}Hz</span>
+                          <span aria-hidden="true">·</span>
+                          <span>N={report.fftSettings.fftSize.toLocaleString()}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Δf={report.fftSettings.freqResolutionHz}Hz</span>
+                          <span aria-hidden="true">·</span>
+                          <span>H1–H{report.fftSettings.maxOrderEvaluated}</span>
+                        </>
+                      )}
                     </div>
                   </div>
+
+                  {/* Interactive Spectrogram Frequency & Time Cursors Control + Readout Bar */}
+                  {chartView === 'spectrogram' && (
+                    <div
+                      data-testid="power-spectrogram-cursor-bar"
+                      className="px-3.5 py-2 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-2 text-[11px] font-mono tabular-nums"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {/* Primary Cursor C1 (T1 × F1) Interactive Controls */}
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#38BDF8]/15 border border-[#38BDF8]/40 text-[#38BDF8] font-sans font-semibold text-[10.5px]">
+                            <Crosshair className="w-3 h-3 shrink-0" />
+                            <span>Cursor C1</span>
+                          </span>
+
+                          <label className="inline-flex items-center gap-1.5 text-[var(--fs-text-2)]">
+                            <span className="font-sans font-medium text-[#38BDF8]">Time T1:</span>
+                            <input
+                              type="range"
+                              data-testid="power-spectrogram-time-cursor-input"
+                              aria-label="Spectrogram time cursor T1"
+                              min={0}
+                              max={Math.max(0, spectrogram.frames.length - 1)}
+                              step={1}
+                              value={cursorMeasurement.timeFrameIndex}
+                              onChange={(e) => setCursorTimeIdx(Number(e.target.value))}
+                              className="w-24 accent-[#38BDF8] cursor-pointer"
+                            />
+                            <span
+                              data-testid="power-spectrogram-t1-value"
+                              className="px-1.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] text-[var(--fs-text-1)] font-semibold"
+                            >
+                              {cursorMeasurement.tMs.toFixed(1)} ms
+                            </span>
+                          </label>
+
+                          <label className="inline-flex items-center gap-1.5 text-[var(--fs-text-2)]">
+                            <span className="font-sans font-medium text-[#F43F5E]">Freq F1:</span>
+                            <select
+                              data-testid="power-spectrogram-freq-cursor-select"
+                              aria-label="Spectrogram frequency cursor F1"
+                              value={cursorMeasurement.order}
+                              onChange={(e) => setCursorOrder(Number(e.target.value))}
+                              className="bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[11px] text-[var(--fs-text-1)] font-semibold cursor-pointer focus:outline-none focus:border-[#F43F5E]"
+                            >
+                              {spectrogram.orders.map((ord, idx) => (
+                                <option key={ord} value={ord}>
+                                  H{ord} · {formatFrequencyCompact(spectrogram.frequenciesHz[idx])}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+
+                          {/* C1 Measured Magnitude & Instantaneous THD Readout */}
+                          <div
+                            data-testid="power-spectrogram-c1-readout"
+                            className="inline-flex flex-wrap items-center gap-2 px-2.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border-strong)]"
+                          >
+                            <span className="text-[var(--fs-text-3)]">
+                              |X(H{cursorMeasurement.order}, {cursorMeasurement.tMs.toFixed(1)}ms)| =
+                            </span>
+                            <span
+                              data-testid="power-spectrogram-c1-magnitude"
+                              className="font-bold text-[var(--fs-text-1)]"
+                            >
+                              { cursorMeasurement.magnitudePct.toFixed(2)}% ({cursorMeasurement.magnitudeRms.toFixed(2)} {spectrogram.unit})
+                            </span>
+                            <span className="text-[var(--fs-text-3)]">
+                              {cursorMeasurement.magnitudeDb.toFixed(1)} dBc
+                            </span>
+                            <span aria-hidden="true" className="text-[var(--fs-text-4)]">·</span>
+                            <span className="text-[var(--fs-text-2)]">
+                              THD(T1):{' '}
+                              <strong className="text-[var(--fs-accent-text)]">
+                                {cursorMeasurement.frameThdPct.toFixed(2)}%
+                              </strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Auto-detected Transient Harmonic Event Badge */}
+                        {spectrogram.transientEvent && (
+                          <div
+                            data-testid="power-spectrogram-transient-badge"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border border-[#F59E0B]/45 bg-[#F59E0B]/10 text-[var(--fs-warn-text)]"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span className="font-sans font-semibold text-[10.5px]">
+                              Transient Peak:
+                            </span>
+                            <span>
+                              H{spectrogram.transientEvent.order} ({spectrogram.transientEvent.freqLabel}) @{' '}
+                              {spectrogram.transientEvent.tMs.toFixed(1)} ms ·{' '}
+                              {spectrogram.transientEvent.burstRatio.toFixed(2)}× steady ({spectrogram.transientEvent.peakPct.toFixed(2)}%)
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Secondary Reference Cursor C2 (T2 × F2) + Differential Δ Readout + F1 Temporal Stats */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[var(--fs-border)]">
+                        {enableDeltaCursor && cursorMeasurement.deltaReadout ? (
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#F59E0B]/15 border border-[#F59E0B]/40 text-[var(--fs-warn-text)] font-sans font-semibold text-[10.5px]">
+                              <span>Ref C2</span>
+                            </span>
+
+                            <label className="inline-flex items-center gap-1.5 text-[var(--fs-text-2)]">
+                              <span className="font-sans font-medium text-[var(--fs-warn-text)]">T2:</span>
+                              <input
+                                type="range"
+                                data-testid="power-spectrogram-time2-cursor-input"
+                                aria-label="Spectrogram reference time cursor T2"
+                                min={0}
+                                max={Math.max(0, spectrogram.frames.length - 1)}
+                                step={1}
+                                value={cursorMeasurement.deltaReadout.timeFrameIndex2}
+                                onChange={(e) => setDeltaTimeIdx(Number(e.target.value))}
+                                className="w-20 accent-[#F59E0B] cursor-pointer"
+                              />
+                              <span className="px-1.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] text-[var(--fs-text-1)]">
+                                {cursorMeasurement.deltaReadout.t2Ms.toFixed(1)} ms
+                              </span>
+                            </label>
+
+                            <label className="inline-flex items-center gap-1.5 text-[var(--fs-text-2)]">
+                              <span className="font-sans font-medium text-[var(--fs-warn-text)]">F2:</span>
+                              <select
+                                data-testid="power-spectrogram-freq2-cursor-select"
+                                aria-label="Spectrogram reference frequency cursor F2"
+                                value={cursorMeasurement.deltaReadout.order2}
+                                onChange={(e) => setDeltaOrder(Number(e.target.value))}
+                                className="bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[11px] text-[var(--fs-text-1)] cursor-pointer focus:outline-none focus:border-[#F59E0B]"
+                              >
+                                {spectrogram.orders.map((ord, idx) => (
+                                  <option key={ord} value={ord}>
+                                    H{ord} · {formatFrequencyCompact(spectrogram.frequenciesHz[idx])}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+
+                            <div
+                              data-testid="power-spectrogram-delta-readout"
+                              className="inline-flex flex-wrap items-center gap-2 px-2.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] text-[var(--fs-text-2)]"
+                            >
+                              <span className="font-sans font-semibold text-[var(--fs-warn-text)]">
+                                Δ(C2−C1):
+                              </span>
+                              <span>
+                                Δt = {cursorMeasurement.deltaReadout.deltaTimeMs >= 0 ? '+' : ''}
+                                {cursorMeasurement.deltaReadout.deltaTimeMs.toFixed(1)} ms
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                Δf = {cursorMeasurement.deltaReadout.deltaFreqHz >= 0 ? '+' : ''}
+                                {cursorMeasurement.deltaReadout.deltaFreqHz.toFixed(0)} Hz
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                ΔMag = {cursorMeasurement.deltaReadout.deltaPct >= 0 ? '+' : ''}
+                                {cursorMeasurement.deltaReadout.deltaPct.toFixed(2)}% ({cursorMeasurement.deltaReadout.deltaDb >= 0 ? '+' : ''}
+                                {cursorMeasurement.deltaReadout.deltaDb.toFixed(1)} dB)
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                ΔTHD = {cursorMeasurement.deltaReadout.deltaFrameThdPct >= 0 ? '+' : ''}
+                                {cursorMeasurement.deltaReadout.deltaFrameThdPct.toFixed(2)}%
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[10.5px] text-[var(--fs-text-3)]">
+                            Click any cell/ridge on the spectrogram or drag T1 / F1 cursors to inspect transient harmonics over time.
+                          </span>
+                        )}
+
+                        <div
+                          data-testid="power-spectrogram-temporal-stats"
+                          className="inline-flex flex-wrap items-center gap-2 text-[10.5px] text-[var(--fs-text-3)]"
+                        >
+                          <span className="font-sans font-semibold text-[#F43F5E]">
+                            H{cursorMeasurement.order} Temporal Envelope:
+                          </span>
+                          <span>
+                            Peak {cursorMeasurement.freqTemporalStats.peakPct.toFixed(2)}% @{' '}
+                            {cursorMeasurement.freqTemporalStats.peakTimeMs.toFixed(1)} ms
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>Mean {cursorMeasurement.freqTemporalStats.meanPct.toFixed(2)}%</span>
+                          <span aria-hidden="true">·</span>
+                          <span>Crest {cursorMeasurement.freqTemporalStats.transientCrestFactor.toFixed(2)}×</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Interactive Integer-Harmonic Snapping FFT Cursors (C1 & C2) + Relative Magnitude Difference Bar */}
+                  {chartView === 'spectrum' &&
+                    showFftHarmonicCursors &&
+                    fftCursorMeasurement.cursor1 && (
+                      <div
+                        data-testid="power-fft-harmonic-cursor-bar"
+                        className="px-3.5 py-2 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-2 text-[11px] font-mono tabular-nums"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {/* Primary Harmonic Cursor C1 (Auto-Snapped to k1·f1) */}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#0284C7]/15 border border-[#0284C7]/45 text-[#38BDF8] font-sans font-semibold text-[10.5px]">
+                              <Crosshair className="w-3 h-3 shrink-0" />
+                              <span>Cursor C1 (Ref)</span>
+                            </span>
+
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                data-testid="power-fft-cursor-c1-prev"
+                                aria-label="Step Cursor C1 to previous integer harmonic"
+                                onClick={() =>
+                                  setFftCursor1Order((ord) =>
+                                    stepHarmonicCursorOrder(
+                                      chartSpectrumData,
+                                      ord,
+                                      -1,
+                                      fftCursorSnapFilter
+                                    )
+                                  )
+                                }
+                                className="px-1.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] text-[10px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                              >
+                                ◀
+                              </button>
+
+                              <select
+                                data-testid="power-fft-cursor-c1-select"
+                                aria-label="FFT harmonic cursor C1 order"
+                                value={fftCursorMeasurement.cursor1.order}
+                                onChange={(e) => setFftCursor1Order(Number(e.target.value))}
+                                className="bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[11px] text-[var(--fs-text-1)] font-semibold cursor-pointer focus:outline-none focus:border-[#38BDF8]"
+                              >
+                                {chartSpectrumData
+                                  .filter((pt) =>
+                                    fftCursorSnapFilter === 'odd'
+                                      ? pt.order % 2 === 1
+                                      : fftCursorSnapFilter === 'even'
+                                        ? pt.order === 1 || pt.order % 2 === 0
+                                        : true
+                                  )
+                                  .map((pt) => (
+                                    <option key={`c1-opt-${pt.order}`} value={pt.order}>
+                                      H{pt.order} ({pt.order}×f1 = {formatFrequencyCompact(pt.order * fftCursorMeasurement.fundamentalHz)})
+                                    </option>
+                                  ))}
+                              </select>
+
+                              <button
+                                type="button"
+                                data-testid="power-fft-cursor-c1-next"
+                                aria-label="Step Cursor C1 to next integer harmonic"
+                                onClick={() =>
+                                  setFftCursor1Order((ord) =>
+                                    stepHarmonicCursorOrder(
+                                      chartSpectrumData,
+                                      ord,
+                                      1,
+                                      fftCursorSnapFilter
+                                    )
+                                  )
+                                }
+                                className="px-1.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] text-[10px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                              >
+                                ▶
+                              </button>
+                            </div>
+
+                            <label
+                              className="inline-flex items-center gap-1.5 text-[var(--fs-text-2)]"
+                              title="Drag continuous frequency (Hz) — automatically snaps to nearest integer harmonic k·f1"
+                            >
+                              <input
+                                type="range"
+                                data-testid="power-fft-cursor-c1-slider"
+                                aria-label="FFT cursor C1 frequency snap slider"
+                                min={chartSpectrumData[0]?.freqHz ?? fftCursorMeasurement.fundamentalHz}
+                                max={
+                                  chartSpectrumData[chartSpectrumData.length - 1]?.freqHz ??
+                                  50 * fftCursorMeasurement.fundamentalHz
+                                }
+                                step={1}
+                                value={fftCursorMeasurement.cursor1.freqHz}
+                                onChange={(e) => {
+                                  const snapped = snapToNearestIntegerHarmonic(chartSpectrumData, {
+                                    targetFreqHz: Number(e.target.value),
+                                    fundamentalHz: fftCursorMeasurement.fundamentalHz,
+                                    snapFilter: fftCursorSnapFilter,
+                                  });
+                                  if (snapped) setFftCursor1Order(snapped.order);
+                                }}
+                                className="w-20 accent-[#38BDF8] cursor-pointer"
+                              />
+                            </label>
+
+                            <div
+                              data-testid="power-fft-cursor-c1-readout"
+                              className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border-strong)]"
+                            >
+                              <span
+                                data-testid="power-fft-cursor-c1-freq"
+                                className="font-semibold text-[#38BDF8]"
+                              >
+                                f(H{fftCursorMeasurement.cursor1.order}) ={' '}
+                                {fftCursorMeasurement.cursor1.freqHz.toFixed(2)} Hz (
+                                {fftCursorMeasurement.cursor1.multipleLabel})
+                              </span>
+                              <span aria-hidden="true" className="text-[var(--fs-text-4)]">·</span>
+                              <span
+                                data-testid="power-fft-cursor-c1-magnitude"
+                                className="font-bold text-[var(--fs-text-1)]"
+                              >
+                                {fftCursorMeasurement.cursor1.magnitudePct.toFixed(2)}% (
+                                {fftCursorMeasurement.cursor1.magnitudeRms.toFixed(2)}{' '}
+                                {fftCursorMeasurement.unit},{' '}
+                                {fftCursorMeasurement.cursor1.magnitudeDb.toFixed(1)} dBc)
+                              </span>
+                              <span aria-hidden="true" className="text-[var(--fs-text-4)]">·</span>
+                              <span className="text-[10.5px] text-[var(--fs-text-3)]">
+                                Δ vs f1:{' '}
+                                {fftCursorMeasurement.cursor1.diffFromFundamentalPct >= 0 ? '+' : ''}
+                                {fftCursorMeasurement.cursor1.diffFromFundamentalPct.toFixed(2)}% (
+                                {fftCursorMeasurement.cursor1.diffFromFundamentalDb.toFixed(1)} dB)
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Snap Mode Selector & Chart Click Target Controls */}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <select
+                              data-testid="power-fft-cursor-snap-filter"
+                              aria-label="Harmonic cursor snap mode"
+                              value={fftCursorSnapFilter}
+                              onChange={(e) => {
+                                const nextFilter = e.target.value as FftHarmonicCursorSnapFilter;
+                                setFftCursorSnapFilter(nextFilter);
+                                const s1 = snapToNearestIntegerHarmonic(chartSpectrumData, {
+                                  targetOrder: fftCursor1Order,
+                                  snapFilter: nextFilter,
+                                });
+                                if (s1) setFftCursor1Order(s1.order);
+                                const s2 = snapToNearestIntegerHarmonic(chartSpectrumData, {
+                                  targetOrder: fftCursor2Order,
+                                  snapFilter: nextFilter,
+                                });
+                                if (s2) setFftCursor2Order(s2.order);
+                              }}
+                              className="bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[10.5px] font-sans text-[var(--fs-text-2)] cursor-pointer focus:outline-none focus:border-[#38BDF8]"
+                            >
+                              <option value="all">Snap: All Integer Harmonics (k·f1)</option>
+                              <option value="odd">Snap: Odd Harmonics ((2k−1)·f1)</option>
+                              <option value="even">Snap: Even Harmonics (2k·f1)</option>
+                            </select>
+
+                            <div className="inline-flex items-center p-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] text-[10px] font-sans">
+                              <button
+                                type="button"
+                                data-testid="power-fft-cursor-target-c1"
+                                onClick={() => setActiveClickTargetCursor('c1')}
+                                className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                                  activeClickTargetCursor === 'c1'
+                                    ? 'bg-[#0284C7]/20 text-[#38BDF8] font-semibold'
+                                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                                }`}
+                              >
+                                Click→C1
+                              </button>
+                              <button
+                                type="button"
+                                data-testid="power-fft-cursor-target-c2"
+                                onClick={() => setActiveClickTargetCursor('c2')}
+                                className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                                  activeClickTargetCursor === 'c2'
+                                    ? 'bg-[#9333EA]/20 text-[#C084FC] font-semibold'
+                                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                                }`}
+                              >
+                                Click→C2
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              data-testid="power-fft-cursor-c2-toggle"
+                              aria-pressed={enableFftCursor2}
+                              onClick={() => setEnableFftCursor2((v) => !v)}
+                              className={`px-2 py-0.5 rounded border text-[10.5px] font-sans font-medium cursor-pointer transition-colors ${
+                                enableFftCursor2
+                                  ? 'bg-[#9333EA]/15 border-[#9333EA]/50 text-[#C084FC]'
+                                  : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)]'
+                              }`}
+                            >
+                              {enableFftCursor2 ? 'Cursor C2: On' : 'Cursor C2: Off'}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Secondary Harmonic Cursor C2 (Auto-Snapped to k2·f1) + Relative Magnitude Difference Δ(C2 vs C1) */}
+                        {enableFftCursor2 &&
+                          fftCursorMeasurement.cursor2 &&
+                          fftCursorMeasurement.delta && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--fs-border)]">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#9333EA]/15 border border-[#9333EA]/45 text-[#C084FC] font-sans font-semibold text-[10.5px]">
+                                  <Crosshair className="w-3 h-3 shrink-0" />
+                                  <span>Cursor C2</span>
+                                </span>
+
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    data-testid="power-fft-cursor-c2-prev"
+                                    aria-label="Step Cursor C2 to previous integer harmonic"
+                                    onClick={() =>
+                                      setFftCursor2Order((ord) =>
+                                        stepHarmonicCursorOrder(
+                                          chartSpectrumData,
+                                          ord,
+                                          -1,
+                                          fftCursorSnapFilter
+                                        )
+                                      )
+                                    }
+                                    className="px-1.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] text-[10px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                                  >
+                                    ◀
+                                  </button>
+
+                                  <select
+                                    data-testid="power-fft-cursor-c2-select"
+                                    aria-label="FFT harmonic cursor C2 order"
+                                    value={fftCursorMeasurement.cursor2.order}
+                                    onChange={(e) => setFftCursor2Order(Number(e.target.value))}
+                                    className="bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[11px] text-[var(--fs-text-1)] font-semibold cursor-pointer focus:outline-none focus:border-[#C084FC]"
+                                  >
+                                    {chartSpectrumData
+                                      .filter((pt) =>
+                                        fftCursorSnapFilter === 'odd'
+                                          ? pt.order % 2 === 1
+                                          : fftCursorSnapFilter === 'even'
+                                            ? pt.order === 1 || pt.order % 2 === 0
+                                            : true
+                                      )
+                                      .map((pt) => (
+                                        <option key={`c2-opt-${pt.order}`} value={pt.order}>
+                                          H{pt.order} ({pt.order}×f1 = {formatFrequencyCompact(pt.order * fftCursorMeasurement.fundamentalHz)})
+                                        </option>
+                                      ))}
+                                  </select>
+
+                                  <button
+                                    type="button"
+                                    data-testid="power-fft-cursor-c2-next"
+                                    aria-label="Step Cursor C2 to next integer harmonic"
+                                    onClick={() =>
+                                      setFftCursor2Order((ord) =>
+                                        stepHarmonicCursorOrder(
+                                          chartSpectrumData,
+                                          ord,
+                                          1,
+                                          fftCursorSnapFilter
+                                        )
+                                      )
+                                    }
+                                    className="px-1.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] text-[10px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                                  >
+                                    ▶
+                                  </button>
+                                </div>
+
+                                <label
+                                  className="inline-flex items-center gap-1.5 text-[var(--fs-text-2)]"
+                                  title="Drag continuous frequency (Hz) — automatically snaps to nearest integer harmonic k·f1"
+                                >
+                                  <input
+                                    type="range"
+                                    data-testid="power-fft-cursor-c2-slider"
+                                    aria-label="FFT cursor C2 frequency snap slider"
+                                    min={chartSpectrumData[0]?.freqHz ?? fftCursorMeasurement.fundamentalHz}
+                                    max={
+                                      chartSpectrumData[chartSpectrumData.length - 1]?.freqHz ??
+                                      50 * fftCursorMeasurement.fundamentalHz
+                                    }
+                                    step={1}
+                                    value={fftCursorMeasurement.cursor2.freqHz}
+                                    onChange={(e) => {
+                                      const snapped = snapToNearestIntegerHarmonic(chartSpectrumData, {
+                                        targetFreqHz: Number(e.target.value),
+                                        fundamentalHz: fftCursorMeasurement.fundamentalHz,
+                                        snapFilter: fftCursorSnapFilter,
+                                      });
+                                      if (snapped) setFftCursor2Order(snapped.order);
+                                    }}
+                                    className="w-20 accent-[#C084FC] cursor-pointer"
+                                  />
+                                </label>
+
+                                <div
+                                  data-testid="power-fft-cursor-c2-readout"
+                                  className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border-strong)]"
+                                >
+                                  <span
+                                    data-testid="power-fft-cursor-c2-freq"
+                                    className="font-semibold text-[#C084FC]"
+                                  >
+                                    f(H{fftCursorMeasurement.cursor2.order}) ={' '}
+                                    {fftCursorMeasurement.cursor2.freqHz.toFixed(2)} Hz (
+                                    {fftCursorMeasurement.cursor2.multipleLabel})
+                                  </span>
+                                  <span aria-hidden="true" className="text-[var(--fs-text-4)]">·</span>
+                                  <span
+                                    data-testid="power-fft-cursor-c2-magnitude"
+                                    className="font-bold text-[var(--fs-text-1)]"
+                                  >
+                                    {fftCursorMeasurement.cursor2.magnitudePct.toFixed(2)}% (
+                                    {fftCursorMeasurement.cursor2.magnitudeRms.toFixed(2)}{' '}
+                                    {fftCursorMeasurement.unit},{' '}
+                                    {fftCursorMeasurement.cursor2.magnitudeDb.toFixed(1)} dBc)
+                                  </span>
+                                </div>
+                              </div>
+
+                              {/* Relative Magnitude Difference & Frequency Delta Readout Δ(C2 − C1) */}
+                              <div
+                                data-testid="power-fft-cursor-delta-readout"
+                                className="inline-flex flex-wrap items-center gap-2 px-2.5 py-0.5 rounded bg-[var(--fs-surface)] border border-[#9333EA]/45 text-[var(--fs-text-2)]"
+                              >
+                                <span className="font-sans font-semibold text-[#C084FC]">
+                                  Δ(C2 vs C1):
+                                </span>
+                                <span data-testid="power-fft-cursor-delta-freq">
+                                  Δf = {fftCursorMeasurement.delta.deltaFreqHz >= 0 ? '+' : ''}
+                                  {fftCursorMeasurement.delta.deltaFreqHz.toFixed(2)} Hz (
+                                  {fftCursorMeasurement.cursor2.order}/
+                                  {fftCursorMeasurement.cursor1.order} ={' '}
+                                  {fftCursorMeasurement.delta.freqRatio.toFixed(2)}×)
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span
+                                  data-testid="power-fft-cursor-delta-mag"
+                                  className="font-semibold text-[var(--fs-text-1)]"
+                                >
+                                  ΔMag = {fftCursorMeasurement.delta.deltaDb >= 0 ? '+' : ''}
+                                  {fftCursorMeasurement.delta.deltaDb.toFixed(2)} dB (
+                                  {fftCursorMeasurement.delta.deltaPctPoints >= 0 ? '+' : ''}
+                                  {fftCursorMeasurement.delta.deltaPctPoints.toFixed(2)}% fund ·{' '}
+                                  {fftCursorMeasurement.delta.deltaRms >= 0 ? '+' : ''}
+                                  {fftCursorMeasurement.delta.deltaRms.toFixed(2)}{' '}
+                                  {fftCursorMeasurement.unit})
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="text-[10.5px] text-[var(--fs-text-3)]">
+                                  Rel:{' '}
+                                  {fftCursorMeasurement.delta.relativeDiffPctOfC1 >= 0 ? '+' : ''}
+                                  {fftCursorMeasurement.delta.relativeDiffPctOfC1.toFixed(1)}% of C1 (
+                                  {fftCursorMeasurement.delta.magnitudeRatioC2ToC1.toFixed(3)}×)
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                        {/* Per-Harmonic Snapped Exact Frequency & Relative Magnitude Difference Strip */}
+                        <div
+                          data-testid="power-fft-harmonic-diff-strip"
+                          className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-[var(--fs-border)]"
+                        >
+                          <span className="font-sans text-[10.5px] font-semibold text-[var(--fs-text-3)] mr-0.5 whitespace-nowrap">
+                            Per-Harmonic Δ vs C1 (H{fftCursorMeasurement.cursor1.order} @{' '}
+                            {fftCursorMeasurement.cursor1.freqHz.toFixed(0)} Hz):
+                          </span>
+                          {fftCursorMeasurement.harmonicRows
+                            .filter((r) =>
+                              fftCursorSnapFilter === 'odd'
+                                ? r.order % 2 === 1
+                                : fftCursorSnapFilter === 'even'
+                                  ? r.order === 1 || r.order % 2 === 0
+                                  : true
+                            )
+                            .slice(0, 10)
+                            .map((row) => {
+                              const isC1 = fftCursorMeasurement.cursor1?.order === row.order;
+                              const isC2 =
+                                enableFftCursor2 &&
+                                fftCursorMeasurement.cursor2?.order === row.order;
+                              return (
+                                <button
+                                  key={`harm-diff-chip-${row.order}`}
+                                  type="button"
+                                  data-testid={`power-fft-cursor-harmonic-chip-${row.order}`}
+                                  onClick={() => {
+                                    if (activeClickTargetCursor === 'c1') {
+                                      setFftCursor1Order(row.order);
+                                    } else {
+                                      setEnableFftCursor2(true);
+                                      setFftCursor2Order(row.order);
+                                    }
+                                    setSelectedOrder(row.order);
+                                  }}
+                                  title={`H${row.order} (${row.multipleLabel}) · Exact Frequency: ${row.freqHz.toFixed(2)} Hz · Magnitude: ${row.magnitudePct.toFixed(2)}% (${row.magnitudeRms.toFixed(2)} ${fftCursorMeasurement.unit}, ${row.magnitudeDb.toFixed(1)} dBc) · Relative to C1: ${row.deltaVsC1Db >= 0 ? '+' : ''}${row.deltaVsC1Db.toFixed(2)} dB (${row.deltaVsC1PctPoints >= 0 ? '+' : ''}${row.deltaVsC1PctPoints.toFixed(2)}% fund)`}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                                    isC1
+                                      ? 'bg-[#0284C7]/18 border-[#38BDF8] text-[#38BDF8] font-semibold'
+                                      : isC2
+                                        ? 'bg-[#9333EA]/18 border-[#C084FC] text-[#C084FC] font-semibold'
+                                        : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:border-[var(--fs-border-strong)] hover:text-[var(--fs-text-1)]'
+                                  }`}
+                                >
+                                  <span className="font-semibold">
+                                    {isC1 ? '[C1] ' : isC2 ? '[C2] ' : ''}H{row.order}
+                                  </span>
+                                  <span className="text-[var(--fs-text-3)]">
+                                    ({row.freqHz.toFixed(0)}Hz)
+                                  </span>
+                                  <span className="text-[var(--fs-text-1)]">
+                                    {row.magnitudePct.toFixed(row.magnitudePct >= 10 ? 1 : 2)}%
+                                  </span>
+                                  <span
+                                    className={
+                                      isC1
+                                        ? 'text-[#38BDF8]'
+                                        : row.deltaVsC1Db < 0
+                                          ? 'text-[var(--fs-ok-text)]'
+                                          : 'text-[var(--fs-warn-text)]'
+                                    }
+                                  >
+                                    {isC1
+                                      ? '0.0dB'
+                                      : `${row.deltaVsC1Db >= 0 ? '+' : ''}${row.deltaVsC1Db.toFixed(1)}dB`}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                        </div>
+                      </div>
+                    )}
+
+                  {/* Real-Time Identified Frequency Peaks & Peak-Based THD Display */}
+                  {chartView === 'spectrum' && detectedPeaks.length > 0 && (
+                    <div
+                      data-testid="power-primary-secondary-peaks"
+                      className="px-3.5 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        {showPeakMarkers && primaryPeak && (
+                          <button
+                            type="button"
+                            data-testid="power-primary-peak-readout"
+                            onClick={() =>
+                              setSelectedOrder((prev) =>
+                                prev === primaryPeak.order ? null : primaryPeak.order
+                              )
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                              selectedOrder === primaryPeak.order
+                                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-text-1)] font-semibold'
+                                : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-1)] hover:border-[var(--fs-border-strong)]'
+                            }`}
+                          >
+                            <span className="w-2 h-2 rounded-full bg-[#EF4444] shrink-0" />
+                            <span className="font-sans font-semibold text-[#EF4444]">
+                              Primary (1°)
+                            </span>
+                            <span className="text-[var(--fs-accent-text)]">
+                              H{primaryPeak.order}
+                            </span>
+                            <span className="font-semibold">{primaryPeak.freqLabel}</span>
+                            <span className="text-[var(--fs-text-3)]">
+                              {primaryPeak.valueText}
+                            </span>
+                          </button>
+                        )}
+                        {showPeakMarkers && secondaryPeak && (
+                          <button
+                            type="button"
+                            data-testid="power-secondary-peak-readout"
+                            onClick={() =>
+                              setSelectedOrder((prev) =>
+                                prev === secondaryPeak.order ? null : secondaryPeak.order
+                              )
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border transition-colors cursor-pointer whitespace-nowrap ${
+                              selectedOrder === secondaryPeak.order
+                                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-text-1)] font-semibold'
+                                : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-1)] hover:border-[var(--fs-border-strong)]'
+                            }`}
+                          >
+                            <span className="w-2 h-2 rounded-full bg-[#EA580C] shrink-0" />
+                            <span className="font-sans font-semibold text-[#EA580C]">
+                              Secondary (2°)
+                            </span>
+                            <span className="text-[var(--fs-accent-text)]">
+                              H{secondaryPeak.order}
+                            </span>
+                            <span className="font-semibold">{secondaryPeak.freqLabel}</span>
+                            <span className="text-[var(--fs-text-3)]">
+                              {secondaryPeak.valueText}
+                              {primaryPeak
+                                ? ` (${(secondaryPeak.magnitudeDb - primaryPeak.magnitudeDb).toFixed(1)} dBc)`
+                                : ''}
+                            </span>
+                          </button>
+                        )}
+                        {showPeakMarkers && primaryPeak && secondaryPeak && (
+                          <span className="text-[10.5px] text-[var(--fs-text-3)] whitespace-nowrap">
+                            Δf = {formatFrequencyCompact(Math.abs(secondaryPeak.freqHz - primaryPeak.freqHz))}
+                          </span>
+                        )}
+                      </div>
+
+                      <div
+                        data-testid="power-peak-thd-display"
+                        title={`Peak-Based THD-F = √(Σ ${peakThd.harmonicPeaks.map((p) => `H${p.order}`).join(', ') || '0'}²) / ${peakThd.usingTrueFundamentalRef ? 'H1' : `H${peakThd.primaryPeak?.order ?? 1}`} × 100% · Harmonic Peaks RMS: ${peakThd.harmonicPeaksRms.toFixed(2)} ${peakThd.unit} · Ref: ${peakThd.fundamentalRms.toFixed(2)} ${peakThd.unit}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] whitespace-nowrap"
+                      >
+                        <span className="font-sans text-[10.5px] font-medium text-[var(--fs-text-3)]">
+                          Peak THD:
+                        </span>
+                        <span
+                          data-testid="power-peak-thd-value"
+                          className={`font-bold ${
+                            traceTarget === 'vOut' && report.topologyKind !== 'diode_rectifier'
+                              ? peakThd.thdPct > 5
+                                ? 'text-[var(--fs-err-text)]'
+                                : 'text-[var(--fs-ok-text)]'
+                              : 'text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          {peakThd.thdPct.toFixed(2)}%
+                        </span>
+                        <span className="text-[10px] text-[var(--fs-text-3)]">
+                          ({peakThd.harmonicPeaks.length} harm. {peakThd.harmonicPeaks.length === 1 ? 'peak' : 'peaks'} · THD-R {peakThd.thdRPct.toFixed(2)}%)
+                        </span>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Chart Stage */}
                   <div
                     data-testid="power-recharts-container"
-                    className="h-[320px] xl:h-[360px] w-full px-2 pt-3 pb-2"
+                    className={
+                      chartView === 'spectrogram'
+                        ? 'w-full px-3 pt-2.5 pb-3 space-y-2.5'
+                        : 'h-[320px] xl:h-[360px] w-full px-2 pt-3 pb-2'
+                    }
                   >
-                    {chartView === 'spectrum' ? (
+                    {chartView === 'spectrogram' ? (
+                      <div data-testid="power-spectrogram-stage" className="space-y-2.5">
+                        {/* Main 2D Time-Frequency Spectrogram or 3D Isometric Waterfall Plot */}
+                        <div className="rounded-md border border-[var(--fs-border-strong)] bg-[#0B1120] p-2">
+                          {(() => {
+                            const frames = spectrogram.frames;
+                            const orders = spectrogram.orders;
+                            const nF = Math.max(1, frames.length);
+                            const nO = Math.max(1, orders.length);
+                            const c1FrameIdx = cursorMeasurement.timeFrameIndex;
+                            const c1FreqIdx = cursorMeasurement.freqIndex;
+                            const c2 = cursorMeasurement.deltaReadout;
+
+                            const getBinNorm01 = (fIdx: number, oIdx: number): number => {
+                              const frame = frames[fIdx];
+                              if (!frame) return 0;
+                              if (spectrumUnit === 'db') {
+                                const db = frame.magnitudesDb[oIdx] ?? DB_FLOOR;
+                                return Math.max(0, Math.min(1, (db - DB_FLOOR) / Math.max(1, -DB_FLOOR)));
+                              }
+                              if (spectrumUnit === 'rms') {
+                                const rms = frame.magnitudesRms[oIdx] ?? 0;
+                                return Math.max(
+                                  0,
+                                  Math.min(1, Math.pow(rms / Math.max(1e-6, spectrogram.maxMagnitudeRms), 0.55))
+                                );
+                              }
+                              const pct = frame.magnitudesPct[oIdx] ?? 0;
+                              return Math.max(
+                                0,
+                                Math.min(1, Math.pow(pct / Math.max(1e-6, spectrogram.maxMagnitudePct), 0.55))
+                              );
+                            };
+
+                            if (spectrogramMode === 'waterfall') {
+                              // 3D Isometric Waterfall Plot (Frequency on X, Magnitude on Z, Time on diagonal Y/X depth)
+                              const svgW = 860;
+                              const svgH = 260;
+                              const baseLeft = 58;
+                              const baseBottom = 216;
+                              const freqSpanW = 590;
+                              const depthSpanX = 165;
+                              const depthSpanY = 108;
+                              const maxBarZ = 76;
+
+                              const getWaterfallPt = (fIdx: number, oIdx: number, zNorm: number) => {
+                                const uFreq = nO > 1 ? oIdx / (nO - 1) : 0;
+                                const uTime = nF > 1 ? fIdx / (nF - 1) : 0;
+                                const x = baseLeft + uFreq * freqSpanW + uTime * depthSpanX;
+                                const y = baseBottom - uTime * depthSpanY - zNorm * maxBarZ;
+                                return { x, y };
+                              };
+
+                              return (
+                                <svg
+                                  data-testid="power-spectrogram-svg"
+                                  data-mode="waterfall"
+                                  viewBox={`0 0 ${svgW} ${svgH}`}
+                                  className="w-full h-[235px] xl:h-[260px] select-none"
+                                >
+                                  {/* Isometric Floor Grid */}
+                                  {[0, 0.25, 0.5, 0.75, 1].map((uT, idx) => {
+                                    const x0 = baseLeft + uT * depthSpanX;
+                                    const y0 = baseBottom - uT * depthSpanY;
+                                    const tLabelMs =
+                                      frames[Math.min(nF - 1, Math.round(uT * (nF - 1)))]?.tCenterMs ?? 0;
+                                    return (
+                                      <g key={`wf-grid-t-${idx}`}>
+                                        <line
+                                          x1={x0}
+                                          y1={y0}
+                                          x2={x0 + freqSpanW}
+                                          y2={y0}
+                                          stroke="#1E293B"
+                                          strokeWidth={1}
+                                          strokeDasharray="3 3"
+                                        />
+                                        <text
+                                          x={x0 + freqSpanW + 8}
+                                          y={y0 + 3}
+                                          fill="#94A3B8"
+                                          fontSize={9.5}
+                                          fontFamily="IBM Plex Mono, monospace"
+                                        >
+                                          {tLabelMs.toFixed(0)}ms
+                                        </text>
+                                      </g>
+                                    );
+                                  })}
+
+                                  {/* Back-to-Front Waterfall Time Ridges */}
+                                  {frames
+                                    .slice()
+                                    .map((frame, fIdx) => ({ frame, fIdx }))
+                                    .reverse()
+                                    .map(({ frame, fIdx }) => {
+                                      const isC1Slice = fIdx === c1FrameIdx;
+                                      const isC2Slice = enableDeltaCursor && c2?.timeFrameIndex2 === fIdx;
+                                      const baseStart = getWaterfallPt(fIdx, 0, 0);
+                                      const baseEnd = getWaterfallPt(fIdx, nO - 1, 0);
+                                      const ridgePts = orders.map((_, oIdx) => {
+                                        const zNorm = getBinNorm01(fIdx, oIdx);
+                                        return getWaterfallPt(fIdx, oIdx, zNorm);
+                                      });
+                                      const polyPoints = [
+                                        `${baseStart.x.toFixed(1)},${baseStart.y.toFixed(1)}`,
+                                        ...ridgePts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`),
+                                        `${baseEnd.x.toFixed(1)},${baseEnd.y.toFixed(1)}`,
+                                      ].join(' ');
+                                      const linePoints = ridgePts
+                                        .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+                                        .join(' ');
+                                      return (
+                                        <g
+                                          key={`wf-ridge-${frame.frameIndex}`}
+                                          data-testid={
+                                            isC1Slice ? 'spectrogram-waterfall-active-ridge' : 'spectrogram-waterfall-ridge'
+                                          }
+                                          onClick={() => setCursorTimeIdx(fIdx)}
+                                          className="cursor-pointer"
+                                        >
+                                          <polygon
+                                            points={polyPoints}
+                                            fill={
+                                              isC1Slice
+                                                ? 'rgba(56, 189, 248, 0.26)'
+                                                : isC2Slice
+                                                  ? 'rgba(245, 158, 11, 0.22)'
+                                                  : 'rgba(15, 23, 42, 0.72)'
+                                            }
+                                          />
+                                          <polyline
+                                            points={linePoints}
+                                            fill="none"
+                                            stroke={
+                                              isC1Slice
+                                                ? '#38BDF8'
+                                                : isC2Slice
+                                                  ? '#F59E0B'
+                                                  : spectrogramHeatColor(
+                                                      Math.min(1, frame.frameThdPct / 12 + 0.28)
+                                                    )
+                                            }
+                                            strokeWidth={isC1Slice ? 2.4 : isC2Slice ? 1.8 : 1.15}
+                                          />
+                                        </g>
+                                      );
+                                    })}
+
+                                  {/* Frequency Cursor F1 Trajectory Ribbon across Time */}
+                                  {(() => {
+                                    const f1TrackPts = frames.map((_, fIdx) =>
+                                      getWaterfallPt(fIdx, c1FreqIdx, getBinNorm01(fIdx, c1FreqIdx))
+                                    );
+                                    const f1Polyline = f1TrackPts
+                                      .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+                                      .join(' ');
+                                    const c1Pt = getWaterfallPt(
+                                      c1FrameIdx,
+                                      c1FreqIdx,
+                                      getBinNorm01(c1FrameIdx, c1FreqIdx)
+                                    );
+                                    const c1Floor = getWaterfallPt(c1FrameIdx, c1FreqIdx, 0);
+                                    return (
+                                      <g>
+                                        <polyline
+                                          data-testid="spectrogram-freq-cursor-line"
+                                          points={f1Polyline}
+                                          fill="none"
+                                          stroke="#F43F5E"
+                                          strokeWidth={2.2}
+                                          strokeDasharray="4 2"
+                                        />
+                                        <line
+                                          data-testid="spectrogram-time-cursor-line"
+                                          x1={c1Floor.x}
+                                          y1={c1Floor.y}
+                                          x2={c1Pt.x}
+                                          y2={c1Pt.y - 12}
+                                          stroke="#38BDF8"
+                                          strokeWidth={2}
+                                        />
+                                        <circle
+                                          data-testid="spectrogram-cursor-crosshair"
+                                          cx={c1Pt.x}
+                                          cy={c1Pt.y}
+                                          r={5.5}
+                                          fill="#F43F5E"
+                                          stroke="#FFFFFF"
+                                          strokeWidth={1.75}
+                                        />
+                                        <text
+                                          x={Math.min(svgW - 155, c1Pt.x + 8)}
+                                          y={Math.max(18, c1Pt.y - 8)}
+                                          fill="#F8FAFC"
+                                          fontSize={10}
+                                          fontWeight={700}
+                                          fontFamily="IBM Plex Mono, monospace"
+                                        >
+                                          C1: H{cursorMeasurement.order} @ {cursorMeasurement.tMs.toFixed(1)}ms ({cursorMeasurement.magnitudePct.toFixed(2)}%)
+                                        </text>
+                                      </g>
+                                    );
+                                  })()}
+
+                                  {/* Frequency Axis Labels along Front Edge */}
+                                  {orders.map((ord, oIdx) => {
+                                    if (oIdx % Math.max(1, Math.floor(nO / 10)) !== 0 && oIdx !== c1FreqIdx) {
+                                      return null;
+                                    }
+                                    const pt = getWaterfallPt(0, oIdx, 0);
+                                    const isF1 = oIdx === c1FreqIdx;
+                                    return (
+                                      <g
+                                        key={`wf-xlab-${ord}`}
+                                        onClick={() => setCursorOrder(ord)}
+                                        className="cursor-pointer"
+                                      >
+                                        <text
+                                          x={pt.x}
+                                          y={baseBottom + 16}
+                                          textAnchor="middle"
+                                          fill={isF1 ? '#F43F5E' : '#94A3B8'}
+                                          fontSize={isF1 ? 10.5 : 9.5}
+                                          fontWeight={isF1 ? 700 : 400}
+                                          fontFamily="IBM Plex Mono, monospace"
+                                        >
+                                          H{ord}
+                                        </text>
+                                      </g>
+                                    );
+                                  })}
+
+                                  <text
+                                    x={baseLeft + freqSpanW / 2}
+                                    y={svgH - 6}
+                                    textAnchor="middle"
+                                    fill="#64748B"
+                                    fontSize={10}
+                                    fontFamily="IBM Plex Mono, monospace"
+                                  >
+                                    3D Waterfall STFT · Harmonic Order (Click ridge for T1, harmonic label for F1)
+                                  </text>
+                                </svg>
+                              );
+                            }
+
+                            // 2D Time-Frequency Spectrogram Heatmap (Time on X, Harmonic Frequency on Y, Color = Magnitude)
+                            const svgW = 860;
+                            const svgH = 250;
+                            const padL = 64;
+                            const padR = 26;
+                            const padT = 22;
+                            const padB = 34;
+                            const plotW = svgW - padL - padR;
+                            const plotH = svgH - padT - padB;
+                            const cellW = plotW / nF;
+                            const cellH = plotH / nO;
+
+                            const c1X = padL + (c1FrameIdx + 0.5) * cellW;
+                            // Y axis: lowest order at bottom, highest order at top
+                            const orderToRowY = (oIdx: number) => padT + (nO - 1 - oIdx) * cellH;
+                            const c1Y = orderToRowY(c1FreqIdx) + cellH * 0.5;
+
+                            return (
+                              <svg
+                                data-testid="power-spectrogram-svg"
+                                data-mode="heatmap"
+                                viewBox={`0 0 ${svgW} ${svgH}`}
+                                className="w-full h-[230px] xl:h-[250px] select-none"
+                              >
+                                {/* Spectrogram Heatmap Matrix Cells */}
+                                {frames.map((frame, fIdx) =>
+                                  orders.map((ord, oIdx) => {
+                                    const norm01 = getBinNorm01(fIdx, oIdx);
+                                    const x = padL + fIdx * cellW;
+                                    const y = orderToRowY(oIdx);
+                                    return (
+                                      <rect
+                                        key={`cell-${fIdx}-${ord}`}
+                                        data-testid={
+                                          fIdx === c1FrameIdx && oIdx === c1FreqIdx
+                                            ? 'spectrogram-active-cell'
+                                            : undefined
+                                        }
+                                        x={x}
+                                        y={y}
+                                        width={Math.max(1, cellW + 0.4)}
+                                        height={Math.max(1, cellH + 0.4)}
+                                        fill={spectrogramHeatColor(norm01)}
+                                        onClick={() => {
+                                          setCursorTimeIdx(fIdx);
+                                          setCursorOrder(ord);
+                                        }}
+                                        className="cursor-crosshair"
+                                      >
+                                        <title>
+                                          {`t=${frame.tCenterMs.toFixed(1)}ms · H${ord} (${spectrogram.frequenciesHz[oIdx]}Hz) · ${(frame.magnitudesPct[oIdx] ?? 0).toFixed(2)}% (${(frame.magnitudesRms[oIdx] ?? 0).toFixed(2)} ${spectrogram.unit}, ${(frame.magnitudesDb[oIdx] ?? DB_FLOOR).toFixed(1)} dBc)`}
+                                        </title>
+                                      </rect>
+                                    );
+                                  })
+                                )}
+
+                                {/* Auto-Detected Transient Harmonic Event Marker */}
+                                {spectrogram.transientEvent &&
+                                  (() => {
+                                    const tEvt = spectrogram.transientEvent;
+                                    const evtOIdx = orders.indexOf(tEvt.order);
+                                    if (evtOIdx < 0) return null;
+                                    const ex = padL + (tEvt.frameIndex + 0.5) * cellW;
+                                    const ey = orderToRowY(evtOIdx) + cellH * 0.5;
+                                    return (
+                                      <g data-testid="spectrogram-transient-marker">
+                                        <circle
+                                          cx={ex}
+                                          cy={ey}
+                                          r={7.5}
+                                          fill="none"
+                                          stroke="#FACC15"
+                                          strokeWidth={1.6}
+                                          strokeDasharray="2 2"
+                                        />
+                                      </g>
+                                    );
+                                  })()}
+
+                                {/* Secondary Reference Cursor C2 (T2 × F2) */}
+                                {enableDeltaCursor &&
+                                  c2 &&
+                                  (() => {
+                                    const c2FreqIdx = Math.max(0, orders.indexOf(c2.order2));
+                                    const c2X = padL + (c2.timeFrameIndex2 + 0.5) * cellW;
+                                    const c2Y = orderToRowY(c2FreqIdx) + cellH * 0.5;
+                                    return (
+                                      <g data-testid="spectrogram-c2-crosshair">
+                                        <line
+                                          x1={c2X}
+                                          y1={padT}
+                                          x2={c2X}
+                                          y2={padT + plotH}
+                                          stroke="#F59E0B"
+                                          strokeWidth={1.4}
+                                          strokeDasharray="3 3"
+                                        />
+                                        <line
+                                          x1={padL}
+                                          y1={c2Y}
+                                          x2={padL + plotW}
+                                          y2={c2Y}
+                                          stroke="#F59E0B"
+                                          strokeWidth={1.4}
+                                          strokeDasharray="3 3"
+                                        />
+                                        <circle
+                                          cx={c2X}
+                                          cy={c2Y}
+                                          r={4.5}
+                                          fill="#F59E0B"
+                                          stroke="#0B1120"
+                                          strokeWidth={1.5}
+                                        />
+                                        <text
+                                          x={Math.min(padL + plotW - 72, c2X + 6)}
+                                          y={Math.min(padT + plotH - 6, c2Y + 12)}
+                                          fill="#FBBF24"
+                                          fontSize={9.5}
+                                          fontWeight={700}
+                                          fontFamily="IBM Plex Mono, monospace"
+                                        >
+                                          C2 ({c2.t2Ms.toFixed(0)}ms, H{c2.order2})
+                                        </text>
+                                      </g>
+                                    );
+                                  })()}
+
+                                {/* Primary Interactive Time Cursor T1 (Vertical Line) */}
+                                <line
+                                  data-testid="spectrogram-time-cursor-line"
+                                  x1={c1X}
+                                  y1={padT}
+                                  x2={c1X}
+                                  y2={padT + plotH}
+                                  stroke="#38BDF8"
+                                  strokeWidth={2}
+                                />
+
+                                {/* Primary Interactive Frequency Cursor F1 (Horizontal Line) */}
+                                <line
+                                  data-testid="spectrogram-freq-cursor-line"
+                                  x1={padL}
+                                  y1={c1Y}
+                                  x2={padL + plotW}
+                                  y2={c1Y}
+                                  stroke="#F43F5E"
+                                  strokeWidth={2}
+                                />
+
+                                {/* Primary Cursor Intersection Crosshair Beacon C1 */}
+                                <g data-testid="spectrogram-cursor-crosshair">
+                                  <circle
+                                    cx={c1X}
+                                    cy={c1Y}
+                                    r={6}
+                                    fill="none"
+                                    stroke="#FFFFFF"
+                                    strokeWidth={2}
+                                  />
+                                  <circle cx={c1X} cy={c1Y} r={3} fill="#38BDF8" />
+                                  <rect
+                                    x={Math.min(padL + plotW - 195, Math.max(padL + 4, c1X + 8))}
+                                    y={Math.max(padT + 2, c1Y - 18)}
+                                    width={188}
+                                    height={16}
+                                    rx={3}
+                                    fill="rgba(15, 23, 42, 0.9)"
+                                    stroke="#38BDF8"
+                                    strokeWidth={1}
+                                  />
+                                  <text
+                                    x={Math.min(padL + plotW - 189, Math.max(padL + 10, c1X + 14))}
+                                    y={Math.max(padT + 13, c1Y - 7)}
+                                    fill="#F8FAFC"
+                                    fontSize={9.5}
+                                    fontWeight={700}
+                                    fontFamily="IBM Plex Mono, monospace"
+                                  >
+                                    C1: {cursorMeasurement.tMs.toFixed(1)}ms · H{cursorMeasurement.order} · {cursorMeasurement.magnitudePct.toFixed(2)}%
+                                  </text>
+                                </g>
+
+                                {/* Y-Axis Harmonic Order & Frequency Labels */}
+                                {orders.map((ord, oIdx) => {
+                                  const step = Math.max(1, Math.floor(nO / 7));
+                                  const isF1 = oIdx === c1FreqIdx;
+                                  if (oIdx % step !== 0 && !isF1 && oIdx !== nO - 1) return null;
+                                  const y = orderToRowY(oIdx) + cellH * 0.5;
+                                  return (
+                                    <text
+                                      key={`hm-ylab-${ord}`}
+                                      x={padL - 6}
+                                      y={y + 3}
+                                      textAnchor="end"
+                                      fill={isF1 ? '#F43F5E' : '#94A3B8'}
+                                      fontSize={isF1 ? 10 : 9}
+                                      fontWeight={isF1 ? 700 : 400}
+                                      fontFamily="IBM Plex Mono, monospace"
+                                    >
+                                      H{ord} ({spectrogram.frequenciesHz[oIdx]}Hz)
+                                    </text>
+                                  );
+                                })}
+
+                                {/* X-Axis Time Frame Labels */}
+                                {frames.map((frame, fIdx) => {
+                                  const step = Math.max(1, Math.floor(nF / 8));
+                                  const isT1 = fIdx === c1FrameIdx;
+                                  if (fIdx % step !== 0 && !isT1 && fIdx !== nF - 1) return null;
+                                  const x = padL + (fIdx + 0.5) * cellW;
+                                  return (
+                                    <text
+                                      key={`hm-xlab-${fIdx}`}
+                                      x={x}
+                                      y={padT + plotH + 14}
+                                      textAnchor="middle"
+                                      fill={isT1 ? '#38BDF8' : '#94A3B8'}
+                                      fontSize={isT1 ? 10 : 9}
+                                      fontWeight={isT1 ? 700 : 400}
+                                      fontFamily="IBM Plex Mono, monospace"
+                                    >
+                                      {frame.tCenterMs.toFixed(0)}ms
+                                    </text>
+                                  );
+                                })}
+
+                                <text
+                                  x={padL + plotW / 2}
+                                  y={svgH - 4}
+                                  textAnchor="middle"
+                                  fill="#64748B"
+                                  fontSize={9.5}
+                                  fontFamily="IBM Plex Mono, monospace"
+                                >
+                                  STFT Window Center Time (ms) — Click any time-frequency cell to snap T1 &amp; F1 cursors
+                                </text>
+                              </svg>
+                            );
+                          })()}
+                        </div>
+
+                        {/* Synchronized Cursor Cross-Section Sub-Plots: |X(F1, t)| vs Time & |X(f, T1)| Spectrum Slice */}
+                        <div
+                          data-testid="power-spectrogram-cursor-profiles"
+                          className="grid grid-cols-1 lg:grid-cols-2 gap-2.5"
+                        >
+                          {/* Left Cross-Section: Frequency Cursor F1 Magnitude & Frame THD Over Time */}
+                          <div className="rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2">
+                            <div className="flex items-center justify-between gap-2 mb-1 text-[11px] font-mono tabular-nums">
+                              <span className="font-sans font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-[#F43F5E] inline-block" />
+                                <span>
+                                  Freq Cursor F1 Cross-Section: H{cursorMeasurement.order} ({cursorMeasurement.freqLabel}) vs. Time
+                                </span>
+                              </span>
+                              <span className="text-[10.5px] text-[var(--fs-text-3)]">
+                                Peak {cursorMeasurement.freqTemporalStats.peakPct.toFixed(2)}% · Crest{' '}
+                                {cursorMeasurement.freqTemporalStats.transientCrestFactor.toFixed(2)}×
+                              </span>
+                            </div>
+                            {(() => {
+                              const pts = cursorMeasurement.timeProfileAtFreq;
+                              const w = 420;
+                              const h = 112;
+                              const pL = 38;
+                              const pR = 14;
+                              const pT = 12;
+                              const pB = 22;
+                              const pw = w - pL - pR;
+                              const ph = h - pT - pB;
+                              const n = Math.max(1, pts.length);
+                              const getVal = (p: (typeof pts)[number]) =>
+                                spectrumUnit === 'db'
+                                  ? Math.max(0, p.magnitudeDb - DB_FLOOR)
+                                  : spectrumUnit === 'rms'
+                                    ? p.magnitudeRms
+                                    : p.magnitudePct;
+                              const maxV = Math.max(1e-6, ...pts.map(getVal));
+                              const maxThd = Math.max(1e-6, ...pts.map((p) => p.frameThdPct));
+
+                              const poly = pts
+                                .map((p, idx) => {
+                                  const x = pL + (n > 1 ? (idx / (n - 1)) * pw : pw / 2);
+                                  const y = pT + ph - (getVal(p) / maxV) * ph;
+                                  return `${x.toFixed(1)},${y.toFixed(1)}`;
+                                })
+                                .join(' ');
+
+                              const thdPoly = pts
+                                .map((p, idx) => {
+                                  const x = pL + (n > 1 ? (idx / (n - 1)) * pw : pw / 2);
+                                  const y = pT + ph - (p.frameThdPct / maxThd) * ph;
+                                  return `${x.toFixed(1)},${y.toFixed(1)}`;
+                                })
+                                .join(' ');
+
+                              const t1X =
+                                pL +
+                                (n > 1
+                                  ? (cursorMeasurement.timeFrameIndex / (n - 1)) * pw
+                                  : pw / 2);
+                              const activePt = pts[cursorMeasurement.timeFrameIndex] ?? pts[0];
+                              const t1Y = activePt
+                                ? pT + ph - (getVal(activePt) / maxV) * ph
+                                : pT + ph;
+
+                              return (
+                                <svg
+                                  data-testid="power-spectrogram-time-profile-svg"
+                                  viewBox={`0 0 ${w} ${h}`}
+                                  className="w-full h-[108px] select-none"
+                                >
+                                  <line
+                                    x1={pL}
+                                    y1={pT + ph}
+                                    x2={pL + pw}
+                                    y2={pT + ph}
+                                    stroke="var(--fs-border-strong)"
+                                    strokeWidth={1}
+                                  />
+                                  <polyline
+                                    points={thdPoly}
+                                    fill="none"
+                                    stroke="#38BDF8"
+                                    strokeOpacity={0.45}
+                                    strokeWidth={1.3}
+                                    strokeDasharray="3 2"
+                                  />
+                                  <polyline
+                                    points={poly}
+                                    fill="none"
+                                    stroke="#F43F5E"
+                                    strokeWidth={2}
+                                  />
+                                  {enableDeltaCursor && cursorMeasurement.deltaReadout && (
+                                    <line
+                                      x1={
+                                        pL +
+                                        (n > 1
+                                          ? (cursorMeasurement.deltaReadout.timeFrameIndex2 /
+                                              (n - 1)) *
+                                            pw
+                                          : pw / 2)
+                                      }
+                                      y1={pT}
+                                      x2={
+                                        pL +
+                                        (n > 1
+                                          ? (cursorMeasurement.deltaReadout.timeFrameIndex2 /
+                                              (n - 1)) *
+                                            pw
+                                          : pw / 2)
+                                      }
+                                      y2={pT + ph}
+                                      stroke="#F59E0B"
+                                      strokeWidth={1.4}
+                                      strokeDasharray="3 2"
+                                    />
+                                  )}
+                                  <line
+                                    x1={t1X}
+                                    y1={pT}
+                                    x2={t1X}
+                                    y2={pT + ph}
+                                    stroke="#38BDF8"
+                                    strokeWidth={1.6}
+                                  />
+                                  <circle
+                                    cx={t1X}
+                                    cy={t1Y}
+                                    r={4}
+                                    fill="#F43F5E"
+                                    stroke="var(--fs-surface)"
+                                    strokeWidth={1.5}
+                                  />
+                                  {pts.map((p, idx) => (
+                                    <rect
+                                      key={`tp-hit-${p.frameIndex}`}
+                                      x={pL + (idx / n) * pw}
+                                      y={pT}
+                                      width={pw / n + 1}
+                                      height={ph}
+                                      fill="transparent"
+                                      onClick={() => setCursorTimeIdx(idx)}
+                                      className="cursor-pointer"
+                                    />
+                                  ))}
+                                  <text
+                                    x={pL - 4}
+                                    y={pT + 8}
+                                    textAnchor="end"
+                                    fill="var(--fs-text-3)"
+                                    fontSize={8.5}
+                                    fontFamily="IBM Plex Mono, monospace"
+                                  >
+                                    {spectrumUnit === 'pct'
+                                      ? `${maxV.toFixed(1)}%`
+                                      : spectrumUnit === 'db'
+                                        ? `${(maxV + DB_FLOOR).toFixed(0)}dB`
+                                        : `${maxV.toFixed(1)}`}
+                                  </text>
+                                  <text
+                                    x={pL + pw / 2}
+                                    y={h - 4}
+                                    textAnchor="middle"
+                                    fill="var(--fs-text-3)"
+                                    fontSize={9}
+                                    fontFamily="IBM Plex Mono, monospace"
+                                  >
+                                    Time (0–{spectrogram.totalDurationMs.toFixed(0)} ms) · Solid: H{cursorMeasurement.order} · Dashed: Frame THD(t)
+                                  </text>
+                                </svg>
+                              );
+                            })()}
+                          </div>
+
+                          {/* Right Cross-Section: Instantaneous Spectrum Slice at Time Cursor T1 */}
+                          <div className="rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2">
+                            <div className="flex items-center justify-between gap-2 mb-1 text-[11px] font-mono tabular-nums">
+                              <span className="font-sans font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full bg-[#38BDF8] inline-block" />
+                                <span>
+                                  Time Cursor T1 Spectrum Slice @ t = {cursorMeasurement.tMs.toFixed(1)} ms
+                                </span>
+                              </span>
+                              <span className="text-[10.5px] text-[var(--fs-text-3)]">
+                                Frame THD = {cursorMeasurement.frameThdPct.toFixed(2)}%
+                              </span>
+                            </div>
+                            {(() => {
+                              const slice = cursorMeasurement.spectrumSliceAtTime;
+                              const w = 420;
+                              const h = 112;
+                              const pL = 38;
+                              const pR = 14;
+                              const pT = 12;
+                              const pB = 22;
+                              const pw = w - pL - pR;
+                              const ph = h - pT - pB;
+                              const n = Math.max(1, slice.length);
+                              const barStep = pw / n;
+                              const getVal = (p: (typeof slice)[number]) =>
+                                spectrumUnit === 'db'
+                                  ? Math.max(0, p.magnitudeDb - DB_FLOOR)
+                                  : spectrumUnit === 'rms'
+                                    ? p.magnitudeRms
+                                    : p.magnitudePct;
+                              const maxV = Math.max(1e-6, ...slice.map(getVal));
+
+                              return (
+                                <svg
+                                  data-testid="power-spectrogram-freq-slice-svg"
+                                  viewBox={`0 0 ${w} ${h}`}
+                                  className="w-full h-[108px] select-none"
+                                >
+                                  <line
+                                    x1={pL}
+                                    y1={pT + ph}
+                                    x2={pL + pw}
+                                    y2={pT + ph}
+                                    stroke="var(--fs-border-strong)"
+                                    strokeWidth={1}
+                                  />
+                                  {slice.map((bin, idx) => {
+                                    const bh = (getVal(bin) / maxV) * ph;
+                                    const bx = pL + idx * barStep + 1;
+                                    const by = pT + ph - bh;
+                                    const isF1 = bin.order === cursorMeasurement.order;
+                                    return (
+                                      <g
+                                        key={`slice-bin-${bin.order}`}
+                                        onClick={() => setCursorOrder(bin.order)}
+                                        className="cursor-pointer"
+                                      >
+                                        <rect
+                                          x={bx}
+                                          y={by}
+                                          width={Math.max(2, barStep - 2)}
+                                          height={Math.max(1, bh)}
+                                          rx={1}
+                                          fill={isF1 ? '#F43F5E' : '#38BDF8'}
+                                          fillOpacity={isF1 ? 1 : 0.78}
+                                        />
+                                      </g>
+                                    );
+                                  })}
+                                  <text
+                                    x={pL - 4}
+                                    y={pT + 8}
+                                    textAnchor="end"
+                                    fill="var(--fs-text-3)"
+                                    fontSize={8.5}
+                                    fontFamily="IBM Plex Mono, monospace"
+                                  >
+                                    {spectrumUnit === 'pct'
+                                      ? `${maxV.toFixed(1)}%`
+                                      : spectrumUnit === 'db'
+                                        ? `${(maxV + DB_FLOOR).toFixed(0)}dB`
+                                        : `${maxV.toFixed(1)}`}
+                                  </text>
+                                  <text
+                                    x={pL + pw / 2}
+                                    y={h - 4}
+                                    textAnchor="middle"
+                                    fill="var(--fs-text-3)"
+                                    fontSize={9}
+                                    fontFamily="IBM Plex Mono, monospace"
+                                  >
+                                    Harmonic Spectrum |X(f, T1)| — Click any bar to move Frequency Cursor F1
+                                  </text>
+                                </svg>
+                              );
+                            })()}
+                          </div>
+                        </div>
+                      </div>
+                    ) : chartView === 'spectrum' ? (
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart
                           data={chartSpectrumData}
                           margin={{
-                            top: showFundamentalHarmonics ? 44 : showPeakMarkers ? 28 : 12,
-                            right: 24,
+                            top:
+                              showFundamentalHarmonics || highlightMultiplesMode !== 'off'
+                                ? 46
+                                : showPeakMarkers
+                                  ? 34
+                                  : 12,
+                            right: 28,
                             left: 10,
                             bottom: 22,
                           }}
                           onClick={(state) => {
                             const ord = Number(state?.activeLabel);
                             if (Number.isFinite(ord) && ord >= 1) {
+                              if (showFftHarmonicCursors) {
+                                const snapped = snapToNearestIntegerHarmonic(chartSpectrumData, {
+                                  targetOrder: ord,
+                                  fundamentalHz: report.fftSettings.f1Hz,
+                                  snapFilter: fftCursorSnapFilter,
+                                });
+                                const targetOrd = snapped ? snapped.order : ord;
+                                if (activeClickTargetCursor === 'c1') {
+                                  setFftCursor1Order(targetOrd);
+                                } else {
+                                  setEnableFftCursor2(true);
+                                  setFftCursor2Order(targetOrd);
+                                }
+                              }
                               setSelectedOrder((prev) => (prev === ord ? null : ord));
                             }
                           }}
@@ -1799,7 +4169,17 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             }}
                             labelFormatter={(ord) => {
                               const h = Number(ord);
-                              return `Harmonic H${h} (${(h * report.fftSettings.f1Hz).toFixed(0)} Hz)`;
+                              const peakTag =
+                                primaryPeak?.order === h
+                                  ? ' · 1° PRIMARY PEAK'
+                                  : secondaryPeak?.order === h
+                                    ? ' · 2° SECONDARY PEAK'
+                                    : '';
+                              const multipleTag =
+                                highlightMultiplesMode !== 'off' && highlightedOrderSet.has(h)
+                                  ? ` · [${h}×f1 HIGHLIGHTED MULTIPLE]`
+                                  : '';
+                              return `Harmonic H${h} (${(h * report.fftSettings.f1Hz).toFixed(0)} Hz)${peakTag}${multipleTag}`;
                             }}
                             formatter={(value: unknown, name: unknown) => {
                               const num = Number(value ?? 0);
@@ -1862,7 +4242,30 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               fill="#F59E0B"
                               radius={[2, 2, 0, 0]}
                               isAnimationActive={false}
-                            />
+                            >
+                              {chartSpectrumData.map((entry) => {
+                                const isMultiple =
+                                  highlightMultiplesMode !== 'off' &&
+                                  highlightedOrderSet.has(entry.order);
+                                const isPinned = selectedOrder === entry.order;
+                                return (
+                                  <Cell
+                                    key={`cell-vinv-${entry.order}`}
+                                    fill={isMultiple ? '#EC4899' : '#F59E0B'}
+                                    fillOpacity={
+                                      highlightMultiplesMode === 'off' ||
+                                      isMultiple ||
+                                      isPinned ||
+                                      entry.order === 1
+                                        ? 1
+                                        : 0.36
+                                    }
+                                    stroke={isMultiple || isPinned ? '#BE185D' : undefined}
+                                    strokeWidth={isMultiple || isPinned ? 1.25 : 0}
+                                  />
+                                );
+                              })}
+                            </Bar>
                           )}
                           {(traceTarget === 'vOut' || traceTarget === 'compare') && (
                             <Bar
@@ -1871,7 +4274,30 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               fill="#0EA5E9"
                               radius={[2, 2, 0, 0]}
                               isAnimationActive={false}
-                            />
+                            >
+                              {chartSpectrumData.map((entry) => {
+                                const isMultiple =
+                                  highlightMultiplesMode !== 'off' &&
+                                  highlightedOrderSet.has(entry.order);
+                                const isPinned = selectedOrder === entry.order;
+                                return (
+                                  <Cell
+                                    key={`cell-vout-${entry.order}`}
+                                    fill={isMultiple ? '#EC4899' : '#0EA5E9'}
+                                    fillOpacity={
+                                      highlightMultiplesMode === 'off' ||
+                                      isMultiple ||
+                                      isPinned ||
+                                      entry.order === 1
+                                        ? 1
+                                        : 0.36
+                                    }
+                                    stroke={isMultiple || isPinned ? '#BE185D' : undefined}
+                                    strokeWidth={isMultiple || isPinned ? 1.25 : 0}
+                                  />
+                                );
+                              })}
+                            </Bar>
                           )}
                           {traceTarget === 'iLoad' && (
                             <Bar
@@ -1880,45 +4306,130 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               fill="#10B981"
                               radius={[2, 2, 0, 0]}
                               isAnimationActive={false}
-                            />
+                            >
+                              {chartSpectrumData.map((entry) => {
+                                const isMultiple =
+                                  highlightMultiplesMode !== 'off' &&
+                                  highlightedOrderSet.has(entry.order);
+                                const isPinned = selectedOrder === entry.order;
+                                return (
+                                  <Cell
+                                    key={`cell-iload-${entry.order}`}
+                                    fill={isMultiple ? '#EC4899' : '#10B981'}
+                                    fillOpacity={
+                                      highlightMultiplesMode === 'off' ||
+                                      isMultiple ||
+                                      isPinned ||
+                                      entry.order === 1
+                                        ? 1
+                                        : 0.36
+                                    }
+                                    stroke={isMultiple || isPinned ? '#BE185D' : undefined}
+                                    strokeWidth={isMultiple || isPinned ? 1.25 : 0}
+                                  />
+                                );
+                              })}
+                            </Bar>
                           )}
+                          {highlightMultiplesMode !== 'off' &&
+                            highlightedMultiplesOnChart
+                              .filter((hm) => hm.visibleOnChart)
+                              .map((hm) => {
+                                const isSelected = selectedOrder === hm.order;
+                                const multipleColor = hm.exceedsLimit ? '#E11D48' : '#DB2777';
+                                return (
+                                  <React.Fragment key={`mult-${hm.order}`}>
+                                    <ReferenceLine
+                                      x={hm.order}
+                                      stroke={multipleColor}
+                                      strokeWidth={isSelected ? 1.75 : 1.15}
+                                      strokeOpacity={isSelected ? 0.92 : 0.48}
+                                      strokeDasharray="3 3"
+                                    />
+                                    <ReferenceDot
+                                      x={hm.order}
+                                      y={hm.chartY}
+                                      r={isSelected ? 5.25 : 3.75}
+                                      fill={multipleColor}
+                                      stroke="var(--fs-surface)"
+                                      strokeWidth={1.4}
+                                      ifOverflow="extendDomain"
+                                      label={{
+                                        value: `${hm.multipleLabel} (${hm.freqLabel}) · ${hm.valueText}`,
+                                        position: 'top',
+                                        offset: hm.labelOffset,
+                                        fill: multipleColor,
+                                        fontSize: 9.25,
+                                        fontWeight: 700,
+                                        fontFamily: 'IBM Plex Mono, monospace',
+                                      }}
+                                    />
+                                  </React.Fragment>
+                                );
+                              })}
                           {showPeakMarkers &&
                             detectedPeaks
-                              .filter((peak) => !(showFundamentalHarmonics && peak.order <= 4))
+                              .filter(
+                                (peak) =>
+                                  !(showFundamentalHarmonics && peak.order <= 4) &&
+                                  !(
+                                    highlightMultiplesMode !== 'off' &&
+                                    highlightedOrderSet.has(peak.order)
+                                  )
+                              )
                               .map((peak) => {
                                 const isSelected = selectedOrder === peak.order;
-                                const isAlertPeak =
-                                  peak.rank === 1 || (peak.order === 3 && peak.magnitudePct > 1);
-                                const markerColor = isAlertPeak
+                                const isPrimary = peak.tier === 'primary';
+                                const isSecondary = peak.tier === 'secondary';
+                                const markerColor = isPrimary
                                   ? '#EF4444'
-                                  : peak.channel === 'vInv'
-                                    ? '#D97706'
-                                    : peak.channel === 'iLoad'
-                                      ? '#059669'
-                                      : '#0284C7';
+                                  : isSecondary
+                                    ? '#EA580C'
+                                    : peak.channel === 'vInv'
+                                      ? '#D97706'
+                                      : peak.channel === 'iLoad'
+                                        ? '#059669'
+                                        : '#0284C7';
+                                const dotLabel = isPrimary
+                                  ? `1° ${peak.freqLabel} · ${peak.valueText}`
+                                  : isSecondary
+                                    ? `2° ${peak.freqLabel} · ${peak.valueText}`
+                                    : `H${peak.order} · ${peak.freqLabel}`;
                                 return (
                                   <React.Fragment key={`peak-${peak.order}`}>
                                     <ReferenceLine
                                       x={peak.order}
                                       stroke={markerColor}
-                                      strokeOpacity={isSelected ? 0.85 : 0.35}
-                                      strokeDasharray="2 3"
+                                      strokeWidth={isPrimary || isSecondary ? 1.5 : 1}
+                                      strokeOpacity={
+                                        isSelected ? 0.9 : isPrimary || isSecondary ? 0.55 : 0.32
+                                      }
+                                      strokeDasharray={isPrimary ? '4 2' : '2 3'}
                                     />
                                     <ReferenceDot
                                       x={peak.order}
                                       y={peak.chartY}
-                                      r={isSelected ? 5 : 3.75}
+                                      r={
+                                        isSelected
+                                          ? 5.5
+                                          : isPrimary
+                                            ? 4.75
+                                            : isSecondary
+                                              ? 4.25
+                                              : 3.5
+                                      }
                                       fill={markerColor}
                                       stroke="var(--fs-surface)"
                                       strokeWidth={1.5}
                                       ifOverflow="extendDomain"
                                       label={{
-                                        value: `H${peak.order} · ${peak.freqLabel}`,
+                                        value: dotLabel,
                                         position: 'top',
                                         offset: peak.labelOffset,
+                                        dx: peak.isEdgeLeft ? 16 : 0,
                                         fill: markerColor,
-                                        fontSize: 9.5,
-                                        fontWeight: 600,
+                                        fontSize: isPrimary || isSecondary ? 10 : 9.25,
+                                        fontWeight: isPrimary || isSecondary ? 700 : 600,
                                         fontFamily: 'IBM Plex Mono, monospace',
                                       }}
                                     />
@@ -1930,25 +4441,40 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               .filter((hm) => hm.visibleOnChart)
                               .map((hm) => {
                                 const isSelected = selectedOrder === hm.order;
-                                const harmonicColor = hm.order === 1 ? '#6D28D9' : '#7C3AED';
+                                const isPrimary =
+                                  showPeakMarkers && primaryPeak?.order === hm.order;
+                                const isSecondary =
+                                  showPeakMarkers && secondaryPeak?.order === hm.order;
+                                const harmonicColor = isPrimary
+                                  ? '#EF4444'
+                                  : isSecondary
+                                    ? '#EA580C'
+                                    : hm.order === 1
+                                      ? '#6D28D9'
+                                      : '#7C3AED';
+                                const tierSuffix = isPrimary
+                                  ? ' [1°]'
+                                  : isSecondary
+                                    ? ' [2°]'
+                                    : '';
                                 return (
                                   <React.Fragment key={`harm-${hm.order}`}>
                                     <ReferenceLine
                                       x={hm.order}
                                       stroke={harmonicColor}
-                                      strokeOpacity={isSelected ? 0.9 : 0.5}
+                                      strokeOpacity={isSelected ? 0.9 : 0.55}
                                       strokeDasharray="3 2"
                                     />
                                     <ReferenceDot
                                       x={hm.order}
                                       y={hm.chartY}
-                                      r={isSelected ? 5.5 : 4.25}
+                                      r={isSelected ? 5.5 : isPrimary || isSecondary ? 4.75 : 4.25}
                                       fill={harmonicColor}
                                       stroke="var(--fs-surface)"
                                       strokeWidth={1.5}
                                       ifOverflow="extendDomain"
                                       label={{
-                                        value: `${hm.harmonicLabel} · ${hm.freqLabel}`,
+                                        value: `${hm.harmonicLabel}${tierSuffix} · ${hm.freqLabel}`,
                                         position: 'top',
                                         offset: hm.labelOffset,
                                         fill: harmonicColor,
@@ -1960,6 +4486,108 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                   </React.Fragment>
                                 );
                               })}
+                          {activeAveragingMode !== 'off' &&
+                            showUnaveragedOverlay &&
+                            chartSpectrumData
+                              .filter((pt) => pt.order >= 2 && pt.order <= 35)
+                              .map((pt) => {
+                                const unavgY =
+                                  traceTarget === 'vInv'
+                                    ? spectrumUnit === 'pct'
+                                      ? pt.unavgVInvPct
+                                      : spectrumUnit === 'db'
+                                        ? pt.unavgVInvDb
+                                        : pt.unavgVInvRms
+                                    : traceTarget === 'iLoad'
+                                      ? spectrumUnit === 'pct'
+                                        ? pt.unavgILoadPct
+                                        : spectrumUnit === 'db'
+                                          ? pt.unavgILoadDb
+                                          : pt.unavgILoadRms
+                                      : spectrumUnit === 'pct'
+                                        ? pt.unavgVOutPct
+                                        : spectrumUnit === 'db'
+                                          ? pt.unavgVOutDb
+                                          : pt.unavgVOutRms;
+                                return (
+                                  <ReferenceDot
+                                    key={`unavg-ref-${pt.order}`}
+                                    x={pt.order}
+                                    y={unavgY}
+                                    r={2.4}
+                                    fill="none"
+                                    stroke="#94A3B8"
+                                    strokeWidth={1.3}
+                                    strokeDasharray="1 1"
+                                    ifOverflow="extendDomain"
+                                  />
+                                );
+                              })}
+                          {showFftHarmonicCursors && fftCursorMeasurement.cursor1 && (
+                            <React.Fragment key="fft-cursor-c1">
+                              <ReferenceLine
+                                x={fftCursorMeasurement.cursor1.order}
+                                stroke="#38BDF8"
+                                strokeWidth={2}
+                                strokeDasharray="5 2"
+                              />
+                              <ReferenceDot
+                                x={fftCursorMeasurement.cursor1.order}
+                                y={getCursorChartY(fftCursorMeasurement.cursor1)}
+                                r={5.75}
+                                fill="#0284C7"
+                                stroke="#E0F2FE"
+                                strokeWidth={1.75}
+                                ifOverflow="extendDomain"
+                                label={{
+                                  value: `C1: H${fftCursorMeasurement.cursor1.order} (${fftCursorMeasurement.cursor1.freqHz.toFixed(0)} Hz) · ${formatCursorMagText(fftCursorMeasurement.cursor1)}`,
+                                  position: 'top',
+                                  offset: 22,
+                                  fill: '#38BDF8',
+                                  fontSize: 9.75,
+                                  fontWeight: 700,
+                                  fontFamily: 'IBM Plex Mono, monospace',
+                                }}
+                              />
+                            </React.Fragment>
+                          )}
+                          {showFftHarmonicCursors &&
+                            enableFftCursor2 &&
+                            fftCursorMeasurement.cursor2 &&
+                            fftCursorMeasurement.delta && (
+                              <React.Fragment key="fft-cursor-c2">
+                                <ReferenceLine
+                                  x={fftCursorMeasurement.cursor2.order}
+                                  stroke="#C084FC"
+                                  strokeWidth={2}
+                                  strokeDasharray="5 2"
+                                />
+                                <ReferenceDot
+                                  x={fftCursorMeasurement.cursor2.order}
+                                  y={getCursorChartY(fftCursorMeasurement.cursor2)}
+                                  r={5.75}
+                                  fill="#9333EA"
+                                  stroke="#F3E8FF"
+                                  strokeWidth={1.75}
+                                  ifOverflow="extendDomain"
+                                  label={{
+                                    value: `C2: H${fftCursorMeasurement.cursor2.order} (${fftCursorMeasurement.cursor2.freqHz.toFixed(0)} Hz) · Δ=${fftCursorMeasurement.delta.deltaDb >= 0 ? '+' : ''}${fftCursorMeasurement.delta.deltaDb.toFixed(1)}dB`,
+                                    position: 'top',
+                                    offset:
+                                      Math.abs(
+                                        fftCursorMeasurement.cursor2.order -
+                                          (fftCursorMeasurement.cursor1?.order ?? -10)
+                                      ) <= 3
+                                        ? 36
+                                        : 22,
+                                    fill: '#C084FC',
+                                    fontSize: 9.75,
+                                    fontWeight: 700,
+                                    fontFamily: 'IBM Plex Mono, monospace',
+                                  }}
+                                />
+                              </React.Fragment>
+                            )}
                         </BarChart>
                       </ResponsiveContainer>
                     ) : chartView === 'gates' ? (
@@ -2141,6 +4769,190 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     )}
                   </div>
 
+                  {/* Signal Averaging (RMS / Vector / EMA / Peak-Hold) Telemetry & Noise Smoothing Strip */}
+                  {chartView === 'spectrum' && activeAveragingMode !== 'off' && (
+                    <div
+                      data-testid="power-signal-averaging-bar"
+                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          data-testid="power-signal-averaging-mode-badge"
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#06B6D4]/14 border border-[#06B6D4]/45 text-[#06B6D4] font-semibold whitespace-nowrap"
+                        >
+                          <Activity className="w-3 h-3 shrink-0" />
+                          <span>
+                            {activeAveragingMeta.label} · N = {activeAveragingCount} Samples
+                          </span>
+                        </span>
+
+                        <span className="px-2 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] text-[10.5px] text-[var(--fs-text-2)] whitespace-nowrap">
+                          {activeAveragingMeta.formula}
+                        </span>
+
+                        <div className="inline-flex items-center gap-1">
+                          <span className="font-sans text-[10.5px] text-[var(--fs-text-3)]">
+                            Samples:
+                          </span>
+                          {FFT_SIGNAL_AVERAGING_SAMPLE_PRESETS.filter((n) => n >= 2).map((n) => (
+                            <button
+                              key={`avg-pill-${n}`}
+                              type="button"
+                              data-testid={`power-averaging-sample-pill-${n}`}
+                              onClick={() =>
+                                setFftSettings((s) => ({
+                                  ...s,
+                                  averagingCount: n,
+                                }))
+                              }
+                              className={`px-1.5 py-0.5 rounded border text-[10.5px] cursor-pointer transition-colors ${
+                                activeAveragingCount === n
+                                  ? 'bg-[#06B6D4]/18 border-[#06B6D4] text-[#06B6D4] font-bold'
+                                  : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                              }`}
+                            >
+                              {n}×
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div
+                          data-testid="power-signal-averaging-snr-gain"
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] whitespace-nowrap"
+                        >
+                          <span className="font-sans text-[10.5px] text-[var(--fs-text-3)]">
+                            SNR Gain:
+                          </span>
+                          <span className="font-bold text-[#06B6D4]">
+                            +{averagingMetrics.snrGainDb.toFixed(2)} dB
+                          </span>
+                        </div>
+
+                        <div
+                          data-testid="power-signal-averaging-variance-reduction"
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] whitespace-nowrap"
+                        >
+                          <span className="font-sans text-[10.5px] text-[var(--fs-text-3)]">
+                            Noise Variance:
+                          </span>
+                          <span className="font-bold text-[var(--fs-ok-text)]">
+                            −{averagingMetrics.varianceReductionPct.toFixed(1)}%
+                          </span>
+                        </div>
+
+                        <div
+                          data-testid="power-signal-averaging-noise-floor"
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] whitespace-nowrap text-[10.5px]"
+                        >
+                          <span className="font-sans text-[var(--fs-text-3)]">Noise Floor:</span>
+                          <span className="text-[var(--fs-text-2)]">
+                            {averagingMetrics.noiseFloorBeforePct.toFixed(2)}% →{' '}
+                            <strong className="text-[var(--fs-text-1)]">
+                              {averagingMetrics.noiseFloorAfterPct.toFixed(2)}%
+                            </strong>
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid="power-averaging-overlay-toggle"
+                          aria-pressed={showUnaveragedOverlay}
+                          onClick={() => setShowUnaveragedOverlay((v) => !v)}
+                          title="Overlay single-shot unaveraged spectral markers (N=1) for visual noise smoothing comparison"
+                          className={`px-2 py-0.5 rounded border text-[10.5px] font-sans font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                            showUnaveragedOverlay
+                              ? 'bg-[#06B6D4]/14 border-[#06B6D4]/55 text-[#06B6D4]'
+                              : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          {showUnaveragedOverlay ? '1-Frame Ref: On' : '1-Frame Ref: Off'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Highlighted Integer Multiples (k·f1) Distortion Level Strip */}
+                  {chartView === 'spectrum' &&
+                    highlightMultiplesMode !== 'off' &&
+                    highlightedMultiplesOnChart.length > 0 && (
+                      <div
+                        data-testid="power-highlighted-multiples-bar"
+                        className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10.5px] font-sans font-semibold text-[#EC4899] mr-1 whitespace-nowrap flex items-center gap-1">
+                            <Layers className="w-3 h-3 text-[#EC4899] shrink-0" />
+                            <span>
+                              Highlighted Integer Multiples (k·f1 = k×{report.fftSettings.f1Hz} Hz)
+                            </span>
+                          </span>
+                          {highlightedMultiplesOnChart.map((hm) => {
+                            const isSelected = selectedOrder === hm.order;
+                            return (
+                              <button
+                                key={`mult-chip-${hm.order}`}
+                                type="button"
+                                data-testid={`power-harmonic-multiple-chip-${hm.order}`}
+                                onClick={() =>
+                                  setSelectedOrder((prev) =>
+                                    prev === hm.order ? null : hm.order
+                                  )
+                                }
+                                title={`Integer Multiple ${hm.multipleLabel} (H${hm.order} · ${hm.freqLabel}) — Distortion Level: ${hm.magnitudePct.toFixed(2)}% (${hm.magnitudeRms.toFixed(2)} ${highlightedMultiplesSummary.unit}, ${hm.magnitudeDb.toFixed(1)} dBc) · Contributes ${hm.distortionSharePct.toFixed(1)}% of total harmonic distortion power`}
+                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[10.5px] transition-colors cursor-pointer whitespace-nowrap ${
+                                  isSelected
+                                    ? 'bg-[#EC4899]/18 border-[#EC4899] text-[#EC4899] font-semibold'
+                                    : hm.exceedsLimit
+                                      ? 'bg-[var(--fs-surface)] border-[#E11D48]/50 text-[var(--fs-text-1)] hover:border-[#E11D48]'
+                                      : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:border-[#EC4899]/60 hover:text-[var(--fs-text-1)]'
+                                } ${hm.visibleOnChart ? '' : 'opacity-60'}`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                    hm.exceedsLimit ? 'bg-[#E11D48]' : 'bg-[#EC4899]'
+                                  }`}
+                                />
+                                <span className="font-semibold text-[#EC4899]">
+                                  {hm.multipleLabel}
+                                </span>
+                                <span className="text-[var(--fs-text-3)]">({hm.freqLabel})</span>
+                                <span className="font-semibold text-[var(--fs-text-1)]">
+                                  {hm.valueText}
+                                </span>
+                                {hm.order >= 2 && hm.distortionSharePct >= 0.5 && (
+                                  <span className="text-[10px] text-[var(--fs-text-3)]">
+                                    [{hm.distortionSharePct.toFixed(0)}% THD]
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        <div
+                          data-testid="power-highlighted-multiples-thd"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border border-[#EC4899]/40 bg-[var(--fs-surface)] whitespace-nowrap"
+                        >
+                          <span className="font-sans text-[10.5px] font-medium text-[var(--fs-text-3)]">
+                            Multiples THD:
+                          </span>
+                          <span
+                            data-testid="power-highlighted-multiples-thd-value"
+                            className="font-bold text-[#EC4899]"
+                          >
+                            {highlightedMultiplesSummary.groupThdPct.toFixed(2)}%
+                          </span>
+                          <span className="text-[10px] text-[var(--fs-text-3)]">
+                            ({highlightedMultiplesSummary.groupShareOfTotalThdPct.toFixed(1)}% of total THD ·{' '}
+                            {highlightedMultiplesSummary.groupHarmonicRms.toFixed(2)}{' '}
+                            {highlightedMultiplesSummary.unit}rms)
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
                   {/* Fundamental & First 3 Harmonics (f1–4f1) Telemetry Strip */}
                   {chartView === 'spectrum' &&
                     showFundamentalHarmonics &&
@@ -2203,7 +5015,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       </span>
                       {detectedPeaks.map((peak) => {
                         const isSelected = selectedOrder === peak.order;
-                        const isPrimary = peak.rank === 1;
+                        const isPrimary = peak.tier === 'primary';
+                        const isSecondary = peak.tier === 'secondary';
                         return (
                           <button
                             key={`peak-chip-${peak.order}`}
@@ -2222,15 +5035,25 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                                 isPrimary
                                   ? 'bg-[#EF4444]'
-                                  : peak.channel === 'vInv'
-                                    ? 'bg-[#D97706]'
-                                    : peak.channel === 'iLoad'
-                                      ? 'bg-[#059669]'
-                                      : 'bg-[#0284C7]'
+                                  : isSecondary
+                                    ? 'bg-[#EA580C]'
+                                    : peak.channel === 'vInv'
+                                      ? 'bg-[#D97706]'
+                                      : peak.channel === 'iLoad'
+                                        ? 'bg-[#059669]'
+                                        : 'bg-[#0284C7]'
                               }`}
                             />
-                            <span className="font-semibold text-[var(--fs-text-1)]">
-                              P{peak.rank}
+                            <span
+                              className={`font-semibold ${
+                                isPrimary
+                                  ? 'text-[#EF4444]'
+                                  : isSecondary
+                                    ? 'text-[#EA580C]'
+                                    : 'text-[var(--fs-text-1)]'
+                              }`}
+                            >
+                              {isPrimary ? '1° Primary' : isSecondary ? '2° Secondary' : `P${peak.rank}`}
                             </span>
                             <span className="text-[var(--fs-accent-text)]">H{peak.order}</span>
                             <span>{peak.freqLabel}</span>
@@ -2277,7 +5100,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         Total Harmonic Distortion (THD) Summary
                       </span>
                       <span className="text-[10.5px] font-mono tabular-nums text-[var(--fs-text-3)]">
-                        THD-F = √(Σ H2..H{thdSummary.maxOrderEvaluated}²) / H1 × 100% · f1 ={' '}
+                        Peak-Est. THD = {peakThd.thdPct.toFixed(2)}% ({peakThd.peakCount} peaks) ·
+                        Full THD-F = √(Σ H2..H{thdSummary.maxOrderEvaluated}²) / H1 × 100% · f1 ={' '}
                         {thdSummary.fundamentalHz.toFixed(0)} Hz ({thdSummary.harmonicCount}{' '}
                         harmonics)
                       </span>
