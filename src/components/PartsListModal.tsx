@@ -1,9 +1,21 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ClipboardList, Download, Search, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ClipboardList, Download, GripVertical, Search, X } from 'lucide-react';
 import { CircuitComponent } from '../types/circuit';
 import { buildPartsList, exportPartsListCsv } from '../utils/partsList';
 import { getFaultLabel } from '../engine/faultSimulation';
 import { triggerTextDownload } from '../utils/download';
+import { SYMBOL_MAP } from '../symbols/catalog';
+import { SymbolGraphic } from '../symbols/renderer';
+
+export interface PartsListBomDragPayload {
+  symbolId: string;
+  label: string;
+  customName: string;
+  properties: Record<string, number | string | boolean>;
+  clientX: number;
+  clientY: number;
+  bomRowKey: string;
+}
 
 interface PartsListModalProps {
   open: boolean;
@@ -11,6 +23,8 @@ interface PartsListModalProps {
   components: CircuitComponent[];
   circuitName: string;
   onSelectComp: (compId: string) => void;
+  onStartBomDrag?: (payload: PartsListBomDragPayload) => void;
+  draggingBomRowKey?: string | null;
 }
 
 export const PartsListModal: React.FC<PartsListModalProps> = ({
@@ -19,9 +33,12 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
   components,
   circuitName,
   onSelectComp,
+  onStartBomDrag,
+  draggingBomRowKey = null,
 }) => {
   const [viewTab, setViewTab] = useState<'itemized' | 'grouped'>('itemized');
   const [query, setQuery] = useState('');
+  const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -173,37 +190,108 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--fs-border)]">
-                {filteredItems.map((row) => (
-                  <tr
-                    key={row.compId}
-                    onClick={() => {
-                      onSelectComp(row.compId);
-                      onClose();
-                    }}
-                    className="hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors"
-                  >
-                    <td className="py-2 px-4 font-mono tabular-nums text-[var(--fs-text-4)]">
-                      {row.itemNumber}
-                    </td>
-                    <td className="py-2 px-3 font-mono font-semibold text-[var(--fs-accent-text)]">
-                      {row.name}
-                    </td>
-                    <td className="py-2 px-3 text-[var(--fs-text-1)]">{row.symbolName}</td>
-                    <td className="py-2 px-3 capitalize text-[var(--fs-text-3)]">{row.domain}</td>
-                    <td className="py-2 px-3 font-mono tabular-nums text-[var(--fs-text-2)]">
-                      {row.specSummary}
-                    </td>
-                    <td className="py-2 px-4">
-                      {row.faultMode !== 'none' ? (
-                        <span className="font-mono text-[11px] font-semibold text-red-300">
-                          {getFaultLabel(row.faultMode)}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-[var(--fs-ok-text)]">Nominal</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {filteredItems.map((row) => {
+                  const def = SYMBOL_MAP[row.type];
+                  const [tw, th] = def?.defaultSize ?? [80, 60];
+                  const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
+                  const rowKey = `parts-item-${row.compId}`;
+                  const isBeingDragged = draggingBomRowKey === rowKey;
+                  return (
+                    <tr
+                      key={row.compId}
+                      data-testid={`parts-bom-row-${row.compId}`}
+                      data-bom-symbol-type={row.type}
+                      title={
+                        onStartBomDrag
+                          ? `Click to select ${row.name}, or drag onto canvas to place with properties`
+                          : `Click to select ${row.name}`
+                      }
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+                        onStartBomDrag?.({
+                          symbolId: row.type,
+                          label: row.name,
+                          customName: row.name,
+                          properties: row.properties,
+                          clientX: e.clientX,
+                          clientY: e.clientY,
+                          bomRowKey: rowKey,
+                        });
+                      }}
+                      onClick={(e) => {
+                        const down = pointerDownPosRef.current;
+                        pointerDownPosRef.current = null;
+                        if (
+                          e.detail > 0 &&
+                          down &&
+                          Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5
+                        ) {
+                          return;
+                        }
+                        onSelectComp(row.compId);
+                        onClose();
+                      }}
+                      className={`transition-colors select-none ${
+                        onStartBomDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                      } ${
+                        isBeingDragged
+                          ? 'bg-[var(--fs-accent-soft)] opacity-60'
+                          : 'hover:bg-[var(--fs-elevated)]'
+                      }`}
+                    >
+                      <td className="py-2 px-4 font-mono tabular-nums text-[var(--fs-text-4)]">
+                        <div className="flex items-center gap-1.5">
+                          {onStartBomDrag && (
+                            <GripVertical
+                              className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{row.itemNumber}</span>
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 font-mono font-semibold text-[var(--fs-accent-text)]">
+                        {row.name}
+                      </td>
+                      <td className="py-2 px-3 text-[var(--fs-text-1)]">
+                        <div className="flex items-center gap-2">
+                          {def && (
+                            <span className="w-9 h-7 bg-[#F8FAFC] rounded border border-slate-300/70 flex items-center justify-center px-0.5 overflow-hidden shrink-0">
+                              <svg
+                                viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
+                                preserveAspectRatio="xMidYMid meet"
+                                className="w-full h-6"
+                              >
+                                <SymbolGraphic
+                                  type={def.id}
+                                  width={tw}
+                                  height={th}
+                                  properties={{ ...def.defaults, ...row.properties }}
+                                  thumbnail
+                                />
+                              </svg>
+                            </span>
+                          )}
+                          <span>{row.symbolName}</span>
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 capitalize text-[var(--fs-text-3)]">{row.domain}</td>
+                      <td className="py-2 px-3 font-mono tabular-nums text-[var(--fs-text-2)]">
+                        {row.specSummary}
+                      </td>
+                      <td className="py-2 px-4">
+                        {row.faultMode !== 'none' ? (
+                          <span className="font-mono text-[11px] font-semibold text-red-300">
+                            {getFaultLabel(row.faultMode)}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[var(--fs-ok-text)]">Nominal</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           ) : (
@@ -218,21 +306,85 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--fs-border)]">
-                {filteredGroups.map((grp) => (
-                  <tr key={grp.key} className="hover:bg-[var(--fs-elevated)] transition-colors">
-                    <td className="py-2 px-4 font-mono tabular-nums font-bold text-[var(--fs-accent-text)]">
-                      ×{grp.count}
-                    </td>
-                    <td className="py-2 px-3 text-[var(--fs-text-1)] font-medium">{grp.symbolName}</td>
-                    <td className="py-2 px-3 capitalize text-[var(--fs-text-3)]">{grp.domain}</td>
-                    <td className="py-2 px-3 font-mono tabular-nums text-[var(--fs-text-2)]">
-                      {grp.specSummary}
-                    </td>
-                    <td className="py-2 px-4 font-mono text-[11px] text-[var(--fs-text-3)]">
-                      {grp.tags.join(', ')}
-                    </td>
-                  </tr>
-                ))}
+                {filteredGroups.map((grp) => {
+                  const def = SYMBOL_MAP[grp.type];
+                  const [tw, th] = def?.defaultSize ?? [80, 60];
+                  const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
+                  const rowKey = `parts-group-${grp.key}`;
+                  const isBeingDragged = draggingBomRowKey === rowKey;
+                  return (
+                    <tr
+                      key={grp.key}
+                      data-testid={`parts-bom-group-${grp.type}`}
+                      data-bom-symbol-type={grp.type}
+                      title={
+                        onStartBomDrag
+                          ? `Drag ${grp.symbolName} onto canvas to place with these specifications`
+                          : undefined
+                      }
+                      onPointerDown={(e) => {
+                        if (e.button !== 0 || !onStartBomDrag) return;
+                        onStartBomDrag({
+                          symbolId: grp.type,
+                          label: grp.primaryName || grp.symbolName,
+                          customName: grp.primaryName || grp.symbolName,
+                          properties: grp.primaryProperties,
+                          clientX: e.clientX,
+                          clientY: e.clientY,
+                          bomRowKey: rowKey,
+                        });
+                      }}
+                      className={`transition-colors select-none ${
+                        onStartBomDrag ? 'cursor-grab active:cursor-grabbing' : ''
+                      } ${
+                        isBeingDragged
+                          ? 'bg-[var(--fs-accent-soft)] opacity-60'
+                          : 'hover:bg-[var(--fs-elevated)]'
+                      }`}
+                    >
+                      <td className="py-2 px-4 font-mono tabular-nums font-bold text-[var(--fs-accent-text)]">
+                        <div className="flex items-center gap-1.5">
+                          {onStartBomDrag && (
+                            <GripVertical
+                              className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>×{grp.count}</span>
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-[var(--fs-text-1)] font-medium">
+                        <div className="flex items-center gap-2">
+                          {def && (
+                            <span className="w-9 h-7 bg-[#F8FAFC] rounded border border-slate-300/70 flex items-center justify-center px-0.5 overflow-hidden shrink-0">
+                              <svg
+                                viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
+                                preserveAspectRatio="xMidYMid meet"
+                                className="w-full h-6"
+                              >
+                                <SymbolGraphic
+                                  type={def.id}
+                                  width={tw}
+                                  height={th}
+                                  properties={{ ...def.defaults, ...grp.primaryProperties }}
+                                  thumbnail
+                                />
+                              </svg>
+                            </span>
+                          )}
+                          <span>{grp.symbolName}</span>
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 capitalize text-[var(--fs-text-3)]">{grp.domain}</td>
+                      <td className="py-2 px-3 font-mono tabular-nums text-[var(--fs-text-2)]">
+                        {grp.specSummary}
+                      </td>
+                      <td className="py-2 px-4 font-mono text-[11px] text-[var(--fs-text-3)]">
+                        {grp.tags.join(', ')}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

@@ -733,17 +733,14 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(compPassHtml).not.toContain('Spec Limit Exceeded:');
   });
 
-  it('App header exposes Power FFT and SPICE/PCB triggers and renders the primary SPICE/PCB & Power FFT main workbench stage', () => {
+  it('App header exposes Power FFT and SPICE/PCB triggers cleanly without the Main Workbench switcher bar', () => {
     installMockWindow();
     const html = renderToStaticMarkup(React.createElement(App));
     expect(html).toContain('data-testid="header-open-power-fft-btn"');
     expect(html).toContain('data-testid="header-open-spice-pcb-btn"');
-    expect(html).toContain('data-testid="main-workbench-switcher-bar"');
-    expect(html).toContain('data-testid="main-tab-power-fft"');
-    expect(html).toContain('data-testid="main-tab-pcb-layout"');
-    expect(html).toContain('data-testid="main-tab-spice-sweeps"');
-    expect(html).toContain('data-testid="main-tab-dual-pcb-fft"');
-    expect(html).toContain('data-testid="main-embedded-spice-fft-stage"');
+    expect(html).toContain('data-testid="open-cheatsheet-modal-btn"');
+    expect(html).not.toContain('data-testid="main-workbench-switcher-bar"');
+    expect(html).not.toContain('data-testid="main-embedded-spice-fft-stage"');
     expect(html).toContain('Power FFT');
   });
 

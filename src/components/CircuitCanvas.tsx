@@ -244,6 +244,7 @@ interface CircuitCanvasProps {
     clientX: number;
     clientY: number;
     properties?: Record<string, number | string | boolean>;
+    scenePoint?: Point;
   } | null;
   activeSymbolOverride?: {
     symbolId: string;
@@ -2228,7 +2229,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const externalDragScenePt = useMemo(() => {
     if (!externalDragSymbol) return null;
     const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return null;
+    if (!rect) {
+      return externalDragSymbol.scenePoint
+        ? { x: snap(externalDragSymbol.scenePoint.x), y: snap(externalDragSymbol.scenePoint.y) }
+        : null;
+    }
     const { clientX, clientY } = externalDragSymbol;
     if (
       clientX < rect.left ||
@@ -3521,6 +3526,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const gy = snap(activeGhostCursor.y - ghostH / 2);
             return (
               <g
+                data-testid={isCanvasDragActive ? 'canvas-drag-ghost' : 'canvas-place-ghost'}
                 transform={`translate(${gx}, ${gy})`}
                 opacity={isCanvasDragActive ? 0.78 : 0.55}
                 pointerEvents="none"
@@ -4985,7 +4991,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           {!wireSession &&
             isCanvasDragActive &&
             ghostDef &&
-            `Release to drop ${ghostDef.shortName} onto the grid · Esc to cancel`}
+            `Release to drop ${ghostLabel ?? ghostDef.shortName} onto the grid · Esc to cancel`}
           {!wireSession &&
             !isCanvasDragActive &&
             activeTool === 'annotate' &&

@@ -527,7 +527,7 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
               >
                 <div className="pl-7 pr-3 py-1">
                   <div className="text-[11px] text-[var(--fs-text-3)] mb-1">Theme</div>
-                  <div className="flex items-center gap-1">
+                  <div className="grid grid-cols-3 gap-1">
                     {UI_THEMES.map((theme) => {
                       const active = settings.uiTheme === theme.id;
                       return (
@@ -537,7 +537,7 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                           aria-pressed={active}
                           title={theme.label}
                           onClick={() => onChangeTheme(theme.id)}
-                          className={`flex-1 py-1 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                          className={`py-1 px-1 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
                             active
                               ? 'bg-[var(--fs-accent)] border-[var(--fs-accent)] text-white'
                               : 'bg-[var(--fs-input)] border-[var(--fs-border)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'

@@ -21,7 +21,8 @@ export type ShortcutActionId =
   | 'toggle_pin_labels'
   | 'toggle_heat_map'
   | 'group_comps'
-  | 'ungroup_comps';
+  | 'ungroup_comps'
+  | 'print_circuit';
 
 export type KeybindingMap = Record<ShortcutActionId, string>;
 
@@ -61,6 +62,7 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   toggle_heat_map: 'h',
   group_comps: 'ctrl+g',
   ungroup_comps: 'ctrl+shift+g',
+  print_circuit: 'ctrl+p',
 };
 
 export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
@@ -309,6 +311,14 @@ export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
     description: 'Fit circuit to view',
     customizable: true,
   },
+  {
+    id: 'action_print_circuit',
+    actionId: 'print_circuit',
+    group: 'Editing & View',
+    label: 'Print Circuit',
+    description: 'Open browser print dialog for current circuit view',
+    customizable: true,
+  },
 ];
 
 const ACTION_IDS = Object.keys(DEFAULT_KEYBINDINGS) as ShortcutActionId[];
@@ -530,3 +540,356 @@ export function resolveTriggeredShortcut(
 
   return null;
 }
+
+export type ShortcutCheatSheetCategory = 'Simulation' | 'Tools' | 'Files';
+
+export const SHORTCUT_CHEATSHEET_CATEGORIES: readonly ShortcutCheatSheetCategory[] = [
+  'Simulation',
+  'Tools',
+  'Files',
+] as const;
+
+export interface CategorizedShortcutDefinition {
+  actionId: ShortcutActionId;
+  category: ShortcutCheatSheetCategory;
+  label: string;
+  description: string;
+  secondaryAlias?: string;
+}
+
+export interface CategorizedShortcutItem extends CategorizedShortcutDefinition {
+  rawBinding: string;
+  defaultBinding: string;
+  displayBinding: string;
+  shortBadge: string;
+  keycaps: string[];
+  isCustom: boolean;
+  propertyPath: `settings.keybindings.${ShortcutActionId}`;
+}
+
+export interface CategorizedShortcutGroup {
+  category: ShortcutCheatSheetCategory;
+  description: string;
+  items: CategorizedShortcutItem[];
+}
+
+export interface CategorizedShortcutCheatSheetResult {
+  categories: CategorizedShortcutGroup[];
+  flatItems: CategorizedShortcutItem[];
+  keybindingsObject: KeybindingMap;
+  customCount: number;
+  totalCount: number;
+}
+
+export const CATEGORIZED_SHORTCUT_CATEGORY_DESCRIPTIONS: Record<
+  ShortcutCheatSheetCategory,
+  string
+> = {
+  Simulation:
+    'Real-time solver execution, single-frame physics stepping, state reset, and thermal/stress overlays.',
+  Tools:
+    'Interactive schematic CAD tools, component manipulation, grouping, alignment, and viewport controls.',
+  Files:
+    'Project persistence, circuit file saving, revision history (undo/redo), and workspace shortcut reference.',
+};
+
+export const CATEGORIZED_SHORTCUT_DEFINITIONS: readonly CategorizedShortcutDefinition[] = [
+  // 1. Simulation
+  {
+    actionId: 'sim_toggle',
+    category: 'Simulation',
+    label: 'Start / Pause Simulation',
+    description: 'Run or pause real-time multi-domain coupled simulation',
+  },
+  {
+    actionId: 'sim_step',
+    category: 'Simulation',
+    label: 'Step Physics Frame',
+    description: 'Advance solver by one deterministic fixed-timestep frame',
+  },
+  {
+    actionId: 'sim_reset',
+    category: 'Simulation',
+    label: 'Reset Simulation',
+    description: 'Reset all pressures, voltages, actuator strokes, and telemetry',
+  },
+  {
+    actionId: 'toggle_heat_map',
+    category: 'Simulation',
+    label: 'Toggle Heat Map Overlay',
+    description: 'Show or hide live 2D/3D thermal & pressure stress heat map',
+  },
+
+  // 2. Tools
+  {
+    actionId: 'tool_select',
+    category: 'Tools',
+    label: 'Select / Move Tool',
+    description: 'Select, drag, marquee-select, or wire directly from component ports',
+  },
+  {
+    actionId: 'tool_wire',
+    category: 'Tools',
+    label: 'Wire Routing Tool',
+    description: 'Route orthogonal hydraulic hoses, pneumatic lines, or electrical wires',
+  },
+  {
+    actionId: 'tool_place',
+    category: 'Tools',
+    label: 'Place Component Tool',
+    description: 'Place the currently selected catalog symbol onto the schematic',
+  },
+  {
+    actionId: 'tool_toggle',
+    category: 'Tools',
+    label: 'Actuate / Toggle Tool',
+    description: 'Single-click valves, switches, or pushbuttons to actuate',
+  },
+  {
+    actionId: 'tool_delete',
+    category: 'Tools',
+    label: 'Delete Mode Tool',
+    description: 'Click any component or wire segment to remove it from the circuit',
+  },
+  {
+    actionId: 'tool_annotate',
+    category: 'Tools',
+    label: 'Text Box Annotation Tool',
+    description: 'Insert and edit engineering notes and callout labels on the canvas',
+  },
+  {
+    actionId: 'rotate_cw',
+    category: 'Tools',
+    label: 'Rotate 90° CW / CCW',
+    description: 'Rotate selected component(s) 90° clockwise (or Shift for counter-clockwise)',
+    secondaryAlias: 'Shift + Key (CCW)',
+  },
+  {
+    actionId: 'duplicate_sel',
+    category: 'Tools',
+    label: 'Duplicate Selection',
+    description: 'Clone selected component(s) and their internal connections',
+  },
+  {
+    actionId: 'select_all',
+    category: 'Tools',
+    label: 'Select All',
+    description: 'Select all components and wires in the active schematic',
+  },
+  {
+    actionId: 'delete_sel',
+    category: 'Tools',
+    label: 'Delete Selected Items',
+    description: 'Remove all currently selected components and wire segments',
+    secondaryAlias: 'Backspace',
+  },
+  {
+    actionId: 'group_comps',
+    category: 'Tools',
+    label: 'Group Selected Components',
+    description: 'Bind selected components into a synchronized functional group',
+  },
+  {
+    actionId: 'ungroup_comps',
+    category: 'Tools',
+    label: 'Ungroup Selected Components',
+    description: 'Dissolve component group while keeping individual parts in place',
+  },
+  {
+    actionId: 'toggle_grid_snap',
+    category: 'Tools',
+    label: 'Toggle Grid Snapping',
+    description: 'Enable or disable coordinate snapping to the active CAD grid',
+  },
+  {
+    actionId: 'toggle_pin_labels',
+    category: 'Tools',
+    label: 'Toggle Component Pin Labels',
+    description: 'Show or hide ISO/IEC port designators (P, T, A, B, 1, 2, VCC, GND)',
+  },
+  {
+    actionId: 'fit_view',
+    category: 'Tools',
+    label: 'Fit Circuit to Viewport',
+    description: 'Auto-center and zoom the viewport to frame all schematic components',
+    secondaryAlias: 'F',
+  },
+  {
+    actionId: 'print_circuit',
+    category: 'Tools',
+    label: 'Print',
+    description: "Trigger the browser's native print dialog for the current circuit view",
+  },
+
+  // 3. Files
+  {
+    actionId: 'save_circuit',
+    category: 'Files',
+    label: 'Save / Export Circuit File',
+    description: 'Validate and save the active schematic to disk (.ct / .json)',
+  },
+  {
+    actionId: 'undo',
+    category: 'Files',
+    label: 'Undo Circuit Revision',
+    description: 'Revert the most recent schematic or parameter mutation in history',
+  },
+  {
+    actionId: 'redo',
+    category: 'Files',
+    label: 'Redo Circuit Revision',
+    description: 'Re-apply a previously undone schematic or parameter mutation',
+  },
+  {
+    actionId: 'open_shortcuts',
+    category: 'Files',
+    label: 'Open Keyboard Shortcuts Reference',
+    description: 'Toggle the keyboard shortcuts & keybindings reference modal',
+  },
+];
+
+export function splitBindingKeycaps(binding: string): string[] {
+  const normalized = normalizeKeybindingString(binding);
+  if (!normalized) return [binding];
+  return normalized.split('+').map((part) => {
+    if (part === 'ctrl') return 'Ctrl';
+    if (part === 'alt') return 'Alt';
+    if (part === 'shift') return 'Shift';
+    return formatSingleKeyToken(part);
+  });
+}
+
+export function buildCategorizedShortcutCheatSheet(
+  keybindings?: Partial<KeybindingMap> | null
+): CategorizedShortcutCheatSheetResult {
+  const sanitized = sanitizeKeybindings(keybindings ?? DEFAULT_KEYBINDINGS);
+
+  const flatItems: CategorizedShortcutItem[] = CATEGORIZED_SHORTCUT_DEFINITIONS.map((def) => {
+    const rawBinding = sanitized[def.actionId];
+    const defaultBinding = DEFAULT_KEYBINDINGS[def.actionId];
+    const displayBinding = formatBindingDisplay(rawBinding, def.actionId);
+    const shortBadge = formatShortBadge(rawBinding);
+    const keycaps = splitBindingKeycaps(rawBinding);
+    const isCustom = rawBinding !== defaultBinding;
+    return {
+      ...def,
+      rawBinding,
+      defaultBinding,
+      displayBinding,
+      shortBadge,
+      keycaps,
+      isCustom,
+      propertyPath: `settings.keybindings.${def.actionId}`,
+    };
+  });
+
+  const categories: CategorizedShortcutGroup[] = SHORTCUT_CHEATSHEET_CATEGORIES.map((category) => ({
+    category,
+    description: CATEGORIZED_SHORTCUT_CATEGORY_DESCRIPTIONS[category],
+    items: flatItems.filter((item) => item.category === category),
+  }));
+
+  const customCount = flatItems.filter((item) => item.isCustom).length;
+
+  return {
+    categories,
+    flatItems,
+    keybindingsObject: sanitized,
+    customCount,
+    totalCount: flatItems.length,
+  };
+}
+
+export function matchesCategorizedShortcutSearch(
+  item: CategorizedShortcutItem,
+  rawQuery: string
+): boolean {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return true;
+
+  const qLower = trimmed.toLowerCase();
+  const qCompact = qLower.replace(/\s+/g, '');
+
+  // Normalize query as a key combination if possible (e.g., "Shift + Ctrl + G" -> "ctrl+shift+g", "Del" -> "delete")
+  const normalizedQueryBinding = normalizeKeybindingString(trimmed);
+  if (normalizedQueryBinding && item.rawBinding.toLowerCase() === normalizedQueryBinding) {
+    return true;
+  }
+
+  const haystacks = [
+    item.label,
+    item.description,
+    item.actionId,
+    item.rawBinding,
+    item.defaultBinding,
+    item.displayBinding,
+    item.shortBadge,
+    item.propertyPath,
+    item.category,
+    item.secondaryAlias ?? '',
+    item.keycaps.join('+'),
+    item.keycaps.join(' '),
+  ].map((s) => s.toLowerCase());
+
+  if (haystacks.some((h) => h.includes(qLower))) {
+    return true;
+  }
+
+  // Also compare compact forms without spaces (e.g. "ctrl+z" vs "Ctrl + Z", "shiftr" or "ctrl+shift+g")
+  const compactHaystacks = haystacks.map((h) => h.replace(/\s+/g, ''));
+  if (compactHaystacks.some((h) => h.includes(qCompact))) {
+    return true;
+  }
+
+  // Support multi-token search across action name + key combination tokens (e.g., "ctrl save", "shift rotate")
+  const tokens = qLower
+    .split(/[\s+]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  if (tokens.length > 1) {
+    const combinedBlob = haystacks.join(' ');
+    if (tokens.every((tok) => combinedBlob.includes(tok))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export interface FilterCategorizedShortcutsOptions {
+  searchQuery?: string;
+  category?: 'All' | ShortcutCheatSheetCategory;
+}
+
+export interface FilteredCategorizedShortcutCheatSheet {
+  categories: CategorizedShortcutGroup[];
+  matchedItems: CategorizedShortcutItem[];
+  matchedCount: number;
+  totalCount: number;
+}
+
+export function filterCategorizedShortcutCheatSheet(
+  cheatSheet: CategorizedShortcutCheatSheetResult,
+  options: FilterCategorizedShortcutsOptions = {}
+): FilteredCategorizedShortcutCheatSheet {
+  const { searchQuery = '', category = 'All' } = options;
+
+  const categories = cheatSheet.categories
+    .filter((group) => category === 'All' || group.category === category)
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => matchesCategorizedShortcutSearch(item, searchQuery)),
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const matchedItems = categories.flatMap((g) => g.items);
+
+  return {
+    categories,
+    matchedItems,
+    matchedCount: matchedItems.length,
+    totalCount: cheatSheet.totalCount,
+  };
+}
+
+

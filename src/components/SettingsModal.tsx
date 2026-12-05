@@ -262,7 +262,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       Interface Color Theme
                     </h3>
                     <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5">
-                      Choose between Dark Slate, White Paper, Skyblue Blueprint, Green Industrial, or Pink Quartz.
+                      Choose between Dark Slate, White Paper, Skyblue Blueprint, Green Industrial, Pink Quartz, or Black Brown White.
                     </p>
                   </div>
                   <span className="font-mono text-[11px] text-[var(--fs-text-3)] uppercase">

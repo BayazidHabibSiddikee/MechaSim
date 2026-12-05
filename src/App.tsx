@@ -32,6 +32,8 @@ import {
   Download,
   ImageDown,
   Upload,
+  Keyboard,
+  GripVertical,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -115,6 +117,7 @@ import { PropertiesPanel } from './components/PropertiesPanel';
 import { PlcEditorDrawer } from './components/PlcEditorDrawer';
 import { McuIdeDrawer } from './components/McuIdeDrawer';
 import { HelpModal } from './components/HelpModal';
+import { KeyboardShortcutsCheatSheetModal } from './components/KeyboardShortcutsCheatSheetModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
 import { SimulationLogsConsole, SimLogEntry } from './components/SimulationLogsConsole';
 import { SettingsModal, SettingsModalTab } from './components/SettingsModal';
@@ -123,6 +126,10 @@ import { SimulationScope } from './components/SimulationScope';
 import { AutomationRoadmapModal } from './components/AutomationRoadmapModal';
 import { LearnBookModal } from './components/LearnBookModal';
 import { PartsListModal } from './components/PartsListModal';
+import {
+  ActiveDragSymbol,
+  SymbolDragGhostPreview,
+} from './components/SymbolDragGhostPreview';
 import { HardwareLabView } from './components/HardwareLabView';
 import { HeaderMoreMenu, MoreSubmenuId } from './components/HeaderMoreMenu';
 import {
@@ -133,7 +140,11 @@ import { EcadInteropModal, EcadInteropTab } from './components/EcadInteropModal'
 import { PowerElectronicsModal } from './components/PowerElectronicsModal';
 import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
-import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
+import {
+  buildBomDragPayload,
+  buildComponentCostingSummary,
+  formatUsd,
+} from './utils/componentCosting';
 import { PngExportOptions, exportSvgElementToPng } from './utils/exportPng';
 import { sanitizeDownloadFilename, triggerTextDownload } from './utils/download';
 import {
@@ -266,12 +277,10 @@ export function App() {
   const [roadmapOpen, setRoadmapOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
   const [learnOpen, setLearnOpen] = useState(false);
   const [partsListOpen, setPartsListOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
-  const [mainWorkbenchMode, setMainWorkbenchMode] = useState<
-    'power_fft' | 'spice_pcb' | 'dual_pcb_fft' | 'schematic'
-  >('power_fft');
   const [spicePcbOpen, setSpicePcbOpen] = useState(false);
   const [powerFftOpen, setPowerFftOpen] = useState(false);
   const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('pcb');
@@ -296,18 +305,20 @@ export function App() {
   );
   const [sensorTemplates, setSensorTemplates] = useState<Record<string, SensorTemplateOverride>>({});
   const [symbolDragArmed, setSymbolDragArmed] = useState(false);
-  const [draggingSymbol, setDraggingSymbol] = useState<{
-    symbolId: string;
-    clientX: number;
-    clientY: number;
-  } | null>(null);
+  const [draggingSymbol, setDraggingSymbol] = useState<ActiveDragSymbol | null>(null);
   const pendingSymbolDragRef = useRef<{
     symbolId: string;
     startX: number;
     startY: number;
+    properties?: Record<string, number | string | boolean>;
+    label?: string;
+    customName?: string;
+    source?: 'library' | 'bom';
+    bomRowKey?: string;
   } | null>(null);
   const draggingSymbolRef = useRef(draggingSymbol);
   draggingSymbolRef.current = draggingSymbol;
+  const suppressBomClickRef = useRef(false);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -502,7 +513,7 @@ export function App() {
     onOpenKiCadPcb: (pcbLayout, boardTitle) => {
       setExternalKiCadPcb({ layout: pcbLayout, title: boardTitle, token: Date.now() });
       setSpicePcbTab('pcb');
-      setMainWorkbenchMode('spice_pcb');
+      setSpicePcbOpen(true);
     },
     onStatus: setStatusMsg,
     fileSettings: settings.fileSettings,
@@ -596,9 +607,22 @@ export function App() {
   );
 
   const handlePlaceSymbol = useCallback(
-    (symbolId: string, pt: Point, keepPlacing = false): string | undefined => {
+    (
+      symbolId: string,
+      pt: Point,
+      keepPlacing = false,
+      explicitProperties?: Record<string, number | string | boolean>,
+      customName?: string
+    ): string | undefined => {
       const tplOverride = sensorTemplates[symbolId]?.defaults;
-      const placedId = history.placeSymbol(symbolId, pt, gridSize, snapToGrid, tplOverride);
+      const placedId = history.placeSymbol(
+        symbolId,
+        pt,
+        gridSize,
+        snapToGrid,
+        explicitProperties ?? tplOverride,
+        customName
+      );
       if (!keepPlacing) {
         setActiveTool('select');
       }
@@ -615,6 +639,8 @@ export function App() {
     snapToGrid,
     viewMode,
     handlePlaceSymbol,
+    closeValidation: validation.closeValidation,
+    closePartsList: () => setPartsListOpen(false),
   });
   symbolDragContextRef.current = {
     zoom: viewport.zoom,
@@ -624,12 +650,38 @@ export function App() {
     snapToGrid,
     viewMode,
     handlePlaceSymbol,
+    closeValidation: validation.closeValidation,
+    closePartsList: () => setPartsListOpen(false),
   };
 
-  const handleStartSymbolDrag = useCallback((symbolId: string, clientX: number, clientY: number) => {
-    pendingSymbolDragRef.current = { symbolId, startX: clientX, startY: clientY };
-    setSymbolDragArmed(true);
-  }, []);
+  const handleStartSymbolDrag = useCallback(
+    (
+      symbolId: string,
+      clientX: number,
+      clientY: number,
+      options?: {
+        properties?: Record<string, number | string | boolean>;
+        label?: string;
+        customName?: string;
+        source?: 'library' | 'bom';
+        bomRowKey?: string;
+      }
+    ) => {
+      suppressBomClickRef.current = false;
+      pendingSymbolDragRef.current = {
+        symbolId,
+        startX: clientX,
+        startY: clientY,
+        properties: options?.properties ? { ...options.properties } : undefined,
+        label: options?.label,
+        customName: options?.customName,
+        source: options?.source ?? 'library',
+        bomRowKey: options?.bomRowKey,
+      };
+      setSymbolDragArmed(true);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!symbolDragArmed) return;
@@ -669,17 +721,35 @@ export function App() {
         if (Math.hypot(e.clientX - pending.startX, e.clientY - pending.startY) <= 5) {
           return;
         }
-        const active = { symbolId: pending.symbolId, clientX: e.clientX, clientY: e.clientY };
+        const active: ActiveDragSymbol = {
+          symbolId: pending.symbolId,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          properties: pending.properties,
+          label: pending.label,
+          customName: pending.customName,
+          source: pending.source,
+          bomRowKey: pending.bomRowKey,
+        };
         draggingSymbolRef.current = active;
         setDraggingSymbol(active);
         setActiveSymbolId(pending.symbolId);
+        if (pending.source === 'bom') {
+          suppressBomClickRef.current = true;
+          symbolDragContextRef.current.closeValidation();
+          symbolDragContextRef.current.closePartsList();
+        }
         document.body.style.cursor = 'grabbing';
         document.body.style.userSelect = 'none';
         updateCanvasCursor(e.clientX, e.clientY);
         return;
       }
 
-      const next = { symbolId: curDrag.symbolId, clientX: e.clientX, clientY: e.clientY };
+      const next = {
+        ...curDrag,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      };
       draggingSymbolRef.current = next;
       setDraggingSymbol(next);
       updateCanvasCursor(e.clientX, e.clientY);
@@ -704,7 +774,22 @@ export function App() {
               x: snapCoord(sx, ctx.gridSize, ctx.snapToGrid),
               y: snapCoord(sy, ctx.gridSize, ctx.snapToGrid),
             };
-            ctx.handlePlaceSymbol(curDrag.symbolId, dropPt, false);
+            const placedId = ctx.handlePlaceSymbol(
+              curDrag.symbolId,
+              dropPt,
+              false,
+              curDrag.properties,
+              curDrag.customName
+            );
+            if (placedId && curDrag.source === 'bom') {
+              const propCount = curDrag.properties ? Object.keys(curDrag.properties).length : 0;
+              const itemLabel = curDrag.label || SYMBOL_MAP[curDrag.symbolId]?.shortName || curDrag.symbolId;
+              setStatusMsg(
+                propCount > 0
+                  ? `Placed ${itemLabel} from BOM with ${propCount} associated ${propCount === 1 ? 'property' : 'properties'}`
+                  : `Placed ${itemLabel} from BOM`
+              );
+            }
           }
         }
       }
@@ -1227,7 +1312,6 @@ export function App() {
 
   const handleSwitchViewMode = useCallback(
     (targetMode: Exclude<WorkspaceViewMode, 'hardware'>) => {
-      setMainWorkbenchMode('schematic');
       if (viewMode === 'hardware') {
         const restored = restoreWorkspaceContextFromHardware(
           {
@@ -1275,7 +1359,6 @@ export function App() {
 
   const handleOpenHardwareLab = useCallback(
     (compId?: string) => {
-      setMainWorkbenchMode('schematic');
       if (compId) {
         setHardwareTargetId(compId);
       } else {
@@ -1683,11 +1766,19 @@ export function App() {
           case 'delete_sel':
             handleDeleteSelected();
             return;
+          case 'print_circuit':
+            e.preventDefault();
+            if (typeof window !== 'undefined' && typeof window.print === 'function') {
+              window.print();
+            }
+            setStatusMsg('Opened browser print dialog for current circuit view');
+            return;
         }
       }
 
       if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Escape') {
         setHelpOpen(false);
+        setCheatSheetOpen(false);
         setLearnOpen(false);
         setPartsListOpen(false);
         setCadModalOpen(false);
@@ -2014,9 +2105,9 @@ export function App() {
             <button
               type="button"
               onClick={() => handleSwitchViewMode('2d')}
-              aria-pressed={mainWorkbenchMode === 'schematic' && viewMode === '2d'}
+              aria-pressed={viewMode === '2d'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                mainWorkbenchMode === 'schematic' && viewMode === '2d'
+                viewMode === '2d'
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2027,9 +2118,9 @@ export function App() {
             <button
               type="button"
               onClick={() => handleSwitchViewMode('3d')}
-              aria-pressed={mainWorkbenchMode === 'schematic' && viewMode === '3d'}
+              aria-pressed={viewMode === '3d'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                mainWorkbenchMode === 'schematic' && viewMode === '3d'
+                viewMode === '3d'
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2040,9 +2131,9 @@ export function App() {
             <button
               type="button"
               onClick={() => handleSwitchViewMode('plc')}
-              aria-pressed={mainWorkbenchMode === 'schematic' && viewMode === 'plc'}
+              aria-pressed={viewMode === 'plc'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                mainWorkbenchMode === 'schematic' && viewMode === 'plc'
+                viewMode === 'plc'
                   ? 'bg-emerald-600/20 text-[var(--fs-ok-text)] border border-emerald-500/50'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2053,10 +2144,10 @@ export function App() {
             <button
               type="button"
               onClick={() => handleOpenHardwareLab()}
-              aria-pressed={mainWorkbenchMode === 'schematic' && viewMode === 'hardware'}
+              aria-pressed={viewMode === 'hardware'}
               title="Full-Screen Hardware IDE, Flasher & Live Experiment Workbench"
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                mainWorkbenchMode === 'schematic' && viewMode === 'hardware'
+                viewMode === 'hardware'
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2067,14 +2158,11 @@ export function App() {
             <button
               type="button"
               data-testid="header-open-spice-pcb-btn"
-              onClick={() => {
-                setMainWorkbenchMode('spice_pcb');
-                setSpicePcbOpen(false);
-              }}
-              aria-pressed={mainWorkbenchMode === 'spice_pcb' || spicePcbOpen}
+              onClick={() => setSpicePcbOpen(true)}
+              aria-pressed={spicePcbOpen}
               title="Transistor-Level Analog/RF SPICE Parameter Sweeps, Monte Carlo Yield Analysis & Ultiboard Gerber PCB Layout"
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                mainWorkbenchMode === 'spice_pcb' || spicePcbOpen
+                spicePcbOpen
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2085,14 +2173,11 @@ export function App() {
             <button
               type="button"
               data-testid="header-open-power-fft-btn"
-              onClick={() => {
-                setMainWorkbenchMode('power_fft');
-                setPowerFftOpen(false);
-              }}
-              aria-pressed={mainWorkbenchMode === 'power_fft' || powerFftOpen}
+              onClick={() => setPowerFftOpen(true)}
+              aria-pressed={powerFftOpen}
               title="Power Electronics SPWM Inverter & Harmonic Spectrum FFT Analyzer"
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                mainWorkbenchMode === 'power_fft' || powerFftOpen
+                powerFftOpen
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2192,7 +2277,7 @@ export function App() {
               onOpenCadModal={() => setCadModalOpen(true)}
               onOpenSpiceWorkbench={(tab) => {
                 setSpicePcbTab(tab);
-                setMainWorkbenchMode('spice_pcb');
+                setSpicePcbOpen(true);
               }}
               onOpenEcadBridge={(tab) => {
                 setEcadBridgeTab(tab);
@@ -2215,194 +2300,8 @@ export function App() {
         </div>
       </header>
 
-      {/* Primary Main Page Switcher Bar: Power FFT · Ultiboard PCB & Gerber · SPICE Sweeps · Dual Split · 2D/3D Schematic */}
-      <div
-        data-testid="main-workbench-switcher-bar"
-        className="shrink-0 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none"
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mr-1">
-            Main Workbench:
-          </span>
-
-          <button
-            type="button"
-            data-testid="main-tab-power-fft"
-            onClick={() => setMainWorkbenchMode('power_fft')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              mainWorkbenchMode === 'power_fft'
-                ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)] shadow-xs'
-                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-            }`}
-          >
-            <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-            <span>Power FFT &amp; Spectrogram Analyzer</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="main-tab-pcb-layout"
-            onClick={() => {
-              setSpicePcbTab('pcb');
-              setMainWorkbenchMode('spice_pcb');
-            }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              mainWorkbenchMode === 'spice_pcb' && spicePcbTab === 'pcb'
-                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5 shrink-0" />
-            <span>Ultiboard 2-Layer PCB &amp; Gerber</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="main-tab-spice-sweeps"
-            onClick={() => {
-              setSpicePcbTab('spice');
-              setMainWorkbenchMode('spice_pcb');
-            }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              mainWorkbenchMode === 'spice_pcb' && spicePcbTab !== 'pcb'
-                ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
-                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5 shrink-0" />
-            <span>SPICE3f5 Sweeps &amp; Monte Carlo</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="main-tab-dual-pcb-fft"
-            onClick={() => setMainWorkbenchMode('dual_pcb_fft')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              mainWorkbenchMode === 'dual_pcb_fft'
-                ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
-                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5 shrink-0" />
-            <span>Dual View: PCB/SPICE + Power FFT</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="main-tab-schematic-canvas"
-            onClick={() => setMainWorkbenchMode('schematic')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              mainWorkbenchMode === 'schematic'
-                ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent-border)]'
-                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-            }`}
-          >
-            <CircuitBoard className="w-3.5 h-3.5 shrink-0" />
-            <span>2D / 3D Schematic CAD</span>
-          </button>
-        </div>
-
-        <div className="hidden xl:flex items-center gap-2 text-[11px] font-mono text-[var(--fs-text-3)]">
-          <span>Windowing · Peak Hold · THD% · Waterfall STFT · Harmonic Snap Cursors · 2L PCB DRC</span>
-        </div>
-      </div>
-
-      {/* Main Primary Stage: Embedded Power FFT Analyzer and/or SPICE & Ultiboard PCB Workbench */}
-      {mainWorkbenchMode !== 'schematic' && (
-        <div
-          data-testid="main-embedded-spice-fft-stage"
-          className={`flex-1 min-h-0 overflow-hidden ${
-            mainWorkbenchMode === 'dual_pcb_fft'
-              ? 'grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-[var(--fs-border-strong)]'
-              : 'flex flex-col'
-          }`}
-        >
-          {(mainWorkbenchMode === 'power_fft' || mainWorkbenchMode === 'dual_pcb_fft') && (
-            <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-              <PowerElectronicsModal
-                open={true}
-                embedded={true}
-                circuitName={circuitName}
-                components={components}
-                connections={connections}
-                onClose={() => setMainWorkbenchMode('schematic')}
-                onSwitchToSpicePcb={(tab = 'pcb') => {
-                  setSpicePcbTab(tab);
-                  setMainWorkbenchMode('spice_pcb');
-                }}
-                onSwitchToSchematic={() => setMainWorkbenchMode('schematic')}
-                onLoadPreset={handleLoadPreset}
-                onApplyPvOverrides={(patch) => {
-                  const nextComps = components.map((c) => {
-                    if (
-                      c.type === 'vfd_drive' &&
-                      String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
-                    ) {
-                      return {
-                        ...c,
-                        properties: {
-                          ...c.properties,
-                          freq_hz: patch.f1Hz,
-                          fs_khz: patch.fsKhz,
-                          dead_time_us: patch.deadTimeUs,
-                          dead_time_comp: Boolean(patch.deadTimeComp),
-                          mod_index: patch.ma,
-                          spwm_scheme: patch.scheme,
-                          filter_enabled: patch.filterEnabled,
-                          load_mode: patch.loadMode,
-                        },
-                      };
-                    }
-                    if (c.type === 'dc_supply' && c.id === 'pv_dc') {
-                      return { ...c, properties: { ...c.properties, voltage: patch.vdc } };
-                    }
-                    if (c.type === 'dpdt_switch' && c.id === 'sw_filter') {
-                      return { ...c, properties: { ...c.properties, actuated: patch.filterEnabled } };
-                    }
-                    if (c.type === 'spdt_switch' && c.id === 'sw_load') {
-                      return { ...c, properties: { ...c.properties, actuated: patch.loadMode === 'B' } };
-                    }
-                    return c;
-                  });
-                  history.commit({ components: nextComps, connections });
-                  setStatusMsg(
-                    `Applied PV inverter params (Vdc=${patch.vdc}V, ma=${patch.ma}, ${patch.scheme.toUpperCase()})`
-                  );
-                }}
-                onStatus={setStatusMsg}
-              />
-            </div>
-          )}
-
-          {(mainWorkbenchMode === 'spice_pcb' || mainWorkbenchMode === 'dual_pcb_fft') && (
-            <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
-              <SpicePcbWorkbenchModal
-                open={true}
-                embedded={true}
-                initialTab={spicePcbTab}
-                circuitName={circuitName}
-                components={components}
-                connections={connections}
-                externalKiCadPcb={externalKiCadPcb}
-                onClose={() => setMainWorkbenchMode('schematic')}
-                onSwitchToPowerFft={() => setMainWorkbenchMode('power_fft')}
-                onSwitchToSchematic={() => setMainWorkbenchMode('schematic')}
-                onImportCircuit={(circuit, summary) => handleImportEcadCircuit(circuit, summary)}
-                onStatus={setStatusMsg}
-              />
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Main 3-Pane CAD Workspace (Full-Screen when Hardware IDE is selected) */}
-      <div
-        className={
-          mainWorkbenchMode === 'schematic'
-            ? 'flex-1 flex min-h-0 overflow-hidden'
-            : 'hidden'
-        }
-      >
+      <div className="flex-1 flex min-h-0 overflow-hidden">
         {/* Resizable & Removable Left Workbench Rail — Hidden in Hardware IDE mode */}
         {!isHardwareView && settings.leftPanelOpen && (
           <>
@@ -2463,7 +2362,9 @@ export function App() {
                       }
                     }}
                     onStartSymbolDrag={handleStartSymbolDrag}
-                    draggingSymbolId={draggingSymbol?.symbolId ?? null}
+                    draggingSymbolId={
+                      draggingSymbol?.source !== 'bom' ? draggingSymbol?.symbolId ?? null : null
+                    }
                     simRunning={sim.simRunning}
                     activeDomain={activeDomain}
                     onSelectDomain={(dom) => {
@@ -2771,8 +2672,13 @@ export function App() {
                     externalDragSymbol={
                       draggingSymbol
                         ? {
-                            ...draggingSymbol,
-                            properties: sensorTemplates[draggingSymbol.symbolId]?.defaults,
+                            symbolId: draggingSymbol.symbolId,
+                            clientX: draggingSymbol.clientX,
+                            clientY: draggingSymbol.clientY,
+                            label: draggingSymbol.label,
+                            properties:
+                              draggingSymbol.properties ??
+                              sensorTemplates[draggingSymbol.symbolId]?.defaults,
                           }
                         : null
                     }
@@ -3040,6 +2946,17 @@ export function App() {
                 <span className="hidden sm:inline">Inspector</span>
               </button>
 
+              <button
+                type="button"
+                data-testid="open-cheatsheet-modal-btn"
+                onClick={() => setCheatSheetOpen(true)}
+                title="Visual Keyboard Shortcuts Cheat Sheet & settings.keybindings Inspector"
+                className="flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-[var(--fs-elevated)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]"
+              >
+                <Keyboard className="w-3 h-3 shrink-0" />
+                <span className="hidden sm:inline">Shortcuts</span>
+              </button>
+
               <div className="h-3.5 w-px bg-[var(--fs-border)] hidden lg:block" />
             </>
           )}
@@ -3136,16 +3053,21 @@ export function App() {
                   )}
                 </div>
 
-                {/* Costing Summary grouped by component name */}
+                {/* Costing Summary grouped by component name (BOM — drag any item to canvas) */}
                 <div
                   data-testid="diagnosis-costing-summary"
                   className="pt-2.5 border-t border-[var(--fs-border)] space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-[var(--fs-text-1)]">
-                      Costing Summary (By Name)
-                    </span>
-                    <span className="text-xs font-mono tabular-nums font-semibold text-[var(--fs-ok-text)]">
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-[var(--fs-text-1)] block">
+                        Costing Summary (By Name)
+                      </span>
+                      <span className="text-[10px] text-[var(--fs-text-4)] block">
+                        Click to inspect · Drag BOM item to canvas to place with properties
+                      </span>
+                    </div>
+                    <span className="text-xs font-mono tabular-nums font-semibold text-[var(--fs-ok-text)] shrink-0">
                       {formatUsd(costingSummary.totalCostUsd)}
                     </span>
                   </div>
@@ -3181,39 +3103,101 @@ export function App() {
                     </p>
                   ) : (
                     <div className="space-y-1 max-h-48 overflow-y-auto pr-0.5">
-                      {costingSummary.rows.map((row) => (
-                        <button
-                          key={row.componentName}
-                          type="button"
-                          onClick={() => {
-                            selectSingleComp(row.primaryCompId);
-                            validation.closeValidation();
-                          }}
-                          className="w-full text-left flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-[11px] transition-colors cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-semibold text-[var(--fs-text-1)] truncate">
-                                {row.componentName}
-                              </span>
-                              <span className="text-[10px] font-mono tabular-nums px-1 rounded bg-[var(--fs-elevated)] text-[var(--fs-text-3)] shrink-0">
-                                ×{row.quantity}
-                              </span>
-                              {row.hasFault && (
-                                <span className="text-[9.5px] font-mono px-1 rounded bg-rose-500/15 text-rose-300 shrink-0">
-                                  Fault
+                      {costingSummary.rows.map((row) => {
+                        const propCount = Object.keys(row.primaryProperties).length;
+                        const rowKey = `diag-bom-${row.primaryCompId}`;
+                        const isBeingDragged =
+                          draggingSymbol?.source === 'bom' && draggingSymbol?.bomRowKey === rowKey;
+                        const bomSymDef = SYMBOL_MAP[row.primaryType];
+                        const [tw, th] = bomSymDef?.defaultSize ?? [80, 60];
+                        const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
+                        return (
+                          <button
+                            key={row.componentName}
+                            type="button"
+                            data-testid={`bom-row-${row.primaryCompId}`}
+                            data-bom-symbol-type={row.primaryType}
+                            title={`Click to select ${row.componentName}, or drag onto canvas to place with its properties`}
+                            onPointerDown={(e) => {
+                              if (e.button !== 0) return;
+                              const payload = buildBomDragPayload(row);
+                              handleStartSymbolDrag(payload.symbolId, e.clientX, e.clientY, {
+                                properties: payload.properties,
+                                label: payload.label,
+                                customName: payload.customName,
+                                source: 'bom',
+                                bomRowKey: rowKey,
+                              });
+                            }}
+                            onClick={() => {
+                              if (suppressBomClickRef.current) {
+                                suppressBomClickRef.current = false;
+                                return;
+                              }
+                              selectSingleComp(row.primaryCompId);
+                              validation.closeValidation();
+                            }}
+                            className={`w-full text-left flex items-center justify-between gap-2 px-2 py-1.5 rounded border text-[11px] transition-colors cursor-grab active:cursor-grabbing select-none ${
+                              isBeingDragged
+                                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] opacity-60'
+                                : 'bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] border-transparent hover:border-[var(--fs-accent-border)]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <GripVertical
+                                className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0"
+                                aria-hidden="true"
+                              />
+                              {bomSymDef && (
+                                <span
+                                  data-testid={`bom-row-icon-${row.primaryCompId}`}
+                                  className="w-9 h-7 bg-[#F8FAFC] rounded border border-slate-300/70 flex items-center justify-center px-0.5 overflow-hidden shrink-0"
+                                >
+                                  <svg
+                                    viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
+                                    preserveAspectRatio="xMidYMid meet"
+                                    className="w-full h-6"
+                                  >
+                                    <SymbolGraphic
+                                      type={bomSymDef.id}
+                                      width={tw}
+                                      height={th}
+                                      properties={{ ...bomSymDef.defaults, ...row.primaryProperties }}
+                                      thumbnail
+                                    />
+                                  </svg>
                                 </span>
                               )}
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono font-semibold text-[var(--fs-text-1)] truncate">
+                                    {row.componentName}
+                                  </span>
+                                  <span className="text-[10px] font-mono tabular-nums px-1 rounded bg-[var(--fs-elevated)] text-[var(--fs-text-3)] shrink-0">
+                                    ×{row.quantity}
+                                  </span>
+                                  {propCount > 0 && (
+                                    <span className="text-[9.5px] font-mono px-1 rounded bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] shrink-0">
+                                      {propCount} {propCount === 1 ? 'prop' : 'props'}
+                                    </span>
+                                  )}
+                                  {row.hasFault && (
+                                    <span className="text-[9.5px] font-mono px-1 rounded bg-rose-500/15 text-rose-300 shrink-0">
+                                      Fault
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-[var(--fs-text-3)] truncate">
+                                  {row.catalogNames.join(', ')} · {formatUsd(row.unitCostUsd)} ea
+                                </div>
+                              </div>
                             </div>
-                            <div className="text-[10px] text-[var(--fs-text-3)] truncate">
-                              {row.catalogNames.join(', ')} · {formatUsd(row.unitCostUsd)} ea
-                            </div>
-                          </div>
-                          <span className="font-mono tabular-nums font-semibold text-[var(--fs-text-1)] shrink-0">
-                            {formatUsd(row.subtotalUsd)}
-                          </span>
-                        </button>
-                      ))}
+                            <span className="font-mono tabular-nums font-semibold text-[var(--fs-text-1)] shrink-0">
+                              {formatUsd(row.subtotalUsd)}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -3229,6 +3213,18 @@ export function App() {
         keybindings={settings.keybindings}
         onUpdateKeybindings={handleUpdateKeybindings}
         onResetKeybindings={handleResetKeybindings}
+        onOpenVisualCheatSheet={() => {
+          setHelpOpen(false);
+          setCheatSheetOpen(true);
+        }}
+      />
+      <KeyboardShortcutsCheatSheetModal
+        open={cheatSheetOpen}
+        onClose={() => setCheatSheetOpen(false)}
+        keybindings={settings.keybindings}
+        onResetKeybindings={handleResetKeybindings}
+        onOpenCustomizeModal={() => setHelpOpen(true)}
+        onStatus={setStatusMsg}
       />
       <CadImportModal
         open={cadModalOpen}
@@ -3353,6 +3349,18 @@ export function App() {
           setSelectedConnId(null);
           setViewMode((m) => (m === 'plc' || m === 'hardware' ? '2d' : m));
         }}
+        draggingBomRowKey={
+          draggingSymbol?.source === 'bom' ? draggingSymbol.bomRowKey ?? null : null
+        }
+        onStartBomDrag={(payload) => {
+          handleStartSymbolDrag(payload.symbolId, payload.clientX, payload.clientY, {
+            properties: payload.properties,
+            label: payload.label,
+            customName: payload.customName,
+            source: 'bom',
+            bomRowKey: payload.bomRowKey,
+          });
+        }}
       />
       <SpicePcbWorkbenchModal
         open={spicePcbOpen}
@@ -3420,7 +3428,7 @@ export function App() {
         onImportKiCadPcb={(pcbLayout, boardTitle, sourceLabel) => {
           setExternalKiCadPcb({ layout: pcbLayout, title: boardTitle, token: Date.now() });
           setSpicePcbTab('pcb');
-          setMainWorkbenchMode('spice_pcb');
+          setSpicePcbOpen(true);
           setStatusMsg(`Opened ${boardTitle} from ${sourceLabel}`);
         }}
         onExportCt={performSaveCtDirect}
@@ -3472,60 +3480,16 @@ export function App() {
         }}
       />
 
-      {draggingSymbol && (() => {
-        const dragDef = SYMBOL_MAP[draggingSymbol.symbolId];
-        if (!dragDef) return null;
-        const canDropOnCanvas = viewMode === '2d' || viewMode === 'split';
-        const svgRect = canDropOnCanvas ? svgRef.current?.getBoundingClientRect() : undefined;
-        const overCanvas = Boolean(
-          svgRect &&
-            draggingSymbol.clientX >= svgRect.left &&
-            draggingSymbol.clientX <= svgRect.right &&
-            draggingSymbol.clientY >= svgRect.top &&
-            draggingSymbol.clientY <= svgRect.bottom
-        );
-        if (overCanvas) return null;
-        const [tw, th] = dragDef.defaultSize ?? [80, 60];
-        const pad = Math.max(6, Math.round(Math.max(tw, th) * 0.08));
-        const effProps = {
-          ...dragDef.defaults,
-          ...(sensorTemplates[dragDef.id]?.defaults ?? {}),
-        };
-        return (
-          <div
-            data-testid="symbol-drag-preview"
-            style={{
-              left: draggingSymbol.clientX + 14,
-              top: draggingSymbol.clientY + 14,
-            }}
-            className="fixed z-50 pointer-events-none flex items-center gap-2.5 px-2.5 py-2 rounded-md bg-[var(--fs-surface)] border border-[var(--fs-accent)] shadow-2xl"
-          >
-            <div className="w-12 h-9 bg-[#F8FAFC] rounded border border-slate-300/80 flex items-center justify-center px-1 overflow-hidden shrink-0">
-              <svg
-                viewBox={`${-pad} ${-pad} ${tw + pad * 2} ${th + pad * 2}`}
-                preserveAspectRatio="xMidYMid meet"
-                className="w-full h-8"
-              >
-                <SymbolGraphic
-                  type={dragDef.id}
-                  width={tw}
-                  height={th}
-                  properties={effProps}
-                  thumbnail
-                />
-              </svg>
-            </div>
-            <div className="min-w-0">
-              <div className="text-xs font-semibold text-[var(--fs-text-1)] whitespace-nowrap">
-                {dragDef.shortName}
-              </div>
-              <div className="text-[10px] text-[var(--fs-accent-text)] whitespace-nowrap">
-                {canDropOnCanvas ? 'Drop on canvas' : 'Switch to 2D or Split to drop'}
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      <SymbolDragGhostPreview
+        draggingSymbol={draggingSymbol}
+        viewMode={viewMode}
+        canvasBounds={
+          draggingSymbol && (viewMode === '2d' || viewMode === 'split')
+            ? svgRef.current?.getBoundingClientRect() ?? null
+            : null
+        }
+        templateDefaults={draggingSymbol ? sensorTemplates[draggingSymbol.symbolId]?.defaults : undefined}
+      />
     </div>
   );
 }
