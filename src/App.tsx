@@ -269,9 +269,12 @@ export function App() {
   const [learnOpen, setLearnOpen] = useState(false);
   const [partsListOpen, setPartsListOpen] = useState(false);
   const [cadModalOpen, setCadModalOpen] = useState(false);
+  const [mainWorkbenchMode, setMainWorkbenchMode] = useState<
+    'power_fft' | 'spice_pcb' | 'dual_pcb_fft' | 'schematic'
+  >('power_fft');
   const [spicePcbOpen, setSpicePcbOpen] = useState(false);
   const [powerFftOpen, setPowerFftOpen] = useState(false);
-  const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('spice');
+  const [spicePcbTab, setSpicePcbTab] = useState<SpicePcbWorkbenchTab>('pcb');
   const [externalKiCadPcb, setExternalKiCadPcb] = useState<{
     layout: PcbLayoutResult;
     title: string;
@@ -499,7 +502,7 @@ export function App() {
     onOpenKiCadPcb: (pcbLayout, boardTitle) => {
       setExternalKiCadPcb({ layout: pcbLayout, title: boardTitle, token: Date.now() });
       setSpicePcbTab('pcb');
-      setSpicePcbOpen(true);
+      setMainWorkbenchMode('spice_pcb');
     },
     onStatus: setStatusMsg,
     fileSettings: settings.fileSettings,
@@ -1224,6 +1227,7 @@ export function App() {
 
   const handleSwitchViewMode = useCallback(
     (targetMode: Exclude<WorkspaceViewMode, 'hardware'>) => {
+      setMainWorkbenchMode('schematic');
       if (viewMode === 'hardware') {
         const restored = restoreWorkspaceContextFromHardware(
           {
@@ -1271,6 +1275,7 @@ export function App() {
 
   const handleOpenHardwareLab = useCallback(
     (compId?: string) => {
+      setMainWorkbenchMode('schematic');
       if (compId) {
         setHardwareTargetId(compId);
       } else {
@@ -2009,9 +2014,9 @@ export function App() {
             <button
               type="button"
               onClick={() => handleSwitchViewMode('2d')}
-              aria-pressed={viewMode === '2d'}
+              aria-pressed={mainWorkbenchMode === 'schematic' && viewMode === '2d'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                viewMode === '2d'
+                mainWorkbenchMode === 'schematic' && viewMode === '2d'
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2022,9 +2027,9 @@ export function App() {
             <button
               type="button"
               onClick={() => handleSwitchViewMode('3d')}
-              aria-pressed={viewMode === '3d'}
+              aria-pressed={mainWorkbenchMode === 'schematic' && viewMode === '3d'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                viewMode === '3d'
+                mainWorkbenchMode === 'schematic' && viewMode === '3d'
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2035,9 +2040,9 @@ export function App() {
             <button
               type="button"
               onClick={() => handleSwitchViewMode('plc')}
-              aria-pressed={viewMode === 'plc'}
+              aria-pressed={mainWorkbenchMode === 'schematic' && viewMode === 'plc'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                viewMode === 'plc'
+                mainWorkbenchMode === 'schematic' && viewMode === 'plc'
                   ? 'bg-emerald-600/20 text-[var(--fs-ok-text)] border border-emerald-500/50'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2048,10 +2053,10 @@ export function App() {
             <button
               type="button"
               onClick={() => handleOpenHardwareLab()}
-              aria-pressed={viewMode === 'hardware'}
+              aria-pressed={mainWorkbenchMode === 'schematic' && viewMode === 'hardware'}
               title="Full-Screen Hardware IDE, Flasher & Live Experiment Workbench"
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                viewMode === 'hardware'
+                mainWorkbenchMode === 'schematic' && viewMode === 'hardware'
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2063,13 +2068,13 @@ export function App() {
               type="button"
               data-testid="header-open-spice-pcb-btn"
               onClick={() => {
-                setSpicePcbTab('spice');
-                setSpicePcbOpen(true);
+                setMainWorkbenchMode('spice_pcb');
+                setSpicePcbOpen(false);
               }}
-              aria-pressed={spicePcbOpen}
+              aria-pressed={mainWorkbenchMode === 'spice_pcb' || spicePcbOpen}
               title="Transistor-Level Analog/RF SPICE Parameter Sweeps, Monte Carlo Yield Analysis & Ultiboard Gerber PCB Layout"
-              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                spicePcbOpen
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                mainWorkbenchMode === 'spice_pcb' || spicePcbOpen
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2080,11 +2085,14 @@ export function App() {
             <button
               type="button"
               data-testid="header-open-power-fft-btn"
-              onClick={() => setPowerFftOpen(true)}
-              aria-pressed={powerFftOpen}
+              onClick={() => {
+                setMainWorkbenchMode('power_fft');
+                setPowerFftOpen(false);
+              }}
+              aria-pressed={mainWorkbenchMode === 'power_fft' || powerFftOpen}
               title="Power Electronics SPWM Inverter & Harmonic Spectrum FFT Analyzer"
-              className={`hidden sm:flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
-                powerFftOpen
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                mainWorkbenchMode === 'power_fft' || powerFftOpen
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] font-semibold'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
               }`}
@@ -2184,7 +2192,7 @@ export function App() {
               onOpenCadModal={() => setCadModalOpen(true)}
               onOpenSpiceWorkbench={(tab) => {
                 setSpicePcbTab(tab);
-                setSpicePcbOpen(true);
+                setMainWorkbenchMode('spice_pcb');
               }}
               onOpenEcadBridge={(tab) => {
                 setEcadBridgeTab(tab);
@@ -2207,8 +2215,194 @@ export function App() {
         </div>
       </header>
 
+      {/* Primary Main Page Switcher Bar: Power FFT · Ultiboard PCB & Gerber · SPICE Sweeps · Dual Split · 2D/3D Schematic */}
+      <div
+        data-testid="main-workbench-switcher-bar"
+        className="shrink-0 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 select-none"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10.5px] font-bold uppercase tracking-wider text-[var(--fs-text-3)] mr-1">
+            Main Workbench:
+          </span>
+
+          <button
+            type="button"
+            data-testid="main-tab-power-fft"
+            onClick={() => setMainWorkbenchMode('power_fft')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              mainWorkbenchMode === 'power_fft'
+                ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)] shadow-xs'
+                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+            <span>Power FFT &amp; Spectrogram Analyzer</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="main-tab-pcb-layout"
+            onClick={() => {
+              setSpicePcbTab('pcb');
+              setMainWorkbenchMode('spice_pcb');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              mainWorkbenchMode === 'spice_pcb' && spicePcbTab === 'pcb'
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span>Ultiboard 2-Layer PCB &amp; Gerber</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="main-tab-spice-sweeps"
+            onClick={() => {
+              setSpicePcbTab('spice');
+              setMainWorkbenchMode('spice_pcb');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              mainWorkbenchMode === 'spice_pcb' && spicePcbTab !== 'pcb'
+                ? 'bg-sky-600 text-white border-sky-600 shadow-xs'
+                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5 shrink-0" />
+            <span>SPICE3f5 Sweeps &amp; Monte Carlo</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="main-tab-dual-pcb-fft"
+            onClick={() => setMainWorkbenchMode('dual_pcb_fft')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              mainWorkbenchMode === 'dual_pcb_fft'
+                ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5 shrink-0" />
+            <span>Dual View: PCB/SPICE + Power FFT</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="main-tab-schematic-canvas"
+            onClick={() => setMainWorkbenchMode('schematic')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              mainWorkbenchMode === 'schematic'
+                ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent-border)]'
+                : 'bg-[var(--fs-surface)] text-[var(--fs-text-2)] border-[var(--fs-border)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <CircuitBoard className="w-3.5 h-3.5 shrink-0" />
+            <span>2D / 3D Schematic CAD</span>
+          </button>
+        </div>
+
+        <div className="hidden xl:flex items-center gap-2 text-[11px] font-mono text-[var(--fs-text-3)]">
+          <span>Windowing · Peak Hold · THD% · Waterfall STFT · Harmonic Snap Cursors · 2L PCB DRC</span>
+        </div>
+      </div>
+
+      {/* Main Primary Stage: Embedded Power FFT Analyzer and/or SPICE & Ultiboard PCB Workbench */}
+      {mainWorkbenchMode !== 'schematic' && (
+        <div
+          data-testid="main-embedded-spice-fft-stage"
+          className={`flex-1 min-h-0 overflow-hidden ${
+            mainWorkbenchMode === 'dual_pcb_fft'
+              ? 'grid grid-cols-1 xl:grid-cols-2 divide-y xl:divide-y-0 xl:divide-x divide-[var(--fs-border-strong)]'
+              : 'flex flex-col'
+          }`}
+        >
+          {(mainWorkbenchMode === 'power_fft' || mainWorkbenchMode === 'dual_pcb_fft') && (
+            <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+              <PowerElectronicsModal
+                open={true}
+                embedded={true}
+                circuitName={circuitName}
+                components={components}
+                connections={connections}
+                onClose={() => setMainWorkbenchMode('schematic')}
+                onSwitchToSpicePcb={(tab = 'pcb') => {
+                  setSpicePcbTab(tab);
+                  setMainWorkbenchMode('spice_pcb');
+                }}
+                onSwitchToSchematic={() => setMainWorkbenchMode('schematic')}
+                onLoadPreset={handleLoadPreset}
+                onApplyPvOverrides={(patch) => {
+                  const nextComps = components.map((c) => {
+                    if (
+                      c.type === 'vfd_drive' &&
+                      String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
+                    ) {
+                      return {
+                        ...c,
+                        properties: {
+                          ...c.properties,
+                          freq_hz: patch.f1Hz,
+                          fs_khz: patch.fsKhz,
+                          dead_time_us: patch.deadTimeUs,
+                          dead_time_comp: Boolean(patch.deadTimeComp),
+                          mod_index: patch.ma,
+                          spwm_scheme: patch.scheme,
+                          filter_enabled: patch.filterEnabled,
+                          load_mode: patch.loadMode,
+                        },
+                      };
+                    }
+                    if (c.type === 'dc_supply' && c.id === 'pv_dc') {
+                      return { ...c, properties: { ...c.properties, voltage: patch.vdc } };
+                    }
+                    if (c.type === 'dpdt_switch' && c.id === 'sw_filter') {
+                      return { ...c, properties: { ...c.properties, actuated: patch.filterEnabled } };
+                    }
+                    if (c.type === 'spdt_switch' && c.id === 'sw_load') {
+                      return { ...c, properties: { ...c.properties, actuated: patch.loadMode === 'B' } };
+                    }
+                    return c;
+                  });
+                  history.commit({ components: nextComps, connections });
+                  setStatusMsg(
+                    `Applied PV inverter params (Vdc=${patch.vdc}V, ma=${patch.ma}, ${patch.scheme.toUpperCase()})`
+                  );
+                }}
+                onStatus={setStatusMsg}
+              />
+            </div>
+          )}
+
+          {(mainWorkbenchMode === 'spice_pcb' || mainWorkbenchMode === 'dual_pcb_fft') && (
+            <div className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
+              <SpicePcbWorkbenchModal
+                open={true}
+                embedded={true}
+                initialTab={spicePcbTab}
+                circuitName={circuitName}
+                components={components}
+                connections={connections}
+                externalKiCadPcb={externalKiCadPcb}
+                onClose={() => setMainWorkbenchMode('schematic')}
+                onSwitchToPowerFft={() => setMainWorkbenchMode('power_fft')}
+                onSwitchToSchematic={() => setMainWorkbenchMode('schematic')}
+                onImportCircuit={(circuit, summary) => handleImportEcadCircuit(circuit, summary)}
+                onStatus={setStatusMsg}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Main 3-Pane CAD Workspace (Full-Screen when Hardware IDE is selected) */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div
+        className={
+          mainWorkbenchMode === 'schematic'
+            ? 'flex-1 flex min-h-0 overflow-hidden'
+            : 'hidden'
+        }
+      >
         {/* Resizable & Removable Left Workbench Rail — Hidden in Hardware IDE mode */}
         {!isHardwareView && settings.leftPanelOpen && (
           <>
@@ -3226,7 +3420,7 @@ export function App() {
         onImportKiCadPcb={(pcbLayout, boardTitle, sourceLabel) => {
           setExternalKiCadPcb({ layout: pcbLayout, title: boardTitle, token: Date.now() });
           setSpicePcbTab('pcb');
-          setSpicePcbOpen(true);
+          setMainWorkbenchMode('spice_pcb');
           setStatusMsg(`Opened ${boardTitle} from ${sourceLabel}`);
         }}
         onExportCt={performSaveCtDirect}

@@ -14,6 +14,7 @@ import {
   buildPowerFftCsv,
   buildPowerFftCsvFilename,
   clampSignalAveragingCount,
+  computeFftPeakHoldEnvelope,
   computePeakBasedThd,
   computePowerSpectrogram,
   computeSignalAveragedSpectrum,
@@ -26,6 +27,7 @@ import {
   formatFrequencyCompact,
   measureFftHarmonicCursors,
   measureSpectrogramCursors,
+  mergeFftPeakHoldSpectra,
   normalizeFftSignalAveragingMode,
   normalizeFftWindowFunction,
   parseHarmonicMultiplesSpec,
@@ -731,10 +733,17 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(compPassHtml).not.toContain('Spec Limit Exceeded:');
   });
 
-  it('App header exposes Power FFT trigger button', () => {
+  it('App header exposes Power FFT and SPICE/PCB triggers and renders the primary SPICE/PCB & Power FFT main workbench stage', () => {
     installMockWindow();
     const html = renderToStaticMarkup(React.createElement(App));
     expect(html).toContain('data-testid="header-open-power-fft-btn"');
+    expect(html).toContain('data-testid="header-open-spice-pcb-btn"');
+    expect(html).toContain('data-testid="main-workbench-switcher-bar"');
+    expect(html).toContain('data-testid="main-tab-power-fft"');
+    expect(html).toContain('data-testid="main-tab-pcb-layout"');
+    expect(html).toContain('data-testid="main-tab-spice-sweeps"');
+    expect(html).toContain('data-testid="main-tab-dual-pcb-fft"');
+    expect(html).toContain('data-testid="main-embedded-spice-fft-stage"');
     expect(html).toContain('Power FFT');
   });
 
@@ -1194,5 +1203,105 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(html).toContain('data-testid="power-fft-cursor-harmonic-chip-3"');
     expect(html).toContain('data-testid="power-fft-cursor-harmonic-chip-5"');
   });
+
+  it('tracks and latches the Peak Hold maximum magnitude reached for every frequency bin across the simulation run', () => {
+    const steadySpectrum = [
+      { order: 1, freqHz: 50, vInvRms: 230, vInvPct: 100, vOutRms: 200, vOutPct: 100, iLoadRms: 10, iLoadPct: 100 },
+      { order: 2, freqHz: 100, vInvRms: 2.3, vInvPct: 1, vOutRms: 1.0, vOutPct: 0.5, iLoadRms: 0.05, iLoadPct: 0.5 },
+      { order: 3, freqHz: 150, vInvRms: 23, vInvPct: 10, vOutRms: 6.0, vOutPct: 3.0, iLoadRms: 0.3, iLoadPct: 3.0 },
+      { order: 5, freqHz: 250, vInvRms: 11.5, vInvPct: 5, vOutRms: 4.0, vOutPct: 2.0, iLoadRms: 0.2, iLoadPct: 2.0 },
+    ];
+    const earlierBurstFrame = [
+      { order: 1, freqHz: 50, vInvRms: 235, vInvPct: 102.174, vOutRms: 208, vOutPct: 104, iLoadRms: 10.4, iLoadPct: 104 },
+      { order: 2, freqHz: 100, vInvRms: 2.0, vInvPct: 0.87, vOutRms: 0.8, vOutPct: 0.4, iLoadRms: 0.04, iLoadPct: 0.4 },
+      { order: 3, freqHz: 150, vInvRms: 46, vInvPct: 20, vOutRms: 20.0, vOutPct: 10.0, iLoadRms: 1.0, iLoadPct: 10.0 },
+      { order: 5, freqHz: 250, vInvRms: 9.0, vInvPct: 3.9, vOutRms: 3.0, vOutPct: 1.5, iLoadRms: 0.15, iLoadPct: 1.5 },
+    ];
+
+    // 1. mergeFftPeakHoldSpectra retains bin-by-bin maxima across frames
+    const merged = mergeFftPeakHoldSpectra(earlierBurstFrame, steadySpectrum);
+    expect(merged.find((b) => b.order === 1)?.vOutRms).toBe(208);
+    expect(merged.find((b) => b.order === 2)?.vOutRms).toBe(1.0); // steady frame was higher on H2
+    expect(merged.find((b) => b.order === 3)?.vOutRms).toBe(20.0); // burst frame was higher on H3
+    expect(merged.find((b) => b.order === 5)?.vOutRms).toBe(4.0); // steady frame was higher on H5
+
+    // 2. computeFftPeakHoldEnvelope tracks maximum magnitude for every frequency bin over the run
+    const summary = computeFftPeakHoldEnvelope(steadySpectrum, {
+      historySpectra: [earlierBurstFrame],
+      channel: 'vOut',
+      f1Hz: 50,
+      tSimSec: 0.3,
+      includeStartupTransient: false,
+    });
+
+    expect(summary.runDurationMs).toBe(300);
+    expect(summary.bins).toHaveLength(4);
+    for (const bin of summary.bins) {
+      expect(bin.maxRms).toBeGreaterThanOrEqual(bin.currentRms);
+      expect(bin.maxPct).toBeGreaterThanOrEqual(bin.currentPct);
+      expect(bin.overshootRatio).toBeGreaterThanOrEqual(1);
+    }
+
+    const binH3 = summary.byOrder[3];
+    expect(binH3.currentRms).toBe(6.0);
+    expect(binH3.maxRms).toBe(20.0);
+    expect(binH3.currentPct).toBe(3.0);
+    expect(binH3.maxPct).toBe(10.0);
+    expect(binH3.deltaRms).toBeCloseTo(14.0, 3);
+    expect(binH3.deltaPct).toBeCloseTo(7.0, 3);
+    expect(binH3.deltaDb).toBeCloseTo(20 * Math.log10(20 / 6), 2);
+    expect(summary.dominantTransientBin?.order).toBe(3);
+    expect(summary.peakHoldThdPct).toBeGreaterThan(summary.currentThdPct);
+
+    // 3. Full simulation run with STFT time series tracks real sliding-window maxima across [0, tSimSec]
+    const pvSim = simulatePvInverter({ tSimSec: 0.2, fftWindowCycles: 5 });
+    const runEnvelope = computeFftPeakHoldEnvelope(pvSim.harmonicSpectrum, {
+      timeSeries: pvSim.stftTimeSeries,
+      channel: 'vOut',
+      f1Hz: pvSim.metrics.f1Hz,
+      tSimSec: pvSim.metrics.tSimSec,
+      includeStartupTransient: true,
+    });
+    expect(runEnvelope.bins.length).toBe(pvSim.harmonicSpectrum.length);
+    expect(runEnvelope.framesEvaluated).toBeGreaterThan(1);
+    expect(runEnvelope.peakHoldThdPct).toBeGreaterThanOrEqual(runEnvelope.currentThdPct);
+  });
+
+  it('renders Peak Hold controls, legend badge, per-bin envelope strip, and table column in PowerElectronicsModal', () => {
+    const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter');
+    expect(pvPreset).toBeDefined();
+    if (!pvPreset) return;
+
+    const noop = () => {};
+    const html = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: pvPreset.title,
+        components: pvPreset.data.components,
+        connections: pvPreset.data.connections,
+        onClose: noop,
+        onLoadPreset: noop,
+        defaultChartView: 'spectrum',
+        defaultShowPeakHold: true,
+      })
+    );
+
+    expect(html).toContain('data-testid="power-fft-peak-hold-toggle-btn"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-reset-btn"');
+    expect(html).toContain('data-testid="power-legend-peak-hold"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-bar"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-badge"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-thd"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-max-transient"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-transient-toggle"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-clear-btn"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-bins-strip"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-bin-chip-1"');
+    expect(html).toContain('data-testid="power-fft-peak-hold-bin-chip-3"');
+    expect(html).toContain('data-testid="power-table-col-peak-hold"');
+    expect(html).toContain('data-testid="power-table-cell-peak-hold-1"');
+    expect(html).toContain('data-testid="power-table-cell-peak-hold-3"');
+  });
 });
+
 

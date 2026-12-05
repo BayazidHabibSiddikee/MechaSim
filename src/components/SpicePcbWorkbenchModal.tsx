@@ -83,6 +83,9 @@ export interface SpicePcbWorkbenchModalProps {
   onClose: () => void;
   onStatus?: (msg: string) => void;
   onImportCircuit?: (circuit: CircuitData, summaryMessage: string) => void;
+  embedded?: boolean;
+  onSwitchToPowerFft?: () => void;
+  onSwitchToSchematic?: () => void;
 }
 
 const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
@@ -260,6 +263,9 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   onClose,
   onStatus,
   onImportCircuit,
+  embedded = false,
+  onSwitchToPowerFft,
+  onSwitchToSchematic,
 }) => {
   const [activeTab, setActiveTab] = useState<WorkbenchTabId>(initialTab);
   const [spiceConfig, setSpiceConfig] = useState<SpiceSweepConfig>(() =>
@@ -548,14 +554,25 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   return (
     <div
       data-testid="spice-pcb-workbench-modal"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4"
-      onClick={onClose}
+      data-embedded={embedded ? 'true' : 'false'}
+      className={
+        embedded
+          ? 'w-full h-full flex-1 min-h-0 flex flex-col bg-[var(--fs-surface)] overflow-hidden'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4'
+      }
+      onClick={(e) => {
+        if (!embedded && e.target === e.currentTarget) onClose();
+      }}
     >
       <div
-        role="dialog"
-        aria-modal="true"
+        role={embedded ? 'region' : 'dialog'}
+        aria-modal={embedded ? undefined : 'true'}
         aria-label="SPICE and Ultiboard PCB Workbench"
-        className="w-full max-w-[1440px] h-[93vh] rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden"
+        className={
+          embedded
+            ? 'w-full h-full flex-1 min-h-0 bg-[var(--fs-surface)] text-[var(--fs-text-1)] flex flex-col overflow-hidden'
+            : 'w-full max-w-[1440px] h-[93vh] rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden'
+        }
         onClick={(e) => e.stopPropagation()}
       >
         {/* Hidden File Input for Direct KiCad (.kicad_sch / .kicad_pcb), SPICE (.cir), and EDIF (.edf) Import */}
@@ -597,7 +614,20 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onSwitchToPowerFft && (
+              <button
+                type="button"
+                data-testid="workbench-switch-to-power-fft-btn"
+                onClick={onSwitchToPowerFft}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+                title="Switch to Power Electronics Harmonic Spectrum & Spectrogram FFT Analyzer"
+              >
+                <BarChart3 className="w-3.5 h-3.5 shrink-0" />
+                <span>Open Power FFT Analyzer</span>
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="workbench-quick-load-toggle-btn"
@@ -624,15 +654,27 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               <span>Import KiCad / SPICE</span>
             </button>
 
-            <button
-              type="button"
-              data-testid="workbench-Close-btn"
-              onClick={onClose}
-              className="p-1.5 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
-              title="Close SPICE & PCB Workbench"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {embedded && onSwitchToSchematic ? (
+              <button
+                type="button"
+                data-testid="workbench-Close-btn"
+                onClick={onSwitchToSchematic}
+                className="px-2.5 py-1.5 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer whitespace-nowrap"
+                title="Switch to 2D Schematic Canvas"
+              >
+                <span>2D Canvas</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="workbench-Close-btn"
+                onClick={onClose}
+                className="p-1.5 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                title="Close SPICE & PCB Workbench"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
 

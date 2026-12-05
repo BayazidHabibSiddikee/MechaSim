@@ -46,6 +46,7 @@ import {
   FftHarmonicCursorMeasurement,
   FftHarmonicCursorPoint,
   FftHarmonicCursorSnapFilter,
+  FftPeakHoldSummary,
   FftSignalAveragingMode,
   FftWindowFunction,
   FundamentalHarmonicMarker,
@@ -62,6 +63,7 @@ import {
   buildPowerFftCsv,
   buildPowerFftCsvFilename,
   clampSignalAveragingCount,
+  computeFftPeakHoldEnvelope,
   computeLcCutoffHz,
   computePeakBasedThd,
   computePowerSpectrogram,
@@ -75,6 +77,7 @@ import {
   getFftWindowMetadata,
   measureFftHarmonicCursors,
   measureSpectrogramCursors,
+  mergeFftPeakHoldSpectra,
   snapToNearestIntegerHarmonic,
   stepHarmonicCursorOrder,
 } from '../engine/pvInverterAnalysis';
@@ -116,8 +119,12 @@ export interface PowerElectronicsModalProps {
   defaultFftCursor1Order?: number;
   defaultFftCursor2Order?: number;
   defaultFftCursorSnapFilter?: FftHarmonicCursorSnapFilter;
+  defaultShowPeakHold?: boolean;
   defaultChartView?: ChartViewMode;
   defaultSpectrogramMode?: SpectrogramDisplayMode;
+  embedded?: boolean;
+  onSwitchToSpicePcb?: (tab?: 'spice' | 'montecarlo' | 'pcb' | 'inverter' | 'validation') => void;
+  onSwitchToSchematic?: () => void;
 }
 
 const POWER_PRESET_IDS = [
@@ -226,8 +233,12 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   defaultFftCursor1Order = 1,
   defaultFftCursor2Order = 3,
   defaultFftCursorSnapFilter = 'all',
+  defaultShowPeakHold = true,
   defaultChartView = 'spectrum',
   defaultSpectrogramMode = 'heatmap',
+  embedded = false,
+  onSwitchToSpicePcb,
+  onSwitchToSchematic,
 }) => {
   const hasActivePvInverter = useMemo(
     () =>
@@ -300,6 +311,11 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   const [fftCursorSnapFilter, setFftCursorSnapFilter] =
     useState<FftHarmonicCursorSnapFilter>(defaultFftCursorSnapFilter);
   const [activeClickTargetCursor, setActiveClickTargetCursor] = useState<'c1' | 'c2'>('c2');
+  const [showPeakHold, setShowPeakHold] = useState<boolean>(defaultShowPeakHold);
+  const [peakHoldLatchedSpectrum, setPeakHoldLatchedSpectrum] = useState<HarmonicSpectrumPoint[]>(
+    []
+  );
+  const [peakHoldIncludeRunTransients, setPeakHoldIncludeRunTransients] = useState<boolean>(true);
   const [tableFilter, setTableFilter] = useState<TableFilterMode>('key');
   const [bottomTab, setBottomTab] = useState<BottomTrayTab>('table');
   const [selectedOrder, setSelectedOrder] = useState<number | null>(null);
@@ -352,13 +368,15 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
   const report = useMemo(
     () =>
-      analyzeCircuitPowerHarmonics(
-        targetCircuit.components,
-        targetCircuit.connections,
-        fftSettings,
-        pvOverride
-      ),
-    [targetCircuit.components, targetCircuit.connections, fftSettings, pvOverride]
+      open
+        ? analyzeCircuitPowerHarmonics(
+            targetCircuit.components,
+            targetCircuit.connections,
+            fftSettings,
+            pvOverride
+          )
+        : analyzeCircuitPowerHarmonics([], [], fftSettings, pvOverride),
+    [open, targetCircuit.components, targetCircuit.connections, fftSettings, pvOverride]
   );
 
   const effectivePv = useMemo<PvInverterConfig>(() => {
@@ -377,6 +395,77 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
   const nyquistOrderLimit = Math.floor(
     fftSettings.fftSampleRateHz / (2 * Math.max(1, fftSettings.f1Hz))
+  );
+
+  // Continuously latch maximum bin magnitudes into Peak Hold across parameter updates during the active run
+  useEffect(() => {
+    if (!open || report.harmonicSpectrum.length === 0) return;
+    setPeakHoldLatchedSpectrum((prev) => {
+      if (prev.length === report.harmonicSpectrum.length) {
+        let changed = false;
+        for (let i = 0; i < prev.length; i++) {
+          const p = prev[i];
+          const c = report.harmonicSpectrum[i];
+          if (
+            !p ||
+            !c ||
+            p.order !== c.order ||
+            c.vOutRms > p.vOutRms ||
+            c.vOutPct > p.vOutPct ||
+            c.vInvRms > p.vInvRms ||
+            c.vInvPct > p.vInvPct ||
+            c.iLoadRms > p.iLoadRms ||
+            c.iLoadPct > p.iLoadPct
+          ) {
+            changed = true;
+            break;
+          }
+        }
+        if (!changed) return prev;
+      }
+      return mergeFftPeakHoldSpectra(prev, report.harmonicSpectrum);
+    });
+  }, [open, report.harmonicSpectrum]);
+
+  const handleResetPeakHold = () => {
+    setPeakHoldLatchedSpectrum(report.harmonicSpectrum.map((pt) => ({ ...pt })));
+    onStatus?.('Reset FFT Peak Hold envelope to current simulation run');
+  };
+
+  const peakHoldSummary = useMemo<FftPeakHoldSummary>(
+    () =>
+      open
+        ? computeFftPeakHoldEnvelope(report.harmonicSpectrum, {
+            timeSeries: peakHoldIncludeRunTransients ? report.stftTimeSeries : undefined,
+            historySpectra:
+              peakHoldLatchedSpectrum.length > 0 ? [peakHoldLatchedSpectrum] : undefined,
+            channel: traceTarget,
+            windowFunction: report.fftSettings.windowFunction,
+            windowCycles: 2,
+            frameCount: 18,
+            f1Hz: report.fftSettings.f1Hz,
+            tSimSec: report.fftSettings.tSimSec,
+            includeStartupTransient: peakHoldIncludeRunTransients,
+            dbFloor: DB_FLOOR,
+          })
+        : computeFftPeakHoldEnvelope([], {
+            channel: traceTarget,
+            f1Hz: report.fftSettings.f1Hz,
+            tSimSec: report.fftSettings.tSimSec,
+            includeStartupTransient: false,
+            dbFloor: DB_FLOOR,
+          }),
+    [
+      open,
+      report.harmonicSpectrum,
+      report.stftTimeSeries,
+      report.fftSettings.windowFunction,
+      report.fftSettings.f1Hz,
+      report.fftSettings.tSimSec,
+      peakHoldLatchedSpectrum,
+      peakHoldIncludeRunTransients,
+      traceTarget,
+    ]
   );
 
   const chartSpectrumData = useMemo(() => {
@@ -415,6 +504,17 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
     return rows.map((r) => {
       const u = unavgByOrder.get(r.order) ?? r;
+      const ph = peakHoldSummary.byOrder[r.order];
+      const maxVOutPct = ph?.maxVOutPct ?? r.vOutPct;
+      const maxVOutRms = ph?.maxVOutRms ?? r.vOutRms;
+      const maxVOutDb = Number(((ph?.maxVOutDb ?? pctToDb(r.vOutPct)) - DB_FLOOR).toFixed(2));
+      const maxVInvPct = ph?.maxVInvPct ?? r.vInvPct;
+      const maxVInvRms = ph?.maxVInvRms ?? r.vInvRms;
+      const maxVInvDb = Number(((ph?.maxVInvDb ?? pctToDb(r.vInvPct)) - DB_FLOOR).toFixed(2));
+      const maxILoadPct = ph?.maxILoadPct ?? r.iLoadPct;
+      const maxILoadRms = ph?.maxILoadRms ?? r.iLoadRms;
+      const maxILoadDb = Number(((ph?.maxILoadDb ?? pctToDb(r.iLoadPct)) - DB_FLOOR).toFixed(2));
+
       return {
         ...r,
         vOutDb: Number((pctToDb(r.vOutPct) - DB_FLOOR).toFixed(2)),
@@ -429,12 +529,30 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
         unavgILoadPct: u.iLoadPct,
         unavgILoadRms: u.iLoadRms,
         unavgILoadDb: Number((pctToDb(u.iLoadPct) - DB_FLOOR).toFixed(2)),
+        peakHoldVOutPct: maxVOutPct,
+        peakHoldVOutRms: maxVOutRms,
+        peakHoldVOutDb: maxVOutDb,
+        peakHoldVInvPct: maxVInvPct,
+        peakHoldVInvRms: maxVInvRms,
+        peakHoldVInvDb: maxVInvDb,
+        peakHoldILoadPct: maxILoadPct,
+        peakHoldILoadRms: maxILoadRms,
+        peakHoldILoadDb: maxILoadDb,
+        peakHoldMaxPct: ph?.maxPct ?? maxVOutPct,
+        peakHoldMaxRms: ph?.maxRms ?? maxVOutRms,
+        peakHoldMaxDb: ph?.maxDb ?? pctToDb(maxVOutPct),
+        peakHoldDeltaPct: ph?.deltaPct ?? 0,
+        peakHoldDeltaDb: ph?.deltaDb ?? 0,
+        peakHoldOvershootRatio: ph?.overshootRatio ?? 1,
+        peakHoldTimeMs: ph?.peakTimeMs ?? Number((report.fftSettings.tSimSec * 1000).toFixed(1)),
       };
     });
   }, [
     report.harmonicSpectrum,
     report.signalAveraging,
     report.metrics,
+    report.fftSettings.tSimSec,
+    peakHoldSummary.byOrder,
     bandFilter,
     excludeFundamental,
     fftSettings.f1Hz,
@@ -814,19 +932,43 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
   const spectrogram = useMemo<PowerSpectrogramResult>(
     () =>
-      computePowerSpectrogram(report, {
-        channel: traceTarget,
-        windowFunction: fftSettings.windowFunction ?? 'hanning',
-        windowCycles: 2,
-        frameCount: 24,
-        maxHarmonicOrder: spectrogramMaxOrder,
-        excludeFundamental,
-        transientProfile,
-        dbFloor: DB_FLOOR,
-      }),
+      open
+        ? computePowerSpectrogram(report, {
+            channel: traceTarget,
+            windowFunction: fftSettings.windowFunction ?? 'hanning',
+            windowCycles: 2,
+            frameCount: 24,
+            maxHarmonicOrder: spectrogramMaxOrder,
+            excludeFundamental,
+            transientProfile,
+            dbFloor: DB_FLOOR,
+          })
+        : computePowerSpectrogram(
+            {
+              f1Hz: fftSettings.f1Hz,
+              sampleRateHz: 6400,
+              samplesPerCycle: 128,
+              totalDurationSec: 0.1,
+              vOut: [],
+              vInv: [],
+              iLoad: [],
+            },
+            {
+              channel: traceTarget,
+              windowFunction: fftSettings.windowFunction ?? 'hanning',
+              windowCycles: 2,
+              frameCount: 4,
+              maxHarmonicOrder: 5,
+              excludeFundamental,
+              transientProfile,
+              dbFloor: DB_FLOOR,
+            }
+          ),
     [
+      open,
       report,
       traceTarget,
+      fftSettings.f1Hz,
       fftSettings.windowFunction,
       spectrogramMaxOrder,
       excludeFundamental,
@@ -966,18 +1108,32 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2.5 sm:p-4 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
+      className={
+        embedded
+          ? 'w-full h-full flex-1 min-h-0 flex flex-col bg-[var(--fs-surface)] overflow-hidden'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-2.5 sm:p-4 backdrop-blur-xs'
+      }
+      role={embedded ? 'region' : 'dialog'}
+      aria-modal={embedded ? undefined : 'true'}
       aria-label="Power Electronics Analysis and Harmonic Spectrum"
       data-testid="power-electronics-modal"
+      data-embedded={embedded ? 'true' : 'false'}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!embedded && e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-[1440px] h-[94vh] max-h-[940px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]">
+      <div
+        className={
+          embedded
+            ? 'w-full h-full flex-1 min-h-0 flex flex-col bg-[var(--fs-surface)] overflow-hidden text-[var(--fs-text-1)]'
+            : 'w-full max-w-[1440px] h-[94vh] max-h-[940px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]'
+        }
+      >
         {/* Top Instrument Header Bar */}
-        <header className="min-h-12 shrink-0 px-4 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3">
+        <div
+          role="banner"
+          className="min-h-12 shrink-0 px-4 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <BarChart3 className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
             <h2 className="text-sm font-semibold tracking-tight whitespace-nowrap shrink-0">
@@ -992,6 +1148,31 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onSwitchToSpicePcb && (
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="power-fft-switch-to-pcb-btn"
+                  onClick={() => onSwitchToSpicePcb('pcb')}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-[var(--fs-ok-text)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                  title="Switch to Ultiboard 2-Layer PCB Layout & Gerber Inspector"
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>Open PCB &amp; Gerber</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="power-fft-switch-to-spice-btn"
+                  onClick={() => onSwitchToSpicePcb('spice')}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] hover:opacity-90 text-xs font-semibold text-[var(--fs-accent-text)] whitespace-nowrap shrink-0 cursor-pointer transition-opacity"
+                  title="Switch to SPICE3f5 Analog/RF Sweeps & Monte Carlo Workbench"
+                >
+                  <Activity className="w-3.5 h-3.5 shrink-0" />
+                  <span>Open SPICE Workbench</span>
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center gap-1.5">
               <select
                 data-testid="power-circuit-select"
@@ -1000,6 +1181,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 onChange={(e) => {
                   setSelectedSourceId(e.target.value);
                   setPvOverride({});
+                  setPeakHoldLatchedSpectrum([]);
                   setSelectedOrder(null);
                 }}
                 className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer max-w-[230px]"
@@ -1065,18 +1247,31 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
               <span>{exportedCsvScope === 'full' ? 'CSV Exported' : 'Export FFT CSV'}</span>
             </button>
 
-            <button
-              type="button"
-              data-testid="power-modal-close-btn"
-              onClick={onClose}
-              aria-label="Close Power Electronics Analysis"
-              title="Close (Esc)"
-              className="p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {embedded && onSwitchToSchematic ? (
+              <button
+                type="button"
+                data-testid="power-modal-close-btn"
+                onClick={onSwitchToSchematic}
+                aria-label="Switch to 2D Schematic Canvas"
+                title="Switch to 2D Schematic Canvas"
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer transition-colors shrink-0"
+              >
+                <span>2D Canvas</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="power-modal-close-btn"
+                onClick={onClose}
+                aria-label="Close Power Electronics Analysis"
+                title="Close (Esc)"
+                className="p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
-        </header>
+        </div>
 
         {/* Main 2-Column Analytical Split Console */}
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
@@ -2179,6 +2374,35 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           <span>Harmonic Cursors</span>
                         </button>
 
+                        <button
+                          type="button"
+                          data-testid="power-fft-peak-hold-toggle-btn"
+                          aria-pressed={showPeakHold}
+                          onClick={() => setShowPeakHold((v) => !v)}
+                          title="Peak Hold: track and display the maximum magnitude reached for every frequency bin over the duration of the current simulation run"
+                          className={`flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                            showPeakHold
+                              ? 'bg-[#F59E0B]/15 border-[#F59E0B]/55 text-[#FBBF24] font-semibold'
+                              : 'bg-[var(--fs-input)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+                          }`}
+                        >
+                          <Activity className="w-3 h-3 shrink-0" />
+                          <span>Peak Hold</span>
+                        </button>
+
+                        {showPeakHold && (
+                          <button
+                            type="button"
+                            data-testid="power-fft-peak-hold-reset-btn"
+                            onClick={handleResetPeakHold}
+                            title="Reset Peak Hold envelope to the current simulation run"
+                            className="flex items-center gap-1 px-2 py-1 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-[11px] font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] whitespace-nowrap cursor-pointer transition-colors"
+                          >
+                            <RefreshCw className="w-3 h-3 shrink-0" />
+                            <span>Reset Peak</span>
+                          </button>
+                        )}
+
                         <select
                           data-testid="power-harmonic-multiples-select"
                           aria-label="Highlight integer multiples of fundamental frequency"
@@ -2518,6 +2742,18 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 </span>
                               </span>
                             )}
+                          {chartView === 'spectrum' && showPeakHold && (
+                            <span
+                              data-testid="power-legend-peak-hold"
+                              className="flex items-center gap-1.5 text-[#FBBF24]"
+                            >
+                              <span className="w-2.5 h-1 rounded-xs bg-[#F59E0B] border border-[#FDE68A] inline-block" />
+                              <span>
+                                Peak Hold Max (0–{peakHoldSummary.runDurationMs.toFixed(0)}ms ·{' '}
+                                {peakHoldSummary.framesEvaluated} frames)
+                              </span>
+                            </span>
+                          )}
                         </>
                       )}
                     </div>
@@ -4179,7 +4415,18 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 highlightMultiplesMode !== 'off' && highlightedOrderSet.has(h)
                                   ? ` · [${h}×f1 HIGHLIGHTED MULTIPLE]`
                                   : '';
-                              return `Harmonic H${h} (${(h * report.fftSettings.f1Hz).toFixed(0)} Hz)${peakTag}${multipleTag}`;
+                              const phBin = peakHoldSummary.byOrder[h];
+                              const phTag =
+                                showPeakHold && phBin
+                                  ? ` · Peak Hold Max: ${
+                                      spectrumUnit === 'pct'
+                                        ? `${phBin.maxPct.toFixed(2)}%`
+                                        : spectrumUnit === 'db'
+                                          ? `${phBin.maxDb.toFixed(1)} dBc`
+                                          : `${phBin.maxRms.toFixed(2)} ${peakHoldSummary.unit}`
+                                    } (+${phBin.deltaDb.toFixed(1)} dB @ ${phBin.peakTimeMs.toFixed(1)} ms)`
+                                  : '';
+                              return `Harmonic H${h} (${(h * report.fftSettings.f1Hz).toFixed(0)} Hz)${peakTag}${multipleTag}${phTag}`;
                             }}
                             formatter={(value: unknown, name: unknown) => {
                               const num = Number(value ?? 0);
@@ -4523,6 +4770,47 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                   />
                                 );
                               })}
+                          {showPeakHold &&
+                            chartSpectrumData.map((pt) => {
+                              const peakY =
+                                traceTarget === 'vInv'
+                                  ? spectrumUnit === 'pct'
+                                    ? pt.peakHoldVInvPct
+                                    : spectrumUnit === 'db'
+                                      ? pt.peakHoldVInvDb
+                                      : pt.peakHoldVInvRms
+                                  : traceTarget === 'iLoad'
+                                    ? spectrumUnit === 'pct'
+                                      ? pt.peakHoldILoadPct
+                                      : spectrumUnit === 'db'
+                                        ? pt.peakHoldILoadDb
+                                        : pt.peakHoldILoadRms
+                                    : traceTarget === 'compare'
+                                      ? spectrumUnit === 'pct'
+                                        ? Math.max(pt.peakHoldVInvPct, pt.peakHoldVOutPct)
+                                        : spectrumUnit === 'db'
+                                          ? Math.max(pt.peakHoldVInvDb, pt.peakHoldVOutDb)
+                                          : Math.max(pt.peakHoldVInvRms, pt.peakHoldVOutRms)
+                                      : spectrumUnit === 'pct'
+                                        ? pt.peakHoldVOutPct
+                                        : spectrumUnit === 'db'
+                                          ? pt.peakHoldVOutDb
+                                          : pt.peakHoldVOutRms;
+                              const isDominantTransient =
+                                peakHoldSummary.dominantTransientBin?.order === pt.order;
+                              return (
+                                <ReferenceDot
+                                  key={`peak-hold-dot-${pt.order}`}
+                                  x={pt.order}
+                                  y={peakY}
+                                  r={isDominantTransient ? 3.8 : 2.8}
+                                  fill={isDominantTransient ? '#F59E0B' : '#FBBF24'}
+                                  stroke="#0F172A"
+                                  strokeWidth={1.1}
+                                  ifOverflow="extendDomain"
+                                />
+                              );
+                            })}
                           {showFftHarmonicCursors && fftCursorMeasurement.cursor1 && (
                             <React.Fragment key="fft-cursor-c1">
                               <ReferenceLine
@@ -4869,6 +5157,163 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         >
                           {showUnaveragedOverlay ? '1-Frame Ref: On' : '1-Frame Ref: Off'}
                         </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Peak Hold Maximum Envelope Telemetry & Per-Bin Strip (Full Simulation Run Duration) */}
+                  {chartView === 'spectrum' && showPeakHold && peakHoldSummary.bins.length > 0 && (
+                    <div
+                      data-testid="power-fft-peak-hold-bar"
+                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5 text-[11px] font-mono tabular-nums"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            data-testid="power-fft-peak-hold-badge"
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#F59E0B]/15 border border-[#F59E0B]/50 text-[#FBBF24] font-semibold whitespace-nowrap"
+                          >
+                            <Activity className="w-3 h-3 shrink-0" />
+                            <span>
+                              Peak Hold Max Envelope · 0–{peakHoldSummary.runDurationMs.toFixed(0)} ms (
+                              {peakHoldSummary.framesEvaluated} DFT frames)
+                            </span>
+                          </span>
+
+                          <div
+                            data-testid="power-fft-peak-hold-thd"
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] whitespace-nowrap"
+                          >
+                            <span className="font-sans text-[10.5px] text-[var(--fs-text-3)]">
+                              Peak-Hold THD:
+                            </span>
+                            <span className="font-bold text-[#FBBF24]">
+                              {peakHoldSummary.peakHoldThdPct.toFixed(2)}%
+                            </span>
+                            <span className="text-[10.5px] text-[var(--fs-text-3)]">
+                              (Current {peakHoldSummary.currentThdPct.toFixed(2)}% · +
+                              {peakHoldSummary.thdOvershootPct.toFixed(2)}%)
+                            </span>
+                          </div>
+
+                          {peakHoldSummary.dominantTransientBin && (
+                            <div
+                              data-testid="power-fft-peak-hold-max-transient"
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--fs-surface)] border border-[#F59E0B]/40 whitespace-nowrap"
+                            >
+                              <span className="font-sans text-[10.5px] text-[#FBBF24] font-medium">
+                                Max Excursion:
+                              </span>
+                              <span className="font-semibold text-[var(--fs-text-1)]">
+                                H{peakHoldSummary.dominantTransientBin.order} (
+                                {peakHoldSummary.dominantTransientBin.freqLabel})
+                              </span>
+                              <span className="text-[#FBBF24] font-bold">
+                                Max {peakHoldSummary.dominantTransientBin.maxPct.toFixed(2)}% (
+                                {peakHoldSummary.dominantTransientBin.maxRms.toFixed(2)}{' '}
+                                {peakHoldSummary.unit})
+                              </span>
+                              <span className="text-[10.5px] text-[var(--fs-text-3)]">
+                                vs Curr {peakHoldSummary.dominantTransientBin.currentPct.toFixed(2)}% (+
+                                {peakHoldSummary.dominantTransientBin.deltaDb.toFixed(1)} dB @{' '}
+                                {peakHoldSummary.dominantTransientBin.peakTimeMs.toFixed(1)} ms)
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid="power-fft-peak-hold-transient-toggle"
+                            aria-pressed={peakHoldIncludeRunTransients}
+                            onClick={() => setPeakHoldIncludeRunTransients((v) => !v)}
+                            title="Include sliding-window STFT & startup transient overshoot across the full simulation run duration (0–tSim)"
+                            className={`px-2 py-0.5 rounded border text-[10.5px] font-sans font-medium cursor-pointer transition-colors whitespace-nowrap ${
+                              peakHoldIncludeRunTransients
+                                ? 'bg-[#F59E0B]/15 border-[#F59E0B]/55 text-[#FBBF24]'
+                                : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            {peakHoldIncludeRunTransients
+                              ? 'Full Run (0–tSim): On'
+                              : 'Steady Latch Only'}
+                          </button>
+
+                          <button
+                            type="button"
+                            data-testid="power-fft-peak-hold-clear-btn"
+                            onClick={handleResetPeakHold}
+                            title="Clear latched session peaks and reset Peak Hold to the current simulation run"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[10.5px] font-sans font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer transition-colors whitespace-nowrap"
+                          >
+                            <RefreshCw className="w-2.5 h-2.5 shrink-0" />
+                            <span>Clear / Re-Latch</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Per-Frequency-Bin Peak Hold Maximum Magnitude Readout Chips */}
+                      <div
+                        data-testid="power-fft-peak-hold-bins-strip"
+                        className="flex items-center gap-1.5 overflow-x-auto pt-1 border-t border-[var(--fs-border)]"
+                      >
+                        <span className="font-sans font-semibold text-[10px] text-[var(--fs-text-3)] shrink-0">
+                          Per-Bin Max (Peak Hold vs Current):
+                        </span>
+                        {chartSpectrumData.slice(0, 14).map((row) => {
+                          const ph = peakHoldSummary.byOrder[row.order];
+                          if (!ph) return null;
+                          const isSelected = selectedOrder === row.order;
+                          const maxText =
+                            spectrumUnit === 'pct'
+                              ? `${ph.maxPct.toFixed(ph.maxPct >= 10 ? 1 : 2)}%`
+                              : spectrumUnit === 'db'
+                                ? `${ph.maxDb.toFixed(1)}dB`
+                                : `${ph.maxRms.toFixed(peakHoldSummary.unit === 'A' ? 2 : 1)}${peakHoldSummary.unit}`;
+                          const currText =
+                            spectrumUnit === 'pct'
+                              ? `${ph.currentPct.toFixed(ph.currentPct >= 10 ? 1 : 2)}%`
+                              : spectrumUnit === 'db'
+                                ? `${ph.currentDb.toFixed(1)}dB`
+                                : `${ph.currentRms.toFixed(peakHoldSummary.unit === 'A' ? 2 : 1)}${peakHoldSummary.unit}`;
+                          return (
+                            <button
+                              key={`ph-chip-${row.order}`}
+                              type="button"
+                              data-testid={`power-fft-peak-hold-bin-chip-${row.order}`}
+                              onClick={() => {
+                                setSelectedOrder((prev) => (prev === row.order ? null : row.order));
+                                if (showFftHarmonicCursors) {
+                                  if (activeClickTargetCursor === 'c1') {
+                                    setFftCursor1Order(row.order);
+                                  } else {
+                                    setEnableFftCursor2(true);
+                                    setFftCursor2Order(row.order);
+                                  }
+                                }
+                              }}
+                              title={`Bin H${row.order} (${ph.freqLabel}) — Peak Hold Max: ${ph.maxPct.toFixed(2)}% (${ph.maxRms.toFixed(2)} ${peakHoldSummary.unit}, ${ph.maxDb.toFixed(1)} dBc) reached @ t = ${ph.peakTimeMs.toFixed(1)} ms · Current: ${ph.currentPct.toFixed(2)}% (+${ph.deltaDb.toFixed(1)} dB, ${ph.overshootRatio.toFixed(2)}×)`}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] shrink-0 cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-[#F59E0B]/20 border-[#F59E0B] text-[#FBBF24] font-bold'
+                                  : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:border-[#F59E0B]/60 hover:text-[var(--fs-text-1)]'
+                              }`}
+                            >
+                              <span className="font-bold text-[#FBBF24]">H{row.order}</span>
+                              <span className="text-[var(--fs-text-3)]">({ph.freqLabel})</span>
+                              <span className="font-semibold text-[var(--fs-text-1)]">
+                                Max {maxText}
+                              </span>
+                              <span className="text-[var(--fs-text-3)]">[{currText}]</span>
+                              {ph.deltaDb > 0.05 && (
+                                <span className="text-[#F59E0B] font-semibold">
+                                  +{ph.deltaDb.toFixed(1)}dB
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
@@ -5290,6 +5735,12 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             <th className="px-3 py-1.5 font-medium">Vinv (%)</th>
                             <th className="px-3 py-1.5 font-medium">Vo (Vrms)</th>
                             <th className="px-3 py-1.5 font-medium">Vo (% Fund)</th>
+                            <th
+                              data-testid="power-table-col-peak-hold"
+                              className="px-3 py-1.5 font-medium text-[#FBBF24]"
+                            >
+                              Peak Hold Max (Run)
+                            </th>
                             <th className="px-3 py-1.5 font-medium">Filter Atten</th>
                             <th className="px-3 py-1.5 font-medium">Iload (Arms)</th>
                           </tr>
@@ -5299,6 +5750,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             const isH3OverLimit = row.order === 3 && row.vOutPct > 1;
                             const isSelected = selectedOrder === row.order;
                             const barWidth = Math.min(100, Math.max(0, row.vOutPct));
+                            const phRow = peakHoldSummary.byOrder[row.order];
                             return (
                               <tr
                                 key={row.order}
@@ -5333,6 +5785,21 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                       {row.vOutPct.toFixed(2)}%
                                     </span>
                                   </div>
+                                </td>
+                                <td
+                                  data-testid={`power-table-cell-peak-hold-${row.order}`}
+                                  className="px-3 py-1.5 text-[#FBBF24] whitespace-nowrap"
+                                >
+                                  {phRow ? (
+                                    <span>
+                                      {phRow.maxVOutRms.toFixed(2)} V ({phRow.maxVOutPct.toFixed(2)}%)
+                                      {phRow.deltaDb > 0.05 ? ` · +${phRow.deltaDb.toFixed(1)}dB` : ''}
+                                    </span>
+                                  ) : (
+                                    <span>
+                                      {row.vOutRms.toFixed(2)} V ({row.vOutPct.toFixed(2)}%)
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="px-3 py-1.5 text-[var(--fs-text-3)]">
                                   {computeFilterAttenDb(row.vInvRms, row.vOutRms)}
