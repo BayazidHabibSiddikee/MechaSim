@@ -159,6 +159,24 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       groupName = item.groupName.trim();
     }
 
+    let tag: string | undefined;
+    if (item.tag !== undefined) {
+      if (typeof item.tag !== 'string') {
+        errors.push(`${prefix} ("${id}").tag must be a string when provided`);
+        return;
+      }
+      tag = item.tag;
+    }
+
+    let notes: string | undefined;
+    if (item.notes !== undefined) {
+      if (typeof item.notes !== 'string') {
+        errors.push(`${prefix} ("${id}").notes must be a string when provided`);
+        return;
+      }
+      notes = item.notes;
+    }
+
     const comp: CircuitComponent = {
       id,
       type,
@@ -169,6 +187,8 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       height: item.height,
       rotation,
       properties,
+      ...(tag !== undefined ? { tag } : {}),
+      ...(notes !== undefined ? { notes } : {}),
       ...(groupId !== undefined ? { groupId } : {}),
       ...(groupName !== undefined ? { groupName } : {}),
     };

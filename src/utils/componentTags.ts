@@ -21,8 +21,50 @@ export function parseComponentTags(raw: unknown): string[] {
   return result;
 }
 
+export function formatComponentTags(tags: string[]): string {
+  return parseComponentTags(tags.join(', ')).join(', ');
+}
+
+export function addComponentTag(raw: unknown, addition: string): string {
+  const existing = parseComponentTags(raw);
+  const toAdd = parseComponentTags(addition);
+  if (toAdd.length === 0) return existing.join(', ');
+  return parseComponentTags([...existing, ...toAdd].join(', ')).join(', ');
+}
+
+export function removeComponentTag(raw: unknown, tagToRemove: string): string {
+  const target = tagToRemove.trim().replace(/^#+/, '').trim().toLowerCase();
+  const remaining = parseComponentTags(raw).filter(
+    (tag) => tag.toLowerCase() !== target
+  );
+  return remaining.join(', ');
+}
+
 export function getComponentCustomTags(comp: CircuitComponent): string[] {
   return parseComponentTags(comp.properties.custom_tags);
+}
+
+/**
+ * Reads user-defined notes for any component, preferring `properties.custom_notes`
+ * (editable via PropertiesPanel + undo history) with fallback to top-level `comp.notes`.
+ */
+export function getComponentCustomNotes(comp: CircuitComponent): string {
+  if (typeof comp.properties.custom_notes === 'string') {
+    return comp.properties.custom_notes;
+  }
+  if (typeof comp.notes === 'string') {
+    return comp.notes;
+  }
+  return '';
+}
+
+export function matchesComponentNotesQuery(
+  comp: CircuitComponent,
+  query: string
+): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return getComponentCustomNotes(comp).toLowerCase().includes(q);
 }
 
 export interface CustomTagSummary {

@@ -33,4 +33,6 @@ export interface FluidSimProject {
   nodes: Record<string, FsNode>;
   openTabIds: string[];
   activeTabId: string | null;
+  /** Most recently opened circuit node IDs, ordered newest-first (max 5). */
+  recentCircuitIds?: string[];
 }

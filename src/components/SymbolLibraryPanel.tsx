@@ -33,6 +33,7 @@ import {
   collectAllCustomTags,
   collectMatchingSymbolTypesByTag,
   findComponentsByTag,
+  getComponentCustomNotes,
   getComponentCustomTags,
   parseComponentTags,
 } from '../utils/componentTags';
@@ -72,6 +73,7 @@ interface SymbolLibraryPanelProps {
   partSnapshots?: PartSnapshotTemplate[];
   onDeletePartSnapshot?: (snapshotId: string) => void;
   simRunning?: boolean;
+  initialTagFilter?: string;
 }
 
 type MasterSubsystem =
@@ -184,9 +186,10 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
   partSnapshots = [],
   onDeletePartSnapshot,
   simRunning = false,
+  initialTagFilter = '',
 }) => {
   const [search, setSearch] = useState('');
-  const [tagFilter, setTagFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState(initialTagFilter);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [masterSubsystem, setMasterSubsystem] = useState<MasterSubsystem>('all');
@@ -301,6 +304,18 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     return map;
   }, [circuitComponents]);
 
+  const notesBySymbolType = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const comp of circuitComponents) {
+      const note = getComponentCustomNotes(comp).trim();
+      if (!note) continue;
+      const prev = map.get(comp.type) ?? [];
+      prev.push(note);
+      map.set(comp.type, prev);
+    }
+    return map;
+  }, [circuitComponents]);
+
   const scopedFavoriteCount = useMemo(
     () => scopedSymbols.filter((s) => favoriteSet.has(s.id)).length,
     [scopedSymbols, favoriteSet]
@@ -322,9 +337,12 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     if (q) {
       return pool.filter((s) => {
         const assignedTags = tagsBySymbolType.get(s.id) ?? [];
+        const assignedNotes = notesBySymbolType.get(s.id) ?? [];
         const matchesAssignedTag = assignedTags.some((t) => t.toLowerCase().includes(q));
+        const matchesAssignedNote = assignedNotes.some((n) => n.toLowerCase().includes(q));
         return (
           matchesAssignedTag ||
+          matchesAssignedNote ||
           s.id.toLowerCase().includes(q) ||
           s.name.toLowerCase().includes(q) ||
           s.shortName.toLowerCase().includes(q) ||
@@ -347,6 +365,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     hasTagFilter,
     taggedSymbolTypes,
     tagsBySymbolType,
+    notesBySymbolType,
   ]);
 
   const scopedTypeSet = useMemo(
@@ -378,7 +397,14 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
       }
 
       if (q) {
+        const snapTags = parseComponentTags(snap.properties.custom_tags);
+        const snapCustomNotes =
+          typeof snap.properties.custom_notes === 'string'
+            ? snap.properties.custom_notes.toLowerCase()
+            : '';
         return (
+          snapTags.some((t) => t.toLowerCase().includes(q)) ||
+          snapCustomNotes.includes(q) ||
           snap.name.toLowerCase().includes(q) ||
           snap.specSummary.toLowerCase().includes(q) ||
           (snap.notes?.toLowerCase().includes(q) ?? false) ||
@@ -662,6 +688,21 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           <span className="text-[11px] text-[var(--fs-text-1)] font-medium leading-tight text-center line-clamp-1 w-full">
             {sym.shortName}
           </span>
+          {!simRunning && (tagsBySymbolType.get(sym.id)?.length ?? 0) > 0 && (
+            <div
+              data-testid={`symbol-card-tags-${sym.id}`}
+              className="mt-1 w-full flex items-center justify-center gap-1 flex-wrap"
+            >
+              {(tagsBySymbolType.get(sym.id) ?? []).slice(0, 2).map((tag) => (
+                <span
+                  key={tag}
+                  className="px-1 py-0.25 rounded bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] text-[9px] font-mono leading-tight truncate max-w-full"
+                >
+                  #{tag}
+                </span>
+              ))}
+            </div>
+          )}
           {!simRunning && detailedMeta && sym.meta && (
             <div className="mt-1 w-full text-center space-y-0.5">
               <div className="text-[9.5px] font-mono leading-tight truncate" style={{ color: 'var(--fs-accent-text)' }}>
@@ -937,58 +978,59 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
           )}
         </div>
 
-        {/* Custom Tag Filter Bar — shown only when components have custom tags or tag filter is active */}
-        {(availableCustomTags.length > 0 || tagFilter.length > 0) && (
-          <div className="space-y-1.5">
-            <div className="relative">
-              <Tag className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={tagFilter}
-                onChange={(e) => setTagFilter(e.target.value)}
-                placeholder="Filter by custom tag..."
-                aria-label="Filter components by tag"
-                className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
-              />
-              {tagFilter && (
-                <button
-                  type="button"
-                  onClick={() => setTagFilter('')}
-                  aria-label="Clear tag filter"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-            {availableCustomTags.length > 0 && (
-              <div
-                role="group"
-                aria-label="Custom tag filters"
-                className="flex flex-wrap gap-1"
+        {/* Custom Tag Filter Bar — always accessible so users can search/filter components by custom tags */}
+        <div className="space-y-1.5">
+          <div className="relative">
+            <Tag className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              data-testid="symbol-library-tag-filter"
+              value={tagFilter}
+              onChange={(e) => setTagFilter(e.target.value)}
+              placeholder="Filter by custom tag..."
+              aria-label="Filter components by tag"
+              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md pl-8 pr-7 py-1.5 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+            />
+            {tagFilter && (
+              <button
+                type="button"
+                data-testid="clear-symbol-tag-filter-btn"
+                onClick={() => setTagFilter('')}
+                aria-label="Clear tag filter"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
               >
-                {availableCustomTags.map(({ tag, count }) => {
-                  const active = activeTagQuery.toLowerCase() === tag.toLowerCase();
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setTagFilter(active ? '' : tag)}
-                      className={`px-2 py-0.5 text-[10.5px] font-mono rounded transition-colors cursor-pointer whitespace-nowrap ${
-                        active
-                          ? 'bg-[var(--fs-accent)] text-white font-medium'
-                          : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
-                      }`}
-                    >
-                      {tag} ({count})
-                    </button>
-                  );
-                })}
-              </div>
+                <X className="w-3.5 h-3.5" />
+              </button>
             )}
           </div>
-        )}
+          {availableCustomTags.length > 0 && (
+            <div
+              role="group"
+              data-testid="symbol-library-tag-chips"
+              aria-label="Custom tag filters"
+              className="flex flex-wrap gap-1"
+            >
+              {availableCustomTags.map(({ tag, count }) => {
+                const active = activeTagQuery.toLowerCase() === tag.toLowerCase();
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setTagFilter(active ? '' : tag)}
+                    className={`px-2 py-0.5 text-[10.5px] font-mono rounded transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[var(--fs-accent)] text-white font-medium'
+                        : 'bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
+                    }`}
+                  >
+                    #{tag} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {/* Subsystem Filter Bar — ONLY shown in Master (All Systems) mode so single-domain modes stay clean */}
         {isMasterMode && (
@@ -1049,6 +1091,7 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5">
         {hasTagFilter && (
           <section
+            data-testid="tagged-components-section"
             aria-label="Tagged components in circuit"
             className="rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-2 space-y-1.5"
           >
@@ -1069,11 +1112,13 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
                 {matchingTaggedComponents.map((comp) => {
                   const symDef = SYMBOL_MAP[comp.type];
                   const tags = getComponentCustomTags(comp);
+                  const note = getComponentCustomNotes(comp).trim();
                   const selected = selectedComponentId === comp.id;
                   return (
                     <button
                       key={comp.id}
                       type="button"
+                      data-testid={`tagged-component-item-${comp.id}`}
                       onClick={() => onSelectComponent?.(comp.id)}
                       className={`w-full text-left px-2 py-1.5 rounded border transition-colors cursor-pointer ${
                         selected
@@ -1091,7 +1136,15 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
                       </div>
                       {tags.length > 0 && (
                         <div className="text-[10px] font-mono text-[var(--fs-text-3)] truncate mt-0.5">
-                          {tags.join(' · ')}
+                          {tags.map((t) => `#${t}`).join(' · ')}
+                        </div>
+                      )}
+                      {note && (
+                        <div
+                          data-testid={`tagged-component-note-${comp.id}`}
+                          className="text-[10px] text-[var(--fs-text-4)] truncate mt-0.5"
+                        >
+                          {note}
                         </div>
                       )}
                     </button>

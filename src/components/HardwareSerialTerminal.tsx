@@ -2,10 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Cable,
+  Clock,
+  ExternalLink,
   RotateCcw,
+  Search,
   Send,
   Terminal,
   Trash2,
+  X,
 } from 'lucide-react';
 
 export type SerialLogCategory = 'connection' | 'error' | 'runtime' | 'tx';
@@ -33,17 +37,30 @@ export interface HardwareSerialTerminalProps {
   onClearLogs: () => void;
   onHardReset?: () => void;
   resetting?: boolean;
+  onOpenOverlay?: () => void;
+  overlayOpen?: boolean;
 }
 
 export function filterSerialEntries(
   entries: SerialTerminalEntry[],
-  filter: SerialLogFilter
+  filter: SerialLogFilter,
+  query = ''
 ): SerialTerminalEntry[] {
-  if (filter === 'all') return entries;
-  if (filter === 'runtime') {
-    return entries.filter((e) => e.category === 'runtime' || e.category === 'tx');
-  }
-  return entries.filter((e) => e.category === filter);
+  const byCategory =
+    filter === 'all'
+      ? entries
+      : filter === 'runtime'
+        ? entries.filter((e) => e.category === 'runtime' || e.category === 'tx')
+        : entries.filter((e) => e.category === filter);
+
+  const q = query.trim().toLowerCase();
+  if (!q) return byCategory;
+  return byCategory.filter(
+    (e) =>
+      e.message.toLowerCase().includes(q) ||
+      e.source.toLowerCase().includes(q) ||
+      e.timestamp.toLowerCase().includes(q)
+  );
 }
 
 export function getSerialCategoryMeta(category: SerialLogCategory): {
@@ -94,8 +111,12 @@ export const HardwareSerialTerminal: React.FC<HardwareSerialTerminalProps> = ({
   onClearLogs,
   onHardReset,
   resetting = false,
+  onOpenOverlay,
+  overlayOpen = false,
 }) => {
   const [filter, setFilter] = useState<SerialLogFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showTimestamps, setShowTimestamps] = useState(true);
   const [autoScroll, setAutoScroll] = useState(true);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -112,8 +133,8 @@ export const HardwareSerialTerminal: React.FC<HardwareSerialTerminalProps> = ({
   }, [entries]);
 
   const filteredEntries = useMemo(
-    () => filterSerialEntries(entries, filter),
-    [entries, filter]
+    () => filterSerialEntries(entries, filter, searchQuery),
+    [entries, filter, searchQuery]
   );
 
   useEffect(() => {
@@ -157,7 +178,7 @@ export const HardwareSerialTerminal: React.FC<HardwareSerialTerminalProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 flex-wrap shrink-0">
           {(
             [
               { id: 'all', label: `All (${counts.all})` },
@@ -184,7 +205,45 @@ export const HardwareSerialTerminal: React.FC<HardwareSerialTerminalProps> = ({
             </button>
           ))}
 
-          <label className="hidden sm:inline-flex items-center gap-1 ml-1 text-[10px] font-mono text-slate-400 cursor-pointer">
+          <div className="relative hidden md:flex items-center ml-0.5">
+            <Search className="w-2.5 h-2.5 text-slate-500 absolute left-1.5 pointer-events-none" />
+            <input
+              type="text"
+              aria-label="Filter serial terminal logs"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter..."
+              className="w-24 bg-[#070b12] border border-slate-800 rounded pl-5 pr-4 py-0.5 text-[10px] font-mono text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-cyan-500/60"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search filter"
+                className="absolute right-1 text-slate-500 hover:text-slate-200 cursor-pointer"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-testid="serial-terminal-timestamps-btn"
+            aria-pressed={showTimestamps}
+            onClick={() => setShowTimestamps((v) => !v)}
+            title="Toggle line timestamps"
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono cursor-pointer transition-colors ${
+              showTimestamps
+                ? 'border-cyan-500/45 bg-cyan-500/15 text-cyan-200'
+                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Clock className="w-2.5 h-2.5" />
+            <span className="hidden sm:inline">Time</span>
+          </button>
+
+          <label className="hidden sm:inline-flex items-center gap-1 ml-0.5 text-[10px] font-mono text-slate-400 cursor-pointer">
             <input
               type="checkbox"
               checked={autoScroll}
@@ -201,7 +260,7 @@ export const HardwareSerialTerminal: React.FC<HardwareSerialTerminalProps> = ({
               disabled={resetting}
               onClick={onHardReset}
               title="Simulate physical DTR/RTS & EN/RST hardware signal reset on the connected MCU"
-              className="inline-flex items-center gap-1 ml-1 px-2 py-0.5 rounded border border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-50 text-amber-200 text-[10px] font-mono font-semibold cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1 ml-0.5 px-2 py-0.5 rounded border border-amber-500/50 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-50 text-amber-200 text-[10px] font-mono font-semibold cursor-pointer transition-colors"
             >
               <RotateCcw className={`w-2.5 h-2.5 ${resetting ? 'animate-spin' : ''}`} />
               <span>{resetting ? 'Resetting...' : 'Hard Reset'}</span>
@@ -210,12 +269,33 @@ export const HardwareSerialTerminal: React.FC<HardwareSerialTerminalProps> = ({
 
           <button
             type="button"
+            data-testid="serial-terminal-clear-btn"
+            aria-label="Clear Console"
             onClick={onClearLogs}
             title="Clear Serial Terminal logs for selected MCU"
-            className="p-1 rounded text-slate-400 hover:text-slate-200 cursor-pointer"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-800 bg-slate-900 text-slate-300 hover:text-rose-200 hover:border-rose-500/40 text-[10px] font-mono cursor-pointer transition-colors"
           >
             <Trash2 className="w-3 h-3" />
+            <span className="hidden md:inline">Clear</span>
           </button>
+
+          {onOpenOverlay && (
+            <button
+              type="button"
+              data-testid="serial-terminal-popout-btn"
+              onClick={onOpenOverlay}
+              aria-pressed={overlayOpen}
+              title={overlayOpen ? 'Focus Serial Monitor Overlay' : 'Open floating Serial Monitor Overlay'}
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono cursor-pointer transition-colors ${
+                overlayOpen
+                  ? 'border-cyan-500/50 bg-cyan-500/20 text-cyan-200'
+                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
+              }`}
+            >
+              <ExternalLink className="w-2.5 h-2.5" />
+              <span className="hidden sm:inline">Overlay</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -231,7 +311,7 @@ export const HardwareSerialTerminal: React.FC<HardwareSerialTerminalProps> = ({
           <div className="text-slate-500 text-[11px]">
             {entries.length === 0
               ? 'Waiting for connection events, upload diagnostics, or runtime debug prints from the selected MCU...'
-              : `No ${filter} events recorded for ${targetLabel} yet.`}
+              : `No ${filter} events match current filter for ${targetLabel}.`}
           </div>
         ) : (
           filteredEntries.map((entry) => {
@@ -242,9 +322,11 @@ export const HardwareSerialTerminal: React.FC<HardwareSerialTerminalProps> = ({
                 data-log-category={entry.category}
                 className="flex items-start gap-1.5 break-words"
               >
-                <span className="text-slate-600 text-[10px] shrink-0 select-none">
-                  {entry.timestamp}
-                </span>
+                {showTimestamps && (
+                  <span className="text-slate-600 text-[10px] shrink-0 select-none tabular-nums">
+                    {entry.timestamp}
+                  </span>
+                )}
                 <span
                   className={`px-1 py-0 rounded border text-[9px] leading-4 font-semibold shrink-0 select-none ${meta.badgeClass}`}
                 >

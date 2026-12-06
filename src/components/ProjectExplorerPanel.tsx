@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Clock,
   Copy,
   Download,
   Eye,
@@ -27,7 +28,9 @@ import { FluidSimProject, FsNode } from '../core/filesystem/types';
 import {
   DEFAULT_FOLDER_IDS,
   FsChildSortOrder,
+  MAX_RECENT_CIRCUITS,
   getChildNodes,
+  getRecentCircuitNodes,
 } from '../core/filesystem/projectStore';
 import { CAD_ACCEPT_STRING } from '../core/cad/types';
 import {
@@ -95,6 +98,7 @@ interface ProjectExplorerPanelProps {
   onDownloadCad?: (nodeId: string) => void;
   onRenameProject: (name: string) => void;
   onResetWorkspace: () => void;
+  onClearRecentFiles?: () => void;
 }
 
 function formatBytes(bytes?: number): string {
@@ -151,12 +155,14 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
   onDownloadCad,
   onRenameProject,
   onResetWorkspace,
+  onClearRecentFiles,
 }) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     [DEFAULT_FOLDER_IDS.circuits]: true,
     [DEFAULT_FOLDER_IDS.cad]: true,
     [DEFAULT_FOLDER_IDS.exports]: true,
   });
+  const [recentExpanded, setRecentExpanded] = useState(true);
   const [sortBy, setSortBy] = useState<FsChildSortOrder>('name');
   const [creatingMode, setCreatingMode] = useState<'circuit' | 'folder' | null>(null);
   const [creatingParentId, setCreatingParentId] = useState<string | null>(DEFAULT_FOLDER_IDS.circuits);
@@ -169,6 +175,11 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
 
   const filePickerRef = useRef<HTMLInputElement | null>(null);
   const dirPickerRef = useRef<HTMLInputElement | null>(null);
+
+  const recentCircuits = useMemo(
+    () => getRecentCircuitNodes(project, MAX_RECENT_CIRCUITS),
+    [project]
+  );
 
   const stats = useMemo(
     () =>
@@ -698,8 +709,105 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
         )}
       </div>
 
-      {/* Scrollable Directory Tree + Summary & History Panels */}
+      {/* Scrollable Recent Files, Directory Tree + Summary & History Panels */}
       <div className="flex-1 overflow-y-auto p-1.5 space-y-2">
+        {/* Recent Files (last 5 opened circuits) */}
+        <div
+          data-testid="recent-files-section"
+          className="mx-1 p-2 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1.5 text-[11px]"
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <button
+              type="button"
+              data-testid="recent-files-toggle"
+              aria-expanded={recentExpanded}
+              onClick={() => setRecentExpanded((v) => !v)}
+              className="flex items-center gap-1.5 min-w-0 font-semibold text-[var(--fs-text-1)] hover:text-[var(--fs-accent-text)] transition-colors cursor-pointer"
+            >
+              {recentExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0" />
+              )}
+              <Clock className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+              <span className="truncate">Recent Files</span>
+              <span className="text-[10px] font-mono tabular-nums px-1 rounded bg-[var(--fs-elevated)] text-[var(--fs-text-3)] shrink-0">
+                {recentCircuits.length}/{MAX_RECENT_CIRCUITS}
+              </span>
+            </button>
+            {onClearRecentFiles && recentCircuits.length > 0 && (
+              <button
+                type="button"
+                data-testid="clear-recent-files-btn"
+                title="Clear recent files history"
+                onClick={onClearRecentFiles}
+                className="text-[10px] text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] px-1 py-0.5 rounded hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+
+          {recentExpanded && (
+            recentCircuits.length === 0 ? (
+              <div className="text-[10.5px] text-[var(--fs-text-4)] italic px-1 py-0.5">
+                No recent circuits opened yet.
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {recentCircuits.map((node) => {
+                  const isActive = project.activeTabId === node.id;
+                  const isDirty = dirtyTabIds.has(node.id);
+                  return (
+                    <button
+                      key={node.id}
+                      type="button"
+                      data-testid={`recent-file-${node.id}`}
+                      data-recent-circuit-id={node.id}
+                      title={`Open ${node.name}`}
+                      onClick={() => onOpenCircuit(node.id)}
+                      className={`w-full text-left flex items-center gap-2 px-1.5 py-1 rounded border transition-colors cursor-pointer ${
+                        isActive
+                          ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
+                          : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:bg-[var(--fs-elevated)] hover:text-[var(--fs-text-1)]'
+                      }`}
+                    >
+                      <span className="w-7 h-5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] overflow-hidden flex items-center justify-center shrink-0">
+                        {node.thumbnailDataUrl ? (
+                          <img
+                            src={node.thumbnailDataUrl}
+                            alt={`${node.name} preview`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <FileCode2
+                            className="w-3 h-3"
+                            style={{ color: 'var(--fs-accent-text)' }}
+                          />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium leading-tight">
+                          {node.name}
+                          {isDirty && (
+                            <span className="ml-1" style={{ color: 'var(--fs-warn-text)' }}>
+                              *
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[9.5px] text-[var(--fs-text-4)] truncate font-mono tabular-nums">
+                          {node.simMode ?? 'hydraulic'} · {node.circuitData?.components.length ?? 0} parts
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )
+          )}
+        </div>
+
         <div className="space-y-0.5">{rootNodes.map((node) => renderNode(node, 0))}</div>
 
         {/* Project Summary Panel */}

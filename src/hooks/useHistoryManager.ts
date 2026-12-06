@@ -30,6 +30,10 @@ import {
   AlignmentAxis,
   alignSelectedComponents,
 } from '../utils/componentAlignment';
+import {
+  AutoLayoutOptions,
+  autoLayoutSelectedComponents,
+} from '../utils/autoLayout';
 
 export interface WireRouteOptions {
   waypoints?: Point[];
@@ -1534,6 +1538,31 @@ export function useHistoryManager({
     [commit]
   );
 
+  const autoLayoutComps = useCallback(
+    (compIds: string[], options?: AutoLayoutOptions): number => {
+      if (compIds.length < 2) return 0;
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const res = autoLayoutSelectedComponents(curComps, curConns, compIds, options);
+      if (res.movedCount === 0) {
+        callbacksRef.current.onStatus?.('Selected components are already cleanly laid out');
+        return 0;
+      }
+      commit(
+        { components: res.components, connections: res.connections },
+        undefined,
+        res.historyLabel
+      );
+      const statusText =
+        res.crossingsBefore > res.crossingsAfter
+          ? `${res.historyLabel} (crossings ${res.crossingsBefore} → ${res.crossingsAfter})`
+          : res.historyLabel;
+      callbacksRef.current.onStatus?.(statusText);
+      callbacksRef.current.onCircuitMutated?.(res.components, res.connections);
+      return res.movedCount;
+    },
+    [commit]
+  );
+
   const historyEntries = getHistoryTimeline(history);
   const historyIndex = history.past.length;
 
@@ -1586,5 +1615,6 @@ export function useHistoryManager({
     ungroupComps,
     renameGroup,
     alignComps,
+    autoLayoutComps,
   };
 }

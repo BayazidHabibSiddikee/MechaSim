@@ -40,6 +40,7 @@ import {
   filterSerialEntries,
   getSerialCategoryMeta,
 } from '../components/HardwareSerialTerminal';
+import { HardwareSerialMonitorOverlay } from '../components/HardwareSerialMonitorOverlay';
 import {
   HardwarePinMappingTable,
   buildMcuPinMappingRows,
@@ -1008,6 +1009,98 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
     );
     expect(withBridgeHtml).toContain('data-testid="hardware-open-pcb-btn"');
     expect(withBridgeHtml).toContain('PCB / SPICE');
+    expect(withBridgeHtml).toContain('data-testid="toggle-serial-overlay-btn"');
+  });
+
+  it('renders HardwareSerialMonitorOverlay inside HardwareLabView with timestamps and Clear Console controls', () => {
+    const sampleEntries: SerialTerminalEntry[] = [
+      {
+        id: 101,
+        timestamp: '08:48:10',
+        category: 'runtime',
+        source: 'ESP32_Main',
+        message: 'UART_TEMP=27.4C VALVE=OPEN',
+      },
+      {
+        id: 102,
+        timestamp: '08:48:11',
+        category: 'connection',
+        source: 'USB',
+        message: 'Connected CP2102 @ 115200 baud',
+      },
+    ];
+
+    // Query filtering on serial entries
+    expect(filterSerialEntries(sampleEntries, 'all', 'VALVE')).toHaveLength(1);
+    expect(filterSerialEntries(sampleEntries, 'all', '08:48:11')).toHaveLength(1);
+
+    const closedHtml = renderToStaticMarkup(
+      React.createElement(HardwareSerialMonitorOverlay, {
+        open: false,
+        onClose: () => {},
+        targetLabel: 'ESP32_Main (ESP32 DevKit)',
+        usbConnected: false,
+        baudRate: 115200,
+        simLinked: true,
+        simRunning: true,
+        entries: sampleEntries,
+        txInput: '',
+        onTxInputChange: () => {},
+        onSendTx: () => {},
+        onClearConsole: () => {},
+      })
+    );
+    expect(closedHtml).toBe('');
+
+    const overlayHtml = renderToStaticMarkup(
+      React.createElement(HardwareSerialMonitorOverlay, {
+        open: true,
+        onClose: () => {},
+        targetLabel: 'ESP32_Main (ESP32 DevKit)',
+        usbConnected: false,
+        baudRate: 115200,
+        onChangeBaudRate: () => {},
+        simLinked: true,
+        simRunning: true,
+        entries: sampleEntries,
+        txInput: '',
+        onTxInputChange: () => {},
+        onSendTx: () => {},
+        onClearConsole: () => {},
+        onHardReset: () => {},
+      })
+    );
+    expect(overlayHtml).toContain('data-testid="hardware-serial-overlay"');
+    expect(overlayHtml).toContain('aria-label="Serial Monitor Overlay"');
+    expect(overlayHtml).toContain('SIM UART LIVE');
+    expect(overlayHtml).toContain('data-testid="serial-overlay-timestamps-btn"');
+    expect(overlayHtml).toContain('Timestamps');
+    expect(overlayHtml).toContain('08:48:10');
+    expect(overlayHtml).toContain('UART_TEMP=27.4C VALVE=OPEN');
+    expect(overlayHtml).toContain('data-testid="serial-overlay-clear-btn"');
+    expect(overlayHtml).toContain('Clear Console');
+
+    // Verify HardwareLabView mounts the overlay when opened for the selected MCU
+    const mcuComp = makeComp('mcu_overlay_1', 'esp32_devkit', { uploaded_firmware: 'void setup(){}\nvoid loop(){}' });
+    const labOverlayHtml = renderToStaticMarkup(
+      React.createElement(HardwareLabView, {
+        components: [mcuComp],
+        connections: [],
+        simSnapshot: null,
+        simRunning: true,
+        selectedMcuId: mcuComp.id,
+        hardwareRealism: createDefaultHardwareRealismConfig(),
+        onSelectMcuId: () => {},
+        onUpdateComponentProperties: () => {},
+        onUploadMcuFirmware: () => {},
+        onClearMcuSerial: () => {},
+        onUpdateHardwareRealism: () => {},
+        initialSerialOverlayOpen: true,
+      })
+    );
+    expect(labOverlayHtml).toContain('data-testid="hardware-serial-overlay"');
+    expect(labOverlayHtml).toContain('Clear Console');
+    expect(labOverlayHtml).toContain('Timestamps');
   });
 });
 

@@ -19,7 +19,11 @@ import {
   LIMIT_SWITCH_TYPES,
   METER_TYPES,
 } from '../symbols/catalog';
-import { buildTelemetryCsvFilename, formatTelemetryCsv } from '../utils/telemetryCsv';
+import {
+  buildTelemetryCsvFilename,
+  formatDisplacementStepCsv,
+  formatTelemetryCsv,
+} from '../utils/telemetryCsv';
 import {
   buildDisplacementStepSvg,
   buildTelemetryPressureFlowSvg,
@@ -285,6 +289,32 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
 
   const digitalYMax = Math.max(1.2, digitalTracks.length * 1.35);
 
+  const canExportCsv =
+    activeTab === 'displacement'
+      ? displacementSeries.length > 0
+      : Boolean(selectedComponent && series.length > 0);
+
+  const handleExportTelemetryCsv = () => {
+    if (activeTab === 'displacement') {
+      if (displacementSeries.length === 0) return;
+      const cols = [...cylTracks, ...digitalTracks];
+      const csv = formatDisplacementStepCsv(displacementSeries, cols);
+      downloadTextArtifact(csv, 'displacement-step-diagram.csv', 'text/csv;charset=utf-8');
+      return;
+    }
+
+    if (!selectedComponent || series.length === 0) return;
+    const csv = formatTelemetryCsv(selectedComponent.name, series, isDoubleCylinder, {
+      isElectricalOrMeter,
+      defaultUnit: primaryAxisMeta.primaryUnit,
+    });
+    downloadTextArtifact(
+      csv,
+      buildTelemetryCsvFilename(selectedComponent.name),
+      'text/csv;charset=utf-8'
+    );
+  };
+
   return (
     <section
       aria-label="Real-time telemetry and displacement-step diagram"
@@ -397,147 +427,131 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
             </div>
           )}
 
-          {open && ((activeTab === 'pressure' && series.length > 0) || (activeTab === 'displacement' && displacementSeries.length > 0)) && (
-            <div className="flex items-center gap-1">
-              {activeTab === 'pressure' && selectedComponent && series.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const csv = formatTelemetryCsv(
-                        selectedComponent.name,
-                        series,
-                        isDoubleCylinder
-                      );
-                      downloadTextArtifact(
-                        csv,
-                        buildTelemetryCsvFilename(selectedComponent.name),
-                        'text/csv;charset=utf-8'
-                      );
-                    }}
-                    title="Export telemetry series as CSV"
-                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>CSV</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="telemetry-export-svg-btn"
-                    onClick={() => {
-                      const svg = buildTelemetryPressureFlowSvg(
-                        selectedComponent.name,
-                        series,
-                        isDoubleCylinder
-                      );
-                      downloadTextArtifact(
-                        svg,
-                        `telemetry-${sanitizeExportSlug(selectedComponent.name)}.svg`,
-                        'image/svg+xml;charset=utf-8'
-                      );
-                    }}
-                    title="Export Pressure & Flow graph as vector SVG"
-                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-emerald-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>SVG</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="telemetry-export-png-btn"
-                    onClick={() => {
-                      const svg = buildTelemetryPressureFlowSvg(
-                        selectedComponent.name,
-                        series,
-                        isDoubleCylinder
-                      );
-                      exportSvgStringToPng(
-                        svg,
-                        `telemetry-${sanitizeExportSlug(selectedComponent.name)}.png`
-                      );
-                    }}
-                    title="Export Pressure & Flow graph as high-DPI PNG"
-                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-amber-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>PNG</span>
-                  </button>
-                </>
-              )}
-              {activeTab === 'displacement' && displacementSeries.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const cols = [...cylTracks, ...digitalTracks];
-                      const header = ['time_s', ...cols.map((c) => `"${c.label.replace(/"/g, '""')}"`)].join(',');
-                      const rows = displacementSeries.map((pt) =>
-                        [pt.t.toFixed(2), ...cols.map((c) => String(pt[c.key] ?? 0))].join(',')
-                      );
-                      const csv = [header, ...rows].join('\n');
-                      downloadTextArtifact(
-                        csv,
-                        'displacement-step-diagram.csv',
-                        'text/csv;charset=utf-8'
-                      );
-                    }}
-                    title="Export Displacement-Step Diagram as CSV"
-                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>CSV</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="telemetry-export-svg-btn"
-                    onClick={() => {
-                      const svg = buildDisplacementStepSvg(
-                        displacementSeries,
-                        cylTracks,
-                        digitalTracks
-                      );
-                      downloadTextArtifact(
-                        svg,
-                        'displacement-step-diagram.svg',
-                        'image/svg+xml;charset=utf-8'
-                      );
-                    }}
-                    title="Export Displacement-Step Diagram as vector SVG"
-                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-emerald-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>SVG</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="telemetry-export-png-btn"
-                    onClick={() => {
-                      const svg = buildDisplacementStepSvg(
-                        displacementSeries,
-                        cylTracks,
-                        digitalTracks
-                      );
-                      exportSvgStringToPng(svg, 'displacement-step-diagram.png');
-                    }}
-                    title="Export Displacement-Step Diagram as PNG"
-                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-amber-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>PNG</span>
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={onClearSeries}
-                title="Clear graph history"
-                className="flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] rounded transition-colors cursor-pointer"
-              >
-                <Trash2 className="w-3 h-3" />
-                <span>Clear</span>
-              </button>
-            </div>
-          )}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="telemetry-export-csv-btn"
+              aria-label="Export Telemetry to CSV"
+              disabled={!canExportCsv}
+              onClick={handleExportTelemetryCsv}
+              title={
+                canExportCsv
+                  ? `Export Telemetry to CSV (${
+                      activeTab === 'displacement' ? displacementSeries.length : series.length
+                    } samples)`
+                  : 'Run simulation to record telemetry data points before exporting CSV'
+              }
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded border transition-colors whitespace-nowrap ${
+                canExportCsv
+                  ? 'border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:brightness-110 cursor-pointer'
+                  : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-4)] opacity-60 cursor-not-allowed'
+              }`}
+            >
+              <Download className="w-3 h-3 shrink-0" />
+              <span>Export Telemetry to CSV</span>
+            </button>
+
+            {open && ((activeTab === 'pressure' && series.length > 0) || (activeTab === 'displacement' && displacementSeries.length > 0)) && (
+              <>
+                {activeTab === 'pressure' && selectedComponent && series.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="telemetry-export-svg-btn"
+                      onClick={() => {
+                        const svg = buildTelemetryPressureFlowSvg(
+                          selectedComponent.name,
+                          series,
+                          isDoubleCylinder
+                        );
+                        downloadTextArtifact(
+                          svg,
+                          `telemetry-${sanitizeExportSlug(selectedComponent.name)}.svg`,
+                          'image/svg+xml;charset=utf-8'
+                        );
+                      }}
+                      title="Export Pressure & Flow graph as vector SVG"
+                      className="flex items-center gap-1 px-2 py-1 text-[11px] text-emerald-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>SVG</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="telemetry-export-png-btn"
+                      onClick={() => {
+                        const svg = buildTelemetryPressureFlowSvg(
+                          selectedComponent.name,
+                          series,
+                          isDoubleCylinder
+                        );
+                        exportSvgStringToPng(
+                          svg,
+                          `telemetry-${sanitizeExportSlug(selectedComponent.name)}.png`
+                        );
+                      }}
+                      title="Export Pressure & Flow graph as high-DPI PNG"
+                      className="flex items-center gap-1 px-2 py-1 text-[11px] text-amber-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>PNG</span>
+                    </button>
+                  </>
+                )}
+                {activeTab === 'displacement' && displacementSeries.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="telemetry-export-svg-btn"
+                      onClick={() => {
+                        const svg = buildDisplacementStepSvg(
+                          displacementSeries,
+                          cylTracks,
+                          digitalTracks
+                        );
+                        downloadTextArtifact(
+                          svg,
+                          'displacement-step-diagram.svg',
+                          'image/svg+xml;charset=utf-8'
+                        );
+                      }}
+                      title="Export Displacement-Step Diagram as vector SVG"
+                      className="flex items-center gap-1 px-2 py-1 text-[11px] text-emerald-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>SVG</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="telemetry-export-png-btn"
+                      onClick={() => {
+                        const svg = buildDisplacementStepSvg(
+                          displacementSeries,
+                          cylTracks,
+                          digitalTracks
+                        );
+                        exportSvgStringToPng(svg, 'displacement-step-diagram.png');
+                      }}
+                      title="Export Displacement-Step Diagram as PNG"
+                      className="flex items-center gap-1 px-2 py-1 text-[11px] text-amber-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>PNG</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={onClearSeries}
+                  title="Clear graph history"
+                  className="flex items-center gap-1 px-2 py-1 text-[11px] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] rounded transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 

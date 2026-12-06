@@ -50,7 +50,8 @@ import {
   WorldPort,
 } from './types/circuit';
 import { getPolylineMidpoint } from './utils/wireVisuals';
-import { findNearestPointOnConnections, snapCoord } from './utils/wireRouter';
+import { findNearestPointOnConnections } from './utils/wireRouter';
+import { computeGhostPlacementSnap } from './utils/snapGuides';
 import { PLCMemory } from './plc/types';
 import { ImportedCadModel } from './core/cad/types';
 import { CIRCUIT_PRESETS } from './presets/circuits';
@@ -770,10 +771,19 @@ export function App() {
           ) {
             const sx = (e.clientX - rect.left - ctx.pan.x) / ctx.zoom;
             const sy = (e.clientY - rect.top - ctx.pan.y) / ctx.zoom;
-            const dropPt = {
-              x: snapCoord(sx, ctx.gridSize, ctx.snapToGrid),
-              y: snapCoord(sy, ctx.gridSize, ctx.snapToGrid),
-            };
+            const def = SYMBOL_MAP[curDrag.symbolId];
+            const [gw, gh] = def?.defaultSize ?? [80, 60];
+            const dropPt = computeGhostPlacementSnap(
+              { x: sx, y: sy },
+              gw,
+              gh,
+              history.presentRef.current.components,
+              {
+                gridSize: ctx.gridSize,
+                snapToGrid: ctx.snapToGrid,
+                threshold: Math.max(6, Math.min(16, 10 / ctx.zoom)),
+              }
+            ).center;
             const placedId = ctx.handlePlaceSymbol(
               curDrag.symbolId,
               dropPt,
@@ -2440,6 +2450,7 @@ export function App() {
                   onDownloadCad={(cadId) => void handleDownloadCadNode(cadId, 'glb')}
                   onRenameProject={fs.renameProject}
                   onResetWorkspace={fs.resetToDefaultWorkspace}
+                  onClearRecentFiles={fs.clearRecentFiles}
                   historyEntries={history.historyEntries}
                   historyIndex={history.historyIndex}
                   canUndo={history.canUndo}
@@ -2651,6 +2662,9 @@ export function App() {
                     onRenameGroup={history.renameGroup}
                     onAlignComps={(compIds, axis) =>
                       history.alignComps(compIds, axis, { gridSize, snapToGrid })
+                    }
+                    onAutoLayoutComps={(compIds) =>
+                      history.autoLayoutComps(compIds, { gridSize, snapToGrid })
                     }
                     onToggleActuation={history.toggleActuation}
                     onUpdateField={history.updateField}

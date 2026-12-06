@@ -13,6 +13,7 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   FileCode2,
   FolderOpen,
   Gauge,
@@ -89,6 +90,7 @@ import {
   SerialLogCategory,
   SerialTerminalEntry,
 } from './HardwareSerialTerminal';
+import { HardwareSerialMonitorOverlay } from './HardwareSerialMonitorOverlay';
 import { HardwarePinMappingTable } from './HardwarePinMappingTable';
 import { BusProtocolMonitor } from './BusProtocolMonitor';
 import {
@@ -130,6 +132,7 @@ interface HardwareLabViewProps {
   onOpenFullIde?: (compId: string) => void;
   onOpenSpicePcb?: (tab?: 'spice' | 'montecarlo' | 'pcb' | 'inverter') => void;
   onStatus?: (msg: string) => void;
+  initialSerialOverlayOpen?: boolean;
 }
 
 const MCU_CIRCUIT_PROJECT_EXAMPLES: ReadonlyArray<{ id: string; label: string }> = [
@@ -214,6 +217,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   onOpenFullIde,
   onOpenSpicePcb,
   onStatus,
+  initialSerialOverlayOpen = false,
 }) => {
   const mcuComponents = useMemo(
     () => components.filter((c) => isMcuBoardType(c.type)),
@@ -381,6 +385,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
 
   const [serialViewTab, setSerialViewTab] = useState<SerialViewTab>('terminal');
   const [bottomDrawerOpen, setBottomDrawerOpen] = useState<boolean>(true);
+  const [serialOverlayOpen, setSerialOverlayOpen] = useState<boolean>(initialSerialOverlayOpen);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
   const [dismissedSerialHint, setDismissedSerialHint] = useState<boolean>(false);
@@ -1225,13 +1230,34 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     }
   };
 
+  const handleClearSerialConsole = useCallback(() => {
+    setTerminalLogsByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
+    if (linkedMcu) {
+      simCursorByMcuRef.current[selectedMcuKey] = 0;
+      onClearMcuSerial(linkedMcu.id);
+    }
+  }, [selectedMcuKey, linkedMcu, onClearMcuSerial]);
+
+  useEffect(() => {
+    const onOverlayShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        setSerialOverlayOpen((v) => !v);
+      } else if (e.key === 'Escape' && serialOverlayOpen) {
+        setSerialOverlayOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onOverlayShortcut);
+    return () => window.removeEventListener('keydown', onOverlayShortcut);
+  }, [serialOverlayOpen]);
+
   const showUploadProgress =
     flashState.active || flashState.stage !== 'IDLE' || Boolean(flashState.error);
 
   return (
     <div
       data-testid="hardware-lab-view"
-      className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden"
+      className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden"
     >
       <input
         ref={sketchFileRef}
@@ -1608,12 +1634,12 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
 
           <div className="h-5 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
 
-          {/* Arduino-IDE Top-Right Serial Monitor & Plotter Quick Toggles */}
+          {/* Arduino-IDE Top-Right Serial Monitor, Overlay & Plotter Quick Toggles */}
           <button
             type="button"
             onClick={() => openDrawerTab('terminal')}
             aria-pressed={bottomDrawerOpen && serialViewTab === 'terminal'}
-            title="Toggle Serial Monitor"
+            title="Toggle Serial Monitor Drawer"
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               bottomDrawerOpen && serialViewTab === 'terminal'
                 ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
@@ -1622,6 +1648,23 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
           >
             <Terminal className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden lg:inline">Serial Monitor</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="toggle-serial-overlay-btn"
+            onClick={() => setSerialOverlayOpen((v) => !v)}
+            aria-pressed={serialOverlayOpen}
+            aria-label="Toggle Serial Monitor Overlay"
+            title="Open floating Serial Monitor Overlay (Ctrl+Shift+M)"
+            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              serialOverlayOpen
+                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
+                : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden xl:inline">Overlay</span>
           </button>
 
           <button
@@ -1897,6 +1940,10 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                   onChange={setDraftCode}
                   errors={compileResult.errors}
                   languageLabel={`${spec.modelName} C++`}
+                  boardType={boardType}
+                  mcuComponent={linkedMcu}
+                  components={components}
+                  connections={connections}
                   onVerifyShortcut={handleVerifySketch}
                   onFlashShortcut={() =>
                     linkedMcu ? handleFlashToSim('reboot') : void handleFlashHardware()
@@ -2214,13 +2261,9 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 onSendTx={(override) => void handleSendSerialTx(override)}
                 onHardReset={() => void handleTerminalHardReset()}
                 resetting={hardResetting}
-                onClearLogs={() => {
-                  setTerminalLogsByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
-                  if (linkedMcu) {
-                    simCursorByMcuRef.current[selectedMcuKey] = 0;
-                    onClearMcuSerial(linkedMcu.id);
-                  }
-                }}
+                onClearLogs={handleClearSerialConsole}
+                onOpenOverlay={() => setSerialOverlayOpen((v) => !v)}
+                overlayOpen={serialOverlayOpen}
               />
             )}
 
@@ -2464,6 +2507,26 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Floating Draggable Serial Monitor Overlay for Selected MCU */}
+      <HardwareSerialMonitorOverlay
+        open={serialOverlayOpen}
+        onClose={() => setSerialOverlayOpen(false)}
+        targetLabel={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
+        usbConnected={Boolean(serialHandle)}
+        usbPortLabel={selectedPortDesc?.chipName ?? null}
+        baudRate={baudRate}
+        onChangeBaudRate={setBaudRate}
+        simLinked={Boolean(linkedMcu)}
+        simRunning={simRunning}
+        entries={activeTerminalLogs}
+        txInput={txInput}
+        onTxInputChange={setTxInput}
+        onSendTx={(override) => void handleSendSerialTx(override)}
+        onClearConsole={handleClearSerialConsole}
+        onHardReset={() => void handleTerminalHardReset()}
+        resetting={hardResetting}
+      />
     </div>
   );
 };
