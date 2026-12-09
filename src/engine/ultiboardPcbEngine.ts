@@ -160,7 +160,7 @@ export function isFluidOnlyComponent(comp: CircuitComponent): boolean {
   );
 }
 
-export function createDefaultPcbBoardConfig(boardName = 'RoboSim_Mechatronics_PCB'): PcbBoardConfig {
+export function createDefaultPcbBoardConfig(boardName = 'MechaSim_Mechatronics_PCB'): PcbBoardConfig {
   return {
     boardName,
     widthMm: 120,
@@ -1185,7 +1185,7 @@ function mmToGerberCoord(valMm: number): string {
 export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[] {
   const buildCopperGerber = (layer: PcbCopperLayer, ext: string, desc: string): GerberFileArtifact => {
     const lines: string[] = [
-      `G04 RoboSim Ultiboard RS-274X Gerber — ${desc}*`,
+      `G04 MechaSim Ultiboard RS-274X Gerber — ${desc}*`,
       `G04 Board: ${layout.config.boardName} (${layout.config.widthMm}x${layout.config.heightMm} mm)*`,
       `%FSLAX24Y24*%`,
       `%MOMM*%`,
@@ -1241,7 +1241,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
 
   // Top Silkscreen (.GTO)
   const silkLines: string[] = [
-    `G04 RoboSim Ultiboard RS-274X Gerber — Top Silkscreen (F.SilkS)*`,
+    `G04 MechaSim Ultiboard RS-274X Gerber — Top Silkscreen (F.SilkS)*`,
     `%FSLAX24Y24*%`,
     `%MOMM*%`,
     `%LPD*%`,
@@ -1264,7 +1264,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
 
   // Top Solder Mask (.GTS)
   const maskLines: string[] = [
-    `G04 RoboSim Ultiboard RS-274X Gerber — Top Solder Mask (F.Mask)*`,
+    `G04 MechaSim Ultiboard RS-274X Gerber — Top Solder Mask (F.Mask)*`,
     `%FSLAX24Y24*%`,
     `%MOMM*%`,
     `%LPD*%`,
@@ -1283,7 +1283,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   const wCoord = mmToGerberCoord(layout.config.widthMm);
   const hCoord = mmToGerberCoord(layout.config.heightMm);
   const outlineContent = [
-    `G04 RoboSim Ultiboard RS-274X Gerber — Board Outline (Edge.Cuts)*`,
+    `G04 MechaSim Ultiboard RS-274X Gerber — Board Outline (Edge.Cuts)*`,
     `%FSLAX24Y24*%`,
     `%MOMM*%`,
     `%LPD*%`,
@@ -1300,7 +1300,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   // Excellon NC Drill (.DRL)
   const drillLines: string[] = [
     `M48`,
-    `; RoboSim Ultiboard Excellon NC Drill File`,
+    `; MechaSim Ultiboard Excellon NC Drill File`,
     `METRIC,TZ`,
     `T01C0.850`,
     `T02C${layout.config.viaDrillMm.toFixed(3)}`,
