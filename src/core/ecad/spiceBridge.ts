@@ -123,7 +123,7 @@ export function parseSpiceNetlist(text: string): SpiceElement[] {
 }
 
 /**
- * Exports a RoboSim electrical/PLC circuit into a Multisim / LTspice / SPICE3f5 `.cir` netlist.
+ * Exports a MechaSim electrical/PLC circuit into a Multisim / LTspice / SPICE3f5 `.cir` netlist.
  * Applies the Electro-Pneumatic Tag Boundary:
  * - Solenoid coils (Y1, Y2) -> inductive load L_Y1 (100mH) + series R_Y1 (120Ω)
  * - Reed/Limit switches (a0, a1) -> switch resistance/element labeled a0/a1
@@ -138,7 +138,7 @@ export function exportCircuitToSpiceNetlist(
   const graph = extractUnifiedEcadGraph(circuit);
 
   const lines: string[] = [
-    `* ${graph.title} - Exported from RoboSim (FluidSim Studio)`,
+    `* ${graph.title} - Exported from MechaSim (MechaSim)`,
     `* Compatible with NI Multisim, LTspice, KiCad ngspice & Proteus SPICE`,
     `* Electrical/PLC components: ${graph.electricalComponents.length} | Filtered fluid parts: ${graph.filteredFluidCount}`,
   ];
@@ -428,7 +428,7 @@ export function exportCircuitToSpiceNetlist(
 
   lines.push('.TRAN 1m 200m', '.END');
 
-  const safeName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Netlist';
+  const safeName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Netlist';
   return {
     content: `${lines.join('\n')}\n`,
     filename: `${safeName}.cir`,
@@ -440,7 +440,7 @@ export function exportCircuitToSpiceNetlist(
 
 /**
  * Imports a Multisim / LTspice / Proteus SPICE `.cir` netlist into a clean, auto-laid-out
- * 2D RoboSim electrical schematic (mapping node `0` / `GND` automatically to ground).
+ * 2D MechaSim electrical schematic (mapping node `0` / `GND` automatically to ground).
  */
 export function importSpiceNetlistToCircuit(
   netlistText: string,
