@@ -822,7 +822,7 @@ ${symbolBlocks.join('\n')}
 }
 
 /** Mapping from KiCad lib_id strings back into native MechaSim catalog component types */
-const KICAD_LIBID_TO_ROBOSIM: Record<string, string> = {
+const KICAD_LIBID_TO_MECHASIM: Record<string, string> = {
   'Device:R': 'resistor',
   'Device:R_Small': 'resistor',
   'Device:R_US': 'resistor',
@@ -936,8 +936,8 @@ export interface KiCadMappingResolution {
  * are never silently misrepresented as verified passive parts.
  */
 export function resolveKiCadLibIdMapping(libId: string): KiCadMappingResolution {
-  if (KICAD_LIBID_TO_ROBOSIM[libId]) {
-    const type = KICAD_LIBID_TO_ROBOSIM[libId];
+  if (KICAD_LIBID_TO_MECHASIM[libId]) {
+    const type = KICAD_LIBID_TO_MECHASIM[libId];
     return {
       type,
       fidelity: BEHAVIORAL_MAPPED_TYPES.has(type) ? 'behavioral' : 'exact',
