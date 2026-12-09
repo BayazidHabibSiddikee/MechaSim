@@ -23,7 +23,7 @@ MechaSim is an evolving engineering and learning tool, not a certified replaceme
 
 ## Getting started
 
-Requires Node.js 20 or newer.
+Requires Node.js 22.12 or newer (Vitest 5 runtime requirement).
 
 ```bash
 npm ci
