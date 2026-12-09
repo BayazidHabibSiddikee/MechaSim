@@ -10,7 +10,7 @@ import {
   AUTHOR_SOLANA_USDT_ADDRESS,
   SettingsModal,
 } from '../components/SettingsModal';
-import { RoboSimLogoIcon } from '../components/RoboSimLogoIcon';
+import { MechaSimLogoIcon } from '../components/MechaSimLogoIcon';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import { createDefaultWorkspaceSettings } from '../core/workspace/workspaceSettings';
 import { createDefaultFluidSimProject } from '../core/filesystem/projectStore';
@@ -73,7 +73,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     expect(html).toContain('Windows Ready');
     expect(html).toContain('Linux Ready');
     expect(html).toContain('Apple Ready (macOS &amp; iOS)');
-    expect(html).toContain('Can RoboSim Surpass NI Multisim?');
+    expect(html).toContain('Can MechaSim Surpass NI Multisim?');
   });
 
   it('renders Support User section at the very bottom even when another Settings tab is selected', () => {
@@ -113,10 +113,10 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     expect(html).toContain(AUTHOR_EMAIL);
   });
 
-  it('renders custom RoboSimLogoIcon SVG with mechatronic gear, PCB traces, actuator & waveform and PWAInstallButton cleanly', () => {
-    const svgHtml = renderToStaticMarkup(React.createElement(RoboSimLogoIcon, { size: 32 }));
+  it('renders custom MechaSimLogoIcon SVG with mechatronic gear, PCB traces, actuator & waveform and PWAInstallButton cleanly', () => {
+    const svgHtml = renderToStaticMarkup(React.createElement(MechaSimLogoIcon, { size: 32 }));
     expect(svgHtml).toContain('data-testid="robosim-app-icon"');
-    expect(svgHtml).toContain('RoboSim Application Icon');
+    expect(svgHtml).toContain('MechaSim Application Icon');
     expect(svgHtml).toContain('viewBox="0 0 512 512"');
     expect(svgHtml).toContain('rx="112"');
 
@@ -164,7 +164,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     ];
 
     const scopeSvg = buildOscilloscopeSvg({
-      title: 'RoboSim Oscilloscope Capture',
+      title: 'MechaSim Oscilloscope Capture',
       layoutMode: 'overlay',
       frames: sampleFrames,
       channels,
@@ -206,7 +206,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
 
     const mcRes = runMonteCarloAnalysis([], [], createDefaultMonteCarloConfig());
     const mcCsv = buildMonteCarloCsv(mcRes);
-    expect(mcCsv).toContain('# RoboSim Monte Carlo Statistical Tolerance & Yield Report');
+    expect(mcCsv).toContain('# MechaSim Monte Carlo Statistical Tolerance & Yield Report');
     expect(mcCsv).toContain('x_value,nominal_y,mean_y,min_y,max_y');
   });
 });
