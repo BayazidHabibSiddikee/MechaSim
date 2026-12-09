@@ -1695,7 +1695,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
           {allViolations.some((v) => v.severity === 'error')
             ? `${allViolations.filter((v) => v.severity === 'error').length} Errors · ${allViolations.filter((v) => v.severity === 'warning').length} Warnings`
             : connectivityCheck.verifiedAgainstSchematic
-              ? 'DRC & Connectivity Verified'
+              ? 'DRC & Net-Name Check Passed'
               : 'Geometric DRC Pass (Schematic Not Linked)'}
         </span>
       </div>
