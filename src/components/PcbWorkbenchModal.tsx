@@ -464,11 +464,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       ``,
       `## Verification Scope`,
       connectivityCheck.verifiedAgainstSchematic
-        ? `Electrical Connectivity Status: Cross-checked against ${
+        ? `Schematic consistency check: component designators and net-name presence were compared against ${
             entryMode === 'create'
               ? `active schematic "${circuitName}"`
               : associatedNetlist?.label ?? 'associated schematic'
-          }.`
+          }. Pad-level electrical equivalence is not yet verified.`
         : `WARNING: Geometric DRC only — no associated schematic or netlist loaded; full electrical connectivity cannot be verified.`,
       ``,
       `## Findings (${allViolations.length})`,
