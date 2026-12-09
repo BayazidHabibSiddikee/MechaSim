@@ -171,7 +171,7 @@ import {
   PvCircuitApplyPatch,
 } from './components/PowerElectronicsModal';
 import { VirtualInstrumentModal } from './components/VirtualInstrumentModal';
-import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
+import { MechaSimLogoIcon } from './components/MechaSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
 import { buildComponentCostingSummary, formatUsd } from './utils/componentCosting';
 import { exportSvgElementToPng } from './utils/exportPng';
@@ -279,7 +279,7 @@ Ohm's Law:
       timestamp: Date.now() - 2000,
       level: 'status',
       category: 'system',
-      message: 'RoboSim simulation engine initialized successfully.',
+      message: 'MechaSim simulation engine initialized successfully.',
     },
     {
       id: 'init-2',
@@ -312,7 +312,7 @@ Ohm's Law:
   }, []);
 
   const handleExportLogs = useCallback(() => {
-    const header = `# RoboSim Simulation Logs (${new Date().toISOString()})`;
+    const header = `# MechaSim Simulation Logs (${new Date().toISOString()})`;
     const body =
       simLogs.length > 0
         ? simLogs
@@ -2192,10 +2192,10 @@ Ohm's Law:
       <header className="h-11 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-3 flex items-center justify-between gap-2 select-none">
         {/* Left: Brand Lockup & Active File Name */}
         <div className="flex items-center gap-2 min-w-0">
-          <RoboSimLogoIcon className="w-7 h-7 shrink-0 rounded-md shadow-sm" size={28} />
+          <MechaSimLogoIcon className="w-7 h-7 shrink-0 rounded-md shadow-sm" size={28} />
           <div className="flex flex-col leading-none shrink-0">
             <span className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] whitespace-nowrap">
-              RoboSim
+              MechaSim
             </span>
             <span className="text-[10px] font-medium tracking-wide text-[var(--fs-text-3)] whitespace-nowrap mt-0.5">
               From Simulation to Creation
