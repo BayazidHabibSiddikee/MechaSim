@@ -353,6 +353,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       traces: base.traces,
       vias: base.vias,
       mountingHoles: base.mountingHoles,
+      unmappedPins: base.unmappedPins,
     });
 
     return {
@@ -443,6 +444,12 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     [activeLayout.drc.violations, connectivityCheck.issues]
   );
 
+  const canExportManufacturing =
+    entryMode === 'create' &&
+    !activeLayout.usingSyntheticFallback &&
+    activeLayout.drc.passed &&
+    !allViolations.some((violation) => violation.severity === 'error');
+
   const validationReportMarkdown = useMemo(() => {
     const lines = [
       `# PCB Validation Report — ${activeLayout.config.boardName}`,
@@ -450,6 +457,10 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       `Board Dimensions: ${activeLayout.config.widthMm.toFixed(1)} mm × ${activeLayout.config.heightMm.toFixed(1)} mm`,
       `Footprints: ${activeLayout.footprints.length} | Nets: ${activeLayout.nets.length} | Tracks: ${activeLayout.traces.length} | Vias: ${activeLayout.vias.length}`,
       `Routed Completion: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} nets)`,
+      `Manufacturing Export: ${canExportManufacturing ? 'ELIGIBLE' : 'BLOCKED — resolve DRC/connectivity errors and use a real schematic-derived layout'}`,
+      activeLayout.usingSyntheticFallback
+        ? `WARNING: This is a synthetic demonstration layout, not a board generated from the supplied schematic. Do not fabricate it.`
+        : `Layout Source: ${entryMode === 'create' ? 'Active schematic' : 'Imported KiCad PCB'}`,
       ``,
       `## Verification Scope`,
       connectivityCheck.verifiedAgainstSchematic
@@ -474,7 +485,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       }
     }
     return `${lines.join('\n')}\n`;
-  }, [activeLayout, entryMode, connectivityCheck, circuitName, associatedNetlist, allViolations]);
+  }, [activeLayout, entryMode, connectivityCheck, circuitName, associatedNetlist, allViolations, canExportManufacturing]);
 
   const processImportedPcb = (text: string, filename = 'board.kicad_pcb') => {
     try {
@@ -642,11 +653,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               {' · '}
               {activeLayout.vias.length} Vias
               {' · '}
-              {activeLayout.drc.passed ? (
+              {activeLayout.drc.passed && !allViolations.some((v) => v.severity === 'error') ? (
                 <span className="text-emerald-400 font-semibold">DRC PASS</span>
               ) : (
                 <span className="text-rose-400 font-semibold">
-                  {activeLayout.drc.errorCount} DRC Errors
+                  {allViolations.filter((v) => v.severity === 'error').length} DRC / Connectivity Errors
                 </span>
               )}
             </div>
@@ -998,26 +1009,36 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
 
               <div className="space-y-1.5">
                 <div className="font-semibold text-[var(--fs-text-1)]">7. Export Fabrication</div>
+                {!canExportManufacturing && (
+                  <div role="alert" data-testid="pcb-fabrication-export-blocked" className="rounded border border-rose-800/70 bg-rose-950/30 px-2.5 py-2 text-[10.5px] text-rose-200">
+                    Fabrication exports are disabled until the layout is schematic-derived, all footprint pins are mapped, and every net passes connectivity DRC.
+                    {activeLayout.usingSyntheticFallback ? ' The current board is a synthetic demo layout.' : ''}
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
+                    disabled={!canExportManufacturing}
+                    title={canExportManufacturing ? 'Download fabrication Gerber' : 'Resolve PCB validation errors before fabrication export'}
                     onClick={() => {
                       downloadTextArtifact(activeGerber.filename, activeGerber.content);
                       onStatus?.(`Downloaded ${activeGerber.filename}`);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Download className="w-3 h-3" />
                     <span>Download Active Gerber</span>
                   </button>
                   <button
                     type="button"
+                    disabled={!canExportManufacturing}
+                    title={canExportManufacturing ? 'Export validated PCB layout' : 'Resolve PCB validation errors before fabrication export'}
                     onClick={() => {
                       const kicadOut = exportPcbLayoutToKiCadPcb(activeLayout);
                       downloadTextArtifact(kicadOut.filename, kicadOut.content);
                       onStatus?.(`Exported ${kicadOut.filename}`);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-medium disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Download className="w-3 h-3" />
                     <span>.kicad_pcb</span>
