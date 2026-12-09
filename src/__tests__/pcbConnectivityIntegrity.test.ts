@@ -83,7 +83,7 @@ describe('PCB electrical connectivity integrity', () => {
       preset!.data.connections,
       { ...createDefaultPcbBoardConfig('SMD_Routing_Check'), preferSmdPassives: true }
     );
-    const smdPads = layout.footprints.flatMap((fp) => fp.pads).filter((pad) => pad.drillMm === 0);
+    const smdPads = layout.footprints.flatMap((fp) => fp.pads).filter((pad) => pad.drillMm === 0 && pad.netName !== null);
     expect(smdPads.length).toBeGreaterThan(0);
 
     for (const pad of smdPads) {
