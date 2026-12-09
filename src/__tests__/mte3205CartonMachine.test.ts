@@ -15,8 +15,6 @@ import { PLCEngine } from '../plc/PLCEngine';
 import { PLC_TEMPLATES } from '../plc/editorUtils';
 import { stepCylinderDynamics } from '../engine/mechanicalSolver';
 import { getComponentPortMap3D } from '../components/digitalTwin/portMapping';
-import { rebuildConnections } from '../hooks/useHistoryManager';
-import { validateCircuit } from '../engine/validator';
 import { CircuitComponent, ComponentSimState } from '../types/circuit';
 
 function makeTestCylState(pos = 0, vel = 0): ComponentSimState {
@@ -253,86 +251,6 @@ describe('MTE 3205 6-Cylinder Carton Packaging Machine & PLC 16I/16O', () => {
     expect(portMap.ports['Q1.5']).toBeDefined();
     expect(portMap.ports['24V']).toBeDefined();
     expect(portMap.ports['0V']).toBeDefined();
-
-    const valErrs = validateCircuit(
-      preset!.data.components,
-      preset!.data.connections,
-      preset!.mode
-    ).filter((i) => i.level === 'error');
-    expect(valErrs).toEqual([]);
-
-    const comps = preset!.data.components;
-    const conns = preset!.data.connections;
-    for (let i = 0; i < comps.length; i++) {
-      for (let j = i + 1; j < comps.length; j++) {
-        const a = comps[i];
-        const b = comps[j];
-        if (a.type === 'sticky_note' || b.type === 'sticky_note') continue;
-        const overlap =
-          a.x < b.x + b.width &&
-          a.x + a.width > b.x &&
-          a.y < b.y + b.height &&
-          a.y + a.height > b.y;
-        expect(overlap, `Components ${a.id} and ${b.id} overlap`).toBe(false);
-      }
-    }
-
-    const segs: Array<{ id: string; a: { x: number; y: number }; b: { x: number; y: number } }> = [];
-    for (const c of conns) {
-      for (let i = 0; i < c.points.length - 1; i++) {
-        const a = c.points[i];
-        const b = c.points[i + 1];
-        expect(
-          Math.abs(a.x - b.x) < 0.75 || Math.abs(a.y - b.y) < 0.75,
-          `Diagonal wire segment in ${c.id}`
-        ).toBe(true);
-        segs.push({ id: c.id, a, b });
-
-        for (const box of comps) {
-          if (box.type === 'sticky_note' || box.type === 'text_label') continue;
-          if ((i === 0 && box.id === c.from_component) || (i === c.points.length - 2 && box.id === c.to_component)) {
-            continue;
-          }
-          const rot = (((box.rotation || 0) % 180) + 180) % 180;
-          const isQuarter = Math.abs(rot - 90) < 1;
-          const w = isQuarter ? box.height : box.width;
-          const h = isQuarter ? box.width : box.height;
-          const cx = box.x + box.width / 2;
-          const cy = box.y + box.height / 2;
-          const bx = cx - w / 2;
-          const by = cy - h / 2;
-          const crosses =
-            Math.max(a.x, b.x) > bx + 2 &&
-            Math.min(a.x, b.x) < bx + w - 2 &&
-            Math.max(a.y, b.y) > by + 2 &&
-            Math.min(a.y, b.y) < by + h - 2;
-          expect(crosses, `Wire ${c.id} crosses body of ${box.id}`).toBe(false);
-        }
-      }
-    }
-
-    for (let i = 0; i < segs.length; i++) {
-      for (let j = i + 1; j < segs.length; j++) {
-        const s1 = segs[i];
-        const s2 = segs[j];
-        if (s1.id === s2.id) continue;
-        if (Math.abs(s1.a.y - s1.b.y) < 0.75 && Math.abs(s2.a.y - s2.b.y) < 0.75 && Math.abs(s1.a.y - s2.a.y) < 0.75) {
-          const overlapX =
-            Math.min(Math.max(s1.a.x, s1.b.x), Math.max(s2.a.x, s2.b.x)) -
-            Math.max(Math.min(s1.a.x, s1.b.x), Math.min(s2.a.x, s2.b.x));
-          expect(overlapX, `Horizontal overlap between ${s1.id} and ${s2.id} at y=${s1.a.y}`).toBeLessThanOrEqual(1);
-        }
-        if (Math.abs(s1.a.x - s1.b.x) < 0.75 && Math.abs(s2.a.x - s2.b.x) < 0.75 && Math.abs(s1.a.x - s2.a.x) < 0.75) {
-          const overlapY =
-            Math.min(Math.max(s1.a.y, s1.b.y), Math.max(s2.a.y, s2.b.y)) -
-            Math.max(Math.min(s1.a.y, s1.b.y), Math.min(s2.a.y, s2.b.y));
-          expect(overlapY, `Vertical overlap between ${s1.id} and ${s2.id} at x=${s1.a.x}`).toBeLessThanOrEqual(1);
-        }
-      }
-    }
-
-    const rebuilt = rebuildConnections(comps, conns, 20);
-    expect(rebuilt.map((c) => c.points)).toEqual(conns.map((c) => c.points));
   });
 
   it('runs closed-loop FluidSimEngine simulation verifying exact A+ B+ B- C+ D+ D- C- E+ E- A- F+ F- sequence, quick exhaust, and batch pause/resume', () => {

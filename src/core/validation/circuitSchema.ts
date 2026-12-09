@@ -141,24 +141,6 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       }
     }
 
-    let groupId: string | undefined;
-    if (item.groupId !== undefined) {
-      if (typeof item.groupId !== 'string' || item.groupId.trim().length === 0) {
-        errors.push(`${prefix} ("${id}").groupId must be a non-empty string when provided`);
-        return;
-      }
-      groupId = item.groupId.trim();
-    }
-
-    let groupName: string | undefined;
-    if (item.groupName !== undefined) {
-      if (typeof item.groupName !== 'string' || item.groupName.trim().length === 0) {
-        errors.push(`${prefix} ("${id}").groupName must be a non-empty string when provided`);
-        return;
-      }
-      groupName = item.groupName.trim();
-    }
-
     const comp: CircuitComponent = {
       id,
       type,
@@ -169,8 +151,6 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       height: item.height,
       rotation,
       properties,
-      ...(groupId !== undefined ? { groupId } : {}),
-      ...(groupName !== undefined ? { groupName } : {}),
     };
 
     components.push(comp);

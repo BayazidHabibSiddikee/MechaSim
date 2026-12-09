@@ -1,6 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   createDefaultMonteCarloConfig,
@@ -17,10 +17,7 @@ import {
   exportGerberBundle,
   runPcbDrc,
 } from '../engine/ultiboardPcbEngine';
-import {
-  handleWorkbenchTabKeyDown,
-  SpicePcbWorkbenchModal,
-} from '../components/SpicePcbWorkbenchModal';
+import { SpicePcbWorkbenchModal } from '../components/SpicePcbWorkbenchModal';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
 
 const SAMPLE_ANALOG_COMPONENTS: CircuitComponent[] = [
@@ -133,7 +130,7 @@ describe('Transistor-Level Analog/RF SPICE Parameter Sweeps', () => {
       SAMPLE_ANALOG_CONNECTIONS,
       cfg
     );
-    expect(netlist).toContain('* MechaSim SPICE3f5 / RF Analog Deck');
+    expect(netlist).toContain('* RoboSim SPICE3f5 / RF Analog Deck');
     expect(netlist).toContain('.MODEL QMOD_NPN NPN(');
     expect(netlist).toContain('BF=180');
     expect(netlist).toContain('.AC DEC 20');
@@ -285,31 +282,6 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
 });
 
 describe('SpicePcbWorkbenchModal UI Rendering', () => {
-  it('workbench tabs move focus and activate the next module with ArrowRight', () => {
-    const tabs = Array.from({ length: 5 }, () => ({
-      focus: vi.fn(),
-      click: vi.fn(),
-    }));
-    vi.stubGlobal('document', { activeElement: tabs[2] });
-    const preventDefault = vi.fn();
-    const event = {
-      key: 'ArrowRight',
-      currentTarget: { querySelectorAll: vi.fn().mockReturnValue(tabs) },
-      preventDefault,
-    } as unknown as React.KeyboardEvent<HTMLDivElement>;
-
-    try {
-      handleWorkbenchTabKeyDown(event);
-
-      expect(preventDefault).toHaveBeenCalledOnce();
-      expect(tabs[3].focus).toHaveBeenCalledOnce();
-      expect(tabs[3].click).toHaveBeenCalledOnce();
-      expect(tabs[2].focus).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
   it('renders SPICE Sweeps, Monte Carlo Yield, and Ultiboard PCB & Gerber tabs cleanly', () => {
     const spiceHtml = renderToStaticMarkup(
       React.createElement(SpicePcbWorkbenchModal, {

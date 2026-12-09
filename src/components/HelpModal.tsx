@@ -155,7 +155,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
     : null;
 
   return (
-    <div role="button" tabIndex={0}
+    <div
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
@@ -176,7 +176,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
                 Keyboard Shortcuts
               </h2>
               <p className="text-[11px] text-[var(--fs-text-3)] truncate">
-                MechaSim — From Simulation To Creation · Click Edit on any action to customize
+                RoboSim — From Simulation to Creation · Click Edit on any action to customize
               </p>
             </div>
           </div>

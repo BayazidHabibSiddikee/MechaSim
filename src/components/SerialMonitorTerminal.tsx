@@ -16,7 +16,6 @@ import {
   Usb,
   X,
 } from 'lucide-react';
-import { triggerTextDownload } from '../utils/download';
 
 export interface ParsedSerialEntry {
   index: number;
@@ -184,8 +183,14 @@ export const SerialMonitorTerminal: React.FC<SerialMonitorTerminalProps> = ({
   const handleExport = () => {
     const text = buildPlainLogText();
     if (!text) return;
+    const blob = new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
     const safeName = (mcuName || 'mcu').replace(/[^A-Za-z0-9_-]+/g, '_').toLowerCase();
-    triggerTextDownload(`${text}\n`, `${safeName}_serial.log`, 'text/plain;charset=utf-8');
+    a.href = url;
+    a.download = `${safeName}_serial.log`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const isUsbSource = sourceMode === 'usb';
@@ -457,7 +462,7 @@ export const SerialMonitorTerminal: React.FC<SerialMonitorTerminalProps> = ({
         }}
         className="px-2.5 py-1.5 border-t border-slate-800 bg-[#0b1220] flex items-center gap-2 shrink-0"
       >
-        <input aria-label="Input"
+        <input
           type="text"
           value={txInput}
           onChange={(e) => setTxInput(e.target.value)}

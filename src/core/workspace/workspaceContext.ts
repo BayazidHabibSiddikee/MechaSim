@@ -1,10 +1,10 @@
-export type WorkspaceViewMode = '2d' | 'split' | '3d' | 'plc' | 'hardware';
+export type WorkspaceViewMode = '2d' | 'split' | '3d' | 'plc' | 'hardware' | 'pcb' | 'spice_pcb';
 
 export interface WorkspacePanelSnapshot {
   viewMode: Exclude<WorkspaceViewMode, 'hardware'>;
   leftPanelOpen: boolean;
   rightPanelOpen: boolean;
-  leftTab: 'symbols' | 'files';
+  leftTab: 'symbols' | 'files' | 'notes';
   graphOpen: boolean;
   logsOpen: boolean;
   scopeOpen: boolean;
@@ -14,7 +14,7 @@ export interface WorkspaceContextState {
   viewMode: WorkspaceViewMode;
   leftPanelOpen: boolean;
   rightPanelOpen: boolean;
-  leftTab: 'symbols' | 'files';
+  leftTab: 'symbols' | 'files' | 'notes';
   graphOpen: boolean;
   logsOpen: boolean;
   scopeOpen: boolean;

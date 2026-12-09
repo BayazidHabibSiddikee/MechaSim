@@ -6,7 +6,10 @@ import {
   SimMode,
   SimulationSnapshot,
 } from '../types/circuit';
-import { FluidSimEngine } from '../engine/simulation';
+import {
+  FluidSimEngine,
+  applyMasterLightingResetToSnapshot,
+} from '../engine/simulation';
 import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
@@ -23,6 +26,7 @@ import {
   HardwareRealismConfig,
   createDefaultHardwareRealismConfig,
 } from '../engine/efficiencySystem';
+import { mediaInterface, simulationEventBus } from '../engine/mediaInterface';
 
 const LADDER_INPUT_PINS = ['I0.0', 'I0.1', 'I0.2', 'I0.3'] as const;
 const LADDER_OUTPUT_PINS = ['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3'] as const;
@@ -51,7 +55,7 @@ export function buildDisplacementStepPoint(
       stepPoint[`lim_${comp.id}`] = st.actuated ? 1 : 0;
     } else if (INDUSTRIAL_SENSOR_TYPES.has(comp.type)) {
       stepPoint[`sen_${comp.id}`] = st.energized || st.actuated ? 1 : 0;
-    } else if (comp.type === 'plc_8i8o') {
+    } else if (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') {
       const ins = st.plcInputs ?? {};
       const outs = st.plcOutputs ?? {};
       for (const key of LADDER_INPUT_PINS) {
@@ -110,6 +114,7 @@ export interface UseSimulationLifecycleArgs {
   scopeProbes?: ScopeProbeMarker[];
   externalPlcMemory?: PLCMemory | null;
   externalPlcMemoryRef?: RefObject<PLCMemory | null>;
+  onMasterLightingReset?: () => void;
   onStatus: (msg: string) => void;
 }
 
@@ -128,6 +133,7 @@ export function useSimulationLifecycle({
   scopeProbes = [],
   externalPlcMemory,
   externalPlcMemoryRef,
+  onMasterLightingReset,
   onStatus,
 }: UseSimulationLifecycleArgs) {
   const [simRunning, setSimRunning] = useState(false);
@@ -137,7 +143,7 @@ export function useSimulationLifecycle({
   const [displacementHistory, setDisplacementHistory] = useState<DisplacementStepPoint[]>([]);
 
   const engineRef = useRef<FluidSimEngine>(new FluidSimEngine());
-  const scopeBufferRef = useRef<ScopeRingBuffer>(new ScopeRingBuffer(2400));
+  const scopeBufferRef = useRef<ScopeRingBuffer>(new ScopeRingBuffer(4800));
   const prevScopeSnapRef = useRef<SimulationSnapshot | null>(null);
   const scopeSubscribersRef = useRef<Set<() => void>>(new Set());
   const compsRef = useRef(components);
@@ -145,6 +151,7 @@ export function useSimulationLifecycle({
   const probesRef = useRef<ScopeProbeMarker[]>(scopeProbes);
   const externalPlcRef = useRef<PLCMemory | null | undefined>(externalPlcMemory);
   const externalPlcSourceRef = useRef<RefObject<PLCMemory | null> | undefined>(externalPlcMemoryRef);
+  const onMasterLightingResetRef = useRef(onMasterLightingReset);
   const lastSampleTimeRef = useRef<number>(-1);
   const simRunningRef = useRef(simRunning);
   const simSnapshotRef = useRef(simSnapshot);
@@ -154,6 +161,7 @@ export function useSimulationLifecycle({
   probesRef.current = scopeProbes;
   externalPlcRef.current = externalPlcMemory;
   externalPlcSourceRef.current = externalPlcMemoryRef;
+  onMasterLightingResetRef.current = onMasterLightingReset;
   simRunningRef.current = simRunning;
   simSnapshotRef.current = simSnapshot;
 
@@ -219,12 +227,30 @@ export function useSimulationLifecycle({
               ? Number(st.powerW.toFixed(3))
               : undefined;
         const measuredUnit = st.measuredUnit;
-        const arr = next[comp.id]
-          ? [
-              ...next[comp.id],
-              { t, pressure, pressureB, flow, voltage, currentA, measuredValue, measuredUnit },
-            ]
-          : [{ t, pressure, pressureB, flow, voltage, currentA, measuredValue, measuredUnit }];
+        const positionPct =
+          st.position !== undefined ? Number((st.position * 100).toFixed(1)) : undefined;
+        const speedRpm =
+          st.speed !== undefined ? Number(st.speed.toFixed(1)) : undefined;
+        const energized =
+          st.energized !== undefined || st.logicOut !== undefined || st.actuated !== undefined
+            ? st.energized || st.logicOut || st.actuated
+              ? 1
+              : 0
+            : undefined;
+        const point: TelemetryPoint = {
+          t,
+          pressure,
+          pressureB,
+          flow,
+          voltage,
+          currentA,
+          measuredValue,
+          measuredUnit,
+          positionPct,
+          speedRpm,
+          energized,
+        };
+        const arr = next[comp.id] ? [...next[comp.id], point] : [point];
         next[comp.id] = arr.length > 160 ? arr.slice(arr.length - 160) : arr;
       }
       return next;
@@ -313,11 +339,35 @@ export function useSimulationLifecycle({
     };
   }, [simRunning, simSpeed, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
+  const masterResetLights = useCallback(
+    (announce = false) => {
+      engineRef.current.masterResetLights(compsRef.current);
+      setSimSnapshot((prev) =>
+        applyMasterLightingResetToSnapshot(prev, compsRef.current, connsRef.current)
+      );
+      onMasterLightingResetRef.current?.();
+      if (announce) {
+        onStatus('Master Reset — all lights and LightingControllers set to OFF');
+      }
+    },
+    [onStatus]
+  );
+
   const toggleSim = useCallback(() => {
     if (simRunningRef.current) {
       setSimRunning(false);
       soundFX.simStop();
-      onStatus('Simulation paused');
+      engineRef.current.masterResetLights(compsRef.current);
+      setSimSnapshot((prev) =>
+        applyMasterLightingResetToSnapshot(prev, compsRef.current, connsRef.current)
+      );
+      onMasterLightingResetRef.current?.();
+      simulationEventBus.emit({
+        type: 'sim:lifecycle',
+        state: 'paused',
+        timeSec: simSnapshotRef.current?.time ?? 0,
+      });
+      onStatus('Simulation stopped — all lights reset to OFF');
     } else {
       soundFX.simStart();
       const snap = engineRef.current.step(
@@ -331,6 +381,12 @@ export function useSimulationLifecycle({
       setSimSnapshot(snap);
       recordTelemetrySample(snap, true);
       soundFX.checkElectricalFailures(snap, compsRef.current);
+      mediaInterface.evaluateSimulationStep(snap, compsRef.current);
+      simulationEventBus.emit({
+        type: 'sim:lifecycle',
+        state: 'started',
+        timeSec: snap.time,
+      });
       setSimRunning(true);
       onStatus('Simulation running — click valves/switches with Actuate (A) or double-click');
     }
@@ -348,6 +404,12 @@ export function useSimulationLifecycle({
     setSimSnapshot(snap);
     recordTelemetrySample(snap, true);
     soundFX.checkElectricalFailures(snap, compsRef.current);
+    mediaInterface.evaluateSimulationStep(snap, compsRef.current);
+    simulationEventBus.emit({
+      type: 'sim:lifecycle',
+      state: 'stepped',
+      timeSec: snap.time,
+    });
     onStatus(`Stepped to t = ${snap.time.toFixed(2)}s`);
   }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
@@ -366,6 +428,7 @@ export function useSimulationLifecycle({
       setSimSnapshot(snap);
       recordTelemetrySample(snap);
       soundFX.checkElectricalFailures(snap, nextComps);
+      mediaInterface.evaluateSimulationStep(snap, nextComps);
     },
     [recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]
   );
@@ -374,8 +437,11 @@ export function useSimulationLifecycle({
     (silent = false) => {
       setSimRunning(false);
       soundFX.stopWorkingAudio();
+      mediaInterface.resetState(0);
+      engineRef.current.masterResetLights(compsRef.current);
       engineRef.current.reset();
       mcuParallel.resetWorker();
+      onMasterLightingResetRef.current?.();
       scopeBufferRef.current.clear();
       prevScopeSnapRef.current = null;
       notifyScopeSubscribers();
@@ -383,7 +449,7 @@ export function useSimulationLifecycle({
       setSimSnapshot(null);
       setTelemetryHistory({});
       setDisplacementHistory([]);
-      if (!silent) onStatus('Simulation reset');
+      if (!silent) onStatus('Simulation reset — all lights set to OFF');
     },
     [onStatus, notifyScopeSubscribers, mcuParallel]
   );
@@ -482,6 +548,7 @@ export function useSimulationLifecycle({
     stepSim,
     stepIfActive,
     resetSim,
+    masterResetLights,
     clearTelemetry,
     getScopeFrames,
     subscribeScope,

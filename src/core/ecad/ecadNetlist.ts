@@ -327,7 +327,7 @@ export function extractUnifiedEcadGraph(circuit: CircuitData): UnifiedEcadGraph 
   }
 
   return {
-    title: circuit.name || 'MechaSim_Electrical_Export',
+    title: circuit.name || 'RoboSim_Electrical_Export',
     electricalComponents,
     filteredFluidCount,
     electricalConnections,
@@ -336,7 +336,7 @@ export function extractUnifiedEcadGraph(circuit: CircuitData): UnifiedEcadGraph 
   };
 }
 
-/** Returns a concise human-readable electrical value string for a MechaSim component. */
+/** Returns a concise human-readable electrical value string for a RoboSim component. */
 export function getComponentElectricalValue(comp: CircuitComponent): string {
   const p = comp.properties ?? {};
   switch (comp.type) {
@@ -406,15 +406,18 @@ export function getComponentElectricalValue(comp: CircuitComponent): string {
   }
 }
 
-/** Parses engineering suffix strings ("10k", "4.7uF", "100mH", "24V") into a base SI number. */
+/** Parses engineering / SPICE suffix strings ("10k", "4.7uF", "2.52E-9", "14.34F", "100mH", "24V") into a base SI number. */
 export function parseEngineeringValue(raw: string, fallback: number): number {
-  const cleaned = raw.trim().replace(/(ohm|ohms|Ω|v|f|h|a)$/i, '').trim();
-  const match = /^([+-]?\d+(?:\.\d+)?(?:e[+-]?\d+)?)\s*([a-zA-Zµ]*)$/.exec(cleaned);
+  const cleaned = raw.trim().replace(/(ohm|ohms|Ω|v|hz|h|a)$/i, '').trim();
+  const match = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*([a-zA-Zµ]*)$/i.exec(cleaned);
   if (!match) return fallback;
   const num = Number(match[1]);
   if (!Number.isFinite(num)) return fallback;
   const suffix = match[2].toLowerCase();
   switch (suffix) {
+    case 'f':
+    case 'ff':
+      return num * 1e-15;
     case 'p':
     case 'pf':
       return num * 1e-12;
@@ -431,6 +434,8 @@ export function parseEngineeringValue(raw: string, fallback: number): number {
     case 'mh':
     case 'mf':
       return num * 1e-3;
+    case 'mil':
+      return num * 25.4e-6;
     case 'k':
     case 'kohm':
       return num * 1e3;
@@ -439,6 +444,8 @@ export function parseEngineeringValue(raw: string, fallback: number): number {
       return num * 1e6;
     case 'g':
       return num * 1e9;
+    case 't':
+      return num * 1e12;
     default:
       return num;
   }
@@ -524,6 +531,7 @@ function classifyLayoutColumn(type: string): number {
     type === 'opamp_lm358' ||
     type === 'opamp_741' ||
     type === 'plc_8i8o' ||
+    type === 'plc_16i16o' ||
     type === 'plc'
   ) {
     return 2;

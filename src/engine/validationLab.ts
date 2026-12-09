@@ -158,6 +158,11 @@ const EXACT_SOLVER_TYPES = new Set<string>([
   'relay_contact_nc',
   'relay_module',
   'ssr_module',
+  'lighting_controller',
+  'microphone_input',
+  'speaker_output',
+  'speaker_8ohm',
+  'sound_mic_sensor',
   'switch_push',
   'switch_push_nc',
   'switch_toggle',
@@ -191,6 +196,7 @@ const EXACT_SOLVER_TYPES = new Set<string>([
   'timer',
   'plc',
   'plc_8i8o',
+  'plc_16i16o',
   'esp32_devkit',
   'esp32_s3',
   'esp32_c3',
@@ -430,7 +436,7 @@ function classifyPin(comp: CircuitComponent, portLabel: string): PinClassificati
     }
   }
 
-  if (comp.type === 'plc_8i8o' || comp.type === 'plc') {
+  if (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o' || comp.type === 'plc') {
     if (up === '24V' || up === 'VCC') {
       return { comp, portLabel, portKey, drive: 'power_in', voltageV: 24 };
     }
@@ -490,6 +496,26 @@ function classifyPin(comp: CircuitComponent, portLabel: string): PinClassificati
       return { comp, portLabel, portKey, drive: 'gnd', voltageV: 0 };
     }
     return { comp, portLabel, portKey, drive: 'power_in' };
+  }
+
+  if (comp.type === 'microphone_input') {
+    if (up === 'VCC') return { comp, portLabel, portKey, drive: 'power_in' };
+    if (up === 'GND') return { comp, portLabel, portKey, drive: 'gnd', voltageV: 0 };
+    if (up === 'OUT' || up === 'BUS') return { comp, portLabel, portKey, drive: 'output' };
+    return { comp, portLabel, portKey, drive: 'passive' };
+  }
+
+  if (comp.type === 'speaker_output') {
+    if (up === 'IN-' || up === 'GND') return { comp, portLabel, portKey, drive: 'passive' };
+    return { comp, portLabel, portKey, drive: 'input' };
+  }
+
+  if (comp.type === 'lighting_controller') {
+    if (up === 'VCC') return { comp, portLabel, portKey, drive: 'power_in' };
+    if (up === 'GND') return { comp, portLabel, portKey, drive: 'gnd', voltageV: 0 };
+    if (up === 'CTRL') return { comp, portLabel, portKey, drive: 'input' };
+    if (up === 'OUT') return { comp, portLabel, portKey, drive: 'output' };
+    return { comp, portLabel, portKey, drive: 'passive' };
   }
 
   return { comp, portLabel, portKey, drive: 'passive' };
@@ -1124,7 +1150,7 @@ function stepCircuit(
 
 /**
  * RSpice + MCUSim-inspired Quantitative Reference Validation Suite.
- * Runs MechaSim's real FluidSimEngine & KiCad Bridge on 7 benchmark circuits and
+ * Runs RoboSim's real FluidSimEngine & KiCad Bridge on 7 benchmark circuits and
  * verifies numerical outputs against closed-form analytical / reference truths.
  */
 export function runReferenceValidationSuite(): ReferenceValidationSuiteResult {

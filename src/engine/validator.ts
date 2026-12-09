@@ -11,6 +11,7 @@ import {
   getPortDomainClassification,
 } from '../symbols/catalog';
 import { getComponentFaultMode, getFaultLabel } from './faultSimulation';
+import { buildSmartFixSuggestion } from './smartFix';
 
 export interface ConnectionFaultInfo {
   faultType: 'cross_domain' | 'medium_mismatch';
@@ -246,5 +247,8 @@ export function validateCircuit(
     }
   }
 
-  return results;
+  return results.map((res) => {
+    const smartFix = buildSmartFixSuggestion(res, components, connections, _mode);
+    return smartFix ? { ...res, smartFix } : res;
+  });
 }

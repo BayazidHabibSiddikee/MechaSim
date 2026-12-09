@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ClipboardList, Download, Search, X } from 'lucide-react';
+import { ClipboardList, Download, FileText, Search, X } from 'lucide-react';
 import { CircuitComponent } from '../types/circuit';
 import { buildPartsList, exportPartsListCsv } from '../utils/partsList';
+import { buildComponentCostingSummary, formatUsd } from '../utils/componentCosting';
 import { getFaultLabel } from '../engine/faultSimulation';
-import { triggerTextDownload } from '../utils/download';
 
 interface PartsListModalProps {
   open: boolean;
@@ -36,6 +36,7 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
   }, [open, onClose]);
 
   const bom = useMemo(() => buildPartsList(components), [components]);
+  const costing = useMemo(() => buildComponentCostingSummary(components), [components]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -66,18 +67,210 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
 
   const handleDownloadCsv = () => {
     const csv = exportPartsListCsv(components, circuitName);
-    const filename = `${(circuitName || 'mechasim-circuit').toLowerCase().replace(/[^a-z0-9-_]+/g, '_')}_parts_list.csv`;
-    triggerTextDownload(csv, filename, 'text/csv;charset=utf-8');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(circuitName || 'fluidsim-circuit').toLowerCase().replace(/[^a-z0-9-_]+/g, '_')}_parts_list.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportPdf = () => {
+    const generatedDate = new Date().toLocaleString();
+    const safeTitle = circuitName || 'Untitled Circuit';
+
+    const win = window.open('', '_blank');
+    if (!win) {
+      alert('Please allow popups to export the PDF report.');
+      return;
+    }
+
+    win.document.write(`
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <title>Bill of Materials Report - ${safeTitle}</title>
+        <style>
+          body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; margin: 0; padding: 28px; background: #ffffff; }
+          .header { border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: flex-start; }
+          .brand { font-size: 22px; font-weight: 800; color: #0f172a; letter-spacing: -0.5px; }
+          .subtitle { font-size: 12px; color: #64748b; margin-top: 4px; }
+          .meta { text-align: right; font-size: 11px; color: #64748b; }
+          .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px; }
+          .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px; }
+          .card-title { font-size: 10.5px; color: #64748b; font-weight: 600; text-transform: uppercase; }
+          .card-value { font-size: 18px; font-weight: 700; color: #0f172a; margin-top: 4px; }
+          h3 { font-size: 13px; font-weight: 700; color: #0f172a; margin: 20px 0 8px 0; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+          table { width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 11px; }
+          th { background: #f1f5f9; color: #334155; font-weight: 600; text-align: left; padding: 8px 10px; border-bottom: 1px solid #cbd5e1; }
+          td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; color: #334155; }
+          tr:nth-child(even) td { background: #f8fafc; }
+          .right { text-align: right; }
+          .badge { display: inline-block; padding: 2px 6px; font-size: 10px; font-weight: 600; border-radius: 4px; }
+          .badge-nominal { background: #dcfce7; color: #166534; }
+          .badge-fault { background: #fee2e2; color: #991b1b; }
+          .footer { margin-top: 32px; padding-top: 12px; border-top: 1px solid #e2e8f0; font-size: 10px; color: #94a3b8; display: flex; justify-content: space-between; }
+          @media print {
+            body { padding: 0; background: white; }
+            .no-print { display: none; }
+          }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div>
+            <div class="brand">FluidSim Studio — Professional BOM Report</div>
+            <div class="subtitle">Circuit: <strong>${safeTitle}</strong></div>
+          </div>
+          <div class="meta">
+            <div>Generated: ${generatedDate}</div>
+            <div>Total Components: ${bom.totalComponents}</div>
+          </div>
+        </div>
+
+        <div class="summary-grid">
+          <div class="card">
+            <div class="card-title">Total Cost (USD)</div>
+            <div class="card-value">${formatUsd(costing.totalCostUsd)}</div>
+          </div>
+          <div class="card">
+            <div class="card-title">Total Components</div>
+            <div class="card-value">${bom.totalComponents}</div>
+          </div>
+          <div class="card">
+            <div class="card-title">Unique Part Specs</div>
+            <div class="card-value">${costing.rows.length}</div>
+          </div>
+          <div class="card">
+            <div class="card-title">Diagnostic Faults</div>
+            <div class="card-value" style="color: ${bom.faultCount > 0 ? '#991b1b' : '#166534'};">${bom.faultCount}</div>
+          </div>
+        </div>
+
+        <h3>Domain Cost Breakdown (Subtotals)</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th class="right">Component Count</th>
+              <th class="right">Subtotal (USD)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Hydraulic Domain</td>
+              <td class="right">${bom.domainCounts.hydraulic}</td>
+              <td class="right"><strong>${formatUsd(costing.domainTotals.hydraulic)}</strong></td>
+            </tr>
+            <tr>
+              <td>Pneumatic Domain</td>
+              <td class="right">${bom.domainCounts.pneumatic}</td>
+              <td class="right"><strong>${formatUsd(costing.domainTotals.pneumatic)}</strong></td>
+            </tr>
+            <tr>
+              <td>Electrical Domain</td>
+              <td class="right">${bom.domainCounts.electrical}</td>
+              <td class="right"><strong>${formatUsd(costing.domainTotals.electrical)}</strong></td>
+            </tr>
+            <tr>
+              <td>PLC, MCU &amp; Digital Logic</td>
+              <td class="right">${bom.domainCounts.digital}</td>
+              <td class="right"><strong>${formatUsd(costing.domainTotals.digital)}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3>Grouped Bill of Materials (BOM) &amp; Costing</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Qty</th>
+              <th>Symbol / Element</th>
+              <th>Domain</th>
+              <th>Specification</th>
+              <th class="right">Unit Cost</th>
+              <th class="right">Subtotal</th>
+              <th>Designations</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${costing.rows
+              .map(
+                (r) => `
+              <tr>
+                <td><strong>×${r.quantity}</strong></td>
+                <td>${r.componentName}</td>
+                <td style="text-transform: capitalize;">${r.domain}</td>
+                <td>${r.catalogNames.join(', ')}</td>
+                <td class="right">${formatUsd(r.unitCostUsd)}</td>
+                <td class="right"><strong>${formatUsd(r.subtotalUsd)}</strong></td>
+                <td><small>${r.compIds.join(', ')}</small></td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+        </table>
+
+        <h3>Itemized Component Schedule</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Designation</th>
+              <th>Symbol / Element</th>
+              <th>Domain</th>
+              <th>Rated Specifications</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${bom.items
+              .map(
+                (item) => `
+              <tr>
+                <td>${item.itemNumber}</td>
+                <td><strong>${item.name}</strong></td>
+                <td>${item.symbolName}</td>
+                <td style="text-transform: capitalize;">${item.domain}</td>
+                <td>${item.specSummary}</td>
+                <td>
+                  <span class="badge ${item.faultMode !== 'none' ? 'badge-fault' : 'badge-nominal'}">
+                    ${item.faultMode !== 'none' ? getFaultLabel(item.faultMode) : 'Nominal'}
+                  </span>
+                </td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+        </table>
+
+        <div class="footer">
+          <span>FluidSim Studio Mechatronics Digital Twin</span>
+          <span>Page 1 of 1 — Confidential Bill of Materials Report</span>
+        </div>
+
+        <script>
+          window.onload = function() {
+            window.print();
+          };
+        </script>
+      </body>
+      </html>
+    `);
+    win.document.close();
   };
 
   return (
-    <div role="button" tabIndex={0}
+    <div
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
-        aria-modal="true"
         aria-label="Parts List and Bill of Materials"
         className="w-full max-w-4xl max-h-[85vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}
@@ -90,7 +283,7 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
                 Parts List &amp; Bill of Materials — {circuitName || 'Untitled Circuit'}
               </h2>
               <p className="text-[11px] text-[var(--fs-text-3)]">
-                {bom.totalComponents} total components · {bom.grouped.length} unique part specs
+                {bom.totalComponents} total components · {bom.grouped.length} unique part specs · Est. Total: {formatUsd(costing.totalCostUsd)}
                 {bom.faultCount > 0 ? ` · ${bom.faultCount} active diagnostic faults` : ''}
               </p>
             </div>
@@ -105,6 +298,15 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
               Export CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={bom.totalComponents === 0}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-emerald-500/50 bg-emerald-600/20 hover:bg-emerald-600/30 disabled:opacity-40 text-xs font-medium text-emerald-200 transition-colors cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Export PDF Report
             </button>
             <button
               type="button"
@@ -145,7 +347,7 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
 
           <div className="relative flex-1 max-w-xs">
             <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input aria-label="Input"
+            <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}

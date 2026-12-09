@@ -467,6 +467,65 @@ export function propagateNetworkSubstep(
     const dp = pu - pv;
     let qLpm = 0;
 
+    if (br.kind === 'quick_exhaust') {
+      const nP = br.netU;
+      const nA = br.netV;
+      const nR = br.netR ?? -1;
+      const pP = netP[nP];
+      const pA = netP[nA];
+      const pR = nR >= 0 ? (isDrainNet[nR] ? 0 : netP[nR]) : 0;
+
+      if (pP >= pA) {
+        // Supply air pushes diaphragm to seal exhaust port R and conducts P -> A
+        let qPA = orificeFlowLpm(pP - pA, br.kv);
+        if (Math.abs(qPA) > 1e-6) {
+          const drainP = isDrainNet[nP] === 1;
+          const drainA = isDrainNet[nA] === 1;
+          const cEff =
+            !drainP && !drainA
+              ? (netCap[nP] * netCap[nA]) / (netCap[nP] + netCap[nA])
+              : !drainP && drainA
+                ? netCap[nP]
+                : drainP && !drainA
+                  ? netCap[nA]
+                  : 0;
+          if (cEff > 0) {
+            const maxEqLpm = ((Math.abs(pP - pA) * cEff) / h) * 60 * 0.42;
+            if (Math.abs(qPA) > maxEqLpm) qPA = Math.sign(qPA) * maxEqLpm;
+          }
+          netQ[nP] -= qPA;
+          netQ[nA] += qPA;
+          accumulators.compFlowSum.set(br.compId, (accumulators.compFlowSum.get(br.compId) ?? 0) + Math.abs(qPA));
+        }
+      } else if (pA > pP + 0.15 && pA > pR) {
+        // Supply pressure dropped below chamber A: diaphragm seals P and snaps open A -> R
+        let qAR = orificeFlowLpm(pA - pR, br.kv * 2.0);
+        if (Math.abs(qAR) > 1e-6) {
+          const drainA = isDrainNet[nA] === 1;
+          const drainR = nR < 0 || isDrainNet[nR] === 1;
+          const cEff =
+            !drainA && !drainR
+              ? (netCap[nA] * netCap[nR]) / (netCap[nA] + netCap[nR])
+              : !drainA && drainR
+                ? netCap[nA]
+                : drainA && !drainR
+                  ? netCap[nR]
+                  : 0;
+          if (cEff > 0) {
+            const maxEqLpm = ((Math.abs(pA - pR) * cEff) / h) * 60 * 0.42;
+            if (Math.abs(qAR) > maxEqLpm) qAR = Math.sign(qAR) * maxEqLpm;
+          }
+          netQ[nA] -= qAR;
+          if (nR >= 0) {
+            netQ[nR] += qAR;
+            if (isDrainNet[nR]) accumulators.netReturnFlowLpm[nR] += qAR;
+          }
+          accumulators.compFlowSum.set(br.compId, (accumulators.compFlowSum.get(br.compId) ?? 0) + Math.abs(qAR));
+        }
+      }
+      continue;
+    }
+
     if (br.kind === 'orifice') {
       if (br.compType === 'quick_exhaust') {
         const netPPort = getNet(br.compId, 'P');

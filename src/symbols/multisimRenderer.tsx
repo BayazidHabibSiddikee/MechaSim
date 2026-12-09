@@ -58,15 +58,7 @@ export function renderMultisimSymbol({
     const wf = String(properties?.waveform ?? 'sine');
     const freq = Number(properties?.freq_hz ?? 2);
     const amp = Number(properties?.amplitude_v ?? 5);
-    const duty = Math.min(0.9, Math.max(0.1, Number(properties?.duty_pct ?? 50) / 100));
     const liveV = simState?.instantVoltage ?? simState?.voltage ?? 0;
-    const cycleW = 24;
-    const hiW = Math.max(3, Math.min(cycleW - 3, cycleW * duty));
-    const sqX0 = 16;
-    const sqX1 = sqX0 + hiW;
-    const sqX2 = sqX0 + cycleW;
-    const sqX3 = sqX2 + hiW;
-    const sqX4 = Math.min(w - 18, sqX2 + cycleW);
 
     return (
       <g>
@@ -74,12 +66,7 @@ export function renderMultisimSymbol({
         <rect x={10} y={10} width={w - 26} height={h * 0.42} rx={2} fill="#020617" stroke="#1E293B" strokeWidth={1} />
         {/* Waveform glyph */}
         {wf === 'square' ? (
-          <path
-            d={`M ${sqX0} ${h * 0.34} L ${sqX0} ${h * 0.19} L ${sqX1} ${h * 0.19} L ${sqX1} ${h * 0.34} L ${sqX2} ${h * 0.34} L ${sqX2} ${h * 0.19} L ${sqX3} ${h * 0.19} L ${sqX3} ${h * 0.34} L ${sqX4} ${h * 0.34}`}
-            fill="none"
-            stroke="#38BDF8"
-            strokeWidth={1.6}
-          />
+          <path d={`M 16 ${h * 0.34} L 24 ${h * 0.34} L 24 ${h * 0.19} L 38 ${h * 0.19} L 38 ${h * 0.34} L 52 ${h * 0.34} L 52 ${h * 0.19} L 64 ${h * 0.19}`} fill="none" stroke="#38BDF8" strokeWidth={1.6} />
         ) : wf === 'triangle' ? (
           <path d={`M 16 ${h * 0.31} L 28 ${h * 0.18} L 42 ${h * 0.38} L 56 ${h * 0.18} L 68 ${h * 0.31}`} fill="none" stroke="#38BDF8" strokeWidth={1.6} />
         ) : wf === 'sawtooth' ? (
@@ -110,15 +97,28 @@ export function renderMultisimSymbol({
     const ch1 = simState?.portVoltages?.CH1 ?? simState?.voltage ?? 0;
     const ch2 = simState?.portVoltages?.CH2 ?? 0;
     const active = Boolean(simState?.energized);
+    const isHighVoltPwm = Math.abs(ch1) > 40 || Number(properties?.ch1_scale_v ?? 5) >= 100;
+    const yMid = 10 + h * 0.24;
+    const yHi = 10 + h * 0.08;
+    const yLo = 10 + h * 0.4;
     return (
       <g>
         <rect x={10} y={4} width={w - 14} height={h - 12} rx={4} fill="#0F172A" stroke={active ? '#0EA5E9' : stroke} strokeWidth={sw} />
         <rect x={16} y={10} width={w - 26} height={h * 0.48} rx={2} fill="#020617" stroke="#1E293B" strokeWidth={1} />
         {/* Graticule */}
-        <line x1={16} y1={10 + h * 0.24} x2={w - 10} y2={10 + h * 0.24} stroke="#1E293B" strokeWidth={0.7} />
+        <line x1={16} y1={yMid} x2={w - 10} y2={yMid} stroke="#1E293B" strokeWidth={0.7} />
         <line x1={16 + (w - 26) * 0.5} y1={10} x2={16 + (w - 26) * 0.5} y2={10 + h * 0.48} stroke="#1E293B" strokeWidth={0.7} />
-        {/* Dual traces */}
-        <path d={`M 18 ${10 + h * 0.24} Q 30 ${10 + h * 0.06} 42 ${10 + h * 0.24} T 66 ${10 + h * 0.24} T 90 ${10 + h * 0.24}`} fill="none" stroke="#FACC15" strokeWidth={1.4} />
+        {/* Dual traces: CH1 displays 3-level PWM pulses when probing inverter bridge */}
+        {isHighVoltPwm ? (
+          <path
+            d={`M 18 ${yMid} H 22 V ${yHi} H 26 V ${yMid} H 29 V ${yHi} H 36 V ${yMid} H 39 V ${yHi} H 44 V ${yMid} H 52 V ${yLo} H 56 V ${yMid} H 59 V ${yLo} H 66 V ${yMid} H 69 V ${yLo} H 74 V ${yMid} H 82 V ${yHi} H 88 V ${yMid}`}
+            fill="none"
+            stroke="#FACC15"
+            strokeWidth={1.1}
+          />
+        ) : (
+          <path d={`M 18 ${yMid} Q 30 ${10 + h * 0.06} 42 ${yMid} T 66 ${yMid} T 90 ${yMid}`} fill="none" stroke="#FACC15" strokeWidth={1.4} />
+        )}
         <path d={`M 18 ${10 + h * 0.30} Q 34 ${10 + h * 0.42} 50 ${10 + h * 0.26} T 86 ${10 + h * 0.22}`} fill="none" stroke="#38BDF8" strokeWidth={1.2} />
         {/* Input stems */}
         <line x1={0} y1={h * 0.22} x2={10} y2={h * 0.22} stroke="#FACC15" strokeWidth={sw} />
@@ -142,19 +142,12 @@ export function renderMultisimSymbol({
   if (type === 'bode_plotter') {
     const gainDb = simState?.measuredValue ?? 0;
     const active = Boolean(simState?.energized);
-    const isPhase = String(properties?.mode ?? 'magnitude') === 'phase';
     return (
       <g>
         <rect x={10} y={4} width={w - 20} height={h - 8} rx={4} fill="#0F172A" stroke={active ? '#A855F7' : stroke} strokeWidth={sw} />
         <rect x={16} y={10} width={w - 32} height={h * 0.48} rx={2} fill="#020617" stroke="#1E293B" strokeWidth={1} />
-        {/* Bode roll-off & phase overlay */}
-        <path
-          d={`M 20 ${16} L ${cx + 2} ${16} Q ${cx + 14} ${17} ${w - 20} ${10 + h * 0.42}`}
-          fill="none"
-          stroke={isPhase ? '#38BDF8' : '#10B981'}
-          strokeWidth={1.6}
-        />
-        <circle cx={cx + 5} cy={17.5} r={2.2} fill="#F59E0B" />
+        {/* Bode roll-off curve */}
+        <path d={`M 20 ${16} L ${cx + 2} ${16} Q ${cx + 14} ${17} ${w - 20} ${10 + h * 0.42}`} fill="none" stroke="#C084FC" strokeWidth={1.6} />
         {/* Ports */}
         <line x1={0} y1={h * 0.3} x2={10} y2={h * 0.3} stroke={stroke} strokeWidth={sw} />
         <line x1={0} y1={h * 0.7} x2={10} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />
@@ -233,6 +226,7 @@ export function renderMultisimSymbol({
     const lbl = String(properties?.label ?? 'V1');
     return (
       <g>
+        <line x1={cx} y1={h - 14} x2={cx} y2={h} stroke="#D97706" strokeWidth={sw} />
         <rect x={4} y={4} width={w - 8} height={h - 16} rx={4} fill="#FEF3C7" stroke="#D97706" strokeWidth={sw} />
         <polygon points={`${cx - 5},${h - 12} ${cx + 5},${h - 12} ${cx},${h}`} fill="#D97706" />
         <text x={cx} y={thumbnail ? cy - 2 : 16} textAnchor="middle" fontSize={8} fontWeight={700} fontFamily={MONO} fill="#92400E">
@@ -275,20 +269,22 @@ export function renderMultisimSymbol({
     const rightX = w - 16;
     const topY = 10;
     const botY = h - 10;
+    const inPlusFrac = type === 'opamp_lm358' ? 0.28 : 0.3;
+    const inMinusFrac = type === 'opamp_lm358' ? 0.72 : 0.7;
     return (
       <g>
-        {/* Input stems */}
-        <line x1={0} y1={h * 0.3} x2={leftX} y2={h * 0.3} stroke={stroke} strokeWidth={sw} />
-        <line x1={0} y1={h * 0.7} x2={leftX} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />
-        {/* Power rail stems */}
-        <line x1={cx} y1={0} x2={cx} y2={topY + (cy - topY) * 0.48} stroke="#DC2626" strokeWidth={1.3} />
+        {/* Input stems matching catalog port offsets */}
+        <line x1={0} y1={h * inPlusFrac} x2={leftX} y2={h * inPlusFrac} stroke={stroke} strokeWidth={sw} />
+        <line x1={0} y1={h * inMinusFrac} x2={leftX} y2={h * inMinusFrac} stroke={stroke} strokeWidth={sw} />
+        {/* Power rail stems extending into triangle body so no perimeter-to-triangle gap exists */}
+        <line x1={cx} y1={0} x2={cx} y2={cy} stroke="#DC2626" strokeWidth={sw} />
         {type === 'inst_amp_ina128' ? (
           <>
-            <line x1={w * 0.3} y1={h} x2={w * 0.3} y2={botY - (botY - cy) * 0.25} stroke="#475569" strokeWidth={1.3} />
-            <line x1={w * 0.7} y1={h} x2={w * 0.7} y2={botY - (botY - cy) * 0.55} stroke="#0284C7" strokeWidth={1.3} />
+            <line x1={w * 0.3} y1={h} x2={w * 0.3} y2={cy} stroke="#475569" strokeWidth={sw} />
+            <line x1={w * 0.7} y1={h} x2={w * 0.7} y2={cy} stroke="#0284C7" strokeWidth={sw} />
           </>
         ) : (
-          <line x1={cx} y1={h} x2={cx} y2={botY - (botY - cy) * 0.48} stroke="#475569" strokeWidth={1.3} />
+          <line x1={cx} y1={h} x2={cx} y2={cy} stroke="#475569" strokeWidth={sw} />
         )}
         {/* Output stem */}
         <line x1={rightX} y1={cy} x2={w} y2={cy} stroke={active ? '#0284C7' : stroke} strokeWidth={sw} />
@@ -299,8 +295,8 @@ export function renderMultisimSymbol({
           stroke={active ? '#0284C7' : stroke}
           strokeWidth={sw}
         />
-        <text x={leftX + 5} y={h * 0.33} fontSize={10} fontWeight={700} fontFamily={MONO} fill={stroke}>+</text>
-        <text x={leftX + 5} y={h * 0.73} fontSize={11} fontWeight={700} fontFamily={MONO} fill={stroke}>-</text>
+        <text x={leftX + 5} y={h * inPlusFrac + 3.5} fontSize={10} fontWeight={700} fontFamily={MONO} fill={stroke}>+</text>
+        <text x={leftX + 5} y={h * inMinusFrac + 3.5} fontSize={11} fontWeight={700} fontFamily={MONO} fill={stroke}>-</text>
         {type === 'comparator_lm339' && (
           <path d={`M ${cx - 8} ${cy + 5} L ${cx - 1} ${cy + 5} L ${cx - 1} ${cy - 5} L ${cx + 6} ${cy - 5}`} fill="none" stroke="#D97706" strokeWidth={1.3} />
         )}
@@ -323,7 +319,7 @@ export function renderMultisimSymbol({
     const isCurrentCtrl = type === 'ccvs_source' || type === 'cccs_source';
     const tag = type === 'vcvs_source' ? 'E' : type === 'vccs_source' ? 'G' : type === 'ccvs_source' ? 'H' : 'F';
     const dx = cx + 12;
-    const dr = Math.min(w, h) * 0.3;
+    const dr = Math.min(w, h) * 0.26;
     return (
       <g>
         <rect x={6} y={6} width={w - 12} height={h - 12} rx={3} fill="#FFFFFF" stroke={stroke} strokeWidth={1.1} strokeDasharray="3 2" />
@@ -334,13 +330,17 @@ export function renderMultisimSymbol({
           <line x1={20} y1={h * 0.3} x2={20} y2={h * 0.7} stroke="#0284C7" strokeWidth={1.6} />
         ) : (
           <>
+            <circle cx={20} cy={h * 0.3} r={1.4} fill="#FFFFFF" stroke={stroke} strokeWidth={1.2} />
+            <circle cx={20} cy={h * 0.7} r={1.4} fill="#FFFFFF" stroke={stroke} strokeWidth={1.2} />
             <text x={12} y={h * 0.34} fontSize={8} fontWeight={700} fontFamily={MONO} fill={stroke}>+</text>
             <text x={12} y={h * 0.74} fontSize={8} fontWeight={700} fontFamily={MONO} fill={stroke}>-</text>
           </>
         )}
-        {/* Output terminals */}
+        {/* Output terminals + vertical bridge to SPICE diamond tips */}
         <line x1={dx} y1={h * 0.3} x2={w} y2={h * 0.3} stroke={stroke} strokeWidth={sw} />
         <line x1={dx} y1={h * 0.7} x2={w} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />
+        <line x1={dx} y1={h * 0.3} x2={dx} y2={cy + dr} stroke={stroke} strokeWidth={sw} />
+        <line x1={dx} y1={cy - dr} x2={dx} y2={h * 0.7} stroke={stroke} strokeWidth={sw} />
         {/* SPICE Diamond */}
         <polygon
           points={`${dx},${cy - dr} ${dx + dr},${cy} ${dx},${cy + dr} ${dx - dr},${cy}`}
@@ -350,8 +350,8 @@ export function renderMultisimSymbol({
         />
         {isVoltageOut ? (
           <>
-            <text x={dx} y={cy - 4} textAnchor="middle" fontSize={9} fontWeight={700} fontFamily={MONO} fill="#854D0E">+</text>
-            <text x={dx} y={cy + 10} textAnchor="middle" fontSize={9} fontWeight={700} fontFamily={MONO} fill="#854D0E">-</text>
+            <text x={dx} y={cy - 3} textAnchor="middle" fontSize={9} fontWeight={700} fontFamily={MONO} fill="#854D0E">+</text>
+            <text x={dx} y={cy + 9} textAnchor="middle" fontSize={9} fontWeight={700} fontFamily={MONO} fill="#854D0E">-</text>
           </>
         ) : (
           <path d={`M ${dx} ${cy + 7} L ${dx} ${cy - 7} M ${dx - 4} ${cy - 3} L ${dx} ${cy - 8} L ${dx + 4} ${cy - 3}`} fill="none" stroke="#854D0E" strokeWidth={1.6} />
@@ -372,7 +372,7 @@ export function renderMultisimSymbol({
       <g>
         <line x1={0} y1={cy} x2={cx - 14} y2={cy} stroke={stroke} strokeWidth={sw} />
         <line x1={cx + 14} y1={cy} x2={w} y2={cy} stroke={running ? '#0284C7' : stroke} strokeWidth={sw} />
-        <line x1={cx} y1={cy + 14} x2={cx} y2={h} stroke="#64748B" strokeWidth={sw} />
+        <line x1={cx} y1={cy + 12} x2={cx} y2={h} stroke="#64748B" strokeWidth={sw} />
         {/* Crystal plates + slab */}
         <line x1={cx - 14} y1={cy - 14} x2={cx - 14} y2={cy + 14} stroke={stroke} strokeWidth={2} />
         <line x1={cx + 14} y1={cy - 14} x2={cx + 14} y2={cy + 14} stroke={stroke} strokeWidth={2} />
@@ -390,15 +390,16 @@ export function renderMultisimSymbol({
   if (type === 'njfet_transistor' || type === 'igbt_transistor' || type === 'pnp_transistor' || type === 'pmos_fet') {
     const on = Boolean(simState?.energized);
     const r = Math.min(w, h) * 0.34;
+    const hasInsulatedGate = type === 'igbt_transistor' || type === 'pmos_fet';
     return (
       <g>
         <circle cx={cx + 2} cy={cy} r={r} fill={on ? '#ECFDF5' : '#FFFFFF'} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
-        <line x1={0} y1={cy} x2={cx - 6} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={0} y1={cy} x2={hasInsulatedGate ? cx - 10 : cx - 6} y2={cy} stroke={stroke} strokeWidth={sw} />
         <line x1={cx} y1={0} x2={cx} y2={cy - r * 0.45} stroke={stroke} strokeWidth={sw} />
         <line x1={cx} y1={cy + r * 0.45} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
         {/* Channel/base bar */}
         <line x1={cx - 6} y1={cy - r * 0.55} x2={cx - 6} y2={cy + r * 0.55} stroke={stroke} strokeWidth={2.2} />
-        {type === 'igbt_transistor' || type === 'pmos_fet' ? (
+        {hasInsulatedGate ? (
           <line x1={cx - 10} y1={cy - r * 0.45} x2={cx - 10} y2={cy + r * 0.45} stroke={stroke} strokeWidth={1.6} />
         ) : null}
         <line x1={cx - 6} y1={cy - r * 0.3} x2={cx} y2={cy - r * 0.45} stroke={stroke} strokeWidth={sw} />
@@ -420,8 +421,8 @@ export function renderMultisimSymbol({
         <line x1={cx + 11} y1={cy} x2={w} y2={cy} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
         <polygon points={`${cx - 11},${cy - 11} ${cx + 11},${cy} ${cx - 11},${cy + 11}`} fill={on ? '#BBF7D0' : '#FFFFFF'} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
         <line x1={cx + 11} y1={cy - 12} x2={cx + 11} y2={cy + 12} stroke={stroke} strokeWidth={2.2} />
-        {/* Gate lead */}
-        <line x1={cx + 11} y1={cy + 6} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+        {/* Orthogonal gate lead from bottom port (cx, h) to cathode junction */}
+        <polyline points={`${cx},${h} ${cx},${cy + 11} ${cx + 11},${cy + 4}`} fill="none" stroke={stroke} strokeWidth={sw} />
         {!thumbnail && (
           <text x={cx} y={11} textAnchor="middle" fontSize={7.5} fontWeight={700} fontFamily={MONO} fill={on ? '#059669' : stroke}>
             SCR {on ? 'ON' : ''}
@@ -437,7 +438,7 @@ export function renderMultisimSymbol({
       <g>
         <line x1={cx} y1={0} x2={cx} y2={cy - 12} stroke={stroke} strokeWidth={sw} />
         <line x1={cx} y1={cy + 12} x2={cx} y2={h} stroke={on ? '#059669' : stroke} strokeWidth={sw} />
-        <line x1={0} y1={cy} x2={cx - 12} y2={cy + 8} stroke={stroke} strokeWidth={sw} />
+        <polyline points={`0,${cy} ${cx - 15},${cy} ${cx - 11},${cy + 12}`} fill="none" stroke={stroke} strokeWidth={sw} />
         <line x1={cx - 14} y1={cy - 12} x2={cx + 14} y2={cy - 12} stroke={stroke} strokeWidth={2} />
         <line x1={cx - 14} y1={cy + 12} x2={cx + 14} y2={cy + 12} stroke={stroke} strokeWidth={2} />
         <polygon points={`${cx - 11},${cy - 12} ${cx - 1},${cy - 12} ${cx - 6},${cy + 12}`} fill={on ? '#BBF7D0' : '#FFFFFF'} stroke={on ? '#059669' : stroke} strokeWidth={1.4} />
@@ -451,7 +452,7 @@ export function renderMultisimSymbol({
       <g>
         <line x1={0} y1={cy} x2={cx - 12} y2={cy} stroke={stroke} strokeWidth={sw} />
         <line x1={cx + 14} y1={cy} x2={w} y2={cy} stroke={stroke} strokeWidth={sw} />
-        <polygon points={`${cx - 12},${cy - 10} ${cx + 6},${cy} ${cx - 12},${cy + 10}`} fill="#FFFFFF" stroke={stroke} strokeWidth={sw} />
+        <polygon points={`${cx - 12},${cy - 10} ${cx + 8},${cy} ${cx - 12},${cy + 10}`} fill="#FFFFFF" stroke={stroke} strokeWidth={sw} />
         {/* Dual capacitor plates */}
         <line x1={cx + 8} y1={cy - 11} x2={cx + 8} y2={cy + 11} stroke={stroke} strokeWidth={2} />
         <line x1={cx + 14} y1={cy - 11} x2={cx + 14} y2={cy + 11} stroke={stroke} strokeWidth={2} />
@@ -465,7 +466,7 @@ export function renderMultisimSymbol({
     return (
       <g>
         <line x1={cx} y1={0} x2={cx} y2={cy - 5} stroke={stroke} strokeWidth={sw} />
-        <line x1={cx} y1={cy + 7} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
+        <line x1={cx} y1={cy + 5.5} x2={cx} y2={h} stroke={stroke} strokeWidth={sw} />
         {/* Straight + plate and curved - plate */}
         <line x1={cx - 16} y1={cy - 5} x2={cx + 16} y2={cy - 5} stroke={stroke} strokeWidth={2.4} />
         <path d={`M ${cx - 16} ${cy + 10} Q ${cx} ${cy + 2} ${cx + 16} ${cy + 10}`} fill="none" stroke={stroke} strokeWidth={2.2} />
@@ -549,9 +550,12 @@ export function renderMultisimSymbol({
         ) : (
           <>
             <line x1={0} y1={cy} x2={22} y2={cy} stroke={stroke} strokeWidth={sw} />
-            <line x1={w - 22} y1={h * 0.25} x2={w} y2={h * 0.25} stroke={stroke} strokeWidth={sw} />
-            <line x1={w - 22} y1={h * 0.75} x2={w} y2={h * 0.75} stroke={stroke} strokeWidth={sw} />
-            <line x1={22} y1={cy} x2={w - 22} y2={act ? h * 0.25 : h * 0.75} stroke={actColor} strokeWidth={2.2} />
+            <line x1={w - 22} y1={h * 0.28} x2={w} y2={h * 0.28} stroke={stroke} strokeWidth={sw} />
+            <line x1={w - 22} y1={h * 0.72} x2={w} y2={h * 0.72} stroke={stroke} strokeWidth={sw} />
+            <line x1={22} y1={cy} x2={w - 22} y2={act ? h * 0.28 : h * 0.72} stroke={actColor} strokeWidth={2.2} />
+            <circle cx={22} cy={cy} r={1.8} fill="#FFFFFF" stroke={stroke} strokeWidth={1.3} />
+            <circle cx={w - 22} cy={h * 0.28} r={1.8} fill="#FFFFFF" stroke={stroke} strokeWidth={1.3} />
+            <circle cx={w - 22} cy={h * 0.72} r={1.8} fill="#FFFFFF" stroke={stroke} strokeWidth={1.3} />
           </>
         )}
       </g>

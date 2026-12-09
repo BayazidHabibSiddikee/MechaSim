@@ -4,7 +4,6 @@ export type ShortcutActionId =
   | 'tool_place'
   | 'tool_toggle'
   | 'tool_delete'
-  | 'tool_annotate'
   | 'sim_toggle'
   | 'sim_step'
   | 'sim_reset'
@@ -19,9 +18,7 @@ export type ShortcutActionId =
   | 'fit_view'
   | 'toggle_grid_snap'
   | 'toggle_pin_labels'
-  | 'toggle_heat_map'
-  | 'group_comps'
-  | 'ungroup_comps';
+  | 'toggle_heat_map';
 
 export type KeybindingMap = Record<ShortcutActionId, string>;
 
@@ -43,7 +40,6 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   tool_place: 'p',
   tool_toggle: 'a',
   tool_delete: 'x',
-  tool_annotate: 't',
   sim_toggle: 'f5',
   sim_step: 'f6',
   sim_reset: 'f7',
@@ -59,8 +55,6 @@ export const DEFAULT_KEYBINDINGS: KeybindingMap = {
   toggle_grid_snap: 'g',
   toggle_pin_labels: 'l',
   toggle_heat_map: 'h',
-  group_comps: 'ctrl+g',
-  ungroup_comps: 'ctrl+shift+g',
 };
 
 export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
@@ -137,14 +131,6 @@ export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
     group: 'Modes & Simulation',
     label: 'Delete Tool',
     description: 'Delete mode (click components or wires to remove)',
-    customizable: true,
-  },
-  {
-    id: 'action_tool_annotate',
-    actionId: 'tool_annotate',
-    group: 'Modes & Simulation',
-    label: 'Text Box Mode',
-    description: 'Click anywhere on the canvas to insert and edit a text box',
     customizable: true,
   },
   {

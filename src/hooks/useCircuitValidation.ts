@@ -13,6 +13,7 @@ export interface CircuitValidationSummary {
   results: ValidationResult[];
   errorCount: number;
   warnCount: number;
+  fixableCount: number;
   isValid: boolean;
 }
 
@@ -25,14 +26,17 @@ export function summarizeCircuitValidation(
   const results = validateCircuit(components, connections, simMode);
   let errorCount = 0;
   let warnCount = 0;
+  let fixableCount = 0;
   for (const r of results) {
     if (r.level === 'error') errorCount += 1;
     else if (r.level === 'warning') warnCount += 1;
+    if (r.smartFix) fixableCount += 1;
   }
   return {
     results,
     errorCount,
     warnCount,
+    fixableCount,
     isValid: errorCount === 0,
   };
 }
@@ -88,6 +92,7 @@ export function useCircuitValidation(
     validationResults: summary.results,
     errorCount: summary.errorCount,
     warnCount: summary.warnCount,
+    fixableCount: summary.fixableCount,
     isValid: summary.isValid,
     validationOpen,
     setValidationOpen,

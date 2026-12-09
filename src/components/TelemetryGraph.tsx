@@ -9,8 +9,13 @@ import {
   CartesianGrid,
   Tooltip,
 } from 'recharts';
-import { Activity, ChevronDown, ChevronUp, Download, GitCommitHorizontal, Trash2 } from 'lucide-react';
-import { CircuitComponent } from '../types/circuit';
+import { ArrowLeftRight, Activity, ChevronDown, ChevronUp, Download, GitCommitHorizontal, Layers, Trash2 } from 'lucide-react';
+import {
+  CrosshairPointerState,
+  RechartsCrosshairCursor,
+  renderRechartsCoordinateTooltip,
+} from './RechartsCrosshair';
+import { CircuitComponent, SimMode } from '../types/circuit';
 import {
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
@@ -27,6 +32,15 @@ import {
   exportSvgStringToPng,
   sanitizeExportSlug,
 } from '../utils/graphExport';
+import {
+  DomainScaleMode,
+  DomainSignalOption,
+  buildCrossDomainOverlaySeries,
+  buildDomainComparisonSvg,
+  discoverDomainSignals,
+  formatDomainComparisonCsv,
+  pickDefaultCrossDomainPair,
+} from '../utils/domainComparison';
 
 export interface TelemetryPoint {
   t: number;
@@ -37,6 +51,9 @@ export interface TelemetryPoint {
   currentA?: number;
   measuredValue?: number;
   measuredUnit?: string;
+  positionPct?: number;
+  speedRpm?: number;
+  energized?: number;
 }
 
 export interface DisplacementStepPoint {
@@ -44,7 +61,7 @@ export interface DisplacementStepPoint {
   [channelKey: string]: number;
 }
 
-type TelemetryTab = 'pressure' | 'displacement';
+export type TelemetryTab = 'pressure' | 'displacement' | 'comparison';
 
 interface TelemetryGraphProps {
   open: boolean;
@@ -53,9 +70,12 @@ interface TelemetryGraphProps {
   components: CircuitComponent[];
   onSelectComponent: (id: string) => void;
   series: TelemetryPoint[];
+  telemetryHistory?: Record<string, TelemetryPoint[]>;
   displacementSeries?: DisplacementStepPoint[];
   simRunning: boolean;
   plcRunning?: boolean;
+  simMode?: SimMode;
+  defaultTab?: TelemetryTab;
   onClearSeries: () => void;
 }
 
@@ -69,12 +89,28 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
   components,
   onSelectComponent,
   series,
+  telemetryHistory,
   displacementSeries = [],
   simRunning,
   plcRunning = false,
+  simMode = 'master',
+  defaultTab = 'pressure',
   onClearSeries,
 }) => {
-  const [activeTab, setActiveTab] = useState<TelemetryTab>('pressure');
+  const showPressureFlowTab = simMode !== 'electrical';
+  const [activeTab, setActiveTab] = useState<TelemetryTab>(
+    !showPressureFlowTab && defaultTab === 'pressure' ? 'comparison' : defaultTab
+  );
+  const effectiveTab: TelemetryTab =
+    !showPressureFlowTab && activeTab === 'pressure' ? 'comparison' : activeTab;
+  const [compareScaleMode, setCompareScaleMode] = useState<DomainScaleMode>('dual');
+  const [userSignalAId, setUserSignalAId] = useState<string>('');
+  const [userSignalBId, setUserSignalBId] = useState<string>('');
+  const [userSignalCId, setUserSignalCId] = useState<string>('');
+  const [telemetryPointer, setTelemetryPointer] = useState<CrosshairPointerState | null>(null);
+  const [dispUpperPointer, setDispUpperPointer] = useState<CrosshairPointerState | null>(null);
+  const [dispLowerPointer, setDispLowerPointer] = useState<CrosshairPointerState | null>(null);
+  const [comparePointer, setComparePointer] = useState<CrosshairPointerState | null>(null);
 
   const latest = series.length > 0 ? series[series.length - 1] : null;
   const isDoubleCylinder =
@@ -188,7 +224,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
           color: CYL_COLORS[cyls.length % CYL_COLORS.length],
         });
       }
-      if (c.type === 'plc_8i8o') {
+      if (c.type === 'plc_8i8o' || c.type === 'plc_16i16o') {
         hasSchematicPlc = true;
       }
     }
@@ -222,7 +258,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
       }
     }
     for (const c of components) {
-      if (c.type === 'plc_8i8o' && digs.length < 6) {
+      if ((c.type === 'plc_8i8o' || c.type === 'plc_16i16o') && digs.length < 6) {
         for (const pin of ['Q0.0', 'Q0.1', 'I0.0', 'I0.1']) {
           if (digs.length < 6) {
             digs.push({
@@ -285,6 +321,62 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
 
   const digitalYMax = Math.max(1.2, digitalTracks.length * 1.35);
 
+  const effectiveTelemetryHistory = useMemo(() => {
+    if (telemetryHistory && Object.keys(telemetryHistory).length > 0) {
+      return telemetryHistory;
+    }
+    if (selectedComponent && series.length > 0) {
+      return { [selectedComponent.id]: series };
+    }
+    return telemetryHistory ?? {};
+  }, [telemetryHistory, selectedComponent, series]);
+
+  const domainSignalOptions = useMemo(
+    () => discoverDomainSignals(components, effectiveTelemetryHistory),
+    [components, effectiveTelemetryHistory]
+  );
+
+  const defaultPair = useMemo(
+    () => pickDefaultCrossDomainPair(domainSignalOptions, selectedComponent?.id),
+    [domainSignalOptions, selectedComponent?.id]
+  );
+
+  const resolvedSignalA: DomainSignalOption | null = useMemo(() => {
+    const found = domainSignalOptions.find((o) => o.id === userSignalAId);
+    if (found) return found;
+    return domainSignalOptions.find((o) => o.id === defaultPair.signalAId) ?? domainSignalOptions[0] ?? null;
+  }, [domainSignalOptions, userSignalAId, defaultPair.signalAId]);
+
+  const resolvedSignalB: DomainSignalOption | null = useMemo(() => {
+    const found = domainSignalOptions.find((o) => o.id === userSignalBId);
+    if (found) return found;
+    return domainSignalOptions.find((o) => o.id === defaultPair.signalBId) ?? domainSignalOptions[1] ?? null;
+  }, [domainSignalOptions, userSignalBId, defaultPair.signalBId]);
+
+  const resolvedSignalC: DomainSignalOption | null = useMemo(() => {
+    if (!userSignalCId) return null;
+    return domainSignalOptions.find((o) => o.id === userSignalCId) ?? null;
+  }, [domainSignalOptions, userSignalCId]);
+
+  const comparisonOverlay = useMemo(
+    () =>
+      buildCrossDomainOverlaySeries(
+        effectiveTelemetryHistory,
+        resolvedSignalA,
+        resolvedSignalB,
+        resolvedSignalC,
+        compareScaleMode
+      ),
+    [effectiveTelemetryHistory, resolvedSignalA, resolvedSignalB, resolvedSignalC, compareScaleMode]
+  );
+
+  const handleSwapComparisonSignals = () => {
+    const curA = resolvedSignalA?.id ?? '';
+    const curB = resolvedSignalB?.id ?? '';
+    setUserSignalAId(curB);
+    setUserSignalBId(curA);
+  };
+
   return (
     <section
       aria-label="Real-time telemetry and displacement-step diagram"
@@ -307,22 +399,25 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
             )}
           </button>
 
-          {/* 2-Tab Switcher: Pressure & Flow vs. FluidSIM Displacement-Step Diagram */}
+          {/* Tab Switcher: Pressure & Flow (Hydraulic/Pneumatic/All Systems), Displacement-Step & Domain Comparison */}
           <div className="flex items-center p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveTab('pressure');
-                if (!open) onToggleOpen();
-              }}
-              className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'pressure'
-                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
-                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-              }`}
-            >
-              {isElectricalOrMeter ? 'Instrument & Signal Graph' : 'Pressure & Flow'}
-            </button>
+            {showPressureFlowTab && (
+              <button
+                type="button"
+                data-testid="telemetry-tab-pressure"
+                onClick={() => {
+                  setActiveTab('pressure');
+                  if (!open) onToggleOpen();
+                }}
+                className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                  effectiveTab === 'pressure'
+                    ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
+                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                }`}
+              >
+                {isElectricalOrMeter ? 'Instrument & Signal Graph' : 'Pressure & Flow'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -330,7 +425,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                 if (!open) onToggleOpen();
               }}
               className={`flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'displacement'
+                effectiveTab === 'displacement'
                   ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
                   : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
               }`}
@@ -338,18 +433,39 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
               <GitCommitHorizontal className="w-3 h-3" />
               <span>Displacement-Step</span>
             </button>
+            <button
+              type="button"
+              data-testid="telemetry-tab-comparison"
+              onClick={() => {
+                setActiveTab('comparison');
+                if (!open) onToggleOpen();
+              }}
+              className={`flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                effectiveTab === 'comparison'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+              }`}
+            >
+              <Layers className="w-3 h-3" />
+              <span>Domain Comparison</span>
+            </button>
           </div>
 
-          {activeTab === 'pressure' && selectedComponent && (
+          {effectiveTab === 'pressure' && selectedComponent && (
             <span className="hidden md:inline text-xs text-[var(--fs-text-3)] truncate">
               · {selectedComponent.name}
+            </span>
+          )}
+          {effectiveTab === 'comparison' && resolvedSignalA && resolvedSignalB && (
+            <span className="hidden lg:inline text-[11px] font-mono text-[var(--fs-text-3)] truncate">
+              · {resolvedSignalA.domainBadge} ({resolvedSignalA.unit}) vs {resolvedSignalB.domainBadge} ({resolvedSignalB.unit})
             </span>
           )}
         </div>
 
         {/* Live Readouts & Controls */}
         <div className="flex items-center gap-3 shrink-0">
-          {activeTab === 'pressure' && selectedComponent && latest && (
+          {effectiveTab === 'pressure' && selectedComponent && latest && (
             <div className="hidden sm:flex items-center gap-3 text-[11px] font-mono tabular-nums">
               {isElectricalOrMeter ? (
                 <>
@@ -382,7 +498,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
             </div>
           )}
 
-          {activeTab === 'displacement' && (cylTracks.length > 0 || digitalTracks.length > 0) && (
+          {effectiveTab === 'displacement' && (cylTracks.length > 0 || digitalTracks.length > 0) && (
             <div className="hidden lg:flex items-center gap-3 text-[10.5px] font-mono">
               {cylTracks.slice(0, 2).map((tr) => (
                 <span key={tr.key} style={{ color: tr.color }}>
@@ -397,9 +513,12 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
             </div>
           )}
 
-          {open && ((activeTab === 'pressure' && series.length > 0) || (activeTab === 'displacement' && displacementSeries.length > 0)) && (
+          {open &&
+            ((effectiveTab === 'pressure' && series.length > 0) ||
+              (effectiveTab === 'displacement' && displacementSeries.length > 0) ||
+              (effectiveTab === 'comparison' && comparisonOverlay.rows.length > 0)) && (
             <div className="flex items-center gap-1">
-              {activeTab === 'pressure' && selectedComponent && series.length > 0 && (
+              {effectiveTab === 'pressure' && selectedComponent && series.length > 0 && (
                 <>
                   <button
                     type="button"
@@ -409,11 +528,13 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                         series,
                         isDoubleCylinder
                       );
-                      downloadTextArtifact(
-                        csv,
-                        buildTelemetryCsvFilename(selectedComponent.name),
-                        'text/csv;charset=utf-8'
-                      );
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = buildTelemetryCsvFilename(selectedComponent.name);
+                      a.click();
+                      URL.revokeObjectURL(url);
                     }}
                     title="Export telemetry series as CSV"
                     className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
@@ -464,7 +585,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                   </button>
                 </>
               )}
-              {activeTab === 'displacement' && displacementSeries.length > 0 && (
+              {effectiveTab === 'displacement' && displacementSeries.length > 0 && (
                 <>
                   <button
                     type="button"
@@ -475,11 +596,13 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                         [pt.t.toFixed(2), ...cols.map((c) => String(pt[c.key] ?? 0))].join(',')
                       );
                       const csv = [header, ...rows].join('\n');
-                      downloadTextArtifact(
-                        csv,
-                        'displacement-step-diagram.csv',
-                        'text/csv;charset=utf-8'
-                      );
+                      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'displacement-step-diagram.csv';
+                      a.click();
+                      URL.revokeObjectURL(url);
                     }}
                     title="Export Displacement-Step Diagram as CSV"
                     className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
@@ -527,6 +650,76 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                   </button>
                 </>
               )}
+              {effectiveTab === 'comparison' && comparisonOverlay.rows.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="domain-compare-export-csv-btn"
+                    onClick={() => {
+                      const csv = formatDomainComparisonCsv(
+                        comparisonOverlay.rows,
+                        resolvedSignalA,
+                        resolvedSignalB,
+                        resolvedSignalC
+                      );
+                      downloadTextArtifact(
+                        csv,
+                        'domain-comparison-coupling.csv',
+                        'text/csv;charset=utf-8'
+                      );
+                    }}
+                    title="Export overlaid cross-domain signals as CSV"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-sky-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="domain-compare-export-svg-btn"
+                    onClick={() => {
+                      const svg = buildDomainComparisonSvg({
+                        rows: comparisonOverlay.rows,
+                        signalA: resolvedSignalA,
+                        signalB: resolvedSignalB,
+                        signalC: resolvedSignalC,
+                        scaleMode: compareScaleMode,
+                        metrics: comparisonOverlay.metrics,
+                      });
+                      downloadTextArtifact(
+                        svg,
+                        'domain-comparison-coupling.svg',
+                        'image/svg+xml;charset=utf-8'
+                      );
+                    }}
+                    title="Export Cross-Domain Comparison graph as vector SVG"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-emerald-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>SVG</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="domain-compare-export-png-btn"
+                    onClick={() => {
+                      const svg = buildDomainComparisonSvg({
+                        rows: comparisonOverlay.rows,
+                        signalA: resolvedSignalA,
+                        signalB: resolvedSignalB,
+                        signalC: resolvedSignalC,
+                        scaleMode: compareScaleMode,
+                        metrics: comparisonOverlay.metrics,
+                      });
+                      exportSvgStringToPng(svg, 'domain-comparison-coupling.png', 920, 420);
+                    }}
+                    title="Export Cross-Domain Comparison graph as high-DPI PNG"
+                    className="flex items-center gap-1 px-2 py-1 text-[11px] text-amber-300 hover:text-white hover:bg-[#232933] rounded transition-colors cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>PNG</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 onClick={onClearSeries}
@@ -542,7 +735,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
       </div>
 
       {/* Collapsible Chart Body */}
-      {open && activeTab === 'pressure' && (
+      {open && effectiveTab === 'pressure' && (
         <div className="h-[196px] w-full px-3 pt-2 pb-1.5 flex flex-col">
           {!selectedComponent ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center gap-2.5 px-4">
@@ -576,7 +769,14 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
               </p>
             </div>
           ) : (
-            <div className="flex-1 min-h-0 w-full">
+            <div
+              className="flex-1 min-h-0 w-full cursor-crosshair"
+              onMouseMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setTelemetryPointer({ y: e.clientY - rect.top, width: rect.width });
+              }}
+              onMouseLeave={() => setTelemetryPointer(null)}
+            >
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart
                   data={series}
@@ -632,37 +832,36 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                   />
                   <Tooltip
                     isAnimationActive={false}
-                    contentStyle={{
-                      backgroundColor: 'var(--fs-surface)',
-                      border: '1px solid var(--fs-border-strong)',
-                      borderRadius: '6px',
-                      fontSize: '11px',
-                      fontFamily: 'IBM Plex Mono, monospace',
-                      color: 'var(--fs-text-1)',
-                    }}
-                    labelFormatter={(v) => `t = ${Number(v).toFixed(2)} s`}
-                    formatter={(value: unknown, name: unknown) => {
-                      const num = Number(value ?? 0);
-                      const key = String(name ?? '');
-                      if (isElectricalOrMeter) {
-                        if (key === primaryAxisMeta.secondaryKey) {
-                          return [
-                            `${num.toFixed(3)} ${primaryAxisMeta.secondaryUnit}`,
-                            primaryAxisMeta.secondaryLabel,
-                          ];
+                    cursor={<RechartsCrosshairCursor pointer={telemetryPointer} accentColor="#0EA5E9" />}
+                    content={renderRechartsCoordinateTooltip({
+                      formatLabel: (v) => `t = ${Number(v).toFixed(3)} s`,
+                      formatEntry: (value, name) => {
+                        const num = Number(value ?? 0);
+                        const key = String(name ?? '');
+                        if (isElectricalOrMeter) {
+                          if (key === primaryAxisMeta.secondaryKey) {
+                            return {
+                              valueText: `${num.toFixed(3)} ${primaryAxisMeta.secondaryUnit}`,
+                              labelText: primaryAxisMeta.secondaryLabel,
+                            };
+                          }
+                          return {
+                            valueText: `${num.toFixed(3)} ${primaryAxisMeta.primaryUnit}`,
+                            labelText: primaryAxisMeta.primaryLabel,
+                          };
                         }
-                        return [
-                          `${num.toFixed(2)} ${primaryAxisMeta.primaryUnit}`,
-                          primaryAxisMeta.primaryLabel,
-                        ];
-                      }
-                      if (key === 'flow') return [`${num.toFixed(1)} L/min`, 'Flow Rate'];
-                      if (key === 'pressureB') return [`${num.toFixed(1)} bar`, 'Port B Pressure'];
-                      return [
-                        `${num.toFixed(1)} bar`,
-                        isDoubleCylinder ? 'Port A Pressure' : 'Pressure',
-                      ];
-                    }}
+                        if (key === 'flow') {
+                          return { valueText: `${num.toFixed(2)} L/min`, labelText: 'Flow Rate' };
+                        }
+                        if (key === 'pressureB') {
+                          return { valueText: `${num.toFixed(2)} bar`, labelText: 'Port B Pressure' };
+                        }
+                        return {
+                          valueText: `${num.toFixed(2)} bar`,
+                          labelText: isDoubleCylinder ? 'Port A Pressure' : 'Pressure',
+                        };
+                      },
+                    })}
                   />
                   <Area
                     yAxisId="pressure"
@@ -672,6 +871,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                     strokeWidth={2}
                     fill="url(#pressureFill)"
                     dot={false}
+                    activeDot={{ r: 4, fill: '#0EA5E9', stroke: '#0b1322', strokeWidth: 1.5 }}
                     isAnimationActive={false}
                   />
                   {isDoubleCylinder && (
@@ -683,6 +883,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       strokeWidth={1.6}
                       strokeDasharray="4 3"
                       dot={false}
+                      activeDot={{ r: 4, fill: '#818CF8', stroke: '#0b1322', strokeWidth: 1.5 }}
                       isAnimationActive={false}
                     />
                   )}
@@ -693,6 +894,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                     stroke="#10B981"
                     strokeWidth={2}
                     dot={false}
+                    activeDot={{ r: 4, fill: '#10B981', stroke: '#0b1322', strokeWidth: 1.5 }}
                     isAnimationActive={false}
                   />
                 </ComposedChart>
@@ -703,7 +905,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
       )}
 
       {/* Displacement-Step Diagram Body (FluidSIM Cylinder Stroke 0–100% + Valve/PLC/Reed Step Waveforms) */}
-      {open && activeTab === 'displacement' && (
+      {open && effectiveTab === 'displacement' && (
         <div className="h-[196px] w-full px-3 pt-2 pb-1.5 flex flex-col gap-1">
           {displacementSeries.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center gap-1">
@@ -720,7 +922,18 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
             <>
               {/* Upper Band: Cylinder Displacement 0–100% */}
               {cylTracks.length > 0 && (
-                <div className={digitalTracks.length > 0 ? 'h-[92px] w-full' : 'flex-1 w-full'}>
+                <div
+                  className={
+                    digitalTracks.length > 0
+                      ? 'h-[92px] w-full cursor-crosshair'
+                      : 'flex-1 w-full cursor-crosshair'
+                  }
+                  onMouseMove={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setDispUpperPointer({ y: e.clientY - rect.top, width: rect.width });
+                  }}
+                  onMouseLeave={() => setDispUpperPointer(null)}
+                >
                   <ResponsiveContainer width="100%" height="100%">
                     <ComposedChart
                       data={displacementSeries}
@@ -747,19 +960,24 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       />
                       <Tooltip
                         isAnimationActive={false}
-                        contentStyle={{
-                          backgroundColor: 'var(--fs-surface)',
-                          border: '1px solid var(--fs-border-strong)',
-                          borderRadius: '6px',
-                          fontSize: '11px',
-                          fontFamily: 'IBM Plex Mono, monospace',
-                          color: 'var(--fs-text-1)',
-                        }}
-                        labelFormatter={(v) => `t = ${Number(v).toFixed(2)} s`}
-                        formatter={(value: unknown, name: unknown) => {
-                          const tr = cylTracks.find((c) => c.key === String(name));
-                          return [`${Number(value ?? 0).toFixed(0)}%`, tr?.label ?? String(name)];
-                        }}
+                        cursor={
+                          <RechartsCrosshairCursor
+                            pointer={dispUpperPointer}
+                            yDomain={[0, 100]}
+                            yUnit="%"
+                            accentColor="#38BDF8"
+                          />
+                        }
+                        content={renderRechartsCoordinateTooltip({
+                          formatLabel: (v) => `t = ${Number(v).toFixed(3)} s`,
+                          formatEntry: (value, name) => {
+                            const tr = cylTracks.find((c) => c.key === String(name));
+                            return {
+                              valueText: `${Number(value ?? 0).toFixed(1)}%`,
+                              labelText: tr?.label ?? String(name),
+                            };
+                          },
+                        })}
                       />
                       {cylTracks.map((tr) => (
                         <Line
@@ -769,6 +987,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                           stroke={tr.color}
                           strokeWidth={2.2}
                           dot={false}
+                          activeDot={{ r: 3.8, fill: tr.color, stroke: '#0b1322', strokeWidth: 1.5 }}
                           isAnimationActive={false}
                         />
                       ))}
@@ -779,7 +998,14 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
 
               {/* Lower Band: Stacked Digital Step Waveforms (Solenoids, Reed Switches, Valves, PLC Q0.x) */}
               {digitalTracks.length > 0 && (
-                <div className="flex-1 min-h-0 w-full">
+                <div
+                  className="flex-1 min-h-0 w-full cursor-crosshair"
+                  onMouseMove={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setDispLowerPointer({ y: e.clientY - rect.top, width: rect.width });
+                  }}
+                  onMouseLeave={() => setDispLowerPointer(null)}
+                >
                   <ResponsiveContainer width="100%" height="100%">
                     <ComposedChart
                       data={stackedDigitalData}
@@ -813,21 +1039,20 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                       />
                       <Tooltip
                         isAnimationActive={false}
-                        contentStyle={{
-                          backgroundColor: 'var(--fs-surface)',
-                          border: '1px solid var(--fs-border-strong)',
-                          borderRadius: '6px',
-                          fontSize: '11px',
-                          fontFamily: 'IBM Plex Mono, monospace',
-                          color: 'var(--fs-text-1)',
-                        }}
-                        labelFormatter={(v) => `t = ${Number(v).toFixed(2)} s`}
-                        formatter={(_value: unknown, name: unknown, item: { payload?: Record<string, number> }) => {
-                          const key = String(name ?? '');
-                          const tr = digitalTracks.find((d) => d.key === key);
-                          const raw = item?.payload?.[`raw_${key}`] ?? 0;
-                          return [raw ? 'HIGH (1)' : 'LOW (0)', tr?.label ?? key];
-                        }}
+                        cursor={<RechartsCrosshairCursor pointer={dispLowerPointer} accentColor="#F59E0B" />}
+                        content={renderRechartsCoordinateTooltip({
+                          formatLabel: (v) => `t = ${Number(v).toFixed(3)} s`,
+                          formatEntry: (_value, name, item) => {
+                            const key = String(name ?? '');
+                            const tr = digitalTracks.find((d) => d.key === key);
+                            const payloadObj = item?.payload as Record<string, number> | undefined;
+                            const raw = payloadObj?.[`raw_${key}`] ?? 0;
+                            return {
+                              valueText: raw ? 'HIGH (1)' : 'LOW (0)',
+                              labelText: tr?.label ?? key,
+                            };
+                          },
+                        })}
                       />
                       {digitalTracks.map((tr) => (
                         <Line
@@ -837,6 +1062,7 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                           stroke={tr.color}
                           strokeWidth={1.8}
                           dot={false}
+                          activeDot={{ r: 3.5, fill: tr.color, stroke: '#0b1322', strokeWidth: 1.5 }}
                           isAnimationActive={false}
                         />
                       ))}
@@ -845,6 +1071,365 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
                 </div>
               )}
             </>
+          )}
+        </div>
+      )}
+
+      {/* Cross-Domain Comparison View (Overlay any two/three physical domain signals) */}
+      {open && effectiveTab === 'comparison' && (
+        <div
+          data-testid="telemetry-domain-comparison-view"
+          className="h-[242px] w-full px-3 pt-2 pb-1.5 flex flex-col gap-1.5"
+        >
+          {/* Calibration & Signal Pairing Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[var(--fs-border)]">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <label className="flex items-center gap-1.5 text-[11px]">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-cyan-400 shrink-0">
+                  A (Left)
+                </span>
+                <select
+                  aria-label="Primary Domain Signal A"
+                  data-testid="domain-compare-select-a"
+                  value={resolvedSignalA?.id ?? ''}
+                  onChange={(e) => setUserSignalAId(e.target.value)}
+                  className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)] max-w-[215px] focus:outline-none focus:border-cyan-500 cursor-pointer"
+                >
+                  {domainSignalOptions.length === 0 ? (
+                    <option value="">No signals in circuit</option>
+                  ) : (
+                    domainSignalOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        [{opt.domainBadge}] {opt.label}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+
+              <button
+                type="button"
+                data-testid="domain-compare-swap-btn"
+                onClick={handleSwapComparisonSignals}
+                disabled={!resolvedSignalA || !resolvedSignalB}
+                title="Swap Left and Right axis signals"
+                className="p-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] disabled:opacity-40 transition-colors cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+              </button>
+
+              <label className="flex items-center gap-1.5 text-[11px]">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-amber-400 shrink-0">
+                  B (Right)
+                </span>
+                <select
+                  aria-label="Secondary Domain Signal B"
+                  data-testid="domain-compare-select-b"
+                  value={resolvedSignalB?.id ?? ''}
+                  onChange={(e) => setUserSignalBId(e.target.value)}
+                  className="bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)] max-w-[215px] focus:outline-none focus:border-amber-500 cursor-pointer"
+                >
+                  {domainSignalOptions.length === 0 ? (
+                    <option value="">No signals in circuit</option>
+                  ) : (
+                    domainSignalOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        [{opt.domainBadge}] {opt.label}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+
+              <label className="hidden xl:flex items-center gap-1.5 text-[11px]">
+                <span className="font-mono text-[10px] uppercase tracking-wider text-emerald-400 shrink-0">
+                  + Overlay
+                </span>
+                <select
+                  aria-label="Optional Third Overlay Signal"
+                  data-testid="domain-compare-select-c"
+                  value={resolvedSignalC?.id ?? ''}
+                  onChange={(e) => setUserSignalCId(e.target.value)}
+                  className="bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-0.5 text-[11px] font-mono text-[var(--fs-text-2)] max-w-[180px] focus:outline-none focus:border-emerald-500 cursor-pointer"
+                >
+                  <option value="">None</option>
+                  {domainSignalOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      [{opt.domainBadge}] {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            {/* Coupling Metrics & Scale Mode Segmented Control */}
+            <div className="flex items-center gap-3 shrink-0">
+              <div
+                data-testid="domain-compare-coupling-summary"
+                className="hidden md:flex items-center gap-2 text-[11px] font-mono tabular-nums text-[var(--fs-text-3)]"
+              >
+                {comparisonOverlay.metrics.statsA && resolvedSignalA && (
+                  <span className="text-cyan-400">
+                    {comparisonOverlay.metrics.statsA.latest.toFixed(2)} {resolvedSignalA.unit}
+                  </span>
+                )}
+                {comparisonOverlay.metrics.statsB && resolvedSignalB && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-amber-400">
+                      {comparisonOverlay.metrics.statsB.latest.toFixed(2)} {resolvedSignalB.unit}
+                    </span>
+                  </>
+                )}
+                <span aria-hidden="true">·</span>
+                <span
+                  className={
+                    comparisonOverlay.metrics.couplingStrength === 'Strong'
+                      ? 'text-emerald-400'
+                      : comparisonOverlay.metrics.couplingStrength === 'Moderate'
+                        ? 'text-sky-400'
+                        : 'text-[var(--fs-text-3)]'
+                  }
+                >
+                  {comparisonOverlay.metrics.pearsonR !== null
+                    ? `r = ${comparisonOverlay.metrics.pearsonR >= 0 ? '+' : ''}${comparisonOverlay.metrics.pearsonR.toFixed(2)} (${comparisonOverlay.metrics.couplingStrength})`
+                    : comparisonOverlay.metrics.couplingStrength}
+                </span>
+                {comparisonOverlay.metrics.lagSec !== null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {Math.abs(comparisonOverlay.metrics.lagSec) < 0.01
+                        ? 'Δt = 0.00s (Synced)'
+                        : comparisonOverlay.metrics.lagSec > 0
+                          ? `B lags A +${comparisonOverlay.metrics.lagSec.toFixed(2)}s`
+                          : `A lags B +${Math.abs(comparisonOverlay.metrics.lagSec).toFixed(2)}s`}
+                    </span>
+                  </>
+                )}
+              </div>
+
+              <div
+                data-testid="domain-compare-scale-toggle"
+                className="flex items-center p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded"
+              >
+                <button
+                  type="button"
+                  data-testid="domain-compare-mode-dual"
+                  onClick={() => setCompareScaleMode('dual')}
+                  className={`px-2 py-0.5 text-[10.5px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                    compareScaleMode === 'dual'
+                      ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
+                      : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                  }`}
+                >
+                  Dual-Axis
+                </button>
+                <button
+                  type="button"
+                  data-testid="domain-compare-mode-normalized"
+                  onClick={() => setCompareScaleMode('normalized')}
+                  className={`px-2 py-0.5 text-[10.5px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                    compareScaleMode === 'normalized'
+                      ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)]'
+                      : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                  }`}
+                >
+                  Normalized %
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Chart Canvas or Empty State */}
+          {domainSignalOptions.length < 2 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center gap-1">
+              <p className="text-xs text-[var(--fs-text-2)] font-medium">
+                Add at least two components (e.g. a solenoid/supply and a hydraulic or pneumatic actuator) to compare domains.
+              </p>
+            </div>
+          ) : comparisonOverlay.rows.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-center gap-1">
+              <p className="text-xs text-[var(--fs-text-2)] font-medium">
+                {simRunning
+                  ? `Sampling cross-domain coupling (${resolvedSignalA?.shortLabel ?? 'Signal A'} vs ${resolvedSignalB?.shortLabel ?? 'Signal B'})...`
+                  : `Press Start (F5) to overlay ${resolvedSignalA?.shortLabel ?? 'Signal A'} (${resolvedSignalA?.unit ?? ''}) against ${resolvedSignalB?.shortLabel ?? 'Signal B'} (${resolvedSignalB?.unit ?? ''}).`}
+              </p>
+              <p className="text-[11px] text-[var(--fs-text-4)]">
+                Switch between Dual-Axis (physical units) and Normalized % to inspect phase lag and electromechanical coupling.
+              </p>
+            </div>
+          ) : (
+            <div
+              data-testid="domain-compare-chart"
+              className="flex-1 min-h-0 w-full cursor-crosshair"
+              onMouseMove={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                setComparePointer({ y: e.clientY - rect.top, width: rect.width });
+              }}
+              onMouseLeave={() => setComparePointer(null)}
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <ComposedChart
+                  data={comparisonOverlay.rows}
+                  margin={{ top: 6, right: 14, left: 4, bottom: 2 }}
+                >
+                  <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" vertical={false} />
+                  <XAxis
+                    dataKey="t"
+                    type="number"
+                    domain={['dataMin', 'dataMax']}
+                    tickFormatter={(v: number) => `${v.toFixed(1)}s`}
+                    stroke="#64748B"
+                    tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-3)' }}
+                    minTickGap={36}
+                  />
+                  <YAxis
+                    yAxisId="left"
+                    orientation="left"
+                    stroke="#06B6D4"
+                    width={52}
+                    domain={compareScaleMode === 'normalized' ? [0, 100] : ['auto', 'auto']}
+                    tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: '#22D3EE' }}
+                    tickFormatter={(v: number) =>
+                      compareScaleMode === 'normalized'
+                        ? `${Math.round(v)}%`
+                        : `${Number(v.toFixed(1))}`
+                    }
+                    label={{
+                      value:
+                        compareScaleMode === 'normalized'
+                          ? '% Span'
+                          : resolvedSignalA?.unit ?? '',
+                      angle: -90,
+                      position: 'insideLeft',
+                      offset: 8,
+                      style: { fill: '#22D3EE', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
+                    }}
+                  />
+                  {compareScaleMode === 'dual' && (
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      stroke="#F59E0B"
+                      width={54}
+                      domain={['auto', 'auto']}
+                      tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: '#FBBF24' }}
+                      tickFormatter={(v: number) => `${Number(v.toFixed(2))}`}
+                      label={{
+                        value: resolvedSignalB?.unit ?? '',
+                        angle: 90,
+                        position: 'insideRight',
+                        offset: 8,
+                        style: { fill: '#FBBF24', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' },
+                      }}
+                    />
+                  )}
+                  <Tooltip
+                    isAnimationActive={false}
+                    cursor={
+                      <RechartsCrosshairCursor
+                        pointer={comparePointer}
+                        yDomain={compareScaleMode === 'normalized' ? [0, 100] : undefined}
+                        yUnit={compareScaleMode === 'normalized' ? '%' : ''}
+                        accentColor="#06B6D4"
+                      />
+                    }
+                    content={renderRechartsCoordinateTooltip({
+                      formatLabel: (v) => `t = ${Number(v).toFixed(3)} s`,
+                      formatEntry: (value, name, item) => {
+                        const key = String(name ?? '');
+                        const row = item?.payload as
+                          | {
+                              rawA?: number | null;
+                              rawB?: number | null;
+                              rawC?: number | null;
+                              normA?: number | null;
+                              normB?: number | null;
+                              normC?: number | null;
+                            }
+                          | undefined;
+                        if (key === 'plotA' && resolvedSignalA) {
+                          const raw = row?.rawA ?? Number(value ?? 0);
+                          const suffix =
+                            compareScaleMode === 'normalized' && row?.normA != null
+                              ? ` (${row.normA.toFixed(1)}%)`
+                              : '';
+                          return {
+                            valueText: `${Number(raw).toFixed(3)} ${resolvedSignalA.unit}${suffix}`,
+                            labelText: `[${resolvedSignalA.domainBadge}] ${resolvedSignalA.shortLabel}`,
+                          };
+                        }
+                        if (key === 'plotB' && resolvedSignalB) {
+                          const raw = row?.rawB ?? Number(value ?? 0);
+                          const suffix =
+                            compareScaleMode === 'normalized' && row?.normB != null
+                              ? ` (${row.normB.toFixed(1)}%)`
+                              : '';
+                          return {
+                            valueText: `${Number(raw).toFixed(3)} ${resolvedSignalB.unit}${suffix}`,
+                            labelText: `[${resolvedSignalB.domainBadge}] ${resolvedSignalB.shortLabel}`,
+                          };
+                        }
+                        if (key === 'plotC' && resolvedSignalC) {
+                          const raw = row?.rawC ?? Number(value ?? 0);
+                          const suffix =
+                            compareScaleMode === 'normalized' && row?.normC != null
+                              ? ` (${row.normC.toFixed(1)}%)`
+                              : '';
+                          return {
+                            valueText: `${Number(raw).toFixed(3)} ${resolvedSignalC.unit}${suffix}`,
+                            labelText: `[${resolvedSignalC.domainBadge}] ${resolvedSignalC.shortLabel}`,
+                          };
+                        }
+                        return { valueText: String(value ?? ''), labelText: key };
+                      },
+                    })}
+                  />
+                  {resolvedSignalA && (
+                    <Line
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="plotA"
+                      stroke="#06B6D4"
+                      strokeWidth={2}
+                      dot={false}
+                      activeDot={{ r: 4, fill: '#06B6D4', stroke: '#0b1322', strokeWidth: 1.5 }}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {resolvedSignalB && (
+                    <Line
+                      yAxisId={compareScaleMode === 'normalized' ? 'left' : 'right'}
+                      type="monotone"
+                      dataKey="plotB"
+                      stroke="#F59E0B"
+                      strokeWidth={2}
+                      strokeDasharray="5 3"
+                      dot={false}
+                      activeDot={{ r: 4, fill: '#F59E0B', stroke: '#0b1322', strokeWidth: 1.5 }}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  )}
+                  {resolvedSignalC && (
+                    <Line
+                      yAxisId="left"
+                      type="monotone"
+                      dataKey="plotC"
+                      stroke="#10B981"
+                      strokeWidth={1.7}
+                      strokeDasharray="2 2"
+                      dot={false}
+                      activeDot={{ r: 4, fill: '#10B981', stroke: '#0b1322', strokeWidth: 1.5 }}
+                      connectNulls
+                      isAnimationActive={false}
+                    />
+                  )}
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
           )}
         </div>
       )}

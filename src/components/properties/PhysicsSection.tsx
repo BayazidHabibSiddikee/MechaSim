@@ -436,15 +436,63 @@ export const PhysicsSection: React.FC<PhysicsSectionProps> = ({
         </div>
       )}
 
-      {(component.type === 'diode' || component.type === 'schottky_diode' || component.type === 'zener_diode') && (
-        <NumberRow
-          label="Forward Drop Vf (V)"
-          value={Number(props.vf ?? (component.type === 'schottky_diode' ? 0.3 : 0.7))}
-          min={component.type === 'zener_diode' ? 0.1 : 0}
-          max={5}
-          step={0.1}
-          onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
-        />
+      {(component.type === 'diode' || component.type === 'schottky_diode' || component.type === 'zener_diode' || component.type === 'led_indicator' || component.type === 'ideal_diode') && (
+        <>
+          <NumberRow
+            label="Forward Drop Vf (V)"
+            value={Number(props.vf ?? (component.type === 'schottky_diode' ? 0.3 : component.type === 'led_indicator' ? 2.0 : 0.7))}
+            min={component.type === 'zener_diode' ? 0.1 : 0}
+            max={30}
+            step={0.1}
+            onChange={(v) => onUpdateProperty(component.id, 'vf', v)}
+          />
+          <div className="pt-1.5 mt-1.5 border-t border-[var(--fs-border)] space-y-1.5">
+            <div className="text-[10px] font-semibold text-[var(--fs-accent-text)]">SPICE Model Overrides (.MODEL)</div>
+            <div className="grid grid-cols-2 gap-2">
+              <FieldRow label="Is (Saturation A)">
+                <input
+                  type="text"
+                  value={String(props.spice_is ?? '')}
+                  placeholder="e.g. 2.52E-9"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_is', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+              <FieldRow label="N (Emission Coeff)">
+                <input
+                  type="number"
+                  step={0.05}
+                  value={Number(props.spice_n ?? '')}
+                  placeholder="Default 1.75"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_n', e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <FieldRow label="Rs (Series Ω)">
+                <input
+                  type="number"
+                  step={0.01}
+                  value={Number(props.spice_rs ?? '')}
+                  placeholder="Default 0.5"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_rs', e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+              <FieldRow label="Bv (Breakdown V)">
+                <input
+                  type="number"
+                  step={1}
+                  value={Number(props.spice_bv ?? '')}
+                  placeholder="Default 100"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_bv', e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+            </div>
+          </div>
+        </>
       )}
 
       {component.type === 'transformer' && (() => {
@@ -617,7 +665,7 @@ export const PhysicsSection: React.FC<PhysicsSectionProps> = ({
             }
           />
           <FieldRow label="Datasheet Spec / Note">
-            <input aria-label="Input"
+            <input
               type="text"
               value={String(props.spec_note ?? def?.meta?.spec ?? '')}
               placeholder="e.g. 2-Wire NO · Reed"
@@ -762,7 +810,7 @@ export const PhysicsSection: React.FC<PhysicsSectionProps> = ({
               />
             </div>
             <FieldRow label="Datasheet Spec / Note">
-              <input aria-label="Input"
+              <input
                 type="text"
                 value={String(props.spec_note ?? def?.meta?.spec ?? '')}
                 placeholder="Custom spec or sensor note"
@@ -774,7 +822,7 @@ export const PhysicsSection: React.FC<PhysicsSectionProps> = ({
         );
       })()}
 
-      {component.type === 'npn_transistor' && (
+      {(component.type === 'npn_transistor' || component.type === 'pnp_transistor') && (
         <>
           <div className="grid grid-cols-2 gap-2">
             <NumberRow
@@ -802,28 +850,99 @@ export const PhysicsSection: React.FC<PhysicsSectionProps> = ({
             step={100}
             onChange={(v) => onUpdateProperty(component.id, 'r_be', v)}
           />
+          <div className="pt-1.5 mt-1.5 border-t border-[var(--fs-border)] space-y-1.5">
+            <div className="text-[10px] font-semibold text-[var(--fs-accent-text)]">SPICE Model Overrides (.MODEL)</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <FieldRow label="Is (A)">
+                <input
+                  type="text"
+                  value={String(props.spice_is ?? '')}
+                  placeholder="e.g. 14.34F"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_is', e.target.value)}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+              <FieldRow label="Bf (Gain)">
+                <input
+                  type="number"
+                  step={1}
+                  value={Number(props.spice_bf ?? '')}
+                  placeholder="Default 255"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_bf', e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+              <FieldRow label="Vaf (Early V)">
+                <input
+                  type="number"
+                  step={1}
+                  value={Number(props.spice_vaf ?? '')}
+                  placeholder="Default 74"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_vaf', e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+            </div>
+          </div>
         </>
       )}
 
-      {component.type === 'nmos_fet' && (
-        <div className="grid grid-cols-2 gap-2">
-          <NumberRow
-            label="Gate Threshold Vgs (V)"
-            value={Number(props.v_th ?? 2.0)}
-            min={0.8}
-            max={10}
-            step={0.2}
-            onChange={(v) => onUpdateProperty(component.id, 'v_th', v)}
-          />
-          <NumberRow
-            label="Rds(on) (Ω)"
-            value={Number(props.r_ds_on ?? 0.2)}
-            min={0.05}
-            max={20}
-            step={0.05}
-            onChange={(v) => onUpdateProperty(component.id, 'r_ds_on', v)}
-          />
-        </div>
+      {(component.type === 'nmos_fet' || component.type === 'pmos_fet') && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <NumberRow
+              label="Gate Threshold Vgs (V)"
+              value={Number(props.v_th ?? 2.0)}
+              min={0.8}
+              max={10}
+              step={0.2}
+              onChange={(v) => onUpdateProperty(component.id, 'v_th', v)}
+            />
+            <NumberRow
+              label="Rds(on) (Ω)"
+              value={Number(props.r_ds_on ?? 0.2)}
+              min={0.05}
+              max={20}
+              step={0.05}
+              onChange={(v) => onUpdateProperty(component.id, 'r_ds_on', v)}
+            />
+          </div>
+          <div className="pt-1.5 mt-1.5 border-t border-[var(--fs-border)] space-y-1.5">
+            <div className="text-[10px] font-semibold text-[var(--fs-accent-text)]">SPICE Model Overrides (.MODEL)</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <FieldRow label="Vto (Thresh V)">
+                <input
+                  type="number"
+                  step={0.1}
+                  value={Number(props.spice_vto ?? '')}
+                  placeholder="Default 2.2"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_vto', e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+              <FieldRow label="Kp (Gain)">
+                <input
+                  type="number"
+                  step={1}
+                  value={Number(props.spice_kp ?? '')}
+                  placeholder="Default 20"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_kp', e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+              <FieldRow label="Lambda">
+                <input
+                  type="number"
+                  step={0.01}
+                  value={Number(props.spice_lambda ?? '')}
+                  placeholder="Default 0.0"
+                  onChange={(e) => onUpdateProperty(component.id, 'spice_lambda', e.target.value === '' ? '' : Number(e.target.value))}
+                  className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-1.5 py-0.5 text-[11px] font-mono text-[var(--fs-text-1)]"
+                />
+              </FieldRow>
+            </div>
+          </div>
+        </>
       )}
 
       {component.type === 'optocoupler' && (

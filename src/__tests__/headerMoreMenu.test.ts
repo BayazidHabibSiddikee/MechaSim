@@ -74,7 +74,7 @@ describe('Simplified Header & Categorized "..." Sub-Menus', () => {
     const html = renderToStaticMarkup(React.createElement(App));
 
     expect(html).toContain('data-testid="header-more-menu-btn"');
-    expect(html).toContain('data-testid="header-fit-view-btn"');
+    expect(html).not.toContain('data-testid="header-fit-view-btn"');
     expect(html).not.toContain('Import 3D CAD Model');
     expect(html).not.toContain('Export Simulation Logs');
   });

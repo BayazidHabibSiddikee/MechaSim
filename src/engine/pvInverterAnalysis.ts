@@ -8,100 +8,6 @@ import type {
 
 export type SpwmScheme = 'unipolar' | 'bipolar';
 
-export type FftWindowFunction =
-  | 'rectangular'
-  | 'hanning'
-  | 'hamming'
-  | 'blackman'
-  | 'blackman_harris'
-  | 'flattop';
-
-export interface FftWindowMetadata {
-  id: FftWindowFunction;
-  label: string;
-  shortLabel: string;
-  sidelobeDb: number;
-  enbwBins: number;
-  coherentGain: number;
-  summary: string;
-}
-
-export const FFT_WINDOW_OPTIONS: readonly FftWindowMetadata[] = [
-  {
-    id: 'rectangular',
-    label: 'Rectangular (Uniform)',
-    shortLabel: 'Rect',
-    sidelobeDb: -13.3,
-    enbwBins: 1.0,
-    coherentGain: 1.0,
-    summary: 'Narrowest main lobe; zero leakage for coherent integer-cycle sampling.',
-  },
-  {
-    id: 'hanning',
-    label: 'Hanning (Hann)',
-    shortLabel: 'Hann',
-    sidelobeDb: -31.5,
-    enbwBins: 1.5,
-    coherentGain: 0.5,
-    summary: 'Smooth cosine taper with rapid 18 dB/oct sidelobe decay for leakage suppression.',
-  },
-  {
-    id: 'hamming',
-    label: 'Hamming',
-    shortLabel: 'Hamming',
-    sidelobeDb: -42.7,
-    enbwBins: 1.36,
-    coherentGain: 0.54,
-    summary: 'Suppresses first sidelobe to −42.7 dB for resolving closely spaced harmonics.',
-  },
-  {
-    id: 'blackman',
-    label: 'Blackman',
-    shortLabel: 'Blackman',
-    sidelobeDb: -58.1,
-    enbwBins: 1.73,
-    coherentGain: 0.42,
-    summary: 'Classic 3-term taper with −58 dB sidelobes and strong spectral leakage rejection.',
-  },
-  {
-    id: 'blackman_harris',
-    label: 'Blackman-Harris (4-Term)',
-    shortLabel: 'Blackman-H',
-    sidelobeDb: -92.0,
-    enbwBins: 2.0,
-    coherentGain: 0.35875,
-    summary: 'Ultra-low −92 dB sidelobe floor for high dynamic-range harmonic inspection.',
-  },
-  {
-    id: 'flattop',
-    label: 'Flat-Top (5-Term)',
-    shortLabel: 'Flat-Top',
-    sidelobeDb: -93.0,
-    enbwBins: 3.77,
-    coherentGain: 0.21558,
-    summary: 'Minimal scalloping loss (<0.01 dB) for precise tone amplitude measurement.',
-  },
-] as const;
-
-export function normalizeFftWindowFunction(val: unknown): FftWindowFunction {
-  if (val === 'hann') return 'hanning';
-  if (
-    val === 'hanning' ||
-    val === 'hamming' ||
-    val === 'blackman' ||
-    val === 'blackman_harris' ||
-    val === 'flattop' ||
-    val === 'rectangular'
-  ) {
-    return val;
-  }
-  return 'rectangular';
-}
-
-export function getFftWindowMetadata(windowFn: FftWindowFunction): FftWindowMetadata {
-  return FFT_WINDOW_OPTIONS.find((w) => w.id === windowFn) ?? FFT_WINDOW_OPTIONS[0];
-}
-
 export interface PvInverterConfig {
   vdc: number;
   f1Hz: number;
@@ -128,7 +34,6 @@ export interface PvInverterConfig {
   fftWindowCycles: number;
   fftSampleRateHz: number;
   maxHarmonicOrder: number;
-  windowFunction?: FftWindowFunction;
   switchRatingV: number;
   switchRatingA: number;
   safetyMarginPct: number;
@@ -198,7 +103,6 @@ export const DEFAULT_PV_INVERTER_CONFIG: PvInverterConfig = {
   fftWindowCycles: 5,
   fftSampleRateHz: 81920,
   maxHarmonicOrder: 250,
-  windowFunction: 'rectangular',
   switchRatingV: 600,
   switchRatingA: 20,
   safetyMarginPct: 20,
@@ -318,68 +222,6 @@ export function exactDftReal(samples: Float64Array): { re: Float64Array; im: Flo
   return { re: outRe, im: outIm };
 }
 
-/**
- * Applies a periodic DFT analysis window to a real-valued time-domain buffer
- * and returns the tapered buffer alongside its exact coherent gain (sum(w)/N)
- * and equivalent noise bandwidth (ENBW in bins) for accurate RMS recovery.
- */
-export function applyFftWindow(
-  samples: Float64Array,
-  windowFn: FftWindowFunction = 'rectangular'
-): {
-  windowed: Float64Array;
-  coherentGain: number;
-  enbwBins: number;
-} {
-  const n = samples.length;
-  if (n === 0) {
-    return { windowed: new Float64Array(0), coherentGain: 1, enbwBins: 1 };
-  }
-  if (windowFn === 'rectangular') {
-    return { windowed: samples, coherentGain: 1, enbwBins: 1 };
-  }
-
-  const windowed = new Float64Array(n);
-  const twoPiOverN = (2 * Math.PI) / n;
-  let sumW = 0;
-  let sumWSq = 0;
-
-  for (let i = 0; i < n; i++) {
-    const theta = twoPiOverN * i;
-    let w = 1;
-    if (windowFn === 'hanning') {
-      w = 0.5 * (1 - Math.cos(theta));
-    } else if (windowFn === 'hamming') {
-      w = 0.54 - 0.46 * Math.cos(theta);
-    } else if (windowFn === 'blackman') {
-      // Standard 3-term Blackman (-58.1 dB peak sidelobe, coherent gain = 0.42)
-      w = 0.42 - 0.5 * Math.cos(theta) + 0.08 * Math.cos(2 * theta);
-    } else if (windowFn === 'blackman_harris') {
-      // Exact 4-term Blackman-Harris (Harris 1978, -92 dB peak sidelobe)
-      w =
-        0.35875 -
-        0.48829 * Math.cos(theta) +
-        0.14128 * Math.cos(2 * theta) -
-        0.01168 * Math.cos(3 * theta);
-    } else if (windowFn === 'flattop') {
-      // ISO 18431-2 / Heinzel 5-term Flat-Top window
-      w =
-        0.21557895 -
-        0.41663158 * Math.cos(theta) +
-        0.277263158 * Math.cos(2 * theta) -
-        0.083578947 * Math.cos(3 * theta) +
-        0.006947368 * Math.cos(4 * theta);
-    }
-    windowed[i] = samples[i] * w;
-    sumW += w;
-    sumWSq += w * w;
-  }
-
-  const coherentGain = sumW > 1e-12 ? sumW / n : 1;
-  const enbwBins = sumW > 1e-12 ? (n * sumWSq) / (sumW * sumW) : 1;
-  return { windowed, coherentGain, enbwBins };
-}
-
 export function computeLcCutoffHz(lMh: number, cUf: number): number {
   const lH = Math.max(1e-9, lMh * 1e-3);
   const cF = Math.max(1e-12, cUf * 1e-6);
@@ -429,7 +271,6 @@ function normalizeConfig(partial?: Partial<PvInverterConfig>): PvInverterConfig 
       5,
       Math.min(500, Math.round(Number.isFinite(raw.maxHarmonicOrder) ? raw.maxHarmonicOrder : 250))
     ),
-    windowFunction: normalizeFftWindowFunction(raw.windowFunction),
     switchRatingV: Math.max(50, Number.isFinite(raw.switchRatingV) ? raw.switchRatingV : 600),
     switchRatingA: Math.max(1, Number.isFinite(raw.switchRatingA) ? raw.switchRatingA : 20),
     safetyMarginPct: Math.max(0, Math.min(100, Number.isFinite(raw.safetyMarginPct) ? raw.safetyMarginPct : 20)),
@@ -460,7 +301,6 @@ function buildConfigKey(c: PvInverterConfig): string {
     c.fftWindowCycles,
     c.fftSampleRateHz.toFixed(1),
     c.maxHarmonicOrder,
-    normalizeFftWindowFunction(c.windowFunction),
     c.switchRatingV.toFixed(1),
     c.switchRatingA.toFixed(1),
     c.safetyMarginPct.toFixed(1),
@@ -767,15 +607,13 @@ export function simulatePvInverter(partial?: Partial<PvInverterConfig>): PvInver
     }
   }
 
-  // Windowed N-cycle Bluestein / Radix-2 DFT with exact coherent gain amplitude recovery
-  const windowFn = normalizeFftWindowFunction(cfg.windowFunction);
+  // Exact rectangular-window coherent DFT across the final N fundamental cycles
   const analyzeSpectrum = (samples: Float64Array, totalTrueRms: number) => {
-    const { windowed, coherentGain } = applyFftWindow(samples, windowFn);
-    const { re, im } = exactDftReal(windowed);
+    const { re, im } = exactDftReal(samples);
 
     const half = fftSize >> 1;
     const rmsBins = new Float64Array(half + 1);
-    const scale = Math.SQRT2 / (fftSize * coherentGain); // peak = 2/(N*Gc) -> RMS = sqrt(2)/(N*Gc)
+    const scale = Math.SQRT2 / fftSize; // peak = 2/N -> RMS = sqrt(2)/N
     for (let k = 1; k <= half; k++) {
       rmsBins[k] = Math.hypot(re[k], im[k]) * scale;
     }
@@ -1042,11 +880,9 @@ export function extractPvInverterConfigFromCircuit(
   // 1. Resolve DC link voltage from a properly connected dc_supply / battery across L1 (DC+) & N (DC-)
   const l1Root = findRoot(`${vsiComp.id}::L1`);
   const nRoot = findRoot(`${vsiComp.id}::N`);
-  const l1Wired = l1Root !== `${vsiComp.id}::L1`;
-  const nWired = nRoot !== `${vsiComp.id}::N`;
   let vdc = 0;
   let foundSupply = false;
-  if (l1Wired && nWired && l1Root !== nRoot) {
+  if (l1Root !== nRoot) {
     for (const c of allElecComps) {
       if (c.type !== 'dc_supply' && c.type !== 'battery') continue;
       const pRoot = findRoot(`${c.id}::+`);
@@ -1057,13 +893,29 @@ export function extractPvInverterConfigFromCircuit(
         break;
       }
     }
-  } else if (!l1Wired && !nWired && props.auto_power !== false) {
-    // Standalone VSI without wired DC pins falls back to configured DC bus parameter
-    vdc = Number(props.dc_bus_v ?? 400);
-    foundSupply = true;
   }
   if (!foundSupply) {
-    vdc = 0;
+    // Check if L1 or N is connected to any other electrical component port in the circuit
+    let l1Connected = l1Root !== `${vsiComp.id}::L1`;
+    let nConnected = nRoot !== `${vsiComp.id}::N`;
+    if (!l1Connected || !nConnected) {
+      for (const c of allElecComps) {
+        if (c.id === vsiComp.id) continue;
+        for (const p of ['+', '-', '1', '2', 'G', 'A', 'K', 'IN', 'OUT', 'IN+', 'OUT+', 'GND', 'L1', 'N']) {
+          const r = findRoot(`${c.id}::${p}`);
+          if (r === l1Root) l1Connected = true;
+          if (r === nRoot) nConnected = true;
+        }
+        if (l1Connected && nConnected) break;
+      }
+    }
+    if (!l1Connected && !nConnected && props.auto_power !== false) {
+      // Standalone VSI without wired DC pins falls back to configured DC bus parameter
+      vdc = Number(props.dc_bus_v ?? 400);
+      foundSupply = true;
+    } else {
+      vdc = 0;
+    }
   }
 
   // 2. Discover filter components (filter inductor, filter capacitor) & bypass state
@@ -1268,7 +1120,6 @@ export interface PowerFftSettings {
   fftSampleRateHz: number;
   maxHarmonicOrder: number;
   tSimSec: number;
-  windowFunction?: FftWindowFunction;
 }
 
 export interface CircuitPowerHarmonicReport {
@@ -1281,7 +1132,6 @@ export interface CircuitPowerHarmonicReport {
   waveformPreview: PvWaveformPreviewPoint[];
   gatePulsePreview?: PvGatePulsePoint[];
   fftSettings: PowerFftSettings & {
-    windowFunction: FftWindowFunction;
     fftSize: number;
     effectiveSampleRateHz: number;
     freqResolutionHz: number;
@@ -1380,7 +1230,6 @@ export function analyzeCircuitPowerHarmonics(
   const fsFftReq = Math.max(2000, Math.min(200000, Number(fftInput.fftSampleRateHz ?? 81920)));
   const maxOrderReq = Math.max(5, Math.min(500, Math.round(Number(fftInput.maxHarmonicOrder ?? 250))));
   const tSimReq = Math.max(0.1, Math.min(2.0, Number(fftInput.tSimSec ?? 0.3)));
-  const windowFnReq = normalizeFftWindowFunction(fftInput.windowFunction ?? pvOverrides?.windowFunction);
 
   const findRoot = buildQuickElectricalFindRoot(components, connections);
 
@@ -1398,7 +1247,6 @@ export function analyzeCircuitPowerHarmonics(
       fftSampleRateHz: fsFftReq,
       maxHarmonicOrder: maxOrderReq,
       tSimSec: tSimReq,
-      windowFunction: windowFnReq,
     });
     const res = simulatePvInverter(merged);
     const m = res.metrics;
@@ -1417,7 +1265,6 @@ export function analyzeCircuitPowerHarmonics(
         fftSampleRateHz: m.fftSampleRateHz,
         maxHarmonicOrder: maxOrderReq,
         tSimSec: m.tSimSec,
-        windowFunction: windowFnReq,
         fftSize: m.fftSize,
         effectiveSampleRateHz: m.fftSampleRateHz,
         freqResolutionHz: Number((m.f1Hz / m.fftWindowCycles).toFixed(3)),
@@ -1511,18 +1358,15 @@ export function analyzeCircuitPowerHarmonics(
       }
     }
 
-    const acWin = applyFftWindow(vAcSamples, windowFnReq);
-    const dcWin = applyFftWindow(vDcSamples, windowFnReq);
-    const iWin = applyFftWindow(iAcSamples, windowFnReq);
-    const acDft = exactDftReal(acWin.windowed);
-    const dcDft = exactDftReal(dcWin.windowed);
-    const iDft = exactDftReal(iWin.windowed);
+    const acDft = exactDftReal(vAcSamples);
+    const dcDft = exactDftReal(vDcSamples);
+    const iDft = exactDftReal(iAcSamples);
     const half = fftSize >> 1;
-    const scale = Math.SQRT2 / (fftSize * acWin.coherentGain);
+    const scale = Math.SQRT2 / fftSize;
 
     const iFundRms = Math.hypot(iDft.re[cyclesReq] ?? 0, iDft.im[cyclesReq] ?? 0) * scale;
     const vAcFundRms = Math.hypot(acDft.re[cyclesReq] ?? 0, acDft.im[cyclesReq] ?? 0) * scale;
-    const vDcMean = (dcDft.re[0] ?? 0) / (fftSize * dcWin.coherentGain);
+    const vDcMean = (dcDft.re[0] ?? 0) / fftSize;
     const vDcFundRms = Math.max(vDcMean, Math.hypot(dcDft.re[cyclesReq] ?? 0, dcDft.im[cyclesReq] ?? 0) * scale);
 
     const nWin = Math.max(1, winCount);
@@ -1583,7 +1427,6 @@ export function analyzeCircuitPowerHarmonics(
         fftSampleRateHz: Number(effectiveFs.toFixed(1)),
         maxHarmonicOrder: maxOrderReq,
         tSimSec: Number(tSimEff.toFixed(3)),
-        windowFunction: windowFnReq,
         fftSize,
         effectiveSampleRateHz: Number(effectiveFs.toFixed(1)),
         freqResolutionHz: Number((f1 / cyclesReq).toFixed(3)),
@@ -1658,12 +1501,10 @@ export function analyzeCircuitPowerHarmonics(
       if (Math.abs(cur) > maxIPk) maxIPk = Math.abs(cur);
     }
 
-    const vWin = applyFftWindow(vSamples, windowFnReq);
-    const iWin = applyFftWindow(iSamples, windowFnReq);
-    const vDft = exactDftReal(vWin.windowed);
-    const iDft = exactDftReal(iWin.windowed);
+    const vDft = exactDftReal(vSamples);
+    const iDft = exactDftReal(iSamples);
     const half = fftSize >> 1;
-    const scale = Math.SQRT2 / (fftSize * vWin.coherentGain);
+    const scale = Math.SQRT2 / fftSize;
     const vFundRms = Math.hypot(vDft.re[cyclesReq] ?? 0, vDft.im[cyclesReq] ?? 0) * scale;
     const iFundRms = Math.hypot(iDft.re[cyclesReq] ?? 0, iDft.im[cyclesReq] ?? 0) * scale;
     const vTrueRms = Math.sqrt(sumVSq / fftSize);
@@ -1714,7 +1555,6 @@ export function analyzeCircuitPowerHarmonics(
         fftSampleRateHz: Number(effectiveFs.toFixed(1)),
         maxHarmonicOrder: maxOrderReq,
         tSimSec: tSimReq,
-        windowFunction: windowFnReq,
         fftSize,
         effectiveSampleRateHz: Number(effectiveFs.toFixed(1)),
         freqResolutionHz: Number((f1 / cyclesReq).toFixed(3)),
@@ -1753,7 +1593,6 @@ export function analyzeCircuitPowerHarmonics(
       fftSampleRateHz: fsFftReq,
       maxHarmonicOrder: maxOrderReq,
       tSimSec: tSimReq,
-      windowFunction: windowFnReq,
       fftSize: 0,
       effectiveSampleRateHz: fsFftReq,
       freqResolutionHz: Number((f1Req / cyclesReq).toFixed(3)),
@@ -1780,490 +1619,3 @@ export function analyzeCircuitPowerHarmonics(
     note: 'Select the "Single-Phase PV Inverter (SPWM & Harmonics)" or "AC Rectifier, Filter & Scope Lab" example from the circuit selector on the left.',
   };
 }
-
-export type SpectrumPeakChannel = 'vOut' | 'vInv' | 'iLoad' | 'compare';
-
-export interface DetectedSpectrumPeak {
-  rank: number;
-  order: number;
-  freqHz: number;
-  freqLabel: string;
-  magnitudePct: number;
-  magnitudeRms: number;
-  magnitudeDb: number;
-  channel: 'vOut' | 'vInv' | 'iLoad';
-}
-
-export function formatFrequencyCompact(freqHz: number): string {
-  if (!Number.isFinite(freqHz)) return '0 Hz';
-  if (Math.abs(freqHz) >= 1000) {
-    const khz = freqHz / 1000;
-    const formatted = Number.isInteger(khz)
-      ? khz.toFixed(0)
-      : khz.toFixed(2).replace(/\.?0+$/, '');
-    return `${formatted} kHz`;
-  }
-  return `${Number.isInteger(freqHz) ? freqHz.toFixed(0) : freqHz.toFixed(1)} Hz`;
-}
-
-/**
- * Pure DSP spectral peak detector for harmonic bar spectra.
- * Finds the top local amplitude maxima above the floor while enforcing
- * minimum harmonic-order spacing so chart peak markers remain legible.
- */
-export function detectSpectrumPeaks(
-  spectrum: readonly HarmonicSpectrumPoint[],
-  options?: {
-    channel?: SpectrumPeakChannel;
-    maxPeaks?: number;
-    minPctThreshold?: number;
-    minOrderSpacing?: number;
-    dbFloor?: number;
-  }
-): DetectedSpectrumPeak[] {
-  if (!spectrum || spectrum.length === 0) return [];
-
-  const channelMode = options?.channel ?? 'vOut';
-  const maxPeaks = Math.max(1, Math.min(12, Math.round(options?.maxPeaks ?? 5)));
-  const minPctThreshold = Math.max(0, options?.minPctThreshold ?? 0.15);
-  const minOrderSpacing = Math.max(1, Math.round(options?.minOrderSpacing ?? 2));
-  const dbFloor = options?.dbFloor ?? -80;
-
-  interface Candidate {
-    order: number;
-    freqHz: number;
-    pct: number;
-    rms: number;
-    db: number;
-    channel: 'vOut' | 'vInv' | 'iLoad';
-  }
-
-  const evalPoint = (pt: HarmonicSpectrumPoint): Candidate => {
-    let ch: 'vOut' | 'vInv' | 'iLoad' = 'vOut';
-    let pct = pt.vOutPct;
-    let rms = pt.vOutRms;
-    if (channelMode === 'vInv') {
-      ch = 'vInv';
-      pct = pt.vInvPct;
-      rms = pt.vInvRms;
-    } else if (channelMode === 'iLoad') {
-      ch = 'iLoad';
-      pct = pt.iLoadPct;
-      rms = pt.iLoadRms;
-    } else if (channelMode === 'compare') {
-      if (pt.vInvPct >= pt.vOutPct) {
-        ch = 'vInv';
-        pct = pt.vInvPct;
-        rms = pt.vInvRms;
-      } else {
-        ch = 'vOut';
-        pct = pt.vOutPct;
-        rms = pt.vOutRms;
-      }
-    }
-    const db =
-      pct > 0 && Number.isFinite(pct)
-        ? Math.max(dbFloor, Number((20 * Math.log10(pct / 100)).toFixed(2)))
-        : dbFloor;
-    return {
-      order: pt.order,
-      freqHz: pt.freqHz,
-      pct,
-      rms,
-      db,
-      channel: ch,
-    };
-  };
-
-  const evaluated = spectrum.map(evalPoint);
-  const localMaxima: Candidate[] = [];
-
-  for (let i = 0; i < evaluated.length; i++) {
-    const cur = evaluated[i];
-    if (cur.pct <= 0 && cur.rms <= 0) continue;
-
-    const prev = i > 0 ? evaluated[i - 1] : null;
-    const next = i + 1 < evaluated.length ? evaluated[i + 1] : null;
-    const adjPrev = prev && cur.order - prev.order === 1 ? prev : null;
-    const adjNext = next && next.order - cur.order === 1 ? next : null;
-
-    const gePrev = !adjPrev || cur.pct >= adjPrev.pct;
-    const geNext = !adjNext || cur.pct >= adjNext.pct;
-    const strictlyAboveNeighbor =
-      (!adjPrev && !adjNext) ||
-      (adjPrev ? cur.pct > adjPrev.pct : false) ||
-      (adjNext ? cur.pct > adjNext.pct : false);
-
-    if (gePrev && geNext && strictlyAboveNeighbor) {
-      localMaxima.push(cur);
-    }
-  }
-
-  const primaryPool = localMaxima.filter((c) => c.pct >= minPctThreshold);
-  const pool =
-    primaryPool.length > 0
-      ? primaryPool
-      : localMaxima.filter((c) => c.pct >= 0.01 || c.rms > 1e-4);
-
-  pool.sort((a, b) => {
-    if (b.pct !== a.pct) return b.pct - a.pct;
-    if (b.rms !== a.rms) return b.rms - a.rms;
-    return a.order - b.order;
-  });
-
-  const selected: Candidate[] = [];
-  for (const cand of pool) {
-    if (selected.length >= maxPeaks) break;
-    const tooClose = selected.some((s) => Math.abs(s.order - cand.order) < minOrderSpacing);
-    if (!tooClose) {
-      selected.push(cand);
-    }
-  }
-
-  return selected.map((c, idx) => ({
-    rank: idx + 1,
-    order: c.order,
-    freqHz: c.freqHz,
-    freqLabel: formatFrequencyCompact(c.freqHz),
-    magnitudePct: c.pct,
-    magnitudeRms: c.rms,
-    magnitudeDb: c.db,
-    channel: c.channel,
-  }));
-}
-
-export interface FundamentalHarmonicMarker {
-  order: number;
-  harmonicLabel: string;
-  freqHz: number;
-  freqLabel: string;
-  magnitudePct: number;
-  magnitudeRms: number;
-  magnitudeDb: number;
-  channel: 'vOut' | 'vInv' | 'iLoad';
-}
-
-/**
- * Extracts markers for the fundamental frequency (f1, order 1) and its first N harmonics
- * (default 3 harmonics: 2f1, 3f1, 4f1 -> orders 2, 3, 4) from a harmonic spectrum slice.
- */
-export function extractFundamentalHarmonicMarkers(
-  spectrum: readonly HarmonicSpectrumPoint[],
-  options?: {
-    channel?: SpectrumPeakChannel;
-    harmonicCount?: number;
-    dbFloor?: number;
-  }
-): FundamentalHarmonicMarker[] {
-  if (!spectrum || spectrum.length === 0) return [];
-
-  const channelMode = options?.channel ?? 'vOut';
-  const harmonicCount = Math.max(0, Math.min(10, Math.round(options?.harmonicCount ?? 3)));
-  const maxOrder = 1 + harmonicCount;
-  const dbFloor = options?.dbFloor ?? -80;
-
-  const byOrder = new Map<number, HarmonicSpectrumPoint>();
-  for (const pt of spectrum) {
-    if (pt.order >= 1 && pt.order <= maxOrder) {
-      byOrder.set(pt.order, pt);
-    }
-  }
-
-  const markers: FundamentalHarmonicMarker[] = [];
-  for (let order = 1; order <= maxOrder; order++) {
-    const pt = byOrder.get(order);
-    if (!pt) continue;
-
-    let ch: 'vOut' | 'vInv' | 'iLoad' = 'vOut';
-    let pct = pt.vOutPct;
-    let rms = pt.vOutRms;
-    if (channelMode === 'vInv') {
-      ch = 'vInv';
-      pct = pt.vInvPct;
-      rms = pt.vInvRms;
-    } else if (channelMode === 'iLoad') {
-      ch = 'iLoad';
-      pct = pt.iLoadPct;
-      rms = pt.iLoadRms;
-    } else if (channelMode === 'compare') {
-      if (pt.vInvPct >= pt.vOutPct) {
-        ch = 'vInv';
-        pct = pt.vInvPct;
-        rms = pt.vInvRms;
-      } else {
-        ch = 'vOut';
-        pct = pt.vOutPct;
-        rms = pt.vOutRms;
-      }
-    }
-
-    const db =
-      pct > 0 && Number.isFinite(pct)
-        ? Math.max(dbFloor, Number((20 * Math.log10(pct / 100)).toFixed(2)))
-        : dbFloor;
-
-    markers.push({
-      order,
-      harmonicLabel: order === 1 ? 'f1' : `${order}f1`,
-      freqHz: pt.freqHz,
-      freqLabel: formatFrequencyCompact(pt.freqHz),
-      magnitudePct: pct,
-      magnitudeRms: rms,
-      magnitudeDb: db,
-      channel: ch,
-    });
-  }
-
-  return markers;
-}
-
-export interface ThdChannelSummaryRow {
-  channel: 'vOut' | 'vInv' | 'iLoad';
-  label: string;
-  unit: 'V' | 'A';
-  isComplianceTarget: boolean;
-  fundamentalHz: number;
-  fundamentalRms: number;
-  harmonicRms: number;
-  totalSpectralRms: number;
-  thdFPct: number;
-  thdRPct: number;
-  thd50Pct: number;
-  distortionFactor: number;
-  dominantOrder: number | null;
-  dominantFreqHz: number | null;
-  dominantFreqLabel: string;
-  dominantPct: number;
-  harmonicCount: number;
-  maxOrderEvaluated: number;
-}
-
-export interface SpectrumThdSummary {
-  fundamentalHz: number;
-  harmonicCount: number;
-  maxOrderEvaluated: number;
-  rows: ThdChannelSummaryRow[];
-}
-
-/**
- * Pure DSP Total Harmonic Distortion (THD) calculator from detected fundamental (H1)
- * and harmonic components (H2..Hmax) across voltage and load-current channels.
- *
- * Uses exact IEEE 519 / IEC 61000-4-7 definitions:
- * - THD-F (%) = sqrt(sum_{h=2..N} X_h^2) / X_1 * 100
- * - THD-R (%) = sqrt(sum_{h=2..N} X_h^2) / sqrt(X_1^2 + sum_{h=2..N} X_h^2) * 100
- * - Distortion Factor (DF) = 1 / sqrt(1 + (THD-F / 100)^2)
- */
-export function computeSpectrumThdSummary(
-  spectrum: readonly HarmonicSpectrumPoint[],
-  topologyKind: CircuitPowerHarmonicReport['topologyKind'] = 'pv_inverter'
-): SpectrumThdSummary {
-  if (!spectrum || spectrum.length === 0) {
-    return {
-      fundamentalHz: 0,
-      harmonicCount: 0,
-      maxOrderEvaluated: 0,
-      rows: [],
-    };
-  }
-
-  const h1 = spectrum.find((pt) => pt.order === 1) ?? spectrum[0];
-  const fundamentalHz = h1.freqHz;
-  let harmonicCount = 0;
-  let maxOrderEvaluated = h1.order;
-  for (const pt of spectrum) {
-    if (pt.order >= 2) harmonicCount++;
-    if (pt.order > maxOrderEvaluated) maxOrderEvaluated = pt.order;
-  }
-
-  const channelDefs: Array<{
-    channel: 'vOut' | 'vInv' | 'iLoad';
-    label: string;
-    unit: 'V' | 'A';
-    isComplianceTarget: boolean;
-    getRms: (pt: HarmonicSpectrumPoint) => number;
-  }> = [
-    {
-      channel: 'vOut',
-      label:
-        topologyKind === 'diode_rectifier'
-          ? 'DC Output Voltage (Vdc)'
-          : topologyKind === 'ac_converter'
-            ? 'Output Voltage (Vo)'
-            : 'Post-Filter Output (Vo)',
-      unit: 'V',
-      isComplianceTarget: topologyKind !== 'diode_rectifier',
-      getRms: (pt) => pt.vOutRms,
-    },
-    {
-      channel: 'vInv',
-      label:
-        topologyKind === 'diode_rectifier'
-          ? 'AC Input Voltage (Vin)'
-          : topologyKind === 'ac_converter'
-            ? 'Source Voltage (Vs)'
-            : 'Pre-Filter Bridge (Vinv)',
-      unit: 'V',
-      isComplianceTarget: false,
-      getRms: (pt) => pt.vInvRms,
-    },
-    {
-      channel: 'iLoad',
-      label:
-        topologyKind === 'diode_rectifier'
-          ? 'AC Line Current (Iac)'
-          : 'Load Current (Iload)',
-      unit: 'A',
-      isComplianceTarget: topologyKind === 'diode_rectifier',
-      getRms: (pt) => pt.iLoadRms,
-    },
-  ];
-
-  const rows: ThdChannelSummaryRow[] = channelDefs.map((def) => {
-    const fundRms = Math.max(0, def.getRms(h1));
-    let sumHarmSq = 0;
-    let sumHarm50Sq = 0;
-    let dominantOrder: number | null = null;
-    let dominantFreqHz: number | null = null;
-    let dominantRms = -1;
-
-    for (const pt of spectrum) {
-      if (pt.order < 2) continue;
-      const rms = Math.max(0, def.getRms(pt));
-      const sq = rms * rms;
-      sumHarmSq += sq;
-      if (pt.order <= 50) {
-        sumHarm50Sq += sq;
-      }
-      if (rms > dominantRms && rms > 1e-9) {
-        dominantRms = rms;
-        dominantOrder = pt.order;
-        dominantFreqHz = pt.freqHz;
-      }
-    }
-
-    const harmonicRms = Math.sqrt(sumHarmSq);
-    const totalSpectralRms = Math.hypot(fundRms, harmonicRms);
-    const thdFPct = fundRms > 1e-9 ? (harmonicRms / fundRms) * 100 : 0;
-    const thdRPct = totalSpectralRms > 1e-9 ? (harmonicRms / totalSpectralRms) * 100 : 0;
-    const thd50Pct = fundRms > 1e-9 ? (Math.sqrt(sumHarm50Sq) / fundRms) * 100 : 0;
-    const distortionFactor =
-      fundRms > 1e-9 ? 1 / Math.sqrt(1 + (thdFPct / 100) * (thdFPct / 100)) : 0;
-    const dominantPct =
-      fundRms > 1e-9 && dominantRms > 0 ? (dominantRms / fundRms) * 100 : 0;
-
-    return {
-      channel: def.channel,
-      label: def.label,
-      unit: def.unit,
-      isComplianceTarget: def.isComplianceTarget,
-      fundamentalHz,
-      fundamentalRms: Number(fundRms.toFixed(def.unit === 'A' ? 4 : 3)),
-      harmonicRms: Number(harmonicRms.toFixed(def.unit === 'A' ? 4 : 3)),
-      totalSpectralRms: Number(totalSpectralRms.toFixed(def.unit === 'A' ? 4 : 3)),
-      thdFPct: Number(thdFPct.toFixed(2)),
-      thdRPct: Number(thdRPct.toFixed(2)),
-      thd50Pct: Number(thd50Pct.toFixed(2)),
-      distortionFactor: Number(distortionFactor.toFixed(4)),
-      dominantOrder,
-      dominantFreqHz,
-      dominantFreqLabel:
-        dominantFreqHz !== null ? formatFrequencyCompact(dominantFreqHz) : '—',
-      dominantPct: Number(dominantPct.toFixed(2)),
-      harmonicCount,
-      maxOrderEvaluated,
-    };
-  });
-
-  return {
-    fundamentalHz,
-    harmonicCount,
-    maxOrderEvaluated,
-    rows,
-  };
-}
-
-export interface PowerFftCsvOptions {
-  circuitLabel?: string;
-  spectrum?: readonly HarmonicSpectrumPoint[];
-  scopeLabel?: string;
-  dbFloor?: number;
-}
-
-function formatSpectralDbCsv(pct: number, dbFloor: number): string {
-  if (!Number.isFinite(pct) || pct <= 0) return dbFloor.toFixed(2);
-  const db = Math.max(dbFloor, 20 * Math.log10(pct / 100));
-  return db.toFixed(2);
-}
-
-function sanitizeFilenameToken(raw: string): string {
-  return (
-    raw
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'circuit'
-  );
-}
-
-export function buildPowerFftCsvFilename(
-  circuitId: string,
-  report: Pick<CircuitPowerHarmonicReport, 'fftSettings'>,
-  suffix?: string
-): string {
-  const safeId = sanitizeFilenameToken(circuitId);
-  const winId = sanitizeFilenameToken(report.fftSettings.windowFunction);
-  const extra = suffix ? `-${sanitizeFilenameToken(suffix)}` : '';
-  return `fft-spectrum-${safeId}-${Math.round(report.fftSettings.f1Hz)}hz-${report.fftSettings.fftWindowCycles}cyc-${winId}${extra}.csv`;
-}
-
-/**
- * Serializes Power FFT spectral analysis data into a standards-compliant CSV
- * (with `#` comment headers compatible with pandas / MATLAB / Excel) containing
- * harmonic orders, frequencies (Hz), and magnitudes in RMS, % of fundamental, and dBc.
- */
-export function buildPowerFftCsv(
-  report: CircuitPowerHarmonicReport,
-  options?: PowerFftCsvOptions
-): string {
-  const rows = options?.spectrum ?? report.harmonicSpectrum;
-  const dbFloor = options?.dbFloor ?? -80;
-  const winMeta = getFftWindowMetadata(report.fftSettings.windowFunction);
-  const thdSummary = computeSpectrumThdSummary(report.harmonicSpectrum, report.topologyKind);
-  const outThd = thdSummary.rows.find((r) => r.channel === 'vOut')?.thdFPct ?? 0;
-  const invThd = thdSummary.rows.find((r) => r.channel === 'vInv')?.thdFPct ?? 0;
-  const curThd = thdSummary.rows.find((r) => r.channel === 'iLoad')?.thdFPct ?? 0;
-
-  const lines: string[] = [
-    '# MechaSim Power Electronics & FFT Spectral Export',
-    `# Circuit: ${(options?.circuitLabel ?? 'Active Circuit').replace(/[\r\n]+/g, ' ')}`,
-    `# Topology: ${report.topologyLabel.replace(/[\r\n]+/g, ' ')}`,
-    `# Scope: ${options?.scopeLabel ?? `Full Spectrum (H1-H${report.fftSettings.maxOrderEvaluated})`} (${rows.length} bins)`,
-    `# f1_Hz=${report.fftSettings.f1Hz}, Cycles=${report.fftSettings.fftWindowCycles}, WindowFn=${winMeta.label}, fs_fft_Hz=${report.fftSettings.effectiveSampleRateHz}, FFT_Size=${report.fftSettings.fftSize}, df_Hz=${report.fftSettings.freqResolutionHz}, Window=[${report.fftSettings.tWinStartSec}s..${report.fftSettings.tWinEndSec}s], SolverStep_us=${report.fftSettings.solverStepUs}`,
-    `# THD_F_VOut_Pct=${outThd.toFixed(2)}, THD_F_VPreFilter_Pct=${invThd.toFixed(2)}, THD_F_ILoad_Pct=${curThd.toFixed(2)}`,
-    'Order,Freq_Hz,V_PreFilter_Vrms,V_PreFilter_Pct,V_PreFilter_dBc,V_Out_Vrms,V_Out_Pct,V_Out_dBc,I_Load_Arms,I_Load_Pct,I_Load_dBc',
-  ];
-
-  for (const r of rows) {
-    lines.push(
-      [
-        r.order,
-        r.freqHz,
-        r.vInvRms,
-        r.vInvPct,
-        formatSpectralDbCsv(r.vInvPct, dbFloor),
-        r.vOutRms,
-        r.vOutPct,
-        formatSpectralDbCsv(r.vOutPct, dbFloor),
-        r.iLoadRms,
-        r.iLoadPct,
-        formatSpectralDbCsv(r.iLoadPct, dbFloor),
-      ].join(',')
-    );
-  }
-
-  return lines.join('\n');
-}
-
-
-
-

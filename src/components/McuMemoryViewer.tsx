@@ -504,7 +504,7 @@ export const McuMemoryViewer: React.FC<McuMemoryViewerProps> = ({
                     const changed = diffOffsetSet.has(idx);
                     const selected = selectedAddress === byteAddr;
                     return (
-                      <span role="button" tabIndex={0}
+                      <span
                         key={col}
                         onClick={() => setSelectedAddress(byteAddr)}
                         title={`${formatAddr(byteAddr, activeSlice.addressDigits)} = 0x${formatByteHex(

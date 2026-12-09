@@ -138,7 +138,7 @@ export function exportCircuitToSpiceNetlist(
   const graph = extractUnifiedEcadGraph(circuit);
 
   const lines: string[] = [
-    `* ${graph.title} - Exported from MechaSim (From Simulation To Creation)`,
+    `* ${graph.title} - Exported from RoboSim (FluidSim Studio)`,
     `* Compatible with NI Multisim, LTspice, KiCad ngspice & Proteus SPICE`,
     `* Electrical/PLC components: ${graph.electricalComponents.length} | Filtered fluid parts: ${graph.filteredFluidCount}`,
   ];
@@ -364,33 +364,23 @@ export function exportCircuitToSpiceNetlist(
         break;
       }
 
-      case 'plc_8i8o': {
-        needsPlcSubckt = true;
-        const pinOrder = [
-          '24V',
-          '0V',
-          'I0.0',
-          'I0.1',
-          'I0.2',
-          'I0.3',
-          'I0.4',
-          'I0.5',
-          'I0.6',
-          'I0.7',
-          'Q0.0',
-          'Q0.1',
-          'Q0.2',
-          'Q0.3',
-          'Q0.4',
-          'Q0.5',
-          'Q0.6',
-          'Q0.7',
-        ];
+      case 'plc_8i8o':
+      case 'plc_16i16o': {
+        const is16 = comp.type === 'plc_16i16o';
+        if (!is16) needsPlcSubckt = true;
+        const pinOrder = ['24V', '0V'];
+        const count = is16 ? 16 : 8;
+        for (let i = 0; i < count; i++) {
+          pinOrder.push(`I${Math.floor(i / 8)}.${i % 8}`);
+        }
+        for (let i = 0; i < count; i++) {
+          pinOrder.push(`Q${Math.floor(i / 8)}.${i % 8}`);
+        }
         elements.push({
           ref: nextRef('X', comp),
           kind: 'subckt',
           nodes: pinOrder.map((p) => netFor(comp.id, p)),
-          value: 'MECHASIM_PLC_8I8O',
+          value: is16 ? 'ROBOSIM_PLC_16I16O' : 'ROBOSIM_PLC_8I8O',
         });
         break;
       }
@@ -429,16 +419,16 @@ export function exportCircuitToSpiceNetlist(
     }
     if (needsPlcSubckt) {
       lines.push(
-        '.SUBCKT MECHASIM_PLC_8I8O P24V P0V I00 I01 I02 I03 I04 I05 I06 I07 Q00 Q01 Q02 Q03 Q04 Q05 Q06 Q07',
+        '.SUBCKT ROBOSIM_PLC_8I8O P24V P0V I00 I01 I02 I03 I04 I05 I06 I07 Q00 Q01 Q02 Q03 Q04 Q05 Q06 Q07',
         'R_PWR P24V P0V 1k',
-        '.ENDS MECHASIM_PLC_8I8O'
+        '.ENDS ROBOSIM_PLC_8I8O'
       );
     }
   }
 
   lines.push('.TRAN 1m 200m', '.END');
 
-  const safeName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Netlist';
+  const safeName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Netlist';
   return {
     content: `${lines.join('\n')}\n`,
     filename: `${safeName}.cir`,
@@ -599,30 +589,15 @@ export function importSpiceNetlistToCircuit(
       });
     } else if (el.kind === 'subckt') {
       if (/plc/i.test(el.value) || /plc/i.test(el.ref)) {
-        const plcPorts = [
-          '24V',
-          '0V',
-          'I0.0',
-          'I0.1',
-          'I0.2',
-          'I0.3',
-          'I0.4',
-          'I0.5',
-          'I0.6',
-          'I0.7',
-          'Q0.0',
-          'Q0.1',
-          'Q0.2',
-          'Q0.3',
-          'Q0.4',
-          'Q0.5',
-          'Q0.6',
-          'Q0.7',
-        ];
+        const is16 = /16i16o|16/i.test(el.value) || el.nodes.length > 20;
+        const count = is16 ? 16 : 8;
+        const plcPorts = ['24V', '0V'];
+        for (let i = 0; i < count; i++) plcPorts.push(`I${Math.floor(i / 8)}.${i % 8}`);
+        for (let i = 0; i < count; i++) plcPorts.push(`Q${Math.floor(i / 8)}.${i % 8}`);
         specs.push({
           id,
           ref: el.ref,
-          type: 'plc_8i8o',
+          type: is16 ? 'plc_16i16o' : 'plc_8i8o',
           properties: {},
           pinNets: el.nodes
             .slice(0, plcPorts.length)

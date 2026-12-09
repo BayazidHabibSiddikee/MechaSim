@@ -99,6 +99,7 @@ const EXACT_TYPE_COST_USD: Record<string, number> = {
   air_motor: 215,
   rotary_actuator: 275,
   plc_8i8o: 340,
+  plc_16i16o: 520,
   vfd_drive: 245,
   dc_supply: 88,
   ac_source: 95,

@@ -33,7 +33,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
-            <span>Install MechaSim Desktop / App</span>
+            <span>Install RoboSim Desktop / App</span>
           </button>
         ) : (
           <button
@@ -56,11 +56,11 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
           className="p-3 rounded-lg bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] text-xs space-y-2"
         >
           <div className="font-semibold text-[var(--fs-text-1)]">
-            Install MechaSim on Windows, Linux, or Apple (macOS &amp; iOS):
+            Install RoboSim on Windows, Linux, or Apple (macOS &amp; iOS):
           </div>
           {isInIframe && (
             <div className="text-[11px] text-[var(--fs-warn-text)]">
-              Tip: Open MechaSim in a full browser tab first (browsers disable one-click OS app installation inside preview frames).
+              Tip: Open RoboSim in a full browser tab first (browsers disable one-click OS app installation inside preview frames).
             </div>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
@@ -70,7 +70,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 <span>Windows 10 / 11</span>
               </div>
               <p className="text-[var(--fs-text-3)]">
-                Click the <strong>Install MechaSim</strong> icon in the Chrome/Edge address bar, or run <code className="font-mono">run-windows.bat</code> with <code className="font-mono">icons/robosim.ico</code>.
+                Click the <strong>Install RoboSim</strong> icon in the Chrome/Edge address bar, or run <code className="font-mono">run-windows.bat</code> with <code className="font-mono">icons/robosim.ico</code>.
               </p>
             </div>
             <div className="p-2 rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1">

@@ -5,11 +5,15 @@ import {
   Check,
   Clock,
   Coffee,
+  Coins,
   Copy,
+  Cpu,
+  CreditCard,
   Download,
   ExternalLink,
   Flame,
   FolderInput,
+  GraduationCap,
   HardDrive,
   Heart,
   LayoutPanelLeft,
@@ -22,6 +26,9 @@ import {
   Settings,
   Sparkles,
   Terminal,
+  Users,
+  Wallet,
+  Wrench,
   X,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -65,6 +72,8 @@ export const AUTHOR_GITHUB_REPO_URL = 'https://github.com/BayazidHabibSiddikee/F
 export const AUTHOR_GITHUB_ISSUES_URL =
   'https://github.com/BayazidHabibSiddikee/Fluidsim-Linux/issues';
 export const AUTHOR_EMAIL = '2208053.mte.ruet@gmail.com';
+export const AUTHOR_SOLANA_USDT_ADDRESS = 'jHRpszxs95FefFNc8VUkhMM7ztecRMMZdwQ5DW7PKdo';
+export const AUTHOR_REDOTPAY_URL = 'https://p.redotpay.com/m/UhDlffwtmO';
 
 interface SettingsModalProps {
   open: boolean;
@@ -73,7 +82,6 @@ interface SettingsModalProps {
   gridSize: GridSizePx;
   snapToGrid: boolean;
   showPinLabels?: boolean;
-  showWireLayers?: boolean;
   graphOpen: boolean;
   soundEnabled: boolean;
   project: FluidSimProject;
@@ -83,7 +91,6 @@ interface SettingsModalProps {
   onGridSizeChange: (size: GridSizePx) => void;
   onToggleSnapToGrid: () => void;
   onTogglePinLabels?: () => void;
-  onToggleWireLayers?: () => void;
   onToggleGraph: () => void;
   onToggleSound: () => void;
   onSaveCircuitFile: () => void;
@@ -101,7 +108,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   gridSize,
   snapToGrid,
   showPinLabels = true,
-  showWireLayers = false,
   graphOpen,
   soundEnabled,
   project,
@@ -111,7 +117,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onGridSizeChange,
   onToggleSnapToGrid,
   onTogglePinLabels,
-  onToggleWireLayers,
   onToggleGraph,
   onToggleSound,
   onSaveCircuitFile,
@@ -180,7 +185,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const exportCount = nodeValues.filter((n) => n.kind === 'telemetry').length;
 
   return (
-    <div role="button" tabIndex={0}
+    <div
       className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={onClose}
     >
@@ -384,39 +389,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       onToggle={onTogglePinLabels}
                     />
                   )}
-
-                  <button
-                    type="button"
-                    data-testid="toggle-wire-layers-btn"
-                    aria-pressed={Boolean(showWireLayers)}
-                    onClick={() => {
-                      if (onToggleWireLayers) {
-                        onToggleWireLayers();
-                      } else {
-                        onUpdateSettings((prev) => ({
-                          ...prev,
-                          showWireLayers: !prev.showWireLayers,
-                        }));
-                      }
-                    }}
-                    className="p-3 rounded-md bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] hover:bg-[var(--fs-elevated)] flex items-center justify-between gap-3 text-left cursor-pointer transition-colors"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-[var(--fs-text-1)] truncate">Show Wire Layers</div>
-                      <div className="text-[11px] text-[var(--fs-text-3)] truncate">
-                        Z-order elevation shadows &amp; layer badges on wires
-                      </div>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded font-mono text-[10.5px] font-semibold shrink-0 ${
-                        showWireLayers
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-[var(--fs-input)] text-[var(--fs-text-3)] border border-[var(--fs-border)]'
-                      }`}
-                    >
-                      {showWireLayers ? 'ON' : 'OFF'}
-                    </span>
-                  </button>
 
                   <ToggleRow
                     title="Telemetry Oscilloscope"
@@ -1279,24 +1251,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-bold text-[var(--fs-text-1)]">
-                        Support User — Buy a Few Coffees in Hot Winter! (Coffees, Kacchi &amp; Foods in Hot Winter)
+                        Support User — Buy a Few Coffees in Hot Winter!
                       </h3>
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/15 text-amber-600 border border-amber-500/30">
                         <Heart className="w-3 h-3" />
-                        <span>Creator Support · Kacchi Biryani · bKash</span>
+                        <span>Creator Support</span>
                       </span>
                     </div>
                     <p className="text-[11.5px] text-[var(--fs-text-2)] leading-relaxed">
-                      Building <strong>MechaSim (From Simulation To Creation)</strong> across Hydraulics, Pneumatics, Electronics, 3D Digital Twin, PLC Ladder, and C++ MCU firmware takes many late winter nights. If MechaSim helps your engineering labs, coursework, or robotics projects, please send a few coffees or Kacchi Biryani in this hot winter!
+                      Building <strong>RoboSim (From Simulation to Creation)</strong> across Hydraulics, Pneumatics, Electronics, 3D Digital Twin, PLC Ladder, and C++ MCU firmware takes many late winter nights. If RoboSim helps your engineering labs, coursework, or robotics projects, please send a few coffees in this hot winter!
                     </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-[10.5px] font-mono text-[var(--fs-text-3)]">
-                      <div className="p-1.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] truncate">
-                        SOL: CkWeEgUTzuBuL4ifkeSHr7c5y96y9jeaCQdxvebrGQDS
-                      </div>
-                      <div className="p-1.5 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] truncate">
-                        ETH/BNB: 0x1Aeb51EeA471f6B7a826DE01e2c1381b8e618894
-                      </div>
-                    </div>
                   </div>
                 </div>
               </div>
@@ -1308,25 +1272,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     id: 'coffee-1',
                     title: '1× Hot Winter Espresso',
                     subtitle: 'Quick winter warm-up for late-night solver coding',
-                    subject: 'MechaSim Winter Support — 1x Hot Winter Espresso',
+                    subject: 'RoboSim Winter Support — 1x Hot Winter Espresso',
                   },
                   {
                     id: 'coffee-3',
                     title: '3× Hot Winter Coffees',
                     subtitle: 'Fuel new 3D Digital Twin & MCU sensors',
-                    subject: 'MechaSim Winter Support — 3x Hot Winter Coffees',
+                    subject: 'RoboSim Winter Support — 3x Hot Winter Coffees',
                   },
                   {
                     id: 'coffee-5',
                     title: '5× Mechatronics Lab Fuel',
                     subtitle: 'Sponsor full cross-platform engineering modules',
-                    subject: 'MechaSim Winter Support — 5x Mechatronics Lab Fuel',
+                    subject: 'RoboSim Winter Support — 5x Mechatronics Lab Fuel',
                   },
                 ].map((tier) => (
                   <a
                     key={tier.id}
                     href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(tier.subject)}&body=${encodeURIComponent(
-                      `Hi Bayazid,\n\nI would love to support MechaSim with ${tier.title} this winter!\n`
+                      `Hi Bayazid,\n\nI would love to support RoboSim with ${tier.title} this winter!\n`
                     )}`}
                     data-testid={`support-coffee-tier-${tier.id}`}
                     className="p-2.5 rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] hover:border-amber-500/60 hover:bg-[var(--fs-elevated)] transition-colors flex flex-col justify-between gap-1.5"
@@ -1338,6 +1302,195 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span className="text-[10.5px] text-[var(--fs-text-3)]">{tier.subtitle}</span>
                   </a>
                 ))}
+              </div>
+            </div>
+
+            {/* Direct Crypto (USDT · Solana) & RedotPay Support Channels */}
+            <div
+              data-testid="support-payment-methods-card"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
+              {/* USDT · Solana */}
+              <div
+                data-testid="support-solana-usdt-card"
+                className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="p-1.5 rounded-md bg-emerald-500/15 border border-emerald-500/35 text-emerald-500 shrink-0">
+                      <Coins className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[var(--fs-text-1)] truncate">
+                        USDT · Solana
+                      </div>
+                      <div className="text-[10.5px] text-[var(--fs-text-3)]">
+                        SPL USDT (Solana Network)
+                      </div>
+                    </div>
+                  </div>
+                  <span className="px-1.5 py-0.5 rounded font-mono text-[10px] font-semibold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 shrink-0">
+                    SOL
+                  </span>
+                </div>
+
+                <div
+                  data-testid="support-solana-usdt-address"
+                  className="p-2 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] font-mono text-[11px] text-[var(--fs-text-1)] select-all break-all"
+                >
+                  {AUTHOR_SOLANA_USDT_ADDRESS}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="copy-solana-usdt-btn"
+                    onClick={() => handleCopyText('solana_usdt', AUTHOR_SOLANA_USDT_ADDRESS)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white cursor-pointer transition-colors"
+                  >
+                    {copiedKey === 'solana_usdt' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Copied Address!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy USDT · Solana Address</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* RedotPay */}
+              <div
+                data-testid="support-redotpay-card"
+                className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2.5 flex flex-col justify-between"
+              >
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <div className="p-1.5 rounded-md bg-rose-500/15 border border-rose-500/35 text-rose-500 shrink-0">
+                        <CreditCard className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-semibold text-[var(--fs-text-1)] truncate">
+                          RedotPay Direct Support
+                        </div>
+                        <div className="text-[10.5px] text-[var(--fs-text-3)]">
+                          Fast card / transfer link
+                        </div>
+                      </div>
+                    </div>
+                    <Wallet className="w-4 h-4 text-[var(--fs-text-3)] shrink-0" />
+                  </div>
+
+                  <div className="p-2 rounded bg-[var(--fs-input)] border border-[var(--fs-border)] font-mono text-[11px] text-[var(--fs-text-2)] select-all truncate">
+                    {AUTHOR_REDOTPAY_URL}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={AUTHOR_REDOTPAY_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="support-redotpay-link"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                    <span>Support via RedotPay</span>
+                  </a>
+                  <button
+                    type="button"
+                    data-testid="copy-redotpay-url-btn"
+                    onClick={() => handleCopyText('redotpay', AUTHOR_REDOTPAY_URL)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border border-[var(--fs-border)] cursor-pointer transition-colors"
+                  >
+                    {copiedKey === 'redotpay' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[var(--fs-ok-text)]" />
+                        <span>Copied!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy Link</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* WHERE SUPPORT GOES */}
+            <div
+              data-testid="support-roadmap-goals-card"
+              className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-2)]">
+                  WHERE SUPPORT GOES
+                </div>
+                <span className="text-[10px] font-mono text-[var(--fs-text-3)]">
+                  01 – 04
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {[
+                  {
+                    num: '01',
+                    title: 'A capable computer',
+                    desc: 'Development, engineering, simulation, and research.',
+                    Icon: Cpu,
+                  },
+                  {
+                    num: '02',
+                    title: 'Useful products',
+                    desc: 'Build, test, and release tools people can actually use.',
+                    Icon: Wrench,
+                  },
+                  {
+                    num: '03',
+                    title: 'Family & independence',
+                    desc: 'Support my family and work towards financial independence.',
+                    Icon: Users,
+                  },
+                  {
+                    num: '04',
+                    title: 'Education & future',
+                    desc: 'Invest in skills, long-term goals, and future family responsibilities.',
+                    Icon: GraduationCap,
+                  },
+                ].map((goal) => (
+                  <div
+                    key={goal.num}
+                    data-testid={`support-goal-${goal.num}`}
+                    className="p-2.5 rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] flex items-start gap-2.5"
+                  >
+                    <div className="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)] shrink-0 mt-0.5">
+                      {goal.num}
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-1.5 font-semibold text-xs text-[var(--fs-text-1)]">
+                        <goal.Icon className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                        <span>{goal.title}</span>
+                      </div>
+                      <p className="text-[11px] text-[var(--fs-text-3)] leading-snug">
+                        {goal.desc}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div
+                data-testid="support-builder-note"
+                className="px-3 py-2 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border)] text-[11px] italic text-[var(--fs-text-2)] leading-relaxed"
+              >
+                The builder is single because he was busy building things instead of building relationships. The marriage fund is still under development. 💀
               </div>
             </div>
 
@@ -1419,7 +1572,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       Direct Developer Email
                     </div>
                     <div className="text-[11px] text-[var(--fs-text-3)]">
-                      Reach out anytime for coffee support, academic labs, or feedback (bayazid11008@gmail.com)
+                      Reach out anytime for coffee support, academic labs, or feedback
                     </div>
                   </div>
                   <Mail className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
@@ -1432,7 +1585,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(
-                      'MechaSim Support & Hot Winter Coffee'
+                      'RoboSim Support & Hot Winter Coffee'
                     )}`}
                     data-testid="support-email-mailto-link"
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors"
@@ -1474,7 +1627,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <div>
                     <h4 className="font-semibold text-[var(--fs-text-1)]">
-                      Found Any Bug? Please Contact Me! (Found a Bug? Please Contact Me!)
+                      Found Any Bug? Please Contact Me!
                     </h4>
                     <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5 leading-relaxed">
                       If you encounter any bug, solver mismatch, UI glitch, or missing component, please contact me at{' '}
@@ -1488,9 +1641,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <a
                   href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(
-                    'MechaSim Bug Report'
+                    'RoboSim Bug Report'
                   )}&body=${encodeURIComponent(
-                    `Hi Bayazid,\n\nI found a bug in MechaSim:\n\n1. What happened:\n2. Steps to reproduce:\n3. Theme / View Mode: ${settings.uiTheme} (${circuitCount} circuits)\n`
+                    `Hi Bayazid,\n\nI found a bug in RoboSim:\n\n1. What happened:\n2. Steps to reproduce:\n3. Theme / View Mode: ${settings.uiTheme} (${circuitCount} circuits)\n`
                   )}`}
                   data-testid="report-bug-email-link"
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-rose-600 hover:bg-rose-500 text-white transition-colors"
@@ -1514,7 +1667,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() =>
                     handleCopyText(
                       'bug',
-                      `MechaSim Bug Report\nContact: ${AUTHOR_EMAIL} | ${AUTHOR_GITHUB_ISSUES_URL}\nActive Theme: ${settings.uiTheme}\nWorkspace Circuits: ${circuitCount}, CAD Models: ${cadCount}\nDescription of bug: `
+                      `RoboSim Bug Report\nContact: ${AUTHOR_EMAIL} | ${AUTHOR_GITHUB_ISSUES_URL}\nActive Theme: ${settings.uiTheme}\nWorkspace Circuits: ${circuitCount}, CAD Models: ${cadCount}\nDescription of bug: `
                     )
                   }
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border border-[var(--fs-border)] cursor-pointer transition-colors"
@@ -1544,7 +1697,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <RoboSimLogoIcon className="w-11 h-11 shrink-0 rounded-xl shadow-md" size={44} />
                   <div>
                     <div className="font-semibold text-[var(--fs-text-1)]">
-                      MechaSim Application Icon &amp; Cross-Platform Readiness (Windows, Linux &amp; Apple)
+                      RoboSim Application Icon &amp; Cross-Platform Readiness
                     </div>
                     <div className="text-[11px] text-[var(--fs-text-3)]">
                       Native icon assets &amp; standalone installation ready for Windows, Linux, and Apple (macOS &amp; iOS)
@@ -1585,20 +1738,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            {/* Can MechaSim Surpass NI Multisim? Comparison Summary */}
+            {/* Can RoboSim Surpass NI Multisim? Comparison Summary */}
             <div
               data-testid="support-multisim-comparison-card"
               className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2"
             >
               <div className="flex items-center gap-2 font-semibold text-[var(--fs-text-1)]">
                 <Sparkles className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
-                <span>Can MechaSim Surpass NI Multisim?</span>
+                <span>Can RoboSim Surpass NI Multisim?</span>
               </div>
               <p className="text-[11px] text-[var(--fs-text-2)] leading-relaxed">
-                <strong>Where MechaSim already surpasses NI Multisim:</strong> Multisim is restricted to electronic circuits on Windows, whereas MechaSim unifies <strong>4 coupled engineering domains in real time</strong> — ISO 1219 Hydraulics &amp; Pneumatics, Electronics &amp; Digital Logic, an interactive 3D Digital Twin with live thermal/stress heat-maps, IEC 61131-3 PLC Ladder, and live C++ Arduino/ESP32 MCU execution driving LCD/OLED screens and physical USB hardware via Web Serial across Windows, Linux, and Apple.
+                <strong>Where RoboSim already surpasses NI Multisim:</strong> Multisim is restricted to electronic circuits on Windows, whereas RoboSim unifies <strong>4 coupled engineering domains in real time</strong> — ISO 1219 Hydraulics &amp; Pneumatics, Electronics &amp; Digital Logic, an interactive 3D Digital Twin with live thermal/stress heat-maps, IEC 61131-3 PLC Ladder, and live C++ Arduino/ESP32 MCU execution driving LCD/OLED screens and physical USB hardware via Web Serial across Windows, Linux, and Apple.
               </p>
               <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
-                <strong>Analog/RF SPICE, Monte Carlo &amp; Ultiboard PCB Now Included:</strong> MechaSim now also includes pure transistor-level analog/RF SPICE parameter sweeps (Bode magnitude/phase, S11/S21, VSWR, Ebers-Moll/Shichman-Hodges IV curve tracer &amp; SPICE3f5 <code className="font-mono">.cir</code> netlists), Monte Carlo statistical tolerance &amp; Cpk yield analysis, and Ultiboard 2-layer PCB auto-routing with RS-274X Gerber (<code className="font-mono">.GTL</code>/<code className="font-mono">.GBL</code>/<code className="font-mono">.DRL</code>) export.
+                <strong>Analog/RF SPICE, Monte Carlo &amp; Ultiboard PCB Now Included:</strong> RoboSim now also includes pure transistor-level analog/RF SPICE parameter sweeps (Bode magnitude/phase, S11/S21, VSWR, Ebers-Moll/Shichman-Hodges IV curve tracer &amp; SPICE3f5 <code className="font-mono">.cir</code> netlists), Monte Carlo statistical tolerance &amp; Cpk yield analysis, and Ultiboard 2-layer PCB auto-routing with RS-274X Gerber (<code className="font-mono">.GTL</code>/<code className="font-mono">.GBL</code>/<code className="font-mono">.DRL</code>) export.
               </p>
             </div>
           </div>
@@ -1623,7 +1776,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="flex items-center gap-1 text-amber-600 hover:text-amber-500 font-medium cursor-pointer transition-colors"
               >
                 <Coffee className="w-3.5 h-3.5" />
-                <span>Open Support User &amp; Report Bug</span>
+                <span>Support User &amp; Report Bug</span>
               </button>
             )}
           </div>

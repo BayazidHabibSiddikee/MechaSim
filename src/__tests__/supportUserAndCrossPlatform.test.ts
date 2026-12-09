@@ -6,13 +6,12 @@ import {
   AUTHOR_GITHUB_ISSUES_URL,
   AUTHOR_GITHUB_PROFILE_URL,
   AUTHOR_GITHUB_REPO_URL,
+  AUTHOR_REDOTPAY_URL,
+  AUTHOR_SOLANA_USDT_ADDRESS,
   SettingsModal,
 } from '../components/SettingsModal';
 import { RoboSimLogoIcon } from '../components/RoboSimLogoIcon';
 import { PWAInstallButton } from '../components/PWAInstallButton';
-import { OriginStoryModal } from '../components/OriginStoryModal';
-import { HelpModal } from '../components/HelpModal';
-import { LearnBookModal } from '../components/LearnBookModal';
 import { createDefaultWorkspaceSettings } from '../core/workspace/workspaceSettings';
 import { createDefaultFluidSimProject } from '../core/filesystem/projectStore';
 
@@ -57,6 +56,15 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     expect(html).toContain('data-testid="settings-tab-support"');
     expect(html).toContain('data-testid="settings-support-user-section"');
     expect(html).toContain('Buy a Few Coffees in Hot Winter!');
+    expect(html).toContain('USDT · Solana');
+    expect(html).toContain(AUTHOR_SOLANA_USDT_ADDRESS);
+    expect(html).toContain(AUTHOR_REDOTPAY_URL);
+    expect(html).toContain('WHERE SUPPORT GOES');
+    expect(html).toContain('A capable computer');
+    expect(html).toContain('Useful products');
+    expect(html).toContain('Family &amp; independence');
+    expect(html).toContain('Education &amp; future');
+    expect(html).toContain('The marriage fund is still under development.');
     expect(html).toContain(AUTHOR_EMAIL);
     expect(html).toContain(AUTHOR_GITHUB_REPO_URL);
     expect(html).toContain(AUTHOR_GITHUB_PROFILE_URL);
@@ -65,7 +73,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     expect(html).toContain('Windows Ready');
     expect(html).toContain('Linux Ready');
     expect(html).toContain('Apple Ready (macOS &amp; iOS)');
-    expect(html).toContain('Can MechaSim Surpass NI Multisim?');
+    expect(html).toContain('Can RoboSim Surpass NI Multisim?');
   });
 
   it('renders Support User section at the very bottom even when another Settings tab is selected', () => {
@@ -108,7 +116,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
   it('renders custom RoboSimLogoIcon SVG with mechatronic gear, PCB traces, actuator & waveform and PWAInstallButton cleanly', () => {
     const svgHtml = renderToStaticMarkup(React.createElement(RoboSimLogoIcon, { size: 32 }));
     expect(svgHtml).toContain('data-testid="robosim-app-icon"');
-    expect(svgHtml).toContain('MechaSim Application Icon');
+    expect(svgHtml).toContain('RoboSim Application Icon');
     expect(svgHtml).toContain('viewBox="0 0 512 512"');
     expect(svgHtml).toContain('rx="112"');
 
@@ -156,7 +164,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     ];
 
     const scopeSvg = buildOscilloscopeSvg({
-      title: 'MechaSim Oscilloscope Capture',
+      title: 'RoboSim Oscilloscope Capture',
       layoutMode: 'overlay',
       frames: sampleFrames,
       channels,
@@ -198,34 +206,8 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
 
     const mcRes = runMonteCarloAnalysis([], [], createDefaultMonteCarloConfig());
     const mcCsv = buildMonteCarloCsv(mcRes);
-    expect(mcCsv).toContain('# MechaSim Monte Carlo Statistical Tolerance & Yield Report');
+    expect(mcCsv).toContain('# RoboSim Monte Carlo Statistical Tolerance & Yield Report');
     expect(mcCsv).toContain('x_value,nominal_y,mean_y,min_y,max_y');
   });
-
-  it('renders MechaSim and From Simulation To Creation branding across Origin Story, Help, and Handbook modals', () => {
-    const storyHtml = renderToStaticMarkup(
-      React.createElement(OriginStoryModal, { open: true, onClose: () => {} })
-    );
-    expect(storyHtml).toContain('Origin Story — Why MechaSim Was Built');
-    expect(storyHtml).toContain('From Simulation To Creation');
-    expect(storyHtml).not.toContain('FluidSim Studio');
-
-    const helpHtml = renderToStaticMarkup(
-      React.createElement(HelpModal, { open: true, onClose: () => {} })
-    );
-    expect(helpHtml).toContain('MechaSim — From Simulation To Creation');
-    expect(helpHtml).not.toContain('RoboSim');
-
-    const handbookHtml = renderToStaticMarkup(
-      React.createElement(LearnBookModal, {
-        open: true,
-        onClose: () => {},
-        onLoadPreset: () => {},
-      })
-    );
-    expect(handbookHtml).toContain('MechaSim Handbook — From Simulation To Creation');
-    expect(handbookHtml).not.toContain('RoboSim');
-  });
 });
-
 

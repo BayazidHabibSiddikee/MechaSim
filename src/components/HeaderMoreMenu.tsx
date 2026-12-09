@@ -421,21 +421,38 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                   </button>
                 )}
                 {onOpenEcadBridge && (
-                  <button
-                    type="button"
-                    data-testid="more-action-ecad-bridge"
-                    onClick={() => {
-                      onCloseMenu();
-                      onOpenEcadBridge('export');
-                    }}
-                    className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
-                  >
-                    <span className="flex items-center gap-2">
-                      <ArrowDownUp className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                      <span>Import &amp; Export Hub (Presets)</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ALL</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      data-testid="more-action-ecad-import"
+                      onClick={() => {
+                        onCloseMenu();
+                        onOpenEcadBridge('import');
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <ArrowDownUp className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                        <span>Import KiCad / SPICE / EDIF</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ECAD</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="more-action-ecad-bridge"
+                      onClick={() => {
+                        onCloseMenu();
+                        onOpenEcadBridge('export');
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Export KiCad / SPICE / EDIF</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ECAD</span>
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
