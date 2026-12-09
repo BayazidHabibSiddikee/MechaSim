@@ -1,4 +1,4 @@
-# FluidSim Studio
+# MechaSim
 
 An interactive web-based hydraulic, pneumatic, electrical, and digital mechatronics simulator with ISO 1219 / IEC vector symbols, a modular multi-domain physics engine, and real-time Recharts telemetry.
 
