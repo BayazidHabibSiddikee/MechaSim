@@ -226,7 +226,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   onStatus,
 }) => {
   const cleanInitialBoardName =
-    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB';
+    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Mechatronics_PCB';
 
   const [entryMode, setEntryMode] = useState<PcbEntryMode>(
     externalKiCadPcb ? 'inspect' : 'create'
@@ -300,7 +300,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   }, [externalKiCadPcb]);
 
   const cleanBoardName = useMemo(
-    () => circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB',
+    () => circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Mechatronics_PCB',
     [circuitName]
   );
 
