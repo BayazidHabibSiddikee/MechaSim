@@ -899,7 +899,7 @@ export function buildPcbLayoutFromCircuit(
     mountingHoles,
     drc,
     filteredFluidCount,
-    usingSyntheticFallback: candidateComponents.length === 0,
+    usingSyntheticFallback: candidateComponents.length === 0 || validConnections.length === 0,
     unmappedPins,
   };
 }
