@@ -227,7 +227,7 @@ describe('ECAD Interoperability Bridges (KiCad 8/9, Multisim SPICE, Proteus EDIF
     expect(exp.content).toContain('(instances');
     expect(exp.content).not.toContain('pneu_cylinder_double');
 
-    // Full round-trip back into RoboSim
+    // Full round-trip back into MechaSim
     const imp = importKiCadSchematic(exp.content);
     expect(imp.componentCount).toBe(6);
     expect(imp.connectionCount).toBeGreaterThan(0);
@@ -301,7 +301,7 @@ D1 0 N001 D1N4148
     expect(exp.content).toContain('(net VCC_24V');
     expect(exp.content).toContain('(net GND');
 
-    // Round-trip EDIF 2.0 import back into RoboSim
+    // Round-trip EDIF 2.0 import back into MechaSim
     const imp = importEdifToCircuit(exp.content);
     expect(imp.componentCount).toBe(6);
     expect(imp.connectionCount).toBeGreaterThan(0);
