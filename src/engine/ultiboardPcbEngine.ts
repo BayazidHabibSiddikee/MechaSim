@@ -1058,7 +1058,9 @@ function isPcbNetFullyRouted(
           break;
         }
       }
-      if (connected) break;
+      // Plated through-hole pads can join copper on both board layers, so
+      // continue checking tracks after the first contact. SMD pads are
+      // restricted to F.Cu by the layer guard above.
     }
 
     if (!connected) return false;
