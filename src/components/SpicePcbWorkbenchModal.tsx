@@ -4168,6 +4168,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
                   width={fp.widthMm}
                   height={fp.heightMm}
                   rx={0.5}
+                  transform={`rotate(${fp.rotationDeg} ${fp.xMm} ${fp.yMm})`}
                   fill={isFpSelected ? '#38bdf8' : 'none'}
                   fillOpacity={isFpSelected ? 0.14 : 0}
                   stroke={isFpSelected ? '#38bdf8' : '#fef08a'}
@@ -4178,6 +4179,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
                   cx={fp.xMm - fp.widthMm / 2 + 1.2}
                   cy={fp.yMm - fp.heightMm / 2 + 1.2}
                   r={0.45}
+                  transform={`rotate(${fp.rotationDeg} ${fp.xMm} ${fp.yMm})`}
                   fill="#fef08a"
                 />
                 <text
@@ -4207,6 +4209,18 @@ const UltiboardPcbSvgCanvas: React.FC<{
                       width={pad.widthMm}
                       height={pad.heightMm}
                       rx={0.18}
+                      transform={`rotate(${pad.rotationDeg ?? fp.rotationDeg} ${pad.xMm} ${pad.yMm})`}
+                      fill={padColor}
+                      stroke="#fde68a"
+                      strokeWidth={0.12}
+                    />
+                  ) : pad.shape === 'oval' ? (
+                    <ellipse
+                      cx={pad.xMm}
+                      cy={pad.yMm}
+                      rx={pad.widthMm / 2}
+                      ry={pad.heightMm / 2}
+                      transform={`rotate(${pad.rotationDeg ?? fp.rotationDeg} ${pad.xMm} ${pad.yMm})`}
                       fill={padColor}
                       stroke="#fde68a"
                       strokeWidth={0.12}
@@ -4215,7 +4229,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
                     <circle
                       cx={pad.xMm}
                       cy={pad.yMm}
-                      r={pad.widthMm / 2}
+                      r={Math.max(pad.widthMm, pad.heightMm) / 2}
                       fill={padColor}
                       stroke="#fde68a"
                       strokeWidth={0.12}
