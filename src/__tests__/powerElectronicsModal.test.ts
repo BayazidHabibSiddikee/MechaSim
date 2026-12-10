@@ -593,6 +593,33 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     }
   });
 
+  it('interprets Function Generator amplitude_v as peak amplitude for all supported waveforms', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'multisim_opamp_scope')!;
+    const source = preset.data.components.find((c) => c.type === 'function_generator')!;
+    const expectedRms: Record<string, number> = {
+      sine: 120 / Math.SQRT2,
+      square: 120,
+      triangle: 120 / Math.sqrt(3),
+      sawtooth: 120 / Math.sqrt(3),
+    };
+
+    for (const [waveform, expected] of Object.entries(expectedRms)) {
+      const component = {
+        ...source,
+        properties: { ...source.properties, amplitude_v: 120, freq_hz: 60, waveform },
+      };
+      const report = analyzeCircuitPowerHarmonics([component], [], {
+        f1Hz: 60,
+        fftWindowCycles: 5,
+        fftSampleRateHz: 12000,
+        maxHarmonicOrder: 40,
+        tSimSec: 0.2,
+      });
+
+      expect(report.hasPowerStage, waveform).toBe(true);
+      expect(report.summary.vPrimaryRms, waveform).toBeCloseTo(expected, 1);
+    }
+  });
   it('does not mislabel a three-phase source as a single-phase FFT result', () => {
     const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
     const source = rectPreset.data.components.find((c) => c.type === 'ac_source')!;
