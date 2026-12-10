@@ -1215,7 +1215,26 @@ function mmToGerberCoord(valMm: number): string {
  * Exports industry-standard RS-274X Extended Gerber files (.GTL, .GBL, .GTS, .GTO, .GKO),
  * Excellon NC Drill (.DRL), and Pick-and-Place Centroid (.CSV) for PCB fabrication.
  */
+export function assertPcbLayoutExportEligible(layout: PcbLayoutResult): void {
+  if (layout.usingSyntheticFallback) {
+    throw new Error(
+      'Fabrication export blocked: layout is a synthetic demonstration board, not derived from a real schematic.'
+    );
+  }
+  if ((layout.unmappedPins?.length ?? 0) > 0) {
+    throw new Error(
+      `Fabrication export blocked: ${layout.unmappedPins!.length} schematic pin(s) could not be mapped to physical pads.`
+    );
+  }
+  if (!layout.drc.passed || layout.drc.errorCount > 0) {
+    throw new Error(
+      `Fabrication export blocked: DRC failed with ${layout.drc.errorCount} error(s).`
+    );
+  }
+}
+
 export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[] {
+  assertPcbLayoutExportEligible(layout);
   // Assign a distinct aperture to every actual trace width.
   const uniqueWidths = Array.from(
     new Set(layout.traces.map((trace) => Number(trace.widthMm.toFixed(3))))
