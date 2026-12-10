@@ -31,7 +31,7 @@ describe('PCB electrical connectivity integrity', () => {
         from_component: 'r1',
         from_port: 'MYSTERY_PIN',
         to_component: 'v1',
-        to_port: 'pos',
+        to_port: '+',
         points: [],
       },
     ];
