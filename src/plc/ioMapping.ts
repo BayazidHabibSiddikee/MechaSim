@@ -203,6 +203,15 @@ export function buildControllerIoBindingsPatch(
   return { plc_io_bindings: JSON.stringify(bindings) };
 }
 
+/** Resolve an output address using controller-scoped bindings before legacy properties. */
+function getOutputAddress(
+  component: CircuitComponent,
+  property: PlcIoAddressProperty,
+  controllerId?: string
+): string {
+  return resolveControllerIoAddress(component, controllerId, property);
+}
+
 export function sanitizePlcTag(raw: string): string {
   return raw
     .trim()
