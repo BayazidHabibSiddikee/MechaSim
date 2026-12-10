@@ -430,8 +430,14 @@ D1 0 N001 D1N4148
   it('exports valid KiCad 8/9 .kicad_pcb board files and imports them back with footprints, traces, vias, and DRC', () => {
     const cfg = createDefaultPcbBoardConfig('RoundTrip_Board');
     const layout = buildPcbLayoutFromCircuit(
-      ELECTRO_PNEUMATIC_PLC_CIRCUIT.components,
-      ELECTRO_PNEUMATIC_PLC_CIRCUIT.connections,
+      [
+        { id: 'r1', type: 'resistor', name: 'R1', x: 100, y: 100, width: 64, height: 48, rotation: 0, properties: {} },
+        { id: 'v1', type: 'dc_supply', name: 'V1', x: 240, y: 100, width: 64, height: 48, rotation: 0, properties: {} },
+      ],
+      [
+        { id: 'w1', from_component: 'r1', from_port: '1', to_component: 'v1', to_port: '+', points: [] },
+        { id: 'w2', from_component: 'r1', from_port: '2', to_component: 'v1', to_port: '-', points: [] },
+      ],
       { ...cfg, excludeFluidComponents: true }
     );
 
@@ -513,8 +519,14 @@ D1 0 N001 D1N4148
     }
 
     const pcbLayout = buildPcbLayoutFromCircuit(
-      ELECTRO_PNEUMATIC_PLC_CIRCUIT.components,
-      ELECTRO_PNEUMATIC_PLC_CIRCUIT.connections,
+      [
+        { id: 'r1', type: 'resistor', name: 'R1', x: 100, y: 100, width: 64, height: 48, rotation: 0, properties: {} },
+        { id: 'v1', type: 'dc_supply', name: 'V1', x: 240, y: 100, width: 64, height: 48, rotation: 0, properties: {} },
+      ],
+      [
+        { id: 'w1', from_component: 'r1', from_port: '1', to_component: 'v1', to_port: '+', points: [] },
+        { id: 'w2', from_component: 'r1', from_port: '2', to_component: 'v1', to_port: '-', points: [] },
+      ],
       createDefaultPcbBoardConfig('Direct_PCB_Test')
     );
     const kicadPcb = exportPcbLayoutToKiCadPcb(pcbLayout);

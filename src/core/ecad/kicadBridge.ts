@@ -221,6 +221,15 @@ export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
       { portId: 'G', number: '1', name: 'GND', x: 0, y: 0, angle: 270, length: 0, elecType: 'power_in' },
     ],
   },
+  pwr_flag: {
+    libId: 'power:PWR_FLAG',
+    refPrefix: '#FLG',
+    isPower: true,
+    graphicsSExpr: `(polyline (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -2.54) (xy -1.27 -2.54) (xy 0 -1.27)) (stroke (width 0.254) (type default)) (fill (type none)))`,
+    pins: [
+      { portId: 'pwr', number: '1', name: 'pwr', x: 0, y: 0, angle: 270, length: 0, elecType: 'passive' },
+    ],
+  },
   dc_supply: {
     libId: 'Device:Battery',
     refPrefix: 'V',
@@ -2198,11 +2207,28 @@ export function runKiCadErc(circuit: CircuitData): KiCadErcResult {
     const supplyDrivers = pins.filter((p) => {
       const comp = graph.electricalComponents.find((c) => c.id === p.compId);
       if (!comp) return false;
-      if (comp.type !== 'dc_supply' && comp.type !== 'battery' && comp.type !== 'ac_source') {
+      if (
+        comp.type !== 'dc_supply' &&
+        comp.type !== 'battery' &&
+        comp.type !== 'ac_source' &&
+        comp.type !== 'three_phase_source'
+      ) {
         return false;
       }
       const port = p.portLabel.trim().toUpperCase();
-      return port === '+' || port === 'POS' || port === 'VCC' || port === 'OUT' || port === 'L';
+      return (
+        port === '+' ||
+        port === 'POS' ||
+        port === 'VCC' ||
+        port === 'OUT' ||
+        port === 'L' ||
+        port === 'L1' ||
+        port === 'L2' ||
+        port === 'L3' ||
+        port === 'R' ||
+        port === 'S' ||
+        port === 'T'
+      );
     });
 
     const hasPowerDriver =

@@ -103,4 +103,18 @@ describe('Fabrication export layer gates', () => {
     expect(() => exportGerberBundle(unmapped)).toThrow(/mapped|DRC/i);
     expect(() => exportPcbLayoutToKiCadPcb(unmapped)).toThrow(/mapped|DRC/i);
   });
+
+  it('allows exportGerberBundle and exportPcbLayoutToKiCadPcb on valid schematic-derived layouts', () => {
+    const valid = buildPcbLayoutFromCircuit(
+      [comp('r1', 'resistor', 'R1'), comp('v1', 'dc_supply', 'V1')],
+      [
+        wire('w1', 'r1', '1', 'v1', '+'),
+        wire('w2', 'r1', '2', 'v1', '-'),
+      ]
+    );
+    expect(valid.usingSyntheticFallback).toBe(false);
+    expect(valid.drc.passed).toBe(true);
+    expect(exportGerberBundle(valid).length).toBeGreaterThan(0);
+    expect(exportPcbLayoutToKiCadPcb(valid).content).toContain('(kicad_pcb');
+  });
 });
