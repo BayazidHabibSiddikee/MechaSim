@@ -97,12 +97,17 @@ export class PLCEngine {
   }
 
   public writeBit(address: BitAddress, value: boolean): void {
-    // Physical inputs cannot be written by ladder coils
+    // Physical inputs cannot be written by ladder coils.
     if (address.startsWith('I')) return;
+    // A force is an override, not merely a displayed value. Keep the backing
+    // image consistent so the watch table and downstream logic agree.
+    const forced = this.forces[address];
+    const effectiveValue =
+      forced === 'FORCE_1' ? true : forced === 'FORCE_0' ? false : value;
     if (address.startsWith('Q')) {
-      this.memory.Q[address] = value;
+      this.memory.Q[address] = effectiveValue;
     } else if (address.startsWith('M')) {
-      this.memory.M[address] = value;
+      this.memory.M[address] = effectiveValue;
     }
   }
 
@@ -117,12 +122,15 @@ export class PLCEngine {
         this.memory.I[key] = false;
         continue;
       }
-      if (key in analogInputsV) {
-        const v = analogInputsV[key];
-        if (v >= 15) this.memory.I[key] = true;
-        else if (v <= 5) this.memory.I[key] = false;
-        // 5V..15V hysteresis deadband preserves previous logical state
-      }
+      // Missing or invalid channels are electrically absent (0V), not a
+      // request to retain a stale HIGH input. The 5V..15V deadband still holds
+      // state only when a valid voltage is actually present.
+      const rawVoltage = analogInputsV[key];
+      const hasVoltage = Object.prototype.hasOwnProperty.call(analogInputsV, key) &&
+        Number.isFinite(rawVoltage);
+      const v = hasVoltage ? rawVoltage : 0;
+      if (v >= 15) this.memory.I[key] = true;
+      else if (v <= 5) this.memory.I[key] = false;
     }
     // Also sample any extra dynamic input keys beyond initial count with forces & hysteresis
     for (const [key, v] of Object.entries(analogInputsV)) {
@@ -208,7 +216,7 @@ export class PLCEngine {
       }
 
       case 'TON': {
-        const presetMs = Math.max(10, node.presetMs);
+        const presetMs = Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10);
         const existing = this.memory.T[node.address] ?? {
           elapsedMs: 0,
           presetMs,
@@ -228,7 +236,7 @@ export class PLCEngine {
       }
 
       case 'TOF': {
-        const presetMs = Math.max(10, node.presetMs);
+        const presetMs = Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10);
         const existing = this.memory.T[node.address] ?? {
           elapsedMs: 0,
           presetMs,
@@ -250,7 +258,7 @@ export class PLCEngine {
       }
 
       case 'CTU': {
-        const preset = Math.max(1, Math.round(node.preset));
+        const preset = Math.max(1, Number.isFinite(node.preset) ? Math.round(node.preset) : 1);
         const existing = this.memory.C[node.address] ?? {
           count: 0,
           preset,
@@ -317,6 +325,11 @@ export class PLCEngine {
     dtMs: number
   ): Record<string, number> {
     const nodePower: Record<string, { in: boolean; out: boolean }> = {};
+    // Guard every entry point, including single-step calls, against negative,
+    // NaN, infinite, or excessively large scheduler deltas.
+    const safeDtMs = Number.isFinite(dtMs)
+      ? Math.min(Math.max(dtMs, 0), 1000)
+      : 0;
 
     // Fail-safe STOP mode: immediately zero all physical outputs
     if (!this.running) {
@@ -327,7 +340,7 @@ export class PLCEngine {
       }
       this.lastTelemetry = {
         scanCount: this.lastTelemetry.scanCount,
-        lastScanMs: dtMs,
+        lastScanMs: safeDtMs,
         running: false,
         nodePower,
       };
@@ -339,7 +352,7 @@ export class PLCEngine {
 
     // 2. Evaluate all rungs top-to-bottom
     for (const rung of program.rungs) {
-      this.evaluateNode(rung.root, true, dtMs, nodePower);
+      this.evaluateNode(rung.root, true, safeDtMs, nodePower);
     }
 
     // 3. Apply output forces & produce 24V/0V physical output image
@@ -354,7 +367,7 @@ export class PLCEngine {
 
     this.lastTelemetry = {
       scanCount: this.lastTelemetry.scanCount + 1,
-      lastScanMs: dtMs,
+      lastScanMs: safeDtMs,
       running: true,
       nodePower,
     };
