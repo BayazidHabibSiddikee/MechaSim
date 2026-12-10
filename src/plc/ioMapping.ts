@@ -604,7 +604,9 @@ export function detectIoAddressConflicts(
  */
 export function buildAutoAssignIoPatches(
   devices: PhysicalIoDevice[],
-  symbolTable: Record<string, string> = {}
+  symbolTable: Record<string, string> = {},
+  availableInputChannels: readonly string[] = PLC_DI_CHANNELS,
+  availableOutputChannels: readonly string[] = PLC_DO_CHANNELS
 ): {
   compPatches: Record<string, Record<string, string>>;
   nextSymbolTable: Record<string, string>;
@@ -626,7 +628,7 @@ export function buildAutoAssignIoPatches(
   for (const d of devices) {
     let targetAddr = d.explicitAddress;
     if (!targetAddr) {
-      const pool = d.direction === 'DI' ? PLC_DI_CHANNELS : PLC_DO_CHANNELS;
+      const pool = d.direction === 'DI' ? availableInputChannels : availableOutputChannels;
       const used = d.direction === 'DI' ? usedDi : usedDo;
 
       if (d.autoDefaultAddress && !used.has(d.autoDefaultAddress)) {
