@@ -484,6 +484,20 @@ describe('PLC lifecycle and hardware regression', () => {
     expect(plc.scan(program, { 'I0.0': 24 }, 10, true)['Q0.0']).toBe(0);
   });
 
+  it('accepts force overrides for timer and counter done contacts', () => {
+    const plc = new PLCEngine(8, 8);
+
+    plc.setForce('T1.Q', 'FORCE_1');
+    plc.setForce('C2.Q', 'FORCE_0');
+
+    expect(plc.forces).toEqual({
+      'T1.Q': 'FORCE_1',
+      'C2.Q': 'FORCE_0',
+    });
+    expect(plc.readBit('T1.Q')).toBe(true);
+    expect(plc.readBit('C2.Q')).toBe(false);
+  });
+
   it('rejects force-table addresses outside the selected hardware and marker image', () => {
     const plc = new PLCEngine(8, 8);
 
