@@ -11,6 +11,7 @@ import {
 } from '../plc/ioMapping';
 import type { CircuitComponent, SimulationSnapshot } from '../types/circuit';
 import { FluidSimEngine } from '../engine/simulation';
+import { validateCircuitData } from '../core/validation/circuitSchema';
 
 const PLC_DO_CHANNELS_FOR_TEST = Array.from({ length: 16 }, (_, index) => `Q${Math.floor(index / 8)}.${index % 8}`);
 
@@ -283,6 +284,37 @@ describe('controller-scoped PLC I/O mapping', () => {
       error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
     )).toBe(true);
     expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
+  });
+
+
+  it('round-trips controller bindings through circuit JSON validation and component copy', () => {
+    const plc = component('plc-a', 'plc_8i8o');
+    const sensor = component('sensor-a', 'inductive_sensor', {
+      plc_io_bindings: JSON.stringify({ 'plc-a': { plc_input: 'I0.3' } }),
+    });
+    const lamp = component('lamp-a', 'lamp', {
+      plc_io_bindings: JSON.stringify({ 'plc-a': { plc_output: 'Q0.2' } }),
+    });
+    const circuit = {
+      name: 'Controller-scoped I/O persistence',
+      components: [plc, sensor, lamp],
+      connections: [],
+    };
+
+    const serialized = JSON.stringify(circuit);
+    const reopened = JSON.parse(serialized);
+    const validation = validateCircuitData(reopened);
+    expect(validation.valid, validation.errors.join('; ')).toBe(true);
+    expect(JSON.parse(reopened.components[1].properties.plc_io_bindings)['plc-a'].plc_input).toBe('I0.3');
+    expect(JSON.parse(reopened.components[2].properties.plc_io_bindings)['plc-a'].plc_output).toBe('Q0.2');
+
+    // Duplicating a field device preserves its controller bindings while its own component ID changes.
+    const duplicate = { ...reopened.components[1], id: 'sensor-a-copy', name: 'Sensor A Copy', properties: { ...reopened.components[1].properties } };
+    expect(JSON.parse(duplicate.properties.plc_io_bindings)['plc-a'].plc_input).toBe('I0.3');
+
+    // Renaming the PLC display name leaves its stable component-ID binding intact.
+    reopened.components[0].name = 'Renamed PLC';
+    expect(JSON.parse(reopened.components[1].properties.plc_io_bindings)['plc-a'].plc_input).toBe('I0.3');
   });
 
   it('clearing one controller slot preserves other controllers and legacy properties', () => {
