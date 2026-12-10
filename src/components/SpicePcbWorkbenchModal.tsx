@@ -4376,8 +4376,8 @@ const UltiboardPcbSvgCanvas: React.FC<{
                       rx={0.18}
                       transform={`rotate(${pad.rotationDeg ?? fp.rotationDeg} ${pad.xMm} ${pad.yMm})`}
                       fill={padColor}
-                      stroke="#fde68a"
-                      strokeWidth={0.12}
+                      stroke={routingStartPadId === pad.id ? '#22c55e' : '#fde68a'}
+                      strokeWidth={routingStartPadId === pad.id ? 0.35 : 0.12}
                     />
                   ) : pad.shape === 'oval' ? (
                     <ellipse
@@ -4387,8 +4387,8 @@ const UltiboardPcbSvgCanvas: React.FC<{
                       ry={pad.heightMm / 2}
                       transform={`rotate(${pad.rotationDeg ?? fp.rotationDeg} ${pad.xMm} ${pad.yMm})`}
                       fill={padColor}
-                      stroke="#fde68a"
-                      strokeWidth={0.12}
+                      stroke={routingStartPadId === pad.id ? '#22c55e' : '#fde68a'}
+                      strokeWidth={routingStartPadId === pad.id ? 0.35 : 0.12}
                     />
                   ) : (
                     <circle
@@ -4396,8 +4396,8 @@ const UltiboardPcbSvgCanvas: React.FC<{
                       cy={pad.yMm}
                       r={Math.max(pad.widthMm, pad.heightMm) / 2}
                       fill={padColor}
-                      stroke="#fde68a"
-                      strokeWidth={0.12}
+                      stroke={routingStartPadId === pad.id ? '#22c55e' : '#fde68a'}
+                      strokeWidth={routingStartPadId === pad.id ? 0.35 : 0.12}
                     />
                   )}
                   {pad.drillMm > 0 && (
