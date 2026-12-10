@@ -781,6 +781,23 @@ export function resolveEffectivePlcInputs(
   return analogInputsV;
 }
 
+/**
+ * Merges logical field-device inputs into a physical PLC's input image only
+ * when the corresponding hardware terminal is not electrically wired.
+ * Any wired terminal is authoritative, including a wired terminal currently at 0V.
+ */
+export function mergeLogicalPlcInputs(
+  wiredInputVoltages: Record<string, number>,
+  logicalInputVoltages: Record<string, number>,
+  wiredInputChannels: ReadonlySet<string>
+): Record<string, number> {
+  const merged = { ...wiredInputVoltages };
+  for (const [address, voltage] of Object.entries(logicalInputVoltages)) {
+    if (!wiredInputChannels.has(address)) merged[address] = voltage;
+  }
+  return merged;
+}
+
 export interface PlcOutputComponentPatch {
   compId: string;
   patch: Record<string, number | string | boolean>;
