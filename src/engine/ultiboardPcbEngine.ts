@@ -66,10 +66,18 @@ export interface PcbMountingHole {
   annularDiaMm: number;
 }
 
+export interface PcbUnmappedPin {
+  id: string;
+  connectionId: string;
+  componentId: string;
+  componentName: string;
+  portLabel: string;
+}
+
 export interface PcbDrcViolation {
   id: string;
   severity: 'error' | 'warning';
-  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'DRILL_OVERLAP';
+  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'UNMAPPED_PIN' | 'DRILL_OVERLAP';
   message: string;
   xMm: number;
   yMm: number;
@@ -126,6 +134,8 @@ export interface PcbLayoutResult {
   usingSyntheticFallback?: boolean;
   /** Netlist-level warnings: missing pin maps, duplicate connections, unrouted nets */
   netlistWarnings?: PcbNetlistWarning[];
+  /** Electrical connection endpoints that could not be mapped to a physical footprint pad */
+  unmappedPins?: PcbUnmappedPin[];
 }
 
 export interface GerberFileArtifact {
@@ -650,6 +660,7 @@ export function buildPcbLayoutFromCircuit(
 
   // ── Netlist warnings accumulator ──────────────────────────────────────────
   const netlistWarnings: PcbNetlistWarning[] = [];
+  const unmappedPins: PcbUnmappedPin[] = [];
 
   if (candidateComponents.length === 0) {
     netlistWarnings.push({
@@ -659,25 +670,18 @@ export function buildPcbLayoutFromCircuit(
     });
   }
 
-  const resolvePadForPort = (compId: string, portLabel: string, fallbackIdx = 0): PcbPad | null => {
+  const resolvePadForPort = (compId: string, portLabel: string): PcbPad | null => {
     const fp = fpByCompId.get(compId);
     if (!fp || fp.pads.length === 0) return null;
     const target = portLabel.trim().toLowerCase();
     const exact = fp.pads.find((p) => p.portLabel.trim().toLowerCase() === target);
     if (exact) return exact;
     const aliasGroup = PORT_ALIAS_GROUPS.find((grp) => grp.includes(target));
-    if (aliasGroup) {
-      const aliased = fp.pads.find((p) => aliasGroup.includes(p.portLabel.trim().toLowerCase()));
-      if (aliased) return aliased;
-    }
-    // No exact or alias match — report missing pin mapping before falling back
-    netlistWarnings.push({
-      severity: 'warning',
-      code: 'MISSING_PIN_MAP',
-      message: `Port "${portLabel}" on component "${fp.designator}" (${fp.compType}) has no matching pad — connection routed to nearest pad as fallback.`,
-      compId,
-    });
-    return fp.pads[fallbackIdx % fp.pads.length];
+    if (!aliasGroup) return null;
+    // An alias is safe only when it identifies exactly one physical pad.
+    // Ambiguous or unknown aliases must never be guessed by array position.
+    const aliased = fp.pads.filter((p) => aliasGroup.includes(p.portLabel.trim().toLowerCase()));
+    return aliased.length === 1 ? aliased[0] : null;
   };
 
   // ── Duplicate connection detection ────────────────────────────────────────
@@ -703,9 +707,31 @@ export function buildPcbLayoutFromCircuit(
   );
 
   if (validConnections.length > 0) {
-    validConnections.forEach((conn, idx) => {
-      const pA = resolvePadForPort(conn.from_component, conn.from_port, idx);
-      const pB = resolvePadForPort(conn.to_component, conn.to_port, idx + 1);
+    validConnections.forEach((conn) => {
+      const fromFootprint = fpByCompId.get(conn.from_component);
+      const toFootprint   = fpByCompId.get(conn.to_component);
+      const pA = resolvePadForPort(conn.from_component, conn.from_port);
+      const pB = resolvePadForPort(conn.to_component,   conn.to_port);
+
+      if (!pA && fromFootprint) {
+        unmappedPins.push({
+          id: `unmap_${conn.id}_from`,
+          connectionId: conn.id,
+          componentId: conn.from_component,
+          componentName: fromFootprint.compName,
+          portLabel: conn.from_port,
+        });
+      }
+      if (!pB && toFootprint) {
+        unmappedPins.push({
+          id: `unmap_${conn.id}_to`,
+          connectionId: conn.id,
+          componentId: conn.to_component,
+          componentName: toFootprint.compName,
+          portLabel: conn.to_port,
+        });
+      }
+
       if (pA && pB && pA.id !== pB.id) {
         const pairKey = [pA.id, pB.id].sort().join('||');
         if (seenPadPairs.has(pairKey)) {
@@ -889,6 +915,7 @@ export function buildPcbLayoutFromCircuit(
     traces,
     vias,
     mountingHoles,
+    unmappedPins,
   });
 
   return {
@@ -902,6 +929,7 @@ export function buildPcbLayoutFromCircuit(
     filteredFluidCount,
     usingSyntheticFallback: candidateComponents.length === 0,
     netlistWarnings,
+    unmappedPins,
   };
 }
 
@@ -956,6 +984,26 @@ export function runPcbDrc(
 ): PcbDrcReport {
   const violations: PcbDrcViolation[] = [];
   let totalTraceLengthMm = 0;
+
+  // Build a flat pad lookup for coordinate queries
+  const allPadsById = new Map<string, PcbPad>();
+  for (const fp of layout.footprints) {
+    for (const pad of fp.pads) allPadsById.set(pad.id, pad);
+  }
+
+  // Emit UNMAPPED_PIN errors from strict pin-mapping failures
+  const footprintById = new Map(layout.footprints.map((fp) => [fp.compId, fp]));
+  for (const pin of layout.unmappedPins ?? []) {
+    const fp = footprintById.get(pin.componentId);
+    violations.push({
+      id: `drc_unmapped_${pin.id}`,
+      severity: 'error',
+      ruleCode: 'UNMAPPED_PIN',
+      message: `Cannot map schematic port "${pin.componentName}.${pin.portLabel}" to a physical PCB pad (connection ${pin.connectionId}).`,
+      xMm: fp?.xMm ?? layout.config.widthMm / 2,
+      yMm: fp?.yMm ?? layout.config.heightMm / 2,
+    });
+  }
 
   for (const trk of layout.traces) {
     for (let i = 0; i < trk.points.length - 1; i++) {
@@ -1013,23 +1061,21 @@ export function runPcbDrc(
     layout.traces.some((t) => t.netName === n.netName)
   ).length;
 
-  // Emit UNROUTED_NET violations for every net that has no copper trace assigned
+  // Emit UNROUTED_NET errors for every net with no copper trace — use real pad coordinates
   for (const net of layout.nets) {
     const isRouted = layout.traces.some((t) => t.netName === net.netName);
     if (!isRouted) {
-      // Find the centroid of the first two pads in the net for the violation location
-      const padsInNet = net.padIds.slice(0, 2);
-      const xs = padsInNet.map(() => 0);
-      const ys = padsInNet.map(() => 0);
+      const firstPad = net.padIds
+        .map((id) => allPadsById.get(id))
+        .find((p) => p !== undefined);
       violations.push({
         id: `drc_unrouted_${net.netName}`,
-        severity: 'warning',
+        severity: 'error',
         ruleCode: 'UNROUTED_NET',
         message: `Net "${net.netName}" has ${net.padIds.length} pad(s) but no copper trace — ratsnest connection required.`,
-        xMm: 0,
-        yMm: 0,
+        xMm: firstPad?.xMm ?? layout.config.widthMm / 2,
+        yMm: firstPad?.yMm ?? layout.config.heightMm / 2,
       });
-      void xs; void ys; // suppress unused warning
     }
   }
 
@@ -1098,41 +1144,65 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       'Gerber export requires at least one placed footprint. Add electrical components to the schematic and regenerate the PCB layout before exporting.'
     );
   }
+
+  // ── Build dynamic aperture table from all unique trace widths ─────────────
+  // Reserved aperture numbers: D10+ for traces (dynamic), D97=circle pad,
+  // D98=rect pad, D99=via. Using high numbers avoids conflicts.
+  const uniqueWidths = Array.from(
+    new Set(layout.traces.map((t) => Number(t.widthMm.toFixed(3))))
+  ).sort((a, b) => a - b);
+
+  // Map width (rounded to 3dp) → aperture D-code (D10, D11, ...)
+  const traceApertureMap = new Map<string, number>();
+  uniqueWidths.forEach((w, idx) => {
+    traceApertureMap.set(w.toFixed(3), 10 + idx);
+  });
+
+  // Fixed apertures after trace apertures
+  const D_CIRCLE_PAD = 10 + uniqueWidths.length;      // round pad
+  const D_RECT_PAD   = 10 + uniqueWidths.length + 1;  // rect pad
+  const D_VIA        = 10 + uniqueWidths.length + 2;  // via
+
   const buildCopperGerber = (layer: PcbCopperLayer, ext: string, desc: string): GerberFileArtifact => {
     const lines: string[] = [
-      `G04 RoboSim Ultiboard RS-274X Gerber — ${desc}*`,
+      `G04 MechaSim Ultiboard RS-274X Gerber — ${desc}*`,
       `G04 Board: ${layout.config.boardName} (${layout.config.widthMm}x${layout.config.heightMm} mm)*`,
       `%FSLAX24Y24*%`,
       `%MOMM*%`,
       `%LPD*%`,
-      `%ADD10C,${layout.config.signalTraceWidthMm.toFixed(3)}*%`,
-      `%ADD11C,${layout.config.powerTraceWidthMm.toFixed(3)}*%`,
-      `%ADD12C,1.600*%`,
-      `%ADD13R,1.600X1.600*%`,
-      `%ADD14C,${layout.config.viaOuterMm.toFixed(3)}*%`,
     ];
+
+    // Emit one aperture definition per unique trace width
+    for (const [widthStr, dCode] of traceApertureMap) {
+      lines.push(`%ADD${dCode}C,${widthStr}*%`);
+    }
+    // Pad and via apertures
+    lines.push(`%ADD${D_CIRCLE_PAD}C,1.600*%`);
+    lines.push(`%ADD${D_RECT_PAD}R,1.600X1.600*%`);
+    lines.push(`%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`);
 
     // Flash pads
     for (const fp of layout.footprints) {
       for (const pad of fp.pads) {
         // SMD pads only on F.Cu
         if (pad.drillMm === 0 && layer !== 'F.Cu') continue;
-        lines.push(pad.shape === 'rect' ? 'D13*' : 'D12*');
+        lines.push(pad.shape === 'rect' ? `D${D_RECT_PAD}*` : `D${D_CIRCLE_PAD}*`);
         lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
       }
     }
 
     // Flash vias
     for (const via of layout.vias) {
-      lines.push('D14*');
+      lines.push(`D${D_VIA}*`);
       lines.push(`X${mmToGerberCoord(via.xMm)}Y${mmToGerberCoord(via.yMm)}D03*`);
     }
 
-    // Draw copper traces on this layer
+    // Draw copper traces on this layer — use the per-width aperture D-code
     for (const trk of layout.traces) {
       if (trk.layer !== layer || trk.points.length < 2) continue;
-      const isPwr = trk.widthMm >= layout.config.powerTraceWidthMm;
-      lines.push(isPwr ? 'D11*' : 'D10*');
+      const widthKey = Number(trk.widthMm.toFixed(3)).toFixed(3);
+      const dCode = traceApertureMap.get(widthKey) ?? traceApertureMap.values().next().value!;
+      lines.push(`D${dCode}*`);
       lines.push(
         `X${mmToGerberCoord(trk.points[0].xMm)}Y${mmToGerberCoord(trk.points[0].yMm)}D02*`
       );

@@ -2116,3 +2116,124 @@ export function createLibraryPresetsFromKiCadImport(
 }
 
 
+
+// ── KiCad ERC ────────────────────────────────────────────────────────────────
+
+export type KiCadErcSeverity = 'error' | 'warning';
+
+export type KiCadErcCode =
+  | 'POWER_PIN_NOT_DRIVEN'    // power_in pin on a net with no power source
+  | 'OUTPUT_OUTPUT_CONFLICT'  // two output pins on the same net
+  | 'PIN_TYPE_CONFLICT';      // incompatible pin types on the same net (e.g. output → output)
+
+export interface KiCadErcViolation {
+  id: string;
+  severity: KiCadErcSeverity;
+  code: KiCadErcCode;
+  message: string;
+  netName: string;
+  affectedRefs: string[];
+}
+
+export interface KiCadErcResult {
+  passed: boolean;
+  errorCount: number;
+  warningCount: number;
+  violations: KiCadErcViolation[];
+}
+
+/**
+ * Runs KiCad-compatible Electrical Rules Check on an exported schematic graph.
+ *
+ * Checks performed:
+ *  1. POWER_PIN_NOT_DRIVEN — a net has ≥1 power_in pin but no power source
+ *     (power_in pin on a component that is itself not a power symbol).
+ *  2. OUTPUT_OUTPUT_CONFLICT — two or more output pins share the same net.
+ *  3. PIN_TYPE_CONFLICT — an output pin and a power_in pin share a net where
+ *     no explicit power flag or power source is present (drive contention).
+ *
+ * @param circuit - The circuit data to check.
+ * @returns KiCadErcResult with per-violation diagnostics.
+ */
+export function runKiCadErc(circuit: CircuitData): KiCadErcResult {
+  const violations: KiCadErcViolation[] = [];
+  let vidCounter = 0;
+  const vid = () => `erc_${++vidCounter}`;
+
+  // Extract the electrical subgraph (filters out fluid-only parts)
+  const graph = extractUnifiedEcadGraph(circuit);
+
+  // Build a map: netName → list of { compId, portLabel, elecType }
+  type PinEntry = { compId: string; ref: string; portLabel: string; elecType: KiCadPinDef['elecType'] };
+  const netPins = new Map<string, PinEntry[]>();
+
+  for (const net of graph.nets) {
+    const entries: PinEntry[] = [];
+    for (const ep of net.endpoints) {
+      const comp = graph.electricalComponents.find((c) => c.id === ep.compId);
+      if (!comp) continue;
+      const sym = resolveKiCadSymbolDef(comp.type);
+      if (!sym) continue;
+      const pinDef = sym.pins.find((p: KiCadPinDef) => p.portId === ep.portLabel);
+      if (!pinDef) continue;
+      entries.push({
+        compId: ep.compId,
+        ref: `${sym.refPrefix}?/${comp.name || comp.id}`,
+        portLabel: ep.portLabel,
+        elecType: pinDef.elecType,
+      });
+    }
+    if (entries.length > 0) netPins.set(net.name, entries);
+  }
+
+  for (const [netName, pins] of netPins) {
+    const outputs    = pins.filter((p) => p.elecType === 'output');
+    const powerIns   = pins.filter((p) => p.elecType === 'power_in');
+    const powerSrcs  = pins.filter((p) => {
+      const comp = graph.electricalComponents.find((c) => c.id === p.compId);
+      return comp && (comp.type === 'dc_supply' || comp.type === 'battery' ||
+                      comp.type === 'rail_24v' || comp.type === 'rail_0v' ||
+                      comp.type === 'ground' || comp.type === 'ac_source');
+    });
+
+    // 1. POWER_PIN_NOT_DRIVEN
+    if (powerIns.length > 0 && powerSrcs.length === 0 && outputs.length === 0) {
+      violations.push({
+        id: vid(),
+        severity: 'error',
+        code: 'POWER_PIN_NOT_DRIVEN',
+        message: `Net "${netName}" has ${powerIns.length} power_in pin(s) but no power source or driver.`,
+        netName,
+        affectedRefs: powerIns.map((p) => p.ref),
+      });
+    }
+
+    // 2. OUTPUT_OUTPUT_CONFLICT
+    if (outputs.length > 1) {
+      violations.push({
+        id: vid(),
+        severity: 'error',
+        code: 'OUTPUT_OUTPUT_CONFLICT',
+        message: `Net "${netName}" connects ${outputs.length} output pins — only one driver is allowed per net.`,
+        netName,
+        affectedRefs: outputs.map((p) => p.ref),
+      });
+    }
+
+    // 3. PIN_TYPE_CONFLICT — output driving a power_in without a power flag
+    if (outputs.length > 0 && powerIns.length > 0 && powerSrcs.length === 0) {
+      violations.push({
+        id: vid(),
+        severity: 'warning',
+        code: 'PIN_TYPE_CONFLICT',
+        message: `Net "${netName}" mixes output pin(s) with power_in pin(s) — add a PWR_FLAG to suppress if intentional.`,
+        netName,
+        affectedRefs: [...outputs, ...powerIns].map((p) => p.ref),
+      });
+    }
+  }
+
+  const errorCount   = violations.filter((v) => v.severity === 'error').length;
+  const warningCount = violations.filter((v) => v.severity === 'warning').length;
+  return { passed: errorCount === 0, errorCount, warningCount, violations };
+}
