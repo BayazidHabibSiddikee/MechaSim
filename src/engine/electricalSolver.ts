@@ -3253,7 +3253,7 @@ export function solveElectricalAndDigital(
             ...sensorState,
             actuated: sensorEval.outputActive,
             energized: sensorEval.outputActive,
-            open: sensorEval.detected,
+            open: sensorEval.outputActive,
           };
         }
         for (const inputComponent of components) {
