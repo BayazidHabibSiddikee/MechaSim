@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { pointToPadCopperDistance, segmentToPadCopperDistance, padToPadCopperDistance } from '../core/ecad/pcbGeometry';
 import { importKiCadPcb } from '../core/ecad/kicadBridge';
+import { exportGerberBundle } from '../engine/ultiboardPcbEngine';
 
 describe('rotated PCB pad geometry', () => {
   it('imports KiCad local pad rotation combined with footprint rotation', () => {
@@ -50,6 +51,12 @@ describe('rotated PCB pad geometry', () => {
     });
     expect(imported.layout.footprints[0].pads).toHaveLength(1);
     expect(imported.layout.footprints[0].pads[0].portLabel).toBe('1');
+    const files = exportGerberBundle(imported.layout);
+    const pth = files.find((file) => file.filename.endsWith('_PTH.DRL'))!;
+    const npth = files.find((file) => file.filename.endsWith('_NPTH.DRL'))!;
+    expect(pth.content).toContain('C0.800');
+    expect(npth.content).toContain('C3.200');
+    expect(npth.content).toContain('X20.000Y18.000');
   });
 
   it('returns true Euclidean clearance for oval pads and zero for points inside copper', () => {
