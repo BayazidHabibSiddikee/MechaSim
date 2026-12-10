@@ -124,6 +124,40 @@ describe('PCB copper-clearance diagnostics', () => {
     expect(runPcbDrc(layout).violations.some((item) => item.ruleCode === 'DRILL_OVERLAP')).toBe(true);
   });
 
+  it('checks mounting-hole drill edge clearance and plated drill-to-drill overlaps', () => {
+    const edgeLayout = makeLayout({
+      mountingHoles: [{ id: 'edge-hole', xMm: 1, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 }],
+    });
+    expect(runPcbDrc(edgeLayout).violations.some((item) =>
+      item.ruleCode === 'EDGE_DIST' && item.message.includes('Mounting hole edge-hole')
+    )).toBe(true);
+
+    const drillLayout = makeLayout({
+      footprints: [{
+        compId: 'j1', designator: 'J1', compName: 'Header', compType: 'connector', packageStyle: 'HDR-4',
+        xMm: 10, yMm: 10, widthMm: 4, heightMm: 4, rotationDeg: 0,
+        pads: [
+          { id: 'j1-pad-a', pinNumber: 1, portLabel: '1', netName: 'NET_A', xMm: 10, yMm: 10, shape: 'circle', widthMm: 1.6, heightMm: 1.6, drillMm: 0.9 },
+          { id: 'j1-pad-b', pinNumber: 2, portLabel: '2', netName: 'NET_B', xMm: 10.5, yMm: 10, shape: 'circle', widthMm: 1.6, heightMm: 1.6, drillMm: 0.9 },
+        ],
+      }],
+      vias: [
+        { id: 'v1', netName: 'NET_A', xMm: 10, yMm: 10, outerDiaMm: 0.9, drillDiaMm: 0.45 },
+        { id: 'v2', netName: 'NET_B', xMm: 10.1, yMm: 10, outerDiaMm: 0.9, drillDiaMm: 0.45 },
+      ],
+    });
+    const report = runPcbDrc(drillLayout);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'DRILL_OVERLAP' && item.message.includes('Drilled pads')
+    )).toBe(true);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'DRILL_OVERLAP' && item.message.includes('overlaps pad')
+    )).toBe(true);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'DRILL_OVERLAP' && item.message.includes('Drills for vias')
+    )).toBe(true);
+  });
+
   it('blocks imported copper segments that violate board-edge keep-in', () => {
     const layout = makeLayout({
       traces: [{
