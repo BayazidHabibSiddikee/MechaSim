@@ -282,7 +282,10 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
     if (selectMatch && Number(selectMatch[1]) >= 10) { selectedAperture = selectMatch[1]; continue; }
     const command = line.match(/^X(-?\d+)Y(-?\d+)D0?([123])\*$/);
     if (!command) continue;
-    const nextX = Number((Number(command[1]) * scale).toFixed(4)), nextY = Number((Number(command[2]) * scale).toFixed(4));
+    const rawX = Number(command[1]) * scale, rawY = Number(command[2]) * scale;
+    const angle = (rotation * Math.PI) / 180;
+    const nextX = Number((rawX * Math.cos(angle) - rawY * Math.sin(angle)).toFixed(4));
+    const nextY = Number((rawX * Math.sin(angle) + rawY * Math.cos(angle)).toFixed(4));
     const operation = Number(command[3]);
     if (operation === 2) { x = nextX; y = nextY; continue; }
     const aperture = apertures.get(selectedAperture) ?? { shape: 'circle' as const, width: 0.2, height: 0.2 };
