@@ -25,6 +25,9 @@ export class PLCEngine {
 
   private readonly inputCount: number;
   private readonly outputCount: number;
+  /** Stateful function-block instances may commit at most once per PLC scan. */
+  private readonly committedTimerAddresses = new Set<string>();
+  private readonly committedCounterAddresses = new Set<string>();
 
   constructor(inputCount = 16, outputCount = 16) {
     this.inputCount = inputCount;
@@ -241,15 +244,17 @@ export class PLCEngine {
         const presetMs = Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10);
         const current = this.memory.T[node.address];
         const currentElapsedMs = current?.elapsedMs ?? 0;
-        const elapsedMs = advanceTimers
+        const commitState = advanceTimers && !this.committedTimerAddresses.has(node.address);
+        const elapsedMs = commitState
           ? powerIn ? Math.min(presetMs, currentElapsedMs + dtMs) : 0
           : currentElapsedMs;
         const q = powerIn && elapsedMs >= presetMs;
 
-        // Intermediate solver passes may calculate a preview output, but must
-        // not create or mutate timer memory. Only a committed scan owns state.
-        if (advanceTimers) {
+        // Preview passes and duplicate function-block instances may calculate
+        // an output, but one timer address can commit only once per PLC scan.
+        if (commitState) {
           this.memory.T[node.address] = { elapsedMs, presetMs, q };
+          this.committedTimerAddresses.add(node.address);
         }
         powerOut = q;
         break;
@@ -260,25 +265,28 @@ export class PLCEngine {
         const current = this.memory.T[node.address];
         let elapsedMs = current?.elapsedMs ?? 0;
         let q = current?.q ?? false;
+        const commitState = advanceTimers && !this.committedTimerAddresses.has(node.address);
 
         if (powerIn) {
-          if (advanceTimers) {
+          if (commitState) {
             elapsedMs = 0;
             q = true;
           }
           // A powered TOF is logically true immediately, even in a preview pass.
           powerOut = true;
         } else {
-          if (q && advanceTimers) {
-            elapsedMs = Math.min(presetMs, elapsedMs + dtMs);
+          if (q) {
+            if (commitState) elapsedMs = Math.min(presetMs, elapsedMs + dtMs);
+            // A shortened preset can expire the timer without additional time.
             if (elapsedMs >= presetMs) q = false;
           }
           powerOut = q;
         }
 
-        // Do not create or mutate timer memory during intermediate solver passes.
-        if (advanceTimers) {
+        // Preview passes and duplicate instances cannot mutate timer memory.
+        if (commitState) {
           this.memory.T[node.address] = { elapsedMs, presetMs, q };
+          this.committedTimerAddresses.add(node.address);
         }
         break;
       }
@@ -291,6 +299,7 @@ export class PLCEngine {
         const current = this.memory.C[node.address];
         let count = current?.count ?? 0;
         const prevIn = current?.prevIn ?? false;
+        const commitState = advanceTimers && !this.committedCounterAddresses.has(node.address);
         const resetRequested = node.resetExpression
           ? evaluatePlcBooleanExpr(node.resetExpression, (symbol) => this.readBit(symbol as BitAddress), (kind, symbol, index) => {
               const key = `condition:${rungId}:${node.id}:reset:${index}:${kind}:${symbol}`;
@@ -308,14 +317,15 @@ export class PLCEngine {
         // Preview the reset/count result without committing it during solver
         // iterations. Reset has priority over a simultaneous rising count edge.
         if (resetRequested) count = 0;
-        else if (advanceTimers && powerIn && !prevIn) {
+        else if (commitState && powerIn && !prevIn) {
           count = Math.min(Number.MAX_SAFE_INTEGER, count + 1);
         }
 
-        const nextPrevIn = advanceTimers ? powerIn : prevIn;
+        const nextPrevIn = commitState ? powerIn : prevIn;
         const q = count >= preset;
-        if (advanceTimers) {
+        if (commitState) {
           this.memory.C[node.address] = { count, preset, q, prevIn: nextPrevIn };
+          this.committedCounterAddresses.add(node.address);
         }
         powerOut = q;
         break;
@@ -376,6 +386,8 @@ export class PLCEngine {
     // Guard every entry point, including single-step calls, against negative,
     // NaN, infinite, or excessively large scheduler deltas.
     const safeDtMs = normalizePlcScanDeltaMs(dtMs);
+    this.committedTimerAddresses.clear();
+    this.committedCounterAddresses.clear();
 
     // Fail-safe STOP mode: immediately zero all physical outputs
     if (!this.running) {
