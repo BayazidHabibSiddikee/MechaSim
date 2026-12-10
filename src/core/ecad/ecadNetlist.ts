@@ -151,6 +151,8 @@ export interface UnifiedEcadGraph {
   electricalConnections: CircuitConnection[];
   nets: UnifiedEcadNet[];
   endpointToNetName: Map<string, string>;
+  /** Netlist integrity warnings: disconnected components, isolated pins, duplicate wires */
+  warnings: string[];
 }
 
 /**
@@ -326,6 +328,65 @@ export function extractUnifiedEcadGraph(circuit: CircuitData): UnifiedEcadGraph 
     }
   }
 
+  // ── Netlist integrity checks ──────────────────────────────────────────────
+  const integrityWarnings: string[] = [];
+
+  // 1. Disconnected components: electrical components with no connections on any port.
+  const connectedCompIds = new Set<string>();
+  for (const conn of electricalConnections) {
+    connectedCompIds.add(conn.from_component);
+    connectedCompIds.add(conn.to_component);
+  }
+  for (const comp of electricalComponents) {
+    // Passive supply/ground rails are single-node stubs by design — skip them.
+    const isPassiveRail =
+      comp.type === 'ground' || comp.type === 'rail_0v' || comp.type === 'rail_24v';
+    if (!isPassiveRail && !connectedCompIds.has(comp.id)) {
+      const def = SYMBOL_MAP[comp.type];
+      if (def && def.ports.length > 0) {
+        integrityWarnings.push(
+          `Component "${comp.name || comp.id}" (${comp.type}) has no connections — it will be isolated in the netlist.`
+        );
+      }
+    }
+  }
+
+  // 2. Duplicate connections: two wires connecting the exact same pair of ports.
+  const seenConnKeys = new Set<string>();
+  for (const conn of electricalConnections) {
+    const key = [
+      `${conn.from_component}::${conn.from_port}`,
+      `${conn.to_component}::${conn.to_port}`,
+    ]
+      .sort()
+      .join('||');
+    if (seenConnKeys.has(key)) {
+      integrityWarnings.push(
+        `Duplicate wire between "${conn.from_component}:${conn.from_port}" \u2194 "${conn.to_component}:${conn.to_port}" — only the first connection is effective.`
+      );
+    } else {
+      seenConnKeys.add(key);
+    }
+  }
+
+  // 3. Unconnected pins: ports of connected components that have no net assignment.
+  for (const comp of electricalComponents) {
+    if (!connectedCompIds.has(comp.id)) continue; // already warned as fully disconnected above
+    const def = SYMBOL_MAP[comp.type];
+    if (!def || def.ports.length === 0) continue;
+    const isPassiveRail =
+      comp.type === 'ground' || comp.type === 'rail_0v' || comp.type === 'rail_24v';
+    if (isPassiveRail) continue;
+    for (const port of def.ports) {
+      const key = `${comp.id}::${port.label}`;
+      if (!endpointToNetName.has(key)) {
+        integrityWarnings.push(
+          `Pin "${comp.name || comp.id}:${port.label}" is unconnected — it has no net assignment.`
+        );
+      }
+    }
+  }
+
   return {
     title: circuit.name || 'RoboSim_Electrical_Export',
     electricalComponents,
@@ -333,6 +394,7 @@ export function extractUnifiedEcadGraph(circuit: CircuitData): UnifiedEcadGraph 
     electricalConnections,
     nets,
     endpointToNetName,
+    warnings: integrityWarnings,
   };
 }
 

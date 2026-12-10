@@ -432,7 +432,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   }, [entryMode, associatedNetlist, activeLayout]);
 
   const gerberFiles: GerberFileArtifact[] = useMemo(
-    () => exportGerberBundle(activeLayout),
+    () => (activeLayout.footprints.length > 0 ? exportGerberBundle(activeLayout) : []),
     [activeLayout]
   );
   const activeGerber =

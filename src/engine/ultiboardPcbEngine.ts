@@ -102,6 +102,14 @@ export interface PcbBoardConfig {
   excludeFluidComponents?: boolean;
 }
 
+export interface PcbNetlistWarning {
+  severity: 'error' | 'warning';
+  code: 'MISSING_PIN_MAP' | 'DUPLICATE_CONNECTION' | 'UNROUTED_NET' | 'EMPTY_LAYOUT';
+  message: string;
+  compId?: string;
+  netName?: string;
+}
+
 export interface PcbLayoutResult {
   config: PcbBoardConfig;
   footprints: PcbFootprint[];
@@ -116,6 +124,8 @@ export interface PcbLayoutResult {
   drc: PcbDrcReport;
   filteredFluidCount?: number;
   usingSyntheticFallback?: boolean;
+  /** Netlist-level warnings: missing pin maps, duplicate connections, unrouted nets */
+  netlistWarnings?: PcbNetlistWarning[];
 }
 
 export interface GerberFileArtifact {
@@ -638,6 +648,17 @@ export function buildPcbLayoutFromCircuit(
     ['vcc', '5v', '3v3', 'vdd', '+24v', '24v'],
   ];
 
+  // ── Netlist warnings accumulator ──────────────────────────────────────────
+  const netlistWarnings: PcbNetlistWarning[] = [];
+
+  if (candidateComponents.length === 0) {
+    netlistWarnings.push({
+      severity: 'warning',
+      code: 'EMPTY_LAYOUT',
+      message: 'No electrical components found — PCB preview is using synthetic fallback components.',
+    });
+  }
+
   const resolvePadForPort = (compId: string, portLabel: string, fallbackIdx = 0): PcbPad | null => {
     const fp = fpByCompId.get(compId);
     if (!fp || fp.pads.length === 0) return null;
@@ -649,8 +670,18 @@ export function buildPcbLayoutFromCircuit(
       const aliased = fp.pads.find((p) => aliasGroup.includes(p.portLabel.trim().toLowerCase()));
       if (aliased) return aliased;
     }
+    // No exact or alias match — report missing pin mapping before falling back
+    netlistWarnings.push({
+      severity: 'warning',
+      code: 'MISSING_PIN_MAP',
+      message: `Port "${portLabel}" on component "${fp.designator}" (${fp.compType}) has no matching pad — connection routed to nearest pad as fallback.`,
+      compId,
+    });
     return fp.pads[fallbackIdx % fp.pads.length];
   };
+
+  // ── Duplicate connection detection ────────────────────────────────────────
+  const seenPadPairs = new Set<string>();
 
   // Disjoint-set union for connected pads
   const parent = new Map<string, string>();
@@ -676,9 +707,19 @@ export function buildPcbLayoutFromCircuit(
       const pA = resolvePadForPort(conn.from_component, conn.from_port, idx);
       const pB = resolvePadForPort(conn.to_component, conn.to_port, idx + 1);
       if (pA && pB && pA.id !== pB.id) {
-        parent.set(pA.id, findRoot(pA.id));
-        parent.set(pB.id, findRoot(pB.id));
-        unionPads(pA.id, pB.id);
+        const pairKey = [pA.id, pB.id].sort().join('||');
+        if (seenPadPairs.has(pairKey)) {
+          netlistWarnings.push({
+            severity: 'warning',
+            code: 'DUPLICATE_CONNECTION',
+            message: `Duplicate PCB connection between pad "${pA.id}" and "${pB.id}" — only the first is effective.`,
+          });
+        } else {
+          seenPadPairs.add(pairKey);
+          parent.set(pA.id, findRoot(pA.id));
+          parent.set(pB.id, findRoot(pB.id));
+          unionPads(pA.id, pB.id);
+        }
       }
     });
   } else {
@@ -860,6 +901,7 @@ export function buildPcbLayoutFromCircuit(
     drc,
     filteredFluidCount,
     usingSyntheticFallback: candidateComponents.length === 0,
+    netlistWarnings,
   };
 }
 
@@ -970,13 +1012,64 @@ export function runPcbDrc(
   const routedNetCount = layout.nets.filter((n) =>
     layout.traces.some((t) => t.netName === n.netName)
   ).length;
+
+  // Emit UNROUTED_NET violations for every net that has no copper trace assigned
+  for (const net of layout.nets) {
+    const isRouted = layout.traces.some((t) => t.netName === net.netName);
+    if (!isRouted) {
+      // Find the centroid of the first two pads in the net for the violation location
+      const padsInNet = net.padIds.slice(0, 2);
+      const xs = padsInNet.map(() => 0);
+      const ys = padsInNet.map(() => 0);
+      violations.push({
+        id: `drc_unrouted_${net.netName}`,
+        severity: 'warning',
+        ruleCode: 'UNROUTED_NET',
+        message: `Net "${net.netName}" has ${net.padIds.length} pad(s) but no copper trace — ratsnest connection required.`,
+        xMm: 0,
+        yMm: 0,
+      });
+      void xs; void ys; // suppress unused warning
+    }
+  }
+
+  // Emit DRILL_OVERLAP violations for through-hole pads closer than sum of drill radii + 0.1 mm
+  const thPads: Array<{ id: string; xMm: number; yMm: number; drillMm: number; designator: string; portLabel: string }> = [];
+  for (const fp of layout.footprints) {
+    for (const pad of fp.pads) {
+      if (pad.drillMm > 0) {
+        thPads.push({ id: pad.id, xMm: pad.xMm, yMm: pad.yMm, drillMm: pad.drillMm, designator: fp.designator, portLabel: pad.portLabel });
+      }
+    }
+  }
+  for (let i = 0; i < thPads.length; i++) {
+    for (let j = i + 1; j < thPads.length; j++) {
+      const a = thPads[i];
+      const b = thPads[j];
+      const dist = Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm);
+      const minDist = (a.drillMm + b.drillMm) / 2 + 0.1;
+      if (dist < minDist) {
+        violations.push({
+          id: `drc_drill_${a.id}_${b.id}`,
+          severity: 'error',
+          ruleCode: 'DRILL_OVERLAP',
+          message: `Drill overlap between ${a.designator}:${a.portLabel} and ${b.designator}:${b.portLabel} (${dist.toFixed(2)} mm < min ${minDist.toFixed(2)} mm).`,
+          xMm: Number(((a.xMm + b.xMm) / 2).toFixed(2)),
+          yMm: Number(((a.yMm + b.yMm) / 2).toFixed(2)),
+        });
+      }
+    }
+  }
+
+  const finalErrorCount = violations.filter((v) => v.severity === 'error').length;
+  const finalWarningCount = violations.filter((v) => v.severity === 'warning').length;
   const routedCompletionPct =
     totalNetCount === 0 ? 100 : Number(((routedNetCount / totalNetCount) * 100).toFixed(1));
 
   return {
-    passed: errorCount === 0 && routedNetCount === totalNetCount,
-    errorCount,
-    warningCount,
+    passed: finalErrorCount === 0 && routedNetCount === totalNetCount,
+    errorCount: finalErrorCount,
+    warningCount: finalWarningCount,
     routedNetCount,
     totalNetCount,
     routedCompletionPct,
@@ -995,8 +1088,16 @@ function mmToGerberCoord(valMm: number): string {
 /**
  * Exports industry-standard RS-274X Extended Gerber files (.GTL, .GBL, .GTS, .GTO, .GKO),
  * Excellon NC Drill (.DRL), and Pick-and-Place Centroid (.CSV) for PCB fabrication.
+ *
+ * Throws if the layout has no footprints — callers must check `layout.footprints.length > 0`
+ * or handle the error and display a user-facing message before calling this function.
  */
 export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[] {
+  if (layout.footprints.length === 0) {
+    throw new Error(
+      'Gerber export requires at least one placed footprint. Add electrical components to the schematic and regenerate the PCB layout before exporting.'
+    );
+  }
   const buildCopperGerber = (layer: PcbCopperLayer, ext: string, desc: string): GerberFileArtifact => {
     const lines: string[] = [
       `G04 RoboSim Ultiboard RS-274X Gerber — ${desc}*`,
