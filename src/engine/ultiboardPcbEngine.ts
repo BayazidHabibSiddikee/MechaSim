@@ -1432,22 +1432,50 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   silkLines.push('M02*');
   const silkContent = silkLines.join('\n');
 
-  // Top Solder Mask (.GTS)
-  const maskLines: string[] = [
-    `G04 MechaSim Ultiboard RS-274X Gerber — Top Solder Mask (F.Mask)*`,
-    `%FSLAX24Y24*%`,
-    `%MOMM*%`,
-    `%LPD*%`,
-    `%ADD12C,1.750*%`,
-    `D12*`,
-  ];
-  for (const fp of layout.footprints) {
-    for (const pad of fp.pads) {
-      maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+  // Solder-mask openings follow each copper pad's real shape and dimensions.
+  // A 0.10 mm expansion is applied per side; SMD pads are top-side only,
+  // while through-hole pads expose both sides.
+  const buildSolderMaskGerber = (layer: 'F.Mask' | 'B.Mask'): GerberFileArtifact => {
+    const maskPads = layout.footprints.flatMap((fp) => fp.pads
+      .filter((pad) => pad.drillMm > 0 || layer === 'F.Mask')
+      .map((pad) => ({
+        ...pad,
+        widthMm: pad.widthMm + 0.2,
+        heightMm: pad.heightMm + 0.2,
+      })));
+    const key = (pad: PcbPad) => `${pad.shape}:${pad.widthMm.toFixed(3)}:${pad.heightMm.toFixed(3)}`;
+    const apertures = Array.from(new Map(maskPads.map((pad) => [key(pad), {
+      key: key(pad), shape: pad.shape, widthMm: pad.widthMm, heightMm: pad.heightMm,
+    }])).values());
+    const dCodes = new Map(apertures.map((pad, index) => [pad.key, index + 10]));
+    const lines = [
+      `G04 MechaSim Ultiboard RS-274X Gerber — ${layer === 'F.Mask' ? 'Top' : 'Bottom'} Solder Mask (${layer})*`,
+      '%FSLAX24Y24*%', '%MOMM*%', '%LPD*%',
+    ];
+    for (const aperture of apertures) {
+      const code = aperture.shape === 'rect' ? 'R' : aperture.shape === 'oval' ? 'O' : 'C';
+      const dimensions = code === 'C'
+        ? Math.max(aperture.widthMm, aperture.heightMm).toFixed(3)
+        : `${aperture.widthMm.toFixed(3)}X${aperture.heightMm.toFixed(3)}`;
+      lines.push(`%ADD${dCodes.get(aperture.key)}${code},${dimensions}*%`);
     }
-  }
-  maskLines.push('M02*');
-  const maskContent = maskLines.join('\n');
+    for (const pad of maskPads) {
+      const rotation = ((pad.rotationDeg ?? 0) % 360 + 360) % 360;
+      lines.push(`D${dCodes.get(key(pad))}*`);
+      if (pad.shape !== 'circle' && rotation !== 0) lines.push(`%LR${rotation}*%`);
+      lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+      if (pad.shape !== 'circle' && rotation !== 0) lines.push('%LR0*%');
+    }
+    lines.push('M02*');
+    const content = lines.join('\\n');
+    return {
+      filename: `${layout.config.boardName}_${layer === 'F.Mask' ? 'Top' : 'Bottom'}SolderMask.${layer === 'F.Mask' ? 'GTS' : 'GBS'}`,
+      layerLabel: `${layer === 'F.Mask' ? 'Top' : 'Bottom'} Solder Mask (${layer})`,
+      format: 'RS-274X',
+      content,
+      sizeBytes: content.length,
+    };
+  };
 
   // Board Outline (.GKO)
   const wCoord = mmToGerberCoord(layout.config.widthMm);
@@ -1467,34 +1495,49 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     `M02*`,
   ].join('\n');
 
-  // Excellon NC Drill (.DRL): every physical hole diameter gets its own tool.
-  const drillOperations = [
+  // Keep plated and non-plated holes in separate Excellon files.
+  const platedDrills = [
     ...layout.footprints.flatMap((fp) => fp.pads.filter((pad) => pad.drillMm > 0).map((pad) => ({
-      diameter: pad.drillMm, xMm: pad.xMm, yMm: pad.yMm, kind: 'PTH pad',
+      diameter: pad.drillMm, xMm: pad.xMm, yMm: pad.yMm,
     }))),
-    ...layout.vias.map((via) => ({ diameter: via.drillDiaMm, xMm: via.xMm, yMm: via.yMm, kind: 'via' })),
-    ...layout.mountingHoles.map((hole) => ({ diameter: hole.drillDiaMm, xMm: hole.xMm, yMm: hole.yMm, kind: 'mounting hole' })),
+    ...layout.vias.map((via) => ({ diameter: via.drillDiaMm, xMm: via.xMm, yMm: via.yMm })),
   ];
-  const drillDiameters = Array.from(new Set(drillOperations.map((item) => Number(item.diameter.toFixed(3)).toFixed(3)))).sort((a, b) => Number(a) - Number(b));
-  const drillToolMap = new Map(drillDiameters.map((diameter, index) => [diameter, index + 1]));
-  const drillLines: string[] = [
-    'M48',
-    '; MechaSim Ultiboard Excellon NC Drill File',
-    '; Combined plated and non-plated holes; verify plating separation with fabricator',
-    'METRIC,TZ',
-    ...drillDiameters.map((diameter, index) => `T${String(index + 1).padStart(2, '0')}C${diameter}`),
-    '%',
-    'G90',
-    'G05',
-  ];
-  for (const operation of drillOperations) {
-    const tool = drillToolMap.get(Number(operation.diameter.toFixed(3)).toFixed(3));
-    if (!tool) continue;
-    drillLines.push(`T${String(tool).padStart(2, '0')}`);
-    drillLines.push(`X${operation.xMm.toFixed(3)}Y${operation.yMm.toFixed(3)}`);
-  }
-  drillLines.push('T00', 'M30');
-  const drillContent = drillLines.join('\n');
+  const nonPlatedDrills = layout.mountingHoles.map((hole) => ({
+    diameter: hole.drillDiaMm, xMm: hole.xMm, yMm: hole.yMm,
+  }));
+  const buildDrillArtifact = (
+    operations: Array<{ diameter: number; xMm: number; yMm: number }>,
+    kind: 'PTH' | 'NPTH'
+  ): GerberFileArtifact => {
+    const diameters = Array.from(new Set(
+      operations.map((item) => Number(item.diameter.toFixed(3)).toFixed(3))
+    )).sort((a, b) => Number(a) - Number(b));
+    const tools = new Map(diameters.map((diameter, index) => [diameter, index + 1]));
+    const lines = [
+      'M48',
+      `; MechaSim Ultiboard ${kind} Excellon NC Drill File`,
+      'METRIC,TZ',
+      ...diameters.map((diameter, index) => `T${String(index + 1).padStart(2, '0')}C${diameter}`),
+      '%', 'G90', 'G05',
+    ];
+    for (const operation of operations) {
+      const tool = tools.get(Number(operation.diameter.toFixed(3)).toFixed(3));
+      if (!tool) continue;
+      lines.push(`T${String(tool).padStart(2, '0')}`);
+      lines.push(`X${operation.xMm.toFixed(3)}Y${operation.yMm.toFixed(3)}`);
+    }
+    lines.push('T00', 'M30');
+    const content = lines.join('\\n');
+    return {
+      filename: `${layout.config.boardName}_${kind}.DRL`,
+      layerLabel: kind === 'PTH' ? 'Plated Through-Holes & Vias' : 'Non-Plated Mounting Holes',
+      format: 'Excellon',
+      content,
+      sizeBytes: content.length,
+    };
+  };
+  const pthDrillArtifact = buildDrillArtifact(platedDrills, 'PTH');
+  const npthDrillArtifact = buildDrillArtifact(nonPlatedDrills, 'NPTH');
 
   // Pick & Place Centroid CSV
   const cplLines: string[] = [
@@ -1509,13 +1552,8 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   return [
     buildCopperGerber('F.Cu', 'TopCopper.GTL', 'Top Copper (F.Cu)'),
     buildCopperGerber('B.Cu', 'BottomCopper.GBL', 'Bottom Copper (B.Cu)'),
-    {
-      filename: `${layout.config.boardName}_TopSolderMask.GTS`,
-      layerLabel: 'Top Solder Mask (F.Mask)',
-      format: 'RS-274X',
-      content: maskContent,
-      sizeBytes: maskContent.length,
-    },
+    buildSolderMaskGerber('F.Mask'),
+    buildSolderMaskGerber('B.Mask'),
     {
       filename: `${layout.config.boardName}_TopSilkscreen.GTO`,
       layerLabel: 'Top Silkscreen (F.SilkS)',
@@ -1530,13 +1568,8 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       content: outlineContent,
       sizeBytes: outlineContent.length,
     },
-    {
-      filename: `${layout.config.boardName}_NCDrill.DRL`,
-      layerLabel: 'Excellon Plated & Mounting Holes',
-      format: 'Excellon',
-      content: drillContent,
-      sizeBytes: drillContent.length,
-    },
+    pthDrillArtifact,
+    npthDrillArtifact,
     {
       filename: `${layout.config.boardName}_PickAndPlace_CPL.csv`,
       layerLabel: 'Pick & Place Centroid Assembly',
