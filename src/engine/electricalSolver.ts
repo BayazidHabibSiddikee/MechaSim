@@ -11,6 +11,7 @@ import {
   ELECTRICAL_TYPES,
   EXTRA_3WIRE_SENSOR_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
+  LIMIT_SWITCH_TYPES,
   LINEAR_REGULATOR_TYPES,
   MCU_TYPES,
   SERVO_TYPES,
@@ -36,6 +37,13 @@ import {
 import type { McuCycleInstanceSnapshot, McuPatchMode } from './mcuCycleSimulator';
 import { getComponentFaultMode } from './faultSimulation';
 import { HardwareRealismConfig, resolveComponentEfficiency } from './efficiencySystem';
+import {
+  detectControllerOutputConflicts,
+  extractPhysicalIoDevices,
+  mergeLogicalPlcInputs,
+  resolveEffectivePlcInputs,
+  resolvePlcOutputPatches,
+} from '../plc/ioMapping';
 import {
   extractPvInverterConfigFromCircuit,
   simulatePvInverter,
@@ -3230,10 +3238,53 @@ export function solveElectricalAndDigital(
         const v24 = netV.get(uf.find(`${c.id}::24V`)) ?? 0;
         const v0 = netV.get(uf.find(`${c.id}::0V`)) ?? 0;
         const powered = v24Wired ? v24 - v0 >= 15 : c.properties.auto_power !== false;
-        const inputVoltages: Record<string, number> = {};
+        const wiredInputVoltages: Record<string, number> = {};
         for (const p of inPorts) {
-          inputVoltages[p] = netV.get(uf.find(`${c.id}::${p}`)) ?? 0;
+          wiredInputVoltages[p] = netV.get(uf.find(`${c.id}::${p}`)) ?? 0;
         }
+
+        // The physical terminal wins whenever it is wired, even when its current
+        // voltage is 0V. Logical field-device bindings are used only for open
+        // hardware inputs, so the same channel is never driven twice.
+        const mappedComponentStates: Record<string, ComponentSimState> = { ...states };
+        for (const [sensorId, sensorEval] of sensorEvalMap) {
+          const sensorState = mappedComponentStates[sensorId];
+          if (!sensorState) continue;
+          mappedComponentStates[sensorId] = {
+            ...sensorState,
+            actuated: sensorEval.outputActive,
+            energized: sensorEval.outputActive,
+            open: sensorEval.outputActive,
+          };
+        }
+        for (const inputComponent of components) {
+          if (!LIMIT_SWITCH_TYPES.has(inputComponent.type)) continue;
+          const inputState = mappedComponentStates[inputComponent.id];
+          if (!inputState) continue;
+          mappedComponentStates[inputComponent.id] = {
+            ...inputState,
+            actuated: Boolean(triggeredLimitIds?.has(inputComponent.id)),
+          };
+        }
+        const logicalInputVoltages = resolveEffectivePlcInputs(
+          components,
+          {
+            time: simTimeSec,
+            componentStates: mappedComponentStates,
+            connectionStates: {},
+          },
+          c.id,
+          inPorts
+        );
+        const wiredInputChannels = new Set(
+          inPorts.filter((port) => wiredPorts.has(`${c.id}::${port}`))
+        );
+        const inputVoltages = mergeLogicalPlcInputs(
+          wiredInputVoltages,
+          logicalInputVoltages,
+          wiredInputChannels
+        );
+
         const prevMem: PlcScanMemory | undefined = st.plcInputs
           ? {
               inputs: st.plcInputs,
@@ -6124,5 +6175,142 @@ export function solveElectricalAndDigital(
       flowing: isFlowing,
       domain: ec.domain,
     };
+  }
+  // Apply logical output bindings only for PLC output terminals that have no
+  // electrical connection. Wired Q terminals remain electrically authoritative.
+  // Preserve the last mapped spool position while evaluating bistable valve
+  // output images, then clear stale overlays before computing this step's image.
+  const previousMappedValvePositions = new Map<string, number>();
+  const previousMappedRunningTargets = new Set<string>();
+  const previousMappedOutputOwners = new Map<string, string>();
+  for (const [compId, state] of Object.entries(states)) {
+    if (typeof state.plcMappedValvePos === 'number') {
+      previousMappedValvePositions.set(compId, state.plcMappedValvePos);
+    }
+    if (typeof state.plcMappedRunning === 'boolean') {
+      previousMappedRunningTargets.add(compId);
+    }
+    if (state.plcMappedControllerId) {
+      previousMappedOutputOwners.set(compId, state.plcMappedControllerId);
+    }
+    state.plcMappedControllerId = undefined;
+    state.plcMappedValvePos = undefined;
+    state.plcMappedRunning = undefined;
+  }
+
+  const outputConflicts = detectControllerOutputConflicts(components);
+  const blockedOutputComponentIds = new Set(Object.keys(outputConflicts));
+  for (const component of components) {
+    if (component.type !== 'plc_8i8o' && component.type !== 'plc_16i16o') continue;
+    const controllerState = states[component.id];
+    if (!controllerState?.plcErrors) continue;
+    controllerState.plcErrors = controllerState.plcErrors.filter(
+      (error) => !error.startsWith('IO_OUTPUT_CONFLICT:')
+    );
+  }
+  for (const [compId, controllerIds] of Object.entries(outputConflicts)) {
+    const message =
+      `IO_OUTPUT_CONFLICT:${compId}: This field device is mapped by multiple physical PLCs (${controllerIds.join(', ')}). Assign it to only one controller.`;
+    for (const controllerId of controllerIds) {
+      const controllerState = states[controllerId];
+      if (!controllerState) continue;
+      const existingErrors = (controllerState.plcErrors ?? []).filter(
+        (error) => !error.startsWith(`IO_OUTPUT_CONFLICT:${compId}:`)
+      );
+      controllerState.plcErrors = [...existingErrors, message];
+    }
+  }
+  const activeMappedOutputTargets = new Set<string>();
+  const componentsWithMappedValveState = components.map((component) => {
+    const previousPosition = previousMappedValvePositions.get(component.id);
+    if (previousPosition === undefined) return component;
+    return {
+      ...component,
+      properties: {
+        ...component.properties,
+        valve_pos: previousPosition,
+        actuated: previousPosition !== 0,
+      },
+    };
+  });
+
+  for (const plcComponent of components) {
+    if (plcComponent.type !== 'plc_8i8o' && plcComponent.type !== 'plc_16i16o') continue;
+    const plcState = states[plcComponent.id];
+    if (!plcState) continue;
+    const outputPorts =
+      plcComponent.type === 'plc_16i16o' ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+    const unwiredOutputPorts = outputPorts.filter(
+      (port) => !wiredPorts.has(`${plcComponent.id}::${port}`)
+    );
+    if (unwiredOutputPorts.length === 0) continue;
+
+    const outputVoltages = Object.fromEntries(
+      outputPorts.map((port) => [port, plcState.plcOutputs?.[port] ? 24 : 0])
+    );
+    const logicalPatches = resolvePlcOutputPatches(
+      componentsWithMappedValveState,
+      outputVoltages,
+      plcComponent.id,
+      unwiredOutputPorts,
+      true,
+      blockedOutputComponentIds
+    );
+
+    for (const item of logicalPatches) {
+      const targetState = states[item.compId];
+      if (!targetState) continue;
+      targetState.plcMappedControllerId = plcComponent.id;
+      activeMappedOutputTargets.add(item.compId);
+      if ('valve_pos' in item.patch) {
+        targetState.plcMappedValvePos = Number(item.patch.valve_pos ?? 0);
+      }
+      if ('running' in item.patch) {
+        targetState.plcMappedRunning = Boolean(item.patch.running);
+      }
+      if ('actuated' in item.patch) {
+        targetState.actuated = Boolean(item.patch.actuated);
+        targetState.energized = Boolean(item.patch.actuated);
+      }
+    }
+  }
+
+  // Drop stale logical commands when their selected binding disappears or its
+  // controller is removed. If the field device is now driven through a wired
+  // physical PLC terminal, the electrical network retains authority instead.
+  for (const [compId, previousControllerId] of previousMappedOutputOwners) {
+    if (activeMappedOutputTargets.has(compId)) continue;
+    const targetState = states[compId];
+    const targetComponent = compMap.get(compId);
+    if (!targetState || !targetComponent) continue;
+
+    const previousOwnerExists = components.some(
+      (component) =>
+        component.id === previousControllerId &&
+        (component.type === 'plc_8i8o' || component.type === 'plc_16i16o')
+    );
+    const wiredPhysicalClaim = components.some((plcComponent) => {
+      if (plcComponent.type !== 'plc_8i8o' && plcComponent.type !== 'plc_16i16o') return false;
+      return extractPhysicalIoDevices(components, undefined, plcComponent.id).some(
+        (device) =>
+          device.compId === compId &&
+          device.direction === 'DO' &&
+          Boolean(device.effectiveAddress) &&
+          wiredPorts.has(`${plcComponent.id}::${device.effectiveAddress}`)
+      );
+    });
+    if (wiredPhysicalClaim) continue;
+
+    if (previousMappedValvePositions.has(compId)) {
+      targetState.plcMappedValvePos = 0;
+      targetState.valvePos = 0;
+    }
+    if (previousMappedRunningTargets.has(compId)) {
+      targetState.plcMappedRunning = false;
+    }
+    if (!previousOwnerExists || !activeMappedOutputTargets.has(compId)) {
+      targetState.actuated = false;
+      targetState.energized = false;
+    }
   }
 }

@@ -168,6 +168,12 @@ export interface ComponentSimState {
   timerAcc?: number;
   count?: number;
   prevClk?: boolean;
+  /** Physical PLC component ID currently owning the logical output overlay, if any. */
+  plcMappedControllerId?: string;
+  /** Logical output overlays from an unwired physical PLC output mapping. */
+  plcMappedValvePos?: number;
+  /** Logical run command for a pressure source mapped to an unwired PLC output. */
+  plcMappedRunning?: boolean;
   /** Compact PLC (8I/8O) live scan cycle registers */
   plcInputs?: Record<string, boolean>;
   plcOutputs?: Record<string, boolean>;
