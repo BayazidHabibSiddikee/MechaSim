@@ -24,6 +24,7 @@ import {
   ProgramAddressRef,
   buildAutoAssignIoPatches,
   buildSyncTagsToSymbolTable,
+  detectControllerOutputConflicts,
   detectIoAddressConflicts,
   extractPhysicalIoDevices,
   extractProgramAddressUsage,
@@ -151,6 +152,19 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
 
   const addressUsage = useMemo(() => extractProgramAddressUsage(program), [program]);
   const conflicts = useMemo(() => detectIoAddressConflicts(devices), [devices]);
+  const controllerOutputConflicts = useMemo(
+    () => detectControllerOutputConflicts(components),
+    [components]
+  );
+  const selectedOutputConflictCount = useMemo(
+    () =>
+      new Set(
+        devices
+          .filter((device) => device.direction === 'DO' && controllerOutputConflicts[device.compId])
+          .map((device) => device.compId)
+      ).size,
+    [controllerOutputConflicts, devices]
+  );
 
   const devicesByAddress = useMemo(() => {
     const map: Record<string, PhysicalIoDevice[]> = {};
@@ -373,7 +387,7 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
   const mappedExplicitCount = devices.filter((d) => Boolean(d.explicitAddress)).length;
   const effectiveMappedCount = devices.filter((d) => Boolean(d.effectiveAddress)).length;
   const unmappedCount = devices.length - effectiveMappedCount;
-  const conflictCount = Object.keys(conflicts).length;
+  const conflictCount = Object.keys(conflicts).length + selectedOutputConflictCount;
   const controllerName = controllerId
     ? components.find((component) => component.id === controllerId)?.name || 'Physical PLC'
     : 'Virtual PLC';
@@ -520,6 +534,12 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
         <div role="alert" className="px-4 py-2 bg-[var(--fs-err-soft)] border-b border-[var(--fs-err-border)] text-[11px] text-[var(--fs-err-text)] flex items-center gap-2">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           {outOfRangeDevices.length} mapping(s) exceed this controller's I/O capacity. Reassign them to an available channel; out-of-range addresses are not selectable or used for auto-mapping.
+        </div>
+      )}
+      {selectedOutputConflictCount > 0 && (
+        <div role="alert" className="px-4 py-2 bg-[var(--fs-err-soft)] border-b border-[var(--fs-err-border)] text-[11px] text-[var(--fs-err-text)] flex items-center gap-2">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          {selectedOutputConflictCount} output device(s) are mapped by more than one physical PLC. Remove duplicate controller claims before running the machine; conflicting logical outputs will be blocked.
         </div>
       )}
 
