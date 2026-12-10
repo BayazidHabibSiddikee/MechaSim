@@ -1963,6 +1963,9 @@ function analyzeThreePhaseSourceFft(
     spectralPeaks: commonPeaks,
     primaryMetrics: phases.L1.voltage,
     currentMetrics: phases.L1.current,
+    thdPrimaryPct: thdFromSpectrum(phaseFundamental.harmonics),
+    thdSecondaryPct: thdFromSpectrum(lineVoltageSpectrum.harmonics),
+    thdCurrentPct: thdFromSpectrum(phaseCurrentSpectrum.harmonics),
     fftSize,
     effectiveSampleRateHz,
   };
