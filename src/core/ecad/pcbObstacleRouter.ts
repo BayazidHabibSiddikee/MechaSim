@@ -1,0 +1,175 @@
+type Point = { xMm: number; yMm: number };
+type Pad = Point & { id: string; netName: string | null; widthMm: number; heightMm: number; drillMm: number };
+type Trace = { netName: string; layer: 'F.Cu' | 'B.Cu'; widthMm: number; points: Point[] };
+type Via = Point & { netName: string; outerDiaMm: number };
+type RouterInput = {
+  widthMm: number;
+  heightMm: number;
+  gridPitchMm: number;
+  clearanceMm: number;
+  traceWidthMm: number;
+  routingAngleMode: '45deg' | 'orthogonal';
+  layer: 'F.Cu' | 'B.Cu';
+  netName: string;
+  start: Pad;
+  end: Pad;
+  pads: Pad[];
+  traces: Trace[];
+  vias: Via[];
+};
+type Cell = { x: number; y: number; g: number; f: number; parent: number; direction: number };
+
+class MinHeap {
+  private items: Cell[] = [];
+  get size(): number { return this.items.length; }
+  push(value: Cell): void {
+    this.items.push(value);
+    let i = this.items.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (this.items[p].f <= value.f) break;
+      this.items[i] = this.items[p]; i = p;
+    }
+    this.items[i] = value;
+  }
+  pop(): Cell | undefined {
+    if (!this.items.length) return undefined;
+    const root = this.items[0];
+    const last = this.items.pop()!;
+    if (this.items.length) {
+      let i = 0;
+      while (true) {
+        const left = i * 2 + 1, right = left + 1;
+        if (left >= this.items.length) break;
+        const child = right < this.items.length && this.items[right].f < this.items[left].f ? right : left;
+        if (this.items[child].f >= last.f) break;
+        this.items[i] = this.items[child]; i = child;
+      }
+      this.items[i] = last;
+    }
+    return root;
+  }
+}
+
+function pointSegmentDistance(p: Point, a: Point, b: Point): number {
+  const dx = b.xMm - a.xMm, dy = b.yMm - a.yMm;
+  const lengthSq = dx * dx + dy * dy;
+  if (lengthSq < 1e-12) return Math.hypot(p.xMm - a.xMm, p.yMm - a.yMm);
+  const t = Math.max(0, Math.min(1, ((p.xMm - a.xMm) * dx + (p.yMm - a.yMm) * dy) / lengthSq));
+  return Math.hypot(p.xMm - (a.xMm + t * dx), p.yMm - (a.yMm + t * dy));
+}
+
+function pointBlocked(p: Point, input: RouterInput, cellInflation: number): boolean {
+  const edge = input.clearanceMm + input.traceWidthMm / 2 + cellInflation;
+  if (p.xMm < edge || p.yMm < edge || p.xMm > input.widthMm - edge || p.yMm > input.heightMm - edge) return true;
+
+  for (const pad of input.pads) {
+    if (pad.netName === input.netName || pad.id === input.start.id || pad.id === input.end.id) continue;
+    const hx = pad.widthMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + cellInflation;
+    const hy = pad.heightMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + cellInflation;
+    if (Math.abs(p.xMm - pad.xMm) <= hx && Math.abs(p.yMm - pad.yMm) <= hy) return true;
+  }
+  for (const trace of input.traces) {
+    if (trace.layer !== input.layer || trace.netName === input.netName) continue;
+    const radius = input.clearanceMm + (input.traceWidthMm + trace.widthMm) / 2 + cellInflation;
+    for (let i = 1; i < trace.points.length; i++) {
+      if (pointSegmentDistance(p, trace.points[i - 1], trace.points[i]) <= radius) return true;
+    }
+  }
+  for (const via of input.vias) {
+    if (via.netName === input.netName) continue;
+    if (Math.hypot(p.xMm - via.xMm, p.yMm - via.yMm) <= via.outerDiaMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + cellInflation) return true;
+  }
+  return false;
+}
+
+/**
+ * Grid-based A* router. Obstacles are conservatively inflated by half a cell diagonal,
+ * so the generated polyline avoids different-net pads, same-layer tracks, vias and board edges.
+ * Returns null when no legal path exists; it never falls back to a straight-line collision.
+ */
+export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
+  const step = Math.max(0.25, Math.min(0.5, input.gridPitchMm / 2));
+  const inflation = step * Math.SQRT2 / 2;
+  const cols = Math.floor(input.widthMm / step) + 1;
+  const rows = Math.floor(input.heightMm / step) + 1;
+  if (cols * rows > 250_000) return null;
+  const toIndex = (x: number, y: number) => y * cols + x;
+  const toPoint = (x: number, y: number): Point => ({ xMm: x * step, yMm: y * step });
+  const startX = Math.max(0, Math.min(cols - 1, Math.round(input.start.xMm / step)));
+  const startY = Math.max(0, Math.min(rows - 1, Math.round(input.start.yMm / step)));
+  const endX = Math.max(0, Math.min(cols - 1, Math.round(input.end.xMm / step)));
+  const endY = Math.max(0, Math.min(rows - 1, Math.round(input.end.yMm / step)));
+
+  const findFree = (cx: number, cy: number): [number, number] | null => {
+    for (let radius = 0; radius <= 6; radius++) {
+      for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+        const x = cx + dx, y = cy + dy;
+        if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+        if (!pointBlocked(toPoint(x, y), input, inflation)) return [x, y];
+      }
+    }
+    return null;
+  };
+  const start = findFree(startX, startY), end = findFree(endX, endY);
+  if (!start || !end) return null;
+
+  const directions = input.routingAngleMode === 'orthogonal'
+    ? [[1,0],[-1,0],[0,1],[0,-1]]
+    : [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+  const total = cols * rows;
+  const best = new Float64Array(total); best.fill(Number.POSITIVE_INFINITY);
+  const parent = new Int32Array(total); parent.fill(-1);
+  const closed = new Uint8Array(total);
+  const heap = new MinHeap();
+  const startIndex = toIndex(start[0], start[1]), endIndex = toIndex(end[0], end[1]);
+  const heuristic = (x: number, y: number) => input.routingAngleMode === 'orthogonal'
+    ? Math.abs(end[0] - x) + Math.abs(end[1] - y)
+    : Math.max(Math.abs(end[0] - x), Math.abs(end[1] - y)) + (Math.SQRT2 - 1) * Math.min(Math.abs(end[0] - x), Math.abs(end[1] - y));
+  best[startIndex] = 0;
+  heap.push({ x: start[0], y: start[1], g: 0, f: heuristic(start[0], start[1]), parent: -1, direction: -1 });
+  let visited = 0;
+  while (heap.size && visited < total) {
+    const current = heap.pop()!;
+    const index = toIndex(current.x, current.y);
+    if (closed[index]) continue;
+    closed[index] = 1; visited++;
+    if (index === endIndex) {
+      const cells: Point[] = [];
+      let cursor = index;
+      while (cursor >= 0) {
+        const x = cursor % cols, y = Math.floor(cursor / cols);
+        cells.push(toPoint(x, y));
+        cursor = parent[cursor];
+      }
+      cells.reverse();
+      const points: Point[] = [input.start, ...cells, input.end];
+      const compact: Point[] = [];
+      for (const point of points) {
+        const last = compact[compact.length - 1];
+        if (!last || Math.hypot(point.xMm - last.xMm, point.yMm - last.yMm) > 0.02) compact.push(point);
+      }
+      return compact.map(p => ({ xMm: Number(p.xMm.toFixed(3)), yMm: Number(p.yMm.toFixed(3)) }));
+    }
+    for (let d = 0; d < directions.length; d++) {
+      const [dx, dy] = directions[d];
+      const nx = current.x + dx, ny = current.y + dy;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+      const nextIndex = toIndex(nx, ny);
+      if (closed[nextIndex]) continue;
+      const nextPoint = toPoint(nx, ny);
+      if (pointBlocked(nextPoint, input, inflation)) continue;
+      // Prevent diagonal corner cutting between two blocked orthogonal cells.
+      if (dx !== 0 && dy !== 0 &&
+          (pointBlocked(toPoint(current.x + dx, current.y), input, inflation) ||
+           pointBlocked(toPoint(current.x, current.y + dy), input, inflation))) continue;
+      const g = current.g + (dx !== 0 && dy !== 0 ? Math.SQRT2 : 1);
+      if (g >= best[nextIndex]) continue;
+      best[nextIndex] = g;
+      parent[nextIndex] = index;
+      heap.push({ x: nx, y: ny, g, f: g + heuristic(nx, ny), parent: index, direction: d });
+    }
+  }
+  return null;
+}
