@@ -1327,6 +1327,17 @@ export function runPcbDrc(
       yMm: (a.yMm + b.yMm) / 2,
     });
   };
+  for (let i = 0; i < layout.mountingHoles.length; i++) {
+    for (let j = i + 1; j < layout.mountingHoles.length; j++) {
+      const a = layout.mountingHoles[i], b = layout.mountingHoles[j];
+      addDrillOverlap(
+        `drc_drill_hole_${a.id}_${b.id}`,
+        `Mounting-hole drills ${a.id} and ${b.id} overlap.`,
+        { xMm: a.xMm, yMm: a.yMm, drillMm: a.drillDiaMm },
+        { xMm: b.xMm, yMm: b.yMm, drillMm: b.drillDiaMm }
+      );
+    }
+  }
   for (let i = 0; i < drilledPads.length; i++) {
     for (let j = i + 1; j < drilledPads.length; j++) {
       const a = drilledPads[i], b = drilledPads[j];
