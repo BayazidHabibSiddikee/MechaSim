@@ -132,6 +132,16 @@ describe('PCB copper-clearance diagnostics', () => {
       item.ruleCode === 'EDGE_DIST' && item.message.includes('Mounting hole edge-hole')
     )).toBe(true);
 
+    const holeOverlapLayout = makeLayout({
+      mountingHoles: [
+        { id: 'mh-a', xMm: 10, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 },
+        { id: 'mh-b', xMm: 12, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 },
+      ],
+    });
+    expect(runPcbDrc(holeOverlapLayout).violations.some((item) =>
+      item.ruleCode === 'DRILL_OVERLAP' && item.message.includes('Mounting-hole drills')
+    )).toBe(true);
+
     const drillLayout = makeLayout({
       footprints: [{
         compId: 'j1', designator: 'J1', compName: 'Header', compType: 'connector', packageStyle: 'HDR-4',
