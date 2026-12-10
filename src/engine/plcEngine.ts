@@ -356,29 +356,36 @@ export function executePlcScanCycle(
     nodePower: {},
   };
 
-  const toLegacyMemory = (errors?: string[]): PlcScanMemory => ({
-    inputs: { ...runtime.memory.I },
-    outputs: { ...runtime.memory.Q },
-    markers: { ...runtime.memory.M },
-    timers: Object.fromEntries(
-      Object.entries(runtime.memory.T).map(([address, timer]) => [address, {
-        acc: timer.elapsedMs / 1000,
-        done: timer.q,
-        preset: timer.presetMs / 1000,
-      }])
-    ),
-    counters: Object.fromEntries(
-      Object.entries(runtime.memory.C).map(([address, counter]) => [address, {
-        acc: counter.count,
-        done: counter.q,
-        preset: counter.preset,
-        prevClk: counter.prevIn,
-      }])
-    ),
-    edges: { ...runtime.memory.edges },
-    scanCount: runtime.lastTelemetry.scanCount,
-    ...(errors?.length ? { errors } : {}),
-  });
+  const toLegacyMemory = (errors?: string[]): PlcScanMemory => {
+    const runtimeErrors = errors?.length
+      ? errors
+      : runtime.lastTelemetry.error
+        ? [runtime.lastTelemetry.error]
+        : undefined;
+    return {
+      inputs: { ...runtime.memory.I },
+      outputs: { ...runtime.memory.Q },
+      markers: { ...runtime.memory.M },
+      timers: Object.fromEntries(
+        Object.entries(runtime.memory.T).map(([address, timer]) => [address, {
+          acc: timer.elapsedMs / 1000,
+          done: timer.q,
+          preset: timer.presetMs / 1000,
+        }])
+      ),
+      counters: Object.fromEntries(
+        Object.entries(runtime.memory.C).map(([address, counter]) => [address, {
+          acc: counter.count,
+          done: counter.q,
+          preset: counter.preset,
+          prevClk: counter.prevIn,
+        }])
+      ),
+      edges: { ...runtime.memory.edges },
+      scanCount: runtime.lastTelemetry.scanCount,
+      ...(runtimeErrors?.length ? { errors: runtimeErrors } : {}),
+    };
+  };
 
   if (!powered) {
     runtime.powerDown();
