@@ -28,6 +28,8 @@ export class PLCEngine {
   /** Stateful function-block instances may commit at most once per PLC scan. */
   private readonly committedTimerAddresses = new Set<string>();
   private readonly committedCounterAddresses = new Set<string>();
+  /** Bit writes are staged for one scan, while readBit can observe earlier writes in scan order. */
+  private pendingBitWrites: Map<string, boolean> | null = null;
 
   constructor(inputCount = 16, outputCount = 16) {
     this.inputCount = inputCount;
@@ -59,6 +61,7 @@ export class PLCEngine {
   }
 
   public stop(): void {
+    this.pendingBitWrites = null;
     this.running = false;
     this.lastTelemetry.running = false;
     for (const key of Object.keys(this.memory.Q)) {
@@ -68,6 +71,7 @@ export class PLCEngine {
 
   /** Cold power loss clears all volatile state while preserving diagnostics. */
   public powerDown(): void {
+    this.pendingBitWrites = null;
     const scanCount = this.lastTelemetry.scanCount;
     this.running = false;
     this.forces = {};
@@ -81,6 +85,7 @@ export class PLCEngine {
   }
 
   public reset(): void {
+    this.pendingBitWrites = null;
     this.memory = this.createEmptyMemory();
     this.lastTelemetry = {
       scanCount: 0,
@@ -127,8 +132,12 @@ export class PLCEngine {
     if (forced === 'FORCE_0') return false;
 
     if (normalizedAddress.startsWith('I')) return Boolean(this.memory.I[normalizedAddress]);
-    if (normalizedAddress.startsWith('Q')) return Boolean(this.memory.Q[normalizedAddress]);
-    if (normalizedAddress.startsWith('M')) return Boolean(this.memory.M[normalizedAddress]);
+    if (normalizedAddress.startsWith('Q')) {
+      return this.pendingBitWrites?.get(normalizedAddress) ?? Boolean(this.memory.Q[normalizedAddress]);
+    }
+    if (normalizedAddress.startsWith('M')) {
+      return this.pendingBitWrites?.get(normalizedAddress) ?? Boolean(this.memory.M[normalizedAddress]);
+    }
     if (normalizedAddress.startsWith('T')) {
       const base = normalizedAddress.replace(/\.Q$/, '');
       return Boolean(this.memory.T[base]?.q);
@@ -150,9 +159,11 @@ export class PLCEngine {
     const effectiveValue =
       forced === 'FORCE_1' ? true : forced === 'FORCE_0' ? false : value;
     if (normalizedAddress.startsWith('Q') && normalizedAddress in this.memory.Q) {
-      this.memory.Q[normalizedAddress] = effectiveValue;
+      if (this.pendingBitWrites) this.pendingBitWrites.set(normalizedAddress, effectiveValue);
+      else this.memory.Q[normalizedAddress] = effectiveValue;
     } else if (normalizedAddress.startsWith('M') && normalizedAddress in this.memory.M) {
-      this.memory.M[normalizedAddress] = effectiveValue;
+      if (this.pendingBitWrites) this.pendingBitWrites.set(normalizedAddress, effectiveValue);
+      else this.memory.M[normalizedAddress] = effectiveValue;
     }
   }
   private sampleInputs(analogInputsV: Record<string, number>): void {
@@ -554,6 +565,7 @@ export class PLCEngine {
   }
 
   private failSafeScan(dtMs: number, error: string): Record<string, number> {
+    this.pendingBitWrites = null;
     const outputs: Record<string, number> = {};
     for (const address of Object.keys(this.memory.Q)) {
       this.memory.Q[address] = false;
@@ -580,6 +592,7 @@ export class PLCEngine {
     advanceTimers = true
   ): Record<string, number> {
     const nodePower: Record<string, { in: boolean; out: boolean }> = {};
+    this.pendingBitWrites = null;
     // Guard every entry point, including single-step calls, against negative,
     // NaN, infinite, or excessively large scheduler deltas.
     const safeDtMs = normalizePlcScanDeltaMs(dtMs);
@@ -616,7 +629,11 @@ export class PLCEngine {
       // 1. Sample physical inputs with IEC 61131-2 hysteresis & forces
       this.sampleInputs(analogInputsV);
 
-      // 2. Evaluate all rungs top-to-bottom
+      // 2. Stage Q/M writes while evaluating rungs. Reads later in this same
+      // scan see the most recent staged value, preserving scan-order behavior.
+      this.pendingBitWrites = new Map<string, boolean>();
+
+      // 3. Evaluate all rungs top-to-bottom
       for (const rung of program.rungs) {
       const edgeEval = (kind: 'R_TRIG' | 'F_TRIG', symbol: string, index: number) => {
         const key = `condition:${rung.id}:${index}:${kind}:${symbol}`;
@@ -635,7 +652,16 @@ export class PLCEngine {
       this.evaluateNode(rung.root, rungPower, safeDtMs, nodePower, advanceTimers, rung.id);
     }
 
-      // 3. Apply output forces & produce 24V/0V physical output image
+      // 4. Commit the last executed write for each bit in deterministic program
+      // order. COIL writes on both powered and unpowered rungs; SET/RESET write
+      // only when energized during a committed scan. Forces remain authoritative.
+      for (const [address, value] of this.pendingBitWrites ?? []) {
+        if (address.startsWith('Q')) this.memory.Q[address] = value;
+        else if (address.startsWith('M')) this.memory.M[address] = value;
+      }
+      this.pendingBitWrites = null;
+
+      // 5. Apply output forces & produce the final 24V/0V physical output image.
       const outVoltages: Record<string, number> = {};
       for (const qKey of Object.keys(this.memory.Q)) {
         const forced = this.forces[qKey];
@@ -654,6 +680,7 @@ export class PLCEngine {
 
       return outVoltages;
     } catch (error) {
+      this.pendingBitWrites = null;
       this.memory = previousMemory;
       const message = error instanceof Error ? error.message : 'Unexpected PLC scan failure.';
       return this.failSafeScan(safeDtMs, `Scan aborted: ${message}`);
