@@ -17,6 +17,8 @@ export interface UsePlcControllerOptions {
   onDriveValve?: (compId: string, valvePos: number, actuated: boolean) => void;
   onDriveComponent?: (compId: string, patch: Record<string, number | string | boolean>) => void;
   onStatus?: (msg: string) => void;
+  /** Disable the standalone scan loop when a physical PLC owns execution. */
+  scanEnabled?: boolean;
 }
 
 export function usePlcController({
@@ -26,6 +28,7 @@ export function usePlcController({
   onDriveValve,
   onDriveComponent,
   onStatus,
+  scanEnabled = true,
 }: UsePlcControllerOptions) {
   const engineRef = useRef<PLCEngine | null>(null);
   if (!engineRef.current) {
@@ -43,6 +46,8 @@ export function usePlcController({
   const [timingRecording, setTimingRecording] = useState(true);
   const timeMsRef = useRef(0);
   const lastScanAtRef = useRef<number | null>(null);
+  const scanEnabledRef = useRef(scanEnabled);
+  scanEnabledRef.current = scanEnabled;
 
   const refs = useRef({
     components,
@@ -127,10 +132,12 @@ export function usePlcController({
 
   // Periodic PLC scan loop when PLC is in RUN mode
   useEffect(() => {
-    if (!plcRunning) return;
+    if (!plcRunning || !scanEnabled) return;
     const intervalMs = 50;
     lastScanAtRef.current = window.performance.now();
     const id = window.setInterval(() => {
+      // A target change invalidates a pending interval callback immediately.
+      if (!scanEnabledRef.current) return;
       const now = window.performance.now();
       const previous = lastScanAtRef.current ?? now - intervalMs;
       lastScanAtRef.current = now;
@@ -143,9 +150,13 @@ export function usePlcController({
       window.clearInterval(id);
       lastScanAtRef.current = null;
     };
-  }, [plcRunning, executeScan]);
+  }, [plcRunning, executeScan, scanEnabled]);
 
   const startPlc = useCallback(() => {
+    if (!scanEnabled) {
+      refs.current.onStatus?.('Standalone PLC scan is disabled while a schematic PLC is selected');
+      return;
+    }
     const engine = engineRef.current!;
     if (!engine.running) {
       engine.start();
@@ -154,7 +165,7 @@ export function usePlcController({
     setPlcRunning(true);
     executeScan(10);
     refs.current.onStatus?.('PLC switched to RUN — Ladder Logic scanning live');
-  }, [executeScan]);
+  }, [executeScan, scanEnabled]);
 
   const stopPlc = useCallback(() => {
     const engine = engineRef.current!;
@@ -177,6 +188,10 @@ export function usePlcController({
   }, [startPlc, stopPlc]);
 
   const singleScan = useCallback(() => {
+    if (!scanEnabled) {
+      refs.current.onStatus?.('Single-step the selected schematic PLC through the circuit simulator');
+      return;
+    }
     const engine = engineRef.current!;
     const wasRunning = engine.running;
     if (!wasRunning) engine.start();
@@ -189,7 +204,7 @@ export function usePlcController({
       setPlcRunning(false);
     }
     refs.current.onStatus?.(`Executed 1 PLC scan cycle (50ms) — Scan #${engine.lastTelemetry.scanCount}`);
-  }, [executeScan]);
+  }, [executeScan, scanEnabled]);
 
   const clearTimingHistory = useCallback(() => {
     timeMsRef.current = 0;
