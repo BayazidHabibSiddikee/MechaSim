@@ -1304,6 +1304,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
           forces={forces}
           components={components}
           simSnapshot={simSnapshot}
+          controllerId={physicalPlcTarget ? activePlcTargetId : undefined}
           onChangeProgram={onChangeProgram}
           onSetForce={onSetForce}
           onUpdateComponentProperties={onUpdateComponentProperties}
