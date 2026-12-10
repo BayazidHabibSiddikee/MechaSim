@@ -1,3 +1,8 @@
+import { PLCEngine } from '../plc/PLCEngine';
+import { evaluatePlcBooleanExpr as sharedEvaluatePlcBooleanExpr } from '../plc/booleanExpression';
+import { compilePlcTextProgram } from '../plc/structuredTextCompiler';
+import { samplePlcInputVoltage as sharedSamplePlcInputVoltage } from '../plc/runtimeSemantics';
+
 /**
  * Deterministic Industrial PLC Scan Engine (IEC 61131-3 inspired).
  *
@@ -88,6 +93,7 @@ export interface PlcScanMemory {
   counters: Record<string, PlcCounterState>;
   edges?: Record<string, boolean>;
   scanCount: number;
+  errors?: string[];
 }
 
 export interface PlcProgramPreset {
@@ -265,10 +271,7 @@ export function createEmptyPlcMemory(
  *   5V..15V  => hold previous state
  */
 export function samplePlcInputVoltage(voltage: number, prev: boolean): boolean {
-  const safeVoltage = Number.isFinite(voltage) ? voltage : 0;
-  if (safeVoltage >= 15) return true;
-  if (safeVoltage <= 5) return false;
-  return prev;
+  return sharedSamplePlcInputVoltage(voltage, prev);
 }
 
 /** Tokenize and recursively evaluate a boolean expression over I0.x..I1.x, Q0.x..Q1.x, M0..M7 / M0.x..M1.x, T1(.Q), C1(.Q), R_TRIG(sym), F_TRIG(sym). */
@@ -277,84 +280,12 @@ export function evaluatePlcBooleanExpr(
   lookup: (symbol: string) => boolean,
   edgeEval?: (kind: 'R_TRIG' | 'F_TRIG', symbol: string, index: number) => boolean
 ): boolean {
-  const tokens: string[] = [];
-  const regex =
-    /\s*(\(|\)|,|R_TRIG|F_TRIG|AND|OR|XOR|NOT|[!&|^~]|[IQM][0-7]\.[0-7]|[MTC]\d+(?:\.Q)?|TRUE|FALSE|1|0)\s*/gi;
-  let match: RegExpExecArray | null;
-  while ((match = regex.exec(expr)) !== null) {
-    tokens.push(match[1].toUpperCase());
-  }
-
-  let pos = 0;
-  let edgeCallIndex = 0;
-  const peek = () => tokens[pos];
-  const consume = () => tokens[pos++];
-
-  const parseOr = (): boolean => {
-    let left = parseXor();
-    while (peek() === 'OR' || peek() === '|') {
-      consume();
-      const right = parseXor();
-      left = left || right;
-    }
-    return left;
-  };
-
-  const parseXor = (): boolean => {
-    let left = parseAnd();
-    while (peek() === 'XOR' || peek() === '^') {
-      consume();
-      const right = parseAnd();
-      left = left !== right;
-    }
-    return left;
-  };
-
-  const parseAnd = (): boolean => {
-    let left = parseUnary();
-    while (peek() === 'AND' || peek() === '&') {
-      consume();
-      const right = parseUnary();
-      left = left && right;
-    }
-    return left;
-  };
-
-  const parseUnary = (): boolean => {
-    if (peek() === 'NOT' || peek() === '!' || peek() === '~') {
-      consume();
-      return !parseUnary();
-    }
-    if (peek() === 'R_TRIG' || peek() === 'F_TRIG') {
-      const kind = consume() as 'R_TRIG' | 'F_TRIG';
-      if (peek() === '(') consume();
-      const sym = consume() ?? 'FALSE';
-      if (peek() === ')') consume();
-      const idx = edgeCallIndex++;
-      if (edgeEval) return edgeEval(kind, sym, idx);
-      return lookup(sym);
-    }
-    if (peek() === '(') {
-      consume();
-      const val = parseOr();
-      if (peek() === ')') consume();
-      return val;
-    }
-    const tok = consume();
-    if (!tok) return false;
-    if (tok === 'TRUE' || tok === '1') return true;
-    if (tok === 'FALSE' || tok === '0') return false;
-    return lookup(tok);
-  };
-
-  return parseOr();
+  return sharedEvaluatePlcBooleanExpr(expr, lookup, edgeEval);
 }
 
 /**
- * Execute one deterministic PLC scan cycle:
- *   Step 1: Sample input voltages (I0.0..I0.7 or I0.0..I1.7)
- *   Step 2: Execute program lines top-to-bottom (TON, TOF, CTU, CTU_RESET, SET, RESET, boolean assignments)
- *   Step 3: Return updated memory snapshot (outputs drive 24V onto Q0.0..Q1.7)
+ * Execute a text PLC program by compiling it to the same Ladder AST and scan
+ * engine used by the standalone PLC workspace.
  */
 export function executePlcScanCycle(
   programCode: string,
@@ -366,187 +297,84 @@ export function executePlcScanCycle(
   inputPorts: readonly string[] = PLC_INPUT_PORTS,
   outputPorts: readonly string[] = PLC_OUTPUT_PORTS
 ): PlcScanMemory {
-  const mem: PlcScanMemory = prevMemory
+  const previous = prevMemory
     ? {
         inputs: { ...prevMemory.inputs },
         outputs: { ...prevMemory.outputs },
         markers: { ...prevMemory.markers },
-        timers: Object.fromEntries(
-          Object.entries(prevMemory.timers).map(([k, v]) => [k, { ...v }])
-        ),
-        counters: Object.fromEntries(
-          Object.entries(prevMemory.counters).map(([k, v]) => [k, { ...v }])
-        ),
+        timers: Object.fromEntries(Object.entries(prevMemory.timers).map(([key, value]) => [key, { ...value }])),
+        counters: Object.fromEntries(Object.entries(prevMemory.counters).map(([key, value]) => [key, { ...value }])),
         edges: { ...(prevMemory.edges ?? {}) },
         scanCount: prevMemory.scanCount,
       }
     : createEmptyPlcMemory(inputPorts, outputPorts);
 
-  for (const p of inputPorts) {
-    if (!(p in mem.inputs)) mem.inputs[p] = false;
-  }
-  for (const p of outputPorts) {
-    if (!(p in mem.outputs)) mem.outputs[p] = false;
-  }
+  const runtime = new PLCEngine(inputPorts.length, outputPorts.length);
+  runtime.memory.I = Object.fromEntries(inputPorts.map((address) => [address, Boolean(previous.inputs[address])]));
+  runtime.memory.Q = Object.fromEntries(outputPorts.map((address) => [address, Boolean(previous.outputs[address])]));
+  runtime.memory.M = { ...runtime.memory.M, ...previous.markers };
+  runtime.memory.T = Object.fromEntries(
+    Object.entries(previous.timers).map(([address, timer]) => [address, {
+      elapsedMs: Math.max(0, Number(timer.acc) || 0) * 1000,
+      presetMs: Math.max(10, (Number(timer.preset) || 0.05) * 1000),
+      q: Boolean(timer.done),
+    }])
+  );
+  runtime.memory.C = Object.fromEntries(
+    Object.entries(previous.counters).map(([address, counter]) => [address, {
+      count: Math.max(0, Math.trunc(Number(counter.acc) || 0)),
+      preset: Math.max(1, Math.trunc(Number(counter.preset) || 1)),
+      q: Boolean(counter.done),
+      prevIn: Boolean(counter.prevClk),
+    }])
+  );
+  runtime.memory.edges = { ...(previous.edges ?? {}) };
+  runtime.lastTelemetry = {
+    scanCount: previous.scanCount,
+    lastScanMs: 0,
+    running: false,
+    nodePower: {},
+  };
 
-  // A loss of the PLC's 24V supply is a cold power-down, not a paused scan.
-  // This engine has no retentive-memory configuration, so clear all volatile
-  // process state as well as the physical I/O image. Otherwise a latched marker,
-  // active timer, or completed counter could re-energize an output on power-up.
+  const toLegacyMemory = (errors?: string[]): PlcScanMemory => ({
+    inputs: { ...runtime.memory.I },
+    outputs: { ...runtime.memory.Q },
+    markers: { ...runtime.memory.M },
+    timers: Object.fromEntries(
+      Object.entries(runtime.memory.T).map(([address, timer]) => [address, {
+        acc: timer.elapsedMs / 1000,
+        done: timer.q,
+        preset: timer.presetMs / 1000,
+      }])
+    ),
+    counters: Object.fromEntries(
+      Object.entries(runtime.memory.C).map(([address, counter]) => [address, {
+        acc: counter.count,
+        done: counter.q,
+        preset: counter.preset,
+        prevClk: counter.prevIn,
+      }])
+    ),
+    edges: { ...runtime.memory.edges },
+    scanCount: runtime.lastTelemetry.scanCount,
+    ...(errors?.length ? { errors } : {}),
+  });
+
   if (!powered) {
-    const safeMemory = createEmptyPlcMemory(inputPorts, outputPorts);
-    safeMemory.scanCount = mem.scanCount;
-    return safeMemory;
+    runtime.powerDown();
+    return toLegacyMemory();
   }
 
-  // Reject invalid elapsed time, cap long scheduler stalls, and never allow
-  // timers to run backwards. One second is the maximum accepted simulation step.
-  const elapsedSeconds = Number.isFinite(dt) ? Math.min(Math.max(0, dt), 1) : 0;
-
-  // Step 1: Sample physical input ports (>=15V = 1, <=5V = 0)
-  for (const port of inputPorts) {
-    const v = inputVoltages[port] ?? 0;
-    mem.inputs[port] = samplePlcInputVoltage(v, Boolean(mem.inputs[port]));
+  const compiled = compilePlcTextProgram(programCode || DEFAULT_PLC_PROGRAM, {
+    inputPorts,
+    outputPorts,
+  });
+  if (compiled.diagnostics.length > 0) {
+    runtime.powerDown();
+    return toLegacyMemory(compiled.diagnostics.map((item) => `Line ${item.line}: ${item.message}`));
   }
 
-  const lookup = (sym: string): boolean => {
-    const clean = sym.replace(/\.Q$/i, '');
-    if (clean.startsWith('I')) return Boolean(mem.inputs[clean]);
-    if (clean.startsWith('Q')) return Boolean(mem.outputs[clean]);
-    if (clean.startsWith('M')) return Boolean(mem.markers[clean]);
-    if (clean.startsWith('T')) return Boolean(mem.timers[clean]?.done);
-    if (clean.startsWith('C')) return Boolean(mem.counters[clean]?.done);
-    return false;
-  };
-
-  let lineNo = 0;
-  const makeEdgeEval = (curLine: number) => (kind: 'R_TRIG' | 'F_TRIG', sym: string, idx: number) => {
-    const key = `${curLine}:${idx}:${kind}:${sym}`;
-    const prev = Boolean(mem.edges?.[key]);
-    const cur = sym === 'TRUE' || sym === '1' ? true : sym === 'FALSE' || sym === '0' ? false : lookup(sym);
-    if (advanceTimers) {
-      if (!mem.edges) mem.edges = {};
-      mem.edges[key] = cur;
-    }
-    return kind === 'R_TRIG' ? cur && !prev : !cur && prev;
-  };
-
-  // Step 2: Execute Structured Text / Ladder rungs strictly top-to-bottom
-  const lines = (programCode || DEFAULT_PLC_PROGRAM).split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/\/\/.*$/, '').replace(/#.*$/, '').trim();
-    if (!line) continue;
-    lineNo += 1;
-    const edgeEval = makeEdgeEval(lineNo);
-
-    // TON(T1, <cond>, <seconds>)
-    const tonMatch = line.match(/^TON\s*\(\s*(T\d+)\s*,\s*(.+?)\s*,\s*([\d.]+)\s*\)$/i);
-    if (tonMatch) {
-      const id = tonMatch[1].toUpperCase();
-      const enable = evaluatePlcBooleanExpr(tonMatch[2], lookup, edgeEval);
-      const preset = Math.max(0.05, Number(tonMatch[3]) || 1.0);
-      const cur = mem.timers[id] ?? { acc: 0, done: false, preset };
-      cur.preset = preset;
-      if (advanceTimers) {
-        if (enable) {
-          cur.acc = Math.min(preset, Number((cur.acc + elapsedSeconds).toFixed(4)));
-        } else {
-          cur.acc = 0;
-        }
-      }
-      cur.done = enable && cur.acc >= preset - 1e-4;
-      mem.timers[id] = cur;
-      continue;
-    }
-
-    // TOF(T2, <cond>, <seconds>)
-    const tofMatch = line.match(/^TOF\s*\(\s*(T\d+)\s*,\s*(.+?)\s*,\s*([\d.]+)\s*\)$/i);
-    if (tofMatch) {
-      const id = tofMatch[1].toUpperCase();
-      const enable = evaluatePlcBooleanExpr(tofMatch[2], lookup, edgeEval);
-      const preset = Math.max(0.05, Number(tofMatch[3]) || 1.0);
-      const cur = mem.timers[id] ?? { acc: preset, done: false, preset };
-      cur.preset = preset;
-      if (enable) {
-        cur.acc = 0;
-        cur.done = true;
-      } else {
-        if (advanceTimers) {
-          cur.acc = Math.min(preset, Number((cur.acc + elapsedSeconds).toFixed(4)));
-        }
-        cur.done = cur.acc < preset - 1e-4;
-      }
-      mem.timers[id] = cur;
-      continue;
-    }
-
-    // CTU(C1, <clockExpr>, <preset>, <resetExpr?>)
-    const ctuMatch = line.match(/^CTU\s*\(\s*(C\d+)\s*,\s*(.+?)\s*,\s*(\d+)(?:\s*,\s*(.+?))?\s*\)$/i);
-    if (ctuMatch) {
-      const id = ctuMatch[1].toUpperCase();
-      const clk = evaluatePlcBooleanExpr(ctuMatch[2], lookup, edgeEval);
-      const preset = Math.max(1, parseInt(ctuMatch[3], 10) || 1);
-      const rst = ctuMatch[4] ? evaluatePlcBooleanExpr(ctuMatch[4], lookup, edgeEval) : false;
-      const cur = mem.counters[id] ?? { acc: 0, done: false, preset, prevClk: false };
-      cur.preset = preset;
-      if (rst) {
-        cur.acc = 0;
-      } else if (advanceTimers && clk && !cur.prevClk) {
-        cur.acc += 1;
-      }
-      if (advanceTimers) {
-        cur.prevClk = clk;
-      }
-      cur.done = cur.acc >= preset;
-      mem.counters[id] = cur;
-      continue;
-    }
-
-    // CTU_RESET(C1, <cond>)
-    const ctuResetMatch = line.match(/^CTU_RESET\s*\(\s*(C\d+)\s*,\s*(.+?)\s*\)$/i);
-    if (ctuResetMatch) {
-      const id = ctuResetMatch[1].toUpperCase();
-      const cond = evaluatePlcBooleanExpr(ctuResetMatch[2], lookup, edgeEval);
-      const cur = mem.counters[id] ?? { acc: 0, done: false, preset: 1, prevClk: false };
-      if (advanceTimers && cond) {
-        cur.acc = 0;
-        cur.done = false;
-      }
-      mem.counters[id] = cur;
-      continue;
-    }
-
-    // SET(<target>, <cond>) / RESET(<target>, <cond>)
-    const setResetMatch = line.match(/^(SET|RESET)\s*\(\s*([QM][0-7](?:\.[0-7])?)\s*,\s*(.+?)\s*\)$/i);
-    if (setResetMatch) {
-      const op = setResetMatch[1].toUpperCase();
-      const target = setResetMatch[2].toUpperCase();
-      const cond = evaluatePlcBooleanExpr(setResetMatch[3], lookup, edgeEval);
-      if (advanceTimers && cond) {
-        if (target.startsWith('Q')) {
-          mem.outputs[target] = op === 'SET';
-        } else if (target.startsWith('M')) {
-          mem.markers[target] = op === 'SET';
-        }
-      }
-      continue;
-    }
-
-    // Standard rung assignment: Q0.0 = <expr>  or  M0 = <expr> or M0.0 = <expr>
-    const assignMatch = line.match(/^([QM][0-7](?:\.[0-7])?)\s*:?=\s*(.+)$/i);
-    if (assignMatch) {
-      const target = assignMatch[1].toUpperCase();
-      const val = evaluatePlcBooleanExpr(assignMatch[2], lookup, edgeEval);
-      if (target.startsWith('Q')) {
-        mem.outputs[target] = val;
-      } else if (target.startsWith('M')) {
-        mem.markers[target] = val;
-      }
-    }
-  }
-
-  if (advanceTimers) {
-    mem.scanCount += 1;
-  }
-  return mem;
+  runtime.start();
+  runtime.scan(compiled.program, inputVoltages, Number.isFinite(dt) ? dt * 1000 : 0, advanceTimers);
+  return toLegacyMemory();
 }
