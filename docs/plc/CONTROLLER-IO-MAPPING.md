@@ -4,27 +4,29 @@
 **Parent:** `feat/shared-plc-runtime` at `3227b70b50335a8f7114d89f72fced1d63b3a16b`  
 **Tracking:** `docs/PLC-ROADMAP.md` on branch `docs/plc-follow-up-roadmap`
 
-## Existing groundwork on the parent
+## Implementation completed so far
 
-- `plc_io_bindings` parsing and serialization helpers exist in `src/plc/ioMapping.ts`.
-- `extractPhysicalIoDevices()` accepts a controller ID.
-- `resolveEffectivePlcInputs()` accepts a controller ID and available input channels.
-- `resolvePlcOutputPatches()` accepts a controller ID.
-- `buildAutoAssignIoPatches()` accepts input/output channel pools.
+The following application changes are now committed on this branch:
 
-This is helper groundwork only. The dashboard and actual physical solver path are not fully connected, and these later parent commits need fresh CI validation.
+- `plc_io_bindings` parsing, per-controller resolution, and patch serialization remain in `src/plc/ioMapping.ts`.
+- `getPlcControllerIoChannelPools()` resolves 8I/8O versus 16I/16O capacity; the virtual PLC retains 16I/16O.
+- `LadderEditor` passes the selected physical PLC component ID into `PlcIoMappingDashboard`.
+- The dashboard displays the selected controller and its capacity, uses the correct DI/DO channel pools, and restricts manual assignment and Auto Map to legal channels.
+- Manual mapping, clear, and Auto Map write the selected controller's `plc_io_bindings` object. They do not overwrite global legacy addresses or other controller entries.
+- Existing out-of-range assignments are surfaced as a warning and cannot be selected by Auto Map.
+- `extractPhysicalIoDevices()`, input resolution, and output resolution use the selected controller's scoped bindings.
+- The physical PLC scan now samples logical field-device inputs only for input terminals with no electrical wire. A wired PLC input terminal remains authoritative even when its voltage is 0V.
+- Regression tests cover controller capacity, independent sensor/valve mappings, logical input sampling, wired-terminal precedence, Auto Map bounds, output address bounds, malformed metadata, and clearing one controller slot.
 
 ## Remaining tasks
 
-- [ ] Pass active PLC ID and actual model capacity from `App.tsx` through `LadderEditor` to `PlcIoMappingDashboard`.
-- [ ] Use controller-scoped binding patches for assign, unassign, clear, tag sync, and Auto Map. Do not overwrite the legacy/global address or another controller's binding.
-- [ ] Restrict compact PLC channels to the lower 8I/8O bank and expose upper banks only for 16I/16O.
-- [ ] Keep program address validation, symbol-table tags, and mapping diagnostics consistent with the selected controller.
-- [ ] Implement and document logical mapping vs hardwired terminal precedence in the electrical solver. A wired physical input must not be double-driven by the logical map.
-- [ ] Ensure output mappings act only on the selected PLC's target devices and cannot accidentally dispatch another PLC's outputs.
-- [ ] Detect duplicate input claims, output conflicts, out-of-range channels, unbound devices, and stale controller IDs.
+- [ ] Implement logical output mapping for unwired physical PLC output terminals, including safe handling for valves, solenoids, lamps, and pump/compressor run commands.
+- [ ] Keep electrically wired PLC output terminals authoritative; logical output mapping must not double-drive a wired channel.
+- [ ] Detect and surface cross-controller output claims to the same field actuator. Conflicting logical output claims must not choose an arbitrary controller.
+- [ ] Keep duplicate input claims and invalid/out-of-range address diagnostics actionable in the dashboard and scan diagnostics.
 - [ ] Verify save/load, copy/paste, rename, delete, and controller-switch behavior for stored bindings.
-- [ ] Add controller-binding tests plus multi-PLC solver integration tests.
+- [ ] Add end-to-end multi-PLC solver tests for wired versus logical DI/DO precedence and fail-safe output behavior.
+- [ ] Run full Node 22 / Node 24 typecheck, tests, and production build on this branch's actual head.
 
 ## Acceptance tests
 
