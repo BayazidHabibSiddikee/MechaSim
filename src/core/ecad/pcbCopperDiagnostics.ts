@@ -104,7 +104,6 @@ export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViol
   for (const footprint of layout.footprints) {
     for (const pad of footprint.pads) {
       if (!pad.netName) continue;
-      const padRadius = Math.max(pad.widthMm, pad.heightMm) / 2;
       for (const segment of segments) {
         if (segment.trace.netName === pad.netName) continue;
         if (pad.drillMm === 0 && segment.trace.layer !== 'F.Cu') continue;
