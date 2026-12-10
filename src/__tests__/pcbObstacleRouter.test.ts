@@ -28,6 +28,25 @@ describe('obstacle-aware PCB autorouter', () => {
     expect(route!.every((point) => !(Math.abs(point.xMm - 15) <= 1.5 && Math.abs(point.yMm - 10) <= 1.5))).toBe(true);
   });
 
+  it('respects rotated rectangular pad copper extents', () => {
+    const route = findObstacleAwarePcbRoute({
+      ...base,
+      pads: [{
+        id: 'rotated-pad',
+        xMm: 15,
+        yMm: 10,
+        netName: 'NET_B',
+        widthMm: 5,
+        heightMm: 1,
+        drillMm: 0,
+        shape: 'rect',
+        rotationDeg: 90,
+      }],
+    });
+    expect(route).not.toBeNull();
+    expect(route!.some((point) => Math.abs(point.xMm - 15) > 2.5)).toBe(true);
+  });
+
   it('routes around existing different-net copper tracks', () => {
     const route = findObstacleAwarePcbRoute({
       ...base,
