@@ -1102,20 +1102,24 @@ export function runPcbDrc(
     }
   }
 
-  // Check pad-to-edge clearance (>= 1.5 mm)
+  // Check the actual rotated pad extents against the board-edge keep-in distance.
   for (const fp of layout.footprints) {
     for (const pad of fp.pads) {
+      const angle = ((pad.rotationDeg ?? fp.rotationDeg ?? 0) * Math.PI) / 180;
+      const halfW = pad.widthMm / 2, halfH = pad.heightMm / 2;
+      const extentX = Math.abs(Math.cos(angle)) * halfW + Math.abs(Math.sin(angle)) * halfH;
+      const extentY = Math.abs(Math.sin(angle)) * halfW + Math.abs(Math.cos(angle)) * halfH;
       if (
-        pad.xMm < 1.5 ||
-        pad.yMm < 1.5 ||
-        pad.xMm > layout.config.widthMm - 1.5 ||
-        pad.yMm > layout.config.heightMm - 1.5
+        pad.xMm - extentX < 1.5 ||
+        pad.yMm - extentY < 1.5 ||
+        pad.xMm + extentX > layout.config.widthMm - 1.5 ||
+        pad.yMm + extentY > layout.config.heightMm - 1.5
       ) {
         violations.push({
           id: `drc_edge_${pad.id}`,
           severity: 'error',
           ruleCode: 'EDGE_DIST',
-          message: `Pad ${fp.designator}:${pad.portLabel} is closer than 1.5 mm to board edge.`,
+          message: `Pad ${fp.designator}:${pad.portLabel} copper outline is closer than 1.5 mm to board edge.`,
           xMm: pad.xMm,
           yMm: pad.yMm,
         });
