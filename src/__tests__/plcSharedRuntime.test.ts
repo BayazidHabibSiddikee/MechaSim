@@ -975,3 +975,79 @@ describe('PLC lifecycle and hardware regression', () => {
     expect(plc.memory.Q['Q1.7']).toBe(true);
   });
 });
+
+
+describe('PLC bit-write arbitration', () => {
+  it('commits the last executed COIL write in deterministic rung order', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const firstThenSecond: PLCProgram = {
+      rungs: [
+        { id: 'first-writer', condition: 'I0.0', root: { id: 'first-coil', kind: 'COIL', address: 'Q0.0' } },
+        { id: 'second-writer', condition: 'I0.1', root: { id: 'second-coil', kind: 'COIL', address: 'Q0.0' } },
+      ],
+    };
+
+    // The first rung writes TRUE; the later, unpowered coil still writes FALSE.
+    expect(plc.scan(firstThenSecond, { 'I0.0': 24, 'I0.1': 0 }, 10)['Q0.0']).toBe(0);
+
+    const secondThenFirst: PLCProgram = {
+      rungs: [...firstThenSecond.rungs].reverse(),
+    };
+    // Reversing the rung order reverses the winner; the result is never timing-dependent.
+    expect(plc.scan(secondThenFirst, { 'I0.0': 24, 'I0.1': 0 }, 10)['Q0.0']).toBe(24);
+  });
+
+  it('makes earlier staged output writes visible to later rungs in the same scan', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [
+        { id: 'write-q0', condition: 'I0.0', root: { id: 'coil-q0', kind: 'COIL', address: 'Q0.0' } },
+        { id: 'read-q0-write-q1', condition: 'Q0.0', root: { id: 'coil-q1', kind: 'COIL', address: 'Q0.1' } },
+      ],
+    };
+
+    const outputs = plc.scan(program, { 'I0.0': 24 }, 10);
+    expect(outputs['Q0.0']).toBe(24);
+    expect(outputs['Q0.1']).toBe(24);
+  });
+
+  it('applies SET and RESET in program order, with output forces taking final precedence', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const setThenReset: PLCProgram = {
+      rungs: [
+        { id: 'set-q0', condition: 'I0.0', root: { id: 'set-node', kind: 'SET', address: 'Q0.0' } },
+        { id: 'reset-q0', condition: 'I0.1', root: { id: 'reset-node', kind: 'RESET', address: 'Q0.0' } },
+      ],
+    };
+
+    expect(plc.scan(setThenReset, { 'I0.0': 24, 'I0.1': 24 }, 10)['Q0.0']).toBe(0);
+
+    const resetThenSet: PLCProgram = { rungs: [...setThenReset.rungs].reverse() };
+    expect(plc.scan(resetThenSet, { 'I0.0': 24, 'I0.1': 24 }, 10)['Q0.0']).toBe(24);
+
+    plc.setForce('Q0.0', 'FORCE_0');
+    expect(plc.scan(setThenReset, { 'I0.0': 24, 'I0.1': 24 }, 10)['Q0.0']).toBe(0);
+    expect(plc.memory.Q['Q0.0']).toBe(false);
+
+    plc.setForce('Q0.0', 'AUTO');
+    expect(plc.scan(resetThenSet, { 'I0.0': 24, 'I0.1': 24 }, 10)['Q0.0']).toBe(24);
+  });
+
+  it('does not commit SET/RESET state during intermediate solver passes', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [
+        { id: 'set-q0', condition: 'I0.0', root: { id: 'set-node', kind: 'SET', address: 'Q0.0' } },
+      ],
+    };
+
+    expect(plc.scan(program, { 'I0.0': 24 }, 10, false)['Q0.0']).toBe(0);
+    expect(plc.memory.Q['Q0.0']).toBe(false);
+    expect(plc.scan(program, { 'I0.0': 24 }, 10, true)['Q0.0']).toBe(24);
+    expect(plc.memory.Q['Q0.0']).toBe(true);
+  });
+});
