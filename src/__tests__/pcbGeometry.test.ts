@@ -44,6 +44,13 @@ describe('rotated PCB pad geometry', () => {
     expect(distance).toBeCloseTo(0.3, 2);
   });
 
+  it('measures oval-to-oval spacing using the actual obround dimensions', () => {
+    const a = { xMm: 0, yMm: 0, shape: 'oval' as const, widthMm: 4, heightMm: 1 };
+    const b = { xMm: 5, yMm: 0, shape: 'oval' as const, widthMm: 4, heightMm: 1 };
+    expect(padToPadCopperDistance(a, b)).toBeCloseTo(1, 2);
+    expect(padToPadCopperDistance(a, { ...b, xMm: 3.5 })).toBeCloseTo(0, 2);
+  });
+
   it('subtracts both copper radii for round pad spacing', () => {
     const a = { xMm: 0, yMm: 0, shape: 'circle' as const, widthMm: 2, heightMm: 2 };
     const b = { xMm: 2.5, yMm: 0, shape: 'circle' as const, widthMm: 2, heightMm: 2 };
