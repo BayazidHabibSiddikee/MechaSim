@@ -1396,10 +1396,22 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 {(component.type === 'plc_8i8o' || component.type === 'plc_16i16o') && (
                   <div className="space-y-1.5 pt-0.5">
                     <LiveRow label="Scan Cycles" value={String(simState.plcScanCount ?? 0)} />
+                    {(simState.plcErrors?.length ?? 0) > 0 && (
+                      <div className="rounded border border-red-500/40 bg-red-500/10 px-2 py-1.5 space-y-1">
+                        <div className="text-[10px] font-semibold text-red-300">PLC program halted — compile errors</div>
+                        {simState.plcErrors?.map((error, index) => (
+                          <div key={index} className="text-[10px] leading-relaxed text-red-200 break-words">{error}</div>
+                        ))}
+                      </div>
+                    )}
                     <div>
-                      <div className="text-[10px] text-[var(--fs-text-4)] mb-1">Inputs (I0.0–I0.7)</div>
+                      <div className="text-[10px] text-[var(--fs-text-4)] mb-1">
+                        {component.type === 'plc_16i16o' ? 'Inputs (I0.0–I1.7)' : 'Inputs (I0.0–I0.7)'}
+                      </div>
                       <div className="grid grid-cols-8 gap-1">
-                        {['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'].map((pin) => {
+                        {Array.from({ length: component.type === 'plc_16i16o' ? 16 : 8 }, (_, index) =>
+                          `I${Math.floor(index / 8)}.${index % 8}`
+                        ).map((pin) => {
                           const on = Boolean(simState.plcInputs?.[pin]);
                           return (
                             <span
@@ -1411,16 +1423,20 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                                   : 'bg-[var(--fs-input)] text-[var(--fs-text-4)] border border-[var(--fs-border)]'
                               }`}
                             >
-                              {pin.slice(-1)}
+                              {component.type === 'plc_16i16o' ? pin.slice(1) : pin.slice(-1)}
                             </span>
                           );
                         })}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-[var(--fs-text-4)] mb-1">Outputs (Q0.0–Q0.7)</div>
+                      <div className="text-[10px] text-[var(--fs-text-4)] mb-1">
+                        {component.type === 'plc_16i16o' ? 'Outputs (Q0.0–Q1.7)' : 'Outputs (Q0.0–Q0.7)'}
+                      </div>
                       <div className="grid grid-cols-8 gap-1">
-                        {['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7'].map((pin) => {
+                        {Array.from({ length: component.type === 'plc_16i16o' ? 16 : 8 }, (_, index) =>
+                          `Q${Math.floor(index / 8)}.${index % 8}`
+                        ).map((pin) => {
                           const on = Boolean(simState.plcOutputs?.[pin]);
                           return (
                             <span
