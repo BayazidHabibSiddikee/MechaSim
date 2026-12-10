@@ -1731,6 +1731,7 @@ export function analyzeCircuitPowerHarmonics(
       const sourceAfterDrop = absV - vf;
       const vCapAtStart = vCap;
       let vCapAverage = vCapAtStart;
+      let vCapSquaredAverage = vCapAtStart * vCapAtStart;
       let iDiode = 0;
 
       // Exact first-order RC integration avoids Euler instability when R·C is
@@ -1738,18 +1739,28 @@ export function analyzeCircuitPowerHarmonics(
       if (sourceAfterDrop > vCapAtStart) {
         const parallelR = (rSrc * rLoad) / (rSrc + rLoad);
         const tau = Math.max(Number.EPSILON, C * parallelR);
-        const decay = Math.exp(-dt / tau);
-        const averageGain = -Math.expm1(-dt / tau) / (dt / tau);
+        const stepRatio = dt / tau;
+        const decay = Math.exp(-stepRatio);
+        const averageGain = -Math.expm1(-stepRatio) / stepRatio;
+        const averageSquaredGain = -Math.expm1(-2 * stepRatio) / (2 * stepRatio);
         const equilibriumV = (sourceAfterDrop * rLoad) / (rSrc + rLoad);
-        vCap = equilibriumV + (vCapAtStart - equilibriumV) * decay;
-        vCapAverage = equilibriumV + (vCapAtStart - equilibriumV) * averageGain;
+        const deltaV = vCapAtStart - equilibriumV;
+        vCap = equilibriumV + deltaV * decay;
+        vCapAverage = equilibriumV + deltaV * averageGain;
+        vCapSquaredAverage =
+          equilibriumV * equilibriumV +
+          2 * equilibriumV * deltaV * averageGain +
+          deltaV * deltaV * averageSquaredGain;
         iDiode = Math.max(0, (sourceAfterDrop - vCapAverage) / rSrc);
       } else {
         const tau = Math.max(Number.EPSILON, C * rLoad);
-        const decay = Math.exp(-dt / tau);
-        const averageGain = -Math.expm1(-dt / tau) / (dt / tau);
+        const stepRatio = dt / tau;
+        const decay = Math.exp(-stepRatio);
+        const averageGain = -Math.expm1(-stepRatio) / stepRatio;
+        const averageSquaredGain = -Math.expm1(-2 * stepRatio) / (2 * stepRatio);
         vCap = vCapAtStart * decay;
         vCapAverage = vCapAtStart * averageGain;
+        vCapSquaredAverage = vCapAtStart * vCapAtStart * averageSquaredGain;
       }
 
       const iLoadOut = vCapAverage / rLoad;
@@ -1768,9 +1779,9 @@ export function analyzeCircuitPowerHarmonics(
       if (t >= tWinStart - 1e-12) {
         winCount++;
         sumVAcSq += vAc * vAc;
-        sumVDcSq += vCapAverage * vCapAverage;
+        sumVDcSq += vCapSquaredAverage;
         sumIAcSq += iAc * iAc;
-        sumPower += vCapAverage * iLoadOut;
+        sumPower += vCapSquaredAverage / rLoad;
         if (Math.abs(iAc) > maxIPk) maxIPk = Math.abs(iAc);
         while (nextIdx < fftSize) {
           const tTarget = tWinStart + (nextIdx / fftSize) * tWinSpan;
