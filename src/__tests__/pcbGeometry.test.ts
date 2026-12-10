@@ -29,6 +29,29 @@ describe('rotated PCB pad geometry', () => {
     expect(pointToPadCopperDistance({ xMm: 10, yMm: 12.5 }, pad)).toBeGreaterThan(0.4);
   });
 
+  it('imports KiCad NPTH pads as mechanical holes rather than copper terminals', () => {
+    const pcb = `(kicad_pcb
+      (version 20240108)
+      (general (thickness 1.6))
+      (title_block (title "NPTH_Import_Test"))
+      (gr_rect (start 0 0) (end 50 50) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
+      (net 1 "GND")
+      (footprint "Test:Connector" (layer "F.Cu") (at 20 20 90)
+        (property "Reference" "J1")
+        (property "Value" "Connector")
+        (pad "MH" np_thru_hole circle (at 2 0) (size 3.2 3.2) (drill 3.2) (layers "*.Mask"))
+        (pad "1" thru_hole circle (at -2 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask") (net 1 "GND"))
+      )
+    )`;
+    const imported = importKiCadPcb(pcb);
+    expect(imported.layout.mountingHoles).toHaveLength(1);
+    expect(imported.layout.mountingHoles[0]).toMatchObject({
+      xMm: 20, yMm: 18, drillDiaMm: 3.2, annularDiaMm: 3.2,
+    });
+    expect(imported.layout.footprints[0].pads).toHaveLength(1);
+    expect(imported.layout.footprints[0].pads[0].portLabel).toBe('1');
+  });
+
   it('returns true Euclidean clearance for oval pads and zero for points inside copper', () => {
     const oval = { xMm: 0, yMm: 0, shape: 'oval' as const, widthMm: 4, heightMm: 2 };
     expect(pointToPadCopperDistance({ xMm: 0, yMm: 2 }, oval)).toBeCloseTo(1, 5);
