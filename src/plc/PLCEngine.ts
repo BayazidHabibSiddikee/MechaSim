@@ -6,6 +6,8 @@ import {
   PLCProgram,
   ScanTelemetry,
 } from './types';
+import { evaluatePlcBooleanExpr } from './booleanExpression';
+import { normalizePlcScanDeltaMs, samplePlcInputVoltage } from './runtimeSemantics';
 
 /**
  * Deterministic IEC 61131-3 PLC Scan Engine.
@@ -43,6 +45,8 @@ export class PLCEngine {
     for (let i = 0; i < this.inputCount; i++) I[`I${Math.floor(i / 8)}.${i % 8}`] = false;
     for (let i = 0; i < this.outputCount; i++) Q[`Q${Math.floor(i / 8)}.${i % 8}`] = false;
     for (let i = 0; i < 16; i++) M[`M${Math.floor(i / 8)}.${i % 8}`] = false;
+    // Preserve legacy byte-style aliases used by the 2D PLC language.
+    for (let i = 0; i < 8; i++) M[`M${i}`] = false;
     return { I, Q, M, T: {}, C: {}, edges: {} };
   }
 
@@ -57,6 +61,20 @@ export class PLCEngine {
     for (const key of Object.keys(this.memory.Q)) {
       this.memory.Q[key] = false;
     }
+  }
+
+  /** Cold power loss clears all volatile state while preserving diagnostics. */
+  public powerDown(): void {
+    const scanCount = this.lastTelemetry.scanCount;
+    this.running = false;
+    this.forces = {};
+    this.memory = this.createEmptyMemory();
+    this.lastTelemetry = {
+      scanCount,
+      lastScanMs: 0,
+      running: false,
+      nodePower: {},
+    };
   }
 
   public reset(): void {
@@ -129,24 +147,15 @@ export class PLCEngine {
       const hasVoltage = Object.prototype.hasOwnProperty.call(analogInputsV, key) &&
         Number.isFinite(rawVoltage);
       const v = hasVoltage ? rawVoltage : 0;
-      if (v >= 15) this.memory.I[key] = true;
-      else if (v <= 5) this.memory.I[key] = false;
+      this.memory.I[key] = samplePlcInputVoltage(v, Boolean(this.memory.I[key]));
     }
-    // Also sample any extra dynamic input keys beyond initial count with forces & hysteresis
+    // Also sample dynamic input keys beyond the configured hardware capacity.
     for (const [key, v] of Object.entries(analogInputsV)) {
       if (key.startsWith('I') && !(key in this.memory.I)) {
         const forced = this.forces[key];
-        if (forced === 'FORCE_1') {
-          this.memory.I[key] = true;
-        } else if (forced === 'FORCE_0') {
-          this.memory.I[key] = false;
-        } else if (v >= 15) {
-          this.memory.I[key] = true;
-        } else if (v <= 5) {
-          this.memory.I[key] = false;
-        } else if (!(key in this.memory.I)) {
-          this.memory.I[key] = false;
-        }
+        if (forced === 'FORCE_1') this.memory.I[key] = true;
+        else if (forced === 'FORCE_0') this.memory.I[key] = false;
+        else this.memory.I[key] = samplePlcInputVoltage(v, false);
       }
     }
     // Apply forces to internal markers M0.x
@@ -161,7 +170,9 @@ export class PLCEngine {
     node: LadderNode,
     powerIn: boolean,
     dtMs: number,
-    nodePower: Record<string, { in: boolean; out: boolean }>
+    nodePower: Record<string, { in: boolean; out: boolean }>,
+    advanceTimers: boolean,
+    rungId: string
   ): boolean {
     let powerOut = false;
 
@@ -170,7 +181,7 @@ export class PLCEngine {
         // Strictly NON-short-circuiting: evaluate every child even when cur becomes false
         let cur = powerIn;
         for (const child of node.children) {
-          cur = this.evaluateNode(child, cur, dtMs, nodePower);
+          cur = this.evaluateNode(child, cur, dtMs, nodePower, advanceTimers, rungId);
         }
         powerOut = cur;
         break;
@@ -180,7 +191,7 @@ export class PLCEngine {
         // Strictly NON-short-circuiting: evaluate all branches even if an earlier branch is true
         let anyOut = false;
         for (const branch of node.branches) {
-          const bOut = this.evaluateNode(branch, powerIn, dtMs, nodePower);
+          const bOut = this.evaluateNode(branch, powerIn, dtMs, nodePower, advanceTimers, rungId);
           if (bOut) anyOut = true;
         }
         powerOut = anyOut;
@@ -204,13 +215,13 @@ export class PLCEngine {
       }
 
       case 'SET': {
-        if (powerIn) this.writeBit(node.address, true);
+        if (powerIn && advanceTimers) this.writeBit(node.address, true);
         powerOut = powerIn;
         break;
       }
 
       case 'RESET': {
-        if (powerIn) this.writeBit(node.address, false);
+        if (powerIn && advanceTimers) this.writeBit(node.address, false);
         powerOut = powerIn;
         break;
       }
@@ -223,13 +234,11 @@ export class PLCEngine {
           q: false,
         };
         existing.presetMs = presetMs;
-        if (powerIn) {
-          existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
-          existing.q = existing.elapsedMs >= presetMs;
-        } else {
-          existing.elapsedMs = 0;
-          existing.q = false;
+        if (advanceTimers) {
+          if (powerIn) existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
+          else existing.elapsedMs = 0;
         }
+        existing.q = powerIn && existing.elapsedMs >= presetMs;
         this.memory.T[node.address] = existing;
         powerOut = existing.q;
         break;
@@ -246,11 +255,9 @@ export class PLCEngine {
         if (powerIn) {
           existing.elapsedMs = 0;
           existing.q = true;
-        } else if (existing.q) {
+        } else if (existing.q && advanceTimers) {
           existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
-          if (existing.elapsedMs >= presetMs) {
-            existing.q = false;
-          }
+          if (existing.elapsedMs >= presetMs) existing.q = false;
         }
         this.memory.T[node.address] = existing;
         powerOut = existing.q;
@@ -266,10 +273,22 @@ export class PLCEngine {
           prevIn: false,
         };
         existing.preset = preset;
-        if (powerIn && !existing.prevIn) {
-          existing.count += 1;
-        }
-        existing.prevIn = powerIn;
+        const resetRequested = node.resetExpression
+          ? evaluatePlcBooleanExpr(node.resetExpression, (symbol) => this.readBit(symbol as BitAddress), (kind, symbol, index) => {
+              const key = `condition:${rungId}:${node.id}:reset:${index}:${kind}:${symbol}`;
+              const previous = Boolean(this.memory.edges[key]);
+              const current = symbol === 'TRUE' || symbol === '1'
+                ? true
+                : symbol === 'FALSE' || symbol === '0'
+                  ? false
+                  : this.readBit(symbol as BitAddress);
+              if (advanceTimers) this.memory.edges[key] = current;
+              return kind === 'R_TRIG' ? current && !previous : !current && previous;
+            })
+          : false;
+        if (resetRequested) existing.count = 0;
+        else if (advanceTimers && powerIn && !existing.prevIn) existing.count += 1;
+        if (advanceTimers) existing.prevIn = powerIn;
         existing.q = existing.count >= preset;
         this.memory.C[node.address] = existing;
         powerOut = existing.q;
@@ -283,7 +302,7 @@ export class PLCEngine {
           q: false,
           prevIn: false,
         };
-        if (powerIn) {
+        if (powerIn && advanceTimers) {
           existing.count = 0;
           existing.q = false;
         }
@@ -296,7 +315,7 @@ export class PLCEngine {
         const key = `${node.id}:${node.address}`;
         const prev = Boolean(this.memory.edges[key]);
         const cur = powerIn && this.readBit(node.address);
-        this.memory.edges[key] = cur;
+        if (advanceTimers) this.memory.edges[key] = cur;
         powerOut = cur && !prev;
         break;
       }
@@ -305,7 +324,7 @@ export class PLCEngine {
         const key = `${node.id}:${node.address}`;
         const prev = Boolean(this.memory.edges[key]);
         const cur = powerIn && this.readBit(node.address);
-        this.memory.edges[key] = cur;
+        if (advanceTimers) this.memory.edges[key] = cur;
         powerOut = !cur && prev;
         break;
       }
@@ -322,14 +341,13 @@ export class PLCEngine {
   public scan(
     program: PLCProgram,
     analogInputsV: Record<string, number>,
-    dtMs: number
+    dtMs: number,
+    advanceTimers = true
   ): Record<string, number> {
     const nodePower: Record<string, { in: boolean; out: boolean }> = {};
     // Guard every entry point, including single-step calls, against negative,
     // NaN, infinite, or excessively large scheduler deltas.
-    const safeDtMs = Number.isFinite(dtMs)
-      ? Math.min(Math.max(dtMs, 0), 1000)
-      : 0;
+    const safeDtMs = normalizePlcScanDeltaMs(dtMs);
 
     // Fail-safe STOP mode: immediately zero all physical outputs
     if (!this.running) {
@@ -352,7 +370,21 @@ export class PLCEngine {
 
     // 2. Evaluate all rungs top-to-bottom
     for (const rung of program.rungs) {
-      this.evaluateNode(rung.root, true, safeDtMs, nodePower);
+      const edgeEval = (kind: 'R_TRIG' | 'F_TRIG', symbol: string, index: number) => {
+        const key = `condition:${rung.id}:${index}:${kind}:${symbol}`;
+        const previous = Boolean(this.memory.edges[key]);
+        const current = symbol === 'TRUE' || symbol === '1'
+          ? true
+          : symbol === 'FALSE' || symbol === '0'
+            ? false
+            : this.readBit(symbol as BitAddress);
+        if (advanceTimers) this.memory.edges[key] = current;
+        return kind === 'R_TRIG' ? current && !previous : !current && previous;
+      };
+      const rungPower = rung.condition
+        ? evaluatePlcBooleanExpr(rung.condition, (symbol) => this.readBit(symbol as BitAddress), edgeEval)
+        : true;
+      this.evaluateNode(rung.root, rungPower, safeDtMs, nodePower, advanceTimers, rung.id);
     }
 
     // 3. Apply output forces & produce 24V/0V physical output image
@@ -366,7 +398,7 @@ export class PLCEngine {
     }
 
     this.lastTelemetry = {
-      scanCount: this.lastTelemetry.scanCount + 1,
+      scanCount: this.lastTelemetry.scanCount + (advanceTimers ? 1 : 0),
       lastScanMs: safeDtMs,
       running: true,
       nodePower,
