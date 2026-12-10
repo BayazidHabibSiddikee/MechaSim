@@ -309,3 +309,186 @@ R1 in 0 1k
     expect(srcMissing.convergenceMethod).toBe('none');
   });
 });
+
+// ── Follow-up: strict numeric validation ─────────────────────────────────────
+
+describe('SPICE strict numeric validation — V/I sources, directives, and waveforms', () => {
+
+  // ── V/I source non-numeric DC value ─────────────────────────────────────
+
+  it('reports MALFORMED_DEVICE for V source with non-numeric plain DC token', () => {
+    const deck = parseSpiceDeck(`
+* Non-numeric V source value
+V1 in 0 HELLO
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for V source with non-numeric token after DC keyword', () => {
+    const deck = parseSpiceDeck(`
+* DC keyword but non-numeric value
+V1 in 0 DC MISSING
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for I source with non-numeric DC value and blocks solve', () => {
+    const res = solveSpiceDeck(`
+* Non-numeric I source
+I1 in 0 NOTANUMBER
+R1 in 0 1k
+.OP
+`);
+    expect(res.converged).toBe(false);
+    expect(res.convergenceMethod).toBe('none');
+    expect(res.errors.length).toBeGreaterThan(0);
+  });
+
+  // ── .DC .AC .TRAN non-numeric required args ───────────────────────────────
+
+  it('reports MALFORMED_DIRECTIVE for .DC with non-numeric start/stop/step tokens', () => {
+    const deck = parseSpiceDeck(`
+* DC with label tokens
+V1 in 0 5
+R1 in 0 1k
+.DC V1 START STOP STEP
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DIRECTIVE')).toBe(true);
+    expect(deck.directives.some((d) => d.kind === 'dc')).toBe(false);
+  });
+
+  it('reports MALFORMED_DIRECTIVE for .AC with non-numeric pts/fstart/fstop', () => {
+    const deck = parseSpiceDeck(`
+* AC with label tokens
+V1 in 0 AC 1
+R1 in 0 1k
+.AC DEC MANY LOW HIGH
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DIRECTIVE')).toBe(true);
+    expect(deck.directives.some((d) => d.kind === 'ac')).toBe(false);
+  });
+
+  it('reports MALFORMED_DIRECTIVE for .TRAN with non-numeric tstep/tstop', () => {
+    const deck = parseSpiceDeck(`
+* TRAN with label tokens
+V1 in 0 5
+R1 in 0 1k
+.TRAN FAST LONG
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DIRECTIVE')).toBe(true);
+    expect(deck.directives.some((d) => d.kind === 'tran')).toBe(false);
+  });
+
+  // ── SIN / PULSE / PWL waveform arg counts and types ──────────────────────
+
+  it('reports MALFORMED_DEVICE for SIN with fewer than 3 args', () => {
+    const deck = parseSpiceDeck(`
+* SIN missing freq
+V1 in 0 SIN(0 5)
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for SIN with non-numeric freq', () => {
+    const deck = parseSpiceDeck(`
+* SIN with label as freq
+V1 in 0 SIN(0 5 SIXTY_HZ)
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for SIN with zero frequency', () => {
+    const deck = parseSpiceDeck(`
+* SIN with zero freq
+V1 in 0 SIN(0 5 0)
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for PULSE with fewer than 2 args', () => {
+    const deck = parseSpiceDeck(`
+* PULSE missing v2
+V1 in 0 PULSE(0)
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for PULSE with non-numeric v2', () => {
+    const deck = parseSpiceDeck(`
+* PULSE with label as v2
+V1 in 0 PULSE(0 HI)
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for PWL with fewer than 2 args', () => {
+    const deck = parseSpiceDeck(`
+* PWL with no complete t,v pair
+V1 in 0 PWL(0)
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for PWL with non-numeric time token', () => {
+    const deck = parseSpiceDeck(`
+* PWL with label as time
+V1 in 0 PWL(START 0 1m 5)
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('valid SIN/PULSE/PWL with correct args parse without errors', () => {
+    const deck = parseSpiceDeck(`
+* Valid waveforms
+V1 in 0 SIN(0 5 1k)
+V2 out 0 PULSE(0 3.3 0 1n 1n 500u 1m)
+V3 ramp 0 PWL(0 0 1m 5 2m 0)
+R1 in 0 1k
+R2 out 0 1k
+R3 ramp 0 1k
+.OP
+.END
+`);
+    expect(deck.errors).toHaveLength(0);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V2')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V3')).toBe(true);
+    const v1 = deck.devices.find((d) => d.ref === 'V1')!;
+    expect(v1.source?.waveform).toBe('sin');
+    expect(v1.source?.sin?.freq).toBe(1000);
+    const v2 = deck.devices.find((d) => d.ref === 'V2')!;
+    expect(v2.source?.waveform).toBe('pulse');
+    expect(v2.source?.pulse?.v2).toBe(3.3);
+    const v3 = deck.devices.find((d) => d.ref === 'V3')!;
+    expect(v3.source?.waveform).toBe('pwl');
+    expect(v3.source?.pwl).toHaveLength(3);
+  });
+});

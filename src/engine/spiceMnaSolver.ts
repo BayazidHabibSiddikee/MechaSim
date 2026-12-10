@@ -307,6 +307,20 @@ function parseSpiceNum(raw: string | undefined, fallback: number): number {
   return parseEngineeringValue(cleaned, fallback);
 }
 
+/**
+ * Strict variant: returns null when the token is missing, empty, or non-numeric.
+ * Used for required numeric positions where a silent fallback would produce misleading results.
+ */
+function parseSpiceNumStrict(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().replace(/^[(=,]+|[)=,]+$/g, '');
+  if (!cleaned) return null;
+  // Must start with an optional sign then a digit or decimal point
+  if (!/^[+\-]?(\d|\.)\d*/.test(cleaned)) return null;
+  const result = parseEngineeringValue(cleaned, NaN);
+  return Number.isFinite(result) ? result : null;
+}
+
 function normalizeNode(raw: string): string {
   const up = raw.trim().toUpperCase();
   if (up === '0' || up === 'GND' || up === '0V' || up === 'VSS_0') return '0';
@@ -323,8 +337,11 @@ function parseParamPairs(text: string): Record<string, number> {
   return out;
 }
 
-function parseSourceExpression(restTokens: string[]): SpiceParsedSourceSpec {
+function parseSourceExpression(
+  restTokens: string[]
+): { spec: SpiceParsedSourceSpec; errors: string[] } {
   const joined = restTokens.join(' ').trim();
+  const errors: string[] = [];
   const spec: SpiceParsedSourceSpec = {
     dc: 0,
     acMag: 0,
@@ -335,70 +352,122 @@ function parseSourceExpression(restTokens: string[]): SpiceParsedSourceSpec {
   // Extract AC spec if present: AC <mag> [phase]
   const acMatch = /\bAC\s+([+-]?\d[^\s)]*)(?:\s+([+-]?\d[^\s)]*))?/i.exec(joined);
   if (acMatch) {
-    spec.acMag = parseSpiceNum(acMatch[1], 1);
-    spec.acPhaseDeg = acMatch[2] ? parseSpiceNum(acMatch[2], 0) : 0;
+    const mag = parseSpiceNumStrict(acMatch[1]);
+    if (mag === null) {
+      errors.push(`AC magnitude "${acMatch[1]}" is not a valid number.`);
+    } else {
+      spec.acMag = mag;
+    }
+    if (acMatch[2]) {
+      const phase = parseSpiceNumStrict(acMatch[2]);
+      if (phase === null) {
+        errors.push(`AC phase "${acMatch[2]}" is not a valid number.`);
+      } else {
+        spec.acPhaseDeg = phase;
+      }
+    }
   }
 
   // Extract SIN(...)
   const sinMatch = /\bSIN\s*\(([^)]+)\)/i.exec(joined);
   if (sinMatch) {
-    const args = sinMatch[1].trim().split(/[\s,]+/);
-    spec.waveform = 'sin';
-    spec.sin = {
-      vo: parseSpiceNum(args[0], 0),
-      va: parseSpiceNum(args[1], 5),
-      freq: Math.max(1e-3, parseSpiceNum(args[2], 50)),
-      td: parseSpiceNum(args[3], 0),
-      theta: parseSpiceNum(args[4], 0),
-    };
-    spec.dc = spec.sin.vo;
-    if (spec.acMag === 0) {
-      spec.acMag = spec.sin.va;
+    const args = sinMatch[1].trim().split(/[\s,]+/).filter(Boolean);
+    if (args.length < 3) {
+      errors.push(`SIN waveform requires at least 3 arguments (vo va freq), got ${args.length}: "${sinMatch[1].trim()}".`);
+    } else {
+      const vo = parseSpiceNumStrict(args[0]);
+      const va = parseSpiceNumStrict(args[1]);
+      const freqRaw = parseSpiceNumStrict(args[2]);
+      if (vo === null) errors.push(`SIN vo "${args[0]}" is not a valid number.`);
+      if (va === null) errors.push(`SIN va "${args[1]}" is not a valid number.`);
+      if (freqRaw === null) errors.push(`SIN freq "${args[2]}" is not a valid number.`);
+      if (vo !== null && va !== null && freqRaw !== null) {
+        if (freqRaw <= 0) errors.push(`SIN freq must be > 0 (got ${freqRaw}).`);
+        else {
+          spec.waveform = 'sin';
+          spec.sin = {
+            vo,
+            va,
+            freq: freqRaw,
+            td: args[3] !== undefined ? (parseSpiceNum(args[3], 0)) : 0,
+            theta: args[4] !== undefined ? (parseSpiceNum(args[4], 0)) : 0,
+          };
+          spec.dc = vo;
+          if (spec.acMag === 0) spec.acMag = va;
+        }
+      }
     }
   }
 
   // Extract PULSE(...)
   const pulseMatch = /\bPULSE\s*\(([^)]+)\)/i.exec(joined);
   if (pulseMatch) {
-    const args = pulseMatch[1].trim().split(/[\s,]+/);
-    spec.waveform = 'pulse';
-    const v1 = parseSpiceNum(args[0], 0);
-    const v2 = parseSpiceNum(args[1], 5);
-    const td = Math.max(0, parseSpiceNum(args[2], 0));
-    const tr = Math.max(1e-9, parseSpiceNum(args[3], 1e-6));
-    const tf = Math.max(1e-9, parseSpiceNum(args[4], 1e-6));
-    const pw = Math.max(1e-9, parseSpiceNum(args[5], 5e-4));
-    const per = Math.max(pw + tr + tf + 1e-9, parseSpiceNum(args[6], 1e-3));
-    spec.pulse = { v1, v2, td, tr, tf, pw, per };
-    spec.dc = v1;
-    if (spec.acMag === 0) spec.acMag = Math.abs(v2 - v1);
+    const args = pulseMatch[1].trim().split(/[\s,]+/).filter(Boolean);
+    if (args.length < 2) {
+      errors.push(`PULSE waveform requires at least 2 arguments (v1 v2), got ${args.length}: "${pulseMatch[1].trim()}".`);
+    } else {
+      const v1 = parseSpiceNumStrict(args[0]);
+      const v2 = parseSpiceNumStrict(args[1]);
+      if (v1 === null) errors.push(`PULSE v1 "${args[0]}" is not a valid number.`);
+      if (v2 === null) errors.push(`PULSE v2 "${args[1]}" is not a valid number.`);
+      if (v1 !== null && v2 !== null) {
+        const td  = Math.max(0,   parseSpiceNum(args[2], 0));
+        const tr  = Math.max(1e-9, parseSpiceNum(args[3], 1e-6));
+        const tf  = Math.max(1e-9, parseSpiceNum(args[4], 1e-6));
+        const pw  = Math.max(1e-9, parseSpiceNum(args[5], 5e-4));
+        const per = Math.max(pw + tr + tf + 1e-9, parseSpiceNum(args[6], 1e-3));
+        spec.waveform = 'pulse';
+        spec.pulse = { v1, v2, td, tr, tf, pw, per };
+        spec.dc = v1;
+        if (spec.acMag === 0) spec.acMag = Math.abs(v2 - v1);
+      }
+    }
   }
 
   // Extract PWL(...)
   const pwlMatch = /\bPWL\s*\(([^)]+)\)/i.exec(joined);
   if (pwlMatch) {
-    const args = pwlMatch[1].trim().split(/[\s,]+/);
-    const pts: SpicePwlPoint[] = [];
-    for (let i = 0; i + 1 < args.length; i += 2) {
-      pts.push({ t: parseSpiceNum(args[i], 0), v: parseSpiceNum(args[i + 1], 0) });
-    }
-    if (pts.length > 0) {
-      pts.sort((a, b) => a.t - b.t);
-      spec.waveform = 'pwl';
-      spec.pwl = pts;
-      spec.dc = pts[0].v;
+    const args = pwlMatch[1].trim().split(/[\s,]+/).filter(Boolean);
+    if (args.length < 2) {
+      errors.push(`PWL waveform requires at least 2 arguments (one time-value pair), got ${args.length}: "${pwlMatch[1].trim()}".`);
+    } else {
+      const pts: SpicePwlPoint[] = [];
+      for (let i = 0; i + 1 < args.length; i += 2) {
+        const t = parseSpiceNumStrict(args[i]);
+        const v = parseSpiceNumStrict(args[i + 1]);
+        if (t === null) { errors.push(`PWL time[${i}] "${args[i]}" is not a valid number.`); break; }
+        if (v === null) { errors.push(`PWL value[${i + 1}] "${args[i + 1]}" is not a valid number.`); break; }
+        pts.push({ t, v });
+      }
+      if (errors.length === 0 && pts.length > 0) {
+        pts.sort((a, b) => a.t - b.t);
+        spec.waveform = 'pwl';
+        spec.pwl = pts;
+        spec.dc = pts[0].v;
+      }
     }
   }
 
-  // Extract explicit DC value
-  const dcMatch = /\bDC\s+([+-]?\d[^\s)]*)/i.exec(joined);
+  // Extract explicit DC value: DC <value>
+  const dcMatch = /\bDC\s+(\S+)/i.exec(joined);
   if (dcMatch) {
-    spec.dc = parseSpiceNum(dcMatch[1], spec.dc);
+    const dcVal = parseSpiceNumStrict(dcMatch[1]);
+    if (dcVal === null) {
+      errors.push(`DC value "${dcMatch[1]}" is not a valid number.`);
+    } else {
+      spec.dc = dcVal;
+    }
   } else if (spec.waveform === 'dc' && restTokens.length > 0 && !/^(AC|SIN|PULSE|PWL)\b/i.test(restTokens[0])) {
-    spec.dc = parseSpiceNum(restTokens[0], 0);
+    // Plain value token: V1 in 0 5  or  V1 in 0 1k
+    const dcVal = parseSpiceNumStrict(restTokens[0]);
+    if (dcVal === null) {
+      errors.push(`Source value "${restTokens[0]}" is not a valid number.`);
+    } else {
+      spec.dc = dcVal;
+    }
   }
 
-  return spec;
+  return { spec, errors };
 }
 
 export function evaluateSourceAtTime(
@@ -658,13 +727,26 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
     if (/^\.DC\b/i.test(clean)) {
       const toks = clean.split(/\s+/);
       if (toks.length >= 5) {
-        directives.push({
-          kind: 'dc',
-          srcName: toks[1],
-          start: parseSpiceNum(toks[2], 0),
-          stop: parseSpiceNum(toks[3], 12),
-          step: Math.max(1e-6, Math.abs(parseSpiceNum(toks[4], 0.25))),
-        });
+        const start = parseSpiceNumStrict(toks[2]);
+        const stop  = parseSpiceNumStrict(toks[3]);
+        const step  = parseSpiceNumStrict(toks[4]);
+        if (start === null || stop === null || step === null) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DIRECTIVE',
+            item.lineNumber,
+            `.DC "${clean}" — start/stop/step must be numeric (got "${toks[2]}" "${toks[3]}" "${toks[4]}").`
+          );
+          skippedLineSet.add(item.lineNumber);
+        } else {
+          directives.push({
+            kind: 'dc',
+            srcName: toks[1],
+            start,
+            stop,
+            step: Math.max(1e-6, Math.abs(step)),
+          });
+        }
       } else {
         addDiagnostic(
           'error',
@@ -691,13 +773,26 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           skippedLineSet.add(item.lineNumber);
           continue;
         }
-        directives.push({
-          kind: 'ac',
-          sweepType: sw === 'LIN' ? 'LIN' : sw === 'OCT' ? 'OCT' : 'DEC',
-          points: Math.max(2, Math.round(parseSpiceNum(toks[2], 20))),
-          fStart: Math.max(1e-3, parseSpiceNum(toks[3], 1)),
-          fStop: Math.max(1, parseSpiceNum(toks[4], 1e6)),
-        });
+        const pts    = parseSpiceNumStrict(toks[2]);
+        const fStart = parseSpiceNumStrict(toks[3]);
+        const fStop  = parseSpiceNumStrict(toks[4]);
+        if (pts === null || fStart === null || fStop === null) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DIRECTIVE',
+            item.lineNumber,
+            `.AC "${clean}" — pts/fstart/fstop must be numeric (got "${toks[2]}" "${toks[3]}" "${toks[4]}").`
+          );
+          skippedLineSet.add(item.lineNumber);
+        } else {
+          directives.push({
+            kind: 'ac',
+            sweepType: sw === 'LIN' ? 'LIN' : sw === 'OCT' ? 'OCT' : 'DEC',
+            points: Math.max(2, Math.round(pts)),
+            fStart: Math.max(1e-3, fStart),
+            fStop:  Math.max(1,    fStop),
+          });
+        }
       } else {
         addDiagnostic(
           'error',
@@ -712,13 +807,25 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
     if (/^\.TRAN\b/i.test(clean)) {
       const toks = clean.split(/\s+/);
       if (toks.length >= 3) {
-        const uic = toks.some((t) => t.toUpperCase() === 'UIC');
+        const uic     = toks.some((t) => t.toUpperCase() === 'UIC');
         const numToks = toks.slice(1).filter((t) => t.toUpperCase() !== 'UIC');
-        const tStep = Math.max(1e-9, parseSpiceNum(numToks[0], 1e-4));
-        const tStop = Math.max(tStep * 2, parseSpiceNum(numToks[1], 1e-2));
-        const tStart = numToks[2] ? Math.max(0, parseSpiceNum(numToks[2], 0)) : 0;
-        const tMax = numToks[3] ? Math.max(1e-9, parseSpiceNum(numToks[3], tStep)) : undefined;
-        directives.push({ kind: 'tran', tStep, tStop, tStart, tMax, uic });
+        const tStepRaw = parseSpiceNumStrict(numToks[0]);
+        const tStopRaw = parseSpiceNumStrict(numToks[1]);
+        if (tStepRaw === null || tStopRaw === null) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DIRECTIVE',
+            item.lineNumber,
+            `.TRAN "${clean}" — tstep and tstop must be numeric (got "${numToks[0]}" "${numToks[1] ?? ''}").`
+          );
+          skippedLineSet.add(item.lineNumber);
+        } else {
+          const tStep  = Math.max(1e-9, tStepRaw);
+          const tStop  = Math.max(tStep * 2, tStopRaw);
+          const tStart = numToks[2] ? Math.max(0, parseSpiceNum(numToks[2], 0)) : 0;
+          const tMax   = numToks[3] ? Math.max(1e-9, parseSpiceNum(numToks[3], tStep)) : undefined;
+          directives.push({ kind: 'tran', tStep, tStop, tStart, tMax, uic });
+        }
       } else {
         addDiagnostic(
           'error',
@@ -887,7 +994,17 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           skippedLineSet.add(lineNo);
           return;
         }
-        const srcSpec = parseSourceExpression(toks.slice(3));
+        const { spec: srcSpec, errors: srcErrors } = parseSourceExpression(toks.slice(3));
+        if (srcErrors.length > 0) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DEVICE',
+            lineNo,
+            `${prefix === 'V' ? 'Voltage' : 'Current'} source "${ref}" has invalid value/waveform: ${srcErrors.join('; ')}`
+          );
+          skippedLineSet.add(lineNo);
+          return;
+        }
         devices.push({
           ref,
           kind: prefix,
