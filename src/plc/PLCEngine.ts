@@ -91,67 +91,68 @@ export class PLCEngine {
   }
 
   public setForce(address: BitAddress, mode: ForceValue): void {
+    const normalizedAddress = address.trim().toUpperCase();
     if (mode === 'AUTO') {
-      delete this.forces[address];
+      delete this.forces[normalizedAddress];
       return;
     }
 
     // Force-table entries must use an address exposed by this controller.
-    // In particular, do not let an invalid M address create a new memory bit
-    // during sampleInputs(), which would bypass the normal marker-image guard.
-    const isPhysicalInput = address.startsWith('I') && address in this.memory.I;
-    const isPhysicalOutput = address.startsWith('Q') && address in this.memory.Q;
-    const isMarker = address.startsWith('M') && address in this.memory.M;
-    const isTimerContact = /^T\d+\.Q$/i.test(address);
-    const isCounterContact = /^C\d+\.Q$/i.test(address);
+    // Normalize casing and whitespace so aliases cannot create duplicate keys.
+    const isPhysicalInput = normalizedAddress.startsWith('I') && normalizedAddress in this.memory.I;
+    const isPhysicalOutput = normalizedAddress.startsWith('Q') && normalizedAddress in this.memory.Q;
+    const isMarker = normalizedAddress.startsWith('M') && normalizedAddress in this.memory.M;
+    const isTimerContact = /^T\\d+\\.Q$/.test(normalizedAddress);
+    const isCounterContact = /^C\\d+\\.Q$/.test(normalizedAddress);
 
     if (!isPhysicalInput && !isPhysicalOutput && !isMarker && !isTimerContact && !isCounterContact) {
       return;
     }
 
-    this.forces[address] = mode;
+    this.forces[normalizedAddress] = mode;
   }
 
   public readBit(address: BitAddress): boolean {
+    const normalizedAddress = address.trim().toUpperCase();
     // Reject addresses outside the selected hardware / marker image even if
     // an external caller supplies a voltage or force for that address.
-    if (address.startsWith('I') && !(address in this.memory.I)) return false;
-    if (address.startsWith('Q') && !(address in this.memory.Q)) return false;
-    if (address.startsWith('M') && !(address in this.memory.M)) return false;
+    if (normalizedAddress.startsWith('I') && !(normalizedAddress in this.memory.I)) return false;
+    if (normalizedAddress.startsWith('Q') && !(normalizedAddress in this.memory.Q)) return false;
+    if (normalizedAddress.startsWith('M') && !(normalizedAddress in this.memory.M)) return false;
 
-    const forced = this.forces[address];
+    const forced = this.forces[normalizedAddress];
     if (forced === 'FORCE_1') return true;
     if (forced === 'FORCE_0') return false;
 
-    if (address.startsWith('I')) return Boolean(this.memory.I[address]);
-    if (address.startsWith('Q')) return Boolean(this.memory.Q[address]);
-    if (address.startsWith('M')) return Boolean(this.memory.M[address]);
-    if (address.startsWith('T')) {
-      const base = address.replace(/\.Q$/i, '');
+    if (normalizedAddress.startsWith('I')) return Boolean(this.memory.I[normalizedAddress]);
+    if (normalizedAddress.startsWith('Q')) return Boolean(this.memory.Q[normalizedAddress]);
+    if (normalizedAddress.startsWith('M')) return Boolean(this.memory.M[normalizedAddress]);
+    if (normalizedAddress.startsWith('T')) {
+      const base = normalizedAddress.replace(/\\.Q$/, '');
       return Boolean(this.memory.T[base]?.q);
     }
-    if (address.startsWith('C')) {
-      const base = address.replace(/\.Q$/i, '');
+    if (normalizedAddress.startsWith('C')) {
+      const base = normalizedAddress.replace(/\\.Q$/, '');
       return Boolean(this.memory.C[base]?.q);
     }
     return false;
   }
 
   public writeBit(address: BitAddress, value: boolean): void {
+    const normalizedAddress = address.trim().toUpperCase();
     // Physical inputs cannot be written by ladder coils.
-    if (address.startsWith('I')) return;
+    if (normalizedAddress.startsWith('I')) return;
     // A force is an override, not merely a displayed value. Keep the backing
     // image consistent so the watch table and downstream logic agree.
-    const forced = this.forces[address];
+    const forced = this.forces[normalizedAddress];
     const effectiveValue =
       forced === 'FORCE_1' ? true : forced === 'FORCE_0' ? false : value;
-    if (address.startsWith('Q') && address in this.memory.Q) {
-      this.memory.Q[address] = effectiveValue;
-    } else if (address.startsWith('M') && address in this.memory.M) {
-      this.memory.M[address] = effectiveValue;
+    if (normalizedAddress.startsWith('Q') && normalizedAddress in this.memory.Q) {
+      this.memory.Q[normalizedAddress] = effectiveValue;
+    } else if (normalizedAddress.startsWith('M') && normalizedAddress in this.memory.M) {
+      this.memory.M[normalizedAddress] = effectiveValue;
     }
   }
-
   private sampleInputs(analogInputsV: Record<string, number>): void {
     for (const key of Object.keys(this.memory.I)) {
       const forced = this.forces[key];
@@ -245,9 +246,10 @@ export class PLCEngine {
           Number.MAX_SAFE_INTEGER,
           Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10)
         );
-        const current = this.memory.T[node.address];
+        const address = node.address.trim().toUpperCase();
+        const current = this.memory.T[address];
         const currentElapsedMs = current?.elapsedMs ?? 0;
-        const commitState = advanceTimers && !this.committedTimerAddresses.has(node.address);
+        const commitState = advanceTimers && !this.committedTimerAddresses.has(address);
         const elapsedMs = commitState
           ? powerIn ? Math.min(presetMs, currentElapsedMs + dtMs) : 0
           : currentElapsedMs;
@@ -256,8 +258,8 @@ export class PLCEngine {
         // Preview passes and duplicate function-block instances may calculate
         // an output, but one timer address can commit only once per PLC scan.
         if (commitState) {
-          this.memory.T[node.address] = { elapsedMs, presetMs, q };
-          this.committedTimerAddresses.add(node.address);
+          this.memory.T[address] = { elapsedMs, presetMs, q };
+          this.committedTimerAddresses.add(address);
         }
         powerOut = q;
         break;
@@ -268,10 +270,11 @@ export class PLCEngine {
           Number.MAX_SAFE_INTEGER,
           Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10)
         );
-        const current = this.memory.T[node.address];
+        const address = node.address.trim().toUpperCase();
+        const current = this.memory.T[address];
         let elapsedMs = current?.elapsedMs ?? 0;
         let q = current?.q ?? false;
-        const commitState = advanceTimers && !this.committedTimerAddresses.has(node.address);
+        const commitState = advanceTimers && !this.committedTimerAddresses.has(address);
 
         if (powerIn) {
           if (commitState) {
@@ -291,8 +294,8 @@ export class PLCEngine {
 
         // Preview passes and duplicate instances cannot mutate timer memory.
         if (commitState) {
-          this.memory.T[node.address] = { elapsedMs, presetMs, q };
-          this.committedTimerAddresses.add(node.address);
+          this.memory.T[address] = { elapsedMs, presetMs, q };
+          this.committedTimerAddresses.add(address);
         }
         break;
       }
@@ -302,10 +305,11 @@ export class PLCEngine {
           Number.MAX_SAFE_INTEGER,
           Math.max(1, Number.isFinite(node.preset) ? Math.round(node.preset) : 1)
         );
-        const current = this.memory.C[node.address];
+        const address = node.address.trim().toUpperCase();
+        const current = this.memory.C[address];
         let count = current?.count ?? 0;
         const prevIn = current?.prevIn ?? false;
-        const commitState = advanceTimers && !this.committedCounterAddresses.has(node.address);
+        const commitState = advanceTimers && !this.committedCounterAddresses.has(address);
         const resetRequested = node.resetExpression
           ? evaluatePlcBooleanExpr(node.resetExpression, (symbol) => this.readBit(symbol as BitAddress), (kind, symbol, index) => {
               const key = `condition:${rungId}:${node.id}:reset:${index}:${kind}:${symbol}`;
@@ -330,16 +334,17 @@ export class PLCEngine {
         const nextPrevIn = commitState ? powerIn : prevIn;
         const q = count >= preset;
         if (commitState) {
-          this.memory.C[node.address] = { count, preset, q, prevIn: nextPrevIn };
-          this.committedCounterAddresses.add(node.address);
+          this.memory.C[address] = { count, preset, q, prevIn: nextPrevIn };
+          this.committedCounterAddresses.add(address);
         }
         powerOut = q;
         break;
       }
 
       case 'CTU_RESET': {
+        const address = node.address.trim().toUpperCase();
         if (advanceTimers) {
-          const existing = this.memory.C[node.address] ?? {
+          const existing = this.memory.C[address] ?? {
             count: 0,
             preset: 1,
             q: false,
@@ -349,25 +354,27 @@ export class PLCEngine {
             existing.count = 0;
             existing.q = false;
           }
-          this.memory.C[node.address] = existing;
+          this.memory.C[address] = existing;
         }
         powerOut = powerIn;
         break;
       }
 
       case 'R_TRIG': {
-        const key = `${node.id}:${node.address}`;
+        const address = node.address.trim().toUpperCase();
+        const key = `${node.id}:${address}`;
         const prev = Boolean(this.memory.edges[key]);
-        const cur = powerIn && this.readBit(node.address);
+        const cur = powerIn && this.readBit(address);
         if (advanceTimers) this.memory.edges[key] = cur;
         powerOut = cur && !prev;
         break;
       }
 
       case 'F_TRIG': {
-        const key = `${node.id}:${node.address}`;
+        const address = node.address.trim().toUpperCase();
+        const key = `${node.id}:${address}`;
         const prev = Boolean(this.memory.edges[key]);
-        const cur = powerIn && this.readBit(node.address);
+        const cur = powerIn && this.readBit(address);
         if (advanceTimers) this.memory.edges[key] = cur;
         powerOut = !cur && prev;
         break;
