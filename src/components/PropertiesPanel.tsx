@@ -1353,7 +1353,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 )}
               </>
             )}
-            {(ELECTRICAL_TYPES.has(component.type) || simState.logicOut !== undefined || component.type === 'plc_8i8o') && (
+            {(ELECTRICAL_TYPES.has(component.type) || simState.logicOut !== undefined || (component.type === 'plc_8i8o' || component.type === 'plc_16i16o')) && (
               <>
                 {(component.type === 'relay_contact_no' || component.type === 'relay_contact_nc') && (
                   <LiveRow label="Contact" value={simState.actuated ? 'Closed' : 'Open'} />
@@ -1393,7 +1393,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                 {component.type === 'estop_nc' && (
                   <LiveRow label="E-Stop Latch" value={component.properties.actuated ? 'PRESSED (OPEN)' : 'Armed (NC)'} />
                 )}
-                {component.type === 'plc_8i8o' && (
+                {(component.type === 'plc_8i8o' || component.type === 'plc_16i16o') && (
                   <div className="space-y-1.5 pt-0.5">
                     <LiveRow label="Scan Cycles" value={String(simState.plcScanCount ?? 0)} />
                     <div>
@@ -3731,7 +3731,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
           </FieldRow>
         )}
 
-        {component.type === 'plc_8i8o' && onOpenPlcEditor && (
+        {(component.type === 'plc_8i8o' || component.type === 'plc_16i16o') && onOpenPlcEditor && (
           <button
             type="button"
             onClick={() => onOpenPlcEditor(component.id)}
