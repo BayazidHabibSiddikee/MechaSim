@@ -102,6 +102,30 @@ describe('shared PLC compiler and runtime', () => {
     expect(memory.scanCount).toBe(scanCount);
   });
 
+  it('does not energize out-of-range I/O even when a caller supplies extra voltage channels', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'invalid-address',
+        root: {
+          id: 'series',
+          kind: 'SERIES',
+          children: [
+            { id: 'invalid-input', kind: 'NO', address: 'I1.0' },
+            { id: 'invalid-output', kind: 'COIL', address: 'Q1.0' },
+          ],
+        },
+      }],
+    };
+
+    const outputs = plc.scan(program, { 'I1.0': 24 }, 50);
+    expect(outputs['Q0.0']).toBe(0);
+    expect(outputs['Q1.0']).toBeUndefined();
+    expect(plc.memory.I['I1.0']).toBeUndefined();
+    expect(plc.memory.Q['Q1.0']).toBeUndefined();
+  });
+
   it('keeps standalone ladder scans on the same input thresholds and timer semantics', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
