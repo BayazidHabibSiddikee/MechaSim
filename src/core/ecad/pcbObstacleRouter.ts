@@ -176,19 +176,6 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   const endX = Math.max(0, Math.min(cols - 1, Math.round(input.end.xMm / step)));
   const endY = Math.max(0, Math.min(rows - 1, Math.round(input.end.yMm / step)));
 
-  const findFree = (cx: number, cy: number): [number, number] | null => {
-    for (let radius = 0; radius <= 6; radius++) {
-      for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
-        const x = cx + dx, y = cy + dy;
-        if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
-        if (!isBlockedCell(x, y)) return [x, y];
-      }
-    }
-    return null;
-  };
-  const start = findFree(startX, startY), end = findFree(endX, endY);
-  if (!start || !end) return null;
   const leadIsClear = (from: Point, to: Point): boolean => {
     const distance = Math.hypot(to.xMm - from.xMm, to.yMm - from.yMm);
     const samples = Math.max(1, Math.ceil(distance / (step / 3)));
@@ -202,8 +189,23 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
     }
     return true;
   };
-  if (!leadIsClear(input.start, toPoint(start[0], start[1])) ||
-      !leadIsClear(input.end, toPoint(end[0], end[1]))) return null;
+  // Do not select merely the first free grid cell around a pad: it may be
+  // visible as an empty cell but its straight pad lead can cross a neighbor.
+  // Search for a free cell whose complete lead segment is obstacle-clear.
+  const findFree = (cx: number, cy: number, origin: Point): [number, number] | null => {
+    for (let radius = 0; radius <= 24; radius++) {
+      for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
+        const x = cx + dx, y = cy + dy;
+        if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
+        if (leadIsClear(origin, toPoint(x, y))) return [x, y];
+      }
+    }
+    return null;
+  };
+  const start = findFree(startX, startY, input.start);
+  const end = findFree(endX, endY, input.end);
+  if (!start || !end) return null;
 
   const directions = input.routingAngleMode === 'orthogonal'
     ? [[1,0],[-1,0],[0,1],[0,-1]]
