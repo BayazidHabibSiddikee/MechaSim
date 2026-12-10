@@ -237,6 +237,28 @@ describe('PLC timer and counter boundary semantics', () => {
     expect(plc.memory.T.T1.q).toBe(false);
   });
 
+  it('TON preserves elapsed time when its preset changes and recomputes done immediately', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const makeProgram = (presetMs: number): PLCProgram => ({
+      rungs: [{
+        id: 'ton-dynamic-preset',
+        condition: 'I0.0',
+        root: { id: 'ton', kind: 'TON', address: 'T1', presetMs },
+      }],
+    });
+
+    plc.scan(makeProgram(100), { 'I0.0': 24 }, 50);
+    expect(plc.memory.T.T1).toEqual({ elapsedMs: 50, presetMs: 100, q: false });
+
+    plc.scan(makeProgram(200), { 'I0.0': 24 }, 50);
+    expect(plc.memory.T.T1).toEqual({ elapsedMs: 100, presetMs: 200, q: false });
+
+    // Shortening PT below ET makes Q true without adding another scan interval.
+    plc.scan(makeProgram(100), { 'I0.0': 24 }, 0);
+    expect(plc.memory.T.T1).toEqual({ elapsedMs: 100, presetMs: 100, q: true });
+  });
+
   it('TON enforces its minimum preset and bounds invalid or excessive scan deltas', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
