@@ -32,18 +32,67 @@ export function pointToPadCopperDistance(point: PcbGeometryPoint, pad: PcbGeomet
   return Math.hypot(dx, dy);
 }
 
+function pointToSegmentDistance(point: PcbGeometryPoint, start: PcbGeometryPoint, end: PcbGeometryPoint): number {
+  const dx = end.xMm - start.xMm, dy = end.yMm - start.yMm;
+  const lengthSq = dx * dx + dy * dy;
+  if (lengthSq <= 1e-12) return Math.hypot(point.xMm - start.xMm, point.yMm - start.yMm);
+  const t = Math.max(0, Math.min(1, ((point.xMm - start.xMm) * dx + (point.yMm - start.yMm) * dy) / lengthSq));
+  return Math.hypot(point.xMm - (start.xMm + t * dx), point.yMm - (start.yMm + t * dy));
+}
+
+function segmentSegmentDistance(a: PcbGeometryPoint, b: PcbGeometryPoint, c: PcbGeometryPoint, d: PcbGeometryPoint): number {
+  const orient = (p: PcbGeometryPoint, q: PcbGeometryPoint, r: PcbGeometryPoint) =>
+    (q.xMm - p.xMm) * (r.yMm - p.yMm) - (q.yMm - p.yMm) * (r.xMm - p.xMm);
+  const o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b);
+  if (((o1 > 1e-9 && o2 < -1e-9) || (o1 < -1e-9 && o2 > 1e-9)) &&
+      ((o3 > 1e-9 && o4 < -1e-9) || (o3 < -1e-9 && o4 > 1e-9))) return 0;
+  return Math.min(pointToSegmentDistance(a, c, d), pointToSegmentDistance(b, c, d),
+    pointToSegmentDistance(c, a, b), pointToSegmentDistance(d, a, b));
+}
+
 export function segmentToPadCopperDistance(
   start: PcbGeometryPoint,
   end: PcbGeometryPoint,
   pad: PcbGeometryPad
 ): number {
   const a = toPadLocal(start, pad), b = toPadLocal(end, pad);
+  const hx = Math.max(0, pad.widthMm / 2), hy = Math.max(0, pad.heightMm / 2);
+  if (pad.shape === 'circle') {
+    return Math.max(0, pointToSegmentDistance({ xMm: 0, yMm: 0 }, a, b) - Math.max(hx, hy));
+  }
+  if (pad.shape === 'rect') {
+    // Liang–Barsky clipping: if the segment enters the rectangle, copper distance is zero.
+    let t0 = 0, t1 = 1;
+    const dx = b.xMm - a.xMm, dy = b.yMm - a.yMm;
+    const clips: Array<[number, number]> = [[-dx, a.xMm + hx], [dx, hx - a.xMm], [-dy, a.yMm + hy], [dy, hy - a.yMm]];
+    for (const [p, q] of clips) {
+      if (Math.abs(p) < 1e-12) {
+        if (q < 0) { t0 = 2; break; }
+        continue;
+      }
+      const ratio = q / p;
+      if (p < 0) t0 = Math.max(t0, ratio);
+      else t1 = Math.min(t1, ratio);
+      if (t0 > t1) break;
+    }
+    if (t0 <= t1 && t0 <= 1 && t1 >= 0) return 0;
+    const corners = [
+      { xMm: -hx, yMm: -hy }, { xMm: hx, yMm: -hy },
+      { xMm: hx, yMm: hy }, { xMm: -hx, yMm: hy },
+    ];
+    let best = Math.min(
+      pointToPadCopperDistance(a, { xMm: 0, yMm: 0, shape: 'rect', widthMm: pad.widthMm, heightMm: pad.heightMm }),
+      pointToPadCopperDistance(b, { xMm: 0, yMm: 0, shape: 'rect', widthMm: pad.widthMm, heightMm: pad.heightMm })
+    );
+    for (let i = 0; i < 4; i++) best = Math.min(best, segmentSegmentDistance(a, b, corners[i], corners[(i + 1) % 4]));
+    return best;
+  }
   const distanceAt = (t: number) => pointToPadCopperDistance({
     xMm: a.xMm + (b.xMm - a.xMm) * t,
     yMm: a.yMm + (b.yMm - a.yMm) * t,
-  }, { xMm: 0, yMm: 0, shape: pad.shape, widthMm: pad.widthMm, heightMm: pad.heightMm });
+  }, { xMm: 0, yMm: 0, shape: 'oval', widthMm: pad.widthMm, heightMm: pad.heightMm });
   let lo = 0, hi = 1;
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 24; i++) {
     const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
     if (distanceAt(m1) <= distanceAt(m2)) hi = m2;
     else lo = m1;
