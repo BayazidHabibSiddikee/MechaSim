@@ -1181,6 +1181,23 @@ export function runPcbDrc(
 
   // Mounting holes are non-plated mechanical keepouts on both copper layers.
   for (const hole of layout.mountingHoles) {
+    const holeRadius = hole.drillDiaMm / 2;
+    const holeEdgeClearance = 1.5;
+    if (
+      hole.xMm - holeRadius < holeEdgeClearance ||
+      hole.yMm - holeRadius < holeEdgeClearance ||
+      hole.xMm + holeRadius > layout.config.widthMm - holeEdgeClearance ||
+      hole.yMm + holeRadius > layout.config.heightMm - holeEdgeClearance
+    ) {
+      violations.push({
+        id: `drc_hole_edge_${hole.id}`,
+        severity: 'error',
+        ruleCode: 'EDGE_DIST',
+        message: `Mounting hole ${hole.id} violates the 1.5 mm board-edge drill clearance.`,
+        xMm: hole.xMm,
+        yMm: hole.yMm,
+      });
+    }
     const keepoutRadius = hole.annularDiaMm / 2;
     for (const footprint of layout.footprints) {
       for (const pad of footprint.pads) {
@@ -1229,8 +1246,8 @@ export function runPcbDrc(
       }
     }
     for (const via of layout.vias) {
-      const gap = Math.hypot(hole.xMm - via.xMm, hole.yMm - via.yMm) -
-        keepoutRadius - via.outerDiaMm / 2;
+      const centerDistance = Math.hypot(hole.xMm - via.xMm, hole.yMm - via.yMm);
+      const gap = centerDistance - keepoutRadius - via.outerDiaMm / 2;
       if (gap < layout.config.clearanceMinMm) {
         violations.push({
           id: `drc_hole_via_${hole.id}_${via.id}`,
@@ -1241,6 +1258,65 @@ export function runPcbDrc(
           yMm: hole.yMm,
         });
       }
+      if (centerDistance < (hole.drillDiaMm + via.drillDiaMm) / 2) {
+        violations.push({
+          id: `drc_hole_via_drill_${hole.id}_${via.id}`,
+          severity: 'error',
+          ruleCode: 'DRILL_OVERLAP',
+          message: `Drill for via ${via.id} overlaps mounting hole ${hole.id}.`,
+          xMm: (hole.xMm + via.xMm) / 2,
+          yMm: (hole.yMm + via.yMm) / 2,
+        });
+      }
+    }
+  }
+
+  // Check for overlapping plated drill hits between pads and vias.
+  const drilledPads = layout.footprints.flatMap((footprint) => footprint.pads
+    .filter((pad) => pad.drillMm > 0)
+    .map((pad) => ({ ...pad, designator: footprint.designator })));
+  const addDrillOverlap = (
+    id: string, description: string,
+    a: { xMm: number; yMm: number; drillMm: number },
+    b: { xMm: number; yMm: number; drillMm: number }
+  ) => {
+    if (Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) >= (a.drillMm + b.drillMm) / 2) return;
+    violations.push({
+      id,
+      severity: 'error',
+      ruleCode: 'DRILL_OVERLAP',
+      message: description,
+      xMm: (a.xMm + b.xMm) / 2,
+      yMm: (a.yMm + b.yMm) / 2,
+    });
+  };
+  for (let i = 0; i < drilledPads.length; i++) {
+    for (let j = i + 1; j < drilledPads.length; j++) {
+      const a = drilledPads[i], b = drilledPads[j];
+      addDrillOverlap(
+        `drc_drill_pad_${a.id}_${b.id}`,
+        `Drilled pads ${a.designator}:${a.portLabel} and ${b.designator}:${b.portLabel} overlap.`,
+        a, b
+      );
+    }
+    for (const via of layout.vias) {
+      addDrillOverlap(
+        `drc_drill_pad_via_${drilledPads[i].id}_${via.id}`,
+        `Drill for via ${via.id} overlaps pad ${drilledPads[i].designator}:${drilledPads[i].portLabel}.`,
+        drilledPads[i],
+        { xMm: via.xMm, yMm: via.yMm, drillMm: via.drillDiaMm }
+      );
+    }
+  }
+  for (let i = 0; i < layout.vias.length; i++) {
+    for (let j = i + 1; j < layout.vias.length; j++) {
+      const a = layout.vias[i], b = layout.vias[j];
+      addDrillOverlap(
+        `drc_drill_via_${a.id}_${b.id}`,
+        `Drills for vias ${a.id} and ${b.id} overlap.`,
+        { xMm: a.xMm, yMm: a.yMm, drillMm: a.drillDiaMm },
+        { xMm: b.xMm, yMm: b.yMm, drillMm: b.drillDiaMm }
+      );
     }
   }
 
