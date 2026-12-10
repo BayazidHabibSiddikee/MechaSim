@@ -120,7 +120,7 @@ describe('shared PLC compiler and runtime', () => {
     };
 
     const recovered = executePlcScanCycle(
-      'TON(T1, I0.0, 0.1)\\nCTU(C1, I0.1, 2)',
+      'TON(T1, I0.0, 0.1)\nCTU(C1, I0.1, 2)',
       { 'I0.0': 24, 'I0.1': 0 },
       corrupted,
       0.01
