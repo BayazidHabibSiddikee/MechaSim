@@ -1729,6 +1729,10 @@ export function importKiCadPcb(
             ? 'oval'
             : 'circle';
 
+      const localPadRotation = pAt && pAt.length >= 4 && Number.isFinite(Number(pAt[3]))
+        ? Number(pAt[3])
+        : 0;
+      const padRotationDeg = Number((((rotDeg + localPadRotation) % 360 + 360) % 360).toFixed(2));
       pads.push({
         id: padId,
         pinNumber: pIdx + 1,
@@ -1740,6 +1744,7 @@ export function importKiCadPcb(
         widthMm: Number(w.toFixed(2)),
         heightMm: Number(h.toFixed(2)),
         drillMm: Number(drill.toFixed(2)),
+        rotationDeg: padRotationDeg,
       });
 
       if (netName) {
