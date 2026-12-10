@@ -10,9 +10,12 @@ export type PcbPackageStyle =
   | 'AXIAL-0.4'
   | 'SMD-0805'
   | 'HDR-16'
+  | 'HDR-8'
   | 'HDR-4'
   | 'TERM-2'
-  | 'RELAY-5P';
+  | 'RELAY-5P'
+  | 'RELAY-8P'
+  | 'MCU-MODULE';
 
 export interface PcbPad {
   id: string;
@@ -215,7 +218,9 @@ function classifyPackageForComponent(
       '5V', '3V3', 'VCC', 'GND', 'D2', 'D3', 'D4', 'D7', 'D8', 'D9', 'D12', 'D13', 'A0', 'A1',
       'GPIO2', 'GPIO4', 'GPIO12', 'GPIO18', 'GPIO21', 'GPIO22', 'SDA', 'SCL',
     ];
-    const ports = (catalogPorts.length >= 4 ? catalogPorts : fallbackPorts).slice(0, 16);
+    // Preserve the complete board pinout. Truncating to 16 pads silently lost
+    // power/GND and higher GPIO pins, which could make an invalid PCB appear routed.
+    const ports = catalogPorts.length >= 4 ? catalogPorts : fallbackPorts;
     const half = Math.ceil(ports.length / 2);
     const pinDefs = ports.map((lbl, idx) => {
       const col = idx < half ? -7.62 : 7.62;
@@ -231,7 +236,7 @@ function classifyPackageForComponent(
       };
     });
     return {
-      style: 'DIP-28',
+      style: 'MCU-MODULE',
       prefix: 'U',
       bodyW: 20.0,
       bodyH: Math.max(18.0, Number((half * 2.54 + 3.2).toFixed(1))),
@@ -239,12 +244,10 @@ function classifyPackageForComponent(
     };
   }
 
-  if (t === 'lcd_1602') {
-    const ports = (
-      catalogPorts.length >= 4
-        ? catalogPorts
-        : ['VSS', 'VDD', 'RS', 'EN', 'D4', 'D5', 'D6', 'D7', 'IN', 'GND']
-    ).slice(0, 8);
+  if (t === 'lcd_1602' || t === 'lcd_16x2') {
+    const ports = catalogPorts.length >= 4
+      ? catalogPorts.slice(0, 8)
+      : ['VCC', 'GND', 'RS', 'EN', 'D4', 'D5', 'D6', 'D7'];
     const pinDefs = ports.map((lbl, idx) => ({
       portLabel: lbl,
       dx: Number(((idx - (ports.length - 1) / 2) * 2.54).toFixed(2)),
@@ -255,10 +258,10 @@ function classifyPackageForComponent(
       shape: (idx === 0 ? 'rect' : 'circle') as 'rect' | 'circle',
     }));
     return {
-      style: 'HDR-16',
+      style: 'HDR-8',
       prefix: 'DS',
-      bodyW: 23.0,
-      bodyH: 12.0,
+      bodyW: Math.max(14.0, Number((ports.length * 2.54 + 2).toFixed(1))),
+      bodyH: 8.0,
       pinDefs,
     };
   }
@@ -364,6 +367,28 @@ function classifyPackageForComponent(
       prefix: t === 'voltage_regulator' || t === 'ldo_regulator' ? 'U' : 'Q',
       bodyW: 10.5,
       bodyH: 8.5,
+      pinDefs,
+    };
+  }
+
+  if (t === 'relay_module') {
+    const ports = catalogPorts.length >= 8
+      ? catalogPorts.slice(0, 8)
+      : ['VCC', 'GND', 'IN1', 'IN2', 'COM1', 'NO1', 'COM2', 'NO2'];
+    const pinDefs = ports.map((portLabel, idx) => ({
+      portLabel,
+      dx: idx < 4 ? -5.08 : 5.08,
+      dy: (((idx % 4) - 1.5) * 2.54),
+      drill: 0.9,
+      w: 1.6,
+      h: 1.6,
+      shape: (idx === 0 ? 'rect' : 'circle') as 'rect' | 'circle',
+    }));
+    return {
+      style: 'RELAY-8P',
+      prefix: 'K',
+      bodyW: 14.0,
+      bodyH: 13.0,
       pinDefs,
     };
   }
@@ -642,10 +667,9 @@ export function buildPcbLayoutFromCircuit(
   }
 
   const PORT_ALIAS_GROUPS: string[][] = [
-    ['1', 'p1', '+', 'pos', 'a', 'a1', 'in', 't1', 'l'],
-    ['2', 'p2', '-', 'neg', 'k', 'a2', 'out', 'n'],
+    ['1', 'p1'],
+    ['2', 'p2'],
     ['g', 'gnd', '0v', 'vss'],
-    ['vcc', '5v', '3v3', 'vdd', '+24v', '24v'],
   ];
 
   const unmappedPins: PcbUnmappedPin[] = [];
