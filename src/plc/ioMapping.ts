@@ -311,8 +311,8 @@ export function extractPhysicalIoDevices(
   const anyValveExplicit = components.some(
     (c) =>
       DIRECTIONAL_VALVE_TYPES.has(c.type) &&
-      (Boolean(normalizePlcBitAddress(c.properties.plc_output)) ||
-        Boolean(normalizePlcBitAddress(c.properties.plc_output_b)))
+      (Boolean(getOutputAddress(c, 'plc_output')) ||
+        Boolean(getOutputAddress(c, 'plc_output_b')))
   );
   const firstValve = components.find((c) => DIRECTIONAL_VALVE_TYPES.has(c.type));
 
@@ -396,7 +396,7 @@ export function extractPhysicalIoDevices(
       const valvePos = Number(
         st?.valvePos ?? comp.properties.valve_pos ?? (comp.properties.actuated ? 1 : 0)
       );
-      const explicitA = resolveControllerIoAddress(comp, controllerId, 'plc_output');
+      const explicitA = getOutputAddress(comp, 'plc_output');
       const autoA = !explicitA && !anyValveExplicit && firstValve?.id === comp.id ? 'Q0.0' : '';
       const domain = resolveIoDeviceDomain(comp);
 
@@ -421,7 +421,7 @@ export function extractPhysicalIoDevices(
       });
 
       if (isDualCoilValve(comp.type)) {
-        const explicitB = resolveControllerIoAddress(comp, controllerId, 'plc_output_b');
+        const explicitB = getOutputAddress(comp, 'plc_output_b');
         const autoB =
           !explicitB && !anyValveExplicit && firstValve?.id === comp.id ? 'Q0.1' : '';
 
@@ -736,9 +736,24 @@ export interface PlcOutputComponentPatch {
  */
 export function resolvePlcOutputPatches(
   components: CircuitComponent[],
-  outVoltages: Record<string, number>
+  outVoltages: Record<string, number>,
+  controllerId?: string
 ): PlcOutputComponentPatch[] {
   const patches: PlcOutputComponentPatch[] = [];
+  const mappedOutputAddresses = controllerId
+    ? new Map(
+        extractPhysicalIoDevices(components, undefined, controllerId)
+          .filter((device) => device.direction === 'DO')
+          .map((device) => [
+            `${device.compId}:${device.addressProperty}`,
+            device.effectiveAddress,
+          ])
+      )
+    : null;
+  const getOutputAddress = (comp: CircuitComponent, property: PlcIoAddressProperty) =>
+    controllerId
+      ? mappedOutputAddresses?.get(`${comp.id}:${property}`) ?? ''
+      : normalizePlcBitAddress(comp.properties[property]);
   const isHigh = (pin: string) => (pin ? (outVoltages[pin] ?? 0) >= 15 : false);
 
   // Track explicitly mapped solenoid coils so valves with matching solenoid_a/solenoid_b can follow
@@ -746,7 +761,7 @@ export function resolvePlcOutputPatches(
   const energizedSolenoidTags = new Set<string>();
   for (const comp of components) {
     if (comp.type !== 'solenoid') continue;
-    const pin = normalizePlcBitAddress(comp.properties.plc_output);
+    const pin = getOutputAddress(comp, 'plc_output');
     if (!pin) continue;
     const tag = String(comp.properties.tag ?? '').trim().toUpperCase();
     if (!tag) continue;
