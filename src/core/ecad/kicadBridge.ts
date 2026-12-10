@@ -1550,8 +1550,28 @@ export function importKiCadPcb(
     if (x > edgeMaxX) edgeMaxX = x;
     if (y > edgeMaxY) edgeMaxY = y;
   };
+  const isEdgeCuts = (node: SExprNode) => {
+    const layerNode = findSExprChild(node, 'layer');
+    return layerNode?.[1] === 'Edge.Cuts';
+  };
+  const edgeRectNodes = findAllSExprChildren(pcbRoot, 'gr_rect').filter(isEdgeCuts);
+  const edgeLineNodes = findAllSExprChildren(pcbRoot, 'gr_line').filter(isEdgeCuts);
+  const edgePolyNodes = findAllSExprChildren(pcbRoot, 'gr_poly').filter(isEdgeCuts);
+  const edgeArcNodes = findAllSExprChildren(pcbRoot, 'gr_arc').filter(isEdgeCuts);
+  const fabricationBlockers: string[] = [];
+  if (findAllSExprChildren(pcbRoot, 'zone').length > 0) {
+    fabricationBlockers.push('Imported copper zones/pours are not yet preserved in CAM output.');
+  }
+  if (
+    edgeRectNodes.length !== 1 ||
+    edgeLineNodes.length > 0 ||
+    edgePolyNodes.length > 0 ||
+    edgeArcNodes.length > 0
+  ) {
+    fabricationBlockers.push('Only a single rectangular Edge.Cuts outline is currently preserved; custom, segmented, polygonal or arc-based board outlines cannot be fabricated safely yet.');
+  }
 
-  for (const gr of [...findAllSExprChildren(pcbRoot, 'gr_rect'), ...findAllSExprChildren(pcbRoot, 'gr_line')]) {
+  for (const gr of [...edgeRectNodes, ...edgeLineNodes]) {
     const layerNode = findSExprChild(gr, 'layer');
     const layer = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : '';
     if (layer !== 'Edge.Cuts') continue;
@@ -1560,7 +1580,7 @@ export function importKiCadPcb(
     if (startNode) recordEdgePt(Number(startNode[1]), Number(startNode[2]));
     if (endNode) recordEdgePt(Number(endNode[1]), Number(endNode[2]));
   }
-  for (const poly of findAllSExprChildren(pcbRoot, 'gr_poly')) {
+  for (const poly of edgePolyNodes) {
     const layerNode = findSExprChild(poly, 'layer');
     const layer = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : '';
     if (layer !== 'Edge.Cuts') continue;
@@ -1866,6 +1886,7 @@ export function importKiCadPcb(
     traces,
     vias,
     mountingHoles,
+    fabricationBlockers,
   };
   const drc = runPcbDrc(baseLayout);
 
