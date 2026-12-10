@@ -2,7 +2,7 @@
  * Deterministic Industrial PLC Scan Engine (IEC 61131-3 inspired).
  *
  * Executes a strict 3-phase scan cycle every physics tick:
- *   1. INPUT SCAN: Sample physical voltage on I0.0..I0.7 (>15V = TRUE, <5V = FALSE, hysteresis between 5V–15V).
+ *   1. INPUT SCAN: Sample physical voltage on I0.0..I0.7 (>=15V = TRUE, <=5V = FALSE, hysteresis between 5V–15V).
  *   2. PROGRAM EXECUTION: Evaluate Ladder / Structured Text rungs, TON/TOF timers, and CTU counters top-to-bottom.
  *   3. OUTPUT WRITE: Latch Q0.0..Q0.7 coils to drive 24V onto physical PLC output terminals.
  */
@@ -260,13 +260,14 @@ export function createEmptyPlcMemory(
 
 /**
  * Sample physical voltage at a 24V industrial digital input with IEC 61131-2 Type 1 hysteresis:
- *   V > 15V  => TRUE
- *   V < 5V   => FALSE
+ *   V >= 15V => TRUE
+ *   V <= 5V  => FALSE
  *   5V..15V  => hold previous state
  */
 export function samplePlcInputVoltage(voltage: number, prev: boolean): boolean {
-  if (voltage > 15) return true;
-  if (voltage < 5) return false;
+  const safeVoltage = Number.isFinite(voltage) ? voltage : 0;
+  if (safeVoltage >= 15) return true;
+  if (safeVoltage <= 5) return false;
   return prev;
 }
 
@@ -398,10 +399,11 @@ export function executePlcScanCycle(
     return safeMemory;
   }
 
-  // Reject invalid elapsed time and never allow timers to run backwards.
-  const elapsedSeconds = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+  // Reject invalid elapsed time, cap long scheduler stalls, and never allow
+  // timers to run backwards. One second is the maximum accepted simulation step.
+  const elapsedSeconds = Number.isFinite(dt) ? Math.min(Math.max(0, dt), 1) : 0;
 
-  // Step 1: Sample physical input ports (>15V = 1, <5V = 0)
+  // Step 1: Sample physical input ports (>=15V = 1, <=5V = 0)
   for (const port of inputPorts) {
     const v = inputVoltages[port] ?? 0;
     mem.inputs[port] = samplePlcInputVoltage(v, Boolean(mem.inputs[port]));
