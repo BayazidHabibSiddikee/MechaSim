@@ -1139,8 +1139,6 @@ export function runPcbDrc(
     }
   }
 
-  const errorCount = violations.filter((v) => v.severity === 'error').length;
-  const warningCount = violations.filter((v) => v.severity === 'warning').length;
   const totalNetCount = layout.nets.length;
   const routedNetCount = layout.nets.filter((net) => isPcbNetFullyRouted(net, layout)).length;
 
@@ -1158,6 +1156,9 @@ export function runPcbDrc(
       yMm: firstPad?.yMm ?? layout.config.heightMm / 2,
     });
   }
+
+  const errorCount = violations.filter((v) => v.severity === 'error').length;
+  const warningCount = violations.filter((v) => v.severity === 'warning').length;
 
   const routedCompletionPct =
     totalNetCount === 0 ? 100 : Number(((routedNetCount / totalNetCount) * 100).toFixed(1));
