@@ -32,7 +32,7 @@ export function isOutputNodeKind(kind: LadderNode['kind']): boolean {
  */
 export function lintPLCProgram(program: PLCProgram): LintWarning[] {
   const warnings: LintWarning[] = [];
-  const coilWrites = new Map<BitAddress, { rungId: string; nodeId: string }[]>();
+  const bitWrites = new Map<string, { rungId: string; nodeId: string; kind: 'COIL' | 'SET' | 'RESET' }[]>();
   const timerDefs = new Map<BitAddress, { rungId: string; nodeId: string }[]>();
   const counterDefs = new Map<BitAddress, { rungId: string; nodeId: string }[]>();
 
@@ -54,11 +54,10 @@ export function lintPLCProgram(program: PLCProgram): LintWarning[] {
           message: `Invalid output address "${node.address || '(empty)'}" — use Q0.x or M0.x.`,
         });
       }
-      if (node.kind === 'COIL') {
-        const list = coilWrites.get(node.address) ?? [];
-        list.push({ rungId, nodeId: node.id });
-        coilWrites.set(node.address, list);
-      }
+      const address = node.address.trim().toUpperCase();
+      const list = bitWrites.get(address) ?? [];
+      list.push({ rungId, nodeId: node.id, kind: node.kind });
+      bitWrites.set(address, list);
     } else if (node.kind === 'NO' || node.kind === 'NC' || node.kind === 'R_TRIG' || node.kind === 'F_TRIG') {
       if (!VALID_BIT_ADDR_RE.test(node.address.trim())) {
         warnings.push({
@@ -77,9 +76,10 @@ export function lintPLCProgram(program: PLCProgram): LintWarning[] {
           message: `Invalid timer address "${node.address || '(empty)'}" — use T1, T2, ...`,
         });
       } else {
-        const list = timerDefs.get(node.address) ?? [];
+        const address = node.address.trim().toUpperCase();
+        const list = timerDefs.get(address) ?? [];
         list.push({ rungId, nodeId: node.id });
-        timerDefs.set(node.address, list);
+        timerDefs.set(address, list);
       }
     } else if (node.kind === 'CTU' || node.kind === 'CTU_RESET') {
       if (!VALID_COUNTER_ADDR_RE.test(node.address.trim())) {
@@ -90,9 +90,10 @@ export function lintPLCProgram(program: PLCProgram): LintWarning[] {
           message: `Invalid counter address "${node.address || '(empty)'}" — use C1, C2, ...`,
         });
       } else if (node.kind === 'CTU') {
-        const list = counterDefs.get(node.address) ?? [];
+        const address = node.address.trim().toUpperCase();
+        const list = counterDefs.get(address) ?? [];
         list.push({ rungId, nodeId: node.id });
-        counterDefs.set(node.address, list);
+        counterDefs.set(address, list);
       }
     }
 
@@ -118,14 +119,19 @@ export function lintPLCProgram(program: PLCProgram): LintWarning[] {
 
   program.rungs.forEach((r) => walk(r.root, r.id));
 
-  for (const [address, hits] of coilWrites.entries()) {
-    if (hits.length > 1) {
+  for (const [address, hits] of bitWrites.entries()) {
+    const kinds = new Set(hits.map((hit) => hit.kind));
+    if (hits.length > 1 && kinds.has('COIL')) {
+      const mixedWriters = kinds.size > 1;
+      const message = mixedWriters
+        ? `Mixed output writers on ${address} (${[...kinds].join(', ')}): scan-order arbitration applies; COIL writes on every scan, while SET/RESET write only when energized. Prefer one output-writing strategy.`
+        : `Double-coil conflict on ${address}: last executed coil wins in rung/tree order. Combine conditions into one coil.`;
       hits.forEach((h) =>
         warnings.push({
           rungId: h.rungId,
           nodeId: h.nodeId,
           severity: 'warning',
-          message: `Double-coil conflict on ${address}: last rung overwrites earlier rungs. Use SET/RESET or OR logic.`,
+          message,
         })
       );
     }

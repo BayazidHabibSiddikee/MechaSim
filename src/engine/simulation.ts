@@ -915,14 +915,43 @@ export class FluidSimEngine {
       }
 
       st.actuated = st.valvePos !== 0;
+
+      // An unwired physical PLC output may directly map to a field valve.
+      // Wired outputs never set this overlay; their solenoid/electrical path above wins.
+      if (typeof st.plcMappedValvePos === 'number') {
+        st.valvePos = st.plcMappedValvePos;
+        st.actuated = st.valvePos !== 0;
+        if (isLatchedValve) this.bistableValveLatch[c.id] = st.valvePos;
+      }
     }
+
+    // Apply logical PLC run commands to the hydraulic solver's input model.
+    // This is only set for a mapped, unwired output; wired output terminals
+    // continue through the actual electrical network.
+    const hasMappedSourceRunCommands = components.some(
+      (component) => typeof this.states[component.id]?.plcMappedRunning === 'boolean'
+    );
+    const hydraulicComponents = hasMappedSourceRunCommands
+      ? components.map((component) => {
+          const mappedRunning = this.states[component.id]?.plcMappedRunning;
+          return typeof mappedRunning === 'boolean'
+            ? {
+                ...component,
+                properties: { ...component.properties, running: mappedRunning },
+              }
+            : component;
+        })
+      : components;
+    const hydraulicCompMap = hasMappedSourceRunCommands
+      ? new Map(hydraulicComponents.map((component) => [component.id, component]))
+      : compMap;
 
     // 3. Solve coupled hydraulic/pneumatic network (pressure propagation, flow conservation & actuators)
     const fluidConnStates = solveHydraulicSystem(
       this.fluidCtx,
-      components,
+      hydraulicComponents,
       healthyConnections,
-      compMap,
+      hydraulicCompMap,
       this.states,
       this.dt,
       this.mode,

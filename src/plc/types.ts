@@ -14,7 +14,7 @@ export type LadderNode =
   | { id: string; kind: 'RESET'; address: BitAddress }
   | { id: string; kind: 'TON'; address: TimerAddress; presetMs: number }
   | { id: string; kind: 'TOF'; address: TimerAddress; presetMs: number }
-  | { id: string; kind: 'CTU'; address: CounterAddress; preset: number }
+  | { id: string; kind: 'CTU'; address: CounterAddress; preset: number; resetExpression?: string }
   | { id: string; kind: 'CTU_RESET'; address: CounterAddress }
   | { id: string; kind: 'R_TRIG'; address: BitAddress }
   | { id: string; kind: 'F_TRIG'; address: BitAddress };
@@ -22,6 +22,8 @@ export type LadderNode =
 export interface PLCRung {
   id: string;
   comment?: string;
+  /** Optional source-language rung condition, compiled into the shared scan runtime. */
+  condition?: string;
   root: LadderNode;
 }
 
@@ -58,6 +60,8 @@ export interface ScanTelemetry {
   lastScanMs: number;
   running: boolean;
   nodePower: Record<string, { in: boolean; out: boolean }>;
+  /** Present when a scan is rejected or aborted; outputs are forced low. */
+  error?: string;
 }
 
 export interface PLCTemplate {

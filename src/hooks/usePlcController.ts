@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PLCEngine } from '../plc/PLCEngine';
 import { PLC_TEMPLATES, lintPLCProgram } from '../plc/editorUtils';
-import { resolveEffectivePlcInputs, resolvePlcOutputPatches } from '../plc/ioMapping';
+import { dispatchPlcOutputImage, resolveEffectivePlcInputs } from '../plc/ioMapping';
 import {
   MAX_TIMING_SAMPLES,
   PlcTimingSample,
@@ -17,6 +17,8 @@ export interface UsePlcControllerOptions {
   onDriveValve?: (compId: string, valvePos: number, actuated: boolean) => void;
   onDriveComponent?: (compId: string, patch: Record<string, number | string | boolean>) => void;
   onStatus?: (msg: string) => void;
+  /** Disable the standalone scan loop when a physical PLC owns execution. */
+  scanEnabled?: boolean;
 }
 
 export function usePlcController({
@@ -26,6 +28,7 @@ export function usePlcController({
   onDriveValve,
   onDriveComponent,
   onStatus,
+  scanEnabled = true,
 }: UsePlcControllerOptions) {
   const engineRef = useRef<PLCEngine | null>(null);
   if (!engineRef.current) {
@@ -43,6 +46,8 @@ export function usePlcController({
   const [timingRecording, setTimingRecording] = useState(true);
   const timeMsRef = useRef(0);
   const lastScanAtRef = useRef<number | null>(null);
+  const scanEnabledRef = useRef(scanEnabled);
+  scanEnabledRef.current = scanEnabled;
 
   const refs = useRef({
     components,
@@ -65,6 +70,18 @@ export function usePlcController({
 
   const warnings = useMemo(() => lintPLCProgram(program), [program]);
 
+  const publishPlantOutputs = useCallback((outVoltages: Record<string, number>) => {
+    const {
+      components: comps,
+      onDriveValve: driveValve,
+      onDriveComponent: driveComp,
+    } = refs.current;
+    dispatchPlcOutputImage(comps, outVoltages, {
+      onDriveValve: driveValve,
+      onDriveComponent: driveComp,
+    });
+  }, []);
+
   const executeScan = useCallback((dtMs: number, recordIfStopped = false) => {
     const engine = engineRef.current!;
     const {
@@ -72,8 +89,6 @@ export function usePlcController({
       simSnapshot: snap,
       program: prog,
       timingRecording: recording,
-      onDriveValve: driveValve,
-      onDriveComponent: driveComp,
     } = refs.current;
 
     // Sample physical plant sensors, switches, and explicit plc_input pins
@@ -110,28 +125,19 @@ export function usePlcController({
     // A STOP scan must propagate the zeroed output image to linked plant
     // components too; otherwise the PLC LEDs go dark while valves/pumps retain
     // their previous actuated state in the physical simulation.
-    if ((engine.running || recordIfStopped) && (driveComp || driveValve)) {
-      const patches = resolvePlcOutputPatches(comps, outV);
-      for (const item of patches) {
-        if (driveComp) {
-          driveComp(item.compId, item.patch);
-        } else if (driveValve && 'valve_pos' in item.patch) {
-          driveValve(
-            item.compId,
-            Number(item.patch.valve_pos ?? 0),
-            Boolean(item.patch.actuated)
-          );
-        }
-      }
+    if (engine.running || recordIfStopped) {
+      publishPlantOutputs(outV);
     }
-  }, []);
+  }, [publishPlantOutputs]);
 
   // Periodic PLC scan loop when PLC is in RUN mode
   useEffect(() => {
-    if (!plcRunning) return;
+    if (!plcRunning || !scanEnabled) return;
     const intervalMs = 50;
     lastScanAtRef.current = window.performance.now();
     const id = window.setInterval(() => {
+      // A target change invalidates a pending interval callback immediately.
+      if (!scanEnabledRef.current) return;
       const now = window.performance.now();
       const previous = lastScanAtRef.current ?? now - intervalMs;
       lastScanAtRef.current = now;
@@ -144,9 +150,13 @@ export function usePlcController({
       window.clearInterval(id);
       lastScanAtRef.current = null;
     };
-  }, [plcRunning, executeScan]);
+  }, [plcRunning, executeScan, scanEnabled]);
 
   const startPlc = useCallback(() => {
+    if (!scanEnabled) {
+      refs.current.onStatus?.('Standalone PLC scan is disabled while a schematic PLC is selected');
+      return;
+    }
     const engine = engineRef.current!;
     if (!engine.running) {
       engine.start();
@@ -155,17 +165,17 @@ export function usePlcController({
     setPlcRunning(true);
     executeScan(10);
     refs.current.onStatus?.('PLC switched to RUN — Ladder Logic scanning live');
-  }, [executeScan]);
+  }, [executeScan, scanEnabled]);
 
   const stopPlc = useCallback(() => {
     const engine = engineRef.current!;
-    if (engine.running) {
-      engine.stop();
-      lastScanAtRef.current = null;
-      setPlcRunning(false);
-      executeScan(10, true);
-      refs.current.onStatus?.('PLC switched to STOP (all outputs fail-safe 0V)');
-    }
+    // STOP is also required after a single-step scan, where the engine is
+    // paused but its last output image may still be driving the plant.
+    engine.stop();
+    lastScanAtRef.current = null;
+    setPlcRunning(false);
+    executeScan(10, true);
+    refs.current.onStatus?.('PLC switched to STOP (all outputs fail-safe 0V)');
   }, [executeScan]);
 
   const togglePlcRun = useCallback(() => {
@@ -178,6 +188,10 @@ export function usePlcController({
   }, [startPlc, stopPlc]);
 
   const singleScan = useCallback(() => {
+    if (!scanEnabled) {
+      refs.current.onStatus?.('Single-step the selected schematic PLC through the circuit simulator');
+      return;
+    }
     const engine = engineRef.current!;
     const wasRunning = engine.running;
     if (!wasRunning) engine.start();
@@ -190,7 +204,7 @@ export function usePlcController({
       setPlcRunning(false);
     }
     refs.current.onStatus?.(`Executed 1 PLC scan cycle (50ms) — Scan #${engine.lastTelemetry.scanCount}`);
-  }, [executeScan]);
+  }, [executeScan, scanEnabled]);
 
   const clearTimingHistory = useCallback(() => {
     timeMsRef.current = 0;
@@ -204,8 +218,14 @@ export function usePlcController({
     setMemory(engine.snapshotMemory());
     setTelemetry({ ...engine.lastTelemetry });
     setTimingHistory([]);
+    // Reset clears the output memory immediately. Publish that zero image now;
+    // a controller that remains in RUN may re-energize outputs on its next scan.
+    const resetOutputs = Object.fromEntries(
+      Object.keys(engine.memory.Q).map((address) => [address, 0])
+    );
+    publishPlantOutputs(resetOutputs);
     refs.current.onStatus?.('Reset PLC memory (I/Q/M/T/C)');
-  }, []);
+  }, [publishPlantOutputs]);
 
   const setForce = useCallback(
     (address: string, mode: ForceValue) => {
@@ -251,8 +271,12 @@ export function usePlcController({
     setMemory(engineRef.current!.snapshotMemory());
     setTelemetry({ ...engineRef.current!.lastTelemetry });
     setTimingHistory([]);
+    const resetOutputs = Object.fromEntries(
+      Object.keys(engineRef.current!.memory.Q).map((address) => [address, 0])
+    );
+    publishPlantOutputs(resetOutputs);
     refs.current.onStatus?.(`Loaded PLC template: ${tpl.title}`);
-  }, []);
+  }, [publishPlantOutputs]);
 
   return {
     program,

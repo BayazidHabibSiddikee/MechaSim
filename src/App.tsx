@@ -116,10 +116,18 @@ import { useCircuitValidation } from './hooks/useCircuitValidation';
 import { useViewport } from './hooks/useViewport';
 import { useProjectFilesystem } from './hooks/useProjectFilesystem';
 import { usePlcController } from './hooks/usePlcController';
-import { createEmptyRung, findNodeInTree } from './plc/editorUtils';
+import { createEmptyRung, findNodeInTree, PLC_TEMPLATES } from './plc/editorUtils';
+import {
+  compileSchematicPlcProgram,
+  isSchematicPlcComponent,
+  schematicPlcMemory,
+  schematicPlcTelemetry,
+  VIRTUAL_PLC_TARGET_ID,
+} from './plc/controllerBinding';
 import {
   BuildPlcDeploymentOptions,
   buildPlcDeploymentFor2D,
+  compileLadderProgramToPlcCode,
   createBlankPlcProgram,
 } from './plc/buildPlc';
 import { SymbolLibraryPanel, SensorTemplateOverride } from './components/SymbolLibraryPanel';
@@ -641,6 +649,7 @@ Ohm's Law:
   }, [components, connections, simMode, fs.syncActiveCircuit]);
 
   // 6. IEC 61131-3 PLC Ladder Controller coupled to live 2D/3D simulation
+  const [activePlcTargetId, setActivePlcTargetId] = useState(VIRTUAL_PLC_TARGET_ID);
   const plc = usePlcController({
     components,
     simSnapshot: sim.simSnapshot,
@@ -650,8 +659,195 @@ Ohm's Law:
     },
     onDriveComponent: history.updateProperties,
     onStatus: setStatusMsg,
+    scanEnabled: activePlcTargetId === VIRTUAL_PLC_TARGET_ID,
   });
   plcMemoryRef.current = plc.memory;
+
+  // The workspace has one virtual controller by default, but can bind its editor
+  // to a physical PLC component already placed in the electrical schematic.
+  const [virtualPlcProgram, setVirtualPlcProgram] = useState<PLCProgram>(() => plc.program);
+  const physicalProgramSyncRef = useRef<{ id: string; source: string } | null>(null);
+  const schematicPlcTargets = useMemo(
+    () =>
+      components
+        .filter(isSchematicPlcComponent)
+        .map((component) => ({
+          id: component.id,
+          name: component.name,
+          modelLabel: component.type === 'plc_16i16o' ? '16 DI / 16 DO' : '8 DI / 8 DO',
+        })),
+    [components]
+  );
+  const activeSchematicPlc = useMemo(
+    () =>
+      activePlcTargetId === VIRTUAL_PLC_TARGET_ID
+        ? null
+        : components.find(
+            (component) =>
+              component.id === activePlcTargetId && isSchematicPlcComponent(component)
+          ) ?? null,
+    [activePlcTargetId, components]
+  );
+  const isSchematicPlcTarget = activeSchematicPlc !== null;
+
+  const handleSelectPlcTarget = useCallback(
+    (targetId: string) => {
+      if (targetId !== VIRTUAL_PLC_TARGET_ID) {
+        const targetExists = components.some(
+          (component) =>
+            component.id === targetId && isSchematicPlcComponent(component)
+        );
+        if (!targetExists) {
+          setStatusMsg('Selected PLC is no longer available in the schematic');
+          return;
+        }
+      }
+
+      // Only the virtual controller can have a live workspace scan or latched
+      // outputs to clear. Physical-to-physical selection must not inject a
+      // virtual zero-output image into the schematic plant.
+      if (activePlcTargetId === VIRTUAL_PLC_TARGET_ID) plc.stopPlc();
+      if (targetId === VIRTUAL_PLC_TARGET_ID) {
+        setActivePlcTargetId(VIRTUAL_PLC_TARGET_ID);
+        plc.setProgram(virtualPlcProgram);
+        setPlcSelectedNodeId(
+          virtualPlcProgram.rungs[0]
+            ? findFirstLeafNodeId(virtualPlcProgram.rungs[0].root)
+            : null
+        );
+        setStatusMsg('Bound PLC workspace to the default virtual PLC');
+        return;
+      }
+
+      const target = components.find(
+        (component) =>
+          component.id === targetId && isSchematicPlcComponent(component)
+      );
+      if (!target) return;
+
+      const source = String(target.properties.program ?? '');
+      const compiled = compileSchematicPlcProgram(target);
+      physicalProgramSyncRef.current = { id: target.id, source };
+      setActivePlcTargetId(target.id);
+      plc.setProgram(compiled.program);
+      setPlcSelectedNodeId(
+        compiled.program.rungs[0]
+          ? findFirstLeafNodeId(compiled.program.rungs[0].root)
+          : null
+      );
+      setPlcActiveTab('ladder');
+      if (compiled.diagnostics.length > 0) {
+        setStatusMsg(
+          `Bound ${target.name}; ${compiled.diagnostics.length} PLC source diagnostic(s) need attention`
+        );
+      } else {
+        setStatusMsg(`Bound PLC workspace to schematic device: ${target.name}`);
+      }
+    },
+    [activePlcTargetId, components, plc, virtualPlcProgram]
+  );
+
+  // Keep the ladder workspace synchronized if a physical PLC program is edited
+  // from its schematic drawer or another project surface.
+  useEffect(() => {
+    if (!activeSchematicPlc) return;
+    const source = String(activeSchematicPlc.properties.program ?? '');
+    if (
+      physicalProgramSyncRef.current?.id === activeSchematicPlc.id &&
+      physicalProgramSyncRef.current.source === source
+    ) {
+      return;
+    }
+    const compiled = compileSchematicPlcProgram(activeSchematicPlc);
+    physicalProgramSyncRef.current = { id: activeSchematicPlc.id, source };
+    plc.setProgram(compiled.program);
+    setPlcSelectedNodeId(
+      compiled.program.rungs[0]
+        ? findFirstLeafNodeId(compiled.program.rungs[0].root)
+        : null
+    );
+    if (compiled.diagnostics.length > 0) {
+      setStatusMsg(
+        `PLC ${activeSchematicPlc.name}: ${compiled.diagnostics.length} source diagnostic(s)`
+      );
+    }
+  }, [activeSchematicPlc, plc.setProgram]);
+
+  // If the selected hardware PLC is deleted, safely return to the virtual PLC.
+  useEffect(() => {
+    if (
+      activePlcTargetId !== VIRTUAL_PLC_TARGET_ID &&
+      !components.some(
+        (component) =>
+          component.id === activePlcTargetId && isSchematicPlcComponent(component)
+      )
+    ) {
+      setActivePlcTargetId(VIRTUAL_PLC_TARGET_ID);
+      plc.setProgram(virtualPlcProgram);
+      setPlcSelectedNodeId(
+        virtualPlcProgram.rungs[0]
+          ? findFirstLeafNodeId(virtualPlcProgram.rungs[0].root)
+          : null
+      );
+    }
+  }, [activePlcTargetId, components, plc.setProgram, virtualPlcProgram]);
+
+  const activeSchematicPlcState = activeSchematicPlc
+    ? sim.simSnapshot?.componentStates[activeSchematicPlc.id]
+    : undefined;
+  const plcWorkspaceMemory = useMemo(
+    () =>
+      isSchematicPlcTarget
+        ? schematicPlcMemory(activeSchematicPlcState)
+        : plc.memory,
+    [isSchematicPlcTarget, activeSchematicPlcState, plc.memory]
+  );
+  const plcWorkspaceTelemetry = useMemo(
+    () =>
+      isSchematicPlcTarget
+        ? schematicPlcTelemetry(activeSchematicPlcState, sim.simRunning)
+        : plc.telemetry,
+    [isSchematicPlcTarget, activeSchematicPlcState, sim.simRunning, plc.telemetry]
+  );
+  // Displacement-step history and the PLC console should observe the same selected target.
+  plcMemoryRef.current = plcWorkspaceMemory;
+
+  const handleChangePlcProgram = useCallback(
+    (nextProgram: PLCProgram) => {
+      plc.setProgram(nextProgram);
+      if (activeSchematicPlc) {
+        const source = compileLadderProgramToPlcCode(nextProgram);
+        physicalProgramSyncRef.current = { id: activeSchematicPlc.id, source };
+        history.updateProperties(activeSchematicPlc.id, { program: source });
+      } else {
+        setVirtualPlcProgram(nextProgram);
+      }
+    },
+    [activeSchematicPlc, history, plc.setProgram]
+  );
+
+  const handleLoadPlcTemplate = useCallback(
+    (templateId: string) => {
+      const template = PLC_TEMPLATES.find((candidate) => candidate.id === templateId);
+      if (!template) return;
+      if (!activeSchematicPlc) {
+        plc.loadTemplate(templateId);
+        setVirtualPlcProgram(template.program);
+        return;
+      }
+      const source = compileLadderProgramToPlcCode(template.program);
+      physicalProgramSyncRef.current = { id: activeSchematicPlc.id, source };
+      history.updateProperties(activeSchematicPlc.id, { program: source });
+      plc.setProgram(template.program);
+      setPlcSelectedNodeId(
+        template.program.rungs[0]
+          ? findFirstLeafNodeId(template.program.rungs[0].root)
+          : null
+      );
+      setStatusMsg(`Loaded ${template.title} onto ${activeSchematicPlc.name}`);
+    },
+    [activeSchematicPlc, history, plc]
+  );
 
   const [plcActiveTab, setPlcActiveTab] = useState<PlcSubTab>('ladder');
   const [plcSelectedNodeId, setPlcSelectedNodeId] = useState<string | null>(null);
@@ -660,6 +856,8 @@ Ohm's Law:
   loadPlcFromFsRef.current = (program: PLCProgram) => {
     skipNextPlcSyncRef.current = true;
     plc.resetPlc();
+    setActivePlcTargetId(VIRTUAL_PLC_TARGET_ID);
+    setVirtualPlcProgram(program);
     plc.setProgram(program);
     setPlcSelectedNodeId(program.rungs[0] ? findFirstLeafNodeId(program.rungs[0].root) : null);
     setPlcActiveTab('ladder');
@@ -669,13 +867,15 @@ Ohm's Law:
   useEffect(() => {
     if (prevPlcProgramRef.current !== plc.program) {
       prevPlcProgramRef.current = plc.program;
+      if (activeSchematicPlc) return;
+      setVirtualPlcProgram(plc.program);
       if (skipNextPlcSyncRef.current) {
         skipNextPlcSyncRef.current = false;
         return;
       }
       fs.syncActivePlc(plc.program, true);
     }
-  }, [plc.program, fs.syncActivePlc]);
+  }, [plc.program, fs.syncActivePlc, activeSchematicPlc?.id]);
 
   const plcSelectedNodeLabel = useMemo(() => {
     if (!plcSelectedNodeId) return null;
@@ -732,10 +932,15 @@ Ohm's Law:
     soundFX.place();
   }, [fs]);
 
-  const isTopBarRunning = viewMode === 'plc' ? plc.plcRunning : sim.simRunning;
+  const isTopBarRunning =
+    viewMode === 'plc'
+      ? isSchematicPlcTarget
+        ? sim.simRunning
+        : plc.plcRunning
+      : sim.simRunning;
 
   const handleTopBarToggleRun = useCallback(() => {
-    if (viewMode === 'plc') {
+    if (viewMode === 'plc' && !isSchematicPlcTarget) {
       if (plc.plcRunning) {
         plc.stopPlc();
         if (sim.simRunning) sim.toggleSim();
@@ -743,17 +948,21 @@ Ohm's Law:
         plc.startPlc();
         if (!sim.simRunning) sim.toggleSim();
       }
-    } else {
-      sim.toggleSim();
+      return;
     }
-  }, [viewMode, sim, plc]);
+    // A selected schematic PLC is executed by the circuit solver only.
+    // Never start the standalone PLCEngine for the same physical controller.
+    sim.toggleSim();
+  }, [viewMode, isSchematicPlcTarget, sim, plc]);
 
   const handleTopBarReset = useCallback(() => {
     sim.resetSim();
-    if (viewMode === 'plc' || plc.plcRunning) {
+    if (viewMode === 'plc' && !isSchematicPlcTarget) {
+      plc.resetPlc();
+    } else if (viewMode !== 'plc' && plc.plcRunning) {
       plc.resetPlc();
     }
-  }, [viewMode, sim, plc]);
+  }, [viewMode, isSchematicPlcTarget, sim, plc]);
 
   useEffect(() => {
     soundFX.enabled = soundEnabled;
@@ -1534,6 +1743,14 @@ Ohm's Law:
 
   const handleSwitchViewMode = useCallback(
     (targetMode: Exclude<WorkspaceViewMode, 'hardware'>) => {
+      if (targetMode === 'plc') {
+        const currentSelected = presentRef.current.components.find(
+          (component) => component.id === selectedCompId
+        );
+        if (currentSelected && isSchematicPlcComponent(currentSelected)) {
+          handleSelectPlcTarget(currentSelected.id);
+        }
+      }
       if (viewMode === 'hardware') {
         const restored = restoreWorkspaceContextFromHardware(
           {
@@ -1565,6 +1782,9 @@ Ohm's Law:
     },
     [
       viewMode,
+      presentRef,
+      selectedCompId,
+      handleSelectPlcTarget,
       settings.leftPanelOpen,
       settings.rightPanelOpen,
       leftTab,
@@ -2914,11 +3134,15 @@ Ohm's Law:
             {viewMode === 'plc' ? (
             <LadderEditor
               program={plc.program}
-              memory={plc.memory}
-              telemetry={plc.telemetry}
+              memory={plcWorkspaceMemory}
+              telemetry={plcWorkspaceTelemetry}
               warnings={plc.warnings}
-              forces={plc.forces}
-              plcRunning={plc.plcRunning}
+              forces={isSchematicPlcTarget ? {} : plc.forces}
+              plcRunning={isSchematicPlcTarget ? sim.simRunning : plc.plcRunning}
+              plcTargets={schematicPlcTargets}
+              activePlcTargetId={activePlcTargetId}
+              onSelectPlcTarget={handleSelectPlcTarget}
+              physicalPlcTarget={isSchematicPlcTarget}
               components={components}
               simSnapshot={sim.simSnapshot}
               timingHistory={plc.timingHistory}
@@ -2929,12 +3153,16 @@ Ohm's Law:
               onSelectedNodeIdChange={setPlcSelectedNodeId}
               watchConsoleOpen={plcWatchOpen}
               onToggleWatchConsole={() => setPlcWatchOpen((v) => !v)}
-              onChangeProgram={plc.setProgram}
+              onChangeProgram={handleChangePlcProgram}
               onTogglePlcRun={handleTopBarToggleRun}
-              onSingleScan={plc.singleScan}
+              onSingleScan={isSchematicPlcTarget ? sim.stepSim : plc.singleScan}
               onResetPlc={handleTopBarReset}
-              onSetForce={plc.setForce}
-              onLoadTemplate={plc.loadTemplate}
+              onSetForce={
+                isSchematicPlcTarget
+                  ? () => setStatusMsg('Force overrides are currently available on the virtual PLC only')
+                  : plc.setForce
+              }
+              onLoadTemplate={handleLoadPlcTemplate}
               onSetTimingRecording={plc.setTimingRecording}
               onClearTimingHistory={plc.clearTimingHistory}
               onUpdateComponentProperties={history.updateProperties}

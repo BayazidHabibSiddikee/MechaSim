@@ -87,6 +87,10 @@ export interface LadderEditorProps {
   onBuildDeployTo2D?: (
     options: Omit<BuildPlcDeploymentOptions, 'existingComponents' | 'existingConnections'>
   ) => void;
+  plcTargets?: Array<{ id: string; name: string; modelLabel: string }>;
+  activePlcTargetId?: string;
+  onSelectPlcTarget?: (targetId: string) => void;
+  physicalPlcTarget?: boolean;
 }
 
 type LeafNode = Exclude<LadderNode, { kind: 'SERIES' | 'PARALLEL' }>;
@@ -896,6 +900,10 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
   onUpdateComponentProperties,
   onSelectCircuitComponent,
   onBuildDeployTo2D,
+  plcTargets = [],
+  activePlcTargetId = 'virtual',
+  onSelectPlcTarget,
+  physicalPlcTarget = false,
 }) => {
   const [internalTab, setInternalTab] = useState<PlcSubTab>('ladder');
   const [internalSelectedNodeId, setInternalSelectedNodeId] = useState<string | null>(null);
@@ -1126,8 +1134,31 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
     <div className="flex-1 flex flex-col min-h-0 bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden select-none">
       {/* Unified Single-Row PLC Header: Sub-View Switcher + Context Actions (uses top bar Run/Reset) */}
       <div className="h-11 px-3.5 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 shrink-0">
-        {/* Left: Clean Segmented PLC Mode Tabs */}
-        <div className="flex items-center p-0.5 bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded-md shrink-0">
+        {/* Controller selector + clean segmented PLC mode tabs */}
+        <div className="flex items-center gap-2 min-w-0">
+          <label className="flex items-center gap-1.5 min-w-0">
+            <span className="hidden xl:inline text-[10px] uppercase tracking-wide text-[var(--fs-text-4)] whitespace-nowrap">Controller</span>
+            <select
+              aria-label="PLC controller target"
+              data-testid="plc-controller-target"
+              value={activePlcTargetId}
+              onChange={(event) => onSelectPlcTarget?.(event.target.value)}
+              className="h-8 max-w-[190px] px-2 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] text-[11px] font-medium text-[var(--fs-text-1)] outline-none focus:border-[var(--fs-accent)]"
+            >
+              <option value="virtual">Virtual PLC · Default</option>
+              {plcTargets.map((target) => (
+                <option key={target.id} value={target.id}>
+                  {target.name} · {target.modelLabel}
+                </option>
+              ))}
+            </select>
+          </label>
+          {physicalPlcTarget && (
+            <span className="hidden lg:inline-flex items-center px-1.5 py-1 rounded border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[9px] font-semibold tracking-wide text-[var(--fs-accent-text)] whitespace-nowrap">
+              SCHEMATIC PLC
+            </span>
+          )}
+          <div className="flex items-center p-0.5 bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded-md shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('ladder')}
@@ -1189,6 +1220,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
               </span>
             )}
           </button>
+          </div>
         </div>
 
         {/* Right: Build to 2D & Ladder Canvas Controls */}
@@ -1250,6 +1282,19 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
         </div>
       </div>
 
+      {telemetry.error && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 px-3 py-2 border-b border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)] text-xs shrink-0"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1">
+            <div className="font-semibold">PLC scan rejected — outputs forced low</div>
+            <div className="font-mono break-words opacity-90">{telemetry.error}</div>
+          </div>
+        </div>
+      )}
+
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
 
       {activeTab === 'io_mapping' ? (
@@ -1259,6 +1304,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
           forces={forces}
           components={components}
           simSnapshot={simSnapshot}
+          controllerId={physicalPlcTarget ? activePlcTargetId : undefined}
           onChangeProgram={onChangeProgram}
           onSetForce={onSetForce}
           onUpdateComponentProperties={onUpdateComponentProperties}

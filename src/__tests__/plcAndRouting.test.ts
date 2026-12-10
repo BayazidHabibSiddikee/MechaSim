@@ -20,6 +20,7 @@ import { buildDisplacementStepPoint } from '../hooks/useSimulationLifecycle';
 import { rebuildConnections } from '../hooks/useHistoryManager';
 import { validateCircuitData } from '../core/validation/circuitSchema';
 import { PLCMemory } from '../plc/types';
+import { dispatchPlcOutputImage } from '../plc/ioMapping';
 
 describe('Grid snapping & obstacle-avoiding orthogonal schematic router', () => {
   it('snaps coordinates cleanly to 10px, 20px, and 40px grids and respects disabled snap', () => {
@@ -374,5 +375,108 @@ describe('Deterministic 3-phase PLC Scan Engine', () => {
     expect(pt['ladder_I0.0']).toBe(1);
     expect(pt['ladder_Q0.0']).toBe(1);
     expect(pt['ladder_Q0.1']).toBe(0);
+  });
+});
+
+
+describe('PLC output propagation to physical plant components', () => {
+  it('de-energizes a three-position valve, electrical actuator, and pump from a zero output image', () => {
+    const components: CircuitComponent[] = [
+      {
+        id: 'main-valve',
+        type: 'valve_4_3',
+        name: 'Main directional valve',
+        x: 0,
+        y: 0,
+        width: 100,
+        height: 50,
+        rotation: 0,
+        properties: {
+          plc_output: 'Q0.0',
+          plc_output_b: 'Q0.1',
+          valve_pos: 1,
+          actuated: true,
+        },
+      },
+      {
+        id: 'run-lamp',
+        type: 'lamp',
+        name: 'Run lamp',
+        x: 120,
+        y: 0,
+        width: 40,
+        height: 40,
+        rotation: 0,
+        properties: { plc_output: 'Q0.2', actuated: true },
+      },
+      {
+        id: 'pump',
+        type: 'gear_pump',
+        name: 'Main pump',
+        x: 200,
+        y: 0,
+        width: 50,
+        height: 50,
+        rotation: 0,
+        properties: { plc_output: 'Q0.3', running: true },
+      },
+    ];
+
+    const driven: Record<string, Record<string, number | string | boolean>> = {};
+    const patches = dispatchPlcOutputImage(
+      components,
+      { 'Q0.0': 0, 'Q0.1': 0, 'Q0.2': 0, 'Q0.3': 0 },
+      {
+        onDriveComponent: (compId, patch) => { driven[compId] = patch; },
+      }
+    );
+
+    expect(driven['main-valve']).toEqual({ valve_pos: 0, actuated: false });
+    expect(driven['run-lamp']).toEqual({ actuated: false });
+    expect(driven.pump).toEqual({ running: false });
+    expect(patches.map((patch) => patch.compId).sort()).toEqual(['main-valve', 'pump', 'run-lamp']);
+  });
+
+  it('uses the valve compatibility callback when no component dispatcher is supplied', () => {
+    const valve: CircuitComponent = {
+      id: 'legacy-valve',
+      type: 'valve_4_3',
+      name: 'Legacy valve',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 50,
+      rotation: 0,
+      properties: { plc_output: 'Q0.0', valve_pos: 1, actuated: true },
+    };
+    const driven: Array<{ id: string; position: number; actuated: boolean }> = [];
+
+    dispatchPlcOutputImage([valve], { 'Q0.0': 0 }, {
+      onDriveValve: (id, position, actuated) => driven.push({ id, position, actuated }),
+    });
+
+    expect(driven).toEqual([{ id: 'legacy-valve', position: 0, actuated: false }]);
+  });
+
+  it('retains a bistable valve position when both solenoid outputs are de-energized', () => {
+    const valve: CircuitComponent = {
+      id: 'bistable-valve',
+      type: 'valve_5_2_bistable',
+      name: 'Bistable 5/2 valve',
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 50,
+      rotation: 0,
+      properties: { plc_output: 'Q0.0', plc_output_b: 'Q0.1', valve_pos: 1, actuated: true },
+    };
+
+    const patches = dispatchPlcOutputImage(
+      [valve],
+      { 'Q0.0': 0, 'Q0.1': 0 },
+      { onDriveComponent: () => { throw new Error('No state transition is expected for a bistable valve.'); } }
+    );
+
+    expect(patches).toEqual([]);
   });
 });

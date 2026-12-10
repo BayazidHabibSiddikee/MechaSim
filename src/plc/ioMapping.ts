@@ -71,6 +71,32 @@ export const PLC_MARKER_CHANNELS = [
   'M1.7',
 ] as const;
 
+export interface PlcControllerIoChannelPools {
+  inputChannels: readonly string[];
+  outputChannels: readonly string[];
+  controllerType: 'virtual' | 'plc_8i8o' | 'plc_16i16o';
+}
+
+/** Resolve the terminal capacity for the selected PLC workspace target. */
+export function getPlcControllerIoChannelPools(
+  components: readonly CircuitComponent[],
+  controllerId?: string | null
+): PlcControllerIoChannelPools {
+  const controller = controllerId
+    ? components.find((component) => component.id === controllerId)
+    : undefined;
+  const controllerType =
+    controller?.type === 'plc_8i8o' || controller?.type === 'plc_16i16o'
+      ? controller.type
+      : 'virtual';
+  const channelCount = controllerType === 'plc_8i8o' ? 8 : 16;
+  return {
+    inputChannels: PLC_DI_CHANNELS.slice(0, channelCount),
+    outputChannels: PLC_DO_CHANNELS.slice(0, channelCount),
+    controllerType,
+  };
+}
+
 export type PhysicalIoDirection = 'DI' | 'DO';
 export type PhysicalIoSlot = 'input' | 'extend' | 'retract' | 'coil';
 export type PhysicalIoDomain = 'hydraulic' | 'pneumatic' | 'electrical';
@@ -149,6 +175,60 @@ export function normalizePlcBitAddress(raw: unknown): string {
   return /^[IQM]\d+\.\d+$/.test(s) ? s : '';
 }
 
+export type PlcIoAddressProperty = 'plc_input' | 'plc_output' | 'plc_output_b';
+export type PlcControllerIoBinding = Partial<Record<PlcIoAddressProperty, string>>;
+export type PlcControllerIoBindings = Record<string, PlcControllerIoBinding>;
+
+export function parsePlcControllerIoBindings(raw: unknown): PlcControllerIoBindings {
+  if (typeof raw !== 'string' || raw.length > 65536) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const result: PlcControllerIoBindings = {};
+    for (const [controllerId, value] of Object.entries(parsed)) {
+      if (!controllerId || !value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const record = value as Record<string, unknown>;
+      const binding: PlcControllerIoBinding = {};
+      for (const property of ['plc_input', 'plc_output', 'plc_output_b'] as const) {
+        if (Object.prototype.hasOwnProperty.call(record, property)) {
+          binding[property] = String(record[property] ?? '');
+        }
+      }
+      result[controllerId] = binding;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+/** Controller-scoped bindings override the legacy global address only after that
+ * particular controller has explicitly configured the component slot. */
+export function resolveControllerIoAddress(
+  component: CircuitComponent,
+  controllerId: string | undefined,
+  addressProperty: PlcIoAddressProperty
+): string {
+  if (controllerId) {
+    const bindings = parsePlcControllerIoBindings(component.properties.plc_io_bindings);
+    const controllerBindings = bindings[controllerId];
+    if (controllerBindings && Object.prototype.hasOwnProperty.call(controllerBindings, addressProperty)) {
+      return normalizePlcBitAddress(controllerBindings[addressProperty]);
+    }
+  }
+  return normalizePlcBitAddress(component.properties[addressProperty]);
+}
+
+export function buildControllerIoBindingsPatch(
+  component: CircuitComponent,
+  controllerId: string,
+  updates: PlcControllerIoBinding
+): Record<string, string> {
+  const bindings = parsePlcControllerIoBindings(component.properties.plc_io_bindings);
+  bindings[controllerId] = { ...(bindings[controllerId] ?? {}), ...updates };
+  return { plc_io_bindings: JSON.stringify(bindings) };
+}
+
 export function sanitizePlcTag(raw: string): string {
   return raw
     .trim()
@@ -222,23 +302,27 @@ function getInputLiveDetail(
  */
 export function extractPhysicalIoDevices(
   components: CircuitComponent[],
-  simSnapshot?: SimulationSnapshot | null
+  simSnapshot?: SimulationSnapshot | null,
+  controllerId?: string
 ): PhysicalIoDevice[] {
   const devices: PhysicalIoDevice[] = [];
 
   const firstUnmappedSwitch = components.find(
     (c) =>
       (c.type === 'switch_toggle' || c.type === 'switch_push' || c.type === 'switch_push_nc') &&
-      !normalizePlcBitAddress(c.properties.plc_input)
+      !resolveControllerIoAddress(c, controllerId, 'plc_input')
   );
   const firstUnmappedEstop = components.find(
-    (c) => c.type === 'estop_nc' && !normalizePlcBitAddress(c.properties.plc_input)
+    (c) =>
+      c.type === 'estop_nc' &&
+      !resolveControllerIoAddress(c, controllerId, 'plc_input')
   );
 
-  // Explicit claims reserve auto-sensor slots so auto-routing won't collide unnecessarily
+  // Explicit claims are scoped to the selected PLC so another controller's
+  // assignments do not reserve or displace this controller's auto channels.
   const explicitInputClaims = new Set<string>();
   for (const c of components) {
-    const addr = normalizePlcBitAddress(c.properties.plc_input);
+    const addr = resolveControllerIoAddress(c, controllerId, 'plc_input');
     if (addr) explicitInputClaims.add(addr);
   }
 
@@ -256,8 +340,8 @@ export function extractPhysicalIoDevices(
   const anyValveExplicit = components.some(
     (c) =>
       DIRECTIONAL_VALVE_TYPES.has(c.type) &&
-      (Boolean(normalizePlcBitAddress(c.properties.plc_output)) ||
-        Boolean(normalizePlcBitAddress(c.properties.plc_output_b)))
+      (Boolean(resolveControllerIoAddress(c, controllerId, 'plc_output')) ||
+        Boolean(resolveControllerIoAddress(c, controllerId, 'plc_output_b')))
   );
   const firstValve = components.find((c) => DIRECTIONAL_VALVE_TYPES.has(c.type));
 
@@ -271,7 +355,7 @@ export function extractPhysicalIoDevices(
       INTERACTIVE_SWITCH_TYPES.has(comp.type) ||
       comp.type === 'pressure_switch'
     ) {
-      const explicit = normalizePlcBitAddress(comp.properties.plc_input);
+      const explicit = resolveControllerIoAddress(comp, controllerId, 'plc_input');
       let autoDefault = '';
       if (!explicit) {
         if (firstUnmappedSwitch?.id === comp.id) {
@@ -341,8 +425,11 @@ export function extractPhysicalIoDevices(
       const valvePos = Number(
         st?.valvePos ?? comp.properties.valve_pos ?? (comp.properties.actuated ? 1 : 0)
       );
-      const explicitA = normalizePlcBitAddress(comp.properties.plc_output);
-      const autoA = !explicitA && !anyValveExplicit && firstValve?.id === comp.id ? 'Q0.0' : '';
+      const explicitA = resolveControllerIoAddress(comp, controllerId, 'plc_output');
+      const autoA =
+        !controllerId && !explicitA && !anyValveExplicit && firstValve?.id === comp.id
+          ? 'Q0.0'
+          : '';
       const domain = resolveIoDeviceDomain(comp);
 
       devices.push({
@@ -366,9 +453,11 @@ export function extractPhysicalIoDevices(
       });
 
       if (isDualCoilValve(comp.type)) {
-        const explicitB = normalizePlcBitAddress(comp.properties.plc_output_b);
+        const explicitB = resolveControllerIoAddress(comp, controllerId, 'plc_output_b');
         const autoB =
-          !explicitB && !anyValveExplicit && firstValve?.id === comp.id ? 'Q0.1' : '';
+          !controllerId && !explicitB && !anyValveExplicit && firstValve?.id === comp.id
+            ? 'Q0.1'
+            : '';
 
         devices.push({
           key: `${comp.id}:retract`,
@@ -395,7 +484,7 @@ export function extractPhysicalIoDevices(
 
     // 3. Electrical Actuators, Coils & Power/Control Modules
     if (PLC_ELECTRICAL_OUTPUT_TYPES.has(comp.type)) {
-      const explicit = normalizePlcBitAddress(comp.properties.plc_output);
+      const explicit = resolveControllerIoAddress(comp, controllerId, 'plc_output');
       const active = Boolean(st?.energized || st?.actuated || comp.properties.actuated);
       const category =
         comp.type === 'solenoid'
@@ -454,7 +543,7 @@ export function extractPhysicalIoDevices(
 
     // 4. Pumps & Compressors (Motor Drive Output)
     if (PRESSURE_SOURCE_TYPES.has(comp.type)) {
-      const explicit = normalizePlcBitAddress(comp.properties.plc_output);
+      const explicit = resolveControllerIoAddress(comp, controllerId, 'plc_output');
       const running = comp.properties.running !== false;
       const isPneumaticSource = comp.type === 'compressor' || comp.type === 'air_supply';
       devices.push({
@@ -547,9 +636,17 @@ export function detectIoAddressConflicts(
  * Computes non-destructive property patches to auto-assign unassigned physical devices to free
  * I0.0–I0.7 / Q0.0–Q0.7 addresses and populates missing symbolTable aliases.
  */
+export interface BuildAutoAssignIoPatchesOptions {
+  controllerId?: string;
+  components?: readonly CircuitComponent[];
+}
+
 export function buildAutoAssignIoPatches(
   devices: PhysicalIoDevice[],
-  symbolTable: Record<string, string> = {}
+  symbolTable: Record<string, string> = {},
+  availableInputChannels: readonly string[] = PLC_DI_CHANNELS,
+  availableOutputChannels: readonly string[] = PLC_DO_CHANNELS,
+  options: BuildAutoAssignIoPatchesOptions = {}
 ): {
   compPatches: Record<string, Record<string, string>>;
   nextSymbolTable: Record<string, string>;
@@ -565,13 +662,15 @@ export function buildAutoAssignIoPatches(
   }
 
   const compPatches: Record<string, Record<string, string>> = {};
+  const scopedUpdates: Record<string, PlcControllerIoBinding> = {};
+  const componentsById = new Map((options.components ?? []).map((component) => [component.id, component]));
   const nextSymbolTable: Record<string, string> = { ...symbolTable };
   let assignedCount = 0;
 
   for (const d of devices) {
     let targetAddr = d.explicitAddress;
     if (!targetAddr) {
-      const pool = d.direction === 'DI' ? PLC_DI_CHANNELS : PLC_DO_CHANNELS;
+      const pool = d.direction === 'DI' ? availableInputChannels : availableOutputChannels;
       const used = d.direction === 'DI' ? usedDi : usedDo;
 
       if (d.autoDefaultAddress && !used.has(d.autoDefaultAddress)) {
@@ -582,8 +681,13 @@ export function buildAutoAssignIoPatches(
 
       if (targetAddr) {
         used.add(targetAddr);
-        if (!compPatches[d.compId]) compPatches[d.compId] = {};
-        compPatches[d.compId][d.addressProperty] = targetAddr;
+        if (options.controllerId) {
+          const current = scopedUpdates[d.compId] ?? {};
+          scopedUpdates[d.compId] = { ...current, [d.addressProperty]: targetAddr };
+        } else {
+          if (!compPatches[d.compId]) compPatches[d.compId] = {};
+          compPatches[d.compId][d.addressProperty] = targetAddr;
+        }
         assignedCount++;
       }
     }
@@ -591,6 +695,18 @@ export function buildAutoAssignIoPatches(
     if (targetAddr && !nextSymbolTable[targetAddr]) {
       const candidate = sanitizePlcTag(d.deviceTag || d.compName);
       if (candidate) nextSymbolTable[targetAddr] = candidate;
+    }
+  }
+
+  if (options.controllerId) {
+    for (const [compId, updates] of Object.entries(scopedUpdates)) {
+      const component = componentsById.get(compId);
+      if (!component) continue;
+      compPatches[compId] = buildControllerIoBindingsPatch(
+        component,
+        options.controllerId,
+        updates
+      );
     }
   }
 
@@ -627,25 +743,34 @@ export function buildSyncTagsToSymbolTable(
  */
 export function resolveEffectivePlcInputs(
   components: CircuitComponent[],
-  simSnapshot: SimulationSnapshot | null | undefined
+  simSnapshot: SimulationSnapshot | null | undefined,
+  controllerId?: string,
+  availableInputPorts?: readonly string[]
 ): Record<string, number> {
   const primaryCyl = components.find((c) => CYLINDER_TYPES.has(c.type));
   const cylExt = primaryCyl ? (simSnapshot?.componentStates[primaryCyl.id]?.position ?? 0) : 0;
 
-  const analogInputsV: Record<string, number> = {
-    'I0.0': 0,
-    'I0.1': 24,
-    'I0.2': cylExt <= 0.02 ? 24 : 0,
-    'I0.3': cylExt >= 0.98 ? 24 : 0,
-  };
+  const analogInputsV: Record<string, number> = controllerId
+    ? {}
+    : {
+        'I0.0': 0,
+        'I0.1': 24,
+        'I0.2': cylExt <= 0.02 ? 24 : 0,
+        'I0.3': cylExt >= 0.98 ? 24 : 0,
+      };
 
-  const devices = extractPhysicalIoDevices(components, simSnapshot);
+  const available = availableInputPorts ? new Set(availableInputPorts) : null;
+  const devices = extractPhysicalIoDevices(components, simSnapshot, controllerId);
   const pinContributions: Record<string, number[]> = {};
 
   for (const dev of devices) {
-    if (dev.direction !== 'DI' || !dev.effectiveAddress) continue;
+    if (
+      dev.direction !== 'DI' ||
+      !dev.effectiveAddress ||
+      (available && !available.has(dev.effectiveAddress))
+    ) continue;
     // Reed switches relying on auto defaults (no explicitAddress) preserve primaryCyl extension fallback
-    if (LIMIT_SWITCH_TYPES.has(dev.compType) && !dev.explicitAddress && primaryCyl) {
+    if (!controllerId && LIMIT_SWITCH_TYPES.has(dev.compType) && !dev.explicitAddress && primaryCyl) {
       continue;
     }
     if (!pinContributions[dev.effectiveAddress]) {
@@ -661,6 +786,51 @@ export function resolveEffectivePlcInputs(
   return analogInputsV;
 }
 
+/**
+ * Merges logical field-device inputs into a physical PLC's input image only
+ * when the corresponding hardware terminal is not electrically wired.
+ * Any wired terminal is authoritative, including a wired terminal currently at 0V.
+ */
+export function mergeLogicalPlcInputs(
+  wiredInputVoltages: Record<string, number>,
+  logicalInputVoltages: Record<string, number>,
+  wiredInputChannels: ReadonlySet<string>
+): Record<string, number> {
+  const merged = { ...wiredInputVoltages };
+  for (const [address, voltage] of Object.entries(logicalInputVoltages)) {
+    if (!wiredInputChannels.has(address)) merged[address] = voltage;
+  }
+  return merged;
+}
+
+/**
+ * Finds physical actuators claimed by more than one physical PLC.
+ * Input sharing is allowed; one logical output actuator must have one owner.
+ */
+export function detectControllerOutputConflicts(
+  components: CircuitComponent[]
+): Record<string, string[]> {
+  const controllerIds = components
+    .filter((component) => component.type === 'plc_8i8o' || component.type === 'plc_16i16o')
+    .map((component) => component.id);
+  const ownersByDevice: Record<string, Set<string>> = {};
+
+  for (const controllerId of controllerIds) {
+    const devices = extractPhysicalIoDevices(components, undefined, controllerId);
+    for (const device of devices) {
+      if (device.direction !== 'DO' || !device.explicitAddress) continue;
+      if (!ownersByDevice[device.compId]) ownersByDevice[device.compId] = new Set<string>();
+      ownersByDevice[device.compId].add(controllerId);
+    }
+  }
+
+  const conflicts: Record<string, string[]> = {};
+  for (const [compId, owners] of Object.entries(ownersByDevice)) {
+    if (owners.size > 1) conflicts[compId] = [...owners].sort();
+  }
+  return conflicts;
+}
+
 export interface PlcOutputComponentPatch {
   compId: string;
   patch: Record<string, number | string | boolean>;
@@ -672,9 +842,45 @@ export interface PlcOutputComponentPatch {
  */
 export function resolvePlcOutputPatches(
   components: CircuitComponent[],
-  outVoltages: Record<string, number>
+  outVoltages: Record<string, number>,
+  controllerId?: string,
+  availableOutputPorts?: readonly string[],
+  includeUnchanged = false,
+  blockedOutputComponentIds: ReadonlySet<string> = new Set()
 ): PlcOutputComponentPatch[] {
   const patches: PlcOutputComponentPatch[] = [];
+  const available = availableOutputPorts ? new Set(availableOutputPorts) : null;
+  const controllerOutputDevices = controllerId
+    ? extractPhysicalIoDevices(components, undefined, controllerId).filter(
+        (device) => device.direction === 'DO' && Boolean(device.effectiveAddress)
+      )
+    : [];
+  const allMappedOutputAddresses = controllerId
+    ? new Map(
+        controllerOutputDevices.map((device) => [
+          `${device.compId}:${device.addressProperty}`,
+          device.effectiveAddress,
+        ])
+      )
+    : null;
+  const mappedOutputAddresses = controllerId
+    ? new Map(
+        controllerOutputDevices
+          .filter(
+            (device) =>
+              !blockedOutputComponentIds.has(device.compId) &&
+              (!available || available.has(device.effectiveAddress))
+          )
+          .map((device) => [
+            `${device.compId}:${device.addressProperty}`,
+            device.effectiveAddress,
+          ])
+      )
+    : null;
+  const getOutputAddress = (comp: CircuitComponent, property: PlcIoAddressProperty) =>
+    controllerId
+      ? mappedOutputAddresses?.get(`${comp.id}:${property}`) ?? ''
+      : normalizePlcBitAddress(comp.properties[property]);
   const isHigh = (pin: string) => (pin ? (outVoltages[pin] ?? 0) >= 15 : false);
 
   // Track explicitly mapped solenoid coils so valves with matching solenoid_a/solenoid_b can follow
@@ -682,7 +888,7 @@ export function resolvePlcOutputPatches(
   const energizedSolenoidTags = new Set<string>();
   for (const comp of components) {
     if (comp.type !== 'solenoid') continue;
-    const pin = normalizePlcBitAddress(comp.properties.plc_output);
+    const pin = getOutputAddress(comp, 'plc_output');
     if (!pin) continue;
     const tag = String(comp.properties.tag ?? '').trim().toUpperCase();
     if (!tag) continue;
@@ -693,16 +899,26 @@ export function resolvePlcOutputPatches(
   const anyValveExplicit = components.some(
     (c) =>
       DIRECTIONAL_VALVE_TYPES.has(c.type) &&
-      (Boolean(normalizePlcBitAddress(c.properties.plc_output)) ||
-        Boolean(normalizePlcBitAddress(c.properties.plc_output_b)))
+      (Boolean(getOutputAddress(c, 'plc_output')) ||
+        Boolean(getOutputAddress(c, 'plc_output_b')))
   );
   const firstValve = components.find((c) => DIRECTIONAL_VALVE_TYPES.has(c.type));
 
   for (const comp of components) {
     if (DIRECTIONAL_VALVE_TYPES.has(comp.type)) {
-      const explicitA = normalizePlcBitAddress(comp.properties.plc_output);
-      const explicitB = normalizePlcBitAddress(comp.properties.plc_output_b);
-      const useLegacyDefault = !anyValveExplicit && firstValve?.id === comp.id;
+      const explicitA = getOutputAddress(comp, 'plc_output');
+      const explicitB = getOutputAddress(comp, 'plc_output_b');
+      const mappedAKey = `${comp.id}:plc_output`;
+      const mappedBKey = `${comp.id}:plc_output_b`;
+      const hasWiredMappedCoil =
+        Boolean(controllerId && allMappedOutputAddresses?.has(mappedAKey) && !mappedOutputAddresses?.has(mappedAKey)) ||
+        Boolean(controllerId && allMappedOutputAddresses?.has(mappedBKey) && !mappedOutputAddresses?.has(mappedBKey));
+      // If either explicitly mapped valve coil is physically wired, let the
+      // electrical/tag path own the whole valve rather than mixing a direct
+      // logical spool command with a wired coil command.
+      if (hasWiredMappedCoil) continue;
+      const useLegacyDefault =
+        !controllerId && !anyValveExplicit && firstValve?.id === comp.id;
 
       const pinA = explicitA || (useLegacyDefault ? 'Q0.0' : '');
       const pinB = explicitB || (useLegacyDefault && isDualCoilValve(comp.type) ? 'Q0.1' : '');
@@ -730,7 +946,7 @@ export function resolvePlcOutputPatches(
         desiredPos = y1 && !y2 ? 1 : 0;
       }
 
-      if (curPos !== desiredPos) {
+      if (includeUnchanged || curPos !== desiredPos) {
         patches.push({
           compId: comp.id,
           patch: { valve_pos: desiredPos, actuated: desiredPos !== 0 },
@@ -740,24 +956,55 @@ export function resolvePlcOutputPatches(
     }
 
     if (PLC_ELECTRICAL_OUTPUT_TYPES.has(comp.type)) {
-      const pin = normalizePlcBitAddress(comp.properties.plc_output);
+      const pin = getOutputAddress(comp, 'plc_output');
       if (!pin) continue;
       const desired = isHigh(pin);
-      if (Boolean(comp.properties.actuated) !== desired) {
+      if (includeUnchanged || Boolean(comp.properties.actuated) !== desired) {
         patches.push({ compId: comp.id, patch: { actuated: desired } });
       }
       continue;
     }
 
     if (PRESSURE_SOURCE_TYPES.has(comp.type)) {
-      const pin = normalizePlcBitAddress(comp.properties.plc_output);
+      const pin = getOutputAddress(comp, 'plc_output');
       if (!pin) continue;
       const desired = isHigh(pin);
-      if ((comp.properties.running !== false) !== desired) {
+      if (includeUnchanged || (comp.properties.running !== false) !== desired) {
         patches.push({ compId: comp.id, patch: { running: desired } });
       }
     }
   }
 
+  return patches;
+}
+
+
+export interface PlcOutputDispatchHandlers {
+  onDriveValve?: (compId: string, valvePos: number, actuated: boolean) => void;
+  onDriveComponent?: (compId: string, patch: Record<string, number | string | boolean>) => void;
+}
+
+/**
+ * Applies a resolved PLC output image to the linked schematic plant.
+ * Component-level updates are preferred because they also cover electrical
+ * actuators and power sources; the valve callback remains a compatibility fallback.
+ */
+export function dispatchPlcOutputImage(
+  components: CircuitComponent[],
+  outVoltages: Record<string, number>,
+  handlers: PlcOutputDispatchHandlers
+): PlcOutputComponentPatch[] {
+  const patches = resolvePlcOutputPatches(components, outVoltages);
+  for (const item of patches) {
+    if (handlers.onDriveComponent) {
+      handlers.onDriveComponent(item.compId, item.patch);
+    } else if (handlers.onDriveValve && 'valve_pos' in item.patch) {
+      handlers.onDriveValve(
+        item.compId,
+        Number(item.patch.valve_pos ?? 0),
+        Boolean(item.patch.actuated)
+      );
+    }
+  }
   return patches;
 }
