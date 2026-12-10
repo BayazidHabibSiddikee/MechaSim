@@ -233,6 +233,7 @@ type GerberPreviewPrimitive = {
   width: number;
   height: number;
   shape: 'circle' | 'rect' | 'oval';
+  rotation?: number;
 };
 
 export function parseGerberPreview(content: string, format: GerberFileArtifact['format']): GerberPreviewPrimitive[] {
@@ -285,19 +286,13 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
     const operation = Number(command[3]);
     if (operation === 2) { x = nextX; y = nextY; continue; }
     const aperture = apertures.get(selectedAperture) ?? { shape: 'circle' as const, width: 0.2, height: 0.2 };
-    const angle = rotation * Math.PI / 180;
-    const width = aperture.shape === 'circle'
-      ? aperture.width
-      : Math.abs(Math.cos(angle)) * aperture.width + Math.abs(Math.sin(angle)) * aperture.height;
-    const height = aperture.shape === 'circle'
-      ? aperture.height
-      : Math.abs(Math.sin(angle)) * aperture.width + Math.abs(Math.cos(angle)) * aperture.height;
     primitives.push({
       kind: operation === 1 ? 'line' : 'flash',
       x1: x, y1: y, x2: nextX, y2: nextY,
-      width: operation === 1 ? aperture.width : width,
-      height: operation === 1 ? aperture.width : height,
+      width: aperture.width,
+      height: aperture.height,
       shape: aperture.shape,
+      rotation: operation === 3 ? rotation : 0,
     });
     x = nextX; y = nextY;
   }
@@ -1509,10 +1504,10 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                               return <line key={index} x1={primitive.x1} y1={primitive.y1} x2={primitive.x2} y2={primitive.y2} stroke={color} strokeWidth={primitive.width} strokeLinecap="round" />;
                             }
                             if (primitive.shape === 'rect') {
-                              return <rect key={index} x={primitive.x1 - primitive.width / 2} y={primitive.y1 - primitive.height / 2} width={primitive.width} height={primitive.height} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} rx={primitive.kind === 'drill' ? primitive.width / 2 : 0} />;
+                              return <rect key={index} x={primitive.x1 - primitive.width / 2} y={primitive.y1 - primitive.height / 2} width={primitive.width} height={primitive.height} transform={primitive.rotation ? `rotate(${-primitive.rotation} ${primitive.x1} ${primitive.y1})` : undefined} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} rx={primitive.kind === 'drill' ? primitive.width / 2 : 0} />;
                             }
                             if (primitive.shape === 'oval') {
-                              return <ellipse key={index} cx={primitive.x1} cy={primitive.y1} rx={primitive.width / 2} ry={primitive.height / 2} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} />;
+                              return <ellipse key={index} cx={primitive.x1} cy={primitive.y1} rx={primitive.width / 2} ry={primitive.height / 2} transform={primitive.rotation ? `rotate(${-primitive.rotation} ${primitive.x1} ${primitive.y1})` : undefined} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} />;
                             }
                             return <circle key={index} cx={primitive.x1} cy={primitive.y1} r={primitive.width / 2} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} />;
                           })}
