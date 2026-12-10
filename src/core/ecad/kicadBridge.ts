@@ -1732,7 +1732,7 @@ export function importKiCadPcb(
       const localPadRotation = pAt && pAt.length >= 4 && Number.isFinite(Number(pAt[3]))
         ? Number(pAt[3])
         : 0;
-      const padRotationDeg = Number((((rotDeg + localPadRotation) % 360 + 360) % 360).toFixed(2));
+      const padRotationDeg = Number((((localPadRotation - rotDeg) % 360 + 360) % 360).toFixed(2));
       pads.push({
         id: padId,
         pinNumber: pIdx + 1,
