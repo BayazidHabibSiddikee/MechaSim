@@ -262,7 +262,7 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     const drc = runPcbDrc(layout);
     expect(drc.routedNetCount).toBe(drc.totalNetCount);
     expect(drc.totalTraceLengthMm).toBeGreaterThan(0);
-    expect(drc.passed).toBe(true);
+    expect(drc.passed, JSON.stringify(drc)).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
     expect(gerbers.length).toBe(7);
