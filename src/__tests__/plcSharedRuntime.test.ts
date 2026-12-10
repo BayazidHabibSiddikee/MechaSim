@@ -199,3 +199,141 @@ describe('shared PLC compiler and runtime', () => {
   });
 
 });
+
+
+describe('PLC lifecycle and hardware regression', () => {
+  it('drops outputs on STOP while retaining runtime state for a later START', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [
+        {
+          id: 'output',
+          root: {
+            id: 'output-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'input', kind: 'NO', address: 'I0.0' },
+              { id: 'coil', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        { id: 'timer', root: { id: 'ton', kind: 'TON', address: 'T1', presetMs: 100 } },
+      ],
+    };
+
+    const first = plc.scan(program, { 'I0.0': 24 }, 50);
+    expect(first['Q0.0']).toBe(24);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    const scansBeforeStop = plc.lastTelemetry.scanCount;
+
+    plc.stop();
+    expect(plc.running).toBe(false);
+    expect(plc.memory.Q['Q0.0']).toBe(false);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+
+    const stopped = plc.scan(program, { 'I0.0': 24 }, 50);
+    expect(stopped['Q0.0']).toBe(0);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    expect(plc.lastTelemetry.scanCount).toBe(scansBeforeStop);
+
+    plc.start();
+    const resumed = plc.scan(program, { 'I0.0': 24 }, 50);
+    expect(resumed['Q0.0']).toBe(24);
+    expect(plc.memory.T.T1.elapsedMs).toBe(100);
+  });
+
+  it('RESET clears volatile program memory but leaves the controller running', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [
+        {
+          id: 'output',
+          root: {
+            id: 'output-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'input', kind: 'NO', address: 'I0.0' },
+              { id: 'coil', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        { id: 'timer', root: { id: 'ton', kind: 'TON', address: 'T1', presetMs: 100 } },
+      ],
+    };
+
+    plc.scan(program, { 'I0.0': 24 }, 50);
+    expect(plc.memory.Q['Q0.0']).toBe(true);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+
+    plc.reset();
+    expect(plc.running).toBe(true);
+    expect(plc.memory.I['I0.0']).toBe(false);
+    expect(plc.memory.Q['Q0.0']).toBe(false);
+    expect(plc.memory.T).toEqual({});
+    expect(plc.memory.C).toEqual({});
+    expect(plc.lastTelemetry.scanCount).toBe(0);
+  });
+
+  it('cold power loss clears forces and volatile state but preserves scan diagnostics', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    plc.setForce('Q0.0', 'FORCE_1');
+    plc.scan({ rungs: [] }, {}, 20);
+    expect(plc.memory.Q['Q0.0']).toBe(true);
+    expect(plc.lastTelemetry.scanCount).toBe(1);
+
+    plc.powerDown();
+    expect(plc.running).toBe(false);
+    expect(plc.forces).toEqual({});
+    expect(plc.memory.Q['Q0.0']).toBe(false);
+    expect(plc.memory.T).toEqual({});
+    expect(plc.memory.C).toEqual({});
+    expect(plc.lastTelemetry.scanCount).toBe(1);
+
+    plc.start();
+    const afterRestart = plc.scan({ rungs: [] }, {}, 20);
+    expect(afterRestart['Q0.0']).toBe(0);
+  });
+
+  it('does not consume an edge during an intermediate solver pass', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'edge-rung',
+        condition: 'R_TRIG(I0.0)',
+        root: { id: 'edge-coil', kind: 'COIL', address: 'Q0.0' },
+      }],
+    };
+
+    expect(plc.scan(program, { 'I0.0': 0 }, 10)['Q0.0']).toBe(0);
+    expect(plc.scan(program, { 'I0.0': 24 }, 10, false)['Q0.0']).toBe(24);
+    expect(plc.scan(program, { 'I0.0': 24 }, 10, true)['Q0.0']).toBe(24);
+    expect(plc.scan(program, { 'I0.0': 24 }, 10, true)['Q0.0']).toBe(0);
+  });
+
+  it('drives the upper bank correctly on a 16I/16O controller', () => {
+    const plc = new PLCEngine(16, 16);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'upper-bank',
+        root: {
+          id: 'upper-bank-series',
+          kind: 'SERIES',
+          children: [
+            { id: 'input', kind: 'NO', address: 'I1.7' },
+            { id: 'coil', kind: 'COIL', address: 'Q1.7' },
+          ],
+        },
+      }],
+    };
+
+    const outputs = plc.scan(program, { 'I1.7': 24 }, 10);
+    expect(outputs['Q1.7']).toBe(24);
+    expect(plc.memory.I['I1.7']).toBe(true);
+    expect(plc.memory.Q['Q1.7']).toBe(true);
+  });
+});
