@@ -257,6 +257,29 @@ describe('PLC timer and counter boundary semantics', () => {
     expect(plc.memory.T.T1.q).toBe(true);
   });
 
+  it('bounds extremely large timer presets before they can overflow elapsed-time arithmetic', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'ton-large-preset',
+        root: { id: 'ton', kind: 'TON', address: 'T1', presetMs: Number.MAX_VALUE },
+      }],
+    };
+
+    plc.scan(program, {}, 1000);
+    expect(plc.memory.T.T1.presetMs).toBe(Number.MAX_SAFE_INTEGER);
+    expect(plc.memory.T.T1.elapsedMs).toBe(1000);
+    expect(plc.memory.T.T1.q).toBe(false);
+
+    const compiled = compilePlcTextProgram('TON(T2, TRUE, 1e308)');
+    expect(compiled.diagnostics).toEqual([]);
+    expect(compiled.program.rungs[0]?.root.kind).toBe('TON');
+    if (compiled.program.rungs[0]?.root.kind === 'TON') {
+      expect(compiled.program.rungs[0].root.presetMs).toBe(Number.MAX_SAFE_INTEGER);
+    }
+  });
+
   it('TOF holds its output for the exact off-delay interval and resets the interval on re-energization', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
