@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PLCEngine } from '../plc/PLCEngine';
 import { PLC_TEMPLATES, lintPLCProgram } from '../plc/editorUtils';
-import { resolveEffectivePlcInputs, resolvePlcOutputPatches } from '../plc/ioMapping';
+import { dispatchPlcOutputImage, resolveEffectivePlcInputs } from '../plc/ioMapping';
 import {
   MAX_TIMING_SAMPLES,
   PlcTimingSample,
@@ -65,6 +65,18 @@ export function usePlcController({
 
   const warnings = useMemo(() => lintPLCProgram(program), [program]);
 
+  const publishPlantOutputs = useCallback((outVoltages: Record<string, number>) => {
+    const {
+      components: comps,
+      onDriveValve: driveValve,
+      onDriveComponent: driveComp,
+    } = refs.current;
+    dispatchPlcOutputImage(comps, outVoltages, {
+      onDriveValve: driveValve,
+      onDriveComponent: driveComp,
+    });
+  }, []);
+
   const executeScan = useCallback((dtMs: number, recordIfStopped = false) => {
     const engine = engineRef.current!;
     const {
@@ -72,8 +84,6 @@ export function usePlcController({
       simSnapshot: snap,
       program: prog,
       timingRecording: recording,
-      onDriveValve: driveValve,
-      onDriveComponent: driveComp,
     } = refs.current;
 
     // Sample physical plant sensors, switches, and explicit plc_input pins
@@ -110,21 +120,10 @@ export function usePlcController({
     // A STOP scan must propagate the zeroed output image to linked plant
     // components too; otherwise the PLC LEDs go dark while valves/pumps retain
     // their previous actuated state in the physical simulation.
-    if ((engine.running || recordIfStopped) && (driveComp || driveValve)) {
-      const patches = resolvePlcOutputPatches(comps, outV);
-      for (const item of patches) {
-        if (driveComp) {
-          driveComp(item.compId, item.patch);
-        } else if (driveValve && 'valve_pos' in item.patch) {
-          driveValve(
-            item.compId,
-            Number(item.patch.valve_pos ?? 0),
-            Boolean(item.patch.actuated)
-          );
-        }
-      }
+    if (engine.running || recordIfStopped) {
+      publishPlantOutputs(outV);
     }
-  }, []);
+  }, [publishPlantOutputs]);
 
   // Periodic PLC scan loop when PLC is in RUN mode
   useEffect(() => {
@@ -159,13 +158,13 @@ export function usePlcController({
 
   const stopPlc = useCallback(() => {
     const engine = engineRef.current!;
-    if (engine.running) {
-      engine.stop();
-      lastScanAtRef.current = null;
-      setPlcRunning(false);
-      executeScan(10, true);
-      refs.current.onStatus?.('PLC switched to STOP (all outputs fail-safe 0V)');
-    }
+    // STOP is also required after a single-step scan, where the engine is
+    // paused but its last output image may still be driving the plant.
+    engine.stop();
+    lastScanAtRef.current = null;
+    setPlcRunning(false);
+    executeScan(10, true);
+    refs.current.onStatus?.('PLC switched to STOP (all outputs fail-safe 0V)');
   }, [executeScan]);
 
   const togglePlcRun = useCallback(() => {
@@ -204,8 +203,14 @@ export function usePlcController({
     setMemory(engine.snapshotMemory());
     setTelemetry({ ...engine.lastTelemetry });
     setTimingHistory([]);
+    // Reset clears the output memory immediately. Publish that zero image now;
+    // a controller that remains in RUN may re-energize outputs on its next scan.
+    const resetOutputs = Object.fromEntries(
+      Object.keys(engine.memory.Q).map((address) => [address, 0])
+    );
+    publishPlantOutputs(resetOutputs);
     refs.current.onStatus?.('Reset PLC memory (I/Q/M/T/C)');
-  }, []);
+  }, [publishPlantOutputs]);
 
   const setForce = useCallback(
     (address: string, mode: ForceValue) => {
@@ -251,8 +256,12 @@ export function usePlcController({
     setMemory(engineRef.current!.snapshotMemory());
     setTelemetry({ ...engineRef.current!.lastTelemetry });
     setTimingHistory([]);
+    const resetOutputs = Object.fromEntries(
+      Object.keys(engineRef.current!.memory.Q).map((address) => [address, 0])
+    );
+    publishPlantOutputs(resetOutputs);
     refs.current.onStatus?.(`Loaded PLC template: ${tpl.title}`);
-  }, []);
+  }, [publishPlantOutputs]);
 
   return {
     program,
