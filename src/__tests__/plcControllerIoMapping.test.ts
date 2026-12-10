@@ -220,7 +220,7 @@ describe('controller-scoped PLC I/O mapping', () => {
 
   it('runs mapped input and output devices through a physical PLC scan without wires', () => {
     const plc = component('plc-a', 'plc_8i8o', {
-      program: 'Q0.0 = I0.0',
+      program: 'Q0.0 = I0.0\\nQ0.1 = I0.0',
       auto_power: true,
     });
     const startSwitch = component('start-switch', 'switch_toggle', {
@@ -235,19 +235,26 @@ describe('controller-scoped PLC I/O mapping', () => {
         'plc-a': { plc_output: 'Q0.0' },
       }),
     });
-    const components = [plc, startSwitch, runLamp];
+    const mappedValve = component('mapped-valve', 'valve_4_3', {
+      plc_io_bindings: JSON.stringify({
+        'plc-a': { plc_output: 'Q0.1' },
+      }),
+    });
+    const components = [plc, startSwitch, runLamp, mappedValve];
     const engine = new FluidSimEngine();
 
     let snapshot = engine.step(components, []);
     expect(snapshot.componentStates['plc-a']?.plcInputs?.['I0.0']).toBe(true);
     expect(snapshot.componentStates['plc-a']?.plcOutputs?.['Q0.0']).toBe(true);
     expect(snapshot.componentStates['run-lamp']?.actuated).toBe(true);
+    expect(snapshot.componentStates['mapped-valve']?.valvePos).toBe(1);
 
     startSwitch.properties.actuated = false;
     snapshot = engine.step(components, []);
     expect(snapshot.componentStates['plc-a']?.plcInputs?.['I0.0']).toBe(false);
     expect(snapshot.componentStates['plc-a']?.plcOutputs?.['Q0.0']).toBe(false);
     expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
+    expect(snapshot.componentStates['mapped-valve']?.valvePos).toBe(0);
   });
 
   it('blocks a logical actuator mapped to two PLCs and reports the ownership conflict', () => {
@@ -284,6 +291,20 @@ describe('controller-scoped PLC I/O mapping', () => {
       error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
     )).toBe(true);
     expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
+
+    // Remove the duplicate claim: the remaining PLC can drive the lamp and
+    // the previous conflict diagnostic must disappear from both controllers.
+    runLamp.properties.plc_io_bindings = JSON.stringify({
+      'plc-a': { plc_output: 'Q0.0' },
+    });
+    const recovered = engine.step(components, []);
+    expect(recovered.componentStates['plc-a']?.plcErrors?.some((error) =>
+      error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
+    )).toBe(false);
+    expect(recovered.componentStates['plc-b']?.plcErrors?.some((error) =>
+      error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
+    )).toBe(false);
+    expect(recovered.componentStates['run-lamp']?.actuated).toBe(true);
   });
 
 
