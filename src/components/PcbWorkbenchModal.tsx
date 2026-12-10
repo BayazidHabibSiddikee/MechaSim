@@ -93,11 +93,14 @@ const PACKAGE_OPTIONS: PcbPackageStyle[] = [
   'SOIC-8',
   'DIP-8',
   'DIP-28',
+  'MCU-MODULE',
   'TO-220',
   'HDR-4',
+  'HDR-8',
   'HDR-16',
   'TERM-2',
   'RELAY-5P',
+  'RELAY-8P',
 ];
 
 const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
@@ -194,6 +197,8 @@ function getPackageDims(pkg: PcbPackageStyle): { w: number; h: number } {
   switch (pkg) {
     case 'DIP-28':
       return { w: 18, h: 36 };
+    case 'MCU-MODULE':
+      return { w: 22, h: 40 };
     case 'DIP-8':
       return { w: 10, h: 12 };
     case 'SOIC-8':
@@ -202,6 +207,10 @@ function getPackageDims(pkg: PcbPackageStyle): { w: number; h: number } {
       return { w: 10.5, h: 9 };
     case 'RELAY-5P':
       return { w: 16, h: 14 };
+    case 'RELAY-8P':
+      return { w: 16, h: 15 };
+    case 'HDR-8':
+      return { w: 22, h: 8 };
     case 'HDR-16':
       return { w: 42, h: 6 };
     case 'HDR-4':
