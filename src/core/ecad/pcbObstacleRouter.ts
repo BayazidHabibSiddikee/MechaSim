@@ -1,5 +1,6 @@
+import { pointToPadCopperDistance } from './pcbGeometry';
 type Point = { xMm: number; yMm: number };
-type Pad = Point & { id: string; netName: string | null; widthMm: number; heightMm: number; drillMm: number };
+type Pad = Point & { id: string; netName: string | null; widthMm: number; heightMm: number; drillMm: number; shape?: 'circle' | 'rect' | 'oval'; rotationDeg?: number };
 type Trace = { netName: string; layer: 'F.Cu' | 'B.Cu'; widthMm: number; points: Point[] };
 type Via = Point & { netName: string; outerDiaMm: number };
 type RouterInput = {
@@ -66,9 +67,15 @@ function pointBlocked(p: Point, input: RouterInput, cellInflation: number): bool
   for (const pad of input.pads) {
     if (pad.drillMm === 0 && input.layer !== 'F.Cu') continue;
     if (pad.netName === input.netName || pad.id === input.start.id || pad.id === input.end.id) continue;
-    const hx = pad.widthMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + cellInflation;
-    const hy = pad.heightMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + cellInflation;
-    if (Math.abs(p.xMm - pad.xMm) <= hx && Math.abs(p.yMm - pad.yMm) <= hy) return true;
+    const padDistance = pointToPadCopperDistance(p, {
+      xMm: pad.xMm,
+      yMm: pad.yMm,
+      shape: pad.shape ?? 'rect',
+      widthMm: pad.widthMm,
+      heightMm: pad.heightMm,
+      rotationDeg: pad.rotationDeg,
+    });
+    if (padDistance <= input.clearanceMm + input.traceWidthMm / 2 + cellInflation) return true;
   }
   for (const trace of input.traces) {
     if (trace.layer !== input.layer || trace.netName === input.netName) continue;
