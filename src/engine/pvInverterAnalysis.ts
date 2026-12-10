@@ -1825,7 +1825,7 @@ function analyzeThreePhaseSourceFft(
   }
 ): { analysis: ThreePhaseFftAnalysis; waveformPreview: PvWaveformPreviewPoint[]; harmonics: HarmonicSpectrumPoint[]; spectralPeaks: ClassifiedSpectralPeak[]; primaryMetrics: WaveformMeasurements; currentMetrics: WaveformMeasurements; fftSize: number; effectiveSampleRateHz: number } {
   const frequencyHz = Math.max(1, Math.min(400, Number(source.properties.freq_hz ?? settings.f1Hz)));
-  const lineToLineRatedRmsV = Math.max(0, Number(source.properties.voltage ?? 400));
+  const lineToLineRatedRmsV = source.properties.running === false ? 0 : Math.max(0, Number(source.properties.voltage ?? 400));
   const windowDuration = settings.cycles / frequencyHz;
   const fftSize = Math.max(64, Math.min(16384, Math.round(settings.sampleRateHz * windowDuration)));
   const effectiveSampleRateHz = fftSize / windowDuration;
@@ -1923,6 +1923,13 @@ function analyzeThreePhaseSourceFft(
   }
   const phaseFundamental = analyzeSignalSpectrum(samples.L1, effectiveSampleRateHz, frequencyHz, settings.windowFunction, settings.maxHarmonicOrder);
   const phaseCurrentSpectrum = analyzeSignalSpectrum(samples.I1, effectiveSampleRateHz, frequencyHz, settings.windowFunction, settings.maxHarmonicOrder);
+  const lineVoltageSpectrum = analyzeSignalSpectrum(lineSamples['L1-L2'], effectiveSampleRateHz, frequencyHz, settings.windowFunction, settings.maxHarmonicOrder);
+  const thdFromSpectrum = (spectrum: HarmonicSpectrumPoint[]) => {
+    const fundamental = spectrum.find((point) => point.order === 1)?.vInvRms ?? 0;
+    const harmonicSq = spectrum.filter((point) => point.order > 1)
+      .reduce((sum, point) => sum + point.vInvRms * point.vInvRms, 0);
+    return fundamental > 1e-12 ? Math.sqrt(harmonicSq) / fundamental * 100 : 0;
+  };
   const denominator = totalApparentPowerVA;
   const analysis: ThreePhaseFftAnalysis = {
     lineToLineRatedRmsV,
