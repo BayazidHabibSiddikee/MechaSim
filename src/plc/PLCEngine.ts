@@ -241,7 +241,10 @@ export class PLCEngine {
       }
 
       case 'TON': {
-        const presetMs = Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10);
+        const presetMs = Math.min(
+          Number.MAX_SAFE_INTEGER,
+          Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10)
+        );
         const current = this.memory.T[node.address];
         const currentElapsedMs = current?.elapsedMs ?? 0;
         const commitState = advanceTimers && !this.committedTimerAddresses.has(node.address);
@@ -261,7 +264,10 @@ export class PLCEngine {
       }
 
       case 'TOF': {
-        const presetMs = Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10);
+        const presetMs = Math.min(
+          Number.MAX_SAFE_INTEGER,
+          Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10)
+        );
         const current = this.memory.T[node.address];
         let elapsedMs = current?.elapsedMs ?? 0;
         let q = current?.q ?? false;
