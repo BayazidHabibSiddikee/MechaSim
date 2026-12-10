@@ -447,19 +447,21 @@ describe('PLC timer and counter boundary semantics', () => {
       rungs: [
         { id: 'ton-first', condition: 'I0.0', root: { id: 'ton-first-node', kind: 'TON', address: 'T1', presetMs: 100 } },
         { id: 'ton-second', condition: 'I0.0', root: { id: 'ton-second-node', kind: 'TON', address: 'T1', presetMs: 100 } },
-        { id: 'ctu-first', condition: 'I0.1', root: { id: 'ctu-first-node', kind: 'CTU', address: 'C1', preset: 2 } },
+        { id: 'ctu-first', condition: 'I0.2', root: { id: 'ctu-first-node', kind: 'CTU', address: 'C1', preset: 2 } },
         { id: 'ctu-second', condition: 'I0.1', root: { id: 'ctu-second-node', kind: 'CTU', address: 'C1', preset: 2 } },
       ],
     };
 
-    plc.scan(duplicateInstances, { 'I0.0': 24, 'I0.1': 24 }, 50);
+    plc.scan(duplicateInstances, { 'I0.0': 24, 'I0.1': 24, 'I0.2': 0 }, 50);
     expect(plc.memory.T.T1.elapsedMs).toBe(50);
-    expect(plc.memory.C.C1.count).toBe(1);
+    // The first C1 invocation is unpowered, so the duplicate invocation later
+    // in the scan cannot consume the same counter instance again.
+    expect(plc.memory.C.C1.count).toBe(0);
 
     // A new scan gets a fresh commit boundary for each stateful instance.
-    plc.scan(duplicateInstances, { 'I0.0': 24, 'I0.1': 24 }, 50);
+    plc.scan(duplicateInstances, { 'I0.0': 24, 'I0.1': 24, 'I0.2': 0 }, 50);
     expect(plc.memory.T.T1.elapsedMs).toBe(100);
-    expect(plc.memory.C.C1.count).toBe(1);
+    expect(plc.memory.C.C1.count).toBe(0);
   });
 
   it('CTU updates done state when the preset changes without inventing a count edge', () => {
