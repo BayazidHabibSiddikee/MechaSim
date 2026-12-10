@@ -21,11 +21,29 @@ export function pointToPadCopperDistance(point: PcbGeometryPoint, pad: PcbGeomet
   if (pad.shape === 'circle') return Math.max(0, Math.hypot(local.xMm, local.yMm) - Math.max(rx, ry));
   if (pad.shape === 'oval') {
     const a = Math.max(rx, 1e-9), b = Math.max(ry, 1e-9);
-    const normalized = Math.sqrt((local.xMm / a) ** 2 + (local.yMm / b) ** 2);
-    const radial = Math.hypot(local.xMm, local.yMm);
-    if (radial < 1e-12) return Math.min(a, b);
-    const boundaryRadius = radial / Math.max(normalized, 1e-12);
-    return Math.max(0, radial - boundaryRadius);
+    const px = Math.abs(local.xMm), py = Math.abs(local.yMm);
+    if ((px / a) ** 2 + (py / b) ** 2 <= 1) return 0;
+    if (px < 1e-12) return Math.max(0, py - b);
+    if (py < 1e-12) return Math.max(0, px - a);
+    // Find the nearest point on the ellipse boundary by minimizing Euclidean
+    // distance over its first quadrant. The radial approximation is not the
+    // true shortest distance except on the principal axes.
+    const distanceAt = (theta: number) =>
+      (a * Math.cos(theta) - px) ** 2 + (b * Math.sin(theta) - py) ** 2;
+    let lo = 0, hi = Math.PI / 2;
+    const ratio = (Math.sqrt(5) - 1) / 2;
+    let left = hi - ratio * (hi - lo), right = lo + ratio * (hi - lo);
+    let leftValue = distanceAt(left), rightValue = distanceAt(right);
+    for (let i = 0; i < 48; i++) {
+      if (leftValue <= rightValue) {
+        hi = right; right = left; rightValue = leftValue;
+        left = hi - ratio * (hi - lo); leftValue = distanceAt(left);
+      } else {
+        lo = left; left = right; leftValue = rightValue;
+        right = lo + ratio * (hi - lo); rightValue = distanceAt(right);
+      }
+    }
+    return Math.sqrt(Math.max(0, Math.min(distanceAt(lo), distanceAt(hi), distanceAt((lo + hi) / 2))));
   }
   const dx = Math.max(Math.abs(local.xMm) - rx, 0);
   const dy = Math.max(Math.abs(local.yMm) - ry, 0);
