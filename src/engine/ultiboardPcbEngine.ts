@@ -1164,10 +1164,15 @@ export function runPcbDrc(
   }
 
   const totalNetCount = layout.nets.length;
-  const routedNetCount = layout.nets.filter((net) => isPcbNetFullyRouted(net, layout)).length;
+  // Connectivity is expensive (it builds a DSU over copper geometry), so
+  // evaluate it once per net and reuse the result for both metrics and DRC.
+  const routedStatusByNet = new Map(
+    layout.nets.map((net) => [net.netName, isPcbNetFullyRouted(net, layout)] as const)
+  );
+  const routedNetCount = [...routedStatusByNet.values()].filter(Boolean).length;
 
   for (const net of layout.nets) {
-    if (isPcbNetFullyRouted(net, layout)) continue;
+    if (routedStatusByNet.get(net.netName)) continue;
     const firstPad = layout.footprints
       .flatMap((fp) => fp.pads)
       .find((pad) => net.padIds.includes(pad.id));
