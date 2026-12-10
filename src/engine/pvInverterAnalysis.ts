@@ -1691,7 +1691,7 @@ export function validateReferenceSignal(
   };
 }
 
-function analyzeSignalSpectrum(
+export function analyzeSignalSpectrum(
   samples: Float64Array,
   sampleRateHz: number,
   fundamentalHz: number,
@@ -2486,6 +2486,9 @@ export function analyzeCircuitPowerHarmonics(
         : waveform === 'triangle' || waveform === 'sawtooth'
           ? vRms * Math.sqrt(3)
           : vRms * Math.SQRT2;
+    const vOffset = genSrc.type === 'function_generator'
+      ? Number(genSrc.properties.offset_v ?? 0)
+      : 0;
     const rComp = components.find((c) => c.type === 'resistor');
     const rVal = rComp ? Math.max(1, Number(rComp.properties.resistance ?? 100)) : 100;
 
@@ -2526,10 +2529,13 @@ export function analyzeCircuitPowerHarmonics(
     const scale = Math.SQRT2 / (fftSize * vWin.coherentGain);
     const vFundRms = Math.hypot(vDft.re[cyclesReq] ?? 0, vDft.im[cyclesReq] ?? 0) * scale;
     const iFundRms = Math.hypot(iDft.re[cyclesReq] ?? 0, iDft.im[cyclesReq] ?? 0) * scale;
-    const vTrueRms = Math.sqrt(sumVSq / fftSize);
-    const iTrueRms = Math.sqrt(sumISq / fftSize);
-    const thdV = vFundRms > 1e-6 ? (Math.sqrt(Math.max(0, vTrueRms * vTrueRms - vFundRms * vFundRms)) / vFundRms) * 100 : 0;
-    const thdI = iFundRms > 1e-6 ? (Math.sqrt(Math.max(0, iTrueRms * iTrueRms - iFundRms * iFundRms)) / iFundRms) * 100 : 0;
+    const vMeasurements = measureWaveform(vSamples);
+    const iMeasurements = measureWaveform(iSamples);
+    const vTrueRms = vMeasurements.rms;
+    const iTrueRms = iMeasurements.rms;
+    // THD-F excludes DC offset; do not count the signal's mean as distortion.
+    const thdV = vFundRms > 1e-6 ? (Math.sqrt(Math.max(0, vMeasurements.acRms ** 2 - vFundRms * vFundRms)) / vFundRms) * 100 : 0;
+    const thdI = iFundRms > 1e-6 ? (Math.sqrt(Math.max(0, iMeasurements.acRms ** 2 - iFundRms * iFundRms)) / iFundRms) * 100 : 0;
 
     const maxOrderEff = Math.min(maxOrderReq, Math.floor(half / cyclesReq));
     const harmonicSpectrum: HarmonicSpectrumPoint[] = [];
