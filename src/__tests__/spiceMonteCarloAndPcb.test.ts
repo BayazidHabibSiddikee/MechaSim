@@ -424,8 +424,8 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
 describe('KiCad Electrical Rule Check', () => {
   it('reports output contention separately from geometric PCB DRC', () => {
     const outputComponents: CircuitComponent[] = [
-      { id: 'plc1', type: 'plc_output', name: 'PLC-A', x: 0, y: 0, width: 60, height: 40, rotation: 0, properties: {} },
-      { id: 'plc2', type: 'plc_output', name: 'PLC-B', x: 100, y: 0, width: 60, height: 40, rotation: 0, properties: {} },
+      { id: 'plc1', type: 'plc_8i8o', name: 'PLC-A', x: 0, y: 0, width: 60, height: 40, rotation: 0, properties: {} },
+      { id: 'plc2', type: 'plc_8i8o', name: 'PLC-B', x: 100, y: 0, width: 60, height: 40, rotation: 0, properties: {} },
     ];
     const outputConnections: CircuitConnection[] = [
       { id: 'w1', from_component: 'plc1', from_port: 'Q0.0', to_component: 'plc2', to_port: 'Q0.0', points: [] },
