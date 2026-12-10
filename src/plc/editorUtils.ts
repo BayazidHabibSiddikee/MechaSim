@@ -77,9 +77,10 @@ export function lintPLCProgram(program: PLCProgram): LintWarning[] {
           message: `Invalid timer address "${node.address || '(empty)'}" — use T1, T2, ...`,
         });
       } else {
-        const list = timerDefs.get(node.address) ?? [];
+        const address = node.address.trim().toUpperCase();
+        const list = timerDefs.get(address) ?? [];
         list.push({ rungId, nodeId: node.id });
-        timerDefs.set(node.address, list);
+        timerDefs.set(address, list);
       }
     } else if (node.kind === 'CTU' || node.kind === 'CTU_RESET') {
       if (!VALID_COUNTER_ADDR_RE.test(node.address.trim())) {
@@ -90,9 +91,10 @@ export function lintPLCProgram(program: PLCProgram): LintWarning[] {
           message: `Invalid counter address "${node.address || '(empty)'}" — use C1, C2, ...`,
         });
       } else if (node.kind === 'CTU') {
-        const list = counterDefs.get(node.address) ?? [];
+        const address = node.address.trim().toUpperCase();
+        const list = counterDefs.get(address) ?? [];
         list.push({ rungId, nodeId: node.id });
-        counterDefs.set(node.address, list);
+        counterDefs.set(address, list);
       }
     }
 
