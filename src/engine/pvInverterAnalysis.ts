@@ -3334,9 +3334,11 @@ export function computeSpectrumThdSummary(
           ? 'DC Output Voltage (Vdc)'
           : topologyKind === 'ac_converter'
             ? 'Output Voltage (Vo)'
-            : 'Post-Filter Output (Vo)',
+            : topologyKind === 'three_phase'
+              ? 'Line-to-Line Voltage (VLL)'
+              : 'Post-Filter Output (Vo)',
       unit: 'V',
-      isComplianceTarget: topologyKind !== 'diode_rectifier',
+      isComplianceTarget: topologyKind === 'pv_inverter',
       getRms: (pt) => pt.vOutRms,
     },
     {
@@ -3346,7 +3348,9 @@ export function computeSpectrumThdSummary(
           ? 'AC Input Voltage (Vin)'
           : topologyKind === 'ac_converter'
             ? 'Source Voltage (Vs)'
-            : 'Pre-Filter Bridge (Vinv)',
+            : topologyKind === 'three_phase'
+              ? 'Phase-to-Neutral Voltage (VLN)'
+              : 'Pre-Filter Bridge (Vinv)',
       unit: 'V',
       isComplianceTarget: false,
       getRms: (pt) => pt.vInvRms,
@@ -3356,7 +3360,9 @@ export function computeSpectrumThdSummary(
       label:
         topologyKind === 'diode_rectifier'
           ? 'AC Line Current (Iac)'
-          : 'Load Current (Iload)',
+          : topologyKind === 'three_phase'
+            ? 'Phase Current (Iphase)'
+            : 'Load Current (Iload)',
       unit: 'A',
       isComplianceTarget: topologyKind === 'diode_rectifier',
       getRms: (pt) => pt.iLoadRms,
