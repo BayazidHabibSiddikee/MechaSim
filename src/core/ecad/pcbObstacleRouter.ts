@@ -64,6 +64,7 @@ function pointBlocked(p: Point, input: RouterInput, cellInflation: number): bool
   if (p.xMm < edge || p.yMm < edge || p.xMm > input.widthMm - edge || p.yMm > input.heightMm - edge) return true;
 
   for (const pad of input.pads) {
+    if (pad.drillMm === 0 && input.layer !== 'F.Cu') continue;
     if (pad.netName === input.netName || pad.id === input.start.id || pad.id === input.end.id) continue;
     const hx = pad.widthMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + cellInflation;
     const hy = pad.heightMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + cellInflation;
@@ -114,6 +115,21 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   };
   const start = findFree(startX, startY), end = findFree(endX, endY);
   if (!start || !end) return null;
+  const leadIsClear = (from: Point, to: Point): boolean => {
+    const distance = Math.hypot(to.xMm - from.xMm, to.yMm - from.yMm);
+    const samples = Math.max(1, Math.ceil(distance / (step / 3)));
+    for (let i = 1; i <= samples; i++) {
+      const t = i / samples;
+      const point = {
+        xMm: from.xMm + (to.xMm - from.xMm) * t,
+        yMm: from.yMm + (to.yMm - from.yMm) * t,
+      };
+      if (pointBlocked(point, input, inflation)) return false;
+    }
+    return true;
+  };
+  if (!leadIsClear(input.start, toPoint(start[0], start[1])) ||
+      !leadIsClear(input.end, toPoint(end[0], end[1]))) return null;
 
   const directions = input.routingAngleMode === 'orthogonal'
     ? [[1,0],[-1,0],[0,1],[0,-1]]
@@ -147,6 +163,15 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
       const points: Point[] = [input.start, ...cells, input.end];
       const compact: Point[] = [];
       for (const point of points) {
+        while (compact.length >= 2) {
+          const a = compact[compact.length - 2], b = compact[compact.length - 1];
+          const cross = (b.xMm - a.xMm) * (point.yMm - b.yMm) -
+            (b.yMm - a.yMm) * (point.xMm - b.xMm);
+          const dot = (b.xMm - a.xMm) * (point.xMm - b.xMm) +
+            (b.yMm - a.yMm) * (point.yMm - b.yMm);
+          if (Math.abs(cross) > 1e-6 || dot < 0) break;
+          compact.pop();
+        }
         const last = compact[compact.length - 1];
         if (!last || Math.hypot(point.xMm - last.xMm, point.yMm - last.yMm) > 0.02) compact.push(point);
       }
