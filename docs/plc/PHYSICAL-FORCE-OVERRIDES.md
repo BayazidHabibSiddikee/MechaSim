@@ -6,20 +6,20 @@
 
 ## Current status
 
-The virtual `PLCEngine` supports `AUTO`, `FORCE_1`, and `FORCE_0`. The physical PLC scan adapter reconstructs a runtime for each circuit scan and currently accepts no physical force table, so physical force controls are intentionally disabled in the UI.
+The virtual `PLCEngine` supports `AUTO`, `FORCE_1`, and `FORCE_0`. The physical PLC scan adapter now accepts a force table scoped to the PLC component simulation state. The electrical solver passes only that component's table and clears it on 24 V loss or rejected program scans. Adapter-level regression tests cover forced inputs, forced outputs, power-loss precedence, and rejected-program behavior. UI wiring, force badges/warnings, timer/counter address validation, and reset/target-switch lifecycle verification remain.
 
 ## Remaining tasks
 
-- [ ] Choose a per-component simulation-state contract for force overrides. Do not use one global force table shared by every PLC.
-- [ ] Pass the selected component's force state to the physical scan adapter on each committed scan.
+- [x] Choose a per-component simulation-state contract: optional `ComponentSimState.plcForces`; never use one global force table shared by every PLC.
+- [x] Pass the selected component's force state to the physical scan adapter.
 - [ ] Support only validated addresses available to that physical model: DI `I`, DO `Q`, marker `M`, timer done `Tn.Q`, and counter done `Cn.Q`.
 - [ ] Keep input forces in the input sampling stage and output forces at final output arbitration. Preserve the normal rung write order when mode is AUTO.
-- [ ] Ensure a force cannot keep an output energized while the PLC is unpowered or after a fail-safe rejection.
+- [x] Ensure a force cannot keep an output energized while the PLC is unpowered or after a fail-safe rejection.
 - [ ] Define and test force behavior on STOP, RESET, loss/restoration of 24V, PLC target switching, and component deletion.
 - [ ] Add force badges and clear controls to the I/O mapping and watch views.
 - [ ] Display a clear simulation-only warning when any physical channel is forced.
 - [ ] Add clear-all-forces and per-channel AUTO recovery.
-- [ ] Add tests for invalid addresses, 8I/8O vs 16I/16O bounds, I/Q/M/T.Q/C.Q behavior, multiple independent PLCs, and fail-safe cleanup.
+- [ ] Add tests for invalid addresses, 8I/8O vs 16I/16O bounds, M/T.Q/C.Q behavior, multiple independent PLCs, and fail-safe cleanup. (Initial adapter tests now cover I/Q and fail-safe cases.)
 
 ## Safety requirements
 
