@@ -531,8 +531,14 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       return [];
     }
   }, [activeLayout]);
-  const activeGerber =
-    gerberFiles[Math.min(selectedGerberIdx, gerberFiles.length - 1)] ?? gerberFiles[0];
+  const activeGerber: GerberFileArtifact =
+    gerberFiles[Math.min(selectedGerberIdx, gerberFiles.length - 1)] ?? gerberFiles[0] ?? {
+      filename: 'Gerber_Export_Blocked.txt',
+      layerLabel: 'Fabrication export unavailable',
+      format: 'CSV',
+      content: 'No fabrication-ready Gerber bundle is available. Resolve PCB DRC, connectivity and copper-clearance blockers first.',
+      sizeBytes: 0,
+    };
   const activeGerberPreview = useMemo(
     () => activeGerber ? parseGerberPreview(activeGerber.content, activeGerber.format) : [],
     [activeGerber]
