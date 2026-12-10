@@ -297,7 +297,8 @@ export function executePlcScanCycle(
   powered = true,
   advanceTimers = true,
   inputPorts: readonly string[] = PLC_INPUT_PORTS,
-  outputPorts: readonly string[] = PLC_OUTPUT_PORTS
+  outputPorts: readonly string[] = PLC_OUTPUT_PORTS,
+  forces: Record<string, ForceValue> = {}
 ): PlcScanMemory {
   const previous = prevMemory
     ? {
