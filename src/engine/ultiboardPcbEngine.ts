@@ -1110,6 +1110,30 @@ export function runPcbDrc(
     }
   }
 
+  // Imported copper must also respect the board-edge keep-in, not only pad centers.
+  for (const trace of layout.traces) {
+    const edgeClearance = layout.config.clearanceMinMm + trace.widthMm / 2;
+    for (let i = 1; i < trace.points.length; i++) {
+      const a = trace.points[i - 1], b = trace.points[i];
+      const minimumX = Math.min(a.xMm, b.xMm), maximumX = Math.max(a.xMm, b.xMm);
+      const minimumY = Math.min(a.yMm, b.yMm), maximumY = Math.max(a.yMm, b.yMm);
+      if (
+        minimumX < edgeClearance || minimumY < edgeClearance ||
+        maximumX > layout.config.widthMm - edgeClearance ||
+        maximumY > layout.config.heightMm - edgeClearance
+      ) {
+        violations.push({
+          id: `drc_edge_track_${trace.id}_${i}`,
+          severity: 'error',
+          ruleCode: 'EDGE_DIST',
+          message: `Track ${trace.id} violates board-edge copper keep-in.`,
+          xMm: (a.xMm + b.xMm) / 2,
+          yMm: (a.yMm + b.yMm) / 2,
+        });
+      }
+    }
+  }
+
   // Check the actual rotated pad extents against the board-edge keep-in distance.
   for (const fp of layout.footprints) {
     for (const pad of fp.pads) {
