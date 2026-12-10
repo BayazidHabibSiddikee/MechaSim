@@ -119,6 +119,18 @@ describe('physical PLC force state lifecycle', () => {
     });
   });
 
+  it('returns one channel to AUTO without changing the other forced bits', () => {
+    const states: Record<string, ComponentSimState> = {};
+    const plc = makePlc('plc-auto');
+    updatePhysicalPlcForceState(states, plc, 'I0.0', 'FORCE_1');
+    updatePhysicalPlcForceState(states, plc, 'Q0.0', 'FORCE_0');
+
+    const next = updatePhysicalPlcForceState(states, plc, 'I0.0', 'AUTO');
+
+    expect(next).toEqual({ 'Q0.0': 'FORCE_0' });
+    expect(states['plc-auto'].plcForces).toEqual({ 'Q0.0': 'FORCE_0' });
+  });
+
   it('clears only the requested controller force table', () => {
     const states: Record<string, ComponentSimState> = {};
     const plcA = makePlc('plc-a');
