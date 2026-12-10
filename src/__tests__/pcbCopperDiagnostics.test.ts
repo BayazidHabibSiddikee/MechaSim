@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultPcbBoardConfig, runPcbDrc, type PcbLayoutResult } from '../engine/ultiboardPcbEngine';
+import { createDefaultPcbBoardConfig, exportGerberBundle, runPcbDrc, type PcbLayoutResult } from '../engine/ultiboardPcbEngine';
 
 function makeLayout(overrides: Partial<PcbLayoutResult> = {}): PcbLayoutResult {
   const config = { ...createDefaultPcbBoardConfig('Copper_Clearance_Test'), clearanceMinMm: 0.2 };
@@ -41,6 +41,19 @@ describe('PCB copper-clearance diagnostics', () => {
     // These diagnostics are explicitly advisory until obstacle-aware routing exists.
     expect(report.passed).toBe(true);
     expect(report.errorCount).toBe(0);
+  });
+
+  it('blocks fabrication export when copper-clearance diagnostics remain unresolved', () => {
+    const layout = makeLayout({
+      traces: [
+        { id: 'export-a', netName: 'NET_A', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 5, yMm: 10 }, { xMm: 15, yMm: 10 }] },
+        { id: 'export-b', netName: 'NET_B', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 10, yMm: 5 }, { xMm: 10, yMm: 15 }] },
+      ],
+    });
+    const report = runPcbDrc(layout);
+    expect(report.passed).toBe(true);
+    expect(report.violations.some((item) => item.ruleCode === 'COPPER_CLEARANCE')).toBe(true);
+    expect(() => exportGerberBundle({ ...layout, drc: report })).toThrow(/copper-clearance violation/);
   });
 
   it('does not report same-net crossings or tracks on different copper layers', () => {
