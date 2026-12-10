@@ -649,6 +649,7 @@ Ohm's Law:
   }, [components, connections, simMode, fs.syncActiveCircuit]);
 
   // 6. IEC 61131-3 PLC Ladder Controller coupled to live 2D/3D simulation
+  const [activePlcTargetId, setActivePlcTargetId] = useState(VIRTUAL_PLC_TARGET_ID);
   const plc = usePlcController({
     components,
     simSnapshot: sim.simSnapshot,
@@ -658,12 +659,12 @@ Ohm's Law:
     },
     onDriveComponent: history.updateProperties,
     onStatus: setStatusMsg,
+    scanEnabled: activePlcTargetId === VIRTUAL_PLC_TARGET_ID,
   });
   plcMemoryRef.current = plc.memory;
 
   // The workspace has one virtual controller by default, but can bind its editor
   // to a physical PLC component already placed in the electrical schematic.
-  const [activePlcTargetId, setActivePlcTargetId] = useState(VIRTUAL_PLC_TARGET_ID);
   const [virtualPlcProgram, setVirtualPlcProgram] = useState<PLCProgram>(() => plc.program);
   const physicalProgramSyncRef = useRef<{ id: string; source: string } | null>(null);
   const schematicPlcTargets = useMemo(
