@@ -1229,9 +1229,18 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   ).sort((a, b) => a - b);
   const traceApertureMap = new Map<string, number>();
   uniqueWidths.forEach((width, index) => traceApertureMap.set(width.toFixed(3), 10 + index));
-  const D_CIRCLE_PAD = 10 + uniqueWidths.length;
-  const D_RECT_PAD = D_CIRCLE_PAD + 1;
-  const D_VIA = D_RECT_PAD + 1;
+  const padApertureKey = (pad: PcbPad) =>
+    `${pad.shape}:${Number(pad.widthMm.toFixed(3)).toFixed(3)}:${Number(pad.heightMm.toFixed(3)).toFixed(3)}`;
+  const uniquePadApertures = Array.from(new Map(
+    layout.footprints.flatMap((fp) => fp.pads).map((pad) => [padApertureKey(pad), {
+      key: padApertureKey(pad),
+      shape: pad.shape,
+      widthMm: pad.widthMm,
+      heightMm: pad.heightMm,
+    }])
+  ).values());
+  const padApertureMap = new Map(uniquePadApertures.map((pad, index) => [pad.key, 10 + uniqueWidths.length + index]));
+  const D_VIA = 10 + uniqueWidths.length + uniquePadApertures.length;
 
   const buildCopperGerber = (layer: PcbCopperLayer, ext: string, desc: string): GerberFileArtifact => {
     const lines: string[] = [
@@ -1244,19 +1253,28 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     for (const [width, dCode] of traceApertureMap) {
       lines.push(`%ADD${dCode}C,${width}*%`);
     }
-    lines.push(
-      `%ADD${D_CIRCLE_PAD}C,1.600*%`,
-      `%ADD${D_RECT_PAD}R,1.600X1.600*%`,
-      `%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`
-    );
+    for (const pad of uniquePadApertures) {
+      const dCode = padApertureMap.get(pad.key)!;
+      const width = Number(pad.widthMm.toFixed(3)).toFixed(3);
+      const height = Number(pad.heightMm.toFixed(3)).toFixed(3);
+      const shapeCode = pad.shape === 'rect' ? 'R' : pad.shape === 'oval' ? 'O' : 'C';
+      const dimensions = shapeCode === 'C' ? Number(Math.max(pad.widthMm, pad.heightMm).toFixed(3)).toFixed(3) : `${width}X${height}`;
+      lines.push(`%ADD${dCode}${shapeCode},${dimensions}*%`);
+    }
+    lines.push(`%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`);
 
-    // Flash pads
+    // Flash pads using each pad's actual copper aperture and orientation.
     for (const fp of layout.footprints) {
       for (const pad of fp.pads) {
         // SMD pads only on F.Cu
         if (pad.drillMm === 0 && layer !== 'F.Cu') continue;
-        lines.push(pad.shape === 'rect' ? `D${D_RECT_PAD}*` : `D${D_CIRCLE_PAD}*`);
+        const dCode = padApertureMap.get(padApertureKey(pad));
+        if (dCode === undefined) throw new Error(`Missing Gerber aperture for pad ${pad.id}.`);
+        lines.push(`D${dCode}*`);
+        const rotation = ((pad.rotationDeg ?? fp.rotationDeg ?? 0) % 360 + 360) % 360;
+        if (pad.shape !== 'circle' && rotation !== 0) lines.push(`%LR${rotation}*%`);
         lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+        if (pad.shape !== 'circle' && rotation !== 0) lines.push('%LR0*%');
       }
     }
 
@@ -1352,35 +1370,31 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     `M02*`,
   ].join('\n');
 
-  // Excellon NC Drill (.DRL)
-  const drillLines: string[] = [
-    `M48`,
-    `; MechaSim Ultiboard Excellon NC Drill File`,
-    `METRIC,TZ`,
-    `T01C0.850`,
-    `T02C${layout.config.viaDrillMm.toFixed(3)}`,
-    `T03C3.200`,
-    `%`,
-    `G90`,
-    `G05`,
-    `T01`,
+  // Excellon NC Drill (.DRL): every physical hole diameter gets its own tool.
+  const drillOperations = [
+    ...layout.footprints.flatMap((fp) => fp.pads.filter((pad) => pad.drillMm > 0).map((pad) => ({
+      diameter: pad.drillMm, xMm: pad.xMm, yMm: pad.yMm, kind: 'PTH pad',
+    }))),
+    ...layout.vias.map((via) => ({ diameter: via.drillDiaMm, xMm: via.xMm, yMm: via.yMm, kind: 'via' })),
+    ...layout.mountingHoles.map((hole) => ({ diameter: hole.drillDiaMm, xMm: hole.xMm, yMm: hole.yMm, kind: 'mounting hole' })),
   ];
-  for (const fp of layout.footprints) {
-    for (const pad of fp.pads) {
-      if (pad.drillMm > 0) {
-        drillLines.push(`X${pad.xMm.toFixed(3)}Y${pad.yMm.toFixed(3)}`);
-      }
-    }
-  }
-  if (layout.vias.length > 0) {
-    drillLines.push('T02');
-    for (const via of layout.vias) {
-      drillLines.push(`X${via.xMm.toFixed(3)}Y${via.yMm.toFixed(3)}`);
-    }
-  }
-  drillLines.push('T03');
-  for (const mh of layout.mountingHoles) {
-    drillLines.push(`X${mh.xMm.toFixed(3)}Y${mh.yMm.toFixed(3)}`);
+  const drillDiameters = Array.from(new Set(drillOperations.map((item) => Number(item.diameter.toFixed(3)).toFixed(3)))).sort((a, b) => Number(a) - Number(b));
+  const drillToolMap = new Map(drillDiameters.map((diameter, index) => [diameter, index + 1]));
+  const drillLines: string[] = [
+    'M48',
+    '; MechaSim Ultiboard Excellon NC Drill File',
+    '; Combined plated and non-plated holes; verify plating separation with fabricator',
+    'METRIC,TZ',
+    ...drillDiameters.map((diameter, index) => `T${String(index + 1).padStart(2, '0')}C${diameter}`),
+    '%',
+    'G90',
+    'G05',
+  ];
+  for (const operation of drillOperations) {
+    const tool = drillToolMap.get(Number(operation.diameter.toFixed(3)).toFixed(3));
+    if (!tool) continue;
+    drillLines.push(`T${String(tool).padStart(2, '0')}`);
+    drillLines.push(`X${operation.xMm.toFixed(3)}Y${operation.yMm.toFixed(3)}`);
   }
   drillLines.push('T00', 'M30');
   const drillContent = drillLines.join('\n');
