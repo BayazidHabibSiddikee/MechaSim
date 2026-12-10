@@ -461,7 +461,7 @@ describe('PLC output propagation to physical plant components', () => {
   it('retains a bistable valve position when both solenoid outputs are de-energized', () => {
     const valve: CircuitComponent = {
       id: 'bistable-valve',
-      type: 'valve_5_2',
+      type: 'valve_5_2_bistable',
       name: 'Bistable 5/2 valve',
       x: 0,
       y: 0,
