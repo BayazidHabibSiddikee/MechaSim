@@ -102,8 +102,8 @@ export class PLCEngine {
     const isPhysicalInput = normalizedAddress.startsWith('I') && normalizedAddress in this.memory.I;
     const isPhysicalOutput = normalizedAddress.startsWith('Q') && normalizedAddress in this.memory.Q;
     const isMarker = normalizedAddress.startsWith('M') && normalizedAddress in this.memory.M;
-    const isTimerContact = /^T\\d+\\.Q$/.test(normalizedAddress);
-    const isCounterContact = /^C\\d+\\.Q$/.test(normalizedAddress);
+    const isTimerContact = /^T\d+\.Q$/.test(normalizedAddress);
+    const isCounterContact = /^C\d+\.Q$/.test(normalizedAddress);
 
     if (!isPhysicalInput && !isPhysicalOutput && !isMarker && !isTimerContact && !isCounterContact) {
       return;
@@ -128,11 +128,11 @@ export class PLCEngine {
     if (normalizedAddress.startsWith('Q')) return Boolean(this.memory.Q[normalizedAddress]);
     if (normalizedAddress.startsWith('M')) return Boolean(this.memory.M[normalizedAddress]);
     if (normalizedAddress.startsWith('T')) {
-      const base = normalizedAddress.replace(/\\.Q$/, '');
+      const base = normalizedAddress.replace(/\.Q$/, '');
       return Boolean(this.memory.T[base]?.q);
     }
     if (normalizedAddress.startsWith('C')) {
-      const base = normalizedAddress.replace(/\\.Q$/, '');
+      const base = normalizedAddress.replace(/\.Q$/, '');
       return Boolean(this.memory.C[base]?.q);
     }
     return false;
