@@ -19,14 +19,18 @@ function tokenize(expression: string): string[] {
     }
     const token = match[1].toUpperCase();
     const leadingWhitespace = match[0].match(/^\\s*/)?.[0].length ?? 0;
+    const trailingWhitespace = match[0].match(/\\s*$/)?.[0].length ?? 0;
     const tokenStart = offset + leadingWhitespace;
+    const tokenEnd = TOKEN_RE.lastIndex - trailingWhitespace;
     const previousChar = expression[tokenStart - 1];
-    const nextChar = expression[TOKEN_RE.lastIndex];
+    const nextChar = expression[tokenEnd];
     const isSymbolicToken = /^[()&|^!~]$/.test(token);
-    if (!isSymbolicToken && previousChar && !/[\\s(&|^!~)]/.test(previousChar)) {
+    const hasLeadingSeparator = leadingWhitespace > 0 || !previousChar || /[(&|^!~)]/.test(previousChar);
+    const hasTrailingSeparator = trailingWhitespace > 0 || !nextChar || /[),&|^!~]/.test(nextChar);
+    if (!isSymbolicToken && !hasLeadingSeparator) {
       throw new SyntaxError('Missing separator before "' + token + '"');
     }
-    if (!isSymbolicToken && nextChar && !/[\\s),&|^!~]/.test(nextChar)) {
+    if (!isSymbolicToken && !hasTrailingSeparator) {
       throw new SyntaxError('Missing separator after "' + token + '"');
     }
     tokens.push(token);
