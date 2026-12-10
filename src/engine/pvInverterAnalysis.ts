@@ -2038,48 +2038,76 @@ export function analyzeCircuitPowerHarmonics(
 
   const findRoot = buildQuickElectricalFindRoot(components, connections);
 
-  // Never label a single-phase approximation as a three-phase result.
-  const threePhaseSource = components.find((c) => c.type === 'three_phase_source');
+  // Dedicated balanced three-phase analysis. Source voltage is line-to-line RMS,
+  // matching the 400 V property in the electrical source model.
+  const threePhaseSource = components.find((component) => component.type === 'three_phase_source');
   if (threePhaseSource) {
+    const result = analyzeThreePhaseSourceFft(threePhaseSource, components, connections, {
+      f1Hz: f1Req,
+      cycles: cyclesReq,
+      sampleRateHz: fsFftReq,
+      maxHarmonicOrder: maxOrderReq,
+      windowFunction: windowFnReq,
+    });
+    const vLineRms = result.analysis.lineVoltages['L1-L2'].rms;
     return {
-      hasPowerStage: false,
-      topologyKind: 'none',
-      topologyLabel: 'Three-phase source detected — three-phase FFT is not available yet',
-      harmonicSpectrum: [],
-      waveformPreview: [],
+      hasPowerStage: true,
+      topologyKind: 'three_phase',
+      topologyLabel: `3-Φ Balanced Supply · ${result.analysis.frequencyHz} Hz`,
+      harmonicSpectrum: result.harmonics,
+      waveformPreview: result.waveformPreview,
+      threePhaseAnalysis: result.analysis,
+      waveformMeasurements: {
+        primary: result.primaryMetrics,
+        secondary: result.analysis.lineVoltages['L1-L2'],
+        current: result.currentMetrics,
+      },
+      spectralPeaks: [
+        { signalLabel: 'L1 phase voltage', peaks: result.spectralPeaks },
+      ],
       fftSettings: {
-        f1Hz: f1Req,
+        f1Hz: result.analysis.frequencyHz,
         fftWindowCycles: cyclesReq,
-        fftSampleRateHz: fsFftReq,
+        fftSampleRateHz: Number(result.effectiveSampleRateHz.toFixed(3)),
         maxHarmonicOrder: maxOrderReq,
-        tSimSec: tSimReq,
+        tSimSec: Number((cyclesReq / result.analysis.frequencyHz).toFixed(6)),
         windowFunction: windowFnReq,
         averagingMode: avgModeReq,
         averagingCount: avgCountReq,
-        fftSize: 0,
-        effectiveSampleRateHz: fsFftReq,
-        freqResolutionHz: Number((f1Req / cyclesReq).toFixed(3)),
-        solverStepUs: 0,
+        fftSize: result.fftSize,
+        effectiveSampleRateHz: Number(result.effectiveSampleRateHz.toFixed(3)),
+        freqResolutionHz: Number((result.effectiveSampleRateHz / result.fftSize).toFixed(6)),
+        solverStepUs: Number((1e6 / result.effectiveSampleRateHz).toFixed(4)),
         tWinStartSec: 0,
-        tWinEndSec: tSimReq,
-        maxOrderEvaluated: 0,
+        tWinEndSec: Number((cyclesReq / result.analysis.frequencyHz).toFixed(6)),
+        maxOrderEvaluated: result.harmonics.length,
       },
       summary: {
-        sourceLabel: 'Three-phase source',
-        loadLabel: 'Not analysed',
-        vPrimaryRms: 0,
-        vSecondaryRms: 0,
-        vFundRms: 0,
-        iLoadRms: 0,
-        iLoadPk: 0,
-        pLoadW: 0,
-        thdPrimaryPct: 0,
-        thdSecondaryPct: 0,
+        sourceLabel: `${result.analysis.lineToLineRatedRmsV.toFixed(1)} V line-line RMS`,
+        loadLabel: result.analysis.loadDescription,
+        vPrimaryRms: result.analysis.phaseToNeutralRatedRmsV,
+        vSecondaryRms: vLineRms,
+        vFundRms: vLineRms,
+        iLoadRms: result.analysis.phases.L1.current.rms,
+        iLoadPk: Math.max(
+          Math.abs(result.analysis.phases.L1.current.positivePeak),
+          Math.abs(result.analysis.phases.L1.current.negativePeak)
+        ),
+        pLoadW: result.analysis.totalActivePowerW,
+        thdPrimaryPct: result.analysis.phases.L1.voltage.rms > 0
+          ? result.harmonics.slice(1).reduce((sum, point) => sum + point.vInvRms ** 2, 0) ** 0.5 /
+            Math.max(1e-12, result.harmonics[0]?.vInvRms ?? 0) * 100
+          : 0,
+        thdSecondaryPct: result.analysis.lineVoltages['L1-L2'].rms > 0
+          ? result.analysis.lineVoltages['L1-L2'].acRms / result.analysis.lineVoltages['L1-L2'].rms * 100
+          : 0,
         thdCurrentPct: 0,
-        h3Pct: 0,
-        h5Pct: 0,
+        h3Pct: result.harmonics[2]?.vInvPct ?? 0,
+        h5Pct: result.harmonics[4]?.vInvPct ?? 0,
       },
-      note: 'Three-phase source detected. The current analyzer reports single-phase channels only, so it does not generate a misleading single-phase approximation for this circuit.',
+      note: result.analysis.loadModel === 'ideal-source-only'
+        ? 'Three-phase FFT is a balanced ideal-source waveform analysis. No load current or power is assumed; add explicit L1/L2/L3-to-neutral resistors for the supported star-resistive load model. Motors, inductive networks and delta loads are not transient-solved by this analyzer.'
+        : 'Three-phase FFT uses the ideal balanced source plus explicit star-connected resistive branches. This is a source/load analytical model, not a full network transient solve.',
     };
   }
 
