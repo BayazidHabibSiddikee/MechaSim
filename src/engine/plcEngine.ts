@@ -323,7 +323,7 @@ export function executePlcScanCycle(
       const elapsedMs = Number.isFinite(rawElapsedMs)
         ? Math.min(presetMs, Math.max(0, rawElapsedMs))
         : 0;
-      return [address, {
+      return [address.trim().toUpperCase(), {
         elapsedMs,
         presetMs,
         q: Number.isFinite(rawElapsedMs) && Boolean(timer.done),
@@ -340,7 +340,7 @@ export function executePlcScanCycle(
       const preset = Number.isFinite(rawPreset)
         ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(1, Math.trunc(rawPreset)))
         : 1;
-      return [address, {
+      return [address.trim().toUpperCase(), {
         count,
         preset,
         q: count >= preset,
