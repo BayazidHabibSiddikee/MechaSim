@@ -772,15 +772,15 @@ export function resolvePlcOutputPatches(
   const anyValveExplicit = components.some(
     (c) =>
       DIRECTIONAL_VALVE_TYPES.has(c.type) &&
-      (Boolean(normalizePlcBitAddress(c.properties.plc_output)) ||
-        Boolean(normalizePlcBitAddress(c.properties.plc_output_b)))
+      (Boolean(getOutputAddress(c, 'plc_output')) ||
+        Boolean(getOutputAddress(c, 'plc_output_b')))
   );
   const firstValve = components.find((c) => DIRECTIONAL_VALVE_TYPES.has(c.type));
 
   for (const comp of components) {
     if (DIRECTIONAL_VALVE_TYPES.has(comp.type)) {
-      const explicitA = resolveControllerIoAddress(comp, controllerId, 'plc_output');
-      const explicitB = resolveControllerIoAddress(comp, controllerId, 'plc_output_b');
+      const explicitA = getOutputAddress(comp, 'plc_output');
+      const explicitB = getOutputAddress(comp, 'plc_output_b');
       const useLegacyDefault = !anyValveExplicit && firstValve?.id === comp.id;
 
       const pinA = explicitA || (useLegacyDefault ? 'Q0.0' : '');
@@ -819,7 +819,7 @@ export function resolvePlcOutputPatches(
     }
 
     if (PLC_ELECTRICAL_OUTPUT_TYPES.has(comp.type)) {
-      const pin = normalizePlcBitAddress(comp.properties.plc_output);
+      const pin = getOutputAddress(comp, 'plc_output');
       if (!pin) continue;
       const desired = isHigh(pin);
       if (Boolean(comp.properties.actuated) !== desired) {
@@ -829,7 +829,7 @@ export function resolvePlcOutputPatches(
     }
 
     if (PRESSURE_SOURCE_TYPES.has(comp.type)) {
-      const pin = normalizePlcBitAddress(comp.properties.plc_output);
+      const pin = getOutputAddress(comp, 'plc_output');
       if (!pin) continue;
       const desired = isHigh(pin);
       if ((comp.properties.running !== false) !== desired) {
