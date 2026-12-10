@@ -1408,6 +1408,96 @@ export interface PowerFftSettings {
   windowFunction?: FftWindowFunction;
   averagingMode?: FftSignalAveragingMode;
   averagingCount?: number;
+  /** Optional carrier frequency for classifying switching groups and sidebands. */
+  switchingFrequencyHz?: number;
+}
+
+export type ClassifiedHarmonicType =
+  | 'fundamental'
+  | 'harmonic'
+  | 'switching'
+  | 'sideband'
+  | 'interharmonic';
+
+export interface ClassifiedSpectralPeak {
+  frequencyHz: number;
+  magnitudeRms: number;
+  magnitudePct: number;
+  phaseRad: number;
+  harmonicType: ClassifiedHarmonicType;
+  harmonicOrder: number | null;
+  carrierOrder?: number;
+  sidebandOrder?: number;
+  offsetHz?: number;
+}
+
+export interface WaveformMeasurements {
+  sampleCount: number;
+  mean: number;
+  rms: number;
+  acRms: number;
+  positivePeak: number;
+  negativePeak: number;
+  peakToPeak: number;
+  rectifiedMean: number;
+  formFactor: number;
+  crestFactor: number;
+}
+
+export interface ThreePhaseWaveformPreviewPoint {
+  tMs: number;
+  L1: number;
+  L2: number;
+  L3: number;
+  V12: number;
+  V23: number;
+  V31: number;
+  I1: number;
+  I2: number;
+  I3: number;
+}
+
+export interface ThreePhaseFftPhaseReport {
+  phaseAngleDeg: number;
+  voltage: WaveformMeasurements;
+  current: WaveformMeasurements;
+  harmonics: HarmonicSpectrumPoint[];
+}
+
+export interface ThreePhaseFftAnalysis {
+  lineToLineRatedRmsV: number;
+  phaseToNeutralRatedRmsV: number;
+  frequencyHz: number;
+  phaseSequence: 'L1-L2-L3';
+  loadModel: 'ideal-source-only' | 'star-resistive' | 'shorted';
+  loadDescription: string;
+  phases: Record<'L1' | 'L2' | 'L3', ThreePhaseFftPhaseReport>;
+  lineVoltages: Record<'L1-L2' | 'L2-L3' | 'L3-L1', WaveformMeasurements>;
+  neutralCurrent: WaveformMeasurements;
+  totalActivePowerW: number;
+  totalApparentPowerVA: number;
+  powerFactor: number;
+  phasePeakV: number;
+  linePeakV: number;
+  waveformPreview: ThreePhaseWaveformPreviewPoint[];
+}
+
+export interface ReferenceSignalValidationReport {
+  sampleCount: number;
+  measuredRms: number;
+  referenceRms: number;
+  rmse: number;
+  mae: number;
+  nrmsePct: number;
+  rmsErrorPct: number;
+  correlation: number;
+  tolerancePct: number;
+  passed: boolean;
+}
+
+export interface SignalSpectralPeakSet {
+  signalLabel: string;
+  peaks: ClassifiedSpectralPeak[];
 }
 
 export interface HarmonicSpectrumPhasorPoint {
@@ -1443,7 +1533,7 @@ export interface SignalAveragedSpectrumResult {
 
 export interface CircuitPowerHarmonicReport {
   hasPowerStage: boolean;
-  topologyKind: 'pv_inverter' | 'diode_rectifier' | 'ac_converter' | 'none';
+  topologyKind: 'pv_inverter' | 'diode_rectifier' | 'ac_converter' | 'three_phase' | 'none';
   topologyLabel: string;
   extractedPvConfig?: PvInverterConfig;
   metrics?: PvInverterMetrics;
@@ -1452,6 +1542,13 @@ export interface CircuitPowerHarmonicReport {
   waveformPreview: PvWaveformPreviewPoint[];
   gatePulsePreview?: PvGatePulsePoint[];
   stftTimeSeries?: SpectrogramTimeSeriesBuffer;
+  threePhaseAnalysis?: ThreePhaseFftAnalysis;
+  waveformMeasurements?: {
+    primary: WaveformMeasurements;
+    secondary: WaveformMeasurements;
+    current: WaveformMeasurements;
+  };
+  spectralPeaks?: SignalSpectralPeakSet[];
   fftSettings: PowerFftSettings & {
     windowFunction: FftWindowFunction;
     averagingMode: FftSignalAveragingMode;
