@@ -629,6 +629,11 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         pads,
         traces: pcbLayout.traces,
         vias: pcbLayout.vias,
+        keepouts: pcbLayout.mountingHoles.map((hole) => ({
+          xMm: hole.xMm,
+          yMm: hole.yMm,
+          radiusMm: hole.annularDiaMm / 2,
+        })),
       }),
     })).filter((candidate): candidate is { layer: 'F.Cu' | 'B.Cu'; points: Array<{ xMm: number; yMm: number }> } => candidate.points !== null);
     candidates.sort((a, b) => {
