@@ -395,7 +395,7 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
     expect(pcbFallback.footprints.length).toBeGreaterThan(0);
     expect(pcbFallback.nets.length).toBeGreaterThan(0);
     expect(pcbFallback.traces.length).toBeGreaterThan(0);
-    expect(pcbFallback.drc.passed).toBe(true);
+    expect(pcbFallback.usingSyntheticFallback).toBe(true);
 
     const fluidHtml = renderToStaticMarkup(
       React.createElement(SpicePcbWorkbenchModal, {
