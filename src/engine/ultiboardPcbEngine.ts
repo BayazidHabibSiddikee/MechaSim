@@ -1488,9 +1488,19 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
         if (dCode === undefined) throw new Error(`Missing Gerber aperture for pad ${pad.id}.`);
         lines.push(`D${dCode}*`);
         const rotation = ((pad.rotationDeg ?? fp.rotationDeg ?? 0) % 360 + 360) % 360;
-        if (pad.shape !== 'circle' && rotation !== 0) lines.push(`%LR${rotation}*%`);
-        lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
-        if (pad.shape !== 'circle' && rotation !== 0) lines.push('%LR0*%');
+        if (pad.shape !== 'circle' && rotation !== 0) {
+          lines.push(`%LR${rotation}*%`);
+          // Layer rotation affects both the aperture and its coordinates. Emit
+          // the inverse-rotated center so the flash remains at the pad's world
+          // position while its rectangular/obround aperture rotates in place.
+          const angle = (rotation * Math.PI) / 180;
+          const localX = pad.xMm * Math.cos(angle) + pad.yMm * Math.sin(angle);
+          const localY = -pad.xMm * Math.sin(angle) + pad.yMm * Math.cos(angle);
+          lines.push(`X${mmToGerberCoord(localX)}Y${mmToGerberCoord(localY)}D03*`);
+          lines.push('%LR0*%');
+        } else {
+          lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+        }
       }
     }
 
@@ -1587,9 +1597,16 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     for (const pad of maskPads) {
       const rotation = ((pad.rotationDeg ?? 0) % 360 + 360) % 360;
       lines.push(`D${dCodes.get(key(pad))}*`);
-      if (pad.shape !== 'circle' && rotation !== 0) lines.push(`%LR${rotation}*%`);
-      lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
-      if (pad.shape !== 'circle' && rotation !== 0) lines.push('%LR0*%');
+      if (pad.shape !== 'circle' && rotation !== 0) {
+        lines.push(`%LR${rotation}*%`);
+        const angle = (rotation * Math.PI) / 180;
+        const localX = pad.xMm * Math.cos(angle) + pad.yMm * Math.sin(angle);
+        const localY = -pad.xMm * Math.sin(angle) + pad.yMm * Math.cos(angle);
+        lines.push(`X${mmToGerberCoord(localX)}Y${mmToGerberCoord(localY)}D03*`);
+        lines.push('%LR0*%');
+      } else {
+        lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+      }
     }
     lines.push('M02*');
     const content = lines.join('\\n');
