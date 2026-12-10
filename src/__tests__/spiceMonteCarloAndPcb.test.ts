@@ -19,6 +19,7 @@ import {
 } from '../engine/ultiboardPcbEngine';
 import { SpicePcbWorkbenchModal } from '../components/SpicePcbWorkbenchModal';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
+import { runKiCadErc } from '../core/ecad/kicadBridge';
 
 const SAMPLE_ANALOG_COMPONENTS: CircuitComponent[] = [
   {
@@ -324,6 +325,8 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
     );
     expect(pcbHtml).toContain('ultiboard-pcb-svg-canvas');
     expect(pcbHtml).toContain('pcb-drc-status-card');
+    expect(pcbHtml).toContain('pcb-erc-status-card');
+    expect(pcbHtml).toContain('Electrical Rule Check (KiCad ERC)');
     expect(pcbHtml).toContain('pcb-export-svg-btn');
     expect(pcbHtml).toContain('pcb-export-png-btn');
     expect(pcbHtml).toContain('pcb-exclude-fluid-toggle');
@@ -417,6 +420,27 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
 
 
 
+
+describe('KiCad Electrical Rule Check', () => {
+  it('reports output contention separately from geometric PCB DRC', () => {
+    const outputComponents: CircuitComponent[] = [
+      { id: 'plc1', type: 'plc_output', name: 'PLC-A', x: 0, y: 0, width: 60, height: 40, rotation: 0, properties: {} },
+      { id: 'plc2', type: 'plc_output', name: 'PLC-B', x: 100, y: 0, width: 60, height: 40, rotation: 0, properties: {} },
+    ];
+    const outputConnections: CircuitConnection[] = [
+      { id: 'w1', from_component: 'plc1', from_port: 'Q0.0', to_component: 'plc2', to_port: 'Q0.0', points: [] },
+    ];
+    const report = runKiCadErc({
+      name: 'ERC output conflict',
+      components: outputComponents,
+      connections: outputConnections,
+    });
+
+    expect(report.violations.some((violation) => violation.code === 'OUTPUT_OUTPUT_CONFLICT')).toBe(true);
+    expect(report.errorCount).toBeGreaterThan(0);
+    expect(report.passed).toBe(false);
+  });
+});
 
 describe('PCB Gerber dynamic trace apertures', () => {
   it('declares and selects an aperture for every unique generated trace width', () => {
