@@ -180,6 +180,7 @@ export function useSimulationLifecycle({
   const [simRunning, setSimRunning] = useState(false);
   const [simSpeed, setSimSpeed] = useState<number>(1);
   const [simSnapshot, setSimSnapshot] = useState<SimulationSnapshot | null>(null);
+  const [physicalPlcForces, setPhysicalPlcForces] = useState<Record<string, Record<string, ForceValue>>>({});
   const [telemetryHistory, setTelemetryHistory] = useState<Record<string, TelemetryPoint[]>>({});
   const [displacementHistory, setDisplacementHistory] = useState<DisplacementStepPoint[]>([]);
 
@@ -391,6 +392,12 @@ export function useSimulationLifecycle({
         address,
         mode
       );
+      setPhysicalPlcForces((prev) => {
+        const next = { ...prev };
+        if (Object.keys(nextForces).length > 0) next[componentId] = { ...nextForces };
+        else delete next[componentId];
+        return next;
+      });
       setSimSnapshot((prev) => {
         const previousState = prev?.componentStates[componentId];
         if (!prev || !previousState) return prev;
@@ -411,6 +418,12 @@ export function useSimulationLifecycle({
 
   const clearPlcForces = useCallback((componentId: string) => {
     clearPhysicalPlcForceState(engineRef.current.states, componentId);
+    setPhysicalPlcForces((prev) => {
+      if (!prev[componentId]) return prev;
+      const next = { ...prev };
+      delete next[componentId];
+      return next;
+    });
     setSimSnapshot((prev) => {
       const previousState = prev?.componentStates[componentId];
       if (!prev || !previousState || !previousState.plcForces) return prev;
@@ -425,11 +438,49 @@ export function useSimulationLifecycle({
   }, []);
 
   // Drop runtime state for deleted components so deleted PLC overrides cannot linger.
+  // Mirror power-loss / rejected-scan clears from the authoritative engine snapshot.
+  useEffect(() => {
+    if (!simSnapshot) return;
+    setPhysicalPlcForces((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const component of compsRef.current) {
+        if (component.type !== 'plc_8i8o' && component.type !== 'plc_16i16o') continue;
+        const forces = simSnapshot.componentStates[component.id]?.plcForces;
+        if (forces && Object.keys(forces).length > 0) {
+          const current = next[component.id];
+          const same = current &&
+            Object.keys(current).length === Object.keys(forces).length &&
+            Object.entries(forces).every(([address, mode]) => current[address] === mode);
+          if (!same) {
+            next[component.id] = { ...forces };
+            changed = true;
+          }
+        } else if (next[component.id]) {
+          delete next[component.id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [simSnapshot]);
+
   useEffect(() => {
     const liveIds = new Set(components.map((component) => component.id));
     for (const id of Object.keys(engineRef.current.states)) {
       if (!liveIds.has(id)) delete engineRef.current.states[id];
     }
+    setPhysicalPlcForces((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const id of Object.keys(next)) {
+        if (!liveIds.has(id)) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [components]);
 
   const masterResetLights = useCallback(
@@ -540,6 +591,7 @@ export function useSimulationLifecycle({
       notifyScopeSubscribers();
       lastSampleTimeRef.current = -1;
       setSimSnapshot(null);
+      setPhysicalPlcForces({});
       setTelemetryHistory({});
       setDisplacementHistory([]);
       if (!silent) onStatus('Simulation reset — all lights set to OFF');
@@ -635,6 +687,7 @@ export function useSimulationLifecycle({
     simSpeed,
     setSimSpeed,
     simSnapshot,
+    physicalPlcForces,
     telemetryHistory,
     displacementHistory,
     toggleSim,
