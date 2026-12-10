@@ -133,6 +133,8 @@ export interface PcbLayoutResult {
   usingSyntheticFallback?: boolean;
   /** Electrical connection endpoints that could not be mapped to a physical footprint pad. */
   unmappedPins?: PcbUnmappedPin[];
+  /** Imported fabrication features that the current model cannot preserve safely. */
+  fabricationBlockers?: string[];
 }
 
 export interface GerberFileArtifact {
@@ -1420,6 +1422,11 @@ export function assertPcbLayoutExportEligible(layout: PcbLayoutResult): void {
   if ((layout.unmappedPins?.length ?? 0) > 0) {
     throw new Error(
       `Fabrication export blocked: ${layout.unmappedPins!.length} schematic pin(s) could not be mapped to physical pads.`
+    );
+  }
+  if ((layout.fabricationBlockers?.length ?? 0) > 0) {
+    throw new Error(
+      `Fabrication export blocked: ${layout.fabricationBlockers!.join(' ')}`
     );
   }
   if (!layout.drc.passed || layout.drc.errorCount > 0) {
