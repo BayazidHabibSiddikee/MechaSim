@@ -1,3 +1,11 @@
+# HISTORICAL NOTE — 2026-12-10
+# This guide was written on 2026-11-27 for the old `prod/release-readiness`
+# branch. Its FluidSim Studio M4/M5/M6 tasks have not been re-audited against
+# the current MechaSim branch and must not be treated as the active task list.
+# Use `BACKLOG.md` for the general engineering backlog and
+# `docs/PLC-ROADMAP.md` / `docs/PLC-BRANCH-PLAN.md` for current PLC work.
+# Keep the sections below as historical notes until each item is re-verified.
+#
 # FluidSim Studio — Remaining Work Guide
 # ========================================
 # Branch: prod/release-readiness
