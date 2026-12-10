@@ -2264,6 +2264,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           {isPv && <option value="carrier">Carrier Sidebands</option>}
                         </select>
 
+                        <div data-testid="power-fft-advanced-window-toolbar" className={showAdvancedAnalysis ? 'block' : 'hidden'}>
                         <select
                           data-testid="power-spectrum-window-select"
                           aria-label="Spectrum window function"
@@ -2283,6 +2284,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             </option>
                           ))}
                         </select>
+                        </div>
 
                         <div data-testid="power-fft-advanced-spectrum-controls" className={showAdvancedAnalysis ? 'contents' : 'hidden'}>
                         <div className="inline-flex items-center gap-1">
@@ -3465,7 +3467,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     )}
 
                   {/* Real-Time Identified Frequency Peaks & Peak-Based THD Display */}
-                  {chartView === 'spectrum' && detectedPeaks.length > 0 && (
+                  {chartView === 'spectrum' && showPeakMarkers && detectedPeaks.length > 0 && (
                     <div
                       data-testid="power-primary-secondary-peaks"
                       className="px-3.5 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
