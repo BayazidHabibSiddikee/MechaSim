@@ -380,7 +380,7 @@ export function exportCircuitToSpiceNetlist(
           ref: nextRef('X', comp),
           kind: 'subckt',
           nodes: pinOrder.map((p) => netFor(comp.id, p)),
-          value: is16 ? 'MECHASIM_PLC_16I16O' : 'MECHASIM_PLC_8I8O',
+          value: is16 ? 'ROBOSIM_PLC_16I16O' : 'ROBOSIM_PLC_8I8O',
         });
         break;
       }
@@ -419,9 +419,9 @@ export function exportCircuitToSpiceNetlist(
     }
     if (needsPlcSubckt) {
       lines.push(
-        '.SUBCKT MECHASIM_PLC_8I8O P24V P0V I00 I01 I02 I03 I04 I05 I06 I07 Q00 Q01 Q02 Q03 Q04 Q05 Q06 Q07',
+        '.SUBCKT ROBOSIM_PLC_8I8O P24V P0V I00 I01 I02 I03 I04 I05 I06 I07 Q00 Q01 Q02 Q03 Q04 Q05 Q06 Q07',
         'R_PWR P24V P0V 1k',
-        '.ENDS MECHASIM_PLC_8I8O'
+        '.ENDS ROBOSIM_PLC_8I8O'
       );
     }
   }
