@@ -156,4 +156,46 @@ describe('shared PLC compiler and runtime', () => {
     expect(plc.memory.T.T1.elapsedMs).toBe(100);
     expect(plc.memory.Q['Q0.0']).toBe(true);
   });
+
+  it('does not mutate TOF or CTU state during intermediate electrical solver passes', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [
+        {
+          id: 'off-delay',
+          root: {
+            id: 'tof-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'tof-input', kind: 'NO', address: 'I0.0' },
+              { id: 'tof', kind: 'TOF', address: 'T1', presetMs: 100 },
+              { id: 'tof-output', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        {
+          id: 'counter-reset',
+          root: { id: 'counter', kind: 'CTU', address: 'C1', preset: 1, resetExpression: 'I0.1' },
+        },
+      ],
+    };
+
+    plc.scan(program, { 'I0.0': 24, 'I0.1': 0 }, 50);
+    plc.scan(program, { 'I0.0': 0, 'I0.1': 0 }, 50);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    expect(plc.memory.C.C1.count).toBe(1);
+
+    plc.scan(program, { 'I0.0': 24, 'I0.1': 24 }, 50, false);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    expect(plc.memory.C.C1.count).toBe(1);
+    expect(plc.memory.C.C1.q).toBe(true);
+    expect(plc.memory.Q['Q0.0']).toBe(true);
+
+    plc.scan(program, { 'I0.0': 24, 'I0.1': 24 }, 50, true);
+    expect(plc.memory.T.T1.elapsedMs).toBe(0);
+    expect(plc.memory.C.C1.count).toBe(0);
+    expect(plc.memory.C.C1.q).toBe(false);
+  });
+
 });
