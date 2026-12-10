@@ -102,11 +102,13 @@ function pointBlocked(p: Point, input: RouterInput, cellInflation: number): bool
  */
 export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   // A quarter-millimeter grid preserves narrow legal channels between fine-pitch pads.
-  const step = Math.max(0.2, Math.min(0.25, input.gridPitchMm / 8));
+  // Increase pitch adaptively on unusually large boards to cap memory and search cost.
+  const baseStep = Math.max(0.2, Math.min(0.25, input.gridPitchMm / 8));
+  const step = Math.max(baseStep, Math.sqrt((input.widthMm * input.heightMm) / 450_000));
   const inflation = step * Math.SQRT2 / 2;
   const cols = Math.floor(input.widthMm / step) + 1;
   const rows = Math.floor(input.heightMm / step) + 1;
-  if (cols * rows > 250_000) return null;
+  if (cols * rows > 500_000) return null;
   const toIndex = (x: number, y: number) => y * cols + x;
   const toPoint = (x: number, y: number): Point => ({ xMm: x * step, yMm: y * step });
   // Rasterize obstacle geometry once. Testing every candidate A* cell against
