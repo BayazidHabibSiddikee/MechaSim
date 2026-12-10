@@ -761,12 +761,7 @@ Ohm's Law:
         `PLC ${activeSchematicPlc.name}: ${compiled.diagnostics.length} source diagnostic(s)`
       );
     }
-  }, [
-    activeSchematicPlc?.id,
-    activeSchematicPlc?.type,
-    activeSchematicPlc?.properties.program,
-    plc.setProgram,
-  ]);
+  }, [activeSchematicPlc, plc.setProgram]);
 
   // If the selected hardware PLC is deleted, safely return to the virtual PLC.
   useEffect(() => {
@@ -804,6 +799,8 @@ Ohm's Law:
         : plc.telemetry,
     [isSchematicPlcTarget, activeSchematicPlcState, sim.simRunning, plc.telemetry]
   );
+  // Displacement-step history and the PLC console should observe the same selected target.
+  plcMemoryRef.current = plcWorkspaceMemory;
 
   const handleChangePlcProgram = useCallback(
     (nextProgram: PLCProgram) => {
@@ -1736,6 +1733,14 @@ Ohm's Law:
 
   const handleSwitchViewMode = useCallback(
     (targetMode: Exclude<WorkspaceViewMode, 'hardware'>) => {
+      if (targetMode === 'plc') {
+        const currentSelected = presentRef.current.components.find(
+          (component) => component.id === selectedCompId
+        );
+        if (currentSelected && isSchematicPlcComponent(currentSelected)) {
+          handleSelectPlcTarget(currentSelected.id);
+        }
+      }
       if (viewMode === 'hardware') {
         const restored = restoreWorkspaceContextFromHardware(
           {
@@ -1767,6 +1772,9 @@ Ohm's Law:
     },
     [
       viewMode,
+      presentRef,
+      selectedCompId,
+      handleSelectPlcTarget,
       settings.leftPanelOpen,
       settings.rightPanelOpen,
       leftTab,
