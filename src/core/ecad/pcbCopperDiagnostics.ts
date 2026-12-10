@@ -119,7 +119,7 @@ export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViol
     }
   }
 
-  // Pad-to-pad clearance uses axis-aligned rectangular pad extents.
+  // Pad-to-pad clearance uses rotated rectangle outlines and shape-aware round-pad radii.
   const pads = layout.footprints.flatMap((footprint) =>
     footprint.pads.filter((pad) => Boolean(pad.netName)).map((pad) => ({ footprint, pad }))
   );
