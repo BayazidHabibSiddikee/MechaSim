@@ -47,6 +47,15 @@ describe('obstacle-aware PCB autorouter', () => {
     expect(route!.some((point) => Math.abs(point.yMm - 10) > 3)).toBe(true);
   });
 
+  it('routes around mounting-hole copper keepouts', () => {
+    const route = findObstacleAwarePcbRoute({
+      ...base,
+      keepouts: [{ xMm: 15, yMm: 10, radiusMm: 2 }],
+    });
+    expect(route).not.toBeNull();
+    expect(route!.some((point) => Math.hypot(point.xMm - 15, point.yMm - 10) > 3)).toBe(true);
+  });
+
   it('routes around existing different-net copper tracks', () => {
     const route = findObstacleAwarePcbRoute({
       ...base,
