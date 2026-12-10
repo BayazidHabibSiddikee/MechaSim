@@ -15,6 +15,7 @@ import {
   PcbPad,
   PcbTraceSegment,
   PcbVia,
+  assertPcbLayoutExportEligible,
   createDefaultPcbBoardConfig,
   runPcbDrc,
 } from '../../engine/ultiboardPcbEngine';
@@ -218,6 +219,15 @@ export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
     graphicsSExpr: `(polyline (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) (xy -1.27 -1.27) (xy 0 -1.27)) (stroke (width 0.254) (type default)) (fill (type none)))`,
     pins: [
       { portId: 'G', number: '1', name: 'GND', x: 0, y: 0, angle: 270, length: 0, elecType: 'power_in' },
+    ],
+  },
+  pwr_flag: {
+    libId: 'power:PWR_FLAG',
+    refPrefix: '#FLG',
+    isPower: true,
+    graphicsSExpr: `(polyline (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -2.54) (xy -1.27 -2.54) (xy 0 -1.27)) (stroke (width 0.254) (type default)) (fill (type none)))`,
+    pins: [
+      { portId: 'pwr', number: '1', name: 'pwr', x: 0, y: 0, angle: 270, length: 0, elecType: 'passive' },
     ],
   },
   dc_supply: {
@@ -1862,6 +1872,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   filename: string;
   content: string;
 } {
+  assertPcbLayoutExportEligible(layout);
   const netNumByName = new Map<string, number>();
   layout.nets.forEach((n, idx) => netNumByName.set(n.netName, idx + 1));
 
@@ -2187,48 +2198,65 @@ export function runKiCadErc(circuit: CircuitData): KiCadErcResult {
   }
 
   for (const [netName, pins] of netPins) {
-    const outputs    = pins.filter((p) => p.elecType === 'output');
-    const powerIns   = pins.filter((p) => p.elecType === 'power_in');
-    const powerSrcs  = pins.filter((p) => {
+    const outputs = pins.filter((p) => p.elecType === 'output');
+    const powerIns = pins.filter((p) => p.elecType === 'power_in');
+    const powerFlags = pins.filter((p) => {
       const comp = graph.electricalComponents.find((c) => c.id === p.compId);
-      return comp && (comp.type === 'dc_supply' || comp.type === 'battery' ||
-                      comp.type === 'rail_24v' || comp.type === 'rail_0v' ||
-                      comp.type === 'ground' || comp.type === 'ac_source');
+      return comp?.type === 'pwr_flag';
+    });
+    const supplyDrivers = pins.filter((p) => {
+      const comp = graph.electricalComponents.find((c) => c.id === p.compId);
+      if (!comp) return false;
+      if (
+        comp.type !== 'dc_supply' &&
+        comp.type !== 'battery' &&
+        comp.type !== 'ac_source' &&
+        comp.type !== 'three_phase_source'
+      ) {
+        return false;
+      }
+      const port = p.portLabel.trim().toUpperCase();
+      return (
+        port === '+' ||
+        port === 'POS' ||
+        port === 'VCC' ||
+        port === 'OUT' ||
+        port === 'L' ||
+        port === 'L1' ||
+        port === 'L2' ||
+        port === 'L3' ||
+        port === 'R' ||
+        port === 'S' ||
+        port === 'T'
+      );
     });
 
+    const hasPowerDriver =
+      outputs.length > 0 ||
+      powerFlags.length > 0 ||
+      supplyDrivers.length > 0;
+
     // 1. POWER_PIN_NOT_DRIVEN
-    if (powerIns.length > 0 && powerSrcs.length === 0 && outputs.length === 0) {
+    if (powerIns.length > 0 && !hasPowerDriver) {
       violations.push({
         id: vid(),
         severity: 'error',
         code: 'POWER_PIN_NOT_DRIVEN',
-        message: `Net "${netName}" has ${powerIns.length} power_in pin(s) but no power source or driver.`,
+        message: `Net "${netName}" has ${powerIns.length} power_in pin(s) but no power_out, output, supply source, or PWR_FLAG driver.`,
         netName,
         affectedRefs: powerIns.map((p) => p.ref),
       });
     }
 
-    // 2. OUTPUT_OUTPUT_CONFLICT
+    // 2. OUTPUT_OUTPUT_CONFLICT (multiple active drivers on the same net)
     if (outputs.length > 1) {
       violations.push({
         id: vid(),
         severity: 'error',
         code: 'OUTPUT_OUTPUT_CONFLICT',
-        message: `Net "${netName}" connects ${outputs.length} output pins — only one driver is allowed per net.`,
+        message: `Net "${netName}" connects ${outputs.length} active driver pins — only one driver is allowed per net.`,
         netName,
         affectedRefs: outputs.map((p) => p.ref),
-      });
-    }
-
-    // 3. PIN_TYPE_CONFLICT — output driving a power_in without a power flag
-    if (outputs.length > 0 && powerIns.length > 0 && powerSrcs.length === 0) {
-      violations.push({
-        id: vid(),
-        severity: 'warning',
-        code: 'PIN_TYPE_CONFLICT',
-        message: `Net "${netName}" mixes output pin(s) with power_in pin(s) — add a PWR_FLAG to suppress if intentional.`,
-        netName,
-        affectedRefs: [...outputs, ...powerIns].map((p) => p.ref),
       });
     }
   }
