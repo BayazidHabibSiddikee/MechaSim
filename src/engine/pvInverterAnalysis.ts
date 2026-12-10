@@ -2104,14 +2104,9 @@ export function analyzeCircuitPowerHarmonics(
           Math.abs(result.analysis.phases.L1.current.negativePeak)
         ),
         pLoadW: result.analysis.totalActivePowerW,
-        thdPrimaryPct: result.analysis.phases.L1.voltage.rms > 0
-          ? result.harmonics.slice(1).reduce((sum, point) => sum + point.vInvRms ** 2, 0) ** 0.5 /
-            Math.max(1e-12, result.harmonics[0]?.vInvRms ?? 0) * 100
-          : 0,
-        thdSecondaryPct: result.analysis.lineVoltages['L1-L2'].rms > 0
-          ? result.analysis.lineVoltages['L1-L2'].acRms / result.analysis.lineVoltages['L1-L2'].rms * 100
-          : 0,
-        thdCurrentPct: 0,
+        thdPrimaryPct: Number(result.thdPrimaryPct.toFixed(4)),
+        thdSecondaryPct: Number(result.thdSecondaryPct.toFixed(4)),
+        thdCurrentPct: Number(result.thdCurrentPct.toFixed(4)),
         h3Pct: result.harmonics[2]?.vInvPct ?? 0,
         h5Pct: result.harmonics[4]?.vInvPct ?? 0,
       },
