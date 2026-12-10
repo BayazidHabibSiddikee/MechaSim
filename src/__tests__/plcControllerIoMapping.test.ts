@@ -1,0 +1,207 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildAutoAssignIoPatches,
+  buildControllerIoBindingsPatch,
+  extractPhysicalIoDevices,
+  getPlcControllerIoChannelPools,
+  resolveEffectivePlcInputs,
+  resolvePlcOutputPatches,
+} from '../plc/ioMapping';
+import type { CircuitComponent, SimulationSnapshot } from '../types/circuit';
+
+function component(
+  id: string,
+  type: string,
+  properties: Record<string, string | number | boolean> = {}
+): CircuitComponent {
+  return {
+    id,
+    type,
+    name: id,
+    x: 0,
+    y: 0,
+    width: 64,
+    height: 48,
+    rotation: 0,
+    properties,
+  };
+}
+
+const controller8 = component('plc-8', 'plc_8i8o');
+const controller16 = component('plc-16', 'plc_16i16o');
+
+describe('controller-scoped PLC I/O mapping', () => {
+  it('exposes the physical controller capacity and keeps virtual PLC at 16I/16O', () => {
+    expect(getPlcControllerIoChannelPools([controller8], 'plc-8')).toMatchObject({
+      controllerType: 'plc_8i8o',
+      inputChannels: expect.arrayContaining(['I0.0', 'I0.7']),
+      outputChannels: expect.arrayContaining(['Q0.0', 'Q0.7']),
+    });
+    expect(getPlcControllerIoChannelPools([controller8], 'plc-8').inputChannels).toHaveLength(8);
+    expect(getPlcControllerIoChannelPools([controller8], 'plc-8').outputChannels).toHaveLength(8);
+
+    expect(getPlcControllerIoChannelPools([controller16], 'plc-16').inputChannels).toHaveLength(16);
+    expect(getPlcControllerIoChannelPools([controller16], 'plc-16').outputChannels).toHaveLength(16);
+    expect(getPlcControllerIoChannelPools([], undefined)).toMatchObject({
+      controllerType: 'virtual',
+      inputChannels: expect.arrayContaining(['I1.7']),
+      outputChannels: expect.arrayContaining(['Q1.7']),
+    });
+  });
+
+  it('resolves the same sensor and valve to independent addresses for two PLCs', () => {
+    const sensor = component('sensor-a', 'inductive_sensor', {
+      plc_input: 'I0.7',
+      tag: 'SENSOR_A',
+      plc_io_bindings: JSON.stringify({
+        'plc-8': { plc_input: 'I0.2' },
+        'plc-16': { plc_input: 'I1.3' },
+      }),
+    });
+    const valve = component('valve-a', 'valve_4_3', {
+      plc_output: 'Q0.6',
+      plc_output_b: 'Q0.7',
+      plc_io_bindings: JSON.stringify({
+        'plc-8': { plc_output: 'Q0.3', plc_output_b: 'Q0.4' },
+        'plc-16': { plc_output: 'Q1.2', plc_output_b: 'Q1.3' },
+      }),
+    });
+
+    const compact = extractPhysicalIoDevices([controller8, controller16, sensor, valve], null, 'plc-8');
+    const industrial = extractPhysicalIoDevices([controller8, controller16, sensor, valve], null, 'plc-16');
+
+    expect(compact.find((device) => device.compId === 'sensor-a')?.effectiveAddress).toBe('I0.2');
+    expect(industrial.find((device) => device.compId === 'sensor-a')?.effectiveAddress).toBe('I1.3');
+    expect(compact.find((device) => device.key === 'valve-a:extend')?.effectiveAddress).toBe('Q0.3');
+    expect(compact.find((device) => device.key === 'valve-a:retract')?.effectiveAddress).toBe('Q0.4');
+    expect(industrial.find((device) => device.key === 'valve-a:extend')?.effectiveAddress).toBe('Q1.2');
+    expect(industrial.find((device) => device.key === 'valve-a:retract')?.effectiveAddress).toBe('Q1.3');
+
+    // The virtual/legacy view still resolves the global properties, not either PLC's private map.
+    const virtual = extractPhysicalIoDevices([sensor, valve]);
+    expect(virtual.find((device) => device.compId === 'sensor-a')?.effectiveAddress).toBe('I0.7');
+    expect(virtual.find((device) => device.key === 'valve-a:extend')?.effectiveAddress).toBe('Q0.6');
+  });
+
+  it('samples a field sensor only into the selected physical PLC input', () => {
+    const sensor = component('sensor-a', 'inductive_sensor', {
+      plc_input: 'I0.7',
+      actuated: false,
+      plc_io_bindings: JSON.stringify({
+        'plc-8': { plc_input: 'I0.2' },
+        'plc-16': { plc_input: 'I1.3' },
+      }),
+    });
+    const snapshot: SimulationSnapshot = {
+      time: 1,
+      componentStates: {
+        'sensor-a': {
+          portPressures: {},
+          actuated: true,
+          energized: true,
+        },
+      },
+      connectionStates: {},
+    };
+
+    const compactInputs = resolveEffectivePlcInputs(
+      [controller8, controller16, sensor],
+      snapshot,
+      'plc-8',
+      getPlcControllerIoChannelPools([controller8], 'plc-8').inputChannels
+    );
+    const industrialInputs = resolveEffectivePlcInputs(
+      [controller8, controller16, sensor],
+      snapshot,
+      'plc-16',
+      getPlcControllerIoChannelPools([controller16], 'plc-16').inputChannels
+    );
+
+    expect(compactInputs['I0.2']).toBe(24);
+    expect(compactInputs['I1.3']).toBeUndefined();
+    expect(industrialInputs['I1.3']).toBe(24);
+    expect(industrialInputs['I0.2']).toBeUndefined();
+  });
+
+  it('maps physical PLC outputs only to that controller\'s valve channels', () => {
+    const valve = component('valve-a', 'valve_4_3', {
+      plc_output: 'Q0.6',
+      plc_output_b: 'Q0.7',
+      valve_pos: 0,
+      actuated: false,
+      plc_io_bindings: JSON.stringify({
+        'plc-8': { plc_output: 'Q0.3', plc_output_b: 'Q0.4' },
+        'plc-16': { plc_output: 'Q1.2', plc_output_b: 'Q1.3' },
+      }),
+    });
+
+    expect(resolvePlcOutputPatches([valve], { 'Q0.3': 24 }, 'plc-8')).toEqual([
+      { compId: 'valve-a', patch: { valve_pos: 1, actuated: true } },
+    ]);
+    expect(resolvePlcOutputPatches([valve], { 'Q1.2': 24 }, 'plc-16')).toEqual([
+      { compId: 'valve-a', patch: { valve_pos: 1, actuated: true } },
+    ]);
+    expect(resolvePlcOutputPatches([valve], { 'Q0.3': 24 }, 'plc-16')).toEqual([]);
+  });
+
+  it('auto-maps within controller capacity and preserves every other controller/global mapping', () => {
+    const sensor = component('sensor-a', 'inductive_sensor', {
+      tag: 'SENSOR_A',
+      plc_input: 'I0.7',
+      plc_io_bindings: JSON.stringify({
+        'plc-16': { plc_input: 'I1.4' },
+      }),
+    });
+    const lamp = component('lamp-a', 'lamp', {
+      tag: 'LAMP_A',
+      plc_output: 'Q0.7',
+      plc_io_bindings: JSON.stringify({
+        'plc-16': { plc_output: 'Q1.4' },
+      }),
+    });
+    const components = [controller8, controller16, sensor, lamp];
+    const devices = extractPhysicalIoDevices(components, null, 'plc-8');
+    const result = buildAutoAssignIoPatches(
+      devices,
+      {},
+      getPlcControllerIoChannelPools(components, 'plc-8').inputChannels,
+      getPlcControllerIoChannelPools(components, 'plc-8').outputChannels,
+      { controllerId: 'plc-8', components }
+    );
+
+    expect(result.assignedCount).toBeGreaterThan(0);
+    const sensorPatch = JSON.parse(result.compPatches['sensor-a'].plc_io_bindings);
+    const lampPatch = JSON.parse(result.compPatches['lamp-a'].plc_io_bindings);
+    expect(sensorPatch['plc-8'].plc_input).toMatch(/^I0\.[0-7]$/);
+    expect(lampPatch['plc-8'].plc_output).toMatch(/^Q0\.[0-7]$/);
+    expect(sensorPatch['plc-16'].plc_input).toBe('I1.4');
+    expect(lampPatch['plc-16'].plc_output).toBe('Q1.4');
+    expect(result.compPatches['sensor-a'].plc_input).toBeUndefined();
+    expect(result.compPatches['lamp-a'].plc_output).toBeUndefined();
+  });
+
+  it('clearing one controller slot preserves other controllers and legacy properties', () => {
+    const sensor = component('sensor-a', 'inductive_sensor', {
+      plc_input: 'I0.7',
+      plc_io_bindings: JSON.stringify({
+        'plc-8': { plc_input: 'I0.2' },
+        'plc-16': { plc_input: 'I1.3' },
+      }),
+    });
+    const patch = buildControllerIoBindingsPatch(sensor, 'plc-8', { plc_input: '' });
+    const bindings = JSON.parse(patch.plc_io_bindings);
+
+    expect(bindings['plc-8'].plc_input).toBe('');
+    expect(bindings['plc-16'].plc_input).toBe('I1.3');
+    expect(sensor.properties.plc_input).toBe('I0.7');
+  });
+
+  it('ignores malformed binding metadata safely', () => {
+    const malformed = component('sensor-bad', 'inductive_sensor', {
+      plc_input: 'I0.5',
+      plc_io_bindings: '{not-json',
+    });
+    const devices = extractPhysicalIoDevices([malformed], null, 'plc-8');
+    expect(devices.find((device) => device.compId === 'sensor-bad')?.effectiveAddress).toBe('I0.5');
+  });
+});
