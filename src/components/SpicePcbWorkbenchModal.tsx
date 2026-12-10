@@ -405,6 +405,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     };
   }, [basePcbLayout, pcbTraceEdits]);
 
+  React.useEffect(() => {
+    setPcbTraceEdits({});
+    setSelectedTraceId(null);
+    setSelectedTraceVertexIndex(1);
+  }, [basePcbLayout]);
+
   // KiCad-compatible electrical checks are kept separate from geometric PCB DRC.
   const kicadErcReport = useMemo(
     () =>
