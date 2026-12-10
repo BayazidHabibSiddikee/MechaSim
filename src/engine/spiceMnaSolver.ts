@@ -570,6 +570,29 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
     }
 
     if (/^\.MODEL\b/i.test(clean)) {
+      const toks = clean.split(/\s+/);
+      // A valid .MODEL card requires at least: .MODEL <name> <type>
+      if (toks.length < 3) {
+        addDiagnostic(
+          'error',
+          'MALFORMED_DIRECTIVE',
+          item.lineNumber,
+          `Malformed .MODEL directive "${clean}" — expected .MODEL <name> <type> [params].`
+        );
+        skippedLineSet.add(item.lineNumber);
+        continue;
+      }
+      const KNOWN_MODEL_TYPES = /^(D|NPN|PNP|NMOS|PMOS|SW|VSWITCH)$/i;
+      if (!KNOWN_MODEL_TYPES.test(toks[2])) {
+        addDiagnostic(
+          'error',
+          'MALFORMED_DIRECTIVE',
+          item.lineNumber,
+          `Unknown .MODEL type "${toks[2]}" in "${clean}" — supported types: D, NPN, PNP, NMOS, PMOS, SW.`
+        );
+        skippedLineSet.add(item.lineNumber);
+        continue;
+      }
       const m = /^\.MODEL\s+(\S+)\s+(D|NPN|PNP|NMOS|PMOS|SW|VSWITCH)\b(.*)$/i.exec(clean);
       if (m) {
         const name = m[1].toUpperCase();
@@ -642,6 +665,14 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           stop: parseSpiceNum(toks[3], 12),
           step: Math.max(1e-6, Math.abs(parseSpiceNum(toks[4], 0.25))),
         });
+      } else {
+        addDiagnostic(
+          'error',
+          'MALFORMED_DIRECTIVE',
+          item.lineNumber,
+          `Malformed .DC directive "${clean}" — expected: .DC <src> <start> <stop> <step>.`
+        );
+        skippedLineSet.add(item.lineNumber);
       }
       continue;
     }
@@ -649,6 +680,17 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
       const toks = clean.split(/\s+/);
       if (toks.length >= 5) {
         const sw = toks[1].toUpperCase();
+        const VALID_AC_SWEEP = new Set(['DEC', 'OCT', 'LIN']);
+        if (!VALID_AC_SWEEP.has(sw)) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DIRECTIVE',
+            item.lineNumber,
+            `Malformed .AC directive "${clean}" — sweep type must be DEC, OCT, or LIN (got "${toks[1]}").`
+          );
+          skippedLineSet.add(item.lineNumber);
+          continue;
+        }
         directives.push({
           kind: 'ac',
           sweepType: sw === 'LIN' ? 'LIN' : sw === 'OCT' ? 'OCT' : 'DEC',
@@ -656,6 +698,14 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           fStart: Math.max(1e-3, parseSpiceNum(toks[3], 1)),
           fStop: Math.max(1, parseSpiceNum(toks[4], 1e6)),
         });
+      } else {
+        addDiagnostic(
+          'error',
+          'MALFORMED_DIRECTIVE',
+          item.lineNumber,
+          `Malformed .AC directive "${clean}" — expected: .AC <DEC|OCT|LIN> <pts> <fstart> <fstop>.`
+        );
+        skippedLineSet.add(item.lineNumber);
       }
       continue;
     }
@@ -669,6 +719,14 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
         const tStart = numToks[2] ? Math.max(0, parseSpiceNum(numToks[2], 0)) : 0;
         const tMax = numToks[3] ? Math.max(1e-9, parseSpiceNum(numToks[3], tStep)) : undefined;
         directives.push({ kind: 'tran', tStep, tStop, tStart, tMax, uic });
+      } else {
+        addDiagnostic(
+          'error',
+          'MALFORMED_DIRECTIVE',
+          item.lineNumber,
+          `Malformed .TRAN directive "${clean}" — expected: .TRAN <tstep> <tstop> [tstart] [tmax] [UIC].`
+        );
+        skippedLineSet.add(item.lineNumber);
       }
       continue;
     }
@@ -768,10 +826,44 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
         const n1 = normalizeNode(toks[1]);
         const n2 = normalizeNode(toks[2]);
         const valTok = toks[3];
+        // Reject clearly non-numeric tokens (e.g. missing value or stray label)
+        const looksNumeric = /^[+\-]?[0-9.]+([eE][+\-]?[0-9]+)?[kKmMuUnNpPfFgGtTmeg]?$|^[+\-]?[0-9]+([kKmMuUnNpPfFgGtTmeg]|meg|MEG)$/i.test(valTok.trim());
+        if (!looksNumeric) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DEVICE',
+            lineNo,
+            `${prefix}-device "${ref}" has non-numeric value token "${valTok}" — expected a numeric value such as 1k, 10u, or 4.7m.`
+          );
+          skippedLineSet.add(lineNo);
+          return;
+        }
         const rest = toks.slice(4).join(' ');
         const icMatch = /\bIC\s*=\s*([^\s]+)/i.exec(rest);
         const fallback = prefix === 'R' ? 1000 : prefix === 'C' ? 1e-6 : 1e-3;
         const val = parseSpiceNum(valTok, fallback);
+        // Reject zero or negative resistance (which would cause singular MNA matrix)
+        if (prefix === 'R' && val <= 0) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DEVICE',
+            lineNo,
+            `Resistor "${ref}" has zero or negative value "${valTok}" — resistance must be > 0.`
+          );
+          skippedLineSet.add(lineNo);
+          return;
+        }
+        // Reject zero or negative C/L (non-physical)
+        if ((prefix === 'C' || prefix === 'L') && val <= 0) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DEVICE',
+            lineNo,
+            `${prefix === 'C' ? 'Capacitor' : 'Inductor'} "${ref}" has zero or negative value "${valTok}" — value must be > 0.`
+          );
+          skippedLineSet.add(lineNo);
+          return;
+        }
         devices.push({
           ref,
           kind: prefix,
@@ -784,6 +876,17 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
       } else if (prefix === 'V' || prefix === 'I') {
         const n1 = normalizeNode(toks[1]);
         const n2 = normalizeNode(toks[2]);
+        // A voltage/current source with no value tokens is malformed
+        if (toks.length < 4) {
+          addDiagnostic(
+            'error',
+            'MALFORMED_DEVICE',
+            lineNo,
+            `${prefix === 'V' ? 'Voltage' : 'Current'} source "${ref}" has no value or waveform specification.`
+          );
+          skippedLineSet.add(lineNo);
+          return;
+        }
         const srcSpec = parseSourceExpression(toks.slice(3));
         devices.push({
           ref,

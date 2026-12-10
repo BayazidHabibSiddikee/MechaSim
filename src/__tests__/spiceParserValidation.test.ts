@@ -134,4 +134,178 @@ K1 L1 L2 0.99
     expect(res.traces).toHaveLength(0);
     expect(res.errors.length).toBeGreaterThan(0);
   });
+
+  // ── Gap 1 fixes: malformed / unknown .MODEL cards ────────────────────────
+
+  it('reports MALFORMED_DIRECTIVE for .MODEL with unknown device type', () => {
+    const deck = parseSpiceDeck(`
+* Unknown model type
+.MODEL MYBJT IGBT (BF=100)
+V1 in 0 5
+R1 in 0 1k
+.OP
+`);
+    const diag = deck.diagnostics.find((d) => d.code === 'MALFORMED_DIRECTIVE');
+    expect(diag).toBeDefined();
+    expect(diag?.message).toMatch(/IGBT/);
+    // The model must NOT have been silently registered
+    expect(deck.models.has('MYBJT')).toBe(false);
+    // Parse error must block solve
+    const res = solveSpiceDeck(`
+* Unknown model type blocks solve
+.MODEL MYBJT IGBT (BF=100)
+V1 in 0 5
+R1 in 0 1k
+.OP
+`);
+    expect(res.converged).toBe(false);
+    expect(res.convergenceMethod).toBe('none');
+  });
+
+  it('reports MALFORMED_DIRECTIVE for .MODEL with missing name or type tokens', () => {
+    const deck = parseSpiceDeck(`
+* .MODEL with only one token after directive
+.MODEL ONLYONE
+V1 in 0 5
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DIRECTIVE')).toBe(true);
+    expect(deck.models.has('ONLYONE')).toBe(false);
+  });
+
+  // ── Gap 2 fixes: malformed analysis directives ───────────────────────────
+
+  it('reports MALFORMED_DIRECTIVE for .DC with too few tokens', () => {
+    const deck = parseSpiceDeck(`
+* DC with missing tokens
+V1 in 0 5
+R1 in 0 1k
+.DC V1 0
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DIRECTIVE')).toBe(true);
+    expect(deck.directives.some((d) => d.kind === 'dc')).toBe(false);
+  });
+
+  it('reports MALFORMED_DIRECTIVE for .AC with too few tokens', () => {
+    const deck = parseSpiceDeck(`
+* AC missing fstop
+V1 in 0 AC 1
+R1 in 0 1k
+.AC DEC 20 1
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DIRECTIVE')).toBe(true);
+    expect(deck.directives.some((d) => d.kind === 'ac')).toBe(false);
+  });
+
+  it('reports MALFORMED_DIRECTIVE for .AC with invalid sweep type', () => {
+    const deck = parseSpiceDeck(`
+* AC with bad sweep keyword
+V1 in 0 AC 1
+R1 in 0 1k
+.AC LOG 20 1 1MEG
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DIRECTIVE')).toBe(true);
+    // Diagnostic message should name the bad sweep token
+    const diag = deck.diagnostics.find((d) => d.code === 'MALFORMED_DIRECTIVE');
+    expect(diag?.message).toMatch(/LOG/);
+    expect(deck.directives.some((d) => d.kind === 'ac')).toBe(false);
+  });
+
+  it('reports MALFORMED_DIRECTIVE for .TRAN with too few tokens', () => {
+    const deck = parseSpiceDeck(`
+* TRAN with only one numeric token
+V1 in 0 PULSE(0 5 0 1n 1n 0.5m 1m)
+R1 in 0 1k
+.TRAN 1u
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DIRECTIVE')).toBe(true);
+    expect(deck.directives.some((d) => d.kind === 'tran')).toBe(false);
+  });
+
+  // ── Gap 3 fixes: invalid R/C/L values and missing V/I source ────────────
+
+  it('reports MALFORMED_DEVICE for R with non-numeric value token', () => {
+    const deck = parseSpiceDeck(`
+* Non-numeric resistance
+V1 in 0 5
+R1 in 0 MISSING
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    // R1 must NOT appear in the device list
+    expect(deck.devices.some((d) => d.ref === 'R1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for R with zero or negative value', () => {
+    const deckZero = parseSpiceDeck(`
+* Zero resistance
+V1 in 0 5
+R1 in 0 0
+.OP
+`);
+    expect(deckZero.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deckZero.devices.some((d) => d.ref === 'R1')).toBe(false);
+
+    const deckNeg = parseSpiceDeck(`
+* Negative resistance
+V1 in 0 5
+R1 in 0 -1k
+.OP
+`);
+    expect(deckNeg.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deckNeg.devices.some((d) => d.ref === 'R1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for C and L with zero or negative values', () => {
+    const deckC = parseSpiceDeck(`
+* Zero capacitance
+V1 in 0 5
+C1 in 0 0
+.OP
+`);
+    expect(deckC.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deckC.devices.some((d) => d.ref === 'C1')).toBe(false);
+
+    const deckL = parseSpiceDeck(`
+* Negative inductance
+V1 in 0 5
+L1 in 0 -1m
+.OP
+`);
+    expect(deckL.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deckL.devices.some((d) => d.ref === 'L1')).toBe(false);
+  });
+
+  it('reports MALFORMED_DEVICE for V source with no value or waveform', () => {
+    const deck = parseSpiceDeck(`
+* Voltage source with no value
+V1 in 0
+R1 in 0 1k
+.OP
+`);
+    expect(deck.diagnostics.some((d) => d.code === 'MALFORMED_DEVICE')).toBe(true);
+    expect(deck.devices.some((d) => d.ref === 'V1')).toBe(false);
+  });
+
+  it('zero/negative R and malformed V block solve when present', () => {
+    const resZero = solveSpiceDeck(`
+* Zero R blocks solve
+V1 in 0 5
+R1 in 0 0
+.OP
+`);
+    expect(resZero.converged).toBe(false);
+    expect(resZero.convergenceMethod).toBe('none');
+
+    const srcMissing = solveSpiceDeck(`
+* Missing source value blocks solve
+V1 in 0
+R1 in 0 1k
+.OP
+`);
+    expect(srcMissing.converged).toBe(false);
+    expect(srcMissing.convergenceMethod).toBe('none');
+  });
 });
