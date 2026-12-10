@@ -1139,8 +1139,8 @@ export function runPcbDrc(
     }
   }
 
-  // Copper-level spacing diagnostics are warnings while the heuristic router is not obstacle-aware.
-  // They expose likely fabrication risks without falsely claiming the router can resolve them yet.
+  // Keep copper diagnostics as an independent post-route check. The autorouter avoids known
+  // obstacles, but this final pass catches geometry/model gaps before fabrication export.
   violations.push(...findPcbCopperClearanceWarnings(layout));
 
   const totalNetCount = layout.nets.length;
