@@ -203,7 +203,23 @@ describe('PLC Workbench UI/UX & Library Overhaul', () => {
       compiledDwell,
       { 'I0.0': 0, 'I0.1': 24, 'I0.2': 0, 'I0.3': 24 },
       mem,
-      2.1,
+      1.0,
+      true,
+      true
+    );
+    mem = executePlcScanCycle(
+      compiledDwell,
+      { 'I0.0': 0, 'I0.1': 24, 'I0.2': 0, 'I0.3': 24 },
+      mem,
+      1.0,
+      true,
+      true
+    );
+    mem = executePlcScanCycle(
+      compiledDwell,
+      { 'I0.0': 0, 'I0.1': 24, 'I0.2': 0, 'I0.3': 24 },
+      mem,
+      0.1,
       true,
       true
     );
