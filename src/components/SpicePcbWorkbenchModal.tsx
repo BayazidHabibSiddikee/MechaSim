@@ -665,6 +665,11 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
       delete next[selectedTrace.id];
       return next;
     });
+    if (selectedTrace.id.startsWith('manual_trk_')) {
+      setPcbAddedTraces((current) => current.filter((trace) => trace.id !== selectedTrace.id));
+      setSelectedTraceId(null);
+      setPcbRouteMessage(`Removed manual route ${selectedTrace.id}.`);
+    }
   };
 
   const nextWorkflowStep: { id: WorkbenchTabId; label: string } | null =
@@ -2644,7 +2649,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   ] as const).map(([label, dx, dy]) => (
                     <button key={label} type="button" disabled={selectedTrace.points.length < 3} onClick={() => moveSelectedTraceVertex(dx, dy)} className="rounded border border-[var(--fs-border)] px-2 py-1 disabled:opacity-40">{label}</button>
                   ))}
-                  <button type="button" onClick={resetSelectedTrace} className="rounded border border-[var(--fs-warn-border)] px-2 py-1 text-[var(--fs-warn-text)]">Reset route</button>
+                  <button type="button" onClick={resetSelectedTrace} className="rounded border border-[var(--fs-warn-border)] px-2 py-1 text-[var(--fs-warn-text)]">{selectedTrace.id.startsWith('manual_trk_') ? 'Delete manual route' : 'Reset route'}</button>
                   {!importedKiCadPcbLayout && (
                     <button type="button" onClick={() => { setPcbTraceEdits({}); setSelectedTraceId(null); setPcbRerouteNonce((value) => value + 1); }} className="rounded border border-sky-500/50 px-2 py-1 text-sky-300">Rebuild autoroutes</button>
                   )}
