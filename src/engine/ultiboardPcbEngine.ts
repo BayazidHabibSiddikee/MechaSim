@@ -1064,10 +1064,11 @@ function isPcbNetFullyRouted(
     }
 
     if (!connected) return false;
-    padRoots.push(find(padNode));
+    padRoots.push(padNode);
   }
 
-  return padRoots.every((root) => root === padRoots[0]);
+  const connectedRoot = find(padRoots[0]);
+  return padRoots.every((padNode) => find(padNode) === connectedRoot);
 }
 
 export function runPcbDrc(
