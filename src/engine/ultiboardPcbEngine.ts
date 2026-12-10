@@ -1316,6 +1316,14 @@ export function assertPcbLayoutExportEligible(layout: PcbLayoutResult): void {
       `Fabrication export blocked: DRC failed with ${layout.drc.errorCount} error(s).`
     );
   }
+  const copperClearanceIssues = layout.drc.violations.filter(
+    (violation) => violation.ruleCode === 'COPPER_CLEARANCE'
+  );
+  if (copperClearanceIssues.length > 0) {
+    throw new Error(
+      `Fabrication export blocked: ${copperClearanceIssues.length} copper-clearance violation(s) must be resolved before manufacturing.`
+    );
+  }
 }
 
 export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[] {
