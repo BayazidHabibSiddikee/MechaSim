@@ -54,6 +54,12 @@ describe('shared PLC compiler and runtime', () => {
     const malformed = compilePlcTextProgram('Q0.0 = I0.0 AND (I0.1');
     expect(malformed.diagnostics[0]?.code).toBe('INVALID_EXPRESSION');
 
+    const concatenated = compilePlcTextProgram('Q0.0 = I0.0ANDI0.1');
+    expect(concatenated.diagnostics[0]?.code).toBe('INVALID_EXPRESSION');
+
+    const symbolic = compilePlcTextProgram('Q0.0 = I0.0&I0.1');
+    expect(symbolic.diagnostics).toEqual([]);
+
     const unsupported = compilePlcTextProgram('PWM(Q0.0, 1000)');
     expect(unsupported.diagnostics[0]?.code).toBe('UNSUPPORTED_STATEMENT');
 
