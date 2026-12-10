@@ -1253,7 +1253,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
       {telemetry.error && (
         <div
           role="alert"
-          className="flex items-start gap-2 px-3 py-2 border-b border-[var(--fs-err-border)] bg-[var(--fs-err-bg)] text-[var(--fs-err-text)] text-xs shrink-0"
+          className="flex items-start gap-2 px-3 py-2 border-b border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)] text-xs shrink-0"
         >
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
