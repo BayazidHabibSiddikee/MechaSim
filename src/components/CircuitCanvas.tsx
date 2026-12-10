@@ -1809,7 +1809,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     e.stopPropagation();
     if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
       onOpenMcuIde(comp.id);
-    } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
+    } else if ((comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') && onOpenPlcEditor) {
       onOpenPlcEditor(comp.id);
     } else if (
       (METER_TYPES.has(comp.type) || GAUGE_TYPES.has(comp.type) || comp.type === 'flow_meter') &&
@@ -3443,7 +3443,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   const rotSteps = ((Math.round(rot / 90) % 4) + 4) % 4;
                   const worldSide = sideIdx >= 0 ? sideOrder[(sideIdx + rotSteps) % 4] : port.side;
                   const isMcuBoard = MCU_TYPES.has(comp.type);
-                  const isPlcPin = comp.type === 'plc_8i8o' && (worldSide === 'top' || worldSide === 'bottom');
+                  const isPlcPin = (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') && (worldSide === 'top' || worldSide === 'bottom');
                   const isDenseTopBotPin = (isPlcPin || isMcuBoard) && (worldSide === 'top' || worldSide === 'bottom');
                   const showPortLabel = showPinLabels
                     ? !isMcuBoard || isHovered || isStart || isDetectingSensorPort || Boolean(portSignal?.traced)
@@ -3610,7 +3610,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   <text
                     data-testid="component-name-label"
                     x={cx}
-                    y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16)}
+                    y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + ((comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16)}
                     textAnchor="middle"
                     fontSize={10.5}
                     fontWeight={500}
@@ -4530,7 +4530,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 </button>
               )}
 
-              {selectedComp.type === 'plc_8i8o' && onOpenPlcEditor && (
+              {(selectedComp.type === 'plc_8i8o' || selectedComp.type === 'plc_16i16o') && onOpenPlcEditor && (
                 <button
                   type="button"
                   onClick={() => onOpenPlcEditor(selectedComp.id)}
@@ -5813,7 +5813,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       </button>
                     )}
 
-                    {primaryComp.type === 'plc_8i8o' && onOpenPlcEditor && (
+                    {(primaryComp.type === 'plc_8i8o' || primaryComp.type === 'plc_16i16o') && onOpenPlcEditor && (
                       <button
                         type="button"
                         role="menuitem"
