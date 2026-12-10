@@ -407,6 +407,61 @@ describe('PLC timer and counter boundary semantics', () => {
     expect(plc.memory.edges).toEqual(committedEdges);
   });
 
+  it('TOF preview reflects a shortened preset without committing timer state', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const initial: PLCProgram = {
+      rungs: [{
+        id: 'tof-preset-boundary',
+        condition: 'I0.0',
+        root: { id: 'tof', kind: 'TOF', address: 'T1', presetMs: 100 },
+      }],
+    };
+
+    plc.scan(initial, { 'I0.0': 24 }, 10);
+    plc.scan(initial, { 'I0.0': 0 }, 80);
+    expect(plc.memory.T.T1).toEqual({ elapsedMs: 80, presetMs: 100, q: true });
+    const committedState = { ...plc.memory.T.T1 };
+
+    const shortenedPreset: PLCProgram = {
+      rungs: [{
+        id: 'tof-preset-boundary',
+        condition: 'I0.0',
+        root: { id: 'tof', kind: 'TOF', address: 'T1', presetMs: 60 },
+      }],
+    };
+    plc.scan(shortenedPreset, { 'I0.0': 0 }, 500, false);
+
+    expect(plc.lastTelemetry.nodePower.tof.out).toBe(false);
+    expect(plc.memory.T.T1).toEqual(committedState);
+
+    // The next committed scan applies the new preset to persistent state.
+    plc.scan(shortenedPreset, { 'I0.0': 0 }, 0);
+    expect(plc.memory.T.T1).toEqual({ elapsedMs: 60, presetMs: 60, q: false });
+  });
+
+  it('commits each timer and counter address at most once in a scan', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const duplicateInstances: PLCProgram = {
+      rungs: [
+        { id: 'ton-first', condition: 'I0.0', root: { id: 'ton-first-node', kind: 'TON', address: 'T1', presetMs: 100 } },
+        { id: 'ton-second', condition: 'I0.0', root: { id: 'ton-second-node', kind: 'TON', address: 'T1', presetMs: 100 } },
+        { id: 'ctu-first', condition: 'I0.1', root: { id: 'ctu-first-node', kind: 'CTU', address: 'C1', preset: 2 } },
+        { id: 'ctu-second', condition: 'I0.1', root: { id: 'ctu-second-node', kind: 'CTU', address: 'C1', preset: 2 } },
+      ],
+    };
+
+    plc.scan(duplicateInstances, { 'I0.0': 24, 'I0.1': 24 }, 50);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    expect(plc.memory.C.C1.count).toBe(1);
+
+    // A new scan gets a fresh commit boundary for each stateful instance.
+    plc.scan(duplicateInstances, { 'I0.0': 24, 'I0.1': 24 }, 50);
+    expect(plc.memory.T.T1.elapsedMs).toBe(100);
+    expect(plc.memory.C.C1.count).toBe(1);
+  });
+
   it('CTU updates done state when the preset changes without inventing a count edge', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
