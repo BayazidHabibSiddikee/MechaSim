@@ -42,6 +42,7 @@ export function usePlcController({
   const [timingHistory, setTimingHistory] = useState<PlcTimingSample[]>([]);
   const [timingRecording, setTimingRecording] = useState(true);
   const timeMsRef = useRef(0);
+  const lastScanAtRef = useRef<number | null>(null);
 
   const refs = useRef({
     components,
@@ -106,7 +107,10 @@ export function usePlcController({
     }
 
     // Drive linked directional valves, solenoids, lamps, relays, and pumps/compressors
-    if (engine.running && (driveComp || driveValve)) {
+    // A STOP scan must propagate the zeroed output image to linked plant
+    // components too; otherwise the PLC LEDs go dark while valves/pumps retain
+    // their previous actuated state in the physical simulation.
+    if ((engine.running || recordIfStopped) && (driveComp || driveValve)) {
       const patches = resolvePlcOutputPatches(comps, outV);
       for (const item of patches) {
         if (driveComp) {
@@ -126,10 +130,20 @@ export function usePlcController({
   useEffect(() => {
     if (!plcRunning) return;
     const intervalMs = 50;
+    lastScanAtRef.current = window.performance.now();
     const id = window.setInterval(() => {
-      executeScan(intervalMs);
+      const now = window.performance.now();
+      const previous = lastScanAtRef.current ?? now - intervalMs;
+      lastScanAtRef.current = now;
+      // Cap a delayed browser callback at 250ms. A suspended tab must not
+      // fast-forward physical timers by the entire time it was backgrounded.
+      const elapsedMs = Math.min(Math.max(now - previous, 0), 250);
+      executeScan(elapsedMs);
     }, intervalMs);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      lastScanAtRef.current = null;
+    };
   }, [plcRunning, executeScan]);
 
   const startPlc = useCallback(() => {
@@ -137,6 +151,7 @@ export function usePlcController({
     if (!engine.running) {
       engine.start();
     }
+    lastScanAtRef.current = window.performance.now();
     setPlcRunning(true);
     executeScan(10);
     refs.current.onStatus?.('PLC switched to RUN — Ladder Logic scanning live');
@@ -146,6 +161,7 @@ export function usePlcController({
     const engine = engineRef.current!;
     if (engine.running) {
       engine.stop();
+      lastScanAtRef.current = null;
       setPlcRunning(false);
       executeScan(10, true);
       refs.current.onStatus?.('PLC switched to STOP (all outputs fail-safe 0V)');
@@ -165,6 +181,7 @@ export function usePlcController({
     const engine = engineRef.current!;
     const wasRunning = engine.running;
     if (!wasRunning) engine.start();
+    lastScanAtRef.current = null;
     executeScan(50, true);
     if (!wasRunning) {
       // Keep outputs latched visually for inspection while returning engine to paused state
