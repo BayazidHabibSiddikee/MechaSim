@@ -60,11 +60,11 @@ function makeWarning(id: string, message: string, point: Point): PcbDrcViolation
 }
 
 /**
- * Reports likely copper-spacing problems across different nets.
+ * Reports geometric copper-spacing problems across different nets.
  *
- * These are warnings, not fabrication sign-off: the current auto-router is
- * heuristic and does not yet route around obstacles. Exact pad shapes and
- * rotated footprint geometry are also simplified to conservative extents.
+ * The obstacle-aware router avoids modeled pads and tracks, while this
+ * independent post-route pass catches missed geometry and imported-board
+ * conflicts. Fabrication export remains gated by the full DRC report.
  */
 export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViolation[] {
   const minClearance = Math.max(0, layout.config.clearanceMinMm);
