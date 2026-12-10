@@ -111,6 +111,7 @@ export interface PowerElectronicsModalProps {
   onApplyPvOverrides?: (patch: PvCircuitApplyPatch) => void;
   onStatus?: (msg: string) => void;
   defaultShowHarmonicMarkers?: boolean;
+  defaultShowPeakMarkers?: boolean;
   defaultHighlightMultiplesMode?: HarmonicMultipleHighlightMode;
   defaultCustomMultiplesSpec?: string;
   defaultAveragingMode?: FftSignalAveragingMode;
@@ -225,15 +226,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   onApplyPvOverrides,
   onStatus,
   defaultShowHarmonicMarkers = false,
-  defaultHighlightMultiplesMode = 'odd',
+  defaultShowPeakMarkers = false,
+  defaultHighlightMultiplesMode = 'off',
   defaultCustomMultiplesSpec = '3, 5, 7, 9, 11',
   defaultAveragingMode = 'off',
   defaultAveragingCount = 8,
-  defaultShowFftHarmonicCursors = true,
+  defaultShowFftHarmonicCursors = false,
   defaultFftCursor1Order = 1,
   defaultFftCursor2Order = 3,
   defaultFftCursorSnapFilter = 'all',
-  defaultShowPeakHold = true,
+  defaultShowPeakHold = false,
   defaultChartView = 'spectrum',
   defaultSpectrogramMode = 'heatmap',
   embedded = false,
@@ -279,6 +281,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
   const [pvOverride, setPvOverride] = useState<Partial<PvInverterConfig>>({});
   const [chartView, setChartView] = useState<ChartViewMode>(defaultChartView);
+  const [showAdvancedAnalysis, setShowAdvancedAnalysis] = useState<boolean>(false);
   const [spectrogramMode, setSpectrogramMode] =
     useState<SpectrogramDisplayMode>(defaultSpectrogramMode);
   const [transientProfile, setTransientProfile] =
@@ -292,7 +295,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   const [spectrumUnit, setSpectrumUnit] = useState<SpectrumUnit>('pct');
   const [bandFilter, setBandFilter] = useState<HarmonicBandFilter>('low50');
   const [excludeFundamental, setExcludeFundamental] = useState<boolean>(false);
-  const [showPeakMarkers, setShowPeakMarkers] = useState<boolean>(true);
+  const [showPeakMarkers, setShowPeakMarkers] = useState<boolean>(defaultShowPeakMarkers);
   const [showFundamentalHarmonics, setShowFundamentalHarmonics] = useState<boolean>(
     defaultShowHarmonicMarkers
   );
@@ -394,7 +397,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   }, [report.extractedPvConfig, pvOverride, fftSettings]);
 
   const nyquistOrderLimit = Math.floor(
-    fftSettings.fftSampleRateHz / (2 * Math.max(1, fftSettings.f1Hz))
+    report.fftSettings.effectiveSampleRateHz /
+      (2 * Math.max(1, report.fftSettings.f1Hz))
   );
 
   // Continuously latch maximum bin magnitudes into Peak Hold across parameter updates during the active run
@@ -1591,7 +1595,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
               </div>
 
               {/* FFT Signal Averaging (RMS / Vector / EMA / Peak-Hold) & Adjustable Sample Count N */}
-              <div className="space-y-1.5 pt-1.5 border-t border-[var(--fs-border)]">
+              <div className={showAdvancedAnalysis ? 'space-y-1.5 pt-1.5 border-t border-[var(--fs-border)]' : 'hidden'} data-testid="fft-advanced-averaging">
                 <div className="flex items-center justify-between gap-1">
                   <label htmlFor="fft-averaging-mode-field" className="text-[11px] text-[var(--fs-text-3)]">
                     Signal Averaging
@@ -1793,7 +1797,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1">
+              <div className={showAdvancedAnalysis ? 'space-y-1' : 'hidden'} data-testid="fft-advanced-sampling">
                 <div className="flex items-center justify-between gap-1">
                   <label htmlFor="fft-fs-field" className="text-[11px] text-[var(--fs-text-3)]">
                     Sampling fs_fft (Hz)
@@ -1839,7 +1843,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className={showAdvancedAnalysis ? 'grid grid-cols-2 gap-2.5' : 'hidden'} data-testid="fft-advanced-range">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-1">
                     <label htmlFor="fft-hmax-field" className="text-[11px] text-[var(--fs-text-3)]">
@@ -1904,7 +1908,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
               {fftSettings.maxHarmonicOrder > nyquistOrderLimit && (
                 <div className="rounded-md border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] px-2.5 py-2 text-[11px] text-[var(--fs-warn-text)] leading-snug">
-                  Nyquist cap at {fftSettings.fftSampleRateHz.toLocaleString()} Hz limits resolvable harmonics to H{nyquistOrderLimit}. Raise fs_fft to inspect higher orders.
+                  Effective sample rate {report.fftSettings.effectiveSampleRateHz.toLocaleString()} Hz limits resolvable harmonics to H{nyquistOrderLimit}. Raise the effective sample rate to inspect higher orders.
                 </div>
               )}
 
@@ -2175,6 +2179,18 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           </button>
                         )}
                       </div>
+                      <button
+                        type="button"
+                        data-testid="power-fft-advanced-toggle"
+                        aria-expanded={showAdvancedAnalysis}
+                        onClick={() => setShowAdvancedAnalysis((value) => !value)}
+                        className={showAdvancedAnalysis
+                          ? 'inline-flex items-center gap-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] px-2.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors'
+                          : 'inline-flex items-center gap-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] text-[var(--fs-text-3)] px-2.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors hover:text-[var(--fs-text-1)]'}
+                      >
+                        <Sliders className="w-3.5 h-3.5" />
+                        {showAdvancedAnalysis ? 'Hide advanced' : 'Advanced'}
+                      </button>
 
                       {chartView !== 'gates' ? (
                         <select
@@ -2259,6 +2275,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           ))}
                         </select>
 
+                        <div data-testid="power-fft-advanced-spectrum-controls" className={showAdvancedAnalysis ? 'contents' : 'hidden'}>
                         <div className="inline-flex items-center gap-1">
                           <select
                             data-testid="power-spectrum-averaging-mode-select"
@@ -2438,6 +2455,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             className="w-32 bg-[var(--fs-input)] border border-[#EC4899]/60 rounded-md px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[#EC4899]"
                           />
                         )}
+                        </div>
 
                         <button
                           type="button"
@@ -5061,7 +5079,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   {chartView === 'spectrum' && activeAveragingMode !== 'off' && (
                     <div
                       data-testid="power-signal-averaging-bar"
-                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                      className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums' : 'hidden'}
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <span
@@ -5165,7 +5183,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   {chartView === 'spectrum' && showPeakHold && peakHoldSummary.bins.length > 0 && (
                     <div
                       data-testid="power-fft-peak-hold-bar"
-                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5 text-[11px] font-mono tabular-nums"
+                      className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5 text-[11px] font-mono tabular-nums' : 'hidden'}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -5324,7 +5342,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     highlightedMultiplesOnChart.length > 0 && (
                       <div
                         data-testid="power-highlighted-multiples-bar"
-                        className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                        className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums' : 'hidden'}
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[10.5px] font-sans font-semibold text-[#EC4899] mr-1 whitespace-nowrap flex items-center gap-1">
@@ -5404,7 +5422,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     fundamentalHarmonicMarkers.length > 0 && (
                       <div
                         data-testid="power-fundamental-harmonics-bar"
-                        className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums"
+                        className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums' : 'hidden'}
                       >
                         <span className="text-[10.5px] font-sans font-semibold text-[var(--fs-text-3)] mr-1 whitespace-nowrap flex items-center gap-1">
                           <Layers className="w-3 h-3 text-[#7C3AED] shrink-0" />
@@ -5452,7 +5470,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   {chartView === 'spectrum' && showPeakMarkers && detectedPeaks.length > 0 && (
                     <div
                       data-testid="power-peak-markers-bar"
-                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums"
+                      className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums' : 'hidden'}
                     >
                       <span className="text-[10.5px] font-sans font-semibold text-[var(--fs-text-3)] mr-1 whitespace-nowrap flex items-center gap-1">
                         <Crosshair className="w-3 h-3 text-[#EF4444] shrink-0" />
@@ -5538,7 +5556,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 {thdSummary.rows.length > 0 && (
                   <section
                     data-testid="power-thd-summary-section"
-                    className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0"
+                    className={showAdvancedAnalysis ? 'rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0' : 'hidden'}
                   >
                     <div className="px-3.5 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold tracking-tight text-[var(--fs-text-1)]">
@@ -5660,7 +5678,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 )}
 
                 {/* Tier 3: Tabbed Harmonic Breakdown & Diagnostics Tray */}
-                <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                <section className={showAdvancedAnalysis ? 'rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0' : 'hidden'}>
                   <div className="px-3.5 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1">
                       <button
