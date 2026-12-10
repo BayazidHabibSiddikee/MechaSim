@@ -292,7 +292,7 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
       width: aperture.width,
       height: aperture.height,
       shape: aperture.shape,
-      rotation: operation === 3 ? rotation : 0,
+      ...(operation === 3 && rotation !== 0 ? { rotation } : {}),
     });
     x = nextX; y = nextY;
   }
