@@ -1018,9 +1018,19 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     report.topologyKind === 'diode_rectifier'
       ? report.summary.thdCurrentPct
       : report.summary.thdSecondaryPct;
-  const thdExceedsTarget = thdValuePct > 5;
-  const v3ExceedsTarget = report.summary.h3Pct > 1;
-  const specLimitFailed = thdExceedsTarget || v3ExceedsTarget;
+  // The 5% THD and 1% V3/V1 limits are assignment targets for the PV inverter lab only.
+  const thdExceedsTarget = isPv && thdValuePct > 5;
+  const v3ExceedsTarget = isPv && report.summary.h3Pct > 1;
+  const specLimitFailed = isPv && (thdExceedsTarget || v3ExceedsTarget);
+  const complianceTitle = !isPv ? 'Measured results:' : specLimitFailed ? 'Spec Limit Exceeded:' : 'Assignment Spec Targets Met:';
+  const complianceSummary = !isPv
+    ? report.topologyLabel + ' · THD ' + thdValuePct.toFixed(2) + '% · V3/V1 ' + report.summary.h3Pct.toFixed(2) + '%'
+    : specLimitFailed
+      ? [
+          thdExceedsTarget ? (report.topologyKind === 'diode_rectifier' ? 'THDi' : 'THDv') + ' ' + thdValuePct.toFixed(2) + '% > 5%' : null,
+          v3ExceedsTarget ? 'V3/V1 ' + report.summary.h3Pct.toFixed(2) + '% > 1%' : null,
+        ].filter(Boolean).join(' · ')
+      : 'THD ' + thdValuePct.toFixed(2) + '% ≤ 5% · V3/V1 ' + report.summary.h3Pct.toFixed(2) + '% ≤ 1%';
   const lcCutoffHz = computeLcCutoffHz(effectivePv.filterL_mH, effectivePv.filterC_uF);
   const activeWindowMeta = getFftWindowMetadata(report.fftSettings.windowFunction);
   const activeAveragingMode = report.fftSettings.averagingMode ?? 'off';
@@ -1958,37 +1968,34 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      {specLimitFailed ? (
+                      {!isPv ? (
+                        <Activity className="w-4 h-4 shrink-0" />
+                      ) : specLimitFailed ? (
                         <AlertCircle className="w-4 h-4 shrink-0" />
                       ) : (
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
                       )}
                       <span className="font-semibold whitespace-nowrap">
-                        {specLimitFailed
-                          ? 'Spec Limit Exceeded:'
-                          : 'Assignment Spec Targets Met:'}
+                        {complianceTitle}
                       </span>
                       <span className="font-mono tabular-nums text-[11px] text-[var(--fs-text-1)] truncate">
-                        {specLimitFailed
-                          ? [
-                              thdExceedsTarget
-                                ? `${report.topologyKind === 'diode_rectifier' ? 'THDi' : 'THDv'} ${thdValuePct.toFixed(2)}% > 5%`
-                                : null,
-                              v3ExceedsTarget ? `V3/V1 ${report.summary.h3Pct.toFixed(2)}% > 1%` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')
-                          : `THD ${thdValuePct.toFixed(2)}% ≤ 5% · V3/V1 ${report.summary.h3Pct.toFixed(2)}% ≤ 1%`}
+                        {complianceSummary}
                       </span>
                     </div>
                     <div className="flex items-center gap-2.5 font-mono tabular-nums text-[11px] shrink-0">
-                      <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
-                        THD {thdExceedsTarget ? 'FAIL (>5%)' : 'OK (≤5%)'}
-                      </span>
-                      <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
-                      <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
-                        V3/V1 {v3ExceedsTarget ? 'FAIL (>1%)' : 'OK (≤1%)'}
-                      </span>
+                      {isPv ? (
+                        <>
+                          <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
+                            THD {thdExceedsTarget ? 'FAIL (>5%)' : 'OK (≤5%)'}
+                          </span>
+                          <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
+                          <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
+                            V3/V1 {v3ExceedsTarget ? 'FAIL (>1%)' : 'OK (≤1%)'}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[var(--fs-text-3)]">Measurement only · no assignment limits</span>
+                      )}
                     </div>
                   </div>
 
@@ -2038,7 +2045,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             thdExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-ok-text)]'
                           }`}
                         >
-                          {thdExceedsTarget ? '> 5% FAIL' : '≤ 5% PASS'}
+                          {isPv ? (thdExceedsTarget ? '> 5% FAIL' : '≤ 5% PASS') : 'Measured'}
                         </span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
@@ -2069,7 +2076,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             v3ExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-ok-text)]'
                           }`}
                         >
-                          {v3ExceedsTarget ? 'V3 > 1% FAIL' : 'V3 ≤ 1% OK'}
+                          {isPv ? (v3ExceedsTarget ? 'V3 > 1% FAIL' : 'V3 ≤ 1% OK') : 'Measured'}
                         </span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
@@ -4461,7 +4468,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               return [`${num.toFixed(2)} Vrms`, chLabel];
                             }}
                           />
-                          {spectrumUnit === 'pct' && excludeFundamental && (
+                          {isPv && spectrumUnit === 'pct' && excludeFundamental && (
                             <>
                               <ReferenceLine
                                 y={5}
@@ -5837,13 +5844,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
                             <span className="text-[var(--fs-text-3)]">Total Harmonic Distortion (≤ 5%)</span>
                             <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
-                              {thdValuePct.toFixed(2)}% · {thdExceedsTarget ? 'FAIL' : 'PASS'}
+                              {thdValuePct.toFixed(2)}% · {isPv ? (thdExceedsTarget ? 'FAIL' : 'PASS') : 'MEASURED'}
                             </span>
                           </div>
                           <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
                             <span className="text-[var(--fs-text-3)]">3rd Harmonic Ratio V3/V1 (≤ 1%)</span>
                             <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
-                              {report.summary.h3Pct.toFixed(2)}% · {v3ExceedsTarget ? 'FAIL' : 'PASS'}
+                              {report.summary.h3Pct.toFixed(2)}% · {isPv ? (v3ExceedsTarget ? 'FAIL' : 'PASS') : 'MEASURED'}
                             </span>
                           </div>
                           {m && (
