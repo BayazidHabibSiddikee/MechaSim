@@ -39,6 +39,7 @@ import { getComponentFaultMode } from './faultSimulation';
 import { HardwareRealismConfig, resolveComponentEfficiency } from './efficiencySystem';
 import {
   detectControllerOutputConflicts,
+  extractPhysicalIoDevices,
   mergeLogicalPlcInputs,
   resolveEffectivePlcInputs,
   resolvePlcOutputPatches,
