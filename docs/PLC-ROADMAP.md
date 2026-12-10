@@ -26,31 +26,25 @@ The full Node 22 and Node 24 CI run passed on commit `10cd378b5c3000ebaad000da10
 ### 1. Controller-scoped physical I/O mapping
 
 **Branch:** `feat/plc-controller-io-mapping`  
-**Status:** In progress / helper layer only
+**PR:** [#9 — controller-scoped I/O mapping and logical I/O routing](https://github.com/BayazidHabibSiddikee/MechaSim/pull/9)  
+**Status:** Implementation complete for the branch scope; draft PR; Node 22 / Node 24 CI green.
 
-Partial groundwork already exists on the parent branch:
+Verified at commit `17626f2734f01629950dcebd4d8f74531b187c87`:
+- Dashboard receives the selected physical PLC ID and displays the correct 8I/8O or 16I/16O capacity. The virtual PLC remains 16I/16O.
+- Manual assignment, Clear, and Auto Map write per-controller `plc_io_bindings` without overwriting other PLC maps or legacy/global properties.
+- Logical field-device inputs are sampled only into unwired physical PLC input terminals. Wired terminals retain their real voltage, including 0 V.
+- Logical outputs are applied only to unwired physical PLC outputs. Wired terminals retain electrical authority.
+- Direct logical valve control is not mixed with a wired physical coil path.
+- Multiple physical PLCs claiming the same field actuator are blocked and surfaced in PLC diagnostics. The conflict diagnostic clears when the duplicate claim is removed.
+- Logical output ownership is tracked; stale overlays are released when the binding disappears or its controller is removed.
+- Regression tests cover independent mappings, capacity limits, logical DI/DO, valve output, wired input precedence, conflict recovery, mapping removal, JSON round-trip/schema validation, and malformed metadata.
 
-- `plc_io_bindings` JSON helpers can store a device's I/O address per PLC component ID.
-- Physical I/O device extraction and input resolution accept an optional controller ID.
-- Output patch resolution accepts an optional controller ID.
-- Auto-assignment accepts controller-specific input/output channel pools.
+**Validation:** [GitHub Actions run 48552719258](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/48552719258) passed on Node 22 and Node 24: typecheck, 579/579 Vitest tests, and production build.
 
-Still required:
-
-- Connect the active controller ID and its real hardware capacity to `PlcIoMappingDashboard`.
-- Make manual mapping, unmapping, tag sync, clear-map, and Auto Map operate on the selected controller's binding without overwriting another PLC's mapping.
-- Restrict 8I/8O devices to `I0.0–I0.7` / `Q0.0–Q0.7`; expose the upper `I1.x` / `Q1.x` bank only on 16I/16O devices.
-- Complete the simulation contract between a logical field-device binding and the PLC's physical terminals. A wired terminal must remain electrically authoritative; any logical/unwired mapping path must have explicit, tested precedence and must never double-drive a channel.
-- Surface invalid addresses, unmapped devices, duplicate input claims, and conflicting output claims as actionable diagnostics.
-- Ensure all controller-scoped binding data survives circuit save/load and component duplication/deletion safely.
-- Add integration tests for two PLCs mapping the same sensor/actuator to different addresses, 8I/8O vs 16I/16O limits, mapping edits, and solver behavior.
-
-**Acceptance criteria**
-
-- Two PLCs can independently bind I/O without changing one another's mappings.
-- A compact PLC cannot address upper-bank channels; a 16I/16O PLC can.
-- Mapping a field device affects only the intended PLC and follows the documented wired-terminal precedence.
-- Duplicate/conflicting assignments are visible and cannot silently route an output to the wrong actuator.
+**Still belongs in the Phase 6 integration gate:**
+- Full UI-level save/load, copy/paste, deletion, and controller-switch tests.
+- A combined schematic test with wired and logical/unwired DI/DO channels in the same machine.
+- Multi-PLC STOP, RESET, invalid-program, 24 V power-loss/restoration, and target-removal matrix.
 
 ### 2. Physical PLC force overrides and diagnostics
 
