@@ -124,6 +124,31 @@ export interface SpiceAnalysisDirective {
   uic?: boolean;
 }
 
+export type SpiceModelFidelity =
+  | 'supported'
+  | 'simplified'
+  | 'placeholder'
+  | 'unsupported';
+
+export interface SpiceParseDiagnostic {
+  severity: 'error' | 'warning';
+  code:
+    | 'UNSUPPORTED_DIRECTIVE'
+    | 'UNSUPPORTED_DEVICE'
+    | 'MALFORMED_DEVICE'
+    | 'MALFORMED_DIRECTIVE'
+    | 'UNRESOLVED_MODEL'
+    | 'MODEL_TYPE_MISMATCH'
+    | 'SUBCKT_PIN_MISMATCH'
+    | 'NESTED_SUBCKT'
+    | 'UNCLOSED_SUBCKT'
+    | 'UNMATCHED_ENDS'
+    | 'ENDS_NAME_MISMATCH'
+    | 'UNRESOLVED_SUBCKT';
+  lineNumber: number;
+  message: string;
+}
+
 export interface SpiceParsedDeck {
   title: string;
   devices: SpiceParsedDevice[];
@@ -132,6 +157,12 @@ export interface SpiceParsedDeck {
   nodes: string[]; // non-ground unique node names
   hasGround: boolean;
   warnings: string[];
+  errors: string[];
+  diagnostics: SpiceParseDiagnostic[];
+  unsupportedDirectives: string[];
+  simulatedLines: number[];
+  skippedLines: number[];
+  modelFidelitySummary: Record<SpiceModelFidelity, number>;
 }
 
 export interface SpiceDcOpResult {
@@ -431,6 +462,31 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
   const directives: SpiceAnalysisDirective[] = [];
   const devices: SpiceParsedDevice[] = [];
   const warnings: string[] = [];
+  const errors: string[] = [];
+  const diagnostics: SpiceParseDiagnostic[] = [];
+  const unsupportedDirectives: string[] = [];
+  const simulatedLineSet = new Set<number>();
+  const skippedLineSet = new Set<number>();
+  const modelFidelitySummary: Record<SpiceModelFidelity, number> = {
+    supported: 0,
+    simplified: 0,
+    placeholder: 0,
+    unsupported: 0,
+  };
+
+  const addDiagnostic = (
+    severity: 'error' | 'warning',
+    code: SpiceParseDiagnostic['code'],
+    lineNumber: number,
+    message: string
+  ) => {
+    diagnostics.push({ severity, code, lineNumber, message });
+    if (severity === 'error') {
+      errors.push(`Line ${lineNumber}: ${message}`);
+    } else {
+      warnings.push(`Line ${lineNumber}: ${message}`);
+    }
+  };
 
   // Track .SUBCKT definitions for inline flattening
   const subckts = new Map<string, { ports: string[]; body: string[] }>();
@@ -441,6 +497,16 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
     if (!clean || clean.startsWith('*')) continue;
 
     if (/^\.SUBCKT\b/i.test(clean)) {
+      if (activeSubckt) {
+        addDiagnostic(
+          'error',
+          'NESTED_SUBCKT',
+          item.lineNumber,
+          `Nested .SUBCKT "${clean}" inside "${activeSubckt.name}" is not supported.`
+        );
+        skippedLineSet.add(item.lineNumber);
+        continue;
+      }
       const toks = clean.split(/\s+/);
       if (toks.length >= 3) {
         activeSubckt = {
@@ -448,16 +514,45 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           ports: toks.slice(2),
           body: [],
         };
+        simulatedLineSet.add(item.lineNumber);
+      } else {
+        addDiagnostic(
+          'error',
+          'MALFORMED_DIRECTIVE',
+          item.lineNumber,
+          `Malformed .SUBCKT directive "${clean}" (expected name and at least one port).`
+        );
+        skippedLineSet.add(item.lineNumber);
       }
       continue;
     }
     if (/^\.ENDS\b/i.test(clean)) {
       if (activeSubckt) {
+        const endsToks = clean.split(/\s+/);
+        if (endsToks[1] && endsToks[1].toUpperCase() !== activeSubckt.name) {
+          addDiagnostic(
+            'error',
+            'ENDS_NAME_MISMATCH',
+            item.lineNumber,
+            `.ENDS "${endsToks[1]}" does not match open .SUBCKT "${activeSubckt.name}".`
+          );
+          skippedLineSet.add(item.lineNumber);
+        } else {
+          simulatedLineSet.add(item.lineNumber);
+        }
         subckts.set(activeSubckt.name, {
           ports: activeSubckt.ports,
           body: activeSubckt.body,
         });
         activeSubckt = null;
+      } else {
+        addDiagnostic(
+          'error',
+          'UNMATCHED_ENDS',
+          item.lineNumber,
+          `Unexpected .ENDS without an open .SUBCKT.`
+        );
+        skippedLineSet.add(item.lineNumber);
       }
       continue;
     }
@@ -577,7 +672,20 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
       }
       continue;
     }
+    if (/^\.END\b/i.test(clean)) {
+      simulatedLineSet.add(item.lineNumber);
+      break;
+    }
     if (clean.startsWith('.')) {
+      const dirName = clean.split(/\s+/)[0].toUpperCase();
+      unsupportedDirectives.push(dirName);
+      addDiagnostic(
+        'warning',
+        'UNSUPPORTED_DIRECTIVE',
+        item.lineNumber,
+        `Unsupported SPICE directive "${dirName}" was skipped and not simulated.`
+      );
+      skippedLineSet.add(item.lineNumber);
       continue;
     }
 
@@ -590,14 +698,35 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
 
     const parseElementLine = (lineStr: string, lineNo: number) => {
       const toks = lineStr.split(/\s+/).map(resolveParamToken);
-      if (toks.length < 4) return;
+      if (toks.length < 4) {
+        addDiagnostic(
+          'error',
+          'MALFORMED_DEVICE',
+          lineNo,
+          `Malformed SPICE element "${lineStr}" (expected at least 4 tokens).`
+        );
+        skippedLineSet.add(lineNo);
+        return;
+      }
       const ref = toks[0];
       const prefix = ref[0].toUpperCase();
 
       if (prefix === 'X') {
         const subName = toks[toks.length - 1].toUpperCase();
         const sub = subckts.get(subName);
-        if (sub && toks.length - 2 >= sub.ports.length) {
+        if (sub) {
+          const suppliedPins = toks.length - 2;
+          if (suppliedPins !== sub.ports.length) {
+            addDiagnostic(
+              'error',
+              'SUBCKT_PIN_MISMATCH',
+              lineNo,
+              `Subcircuit "${ref}" (${subName}) expects ${sub.ports.length} pins, got ${suppliedPins}.`
+            );
+            skippedLineSet.add(lineNo);
+            return;
+          }
+          simulatedLineSet.add(lineNo);
           const extNodes = toks.slice(1, 1 + sub.ports.length).map(normalizeNode);
           const portMap = new Map<string, string>();
           sub.ports.forEach((p, idx) => portMap.set(p.toUpperCase(), extNodes[idx]));
@@ -615,7 +744,14 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           }
         } else {
           // Unexpanded digital/IC block: stamp benign 100k monitor resistor across first two pins so topology stays visible
-          warnings.push(`Subcircuit "${ref}" (${subName}) has no SPICE body; modeled as 100kΩ sensing load.`);
+          addDiagnostic(
+            'warning',
+            'UNRESOLVED_SUBCKT',
+            lineNo,
+            `Subcircuit "${ref}" (${subName}) has no SPICE body; modeled as 100kΩ sensing load.`
+          );
+          simulatedLineSet.add(lineNo);
+          modelFidelitySummary.placeholder += 1;
           devices.push({
             ref,
             kind: 'R',
@@ -670,7 +806,11 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           lineNumber: lineNo,
         });
       } else if (prefix === 'Q') {
-        if (toks.length < 5) return;
+        if (toks.length < 5) {
+          addDiagnostic('error', 'MALFORMED_DEVICE', lineNo, `Malformed BJT "${ref}" (expected 3 nodes and model name).`);
+          skippedLineSet.add(lineNo);
+          return;
+        }
         const nC = normalizeNode(toks[1]);
         const nB = normalizeNode(toks[2]);
         const nE = normalizeNode(toks[3]);
@@ -684,7 +824,11 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           lineNumber: lineNo,
         });
       } else if (prefix === 'M') {
-        if (toks.length < 5) return;
+        if (toks.length < 5) {
+          addDiagnostic('error', 'MALFORMED_DEVICE', lineNo, `Malformed MOSFET "${ref}" (expected at least 3 nodes and model name).`);
+          skippedLineSet.add(lineNo);
+          return;
+        }
         const nD = normalizeNode(toks[1]);
         const nG = normalizeNode(toks[2]);
         const nS = normalizeNode(toks[3]);
@@ -705,7 +849,11 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
           lineNumber: lineNo,
         });
       } else if (prefix === 'E' || prefix === 'G' || prefix === 'S') {
-        if (toks.length < 6) return;
+        if (toks.length < 6) {
+          addDiagnostic('error', 'MALFORMED_DEVICE', lineNo, `Malformed ${prefix}-device "${ref}" (expected 4 nodes and value/model).`);
+          skippedLineSet.add(lineNo);
+          return;
+        }
         const nP = normalizeNode(toks[1]);
         const nM = normalizeNode(toks[2]);
         const nCP = normalizeNode(toks[3]);
@@ -730,10 +878,72 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
             lineNumber: lineNo,
           });
         }
+      } else {
+        addDiagnostic(
+          'error',
+          'UNSUPPORTED_DEVICE',
+          lineNo,
+          `Unsupported SPICE device prefix "${prefix}" on "${ref}" was skipped and not simulated.`
+        );
+        modelFidelitySummary.unsupported += 1;
+        skippedLineSet.add(lineNo);
+        return;
       }
+      simulatedLineSet.add(lineNo);
+      modelFidelitySummary.supported += 1;
     };
 
     parseElementLine(clean, item.lineNumber);
+  }
+
+  if (activeSubckt) {
+    addDiagnostic(
+      'error',
+      'UNCLOSED_SUBCKT',
+      unfolded[unfolded.length - 1]?.lineNumber ?? 1,
+      `Unclosed .SUBCKT "${activeSubckt.name}" (missing .ENDS).`
+    );
+  }
+
+  const BUILTIN_DEFAULT_MODELS = new Set([
+    'DDEFAULT',
+    'QDEFAULT_NPN',
+    'QDEFAULT_PNP',
+    'MDEFAULT_NMOS',
+    'MDEFAULT_PMOS',
+    'SWDEFAULT',
+  ]);
+  for (const dev of devices) {
+    if (
+      (dev.kind === 'D' || dev.kind === 'Q' || dev.kind === 'M' || dev.kind === 'S') &&
+      dev.modelName
+    ) {
+      const card = models.get(dev.modelName);
+      if (card) {
+        const expectedKinds: Record<'D' | 'Q' | 'M' | 'S', string[]> = {
+          D: ['D'],
+          Q: ['NPN', 'PNP'],
+          M: ['NMOS', 'PMOS'],
+          S: ['SW'],
+        };
+        if (!expectedKinds[dev.kind].includes(card.kind)) {
+          addDiagnostic(
+            'error',
+            'MODEL_TYPE_MISMATCH',
+            dev.lineNumber ?? 1,
+            `Device "${dev.ref}" (${dev.kind}) references .MODEL "${dev.modelName}" of incompatible type "${card.kind}".`
+          );
+        }
+      } else if (!BUILTIN_DEFAULT_MODELS.has(dev.modelName)) {
+        addDiagnostic(
+          'warning',
+          'UNRESOLVED_MODEL',
+          dev.lineNumber ?? 1,
+          `Device "${dev.ref}" references unresolved .MODEL "${dev.modelName}"; falling back to default parameters.`
+        );
+        modelFidelitySummary.simplified += 1;
+      }
+    }
   }
 
   const nodeSet = new Set<string>();
@@ -756,6 +966,12 @@ export function parseSpiceDeck(netlistText: string): SpiceParsedDeck {
     nodes: Array.from(nodeSet),
     hasGround,
     warnings,
+    errors,
+    diagnostics,
+    unsupportedDirectives,
+    simulatedLines: Array.from(simulatedLineSet).sort((a, b) => a - b),
+    skippedLines: Array.from(skippedLineSet).sort((a, b) => a - b),
+    modelFidelitySummary,
   };
 }
 
@@ -2581,6 +2797,35 @@ export function solveSpiceDeck(
     deck.directives[0] ?? {
       kind: 'op',
     };
+
+  if (deck.errors.length > 0) {
+    return {
+      kind: activeDirective.kind,
+      title: deck.title,
+      converged: false,
+      cancelled: false,
+      iterations: 0,
+      convergenceMethod: 'none',
+      maxResidualA: 0,
+      nodes: deck.nodes,
+      xLabel: '',
+      xUnit: '',
+      xLogScale: false,
+      xValues: [],
+      dcOp: {
+        converged: false,
+        iterations: 0,
+        method: 'newton',
+        maxResidualA: 0,
+        nodeVoltages: {},
+        branchCurrents: {},
+        deviceVoltages: {},
+      },
+      traces: [],
+      warnings: deck.warnings,
+      errors: deck.errors,
+    };
+  }
 
   if (deck.devices.length === 0) {
     return {
