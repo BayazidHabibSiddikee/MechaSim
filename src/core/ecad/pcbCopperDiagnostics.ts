@@ -1,3 +1,4 @@
+import { padToPadCopperDistance, segmentToPadCopperDistance } from './pcbGeometry';
 import type { PcbDrcViolation, PcbLayoutResult, PcbTraceSegment } from '../../engine/ultiboardPcbEngine';
 
 type CopperLayout = Pick<PcbLayoutResult, 'config' | 'footprints' | 'traces' | 'vias'>;
@@ -107,12 +108,12 @@ export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViol
       for (const segment of segments) {
         if (segment.trace.netName === pad.netName) continue;
         if (pad.drillMm === 0 && segment.trace.layer !== 'F.Cu') continue;
-        const required = minClearance + padRadius + segment.trace.widthMm / 2;
-        const distance = pointToSegmentDistance(pad, segment.start, segment.end);
+        const distance = segmentToPadCopperDistance(segment.start, segment.end, pad);
+        const required = minClearance + segment.trace.widthMm / 2;
         if (distance + 1e-6 >= required) continue;
         add(makeWarning(
           `pad_track_${pad.id}_${segment.trace.id}_${segment.index}`,
-          `Copper track ${segment.trace.netName} is within ${Math.max(0, distance - padRadius - segment.trace.widthMm / 2).toFixed(2)} mm of pad ${footprint.designator}:${pad.portLabel} (${pad.netName}); minimum is ${minClearance.toFixed(2)} mm.`,
+          `Copper track ${segment.trace.netName} is within ${Math.max(0, distance - segment.trace.widthMm / 2).toFixed(2)} mm of pad ${footprint.designator}:${pad.portLabel} (${pad.netName}); minimum is ${minClearance.toFixed(2)} mm.`,
           pad
         ));
       }
@@ -128,9 +129,7 @@ export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViol
     for (let j = i + 1; j < pads.length; j++) {
       const b = pads[j];
       if (a.pad.netName === b.pad.netName) continue;
-      const dx = Math.max(0, Math.abs(a.pad.xMm - b.pad.xMm) - (a.pad.widthMm + b.pad.widthMm) / 2);
-      const dy = Math.max(0, Math.abs(a.pad.yMm - b.pad.yMm) - (a.pad.heightMm + b.pad.heightMm) / 2);
-      const distance = Math.hypot(dx, dy);
+      const distance = padToPadCopperDistance(a.pad, b.pad);
       if (distance + 1e-6 >= minClearance) continue;
       add(makeWarning(
         `pads_${a.pad.id}_${b.pad.id}`,
