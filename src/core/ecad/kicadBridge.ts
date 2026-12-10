@@ -1713,6 +1713,20 @@ export function importKiCadPcb(
         }
       }
 
+      // KiCad NPTH pads are mechanical holes, not copper terminals. Keep
+      // them in the board's mechanical keepout/drill model instead of adding
+      // them to the electrical netlist or copper artwork.
+      if (padType === 'np_thru_hole' && drill > 0) {
+        mountingHoles.push({
+          id: `mh_kicad_${idx + 1}_pad_${pIdx + 1}`,
+          xMm: px,
+          yMm: py,
+          drillDiaMm: Number(drill.toFixed(2)),
+          annularDiaMm: Number(Math.max(w, h).toFixed(2)),
+        });
+        return;
+      }
+
       const netNode = findSExprChild(pNode, 'net');
       let netName: string | null = null;
       if (netNode) {
