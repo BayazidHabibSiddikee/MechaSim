@@ -11,6 +11,7 @@ import {
   ELECTRICAL_TYPES,
   EXTRA_3WIRE_SENSOR_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
+  LIMIT_SWITCH_TYPES,
   LINEAR_REGULATOR_TYPES,
   MCU_TYPES,
   SERVO_TYPES,
@@ -3248,6 +3249,15 @@ export function solveElectricalAndDigital(
             actuated: sensorEval.outputActive,
             energized: sensorEval.outputActive,
             open: sensorEval.detected,
+          };
+        }
+        for (const inputComponent of components) {
+          if (!LIMIT_SWITCH_TYPES.has(inputComponent.type)) continue;
+          const inputState = mappedComponentStates[inputComponent.id];
+          if (!inputState) continue;
+          mappedComponentStates[inputComponent.id] = {
+            ...inputState,
+            actuated: Boolean(triggeredLimitIds?.has(inputComponent.id)),
           };
         }
         const logicalInputVoltages = resolveEffectivePlcInputs(
