@@ -713,6 +713,44 @@ describe('PLC scan validation and fail-safe behavior', () => {
     expect(plc.lastTelemetry.error).toMatch(/64-level safety limit/);
   });
 
+  it('rolls back partial scan state and de-energizes outputs after an unexpected runtime exception', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [
+        {
+          id: 'output',
+          root: {
+            id: 'output-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'input', kind: 'NO', address: 'I0.0' },
+              { id: 'coil', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        { id: 'timer', root: { id: 'ton', kind: 'TON', address: 'T1', presetMs: 100 } },
+      ],
+    };
+
+    plc.scan(program, { 'I0.0': 24 }, 20);
+    const before = plc.snapshotMemory();
+    const scanCount = plc.lastTelemetry.scanCount;
+    const hostileInputs = new Proxy({}, {
+      get: () => { throw new Error('simulated input image failure'); },
+    }) as Record<string, number>;
+
+    const outputs = plc.scan(program, hostileInputs, 50);
+    expect(Object.values(outputs).every((voltage) => voltage === 0)).toBe(true);
+    expect(plc.memory.I).toEqual(before.I);
+    expect(plc.memory.M).toEqual(before.M);
+    expect(plc.memory.T).toEqual(before.T);
+    expect(plc.memory.C).toEqual(before.C);
+    expect(plc.memory.Q).toEqual(Object.fromEntries(Object.keys(before.Q).map((key) => [key, false])));
+    expect(plc.lastTelemetry.scanCount).toBe(scanCount);
+    expect(plc.lastTelemetry.error).toMatch(/Scan aborted: simulated input image failure/);
+  });
+
   it('recovers cleanly on the next valid scan after a rejected program', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
