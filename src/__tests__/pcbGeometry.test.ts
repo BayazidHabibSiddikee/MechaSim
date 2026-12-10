@@ -29,6 +29,13 @@ describe('rotated PCB pad geometry', () => {
     expect(pointToPadCopperDistance({ xMm: 10, yMm: 12.5 }, pad)).toBeGreaterThan(0.4);
   });
 
+  it('returns true Euclidean clearance for oval pads and zero for points inside copper', () => {
+    const oval = { xMm: 0, yMm: 0, shape: 'oval' as const, widthMm: 4, heightMm: 2 };
+    expect(pointToPadCopperDistance({ xMm: 0, yMm: 2 }, oval)).toBeCloseTo(1, 5);
+    expect(pointToPadCopperDistance({ xMm: 3, yMm: 0 }, oval)).toBeCloseTo(1, 5);
+    expect(pointToPadCopperDistance({ xMm: 1, yMm: 0.5 }, oval)).toBe(0);
+  });
+
   it('measures trace clearance against the rotated rectangle boundary', () => {
     const pad = { xMm: 10, yMm: 10, shape: 'rect' as const, widthMm: 4, heightMm: 1, rotationDeg: 90 };
     const distance = segmentToPadCopperDistance(
