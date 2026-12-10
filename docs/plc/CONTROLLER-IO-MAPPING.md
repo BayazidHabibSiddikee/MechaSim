@@ -6,27 +6,24 @@
 
 ## Implementation completed so far
 
-The following application changes are now committed on this branch:
+The following application changes are committed on this branch:
 
-- `plc_io_bindings` parsing, per-controller resolution, and patch serialization remain in `src/plc/ioMapping.ts`.
-- `getPlcControllerIoChannelPools()` resolves 8I/8O versus 16I/16O capacity; the virtual PLC retains 16I/16O.
-- `LadderEditor` passes the selected physical PLC component ID into `PlcIoMappingDashboard`.
-- The dashboard displays the selected controller and its capacity, uses the correct DI/DO channel pools, and restricts manual assignment and Auto Map to legal channels.
-- Manual mapping, clear, and Auto Map write the selected controller's `plc_io_bindings` object. They do not overwrite global legacy addresses or other controller entries.
-- Existing out-of-range assignments are surfaced as a warning and cannot be selected by Auto Map.
-- `extractPhysicalIoDevices()`, input resolution, and output resolution use the selected controller's scoped bindings.
-- The physical PLC scan now samples logical field-device inputs only for input terminals with no electrical wire. A wired PLC input terminal remains authoritative even when its voltage is 0V.
-- Regression tests cover controller capacity, independent sensor/valve mappings, logical input sampling, wired-terminal precedence, Auto Map bounds, output address bounds, malformed metadata, and clearing one controller slot.
+- `plc_io_bindings` is parsed and resolved by physical PLC component ID. Legacy/global address properties remain the compatibility fallback when the selected controller has no scoped entry.
+- `getPlcControllerIoChannelPools()` resolves 8I/8O versus 16I/16O capacity; the virtual PLC remains 16I/16O.
+- `LadderEditor` passes the selected physical PLC ID into the mapping dashboard.
+- Manual assignment, unassignment, Clear, and Auto Map write only the selected controller's scoped binding. Other controller entries and global properties are preserved.
+- The dashboard displays the selected controller and channel capacity, restricts channel selection/Auto Map to available hardware, and warns on out-of-range mappings.
+- The physical scan reads logical field-device inputs only for unwired input terminals. Any wired terminal is authoritative, including an actual 0 V. Sensor output polarity and current limit-switch state are applied before logical input resolution.
+- The physical output path applies logical mappings only to unwired Q terminals. It supports mapped valves, electrical actuators, and pressure-source run commands. Valve control will not mix direct logical spool control with a physically wired coil path.
+- Output claims by multiple physical PLCs are blocked. The PLC diagnostics report the conflicting device and the conflict diagnostics are removed when the mapping is corrected.
+- Regression coverage includes controller capacity, independent sensor/valve mappings, logical DI/DO scan execution, 8I/8O upper-bank rejection, wired-input precedence, Auto Map bounds, conflict detection/recovery, JSON save/load validation, component copy behavior, and malformed metadata.
 
-## Remaining tasks
+## Remaining work
 
-- [ ] Implement logical output mapping for unwired physical PLC output terminals, including safe handling for valves, solenoids, lamps, and pump/compressor run commands.
-- [ ] Keep electrically wired PLC output terminals authoritative; logical output mapping must not double-drive a wired channel.
-- [ ] Detect and surface cross-controller output claims to the same field actuator. Conflicting logical output claims must not choose an arbitrary controller.
-- [ ] Keep duplicate input claims and invalid/out-of-range address diagnostics actionable in the dashboard and scan diagnostics.
-- [ ] Verify save/load, copy/paste, rename, delete, and controller-switch behavior for stored bindings.
-- [ ] Add end-to-end multi-PLC solver tests for wired versus logical DI/DO precedence and fail-safe output behavior.
-- [ ] Run full Node 22 / Node 24 typecheck, tests, and production build on this branch's actual head.
+- [ ] Verify controller-binding lifecycle for actual UI save/load, copy/paste, component deletion, PLC deletion, and controller switching. The current JSON round-trip test covers circuit serialization/validation and a copied component object, but not every UI operation.
+- [ ] Add a full schematic integration case with a wired physical PLC DI/DO terminal alongside a second logical/unwired channel, proving that the wired terminal remains authoritative end to end.
+- [ ] Add a fail-safe integration matrix for mapped outputs across PLC STOP, RESET, invalid program, 24 V power loss/restoration, target switching, and component deletion. No logical overlay may keep a target energized after its controller loses authority.
+- [ ] Run the complete Node 22 and Node 24 workflow on the exact latest PR head. Keep this branch draft until both matrix jobs pass.
 
 ## Acceptance tests
 
