@@ -798,6 +798,34 @@ export function mergeLogicalPlcInputs(
   return merged;
 }
 
+/**
+ * Finds physical actuators claimed by more than one physical PLC.
+ * Input sharing is allowed; one logical output actuator must have one owner.
+ */
+export function detectControllerOutputConflicts(
+  components: CircuitComponent[]
+): Record<string, string[]> {
+  const controllerIds = components
+    .filter((component) => component.type === 'plc_8i8o' || component.type === 'plc_16i16o')
+    .map((component) => component.id);
+  const ownersByDevice: Record<string, Set<string>> = {};
+
+  for (const controllerId of controllerIds) {
+    const devices = extractPhysicalIoDevices(components, undefined, controllerId);
+    for (const device of devices) {
+      if (device.direction !== 'DO' || !device.explicitAddress) continue;
+      if (!ownersByDevice[device.compId]) ownersByDevice[device.compId] = new Set<string>();
+      ownersByDevice[device.compId].add(controllerId);
+    }
+  }
+
+  const conflicts: Record<string, string[]> = {};
+  for (const [compId, owners] of Object.entries(ownersByDevice)) {
+    if (owners.size > 1) conflicts[compId] = [...owners].sort();
+  }
+  return conflicts;
+}
+
 export interface PlcOutputComponentPatch {
   compId: string;
   patch: Record<string, number | string | boolean>;
@@ -812,7 +840,8 @@ export function resolvePlcOutputPatches(
   outVoltages: Record<string, number>,
   controllerId?: string,
   availableOutputPorts?: readonly string[],
-  includeUnchanged = false
+  includeUnchanged = false,
+  blockedOutputComponentIds: ReadonlySet<string> = new Set()
 ): PlcOutputComponentPatch[] {
   const patches: PlcOutputComponentPatch[] = [];
   const available = availableOutputPorts ? new Set(availableOutputPorts) : null;
@@ -822,6 +851,7 @@ export function resolvePlcOutputPatches(
           .filter(
             (device) =>
               device.direction === 'DO' &&
+              !blockedOutputComponentIds.has(device.compId) &&
               Boolean(device.effectiveAddress) &&
               (!available || available.has(device.effectiveAddress))
           )
