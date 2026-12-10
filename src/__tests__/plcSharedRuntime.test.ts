@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { executePlcScanCycle, PLC_16_INPUT_PORTS, PLC_16_OUTPUT_PORTS, PLC_INPUT_PORTS } from '../engine/plcEngine';
 import { compilePlcTextProgram } from '../plc/structuredTextCompiler';
 import { PLCEngine } from '../plc/PLCEngine';
+import { lintPLCProgram } from '../plc/editorUtils';
 import { PLCProgram } from '../plc/types';
 
 describe('shared PLC compiler and runtime', () => {
@@ -483,6 +484,21 @@ describe('PLC timer and counter boundary semantics', () => {
     // The next committed scan applies the new preset to persistent state.
     plc.scan(shortenedPreset, { 'I0.0': 0 }, 0);
     expect(plc.memory.T.T1).toEqual({ elapsedMs: 60, presetMs: 60, q: false });
+  });
+
+  it('lints duplicate timer and counter instances case-insensitively', () => {
+    const program: PLCProgram = {
+      rungs: [
+        { id: 'timer-upper', root: { id: 'timer-upper-node', kind: 'TON', address: 'T1', presetMs: 100 } },
+        { id: 'timer-lower', root: { id: 'timer-lower-node', kind: 'TOF', address: ' t1 ', presetMs: 100 } },
+        { id: 'counter-upper', root: { id: 'counter-upper-node', kind: 'CTU', address: 'C1', preset: 2 } },
+        { id: 'counter-lower', root: { id: 'counter-lower-node', kind: 'CTU', address: 'c1', preset: 2 } },
+      ],
+    };
+
+    const warnings = lintPLCProgram(program);
+    expect(warnings.filter((warning) => warning.message.includes('Duplicate timer address T1'))).toHaveLength(2);
+    expect(warnings.filter((warning) => warning.message.includes('Duplicate counter CTU address C1'))).toHaveLength(2);
   });
 
   it('commits each timer and counter address at most once in a scan', () => {
