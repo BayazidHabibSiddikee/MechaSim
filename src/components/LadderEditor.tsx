@@ -76,6 +76,7 @@ export interface LadderEditorProps {
   onSingleScan?: () => void;
   onResetPlc?: () => void;
   onSetForce: (address: string, mode: ForceValue) => void;
+  onClearForces?: () => void;
   onLoadTemplate: (templateId: string) => void;
   onSetTimingRecording?: (recording: boolean) => void;
   onClearTimingHistory?: () => void;
@@ -895,6 +896,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
   onTogglePlcRun,
   onSingleScan,
   onSetForce,
+  onClearForces,
   onSetTimingRecording,
   onClearTimingHistory,
   onUpdateComponentProperties,
@@ -1082,9 +1084,23 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
     onChangeProgram({ ...program, symbolTable: nextTable });
   };
 
-  const inputChannels = ['I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7'];
-  const markerChannels = ['M0.0', 'M0.1', 'M0.2', 'M0.3'];
-  const outputChannels = ['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7'];
+  const activePhysicalPlc = physicalPlcTarget
+    ? components.find((component) => component.id === activePlcTargetId)
+    : undefined;
+  const ioChannelCount = activePhysicalPlc?.type === 'plc_8i8o' ? 8 : 16;
+  const inputChannels = Array.from(
+    { length: ioChannelCount },
+    (_, index) => `I${Math.floor(index / 8)}.${index % 8}`
+  );
+  const markerChannels = Array.from(
+    { length: 16 },
+    (_, index) => `M${Math.floor(index / 8)}.${index % 8}`
+  );
+  const outputChannels = Array.from(
+    { length: ioChannelCount },
+    (_, index) => `Q${Math.floor(index / 8)}.${index % 8}`
+  );
+  const activeForceCount = Object.values(forces).filter((mode) => mode !== 'AUTO').length;
 
   const visibleForceChannels =
     watchGroup === 'inputs'
@@ -1281,6 +1297,18 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {physicalPlcTarget && (
+        <div
+          data-testid="plc-physical-force-warning"
+          className="flex items-start gap-2 px-3 py-1.5 border-b border-amber-500/30 bg-amber-500/5 text-amber-700 dark:text-amber-300 text-[11px] shrink-0"
+        >
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>
+            Simulation-only forces for this PLC. They take effect on the next simulation step and clear on PLC power loss, rejected scans, or Clear All.
+          </span>
+        </div>
+      )}
 
       {telemetry.error && (
         <div
@@ -2000,9 +2028,24 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                   <span className="text-xs font-semibold text-[var(--fs-text-1)]">
                     I/O Watch &amp; Force
                   </span>
-                  <span className="text-[10px] font-mono text-[var(--fs-text-4)]">
-                    A / 1 / 0
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {activeForceCount > 0 && (
+                      <span className="text-[10px] font-mono text-amber-600 dark:text-amber-300">
+                        {activeForceCount} forced
+                      </span>
+                    )}
+                    {onClearForces && (
+                      <button
+                        type="button"
+                        disabled={activeForceCount === 0}
+                        onClick={onClearForces}
+                        data-testid="plc-clear-all-forces"
+                        className="text-[10px] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        Clear All
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <div className="grid grid-cols-4 gap-0.5 bg-[var(--fs-input)] p-0.5 rounded border border-[var(--fs-border)] text-[10px] font-medium">
                   {(
