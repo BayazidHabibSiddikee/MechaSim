@@ -349,6 +349,29 @@ describe('PLC timer and counter boundary semantics', () => {
     expect(plc.memory.C.C1.count).toBe(1);
   });
 
+  it('normalizes invalid CTU presets and prevents count overflow beyond safe integers', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    plc.memory.C.C1 = {
+      count: Number.MAX_SAFE_INTEGER,
+      preset: 10,
+      q: true,
+      prevIn: false,
+    };
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'ctu-safe-integer',
+        condition: 'I0.0',
+        root: { id: 'ctu', kind: 'CTU', address: 'C1', preset: Number.NaN },
+      }],
+    };
+
+    plc.scan(program, { 'I0.0': 24 }, 10);
+    expect(plc.memory.C.C1.preset).toBe(1);
+    expect(plc.memory.C.C1.count).toBe(Number.MAX_SAFE_INTEGER);
+    expect(plc.memory.C.C1.q).toBe(true);
+  });
+
   it('keeps all timer and counter memory unchanged during intermediate solver passes', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
