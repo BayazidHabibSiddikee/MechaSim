@@ -1,3 +1,4 @@
+import type { ForceValue } from '../plc/types';
 import { PLCEngine } from '../plc/PLCEngine';
 import { evaluatePlcBooleanExpr as sharedEvaluatePlcBooleanExpr } from '../plc/booleanExpression';
 import { compilePlcTextProgram } from '../plc/structuredTextCompiler';
