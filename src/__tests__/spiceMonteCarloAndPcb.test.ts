@@ -503,7 +503,8 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(report.passed, JSON.stringify(report.violations)).toBe(true);
     const files = exportGerberBundle(layout);
     const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
-    const drill = files.find((file) => file.filename.endsWith('.DRL'))!;
+    const pthDrill = files.find((file) => file.filename.endsWith('_PTH.DRL'))!;
+    const npthDrill = files.find((file) => file.filename.endsWith('_NPTH.DRL'))!;
     const pads = layout.footprints.flatMap((footprint) => footprint.pads);
     const rectangularPad = pads.find((pad) => pad.shape === 'rect');
     const ovalPad = pads.find((pad) => pad.shape === 'oval');
@@ -513,13 +514,17 @@ describe('PCB Gerber dynamic trace apertures', () => {
     if (ovalPad) {
       expect(topCopper.content).toContain(`O,${ovalPad.widthMm.toFixed(3)}X${ovalPad.heightMm.toFixed(3)}*%`);
     }
-    const actualTools = [...drill.content.matchAll(/^T\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
-    const expectedTools = [...new Set([
+    const actualPthTools = [...pthDrill.content.matchAll(/^T\\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
+    const actualNpthTools = [...npthDrill.content.matchAll(/^T\\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
+    const expectedPthTools = [...new Set([
       ...pads.filter((pad) => pad.drillMm > 0).map((pad) => pad.drillMm),
       ...layout.vias.map((via) => via.drillDiaMm),
-      ...layout.mountingHoles.map((hole) => hole.drillDiaMm),
     ].map((diameter) => Number(diameter.toFixed(3)).toFixed(3)))].sort((a, b) => Number(a) - Number(b));
-    expect(actualTools).toEqual(expectedTools);
+    const expectedNpthTools = [...new Set(
+      layout.mountingHoles.map((hole) => Number(hole.drillDiaMm.toFixed(3)).toFixed(3))
+    )].sort((a, b) => Number(a) - Number(b));
+    expect(actualPthTools).toEqual(expectedPthTools);
+    expect(actualNpthTools).toEqual(expectedNpthTools);
   });
 
   it('declares and selects an aperture for every unique generated trace width', () => {
