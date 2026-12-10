@@ -595,6 +595,32 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     }
   });
 
+  it('keeps function-generator DC offset out of THD-F while measuring true RMS', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'multisim_opamp_scope')!;
+    const source = preset.data.components.find((component) => component.type === 'function_generator')!;
+    const report = analyzeCircuitPowerHarmonics([{
+      ...source,
+      properties: {
+        ...source.properties,
+        amplitude_v: 120,
+        offset_v: 25,
+        freq_hz: 60,
+        waveform: 'sine',
+      },
+    }], [], {
+      f1Hz: 60,
+      fftWindowCycles: 5,
+      fftSampleRateHz: 12000,
+      maxHarmonicOrder: 40,
+      tSimSec: 0.2,
+    });
+    expect(report.waveformMeasurements?.primary.mean).toBeCloseTo(25, 1);
+    expect(report.waveformMeasurements?.primary.acRms).toBeCloseTo(120 / Math.SQRT2, 1);
+    expect(report.waveformMeasurements?.primary.rms).toBeCloseTo(Math.sqrt(25 ** 2 + (120 / Math.SQRT2) ** 2), 1);
+    expect(report.summary.thdPrimaryPct).toBeLessThan(0.5);
+    expect(report.spectralPeaks?.[0].peaks.some((peak) => peak.harmonicType === 'fundamental')).toBe(true);
+  });
+
   it('analyses balanced three-phase source voltages with correct phase and line RMS values', () => {
     const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
     const source = rectPreset.data.components.find((component) => component.type === 'ac_source')!;
