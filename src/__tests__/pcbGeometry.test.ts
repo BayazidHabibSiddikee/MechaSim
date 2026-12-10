@@ -11,9 +11,9 @@ describe('rotated PCB pad geometry', () => {
   it('measures trace clearance against the rotated rectangle boundary', () => {
     const pad = { xMm: 10, yMm: 10, shape: 'rect' as const, widthMm: 4, heightMm: 1, rotationDeg: 90 };
     const distance = segmentToPadCopperDistance(
-      { xMm: 12.5, yMm: 9 }, { xMm: 12.5, yMm: 11 }, pad
+      { xMm: 10.8, yMm: 9 }, { xMm: 10.8, yMm: 11 }, pad
     );
-    expect(distance).toBeCloseTo(0.5, 2);
+    expect(distance).toBeCloseTo(0.3, 2);
   });
 
   it('uses pad shape geometry instead of center-to-center bounding boxes', () => {
