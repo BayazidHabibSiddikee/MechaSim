@@ -778,6 +778,17 @@ describe('PLC scan validation and fail-safe behavior', () => {
     expect(plc.lastTelemetry.scanCount).toBe(1);
   });
 
+  it('surfaces unexpected shared-runtime scan failures through the 2D compatibility adapter', () => {
+    const hostileInputs = new Proxy({}, {
+      get: () => { throw new Error('compatibility input failure'); },
+    }) as Record<string, number>;
+
+    const result = executePlcScanCycle('Q0.0 = I0.0', hostileInputs, undefined, 0.01);
+    expect(result.outputs['Q0.0']).toBe(false);
+    expect(result.errors?.[0]).toMatch(/Scan aborted: compatibility input failure/);
+    expect(result.scanCount).toBe(0);
+  });
+
   it('rejects a non-record input image and prevents forced outputs from bypassing fail-safe shutdown', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
