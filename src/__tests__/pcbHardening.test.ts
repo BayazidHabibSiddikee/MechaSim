@@ -456,24 +456,81 @@ describe('PCB KiCad ERC — power-pin-not-driven and pin-type compatibility', ()
     expect(result.passed).toBe(true);
   });
 
-  it('detects POWER_PIN_NOT_DRIVEN when a net has power_in pins but no supply', () => {
-    // solenoid has power_in pins; without a dc_supply on the net it should flag
+  it('detects POWER_PIN_NOT_DRIVEN on an undriven PLC 24V power input', () => {
+    // PLC 24V is explicitly power_in in the KiCad symbol definition.
+    // A passive resistor does not count as a power source or active driver.
     const circuit: CircuitData = {
       name: 'ERC_NoDrive',
       mode: 'master',
       components: [
-        makeComp('sol1', 'solenoid', 'Y1'),
+        makeComp('plc1', 'plc_8i8o', 'PLC1'),
         makeComp('r1', 'resistor', 'R1'),
       ],
       connections: [
-        makeConn('w1', 'sol1', 'A', 'r1', 'p1'),
+        makeConn('w1', 'plc1', '24V', 'r1', '1'),
       ],
     };
+
     const result = runKiCadErc(circuit);
-    // May or may not trigger depending on pin elecType of solenoid symbol
-    // The important thing is it runs without throwing
-    expect(typeof result.passed).toBe('boolean');
-    expect(Array.isArray(result.violations)).toBe(true);
+    const violation = result.violations.find((v) => v.code === 'POWER_PIN_NOT_DRIVEN');
+
+    expect(violation).toBeDefined();
+    expect(violation?.severity).toBe('error');
+    expect(violation?.netName).toBeTruthy();
+    expect(violation?.affectedRefs).toContain('PLC?/PLC1');
+    expect(result.errorCount).toBeGreaterThanOrEqual(1);
+    expect(result.passed).toBe(false);
+  });
+
+  it('detects OUTPUT_OUTPUT_CONFLICT when two PLC output pins share one net', () => {
+    const circuit: CircuitData = {
+      name: 'ERC_OutputConflict',
+      mode: 'master',
+      components: [
+        makeComp('plc1', 'plc_8i8o', 'PLC1'),
+        makeComp('plc2', 'plc_8i8o', 'PLC2'),
+      ],
+      connections: [
+        makeConn('w1', 'plc1', 'Q0.0', 'plc2', 'Q0.0'),
+      ],
+    };
+
+    const result = runKiCadErc(circuit);
+    const violation = result.violations.find((v) => v.code === 'OUTPUT_OUTPUT_CONFLICT');
+
+    expect(violation).toBeDefined();
+    expect(violation?.severity).toBe('error');
+    expect(violation?.affectedRefs).toEqual(
+      expect.arrayContaining(['PLC?/PLC1', 'PLC?/PLC2'])
+    );
+    expect(violation?.affectedRefs).toHaveLength(2);
+    expect(result.errorCount).toBeGreaterThanOrEqual(1);
+    expect(result.passed).toBe(false);
+  });
+
+  it('detects PIN_TYPE_CONFLICT when a PLC output is tied to a power input', () => {
+    const circuit: CircuitData = {
+      name: 'ERC_PinTypeConflict',
+      mode: 'master',
+      components: [
+        makeComp('plc1', 'plc_8i8o', 'PLC1'),
+        makeComp('plc2', 'plc_8i8o', 'PLC2'),
+      ],
+      connections: [
+        makeConn('w1', 'plc1', 'Q0.0', 'plc2', '24V'),
+      ],
+    };
+
+    const result = runKiCadErc(circuit);
+    const violation = result.violations.find((v) => v.code === 'PIN_TYPE_CONFLICT');
+
+    expect(violation).toBeDefined();
+    expect(violation?.severity).toBe('warning');
+    expect(violation?.affectedRefs).toEqual(
+      expect.arrayContaining(['PLC?/PLC1', 'PLC?/PLC2'])
+    );
+    expect(violation?.affectedRefs).toHaveLength(2);
+    expect(result.warningCount).toBeGreaterThanOrEqual(1);
   });
 
   it('returns structured KiCadErcResult with correct shape', () => {
