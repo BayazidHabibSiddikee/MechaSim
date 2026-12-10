@@ -104,6 +104,20 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   if (cols * rows > 250_000) return null;
   const toIndex = (x: number, y: number) => y * cols + x;
   const toPoint = (x: number, y: number): Point => ({ xMm: x * step, yMm: y * step });
+  // Cache obstacle occupancy per grid cell. A* probes each cell from several
+  // neighboring nodes; recalculating pad/segment distances on every probe made
+  // dense multi-net boards needlessly expensive.
+  const blocked = new Uint8Array(cols * rows);
+  const evaluated = new Uint8Array(cols * rows);
+  const isBlockedCell = (x: number, y: number): boolean => {
+    if (x < 0 || y < 0 || x >= cols || y >= rows) return true;
+    const index = toIndex(x, y);
+    if (!evaluated[index]) {
+      blocked[index] = pointBlocked(toPoint(x, y), input, inflation) ? 1 : 0;
+      evaluated[index] = 1;
+    }
+    return blocked[index] === 1;
+  };
   const startX = Math.max(0, Math.min(cols - 1, Math.round(input.start.xMm / step)));
   const startY = Math.max(0, Math.min(rows - 1, Math.round(input.start.yMm / step)));
   const endX = Math.max(0, Math.min(cols - 1, Math.round(input.end.xMm / step)));
@@ -115,7 +129,7 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
         if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
         const x = cx + dx, y = cy + dy;
         if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
-        if (!pointBlocked(toPoint(x, y), input, inflation)) return [x, y];
+        if (!isBlockedCell(x, y)) return [x, y];
       }
     }
     return null;
@@ -191,11 +205,11 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
       const nextIndex = toIndex(nx, ny);
       if (closed[nextIndex]) continue;
       const nextPoint = toPoint(nx, ny);
-      if (pointBlocked(nextPoint, input, inflation)) continue;
+      if (isBlockedCell(nx, ny)) continue;
       // Prevent diagonal corner cutting between two blocked orthogonal cells.
       if (dx !== 0 && dy !== 0 &&
-          (pointBlocked(toPoint(current.x + dx, current.y), input, inflation) ||
-           pointBlocked(toPoint(current.x, current.y + dy), input, inflation))) continue;
+          (isBlockedCell(current.x + dx, current.y) ||
+           isBlockedCell(current.x, current.y + dy))) continue;
       const g = current.g + (dx !== 0 && dy !== 0 ? Math.SQRT2 : 1);
       if (g >= best[nextIndex]) continue;
       best[nextIndex] = g;
