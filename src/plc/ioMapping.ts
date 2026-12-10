@@ -850,14 +850,25 @@ export function resolvePlcOutputPatches(
 ): PlcOutputComponentPatch[] {
   const patches: PlcOutputComponentPatch[] = [];
   const available = availableOutputPorts ? new Set(availableOutputPorts) : null;
+  const controllerOutputDevices = controllerId
+    ? extractPhysicalIoDevices(components, undefined, controllerId).filter(
+        (device) => device.direction === 'DO' && Boolean(device.effectiveAddress)
+      )
+    : [];
+  const allMappedOutputAddresses = controllerId
+    ? new Map(
+        controllerOutputDevices.map((device) => [
+          `${device.compId}:${device.addressProperty}`,
+          device.effectiveAddress,
+        ])
+      )
+    : null;
   const mappedOutputAddresses = controllerId
     ? new Map(
-        extractPhysicalIoDevices(components, undefined, controllerId)
+        controllerOutputDevices
           .filter(
             (device) =>
-              device.direction === 'DO' &&
               !blockedOutputComponentIds.has(device.compId) &&
-              Boolean(device.effectiveAddress) &&
               (!available || available.has(device.effectiveAddress))
           )
           .map((device) => [
@@ -897,6 +908,15 @@ export function resolvePlcOutputPatches(
     if (DIRECTIONAL_VALVE_TYPES.has(comp.type)) {
       const explicitA = getOutputAddress(comp, 'plc_output');
       const explicitB = getOutputAddress(comp, 'plc_output_b');
+      const mappedAKey = `${comp.id}:plc_output`;
+      const mappedBKey = `${comp.id}:plc_output_b`;
+      const hasWiredMappedCoil =
+        Boolean(controllerId && allMappedOutputAddresses?.has(mappedAKey) && !mappedOutputAddresses?.has(mappedAKey)) ||
+        Boolean(controllerId && allMappedOutputAddresses?.has(mappedBKey) && !mappedOutputAddresses?.has(mappedBKey));
+      // If either explicitly mapped valve coil is physically wired, let the
+      // electrical/tag path own the whole valve rather than mixing a direct
+      // logical spool command with a wired coil command.
+      if (hasWiredMappedCoil) continue;
       const useLegacyDefault =
         !controllerId && !anyValveExplicit && firstValve?.id === comp.id;
 
