@@ -501,7 +501,13 @@ describe('PCB Gerber dynamic trace apertures', () => {
     });
     const report = runPcbDrc(layout);
     expect(report.passed, JSON.stringify(report.violations)).toBe(true);
+    const rotatedFootprint = layout.footprints[0];
+    rotatedFootprint.rotationDeg = 90;
+    const expectedSilkX = Math.round((rotatedFootprint.xMm - rotatedFootprint.heightMm / 2) * 10000);
+    const expectedSilkY = Math.round((rotatedFootprint.yMm + rotatedFootprint.widthMm / 2) * 10000);
     const files = exportGerberBundle(layout);
+    const silk = files.find((file) => file.filename.endsWith('.GTO'))!;
+    expect(silk.content).toContain(`X${expectedSilkX}Y${expectedSilkY}D02*`);
     const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
     const topMask = files.find((file) => file.filename.endsWith('.GTS'))!;
     const bottomMask = files.find((file) => file.filename.endsWith('.GBS'))!;
