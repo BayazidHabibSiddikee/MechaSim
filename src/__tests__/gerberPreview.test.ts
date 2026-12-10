@@ -27,7 +27,7 @@ describe('Gerber and Excellon artwork preview parser', () => {
       'X0200000Y-0100000D03*',
       '%LR0*%',
       'M02*',
-    ].join('\\n');
+    ].join('\n');
     expect(parseGerberPreview(content, 'RS-274X')).toMatchObject([
       { kind: 'flash', x1: 10, y1: 20, width: 1.4, height: 1.5, shape: 'rect', rotation: 90 },
     ]);
