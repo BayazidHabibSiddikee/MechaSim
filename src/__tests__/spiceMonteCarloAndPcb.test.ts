@@ -482,6 +482,9 @@ describe('Obstacle-aware autorouting integration', () => {
         point.xMm <= layout.config.widthMm && point.yMm <= layout.config.heightMm
       )).toBe(true);
     }
+    const report = runPcbDrc(layout);
+    expect(report.routedNetCount).toBe(2);
+    expect(report.violations.filter((violation) => violation.ruleCode === 'COPPER_CLEARANCE')).toHaveLength(0);
   });
 });
 
