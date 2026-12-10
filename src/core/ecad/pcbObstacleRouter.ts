@@ -204,7 +204,6 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
       if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
       const nextIndex = toIndex(nx, ny);
       if (closed[nextIndex]) continue;
-      const nextPoint = toPoint(nx, ny);
       if (isBlockedCell(nx, ny)) continue;
       // Prevent diagonal corner cutting between two blocked orthogonal cells.
       if (dx !== 0 && dy !== 0 &&
