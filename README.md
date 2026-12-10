@@ -38,3 +38,5 @@ VITE_HOST=127.0.0.1 VITE_ALLOWED_HOSTS=localhost,127.0.0.1 npm run dev
 - `DESIGN.md` — Visual identity, tokens, and layout standards
 - `SCHEMA.md` — Circuit JSON schema and simulation state contracts
 - `SKILL.md` — Repeatable engineering workflows
+- `docs/PLC-ROADMAP.md` — Current PLC implementation status, remaining work, and acceptance criteria
+- `docs/PLC-BRANCH-PLAN.md` — PLC follow-up branches, dependencies, and merge order
