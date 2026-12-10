@@ -6190,6 +6190,14 @@ export function solveElectricalAndDigital(
 
   const outputConflicts = detectControllerOutputConflicts(components);
   const blockedOutputComponentIds = new Set(Object.keys(outputConflicts));
+  for (const component of components) {
+    if (component.type !== 'plc_8i8o' && component.type !== 'plc_16i16o') continue;
+    const controllerState = states[component.id];
+    if (!controllerState?.plcErrors) continue;
+    controllerState.plcErrors = controllerState.plcErrors.filter(
+      (error) => !error.startsWith('IO_OUTPUT_CONFLICT:')
+    );
+  }
   for (const [compId, controllerIds] of Object.entries(outputConflicts)) {
     const message =
       `IO_OUTPUT_CONFLICT:${compId}: This field device is mapped by multiple physical PLCs (${controllerIds.join(', ')}). Assign it to only one controller.`;
