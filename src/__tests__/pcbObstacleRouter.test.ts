@@ -44,7 +44,7 @@ describe('obstacle-aware PCB autorouter', () => {
       }],
     });
     expect(route).not.toBeNull();
-    expect(route!.some((point) => Math.abs(point.xMm - 15) > 2.5)).toBe(true);
+    expect(route!.some((point) => Math.abs(point.yMm - 10) > 3)).toBe(true);
   });
 
   it('routes around existing different-net copper tracks', () => {
