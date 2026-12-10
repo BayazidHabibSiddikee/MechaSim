@@ -2546,6 +2546,32 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 </div>
               )}
 
+              {selectedTrace && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/5 px-3 py-2 text-xs">
+                  <span className="font-mono font-semibold text-sky-300">
+                    Editing {selectedTrace.id} · {selectedTrace.netName} · {selectedTrace.layer}
+                  </span>
+                  <span className="text-[var(--fs-text-3)]">
+                    Waypoint {Math.min(selectedTraceVertexIndex + 1, selectedTrace.points.length)} / {selectedTrace.points.length}
+                  </span>
+                  <button type="button" disabled={selectedTrace.points.length < 3 || selectedTraceVertexIndex <= 1} onClick={() => setSelectedTraceVertexIndex((i) => Math.max(1, i - 1))} className="rounded border border-[var(--fs-border)] px-2 py-1 disabled:opacity-40">Prev</button>
+                  <button type="button" disabled={selectedTrace.points.length < 3 || selectedTraceVertexIndex >= selectedTrace.points.length - 2} onClick={() => setSelectedTraceVertexIndex((i) => Math.min(selectedTrace.points.length - 2, i + 1))} className="rounded border border-[var(--fs-border)] px-2 py-1 disabled:opacity-40">Next</button>
+                  <span className="text-[var(--fs-text-3)]">Nudge waypoint:</span>
+                  {([
+                    ['←', -pcbLayout.config.gridPitchMm, 0],
+                    ['→', pcbLayout.config.gridPitchMm, 0],
+                    ['↑', 0, -pcbLayout.config.gridPitchMm],
+                    ['↓', 0, pcbLayout.config.gridPitchMm],
+                  ] as const).map(([label, dx, dy]) => (
+                    <button key={label} type="button" disabled={selectedTrace.points.length < 3} onClick={() => moveSelectedTraceVertex(dx, dy)} className="rounded border border-[var(--fs-border)] px-2 py-1 disabled:opacity-40">{label}</button>
+                  ))}
+                  <button type="button" onClick={resetSelectedTrace} className="rounded border border-[var(--fs-warn-border)] px-2 py-1 text-[var(--fs-warn-text)]">Reset route</button>
+                  <span className={pcbLayout.drc.passed ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-warn-text)]'}>
+                    DRC: {pcbLayout.drc.errorCount} errors · {pcbLayout.drc.warningCount} warnings
+                  </span>
+                </div>
+              )}
+
               {/* Primary 2-Layer PCB SVG Viewport (Always rendered so pcbSvgRef & data-testid="ultiboard-pcb-svg-canvas" are present) */}
               <div
                 className={`flex-1 min-h-[360px] rounded-xl border border-[var(--fs-border-strong)] bg-[#050d09] p-3 flex flex-col overflow-auto ${
@@ -4148,7 +4174,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
                 fill="none"
                 onClick={(event) => { event.stopPropagation(); onSelectTrace?.(trk.id); }}
                 stroke="#38bdf8"
-                strokeWidth={highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
+                strokeWidth={selectedTraceId === trk.id ? Math.max(trk.widthMm * 2, 0.7) : highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 opacity={highlighted ? 0.92 : 0.2}
