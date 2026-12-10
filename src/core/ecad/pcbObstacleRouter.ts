@@ -104,20 +104,63 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   if (cols * rows > 250_000) return null;
   const toIndex = (x: number, y: number) => y * cols + x;
   const toPoint = (x: number, y: number): Point => ({ xMm: x * step, yMm: y * step });
-  // Cache obstacle occupancy per grid cell. A* probes each cell from several
-  // neighboring nodes; recalculating pad/segment distances on every probe made
-  // dense multi-net boards needlessly expensive.
+  // Rasterize obstacle geometry once. Testing every candidate A* cell against
+  // every pad and trace segment made larger boards scale poorly.
   const blocked = new Uint8Array(cols * rows);
-  const evaluated = new Uint8Array(cols * rows);
-  const isBlockedCell = (x: number, y: number): boolean => {
-    if (x < 0 || y < 0 || x >= cols || y >= rows) return true;
-    const index = toIndex(x, y);
-    if (!evaluated[index]) {
-      blocked[index] = pointBlocked(toPoint(x, y), input, inflation) ? 1 : 0;
-      evaluated[index] = 1;
+  const markBounds = (
+    minX: number, minY: number, maxX: number, maxY: number,
+    predicate: (point: Point) => boolean
+  ) => {
+    const x0 = Math.max(0, Math.floor(minX / step));
+    const y0 = Math.max(0, Math.floor(minY / step));
+    const x1 = Math.min(cols - 1, Math.ceil(maxX / step));
+    const y1 = Math.min(rows - 1, Math.ceil(maxY / step));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      if (predicate(toPoint(x, y))) blocked[toIndex(x, y)] = 1;
     }
-    return blocked[index] === 1;
   };
+  const edgeKeepIn = input.clearanceMm + input.traceWidthMm / 2 + inflation;
+  markBounds(0, 0, input.widthMm, input.heightMm, (point) =>
+    point.xMm < edgeKeepIn || point.yMm < edgeKeepIn ||
+    point.xMm > input.widthMm - edgeKeepIn || point.yMm > input.heightMm - edgeKeepIn
+  );
+  for (const pad of input.pads) {
+    if ((pad.drillMm === 0 && input.layer !== 'F.Cu') ||
+        pad.netName === input.netName || pad.id === input.start.id || pad.id === input.end.id) continue;
+    const radius = input.clearanceMm + input.traceWidthMm / 2 + inflation;
+    const angle = ((pad.rotationDeg ?? 0) * Math.PI) / 180;
+    const extentX = Math.abs(Math.cos(angle)) * pad.widthMm / 2 + Math.abs(Math.sin(angle)) * pad.heightMm / 2;
+    const extentY = Math.abs(Math.sin(angle)) * pad.widthMm / 2 + Math.abs(Math.cos(angle)) * pad.heightMm / 2;
+    const boundsX = pad.shape === 'circle' ? Math.max(pad.widthMm, pad.heightMm) / 2 : extentX;
+    const boundsY = pad.shape === 'circle' ? Math.max(pad.widthMm, pad.heightMm) / 2 : extentY;
+    markBounds(pad.xMm - boundsX - radius, pad.yMm - boundsY - radius,
+      pad.xMm + boundsX + radius, pad.yMm + boundsY + radius,
+      (point) => pointToPadCopperDistance(point, {
+        xMm: pad.xMm, yMm: pad.yMm, shape: pad.shape ?? 'rect',
+        widthMm: pad.widthMm, heightMm: pad.heightMm, rotationDeg: pad.rotationDeg,
+      }) <= radius
+    );
+  }
+  for (const trace of input.traces) {
+    if (trace.layer !== input.layer || trace.netName === input.netName) continue;
+    const radius = input.clearanceMm + (input.traceWidthMm + trace.widthMm) / 2 + inflation;
+    for (let i = 1; i < trace.points.length; i++) {
+      const a = trace.points[i - 1], b = trace.points[i];
+      markBounds(Math.min(a.xMm, b.xMm) - radius, Math.min(a.yMm, b.yMm) - radius,
+        Math.max(a.xMm, b.xMm) + radius, Math.max(a.yMm, b.yMm) + radius,
+        (point) => pointSegmentDistance(point, a, b) <= radius
+      );
+    }
+  }
+  for (const via of input.vias) {
+    if (via.netName === input.netName) continue;
+    const radius = via.outerDiaMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + inflation;
+    markBounds(via.xMm - radius, via.yMm - radius, via.xMm + radius, via.yMm + radius,
+      (point) => Math.hypot(point.xMm - via.xMm, point.yMm - via.yMm) <= radius
+    );
+  }
+  const isBlockedCell = (x: number, y: number): boolean =>
+    x < 0 || y < 0 || x >= cols || y >= rows || blocked[toIndex(x, y)] === 1;
   const startX = Math.max(0, Math.min(cols - 1, Math.round(input.start.xMm / step)));
   const startY = Math.max(0, Math.min(rows - 1, Math.round(input.start.yMm / step)));
   const endX = Math.max(0, Math.min(cols - 1, Math.round(input.end.xMm / step)));
