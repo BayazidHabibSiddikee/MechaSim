@@ -295,6 +295,22 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
 });
 
 describe('SpicePcbWorkbenchModal UI Rendering', () => {
+  it('keeps the PCB Gerber panel stable and explains blocked fabrication export', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(SpicePcbWorkbenchModal, {
+        open: true,
+        initialTab: 'pcb',
+        circuitName: 'Empty Board',
+        components: [],
+        connections: [],
+        onClose: () => {},
+      })
+    );
+    expect(html).toContain('pcb-gerber-export-blocked');
+    expect(html).toContain('Fabrication export blocked');
+    expect(html).toContain('pcb-export-all-gerbers-btn');
+  });
+
   it('renders SPICE Sweeps, Monte Carlo Yield, and Ultiboard PCB & Gerber tabs cleanly', () => {
     const spiceHtml = renderToStaticMarkup(
       React.createElement(SpicePcbWorkbenchModal, {
