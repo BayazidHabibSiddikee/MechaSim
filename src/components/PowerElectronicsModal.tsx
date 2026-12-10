@@ -5843,17 +5843,17 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   ) : (
                     <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                       <div className="space-y-2">
-                        <div className="font-semibold text-[var(--fs-text-2)]">Compliance Verification</div>
+                        <div className="font-semibold text-[var(--fs-text-2)]">{isPv ? 'Compliance Verification' : 'FFT Measurements'}</div>
                         <div className="space-y-1.5 font-mono tabular-nums text-[11px]">
                           <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
                             <span className="text-[var(--fs-text-3)]">{isPv ? 'Total Harmonic Distortion (≤ 5%)' : 'Total Harmonic Distortion (measured)'}</span>
-                            <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
+                            <span className={!isPv ? 'text-[var(--fs-text-3)] font-semibold' : thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
                               {thdValuePct.toFixed(2)}% · {isPv ? (thdExceedsTarget ? 'FAIL' : 'PASS') : 'MEASURED'}
                             </span>
                           </div>
                           <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
                             <span className="text-[var(--fs-text-3)]">{isPv ? '3rd Harmonic Ratio V3/V1 (≤ 1%)' : '3rd Harmonic Ratio V3/V1 (measured)'}</span>
-                            <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
+                            <span className={!isPv ? 'text-[var(--fs-text-3)] font-semibold' : v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
                               {report.summary.h3Pct.toFixed(2)}% · {isPv ? (v3ExceedsTarget ? 'FAIL' : 'PASS') : 'MEASURED'}
                             </span>
                           </div>
