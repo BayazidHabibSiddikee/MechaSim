@@ -50,3 +50,28 @@ export function segmentToPadCopperDistance(
   }
   return Math.min(distanceAt(0), distanceAt(1), distanceAt((lo + hi) / 2));
 }
+
+export function padCopperCorners(pad: PcbGeometryPad): PcbGeometryPoint[] {
+  if (pad.shape !== 'rect') return [];
+  const hx = pad.widthMm / 2, hy = pad.heightMm / 2;
+  const angle = ((pad.rotationDeg ?? 0) * Math.PI) / 180;
+  return [[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]].map(([x, y]) => ({
+    xMm: pad.xMm + x * Math.cos(angle) - y * Math.sin(angle),
+    yMm: pad.yMm + x * Math.sin(angle) + y * Math.cos(angle),
+  }));
+}
+
+export function padToPadCopperDistance(a: PcbGeometryPad, b: PcbGeometryPad): number {
+  const aCorners = padCopperCorners(a);
+  const bCorners = padCopperCorners(b);
+  if (aCorners.length && aCorners.some((point) => pointToPadCopperDistance(point, b) <= 1e-9)) return 0;
+  if (bCorners.length && bCorners.some((point) => pointToPadCopperDistance(point, a) <= 1e-9)) return 0;
+  if (!aCorners.length && pointToPadCopperDistance(a, b) <= 1e-9) return 0;
+  if (!bCorners.length && pointToPadCopperDistance(b, a) <= 1e-9) return 0;
+  const aSamples = aCorners.length ? aCorners : [a];
+  const bSamples = bCorners.length ? bCorners : [b];
+  let best = Number.POSITIVE_INFINITY;
+  for (const point of aSamples) best = Math.min(best, pointToPadCopperDistance(point, b));
+  for (const point of bSamples) best = Math.min(best, pointToPadCopperDistance(point, a));
+  return best;
+}
