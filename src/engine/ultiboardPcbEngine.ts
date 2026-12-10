@@ -30,6 +30,7 @@ export interface PcbPad {
   widthMm: number;
   heightMm: number;
   drillMm: number; // 0 for SMD pad, >0 for plated through-hole
+  rotationDeg?: number; // pad orientation in board coordinates
 }
 
 export interface PcbFootprint {
@@ -631,17 +632,20 @@ export function buildPcbLayoutFromCircuit(
     const xMm = Number(Math.max(minCenterX, Math.min(maxCenterX, snappedX)).toFixed(2));
     const yMm = Number(Math.max(minCenterY, Math.min(maxCenterY, snappedY)).toFixed(2));
 
+    const rotationDeg = Number(comp.rotation ?? 0);
+    const rotationRad = (rotationDeg * Math.PI) / 180;
     const pads: PcbPad[] = pkg.pinDefs.map((pd, pIdx) => ({
       id: `${comp.id}:pad_${pIdx + 1}`,
       pinNumber: pIdx + 1,
       portLabel: pd.portLabel,
       netName: null,
-      xMm: Number((xMm + pd.dx).toFixed(2)),
-      yMm: Number((yMm + pd.dy).toFixed(2)),
+      xMm: Number((xMm + pd.dx * Math.cos(rotationRad) - pd.dy * Math.sin(rotationRad)).toFixed(3)),
+      yMm: Number((yMm + pd.dx * Math.sin(rotationRad) + pd.dy * Math.cos(rotationRad)).toFixed(3)),
       shape: pd.shape,
       widthMm: pd.w,
       heightMm: pd.h,
       drillMm: pd.drill,
+      rotationDeg,
     }));
 
     return {
@@ -654,7 +658,7 @@ export function buildPcbLayoutFromCircuit(
       yMm,
       widthMm: pkg.bodyW,
       heightMm: pkg.bodyH,
-      rotationDeg: 0,
+      rotationDeg,
       pads,
     };
   });
