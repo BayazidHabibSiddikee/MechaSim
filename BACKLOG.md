@@ -54,3 +54,17 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [ ] Package FluidSim Studio as a native Linux desktop app via Tauri (AppImage + `.deb` builds)
 - [ ] Support independent 3D physical component placement (3D transform gizmos decoupled from 2D schematic layout)
 - [ ] Support external CAD assembly mesh import (`GLB / GLTF` native + STL/GLTF export + optional headless FreeCAD `STEP → GLB` pipeline)
+
+
+---
+
+## Phase 6 — Unified PLC Workspace & Physical Controller Integration (In Progress)
+
+The main shared PLC runtime and selectable virtual/schematic controller binding are tracked in [PR #6](https://github.com/BayazidHabibSiddikee/MechaSim/pull/6). The remaining physical-controller work is split into independent branches:
+
+- [ ] **Controller-scoped I/O mapping** — `feat/plc-controller-io-mapping`: finish per-PLC mappings, 8I/8O vs 16I/16O channel limits, mapped-device solver behavior, conflict diagnostics, and save/load coverage.
+- [ ] **Physical PLC force overrides** — `feat/plc-physical-force-overrides`: implement per-controller I/Q/M/T.Q/C.Q force state, UI diagnostics, invalid-address checks, and safe clearing on fail-safe events.
+- [ ] **Physical PLC scan telemetry** — `feat/plc-physical-scan-telemetry`: bounded per-scan timing history, committed-pass-only samples, and Timing Diagram/report integration.
+- [ ] **Cross-workstream validation** — multi-PLC end-to-end tests, STOP/RESET/24V-loss safety checks, full Node 22/24 CI, and documentation updates.
+
+See [docs/PLC-ROADMAP.md](docs/PLC-ROADMAP.md) for status and acceptance criteria, and [docs/PLC-BRANCH-PLAN.md](docs/PLC-BRANCH-PLAN.md) for branch dependencies and merge order. The helper layer committed after the last green PR #6 CI run still requires fresh validation.
