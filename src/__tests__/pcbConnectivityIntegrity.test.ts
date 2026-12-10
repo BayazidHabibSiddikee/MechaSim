@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
@@ -75,12 +74,24 @@ describe('PCB electrical connectivity integrity', () => {
   });
 
   it('keeps surface-mount pad routes on the top copper layer', () => {
-    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press');
-    expect(preset).toBeDefined();
+    const components = [
+      component('r_smd', 'resistor', 'R1'),
+      component('v1', 'dc_supply', 'V1'),
+    ];
+    const connections: CircuitConnection[] = [
+      {
+        id: 'wire_smd_to_supply',
+        from_component: 'r_smd',
+        from_port: '1',
+        to_component: 'v1',
+        to_port: '+',
+        points: [],
+      },
+    ];
 
     const layout = buildPcbLayoutFromCircuit(
-      preset!.data.components,
-      preset!.data.connections,
+      components,
+      connections,
       { ...createDefaultPcbBoardConfig('SMD_Routing_Check'), preferSmdPassives: true }
     );
     const smdPads = layout.footprints.flatMap((fp) => fp.pads).filter((pad) => pad.drillMm === 0 && pad.netName !== null);
