@@ -830,67 +830,78 @@ export function buildPcbLayoutFromCircuit(
   let traceCounter = 1;
   const allPads = footprints.flatMap((footprint) => footprint.pads);
 
-  for (const net of nets) {
-    const traceW = net.isPowerOrGround
-      ? config.powerTraceWidthMm
-      : config.signalTraceWidthMm;
+  // Route the longest and widest connections first. This reserves open channels
+  // for difficult/high-current nets instead of letting short easy routes fragment
+  // the board before the constrained nets are considered.
+  const routeRequests = nets.flatMap((net) => {
+    const traceW = net.isPowerOrGround ? config.powerTraceWidthMm : config.signalTraceWidthMm;
+    return net.padIds.slice(0, -1).flatMap((padId, index) => {
+      const pStart = padById.get(padId);
+      const pEnd = padById.get(net.padIds[index + 1]);
+      if (!pStart || !pEnd) return [];
+      return [{
+        net,
+        traceW,
+        pStart,
+        pEnd,
+        distance: Math.hypot(pEnd.xMm - pStart.xMm, pEnd.yMm - pStart.yMm),
+      }];
+    });
+  }).sort((a, b) =>
+    b.traceW - a.traceW ||
+    b.distance - a.distance ||
+    a.net.netName.localeCompare(b.net.netName)
+  );
 
-    for (let i = 0; i < net.padIds.length - 1; i++) {
-      const pStart = padById.get(net.padIds[i]);
-      const pEnd = padById.get(net.padIds[i + 1]);
-      if (!pStart || !pEnd) continue;
-
-      const layers: PcbCopperLayer[] =
-        pStart.drillMm > 0 && pEnd.drillMm > 0
-          ? ['F.Cu', 'B.Cu']
-          : ['F.Cu'];
-      const candidates = layers
-        .map((layer) => ({
+  for (const { net, traceW, pStart, pEnd } of routeRequests) {
+    const layers: PcbCopperLayer[] =
+      pStart.drillMm > 0 && pEnd.drillMm > 0
+        ? ['F.Cu', 'B.Cu']
+        : ['F.Cu'];
+    const candidates = layers
+      .map((layer) => ({
+        layer,
+        points: findObstacleAwarePcbRoute({
+          widthMm: config.widthMm,
+          heightMm: config.heightMm,
+          gridPitchMm: config.gridPitchMm,
+          clearanceMm: config.clearanceMinMm,
+          traceWidthMm: traceW,
+          routingAngleMode: config.routingAngleMode,
           layer,
-          points: findObstacleAwarePcbRoute({
-            widthMm: config.widthMm,
-            heightMm: config.heightMm,
-            gridPitchMm: config.gridPitchMm,
-            clearanceMm: config.clearanceMinMm,
-            traceWidthMm: traceW,
-            routingAngleMode: config.routingAngleMode,
-            layer,
-            netName: net.netName,
-            start: pStart,
-            end: pEnd,
-            pads: allPads,
-            traces,
-            vias,
-            keepouts: mountingHoles.map((hole) => ({
-              xMm: hole.xMm,
-              yMm: hole.yMm,
-              radiusMm: hole.annularDiaMm / 2,
-            })),
-          }),
-        }))
-        .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
-          candidate.points !== null
-        )
-        .sort((a, b) => {
-          const length = (points: Array<{ xMm: number; yMm: number }>) =>
-            points.slice(1).reduce((sum, point, index) =>
-              sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
-          return length(a.points) - length(b.points);
-        });
-      const route = candidates[0];
-      if (!route) continue;
-
-      traces.push({
-        id: `trk_${traceCounter++}`,
-        netName: net.netName,
-        layer: route.layer,
-        widthMm: traceW,
-        points: route.points,
+          netName: net.netName,
+          start: pStart,
+          end: pEnd,
+          pads: allPads,
+          traces,
+          vias,
+          keepouts: mountingHoles.map((hole) => ({
+            xMm: hole.xMm,
+            yMm: hole.yMm,
+            radiusMm: hole.annularDiaMm / 2,
+          })),
+        }),
+      }))
+      .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
+        candidate.points !== null
+      )
+      .sort((a, b) => {
+        const length = (points: Array<{ xMm: number; yMm: number }>) =>
+          points.slice(1).reduce((sum, point, index) =>
+            sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
+        return length(a.points) - length(b.points);
       });
-    }
+    const route = candidates[0];
+    if (!route) continue;
+
+    traces.push({
+      id: `trk_${traceCounter++}`,
+      netName: net.netName,
+      layer: route.layer,
+      widthMm: traceW,
+      points: route.points,
+    });
   }
-
-
 
   const drc = runPcbDrc({
     config,
