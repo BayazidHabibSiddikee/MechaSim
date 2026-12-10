@@ -793,13 +793,21 @@ export interface PlcOutputComponentPatch {
 export function resolvePlcOutputPatches(
   components: CircuitComponent[],
   outVoltages: Record<string, number>,
-  controllerId?: string
+  controllerId?: string,
+  availableOutputPorts?: readonly string[],
+  includeUnchanged = false
 ): PlcOutputComponentPatch[] {
   const patches: PlcOutputComponentPatch[] = [];
+  const available = availableOutputPorts ? new Set(availableOutputPorts) : null;
   const mappedOutputAddresses = controllerId
     ? new Map(
         extractPhysicalIoDevices(components, undefined, controllerId)
-          .filter((device) => device.direction === 'DO')
+          .filter(
+            (device) =>
+              device.direction === 'DO' &&
+              Boolean(device.effectiveAddress) &&
+              (!available || available.has(device.effectiveAddress))
+          )
           .map((device) => [
             `${device.compId}:${device.addressProperty}`,
             device.effectiveAddress,
@@ -865,7 +873,7 @@ export function resolvePlcOutputPatches(
         desiredPos = y1 && !y2 ? 1 : 0;
       }
 
-      if (curPos !== desiredPos) {
+      if (includeUnchanged || curPos !== desiredPos) {
         patches.push({
           compId: comp.id,
           patch: { valve_pos: desiredPos, actuated: desiredPos !== 0 },
@@ -878,7 +886,7 @@ export function resolvePlcOutputPatches(
       const pin = getOutputAddress(comp, 'plc_output');
       if (!pin) continue;
       const desired = isHigh(pin);
-      if (Boolean(comp.properties.actuated) !== desired) {
+      if (includeUnchanged || Boolean(comp.properties.actuated) !== desired) {
         patches.push({ compId: comp.id, patch: { actuated: desired } });
       }
       continue;
@@ -888,7 +896,7 @@ export function resolvePlcOutputPatches(
       const pin = getOutputAddress(comp, 'plc_output');
       if (!pin) continue;
       const desired = isHigh(pin);
-      if ((comp.properties.running !== false) !== desired) {
+      if (includeUnchanged || (comp.properties.running !== false) !== desired) {
         patches.push({ compId: comp.id, patch: { running: desired } });
       }
     }
