@@ -130,138 +130,24 @@ export function updatePhysicalPlcForceState(
   if (component.type !== 'plc_8i8o' && component.type !== 'plc_16i16o') return {};
   const normalized = address.trim().toUpperCase();
   const channelCount = component.type === 'plc_16i16o' ? 16 : 8;
-  const validChannel = (prefix: 'I' | 'Q') => {
-    const match = normalized.match(new RegExp(`^${prefix}(\\d+)\\.(\\d+)import { RefObject, useCallback, useEffect, useRef, useState } from 'react';
-import {
-  CircuitComponent,
-  CircuitConnection,
-  ComponentSimState,
-  ScopeProbeMarker,
-  SimMode,
-  SimulationSnapshot,
-} from '../types/circuit';
-import {
-  FluidSimEngine,
-  applyMasterLightingResetToSnapshot,
-} from '../engine/simulation';
-import {
-  CYLINDER_TYPES,
-  DIRECTIONAL_VALVE_TYPES,
-  INDUSTRIAL_SENSOR_TYPES,
-  LIMIT_SWITCH_TYPES,
-} from '../symbols/catalog';
-import { DisplacementStepPoint, TelemetryPoint } from '../components/TelemetryGraph';
-import { ForceValue, PLCMemory } from '../plc/types';
-import { soundFX } from '../utils/sound';
-import { pushStepFrames, ScopeRingBuffer, ScopeSampleFrame } from '../engine/scopeStream';
-import { useMcuParallelSimulator } from './useMcuParallelSimulator';
-import type { FirmwarePatchSpec, McuCycleInstanceSnapshot, McuPatchMode } from '../engine/mcuCycleSimulator';
-import {
-  HardwareRealismConfig,
-  createDefaultHardwareRealismConfig,
-} from '../engine/efficiencySystem';
-import { mediaInterface, simulationEventBus } from '../engine/mediaInterface';
+  const ioAddress = /^([IQ])(\d+)\.(\d+)$/.exec(normalized);
+  const validIo = Boolean(
+    ioAddress &&
+      Number(ioAddress[2]) * 8 + Number(ioAddress[3]) < channelCount &&
+      Number(ioAddress[3]) >= 0 && Number(ioAddress[3]) < 8
+  );
+  const validMarker = /^M[01]\.[0-7]$/.test(normalized);
+  if (!validIo && !validMarker) return states[component.id]?.plcForces ?? {};
 
-const LADDER_INPUT_PINS = ['I0.0', 'I0.1', 'I0.2', 'I0.3'] as const;
-const LADDER_OUTPUT_PINS = ['Q0.0', 'Q0.1', 'Q0.2', 'Q0.3'] as const;
-
-/**
- * Pure sampler that builds a single synchronized Displacement-Step Diagram data frame
- * from the live simulation snapshot and optional workspace Ladder PLC memory.
- */
-export function buildDisplacementStepPoint(
-  snap: SimulationSnapshot,
-  components: CircuitComponent[],
-  externalPlcMemory?: PLCMemory | null
-): DisplacementStepPoint {
-  const stepPoint: DisplacementStepPoint = { t: Number(snap.time.toFixed(2)) };
-
-  for (const comp of components) {
-    const st = snap.componentStates[comp.id];
-    if (!st) continue;
-    if (CYLINDER_TYPES.has(comp.type)) {
-      stepPoint[`cyl_${comp.id}`] = Number(((st.position ?? 0) * 100).toFixed(1));
-    } else if (DIRECTIONAL_VALVE_TYPES.has(comp.type)) {
-      stepPoint[`val_${comp.id}`] = st.valvePos && st.valvePos !== 0 ? 1 : 0;
-    } else if (comp.type === 'solenoid') {
-      stepPoint[`sol_${comp.id}`] = st.energized ? 1 : 0;
-    } else if (LIMIT_SWITCH_TYPES.has(comp.type)) {
-      stepPoint[`lim_${comp.id}`] = st.actuated ? 1 : 0;
-    } else if (INDUSTRIAL_SENSOR_TYPES.has(comp.type)) {
-      stepPoint[`sen_${comp.id}`] = st.energized || st.actuated ? 1 : 0;
-    } else if (comp.type === 'plc_8i8o' || comp.type === 'plc_16i16o') {
-      const ins = st.plcInputs ?? {};
-      const outs = st.plcOutputs ?? {};
-      for (const key of LADDER_INPUT_PINS) {
-        stepPoint[`plc_${comp.id}_${key}`] = ins[key] ? 1 : 0;
-      }
-      for (const key of LADDER_OUTPUT_PINS) {
-        stepPoint[`plc_${comp.id}_${key}`] = outs[key] ? 1 : 0;
-      }
-    }
+  let state = states[component.id];
+  if (!state) {
+    state = { portPressures: {} };
+    states[component.id] = state;
   }
-
-  if (externalPlcMemory) {
-    for (const key of LADDER_INPUT_PINS) {
-      stepPoint[`ladder_${key}`] = externalPlcMemory.I[key] ? 1 : 0;
-    }
-    for (const key of LADDER_OUTPUT_PINS) {
-      stepPoint[`ladder_${key}`] = externalPlcMemory.Q[key] ? 1 : 0;
-    }
-  }
-
-  return stepPoint;
-}
-
-/**
- * Pure fixed-timestep accumulator calculation.
- * Guarantees exact 0.5x, 1x, 2x, and 4x simulation speeds even under heavy 3D GPU load (down to ~8 FPS)
- * while still preventing runaway tab-backgrounding stalls.
- */
-export function advanceAccumulator(
-  accumulatorSec: number,
-  realDeltaSec: number,
-  simSpeed: number,
-  fixedDt = 0.02,
-  maxStepsPerFrame = 25
-): { steps: number; nextAccumulatorSec: number } {
-  const clampedDelta = Math.max(0, Math.min(0.25, realDeltaSec));
-  let acc = accumulatorSec + clampedDelta * simSpeed;
-  let steps = 0;
-  while (acc >= fixedDt - 1e-9 && steps < maxStepsPerFrame) {
-    acc -= fixedDt;
-    steps += 1;
-  }
-  // Retain bounded carryover up to 2 fixed steps instead of discarding elapsed time on transient frame drops
-  const maxCarryover = fixedDt * 2;
-  if (steps === maxStepsPerFrame && acc > maxCarryover) {
-    acc = maxCarryover;
-  }
-  return { steps, nextAccumulatorSec: Math.max(0, acc) };
-}
-
-));
-    if (!match) return false;
-    const bank = Number(match[1]);
-    const bit = Number(match[2]);
-    return Number.isInteger(bank) && Number.isInteger(bit) && bit >= 0 && bit < 8 &&
-      bank * 8 + bit < channelCount;
-  };
-  const validMarker = /^M[01]\\.[0-7]$/.test(normalized);
-  if (!validChannel('I') && !validChannel('Q') && !validMarker) {
-    return states[component.id]?.plcForces ?? {};
-  }
-
-  const state = states[component.id] ?? {
-    portPressures: {},
-    portVoltages: {},
-    portLogic: {},
-  };
-  const next = { ...(state.plcForces ?? {}) };
+  const next: Record<string, ForceValue> = { ...(state.plcForces ?? {}) };
   if (mode === 'AUTO') delete next[normalized];
   else next[normalized] = mode;
   state.plcForces = Object.keys(next).length > 0 ? next : undefined;
-  states[component.id] = state;
   return next;
 }
 
@@ -494,6 +380,7 @@ export function useSimulationLifecycle({
     };
   }, [simRunning, simSpeed, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
+
   const setPlcForce = useCallback(
     (componentId: string, address: string, mode: ForceValue) => {
       const component = compsRef.current.find((candidate) => candidate.id === componentId);
@@ -537,22 +424,12 @@ export function useSimulationLifecycle({
     });
   }, []);
 
-  // Remove orphaned simulation state when a component is deleted. Re-adding a
-  // PLC therefore starts with a clean volatile force table.
+  // Drop runtime state for deleted components so deleted PLC overrides cannot linger.
   useEffect(() => {
     const liveIds = new Set(components.map((component) => component.id));
     for (const id of Object.keys(engineRef.current.states)) {
       if (!liveIds.has(id)) delete engineRef.current.states[id];
     }
-    setSimSnapshot((prev) => {
-      if (!prev) return prev;
-      const nextStates = Object.fromEntries(
-        Object.entries(prev.componentStates).filter(([id]) => liveIds.has(id))
-      );
-      return Object.keys(nextStates).length === Object.keys(prev.componentStates).length
-        ? prev
-        : { ...prev, componentStates: nextStates };
-    });
   }, [components]);
 
   const masterResetLights = useCallback(
