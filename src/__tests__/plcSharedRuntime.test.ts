@@ -134,6 +134,25 @@ describe('shared PLC compiler and runtime', () => {
     expect(Number.isFinite(recovered.counters.C1?.acc)).toBe(true);
   });
 
+  it('migrates lowercase legacy timer and counter state keys without losing progress', () => {
+    const legacy = executePlcScanCycle('# empty program', {}, undefined, 0);
+    legacy.timers.t1 = { acc: 0.05, done: false, preset: 0.1 };
+    legacy.counters.c1 = { acc: 4, done: false, preset: 10, prevClk: true };
+
+    const resumed = executePlcScanCycle(
+      'TON(T1, I0.0, 0.1)\\nCTU(C1, I0.1, 10)',
+      { 'I0.0': 24, 'I0.1': 24 },
+      legacy,
+      0.01
+    );
+
+    expect(resumed.timers.T1?.acc).toBeCloseTo(0.06);
+    expect(resumed.counters.C1?.acc).toBe(4);
+    expect(resumed.counters.C1?.done).toBe(false);
+    expect(resumed.timers).not.toHaveProperty('t1');
+    expect(resumed.counters).not.toHaveProperty('c1');
+  });
+
   it('does not energize out-of-range I/O even when a caller supplies extra voltage channels', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
