@@ -239,96 +239,97 @@ export class PLCEngine {
 
       case 'TON': {
         const presetMs = Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10);
-        const existing = this.memory.T[node.address] ?? {
-          elapsedMs: 0,
-          presetMs,
-          q: false,
-        };
-        existing.presetMs = presetMs;
+        const current = this.memory.T[node.address];
+        const currentElapsedMs = current?.elapsedMs ?? 0;
+        const elapsedMs = advanceTimers
+          ? powerIn ? Math.min(presetMs, currentElapsedMs + dtMs) : 0
+          : currentElapsedMs;
+        const q = powerIn && elapsedMs >= presetMs;
+
+        // Intermediate solver passes may calculate a preview output, but must
+        // not create or mutate timer memory. Only a committed scan owns state.
         if (advanceTimers) {
-          if (powerIn) existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
-          else existing.elapsedMs = 0;
+          this.memory.T[node.address] = { elapsedMs, presetMs, q };
         }
-        existing.q = powerIn && existing.elapsedMs >= presetMs;
-        this.memory.T[node.address] = existing;
-        powerOut = existing.q;
+        powerOut = q;
         break;
       }
 
       case 'TOF': {
         const presetMs = Math.max(10, Number.isFinite(node.presetMs) ? node.presetMs : 10);
-        const existing = this.memory.T[node.address] ?? {
-          elapsedMs: 0,
-          presetMs,
-          q: false,
-        };
-        existing.presetMs = presetMs;
+        const current = this.memory.T[node.address];
+        let elapsedMs = current?.elapsedMs ?? 0;
+        let q = current?.q ?? false;
+
         if (powerIn) {
           if (advanceTimers) {
-            existing.elapsedMs = 0;
-            existing.q = true;
+            elapsedMs = 0;
+            q = true;
           }
-          // During intermediate solver passes, reflect the live input without
-          // mutating the stored off-delay state.
+          // A powered TOF is logically true immediately, even in a preview pass.
           powerOut = true;
         } else {
-          if (existing.q && advanceTimers) {
-            existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
-            if (existing.elapsedMs >= presetMs) existing.q = false;
+          if (q && advanceTimers) {
+            elapsedMs = Math.min(presetMs, elapsedMs + dtMs);
+            if (elapsedMs >= presetMs) q = false;
           }
-          powerOut = existing.q;
+          powerOut = q;
         }
-        this.memory.T[node.address] = existing;
+
+        // Do not create or mutate timer memory during intermediate solver passes.
+        if (advanceTimers) {
+          this.memory.T[node.address] = { elapsedMs, presetMs, q };
+        }
         break;
       }
 
       case 'CTU': {
         const preset = Math.max(1, Number.isFinite(node.preset) ? Math.round(node.preset) : 1);
-        const existing = this.memory.C[node.address] ?? {
-          count: 0,
-          preset,
-          q: false,
-          prevIn: false,
-        };
-        existing.preset = preset;
+        const current = this.memory.C[node.address];
+        let count = current?.count ?? 0;
+        const prevIn = current?.prevIn ?? false;
         const resetRequested = node.resetExpression
           ? evaluatePlcBooleanExpr(node.resetExpression, (symbol) => this.readBit(symbol as BitAddress), (kind, symbol, index) => {
               const key = `condition:${rungId}:${node.id}:reset:${index}:${kind}:${symbol}`;
               const previous = Boolean(this.memory.edges[key]);
-              const current = symbol === 'TRUE' || symbol === '1'
+              const currentValue = symbol === 'TRUE' || symbol === '1'
                 ? true
                 : symbol === 'FALSE' || symbol === '0'
                   ? false
                   : this.readBit(symbol as BitAddress);
-              if (advanceTimers) this.memory.edges[key] = current;
-              return kind === 'R_TRIG' ? current && !previous : !current && previous;
+              if (advanceTimers) this.memory.edges[key] = currentValue;
+              return kind === 'R_TRIG' ? currentValue && !previous : !currentValue && previous;
             })
           : false;
-        // Counter state changes only on the committed PLC scan. The 2D
-        // electrical solver may evaluate this rung several times per timestep.
+
+        // Preview the reset/count result without committing it during solver
+        // iterations. Reset has priority over a simultaneous rising count edge.
+        if (resetRequested) count = 0;
+        else if (advanceTimers && powerIn && !prevIn) count += 1;
+
+        const nextPrevIn = advanceTimers ? powerIn : prevIn;
+        const q = count >= preset;
         if (advanceTimers) {
-          if (resetRequested) existing.count = 0;
-          else if (powerIn && !existing.prevIn) existing.count += 1;
-          existing.prevIn = powerIn;
+          this.memory.C[node.address] = { count, preset, q, prevIn: nextPrevIn };
         }
-        existing.q = existing.count >= preset;
-        this.memory.C[node.address] = existing;
-        powerOut = existing.q;
+        powerOut = q;
         break;
       }
 
       case 'CTU_RESET': {
-        const existing = this.memory.C[node.address] ?? {
-          count: 0,
-          preset: 1,
-          q: false,
-          prevIn: false,
-        };
-        if (powerIn && advanceTimers) {
-          existing.count = 0;
-          existing.q = false;
+        if (advanceTimers) {
+          const existing = this.memory.C[node.address] ?? {
+            count: 0,
+            preset: 1,
+            q: false,
+            prevIn: false,
+          };
+          if (powerIn) {
+            existing.count = 0;
+            existing.q = false;
+          }
+          this.memory.C[node.address] = existing;
         }
-        this.memory.C[node.address] = existing;
         powerOut = powerIn;
         break;
       }
