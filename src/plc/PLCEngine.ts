@@ -96,6 +96,12 @@ export class PLCEngine {
   }
 
   public readBit(address: BitAddress): boolean {
+    // Reject addresses outside the selected hardware / marker image even if
+    // an external caller supplies a voltage or force for that address.
+    if (address.startsWith('I') && !(address in this.memory.I)) return false;
+    if (address.startsWith('Q') && !(address in this.memory.Q)) return false;
+    if (address.startsWith('M') && !(address in this.memory.M)) return false;
+
     const forced = this.forces[address];
     if (forced === 'FORCE_1') return true;
     if (forced === 'FORCE_0') return false;
@@ -122,9 +128,9 @@ export class PLCEngine {
     const forced = this.forces[address];
     const effectiveValue =
       forced === 'FORCE_1' ? true : forced === 'FORCE_0' ? false : value;
-    if (address.startsWith('Q')) {
+    if (address.startsWith('Q') && address in this.memory.Q) {
       this.memory.Q[address] = effectiveValue;
-    } else if (address.startsWith('M')) {
+    } else if (address.startsWith('M') && address in this.memory.M) {
       this.memory.M[address] = effectiveValue;
     }
   }
@@ -148,15 +154,6 @@ export class PLCEngine {
         Number.isFinite(rawVoltage);
       const v = hasVoltage ? rawVoltage : 0;
       this.memory.I[key] = samplePlcInputVoltage(v, Boolean(this.memory.I[key]));
-    }
-    // Also sample dynamic input keys beyond the configured hardware capacity.
-    for (const [key, v] of Object.entries(analogInputsV)) {
-      if (key.startsWith('I') && !(key in this.memory.I)) {
-        const forced = this.forces[key];
-        if (forced === 'FORCE_1') this.memory.I[key] = true;
-        else if (forced === 'FORCE_0') this.memory.I[key] = false;
-        else this.memory.I[key] = samplePlcInputVoltage(v, false);
-      }
     }
     // Apply forces to internal markers M0.x
     for (const [addr, mode] of Object.entries(this.forces)) {
