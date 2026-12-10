@@ -692,9 +692,21 @@ Ohm's Law:
 
   const handleSelectPlcTarget = useCallback(
     (targetId: string) => {
-      // The standalone runtime must be stopped before a physical controller is selected.
-      // The physical PLC is then scanned only by electricalSolver.ts.
-      plc.stopPlc();
+      if (targetId !== VIRTUAL_PLC_TARGET_ID) {
+        const targetExists = components.some(
+          (component) =>
+            component.id === targetId && isSchematicPlcComponent(component)
+        );
+        if (!targetExists) {
+          setStatusMsg('Selected PLC is no longer available in the schematic');
+          return;
+        }
+      }
+
+      // Only the virtual controller can have a live workspace scan or latched
+      // outputs to clear. Physical-to-physical selection must not inject a
+      // virtual zero-output image into the schematic plant.
+      if (activePlcTargetId === VIRTUAL_PLC_TARGET_ID) plc.stopPlc();
       if (targetId === VIRTUAL_PLC_TARGET_ID) {
         setActivePlcTargetId(VIRTUAL_PLC_TARGET_ID);
         plc.setProgram(virtualPlcProgram);
@@ -711,10 +723,7 @@ Ohm's Law:
         (component) =>
           component.id === targetId && isSchematicPlcComponent(component)
       );
-      if (!target) {
-        setStatusMsg('Selected PLC is no longer available in the schematic');
-        return;
-      }
+      if (!target) return;
 
       const source = String(target.properties.program ?? '');
       const compiled = compileSchematicPlcProgram(target);
@@ -735,7 +744,7 @@ Ohm's Law:
         setStatusMsg(`Bound PLC workspace to schematic device: ${target.name}`);
       }
     },
-    [components, plc, virtualPlcProgram]
+    [activePlcTargetId, components, plc, virtualPlcProgram]
   );
 
   // Keep the ladder workspace synchronized if a physical PLC program is edited
