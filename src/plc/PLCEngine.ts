@@ -284,7 +284,10 @@ export class PLCEngine {
       }
 
       case 'CTU': {
-        const preset = Math.max(1, Number.isFinite(node.preset) ? Math.round(node.preset) : 1);
+        const preset = Math.min(
+          Number.MAX_SAFE_INTEGER,
+          Math.max(1, Number.isFinite(node.preset) ? Math.round(node.preset) : 1)
+        );
         const current = this.memory.C[node.address];
         let count = current?.count ?? 0;
         const prevIn = current?.prevIn ?? false;
@@ -305,7 +308,9 @@ export class PLCEngine {
         // Preview the reset/count result without committing it during solver
         // iterations. Reset has priority over a simultaneous rising count edge.
         if (resetRequested) count = 0;
-        else if (advanceTimers && powerIn && !prevIn) count += 1;
+        else if (advanceTimers && powerIn && !prevIn) {
+          count = Math.min(Number.MAX_SAFE_INTEGER, count + 1);
+        }
 
         const nextPrevIn = advanceTimers ? powerIn : prevIn;
         const q = count >= preset;
