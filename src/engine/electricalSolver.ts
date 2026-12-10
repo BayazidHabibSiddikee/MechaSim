@@ -37,7 +37,12 @@ import {
 import type { McuCycleInstanceSnapshot, McuPatchMode } from './mcuCycleSimulator';
 import { getComponentFaultMode } from './faultSimulation';
 import { HardwareRealismConfig, resolveComponentEfficiency } from './efficiencySystem';
-import { mergeLogicalPlcInputs, resolveEffectivePlcInputs } from '../plc/ioMapping';
+import {
+  detectControllerOutputConflicts,
+  mergeLogicalPlcInputs,
+  resolveEffectivePlcInputs,
+  resolvePlcOutputPatches,
+} from '../plc/ioMapping';
 import {
   extractPvInverterConfigFromCircuit,
   simulatePvInverter,
@@ -6169,5 +6174,71 @@ export function solveElectricalAndDigital(
       flowing: isFlowing,
       domain: ec.domain,
     };
+  }
+  // Apply logical output bindings only for PLC output terminals that have no
+  // electrical connection. Wired Q terminals remain electrically authoritative.
+  // Preserve the last mapped spool position while evaluating bistable valve
+  // output images, then clear stale overlays before computing this step's image.
+  const previousMappedValvePositions = new Map<string, number>();
+  for (const [compId, state] of Object.entries(states)) {
+    if (typeof state.plcMappedValvePos === 'number') {
+      previousMappedValvePositions.set(compId, state.plcMappedValvePos);
+    }
+    state.plcMappedValvePos = undefined;
+    state.plcMappedRunning = undefined;
+  }
+
+  const outputConflicts = detectControllerOutputConflicts(components);
+  const blockedOutputComponentIds = new Set(Object.keys(outputConflicts));
+  const componentsWithMappedValveState = components.map((component) => {
+    const previousPosition = previousMappedValvePositions.get(component.id);
+    if (previousPosition === undefined) return component;
+    return {
+      ...component,
+      properties: {
+        ...component.properties,
+        valve_pos: previousPosition,
+        actuated: previousPosition !== 0,
+      },
+    };
+  });
+
+  for (const plcComponent of components) {
+    if (plcComponent.type !== 'plc_8i8o' && plcComponent.type !== 'plc_16i16o') continue;
+    const plcState = states[plcComponent.id];
+    if (!plcState) continue;
+    const outputPorts =
+      plcComponent.type === 'plc_16i16o' ? PLC_16_OUTPUT_PORTS : PLC_OUTPUT_PORTS;
+    const unwiredOutputPorts = outputPorts.filter(
+      (port) => !wiredPorts.has(`${plcComponent.id}::${port}`)
+    );
+    if (unwiredOutputPorts.length === 0) continue;
+
+    const outputVoltages = Object.fromEntries(
+      outputPorts.map((port) => [port, plcState.plcOutputs?.[port] ? 24 : 0])
+    );
+    const logicalPatches = resolvePlcOutputPatches(
+      componentsWithMappedValveState,
+      outputVoltages,
+      plcComponent.id,
+      unwiredOutputPorts,
+      true,
+      blockedOutputComponentIds
+    );
+
+    for (const item of logicalPatches) {
+      const targetState = states[item.compId];
+      if (!targetState) continue;
+      if ('valve_pos' in item.patch) {
+        targetState.plcMappedValvePos = Number(item.patch.valve_pos ?? 0);
+      }
+      if ('running' in item.patch) {
+        targetState.plcMappedRunning = Boolean(item.patch.running);
+      }
+      if ('actuated' in item.patch) {
+        targetState.actuated = Boolean(item.patch.actuated);
+        targetState.energized = Boolean(item.patch.actuated);
+      }
+    }
   }
 }
