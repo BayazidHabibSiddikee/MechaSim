@@ -140,7 +140,7 @@ describe('shared PLC compiler and runtime', () => {
     legacy.counters.c1 = { acc: 4, done: false, preset: 10, prevClk: true };
 
     const resumed = executePlcScanCycle(
-      'TON(T1, I0.0, 0.1)\\nCTU(C1, I0.1, 10)',
+      'TON(T1, I0.0, 0.1)\nCTU(C1, I0.1, 10)',
       { 'I0.0': 24, 'I0.1': 24 },
       legacy,
       0.01
