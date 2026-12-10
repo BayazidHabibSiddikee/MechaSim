@@ -510,11 +510,19 @@ describe('PLC Workbench UI/UX & Library Overhaul', () => {
         warnings: [],
         forces: {},
         plcRunning: false,
+        plcTargets: [{ id: 'plc-main', name: 'Main PLC', modelLabel: '16 DI / 16 DO' }],
+        activePlcTargetId: 'plc-main',
+        physicalPlcTarget: true,
+        onSelectPlcTarget: vi.fn(),
         onChangeProgram: vi.fn(),
         onSetForce: vi.fn(),
         onLoadTemplate: vi.fn(),
       })
     );
+    expect(editorHtml).toContain('data-testid="plc-controller-target"');
+    expect(editorHtml).toContain('value="plc-main"');
+    expect(editorHtml).toContain('Main PLC · 16 DI / 16 DO');
+    expect(editorHtml).toContain('SCHEMATIC PLC');
     expect(editorHtml).toContain('data-testid="ladder-canvas-dropzone"');
     expect(editorHtml).toContain('data-testid="ladder-macro-dropzone"');
   });
