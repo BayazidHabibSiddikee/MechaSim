@@ -1550,7 +1550,7 @@ export function importKiCadPcb(
     if (x > edgeMaxX) edgeMaxX = x;
     if (y > edgeMaxY) edgeMaxY = y;
   };
-  const isEdgeCuts = (node: SExprNode) => {
+  const isEdgeCuts = (node: SExprNode[]) => {
     const layerNode = findSExprChild(node, 'layer');
     return layerNode?.[1] === 'Edge.Cuts';
   };
