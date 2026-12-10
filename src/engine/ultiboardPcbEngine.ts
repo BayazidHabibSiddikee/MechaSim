@@ -1,6 +1,7 @@
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
 import { SYMBOL_MAP } from '../symbols/catalog';
 import { findPcbCopperClearanceWarnings } from '../core/ecad/pcbCopperDiagnostics';
+import { findObstacleAwarePcbRoute } from '../core/ecad/pcbObstacleRouter';
 
 export type PcbCopperLayer = 'F.Cu' | 'B.Cu';
 export type PcbPackageStyle =
@@ -802,13 +803,14 @@ export function buildPcbLayoutFromCircuit(
     });
   }
 
-  // Auto-route 2-layer copper traces (F.Cu & B.Cu) with 45° chamfer or Manhattan knees + plated vias
+  // Obstacle-aware A* autorouting. Each accepted route becomes an obstacle for later nets.
+  // SMD pads are top-layer only; through-hole endpoint pairs may use either copper layer.
   const traces: PcbTraceSegment[] = [];
   const vias: PcbVia[] = [];
   let traceCounter = 1;
-  let viaCounter = 1;
+  const allPads = footprints.flatMap((footprint) => footprint.pads);
 
-  nets.forEach((net, netIdx) => {
+  for (const net of nets) {
     const traceW = net.isPowerOrGround
       ? config.powerTraceWidthMm
       : config.signalTraceWidthMm;
@@ -818,77 +820,50 @@ export function buildPcbLayoutFromCircuit(
       const pEnd = padById.get(net.padIds[i + 1]);
       if (!pStart || !pEnd) continue;
 
-      const dx = pEnd.xMm - pStart.xMm;
-      const dy = pEnd.yMm - pStart.yMm;
-      const dist = Math.hypot(dx, dy);
-
-      // SMD pads exist only on F.Cu. Use B.Cu only when both endpoints are
-      // plated through-hole pads; otherwise a direct bottom-layer route would
-      // visually touch a pad without making an electrical connection.
-      const bothThroughHole = pStart.drillMm > 0 && pEnd.drillMm > 0;
-      const useTwoLayerVia = bothThroughHole && dist > 38 && netIdx % 2 === 1;
-      const primaryLayer: PcbCopperLayer =
-        bothThroughHole && Math.abs(dx) < Math.abs(dy) && netIdx % 2 === 1
-          ? 'B.Cu'
-          : 'F.Cu';
-
-      if (useTwoLayerVia) {
-        const midX = Number(((pStart.xMm + pEnd.xMm) / 2).toFixed(2));
-        const midY = Number(((pStart.yMm + pEnd.yMm) / 2).toFixed(2));
-
-        traces.push({
-          id: `trk_${traceCounter++}`,
-          netName: net.netName,
-          layer: 'F.Cu',
-          widthMm: traceW,
-          points: buildChamferedSegmentPoints(
-            pStart.xMm,
-            pStart.yMm,
-            midX,
-            midY,
-            config.routingAngleMode
-          ),
+      const layers: PcbCopperLayer[] =
+        pStart.drillMm > 0 && pEnd.drillMm > 0
+          ? ['F.Cu', 'B.Cu']
+          : ['F.Cu'];
+      const candidates = layers
+        .map((layer) => ({
+          layer,
+          points: findObstacleAwarePcbRoute({
+            widthMm: config.widthMm,
+            heightMm: config.heightMm,
+            gridPitchMm: config.gridPitchMm,
+            clearanceMm: config.clearanceMinMm,
+            traceWidthMm: traceW,
+            routingAngleMode: config.routingAngleMode,
+            layer,
+            netName: net.netName,
+            start: pStart,
+            end: pEnd,
+            pads: allPads,
+            traces,
+            vias,
+          }),
+        }))
+        .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
+          candidate.points !== null
+        )
+        .sort((a, b) => {
+          const length = (points: Array<{ xMm: number; yMm: number }>) =>
+            points.slice(1).reduce((sum, point, index) =>
+              sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
+          return length(a.points) - length(b.points);
         });
+      const route = candidates[0];
+      if (!route) continue;
 
-        vias.push({
-          id: `via_${viaCounter++}`,
-          netName: net.netName,
-          xMm: midX,
-          yMm: midY,
-          outerDiaMm: config.viaOuterMm,
-          drillDiaMm: config.viaDrillMm,
-        });
-
-        traces.push({
-          id: `trk_${traceCounter++}`,
-          netName: net.netName,
-          layer: 'B.Cu',
-          widthMm: traceW,
-          points: buildChamferedSegmentPoints(
-            midX,
-            midY,
-            pEnd.xMm,
-            pEnd.yMm,
-            config.routingAngleMode
-          ),
-        });
-      } else {
-        traces.push({
-          id: `trk_${traceCounter++}`,
-          netName: net.netName,
-          layer: primaryLayer,
-          widthMm: traceW,
-          points: buildChamferedSegmentPoints(
-            pStart.xMm,
-            pStart.yMm,
-            pEnd.xMm,
-            pEnd.yMm,
-            config.routingAngleMode
-          ),
-        });
-      }
+      traces.push({
+        id: `trk_${traceCounter++}`,
+        netName: net.netName,
+        layer: route.layer,
+        widthMm: traceW,
+        points: route.points,
+      });
     }
-  });
+  }
 
   // 4 M3 corner mounting holes
   const holeInset = 5.0;
