@@ -64,14 +64,22 @@ export function padCopperCorners(pad: PcbGeometryPad): PcbGeometryPoint[] {
 export function padToPadCopperDistance(a: PcbGeometryPad, b: PcbGeometryPad): number {
   const aCorners = padCopperCorners(a);
   const bCorners = padCopperCorners(b);
-  if (aCorners.length && aCorners.some((point) => pointToPadCopperDistance(point, b) <= 1e-9)) return 0;
-  if (bCorners.length && bCorners.some((point) => pointToPadCopperDistance(point, a) <= 1e-9)) return 0;
-  if (!aCorners.length && pointToPadCopperDistance(a, b) <= 1e-9) return 0;
-  if (!bCorners.length && pointToPadCopperDistance(b, a) <= 1e-9) return 0;
-  const aSamples = aCorners.length ? aCorners : [a];
-  const bSamples = bCorners.length ? bCorners : [b];
   let best = Number.POSITIVE_INFINITY;
-  for (const point of aSamples) best = Math.min(best, pointToPadCopperDistance(point, b));
-  for (const point of bSamples) best = Math.min(best, pointToPadCopperDistance(point, a));
+  const measureEdges = (corners: PcbGeometryPoint[], target: PcbGeometryPad) => {
+    for (let i = 0; i < corners.length; i++) {
+      const start = corners[i], end = corners[(i + 1) % corners.length];
+      best = Math.min(best, segmentToPadCopperDistance(start, end, target));
+      if (best <= 1e-9) return;
+    }
+  };
+  if (aCorners.length) measureEdges(aCorners, b);
+  if (bCorners.length && best > 1e-9) measureEdges(bCorners, a);
+  if (!aCorners.length && !bCorners.length) {
+    best = Math.max(0, pointToPadCopperDistance(a, b));
+  } else if (!aCorners.length && best > 1e-9) {
+    best = Math.min(best, pointToPadCopperDistance(a, b));
+  } else if (!bCorners.length && best > 1e-9) {
+    best = Math.min(best, pointToPadCopperDistance(b, a));
+  }
   return best;
 }
