@@ -503,6 +503,8 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(report.passed, JSON.stringify(report.violations)).toBe(true);
     const files = exportGerberBundle(layout);
     const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
+    const topMask = files.find((file) => file.filename.endsWith('.GTS'))!;
+    const bottomMask = files.find((file) => file.filename.endsWith('.GBS'))!;
     const pthDrill = files.find((file) => file.filename.endsWith('_PTH.DRL'))!;
     const npthDrill = files.find((file) => file.filename.endsWith('_NPTH.DRL'))!;
     const pads = layout.footprints.flatMap((footprint) => footprint.pads);
@@ -514,6 +516,11 @@ describe('PCB Gerber dynamic trace apertures', () => {
     if (ovalPad) {
       expect(topCopper.content).toContain(`O,${ovalPad.widthMm.toFixed(3)}X${ovalPad.heightMm.toFixed(3)}*%`);
     }
+    if (rectangularPad) {
+      expect(topMask.content).toContain(`R,${(rectangularPad.widthMm + 0.2).toFixed(3)}X${(rectangularPad.heightMm + 0.2).toFixed(3)}*%`);
+    }
+    expect((topMask.content.match(/D03\\*/g) ?? []).length).toBe(pads.length);
+    expect((bottomMask.content.match(/D03\\*/g) ?? []).length).toBe(pads.filter((pad) => pad.drillMm > 0).length);
     const actualPthTools = [...pthDrill.content.matchAll(/^T\\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
     const actualNpthTools = [...npthDrill.content.matchAll(/^T\\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
     const expectedPthTools = [...new Set([
