@@ -91,7 +91,9 @@ export class PLCEngine {
   }
 
   public setForce(address: BitAddress, mode: ForceValue): void {
+    if (typeof address !== 'string') return;
     const normalizedAddress = address.trim().toUpperCase();
+    if (!normalizedAddress || !['AUTO', 'FORCE_1', 'FORCE_0'].includes(mode)) return;
     if (mode === 'AUTO') {
       delete this.forces[normalizedAddress];
       return;
@@ -389,21 +391,21 @@ export class PLCEngine {
     if (typeof address !== 'string') return false;
     const normalized = address.trim().toUpperCase();
 
-    if (/^[IQ]\\d+\\.\\d+$/.test(normalized)) {
+    if (/^[IQ]\d+\.\d+$/.test(normalized)) {
       const image = normalized.startsWith('I') ? this.memory.I : this.memory.Q;
       return normalized in image;
     }
-    if (/^M\\d+(?:\\.\\d+)?$/.test(normalized)) {
+    if (/^M\d+(?:\.\d+)?$/.test(normalized)) {
       return normalized in this.memory.M;
     }
-    return /^[TC]\\d+(?:\\.Q)?$/.test(normalized);
+    return /^[TC]\d+(?:\.Q)?$/.test(normalized);
   }
 
   private isWritableAddress(address: unknown): address is string {
     if (typeof address !== 'string') return false;
     const normalized = address.trim().toUpperCase();
-    if (/^Q\\d+\\.\\d+$/.test(normalized)) return normalized in this.memory.Q;
-    if (/^M\\d+(?:\\.\\d+)?$/.test(normalized)) return normalized in this.memory.M;
+    if (/^Q\d+\.\d+$/.test(normalized)) return normalized in this.memory.Q;
+    if (/^M\d+(?:\.\d+)?$/.test(normalized)) return normalized in this.memory.M;
     return false;
   }
 
@@ -505,14 +507,14 @@ export class PLCEngine {
             : `Node ${candidate.id} writes to an invalid or unavailable output address.`;
         case 'TON':
         case 'TOF':
-          if (typeof address !== 'string' || !/^T\\d+$/i.test(address.trim())) {
+          if (typeof address !== 'string' || !/^T\d+$/i.test(address.trim())) {
             return `Timer node ${candidate.id} must use a timer address such as T1.`;
           }
           return typeof candidate.presetMs === 'number'
             ? null
             : `Timer node ${candidate.id} must have a numeric preset.`;
         case 'CTU':
-          if (typeof address !== 'string' || !/^C\\d+$/i.test(address.trim())) {
+          if (typeof address !== 'string' || !/^C\d+$/i.test(address.trim())) {
             return `Counter node ${candidate.id} must use a counter address such as C1.`;
           }
           if (typeof candidate.preset !== 'number') {
@@ -523,7 +525,7 @@ export class PLCEngine {
           }
           return null;
         case 'CTU_RESET':
-          return typeof address === 'string' && /^C\\d+$/i.test(address.trim())
+          return typeof address === 'string' && /^C\d+$/i.test(address.trim())
             ? null
             : `Counter reset node ${candidate.id} must use a counter address such as C1.`;
         default:
