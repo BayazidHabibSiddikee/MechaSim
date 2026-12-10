@@ -1,7 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { pointToPadCopperDistance, segmentToPadCopperDistance, padToPadCopperDistance } from '../core/ecad/pcbGeometry';
+import { importKiCadPcb } from '../core/ecad/kicadBridge';
 
 describe('rotated PCB pad geometry', () => {
+  it('imports KiCad local pad rotation combined with footprint rotation', () => {
+    const pcb = `(kicad_pcb
+      (version 20240108)
+      (general (thickness 1.6))
+      (title_block (title "Rotated_Pad_Test"))
+      (gr_rect (start 0 0) (end 50 50) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
+      (net 1 "NET_A")
+      (footprint "Test:Rotated" (layer "F.Cu") (at 20 20 90)
+        (property "Reference" "U1")
+        (property "Value" "Rotated")
+        (pad "1" smd rect (at 2 0 45) (size 2 1) (layers "F.Cu" "F.Mask") (net 1 "NET_A"))
+      )
+    )`;
+    const imported = importKiCadPcb(pcb);
+    const pad = imported.layout.footprints[0].pads[0];
+    expect(pad.xMm).toBeCloseTo(20, 2);
+    expect(pad.yMm).toBeCloseTo(22, 2);
+    expect(pad.rotationDeg).toBe(135);
+  });
+
   it('rotates rectangular pad coordinates before measuring copper distance', () => {
     const pad = { xMm: 10, yMm: 10, shape: 'rect' as const, widthMm: 4, heightMm: 1, rotationDeg: 90 };
     expect(pointToPadCopperDistance({ xMm: 10, yMm: 11.8 }, pad)).toBeCloseTo(0, 5);
