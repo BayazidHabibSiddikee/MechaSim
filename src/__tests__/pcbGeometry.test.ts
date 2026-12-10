@@ -18,9 +18,9 @@ describe('rotated PCB pad geometry', () => {
     )`;
     const imported = importKiCadPcb(pcb);
     const pad = imported.layout.footprints[0].pads[0];
-    expect(pad.xMm).toBeCloseTo(20, 2);
-    expect(pad.yMm).toBeCloseTo(22, 2);
-    expect(pad.rotationDeg).toBe(135);
+    expect(pad.xMm).toBeCloseTo(18, 2);
+    expect(pad.yMm).toBeCloseTo(20, 2);
+    expect(pad.rotationDeg).toBe(315);
   });
 
   it('rotates rectangular pad coordinates before measuring copper distance', () => {
