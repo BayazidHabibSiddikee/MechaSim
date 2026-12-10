@@ -314,7 +314,7 @@ describe('PLC timer and counter boundary semantics', () => {
     expect(plc.memory.C.C1.q).toBe(true);
   });
 
-  it('CTU reset has priority over a simultaneous count edge and a later edge can count again', () => {
+  it('CTU reset has priority over a simultaneous count edge and requires a fresh edge afterward', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
     const program: PLCProgram = {
@@ -333,13 +333,55 @@ describe('PLC timer and counter boundary semantics', () => {
 
     plc.scan(program, { 'I0.0': 24, 'I0.1': 0 }, 10);
     expect(plc.memory.C.C1.count).toBe(1);
+    plc.scan(program, { 'I0.0': 0, 'I0.1': 0 }, 10);
 
-    plc.scan(program, { 'I0.0': 0, 'I0.1': 24 }, 10);
+    // Reset and a new count edge arrive in the same committed scan.
+    plc.scan(program, { 'I0.0': 24, 'I0.1': 24 }, 10);
     expect(plc.memory.C.C1.count).toBe(0);
     expect(plc.memory.C.C1.q).toBe(false);
 
+    // Holding count input high after reset must not create another edge.
+    plc.scan(program, { 'I0.0': 24, 'I0.1': 0 }, 10);
+    expect(plc.memory.C.C1.count).toBe(0);
+
+    plc.scan(program, { 'I0.0': 0, 'I0.1': 0 }, 10);
     plc.scan(program, { 'I0.0': 24, 'I0.1': 0 }, 10);
     expect(plc.memory.C.C1.count).toBe(1);
+  });
+
+  it('keeps all timer and counter memory unchanged during intermediate solver passes', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const committedProgram: PLCProgram = {
+      rungs: [
+        { id: 'ton', condition: 'I0.0', root: { id: 'ton-node', kind: 'TON', address: 'T1', presetMs: 100 } },
+        { id: 'tof', condition: 'I0.1', root: { id: 'tof-node', kind: 'TOF', address: 'T2', presetMs: 100 } },
+        { id: 'ctu', condition: 'I0.2', root: { id: 'ctu-node', kind: 'CTU', address: 'C1', preset: 2, resetExpression: 'I0.3' } },
+      ],
+    };
+
+    // A preview-only first pass must not even allocate timer/counter state.
+    plc.scan(committedProgram, { 'I0.0': 24, 'I0.1': 24, 'I0.2': 24 }, 20, false);
+    expect(plc.memory.T).toEqual({});
+    expect(plc.memory.C).toEqual({});
+
+    plc.scan(committedProgram, { 'I0.0': 24, 'I0.1': 24, 'I0.2': 24, 'I0.3': 0 }, 20);
+    const committedTimers = structuredClone(plc.memory.T);
+    const committedCounters = structuredClone(plc.memory.C);
+    const committedEdges = { ...plc.memory.edges };
+
+    const previewProgram: PLCProgram = {
+      rungs: [
+        { id: 'ton', condition: 'I0.0', root: { id: 'ton-node', kind: 'TON', address: 'T1', presetMs: 200 } },
+        { id: 'tof', condition: 'I0.1', root: { id: 'tof-node', kind: 'TOF', address: 'T2', presetMs: 200 } },
+        { id: 'ctu', condition: 'I0.2', root: { id: 'ctu-node', kind: 'CTU', address: 'C1', preset: 5, resetExpression: 'I0.3' } },
+      ],
+    };
+    plc.scan(previewProgram, { 'I0.0': 0, 'I0.1': 0, 'I0.2': 0, 'I0.3': 24 }, 500, false);
+
+    expect(plc.memory.T).toEqual(committedTimers);
+    expect(plc.memory.C).toEqual(committedCounters);
+    expect(plc.memory.edges).toEqual(committedEdges);
   });
 
   it('CTU updates done state when the preset changes without inventing a count edge', () => {
