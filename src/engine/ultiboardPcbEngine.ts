@@ -2,6 +2,7 @@ import { CircuitComponent, CircuitConnection } from '../types/circuit';
 import { SYMBOL_MAP } from '../symbols/catalog';
 import { findPcbCopperClearanceWarnings } from '../core/ecad/pcbCopperDiagnostics';
 import { findObstacleAwarePcbRoute } from '../core/ecad/pcbObstacleRouter';
+import { pointToPadCopperDistance } from '../core/ecad/pcbGeometry';
 
 export type PcbCopperLayer = 'F.Cu' | 'B.Cu';
 export type PcbPackageStyle =
@@ -1149,6 +1150,71 @@ export function runPcbDrc(
           message: `Courtyard proximity between ${fpA.designator} and ${fpB.designator} (${centerDist.toFixed(1)} mm).`,
           xMm: Number(((fpA.xMm + fpB.xMm) / 2).toFixed(2)),
           yMm: Number(((fpA.yMm + fpB.yMm) / 2).toFixed(2)),
+        });
+      }
+    }
+  }
+
+  // Mounting holes are non-plated mechanical keepouts on both copper layers.
+  for (const hole of layout.mountingHoles) {
+    const keepoutRadius = hole.annularDiaMm / 2;
+    for (const footprint of layout.footprints) {
+      for (const pad of footprint.pads) {
+        const copperGap = pointToPadCopperDistance(hole, {
+          xMm: pad.xMm, yMm: pad.yMm, shape: pad.shape,
+          widthMm: pad.widthMm, heightMm: pad.heightMm, rotationDeg: pad.rotationDeg,
+        }) - keepoutRadius;
+        if (copperGap < layout.config.clearanceMinMm) {
+          violations.push({
+            id: `drc_hole_pad_${hole.id}_${pad.id}`,
+            severity: 'error',
+            ruleCode: 'COPPER_CLEARANCE',
+            message: `Pad ${footprint.designator}:${pad.portLabel} violates mounting-hole keepout ${hole.id} (${copperGap.toFixed(2)} mm copper gap).`,
+            xMm: hole.xMm,
+            yMm: hole.yMm,
+          });
+        }
+        if (pad.drillMm > 0 &&
+            Math.hypot(hole.xMm - pad.xMm, hole.yMm - pad.yMm) <
+              (hole.drillDiaMm + pad.drillMm) / 2 + 0.15) {
+          violations.push({
+            id: `drc_hole_drill_${hole.id}_${pad.id}`,
+            severity: 'error',
+            ruleCode: 'DRILL_OVERLAP',
+            message: `Drill for pad ${footprint.designator}:${pad.portLabel} overlaps mounting hole ${hole.id}.`,
+            xMm: (hole.xMm + pad.xMm) / 2,
+            yMm: (hole.yMm + pad.yMm) / 2,
+          });
+        }
+      }
+    }
+    for (const trace of layout.traces) {
+      for (let i = 1; i < trace.points.length; i++) {
+        const gap = pointToSegmentDistanceMm(hole, trace.points[i - 1], trace.points[i]) -
+          keepoutRadius - trace.widthMm / 2;
+        if (gap < layout.config.clearanceMinMm) {
+          violations.push({
+            id: `drc_hole_track_${hole.id}_${trace.id}_${i}`,
+            severity: 'error',
+            ruleCode: 'COPPER_CLEARANCE',
+            message: `Track ${trace.id} violates mounting-hole keepout ${hole.id} (${gap.toFixed(2)} mm copper gap).`,
+            xMm: hole.xMm,
+            yMm: hole.yMm,
+          });
+        }
+      }
+    }
+    for (const via of layout.vias) {
+      const gap = Math.hypot(hole.xMm - via.xMm, hole.yMm - via.yMm) -
+        keepoutRadius - via.outerDiaMm / 2;
+      if (gap < layout.config.clearanceMinMm) {
+        violations.push({
+          id: `drc_hole_via_${hole.id}_${via.id}`,
+          severity: 'error',
+          ruleCode: 'COPPER_CLEARANCE',
+          message: `Via ${via.id} violates mounting-hole keepout ${hole.id} (${gap.toFixed(2)} mm copper gap).`,
+          xMm: hole.xMm,
+          yMm: hole.yMm,
         });
       }
     }
