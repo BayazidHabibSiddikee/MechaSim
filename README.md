@@ -40,3 +40,4 @@ VITE_HOST=127.0.0.1 VITE_ALLOWED_HOSTS=localhost,127.0.0.1 npm run dev
 - `SKILL.md` — Repeatable engineering workflows
 - `docs/PLC-ROADMAP.md` — Current PLC implementation status, remaining work, and acceptance criteria
 - `docs/PLC-BRANCH-PLAN.md` — PLC follow-up branches, dependencies, and merge order
+- `docs/WORKSTREAM-BRANCH-PLAN.md` — Phases 5–7 contributor branches, PR targets, and integration order
