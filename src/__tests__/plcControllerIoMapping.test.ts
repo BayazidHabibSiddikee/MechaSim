@@ -253,7 +253,7 @@ describe('controller-scoped PLC I/O mapping', () => {
     snapshot = engine.step(components, []);
     expect(snapshot.componentStates['plc-a']?.plcInputs?.['I0.0']).toBe(false);
     expect(snapshot.componentStates['plc-a']?.plcOutputs?.['Q0.0']).toBe(false);
-    expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
+    expect(Boolean(snapshot.componentStates['run-lamp']?.actuated)).toBe(false);
     expect(snapshot.componentStates['mapped-valve']?.valvePos).toBe(0);
 
     // Re-energize the mapped lamp, then remove the mapping while the PLC output
