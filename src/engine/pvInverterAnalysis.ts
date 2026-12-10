@@ -1918,9 +1918,16 @@ export function analyzeCircuitPowerHarmonics(
   if (genSrc) {
     const f1 = Math.max(1, Math.min(400, Number(fftInput.f1Hz ?? genSrc.properties.freq_hz ?? 50)));
     const waveform = String(genSrc.properties.waveform ?? (genSrc.type === 'vfd_drive' ? 'sine' : 'sine')).toLowerCase();
+    // Function Generator amplitude_v is a peak-amplitude setting (XFG), while
+    // AC source voltage is specified as RMS. Convert each waveform consistently.
     const vRms =
       genSrc.type === 'function_generator'
-        ? Math.max(0.1, Number(genSrc.properties.amplitude_v ?? 5) / Math.SQRT2)
+        ? Math.max(0.1, Number(genSrc.properties.amplitude_v ?? 5)) /
+          (waveform === 'square'
+            ? 1
+            : waveform === 'triangle' || waveform === 'sawtooth'
+              ? Math.sqrt(3)
+              : Math.SQRT2)
         : Math.max(0.1, Number(genSrc.properties.voltage ?? 24));
     const vPk =
       waveform === 'square'
