@@ -1,32 +1,118 @@
 import { describe, it, expect } from 'vitest';
 import {
-  createFluidsimMcpServer,
+  createMechaSimMcpServer,
+  getMechaSimInfoHandler,
   listComponentsHandler,
   validateCircuitHandler,
   runSimulationHandler,
+  runErcAndCoverageHandler,
 } from '../mcp/server';
 
-describe('Fluidsim-Linux MCP Server', () => {
-  it('creates an McpServer instance', () => {
-    const server = createFluidsimMcpServer();
+describe('MechaSim MCP Server', () => {
+  it('creates a MechaSim MCP server instance', () => {
+    const server = createMechaSimMcpServer();
     expect(server).toBeDefined();
   });
 
-  it('lists components from catalog', () => {
-    const res = listComponentsHandler({ search: 'cylinder' });
-    expect(res.total).toBeGreaterThan(0);
-    expect(res.components[0]).toHaveProperty('type');
-    expect(res.components[0]).toHaveProperty('ports');
+  it('describes supported domains and exposed tools', () => {
+    const info = getMechaSimInfoHandler();
+    expect(info.name).toBe('MechaSim');
+    expect(info.supportedDomains.length).toBeGreaterThan(0);
+    expect(info.availableTools).toContain('run_simulation');
+    expect(info.limitations).toContain(
+      'SPICE and PCB fabrication workflows are not yet exposed as MCP tools.'
+    );
   });
 
-  it('validates circuit data', () => {
-    const res = validateCircuitHandler({ circuitJson: { components: [], connections: [] } });
-    expect(res).toHaveProperty('valid');
+  it('lists matching catalog components with pagination metadata', () => {
+    const firstPage = listComponentsHandler({ search: 'cylinder', limit: 1, offset: 0 });
+    expect(firstPage.total).toBeGreaterThan(0);
+    expect(firstPage.returned).toBe(1);
+    expect(firstPage.components[0]).toHaveProperty('type');
+    expect(firstPage.components[0]).toHaveProperty('ports');
+
+    const nextPage = listComponentsHandler({ search: 'cylinder', limit: 1, offset: 1 });
+    expect(nextPage.offset).toBe(1);
+    if (firstPage.total > 1) {
+      expect(nextPage.components[0].type).not.toBe(firstPage.components[0].type);
+    }
   });
 
-  it('runs headless simulation steps', () => {
-    const res = runSimulationHandler({ components: [], connections: [], durationMs: 60, stepMs: 20 });
-    expect(res.stepsExecuted).toBe(3);
-    expect(res.finalState).toBeDefined();
+  it('validates an empty but structurally valid circuit', () => {
+    const result = validateCircuitHandler({
+      circuitJson: { components: [], connections: [] },
+    });
+    expect(result.valid).toBe(true);
+    expect(result.errors).toEqual([]);
+  });
+
+  it('rejects unknown component types during validation', () => {
+    const result = validateCircuitHandler({
+      circuitJson: {
+        components: [
+          {
+            id: 'unknown-1',
+            type: 'not_a_real_component',
+            name: 'Unknown',
+            x: 0,
+            y: 0,
+            width: 40,
+            height: 40,
+            rotation: 0,
+            properties: {},
+          },
+        ],
+        connections: [],
+      },
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.join(' ')).toContain('not_a_real_component');
+  });
+
+  it('runs a bounded headless simulation after validating the circuit', () => {
+    const result = runSimulationHandler({
+      components: [],
+      connections: [],
+      durationMs: 60,
+      stepMs: 20,
+    });
+    expect(result.stepsExecuted).toBe(3);
+    expect(result.simulatedDurationMs).toBe(60);
+    expect(result.finalState).toBeDefined();
+  });
+
+  it('rejects malformed circuits before simulation', () => {
+    expect(() =>
+      runSimulationHandler({
+        components: [
+          {
+            id: 'bad',
+            type: 'unknown_symbol',
+            name: 'Bad component',
+            x: 0,
+            y: 0,
+            width: 40,
+            height: 40,
+            rotation: 0,
+            properties: {},
+          } as never,
+        ],
+        connections: [],
+      })
+    ).toThrow(/Circuit validation failed/);
+  });
+
+  it('runs ERC and model-coverage checks for a valid circuit', () => {
+    const result = runErcAndCoverageHandler({ components: [], connections: [] });
+    expect(result.erc.passed).toBe(true);
+    expect(result.coverage).toBeDefined();
+  });
+
+  it('rejects oversized circuits at the validation boundary', () => {
+    const result = validateCircuitHandler({
+      circuitJson: { components: new Array(501).fill(null), connections: [] },
+    });
+    expect(result.valid).toBe(false);
+    expect(result.errors.join(' ')).toContain('component limit');
   });
 });
