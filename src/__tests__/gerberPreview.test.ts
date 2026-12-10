@@ -11,7 +11,7 @@ describe('Gerber and Excellon artwork preview parser', () => {
       'X0100000Y0200000D02*',
       'X0300000Y0200000D01*',
       'M02*',
-    ].join('\\n');
+    ].join('\n');
     expect(parseGerberPreview(content, 'RS-274X')).toEqual([
       { kind: 'line', x1: 10, y1: 20, x2: 30, y2: 20, width: 0.35, height: 0.35, shape: 'circle' },
     ]);
@@ -27,7 +27,7 @@ describe('Gerber and Excellon artwork preview parser', () => {
       'D11*',
       'X0450000Y0350000D03*',
       'M02*',
-    ].join('\\n');
+    ].join('\n');
     const parsed = parseGerberPreview(content, 'RS-274X');
     expect(parsed[0]).toMatchObject({ kind: 'flash', x1: 25, y1: 35, width: 1.4, height: 1.5, shape: 'rect' });
     expect(parsed[1]).toMatchObject({ kind: 'flash', x1: 45, y1: 35, width: 2, height: 1, shape: 'oval' });
@@ -45,7 +45,7 @@ describe('Gerber and Excellon artwork preview parser', () => {
       'T02',
       'X5.000Y5.000',
       'M30',
-    ].join('\\n');
+    ].join('\n');
     const parsed = parseGerberPreview(content, 'Excellon');
     expect(parsed).toHaveLength(2);
     expect(parsed[0]).toMatchObject({ kind: 'drill', x1: 12.5, y1: 8, width: 0.45, height: 0.45 });
@@ -53,6 +53,6 @@ describe('Gerber and Excellon artwork preview parser', () => {
   });
 
   it('does not attempt to draw CSV pick-and-place data', () => {
-    expect(parseGerberPreview('Designator,Mid X,Mid Y\\nR1,10,20', 'CSV')).toEqual([]);
+    expect(parseGerberPreview('Designator,Mid X,Mid Y\nR1,10,20', 'CSV')).toEqual([]);
   });
 });
