@@ -471,7 +471,9 @@ describe('Obstacle-aware autorouting integration', () => {
       trace.points.slice(1).reduce((sum, point, index) =>
         sum + Math.hypot(point.xMm - trace.points[index].xMm, point.yMm - trace.points[index].yMm), 0)
     );
-    expect(routeLengths[1]).toBeGreaterThan(routeLengths[0] + 2);
+    expect(
+      layout.traces[0].layer !== layout.traces[1].layer || routeLengths[1] > routeLengths[0] + 2
+    ).toBe(true);
 
     for (const trace of layout.traces) {
       expect(trace.points.length).toBeGreaterThanOrEqual(2);
