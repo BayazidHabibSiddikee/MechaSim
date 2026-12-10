@@ -303,6 +303,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
   const [selectedTraceVertexIndex, setSelectedTraceVertexIndex] = useState<number>(1);
   const [pcbTraceEdits, setPcbTraceEdits] = useState<Record<string, Array<{ xMm: number; yMm: number }>>>({});
+  const [pcbRerouteNonce, setPcbRerouteNonce] = useState<number>(0);
   const [pcbHoverCoord, setPcbHoverCoord] = useState<{ xMm: number; yMm: number } | null>(null);
 
   // Local override circuit when user loads a Quick Preset or imports inside the modal
@@ -389,7 +390,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         ...pcbConfig,
         boardName: cleanBoardName,
       }),
-    [components, connections, pcbConfig, cleanBoardName]
+    [components, connections, pcbConfig, cleanBoardName, pcbRerouteNonce]
   );
 
   const basePcbLayout: PcbLayoutResult = importedKiCadPcbLayout ?? autoRoutedPcbLayout;
@@ -2572,6 +2573,9 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     <button key={label} type="button" disabled={selectedTrace.points.length < 3} onClick={() => moveSelectedTraceVertex(dx, dy)} className="rounded border border-[var(--fs-border)] px-2 py-1 disabled:opacity-40">{label}</button>
                   ))}
                   <button type="button" onClick={resetSelectedTrace} className="rounded border border-[var(--fs-warn-border)] px-2 py-1 text-[var(--fs-warn-text)]">Reset route</button>
+                  {!importedKiCadPcbLayout && (
+                    <button type="button" onClick={() => { setPcbTraceEdits({}); setSelectedTraceId(null); setPcbRerouteNonce((value) => value + 1); }} className="rounded border border-sky-500/50 px-2 py-1 text-sky-300">Rebuild autoroutes</button>
+                  )}
                   <span className={pcbLayout.drc.passed ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-warn-text)]'}>
                     DRC: {pcbLayout.drc.errorCount} errors · {pcbLayout.drc.warningCount} warnings
                   </span>
