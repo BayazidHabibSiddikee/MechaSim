@@ -10,7 +10,7 @@ Parent pull request: [PR #6](https://github.com/BayazidHabibSiddikee/MechaSim/pu
 
 | Branch | Purpose | Initial base |
 |---|---|---|
-| `feat/plc-controller-io-mapping` | Finish per-PLC I/O mapping, hardware capacity limits, and solver integration | `feat/shared-plc-runtime` |
+| `feat/plc-controller-io-mapping` | Implemented per-controller bindings, 8I/8O vs 16I/16O limits, logical DI/DO, wired-terminal precedence, conflict diagnostics | `feat/shared-plc-runtime` | [Draft PR #9](https://github.com/BayazidHabibSiddikee/MechaSim/pull/9); Node 22/24 CI green on head `17626f2` |
 | `feat/plc-physical-force-overrides` | Add per-physical-PLC force overrides, diagnostics, and safe clearing | `feat/shared-plc-runtime` |
 | `feat/plc-physical-scan-telemetry` | Add bounded per-scan timing samples and physical PLC timing UI | `feat/shared-plc-runtime` |
 | `feat/phase-6-plc-integration-validation` | Validate the combined mapping, force, timing, and fail-safe behavior | `feat/shared-plc-runtime` |
