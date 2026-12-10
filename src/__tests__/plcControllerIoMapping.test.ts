@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildAutoAssignIoPatches,
   buildControllerIoBindingsPatch,
+  detectControllerOutputConflicts,
   extractPhysicalIoDevices,
   getPlcControllerIoChannelPools,
   mergeLogicalPlcInputs,
@@ -183,6 +184,21 @@ describe('controller-scoped PLC I/O mapping', () => {
     expect(result.compPatches['lamp-a'].plc_output).toBeUndefined();
   });
 
+
+
+  it('reports field actuators claimed by multiple physical PLCs', () => {
+    const lamp = component('lamp-shared', 'lamp', {
+      plc_io_bindings: JSON.stringify({
+        'plc-8': { plc_output: 'Q0.2' },
+        'plc-16': { plc_output: 'Q1.2' },
+      }),
+    });
+
+    expect(detectControllerOutputConflicts([controller8, controller16, lamp])).toEqual({
+      'lamp-shared': ['plc-16', 'plc-8'].sort(),
+    });
+    expect(detectControllerOutputConflicts([controller8, lamp])).toEqual({});
+  });
 
   it('rejects an upper-bank output assignment on compact hardware', () => {
     const valve = component('valve-a', 'valve_4_3', {
