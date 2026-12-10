@@ -112,7 +112,20 @@ Every exchanged frame must identify its model version, timestamp, units, status,
 
 There must be **one authoritative simulation clock at the system-coordination layer**. Individual solvers may use internal substeps, but they must not independently invent elapsed simulation time. The coordinator must define synchronization, sample-and-hold behavior, and the handling of delays between subsystems.
 
-MechaSim should keep its own development lifecycle and implementation choices. The Rust core proposed for MechaLab is a MechaLab decision; it does **not** imply that MechaSim must be rewritten in Rust. Integration should happen through deliberate APIs and adapters.
+MechaSim should keep its own development lifecycle and implementation choices. The Rust core proposed for MechaLab is a MechaLab decision; it does **not** imply that MechaSim must be rewritten in Rust.
+
+### 4.1 Preserve the Existing MechaSim Engine
+
+**The current TypeScript/C++ engine is the implementation baseline. Keep it.** The mission is to make MechaSim more capable, dependable, maintainable, and interoperable—not to change its implementation language for architectural fashion.
+
+- Do not port the MechaSim engine to Rust as a prerequisite for integration with MechaLab.
+- Do not replace working TypeScript or C++ solver code without a demonstrated correctness, performance, security, or maintenance reason and a verified migration plan.
+- Keep the existing engine responsibilities and useful capabilities intact while improving their boundaries, tests, diagnostics, and interfaces.
+- Expose MechaSim capabilities through stable, documented contracts. MechaLab should communicate with those contracts rather than depend on MechaSim's internal source layout, runtime, or language-specific data structures.
+- Choose native calls, bindings, local IPC, or another transport based on measured deployment constraints. Do not commit prematurely to a transport or serialization technology.
+- Preserve the current lightweight resource profile. The project owner reports a present upper footprint of approximately **300 MB**; before turning that into a formal performance gate, document whether the measurement is installed size, peak RAM, or another resource. Track startup time, idle and peak memory, simulation latency, and project size separately.
+
+A language-neutral boundary is the important architectural requirement. The internal implementation may remain TypeScript/C++, while MechaLab's Rust application consumes versioned messages and results through an adapter.
 
 ## 5. The End-to-End Proof Project
 
@@ -161,7 +174,7 @@ Engineering validation should grow from domain checks—connection validity, vol
 
 ## 7. Performance and Operating Modes
 
-MechaSim must remain usable on modest hardware. The minimum target in the architecture is a low-end machine with approximately 4 GB RAM and integrated graphics; this is a design target to benchmark, not a performance guarantee.
+MechaSim must remain usable on modest hardware. The minimum target in the architecture is a low-end machine with approximately 4 GB RAM and integrated graphics; this is a design target to benchmark, not a performance guarantee. Preserve the current TypeScript/C++ implementation's reported lightweight footprint (approximately 300 MB maximum, with the exact resource metric to be documented) rather than accepting dependency or runtime growth without measurement.
 
 Provide three fidelity/performance profiles:
 
