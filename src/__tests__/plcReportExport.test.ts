@@ -76,7 +76,8 @@ describe('PLC Program, Tag Cross-Reference & Variable Memory PDF/CSV Report Expo
     const engine = new PLCEngine(8, 8);
     engine.start();
     engine.scan(program, { 'I0.0': 24, 'I0.1': 24, 'I0.2': 24, 'I0.3': 0 }, 50);
-    engine.scan(program, { 'I0.0': 0, 'I0.1': 24, 'I0.2': 0, 'I0.3': 24 }, 2100);
+    engine.scan(program, { 'I0.0': 0, 'I0.1': 24, 'I0.2': 0, 'I0.3': 24 }, 1000);
+    engine.scan(program, { 'I0.0': 0, 'I0.1': 24, 'I0.2': 0, 'I0.3': 24 }, 1000);
     const memory = engine.snapshotMemory();
     const telemetry = { ...engine.lastTelemetry };
 
@@ -119,7 +120,7 @@ describe('PLC Program, Tag Cross-Reference & Variable Memory PDF/CSV Report Expo
 
     expect(report.programState.programName).toBe('Auto Dwell, "Press" Station');
     expect(report.programState.executionMode).toBe('RUN');
-    expect(report.programState.scanCount).toBe(2);
+    expect(report.programState.scanCount).toBe(3);
     expect(report.programState.rungCount).toBe(4);
     expect(report.programState.activeForceCount).toBe(1);
     expect(report.rungs).toHaveLength(4);
