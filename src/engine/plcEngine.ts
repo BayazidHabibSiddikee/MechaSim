@@ -245,8 +245,7 @@ export const DEFAULT_PLC_PROGRAM = PLC_PROGRAM_PRESETS[0].code;
 
 export function createEmptyPlcMemory(
   inputPorts: readonly string[] = PLC_INPUT_PORTS,
-  outputPorts: readonly string[] = PLC_OUTPUT_PORTS,
-  forces: Record<string, ForceValue> = {}
+  outputPorts: readonly string[] = PLC_OUTPUT_PORTS
 ): PlcScanMemory {
   const inputs: Record<string, boolean> = {};
   const outputs: Record<string, boolean> = {};
