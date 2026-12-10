@@ -26,7 +26,7 @@ function tokenize(expression: string): string[] {
     const nextChar = expression[tokenEnd];
     const isSymbolicToken = /^[()&|^!~]$/.test(token);
     const hasLeadingSeparator = leadingWhitespace > 0 || !previousChar || /[\\s(&|^!~)]/.test(previousChar);
-    const hasTrailingSeparator = trailingWhitespace > 0 || !nextChar || /[),&|^!~]/.test(nextChar);
+    const hasTrailingSeparator = trailingWhitespace > 0 || !nextChar || /[(),&|^!~]/.test(nextChar);
     if (!isSymbolicToken && !hasLeadingSeparator) {
       throw new SyntaxError('Missing separator before "' + token + '"');
     }
