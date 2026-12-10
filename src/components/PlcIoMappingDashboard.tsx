@@ -15,9 +15,9 @@ import {
 import { CircuitComponent, SimulationSnapshot } from '../types/circuit';
 import { ForceValue, PLCMemory, PLCProgram } from '../plc/types';
 import {
-  PLC_DI_CHANNELS,
-  PLC_DO_CHANNELS,
   PLC_MARKER_CHANNELS,
+  buildControllerIoBindingsPatch,
+  getPlcControllerIoChannelPools,
   PhysicalIoDevice,
   PhysicalIoDirection,
   PhysicalIoDomain,
@@ -36,6 +36,8 @@ export interface PlcIoMappingDashboardProps {
   forces: Record<string, ForceValue>;
   components?: CircuitComponent[];
   simSnapshot?: SimulationSnapshot | null;
+  /** Physical PLC component ID; omitted for the independent virtual PLC. */
+  controllerId?: string;
   onChangeProgram: (next: PLCProgram) => void;
   onSetForce: (address: string, mode: ForceValue) => void;
   onUpdateComponentProperties?: (
@@ -106,6 +108,7 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
   forces,
   components = [],
   simSnapshot,
+  controllerId,
   onChangeProgram,
   onSetForce,
   onUpdateComponentProperties,
@@ -127,9 +130,23 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [hoveredAddr, setHoveredAddr] = useState<string | null>(null);
 
+  const channelPools = useMemo(
+    () => getPlcControllerIoChannelPools(components, controllerId),
+    [components, controllerId]
+  );
   const devices = useMemo(
-    () => extractPhysicalIoDevices(components, simSnapshot),
-    [components, simSnapshot]
+    () => extractPhysicalIoDevices(components, simSnapshot, controllerId),
+    [components, controllerId, simSnapshot]
+  );
+  const outOfRangeDevices = useMemo(
+    () =>
+      devices.filter((device) => {
+        if (!device.effectiveAddress) return false;
+        const pool =
+          device.direction === 'DI' ? channelPools.inputChannels : channelPools.outputChannels;
+        return !pool.includes(device.effectiveAddress);
+      }),
+    [channelPools, devices]
   );
 
   const addressUsage = useMemo(() => extractProgramAddressUsage(program), [program]);
@@ -203,7 +220,7 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
 
   const visibleDiChannels = useMemo(() => {
     if (filter === 'do' || filter === 'memory') return [];
-    return PLC_DI_CHANNELS.filter((addr) => {
+    return channelPools.inputChannels.filter((addr) => {
       const bound = devicesByAddress[addr] ?? [];
       return matchesQuery([
         addr,
@@ -211,11 +228,11 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
         ...bound.flatMap((b) => [b.compName, b.deviceTag]),
       ]);
     });
-  }, [filter, devicesByAddress, matchesQuery, program.symbolTable]);
+  }, [channelPools.inputChannels, filter, devicesByAddress, matchesQuery, program.symbolTable]);
 
   const visibleDoChannels = useMemo(() => {
     if (filter === 'di' || filter === 'memory') return [];
-    return PLC_DO_CHANNELS.filter((addr) => {
+    return channelPools.outputChannels.filter((addr) => {
       const bound = devicesByAddress[addr] ?? [];
       return matchesQuery([
         addr,
@@ -223,7 +240,7 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
         ...bound.flatMap((b) => [b.compName, b.deviceTag]),
       ]);
     });
-  }, [filter, devicesByAddress, matchesQuery, program.symbolTable]);
+  }, [channelPools.outputChannels, filter, devicesByAddress, matchesQuery, program.symbolTable]);
 
   const timerCounterAddresses = useMemo(() => {
     const timers = new Set<string>(Object.keys(memory.T));
@@ -266,7 +283,22 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
     (dev: PhysicalIoDevice, nextAddr: string) => {
       if (!onUpdateComponentProperties) return;
       const cleanAddr = nextAddr.trim().toUpperCase();
-      onUpdateComponentProperties(dev.compId, { [dev.addressProperty]: cleanAddr });
+      const availableChannels =
+        dev.direction === 'DI' ? channelPools.inputChannels : channelPools.outputChannels;
+      if (cleanAddr && !availableChannels.includes(cleanAddr)) return;
+
+      if (controllerId) {
+        const component = components.find((item) => item.id === dev.compId);
+        if (!component) return;
+        onUpdateComponentProperties(
+          dev.compId,
+          buildControllerIoBindingsPatch(component, controllerId, {
+            [dev.addressProperty]: cleanAddr,
+          })
+        );
+      } else {
+        onUpdateComponentProperties(dev.compId, { [dev.addressProperty]: cleanAddr });
+      }
 
       if (cleanAddr && !program.symbolTable?.[cleanAddr]) {
         const suggested = sanitizePlcTag(dev.deviceTag || dev.compName);
@@ -278,20 +310,23 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
         }
       }
     },
-    [onUpdateComponentProperties, program, onChangeProgram]
+    [channelPools, components, controllerId, onUpdateComponentProperties, program, onChangeProgram]
   );
 
   const handleAutoMap = useCallback(() => {
     if (!onUpdateComponentProperties) return;
     const { compPatches, nextSymbolTable } = buildAutoAssignIoPatches(
       devices,
-      program.symbolTable ?? {}
+      program.symbolTable ?? {},
+      channelPools.inputChannels,
+      channelPools.outputChannels,
+      { controllerId, components }
     );
     for (const [compId, patch] of Object.entries(compPatches)) {
       onUpdateComponentProperties(compId, patch);
     }
     onChangeProgram({ ...program, symbolTable: nextSymbolTable });
-  }, [devices, onUpdateComponentProperties, onChangeProgram, program]);
+  }, [channelPools, components, controllerId, devices, onUpdateComponentProperties, onChangeProgram, program]);
 
   const handleSyncTagsToLadder = useCallback(() => {
     const { nextSymbolTable } = buildSyncTagsToSymbolTable(devices, program.symbolTable ?? {});
@@ -301,25 +336,56 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
   const handleClearExplicitMaps = useCallback(() => {
     if (!onUpdateComponentProperties) return;
     const patchesByComp: Record<string, Record<string, string>> = {};
+    const scopedUpdatesByComp: Record<
+      string,
+      Partial<Record<'plc_input' | 'plc_output' | 'plc_output_b', string>>
+    > = {};
     for (const d of devices) {
       if (!d.explicitAddress) continue;
-      if (!patchesByComp[d.compId]) patchesByComp[d.compId] = {};
-      patchesByComp[d.compId][d.addressProperty] = '';
+      if (controllerId) {
+        scopedUpdatesByComp[d.compId] = {
+          ...(scopedUpdatesByComp[d.compId] ?? {}),
+          [d.addressProperty]: '',
+        };
+      } else {
+        if (!patchesByComp[d.compId]) patchesByComp[d.compId] = {};
+        patchesByComp[d.compId][d.addressProperty] = '';
+      }
     }
-    for (const [compId, patch] of Object.entries(patchesByComp)) {
-      onUpdateComponentProperties(compId, patch);
+    if (controllerId) {
+      for (const [compId, updates] of Object.entries(scopedUpdatesByComp)) {
+        const component = components.find((item) => item.id === compId);
+        if (component) {
+          onUpdateComponentProperties(
+            compId,
+            buildControllerIoBindingsPatch(component, controllerId, updates)
+          );
+        }
+      }
+    } else {
+      for (const [compId, patch] of Object.entries(patchesByComp)) {
+        onUpdateComponentProperties(compId, patch);
+      }
     }
     setLinkingDeviceKey(null);
-  }, [devices, onUpdateComponentProperties]);
+  }, [components, controllerId, devices, onUpdateComponentProperties]);
 
   const mappedExplicitCount = devices.filter((d) => Boolean(d.explicitAddress)).length;
   const effectiveMappedCount = devices.filter((d) => Boolean(d.effectiveAddress)).length;
   const unmappedCount = devices.length - effectiveMappedCount;
   const conflictCount = Object.keys(conflicts).length;
+  const controllerName = controllerId
+    ? components.find((component) => component.id === controllerId)?.name || 'Physical PLC'
+    : 'Virtual PLC';
+  const channelCapacity = channelPools.inputChannels.length;
   const canEditHardware = Boolean(onUpdateComponentProperties);
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden select-none">
+      <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface)] text-[10px] font-mono text-[var(--fs-text-3)] flex items-center justify-between gap-2">
+        <span>Mapping target: <strong className="text-[var(--fs-text-1)]">{controllerName}</strong></span>
+        <span>{channelCapacity} DI / {channelPools.outputChannels.length} DO · {channelPools.controllerType === 'virtual' ? 'Virtual target' : channelPools.controllerType === 'plc_8i8o' ? '8I/8O hardware' : '16I/16O hardware'}</span>
+      </div>
       {/* Compact Single-Row Filter & Batch Actions Bar */}
       <div className="px-4 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
@@ -450,6 +516,13 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
         </div>
       </div>
 
+      {outOfRangeDevices.length > 0 && (
+        <div role="alert" className="px-4 py-2 bg-[var(--fs-err-soft)] border-b border-[var(--fs-err-border)] text-[11px] text-[var(--fs-err-text)] flex items-center gap-2">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          {outOfRangeDevices.length} mapping(s) exceed this controller's I/O capacity. Reassign them to an available channel; out-of-range addresses are not selectable or used for auto-mapping.
+        </div>
+      )}
+
       {/* Interactive Link-Mode Banner or Quick Guidance */}
       {linkingDevice ? (
         <div className="px-4 py-2 bg-[var(--fs-accent-soft)] border-b border-[var(--fs-accent-border)] flex items-center justify-between text-xs shrink-0">
@@ -461,7 +534,9 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
               <span className="font-mono">{linkingDevice.deviceTag || linkingDevice.category}</span>
               {') — Click any '}
               <span className="font-mono font-semibold text-[var(--fs-accent-text)]">
-                {linkingDevice.direction === 'DI' ? 'I0.0–I0.7' : 'Q0.0–Q0.7'}
+                {linkingDevice.direction === 'DI'
+                  ? channelPools.inputChannels[0] + '–' + channelPools.inputChannels[channelPools.inputChannels.length - 1]
+                  : channelPools.outputChannels[0] + '–' + channelPools.outputChannels[channelPools.outputChannels.length - 1]}
               </span>
               {' terminal on the right, or press Esc to cancel.'}
             </span>
@@ -502,8 +577,9 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
             <IoPatchBaySection
               direction="DI"
               title="Digital Inputs · Field Sensors & Switches"
-              rackTitle="DI0 · 8×24V DC Sink"
+              rackTitle={`DI · ${channelPools.inputChannels.length}×24V DC Sink`}
               rackChannels={visibleDiChannels}
+              availableChannels={[...channelPools.inputChannels]}
               devices={visibleDiDevices}
               allDevices={devices}
               devicesByAddress={devicesByAddress}
@@ -561,8 +637,9 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
             <IoPatchBaySection
               direction="DO"
               title="Digital Outputs · Valves, Solenoids & Drives"
-              rackTitle="DO0 · 8×24V DC Source"
+              rackTitle={`DO · ${channelPools.outputChannels.length}×24V DC Source`}
               rackChannels={visibleDoChannels}
+              availableChannels={[...channelPools.outputChannels]}
               devices={visibleDoDevices}
               allDevices={devices}
               devicesByAddress={devicesByAddress}
@@ -626,6 +703,7 @@ interface IoPatchBaySectionProps {
   title: string;
   rackTitle: string;
   rackChannels: string[];
+  availableChannels: string[];
   devices: PhysicalIoDevice[];
   allDevices: PhysicalIoDevice[];
   devicesByAddress: Record<string, PhysicalIoDevice[]>;
@@ -666,6 +744,7 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
   title,
   rackTitle,
   rackChannels,
+  availableChannels,
   devices,
   allDevices,
   devicesByAddress,
@@ -790,7 +869,7 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
     };
   }, [recomputeWires]);
 
-  const pool = direction === 'DI' ? PLC_DI_CHANNELS : PLC_DO_CHANNELS;
+  const pool = availableChannels;
   const accentText = direction === 'DI' ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-warn-text)]';
 
   return (
@@ -1106,12 +1185,14 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                 {rackTitle}
               </span>
               <span className="text-[10.5px] font-mono text-[var(--fs-text-4)] truncate">
-                {direction === 'DI' ? 'I0.0–I0.7' : 'Q0.0–Q0.7'}
+                {availableChannels.length > 0
+                  ? availableChannels[0] + '–' + availableChannels[availableChannels.length - 1]
+                  : 'No I/O channels'}
               </span>
             </div>
 
-            <div className="flex items-center gap-1 shrink-0" title="8-bit channel status bank">
-              {(direction === 'DI' ? PLC_DI_CHANNELS : PLC_DO_CHANNELS).map((ch, bitIdx) => {
+            <div className="flex items-center gap-1 shrink-0" title={availableChannels.length + '-channel status bank'}>
+              {availableChannels.map((ch, bitIdx) => {
                 const high = direction === 'DI' ? Boolean(memory.I[ch]) : Boolean(memory.Q[ch]);
                 return (
                   <div
