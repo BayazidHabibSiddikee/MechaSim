@@ -287,8 +287,9 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(npth?.content).toContain('C3.200');
     expect(npth?.content).toContain('M30');
     expect(topMask?.content).toContain('%ADD');
-    expect(topMask?.content).toContain('Bottom');
+    expect(topMask?.content).toContain('Top Solder Mask');
     expect(bottomMask?.content).toContain('%ADD');
+    expect(bottomMask?.content).toContain('Bottom Solder Mask');
     expect(cpl?.content).toContain('Designator,Component,Package,Mid X (mm),Mid Y (mm),Layer,Rotation');
   });
 });
