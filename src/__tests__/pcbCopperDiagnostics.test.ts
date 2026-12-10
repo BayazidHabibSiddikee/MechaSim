@@ -38,7 +38,7 @@ describe('PCB copper-clearance diagnostics', () => {
     const report = runPcbDrc(layout);
     expect(report.violations.some((item) => item.ruleCode === 'COPPER_CLEARANCE')).toBe(true);
     expect(report.warningCount).toBeGreaterThan(0);
-    // These diagnostics are explicitly advisory until obstacle-aware routing exists.
+    // Keep diagnostics visible in the report; fabrication export has a stricter gate for unresolved clearance warnings.
     expect(report.passed).toBe(true);
     expect(report.errorCount).toBe(0);
   });
