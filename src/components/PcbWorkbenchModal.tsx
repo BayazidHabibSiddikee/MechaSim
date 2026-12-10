@@ -241,11 +241,11 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
   if (format === 'Excellon') {
     const tools = new Map<string, number>();
     let activeTool = '';
-    for (const raw of content.split(/\\r?\\n/)) {
+    for (const raw of content.split(/\r?\n/)) {
       const line = raw.trim();
-      const toolDef = line.match(/^T(\\d+)C([0-9.]+)/i);
+      const toolDef = line.match(/^T(\d+)C([0-9.]+)/i);
       if (toolDef) { tools.set(toolDef[1], Number(toolDef[2])); continue; }
-      const toolSelect = line.match(/^T(\\d+)$/i);
+      const toolSelect = line.match(/^T(\d+)$/i);
       if (toolSelect) { activeTool = toolSelect[1]; continue; }
       const coordinate = line.match(/^X([+-]?[0-9.]+)Y([+-]?[0-9.]+)/i);
       if (!coordinate) continue;
@@ -261,11 +261,11 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
   let x = 0, y = 0;
   let scale = 0.0001;
   let rotation = 0;
-  for (const raw of content.split(/\\r?\\n/)) {
+  for (const raw of content.split(/\r?\n/)) {
     const line = raw.trim();
-    const formatMatch = line.match(/%FSLAX(\\d)(\\d)Y\\d\\d\\*%/);
+    const formatMatch = line.match(/%FSLAX(\d)(\d)Y\d\d\*%/);
     if (formatMatch) scale = Math.pow(10, -Number(formatMatch[2]));
-    const apertureMatch = line.match(/%ADD(\\d+)([CRO]),([0-9.]+)(?:X([0-9.]+))?\\*%/);
+    const apertureMatch = line.match(/%ADD(\d+)([CRO]),([0-9.]+)(?:X([0-9.]+))?\*%/);
     if (apertureMatch) {
       const width = Number(apertureMatch[3]);
       const height = Number(apertureMatch[4] ?? apertureMatch[3]);
@@ -275,11 +275,11 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
       });
       continue;
     }
-    const rotationMatch = line.match(/^%LR(-?[0-9.]+)\\*%$/);
+    const rotationMatch = line.match(/^%LR(-?[0-9.]+)\*%$/);
     if (rotationMatch) { rotation = Number(rotationMatch[1]); continue; }
-    const selectMatch = line.match(/^D(\\d+)\\*$/);
+    const selectMatch = line.match(/^D(\d+)\*$/);
     if (selectMatch && Number(selectMatch[1]) >= 10) { selectedAperture = selectMatch[1]; continue; }
-    const command = line.match(/^X(-?\\d+)Y(-?\\d+)D0?([123])\\*$/);
+    const command = line.match(/^X(-?\d+)Y(-?\d+)D0?([123])\*$/);
     if (!command) continue;
     const nextX = Number(command[1]) * scale, nextY = Number(command[2]) * scale;
     const operation = Number(command[3]);
