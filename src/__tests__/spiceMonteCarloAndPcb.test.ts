@@ -242,6 +242,32 @@ describe('Monte Carlo Statistical Tolerance & Yield Analysis', () => {
   });
 });
 
+function pcbFailedRouteDiagnostics(
+  layout: ReturnType<typeof buildPcbLayoutFromCircuit>,
+  violations: Array<{ ruleCode: string; message: string }>
+) {
+  const failedNames = layout.nets
+    .filter((net) => violations.some((violation) =>
+      violation.ruleCode === 'UNROUTED_NET' && violation.message.includes(`Net ${net.netName} `)
+    ))
+    .map((net) => net.netName);
+  const padById = new Map(layout.footprints.flatMap((fp) => fp.pads).map((pad) => [pad.id, {
+    id: pad.id, xMm: pad.xMm, yMm: pad.yMm, drillMm: pad.drillMm,
+    widthMm: pad.widthMm, heightMm: pad.heightMm, shape: pad.shape,
+    designator: layout.footprints.find((fp) => fp.pads.some((item) => item.id === pad.id))?.designator,
+  }]));
+  return failedNames.map((netName) => {
+    const net = layout.nets.find((item) => item.netName === netName)!;
+    return {
+      netName,
+      pads: net.padIds.map((id) => padById.get(id)),
+      traces: layout.traces.filter((trace) => trace.netName === netName).map((trace) => ({
+        layer: trace.layer, widthMm: trace.widthMm, points: trace.points,
+      })),
+    };
+  });
+}
+
 describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', () => {
   it('places IPC footprints, auto-routes 2-layer copper traces with vias, passes DRC, and exports RS-274X Gerbers', () => {
     const preset =
@@ -262,9 +288,9 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(layersUsed.has('F.Cu') || layersUsed.has('B.Cu')).toBe(true);
 
     const drc = runPcbDrc(layout);
-    expect(drc.routedNetCount, JSON.stringify(drc.violations)).toBe(drc.totalNetCount);
+    expect(drc.routedNetCount, JSON.stringify({ violations: drc.violations, failedRoutes: pcbFailedRouteDiagnostics(layout, drc.violations) })).toBe(drc.totalNetCount);
     expect(drc.totalTraceLengthMm).toBeGreaterThan(0);
-    expect(drc.passed, JSON.stringify(drc)).toBe(true);
+    expect(drc.passed, JSON.stringify({ ...drc, failedRoutes: pcbFailedRouteDiagnostics(layout, drc.violations) })).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
     expect(gerbers.length).toBe(9);
@@ -516,7 +542,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
       excludeFluidComponents: true,
     });
     const report = runPcbDrc(layout);
-    expect(report.passed, JSON.stringify(report.violations)).toBe(true);
+    expect(report.passed, JSON.stringify({ violations: report.violations, failedRoutes: pcbFailedRouteDiagnostics(layout, report.violations) })).toBe(true);
     const rotatedFootprint = layout.footprints[0];
     rotatedFootprint.rotationDeg = 90;
     const expectedSilkX = Math.round((rotatedFootprint.xMm - rotatedFootprint.heightMm / 2) * 10000);
