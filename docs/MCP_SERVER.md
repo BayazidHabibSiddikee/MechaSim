@@ -9,22 +9,22 @@ MechaSim includes a local Model Context Protocol (MCP) server so compatible AI c
 
 From the repository root:
 
-\`\`\`bash
+```bash
 npm ci
 npm run mcp
-\`\`\`
+```
 
-The server uses **stdio**. It is intended to be started and supervised by an MCP client; a terminal running \`npm run mcp\` will wait for JSON-RPC messages on standard input. Do not pipe ordinary text into that process.
+The server uses **stdio**. It is intended to be started and supervised by an MCP client; a terminal running `npm run mcp` will wait for JSON-RPC messages on standard input. Do not pipe ordinary text into that process.
 
-The first run may download the temporary \`tsx\` runner through \`npx\`. No additional project dependency is written to \`package.json\` or \`package-lock.json\`.
+The first run may download the temporary `tsx` runner through `npx`. No additional project dependency is written to `package.json` or `package-lock.json`.
 
 ## Connect an MCP client
 
-### Claude Desktop or Cursor-style \`mcpServers\` configuration
+### Claude Desktop or Cursor-style `mcpServers` configuration
 
 Replace the example path with the absolute path to your local MechaSim clone:
 
-\`\`\`json
+```json
 {
   "mcpServers": {
     "mechasim": {
@@ -37,15 +37,15 @@ Replace the example path with the absolute path to your local MechaSim clone:
     }
   }
 }
-\`\`\`
+```
 
 Restart the client after saving its configuration. The client starts one local MechaSim process and communicates with it over stdin/stdout.
 
 ### Visual Studio Code
 
-In the workspace's \`.vscode/mcp.json\`:
+In the workspace's `.vscode/mcp.json`:
 
-\`\`\`json
+```json
 {
   "servers": {
     "mechasim": {
@@ -54,12 +54,12 @@ In the workspace's \`.vscode/mcp.json\`:
       "args": [
         "--yes",
         "tsx",
-        "\${workspaceFolder}/src/mcp/server.ts"
+        "${workspaceFolder}/src/mcp/server.ts"
       ]
     }
   }
 }
-\`\`\`
+```
 
 Use the MCP server management UI in VS Code to start or enable the MechaSim server.
 
@@ -67,12 +67,12 @@ Use the MCP server management UI in VS Code to start or enable the MechaSim serv
 
 | Tool | Purpose |
 | --- | --- |
-| \`get_mechasim_info\` | Returns the server identity, catalog domains, component counts, tool list, and current limitations. |
-| \`list_components\` | Searches the component catalog by category, domain, or name/type. Supports \`limit\` (1–100) and \`offset\` pagination. |
-| \`validate_circuit\` | Validates a circuit JSON object against MechaSim's strict component, connection, and port schema. |
-| \`run_simulation\` | Runs the headless multi-domain FluidSim engine and returns final component/connection states. |
-| \`run_erc_and_coverage\` | Runs schematic electrical rule checks and model-fidelity coverage analysis. |
-| \`run_validation_suite\` | Runs the built-in Validation Lab reference benchmark suite. |
+| `get_mechasim_info` | Returns the server identity, catalog domains, component counts, tool list, and current limitations. |
+| `list_components` | Searches the component catalog by category, domain, or name/type. Supports `limit` (1–100) and `offset` pagination. |
+| `validate_circuit` | Validates a circuit JSON object against MechaSim's strict component, connection, and port schema. |
+| `run_simulation` | Runs the headless multi-domain FluidSim engine and returns final component/connection states. |
+| `run_erc_and_coverage` | Runs schematic electrical rule checks and model-fidelity coverage analysis. |
+| `run_validation_suite` | Runs the built-in Validation Lab reference benchmark suite. |
 
 ### Simulation and validation limits
 
@@ -87,12 +87,12 @@ The ERC tool checks the schematic's electrical rules and model coverage. It is *
 
 ## Example workflow for an AI assistant
 
-1. Call \`get_mechasim_info\` to inspect the available domains and tool limits.
-2. Call \`list_components\` to discover valid component type IDs and port labels.
+1. Call `get_mechasim_info` to inspect the available domains and tool limits.
+2. Call `list_components` to discover valid component type IDs and port labels.
 3. Construct circuit JSON using those catalog definitions.
-4. Call \`validate_circuit\` and repair every schema error before simulation.
-5. Call \`run_erc_and_coverage\` to inspect electrical conflicts and unsupported/approximate models.
-6. Call \`run_simulation\` and explain the returned telemetry with its model limitations.
+4. Call `validate_circuit` and repair every schema error before simulation.
+5. Call `run_erc_and_coverage` to inspect electrical conflicts and unsupported/approximate models.
+6. Call `run_simulation` and explain the returned telemetry with its model limitations.
 
 ## Security and transport boundary
 
