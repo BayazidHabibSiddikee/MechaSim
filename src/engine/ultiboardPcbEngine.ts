@@ -827,7 +827,6 @@ export function buildPcbLayoutFromCircuit(
   // SMD pads are top-layer only; through-hole endpoint pairs may use either copper layer.
   const traces: PcbTraceSegment[] = [];
   const vias: PcbVia[] = [];
-  let traceCounter = 1;
   const allPads = footprints.flatMap((footprint) => footprint.pads);
 
   // Route the longest and widest connections first. This reserves open channels
