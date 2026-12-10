@@ -500,7 +500,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
     if (ovalPad) {
       expect(topCopper.content).toContain(`O,${ovalPad.widthMm.toFixed(3)}X${ovalPad.heightMm.toFixed(3)}*%`);
     }
-    const actualTools = [...drill.content.matchAll(/^T\\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
+    const actualTools = [...drill.content.matchAll(/^T\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
     const expectedTools = [...new Set([
       ...pads.filter((pad) => pad.drillMm > 0).map((pad) => pad.drillMm),
       ...layout.vias.map((via) => via.drillDiaMm),
