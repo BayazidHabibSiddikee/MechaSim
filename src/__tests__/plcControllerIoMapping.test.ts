@@ -307,10 +307,10 @@ describe('controller-scoped PLC I/O mapping', () => {
       'plc-a': { plc_output: 'Q0.0' },
     });
     const recovered = engine.step(components, []);
-    expect(recovered.componentStates['plc-a']?.plcErrors?.some((error) =>
+    expect((recovered.componentStates['plc-a']?.plcErrors ?? []).some((error) =>
       error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
     )).toBe(false);
-    expect(recovered.componentStates['plc-b']?.plcErrors?.some((error) =>
+    expect((recovered.componentStates['plc-b']?.plcErrors ?? []).some((error) =>
       error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
     )).toBe(false);
     expect(recovered.componentStates['run-lamp']?.actuated).toBe(true);
