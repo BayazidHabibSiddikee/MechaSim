@@ -36,6 +36,7 @@ import {
 import type { McuCycleInstanceSnapshot, McuPatchMode } from './mcuCycleSimulator';
 import { getComponentFaultMode } from './faultSimulation';
 import { HardwareRealismConfig, resolveComponentEfficiency } from './efficiencySystem';
+import { mergeLogicalPlcInputs, resolveEffectivePlcInputs } from '../plc/ioMapping';
 import {
   extractPvInverterConfigFromCircuit,
   simulatePvInverter,
@@ -3230,10 +3231,44 @@ export function solveElectricalAndDigital(
         const v24 = netV.get(uf.find(`${c.id}::24V`)) ?? 0;
         const v0 = netV.get(uf.find(`${c.id}::0V`)) ?? 0;
         const powered = v24Wired ? v24 - v0 >= 15 : c.properties.auto_power !== false;
-        const inputVoltages: Record<string, number> = {};
+        const wiredInputVoltages: Record<string, number> = {};
         for (const p of inPorts) {
-          inputVoltages[p] = netV.get(uf.find(`${c.id}::${p}`)) ?? 0;
+          wiredInputVoltages[p] = netV.get(uf.find(`${c.id}::${p}`)) ?? 0;
         }
+
+        // The physical terminal wins whenever it is wired, even when its current
+        // voltage is 0V. Logical field-device bindings are used only for open
+        // hardware inputs, so the same channel is never driven twice.
+        const mappedComponentStates: Record<string, ComponentSimState> = { ...states };
+        for (const [sensorId, sensorEval] of sensorEvalMap) {
+          const sensorState = mappedComponentStates[sensorId];
+          if (!sensorState) continue;
+          mappedComponentStates[sensorId] = {
+            ...sensorState,
+            actuated: sensorEval.outputActive,
+            energized: sensorEval.outputActive,
+            open: sensorEval.detected,
+          };
+        }
+        const logicalInputVoltages = resolveEffectivePlcInputs(
+          components,
+          {
+            time: simTimeSec,
+            componentStates: mappedComponentStates,
+            connectionStates: {},
+          },
+          c.id,
+          inPorts
+        );
+        const wiredInputChannels = new Set(
+          inPorts.filter((port) => wiredPorts.has(`${c.id}::${port}`))
+        );
+        const inputVoltages = mergeLogicalPlcInputs(
+          wiredInputVoltages,
+          logicalInputVoltages,
+          wiredInputChannels
+        );
+
         const prevMem: PlcScanMemory | undefined = st.plcInputs
           ? {
               inputs: st.plcInputs,
