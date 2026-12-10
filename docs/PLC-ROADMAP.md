@@ -88,7 +88,14 @@ Still required:
 - Clear or segment history predictably on reset, power loss, and controller switching.
 - Add regression tests for committed vs intermediate passes, bounded history, reset, multi-PLC isolation, and error samples.
 
-### 4. Cross-workstream integration and release gate
+### 4. PLC integration validation
+
+**Branch:** `feat/phase-6-plc-integration-validation`  
+**Status:** Blocked until the three implementation workstreams are integrated.
+
+The validation branch owns multi-PLC end-to-end tests and the final Phase 6 acceptance gate. It must verify independent programs, mappings, force tables, timing histories, hardware address limits, wired-terminal precedence, and safe STOP/RESET/24V-loss behavior. See `docs/plc/INTEGRATION-VALIDATION.md` on that branch.
+
+### 5. Cross-workstream integration and PLC release gate
 
 After the three branches are integrated:
 
@@ -108,4 +115,4 @@ After the three branches are integrated:
 
 ## Work tracking
 
-Use [PLC branch plan](PLC-BRANCH-PLAN.md) for branch ownership, dependencies, and merge order. Update this roadmap whenever a workstream changes status; do not mark a task complete based only on code being committed—require tests and CI evidence.
+Use [PLC branch plan](PLC-BRANCH-PLAN.md) for Phase 6 ownership, dependencies, and merge order, and [general workstream plan](WORKSTREAM-BRANCH-PLAN.md) for Phases 5–7. Update this roadmap whenever a workstream changes status; do not mark a task complete based only on code being committed—require tests and CI evidence.
