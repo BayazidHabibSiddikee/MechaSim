@@ -442,6 +442,47 @@ describe('KiCad Electrical Rule Check', () => {
   });
 });
 
+describe('Obstacle-aware autorouting integration', () => {
+  it('keeps two deliberately crossing nets electrically separate on a crowded two-footprint layout', () => {
+    const components: CircuitComponent[] = [
+      { id: 'ra', type: 'resistor', name: 'R-A', x: 0, y: 0, width: 48, height: 32, rotation: 0, properties: {} },
+      { id: 'rb', type: 'resistor', name: 'R-B', x: 100, y: 0, width: 48, height: 32, rotation: 0, properties: {} },
+    ];
+    const connections: CircuitConnection[] = [
+      { id: 'cross-a', from_component: 'ra', from_port: 'p1', to_component: 'rb', to_port: 'p2', points: [] },
+      { id: 'cross-b', from_component: 'ra', from_port: 'p2', to_component: 'rb', to_port: 'p1', points: [] },
+    ];
+    const layout = buildPcbLayoutFromCircuit(components, connections, {
+      ...createDefaultPcbBoardConfig('Crossing_Nets_Autorouter'),
+      widthMm: 120,
+      heightMm: 85,
+      clearanceMinMm: 0.25,
+      signalTraceWidthMm: 0.35,
+      routingAngleMode: '45deg',
+    });
+
+    expect(layout.nets).toHaveLength(2);
+    expect(layout.traces).toHaveLength(2);
+    expect(new Set(layout.traces.map((trace) => trace.netName)).size).toBe(2);
+
+    // Both connections request opposite diagonal pad pairings. The first route
+    // occupies the direct corridor; the second must take a measurable detour.
+    const routeLengths = layout.traces.map((trace) =>
+      trace.points.slice(1).reduce((sum, point, index) =>
+        sum + Math.hypot(point.xMm - trace.points[index].xMm, point.yMm - trace.points[index].yMm), 0)
+    );
+    expect(routeLengths[1]).toBeGreaterThan(routeLengths[0] + 2);
+
+    for (const trace of layout.traces) {
+      expect(trace.points.length).toBeGreaterThanOrEqual(2);
+      expect(trace.points.every((point) =>
+        point.xMm >= 0 && point.yMm >= 0 &&
+        point.xMm <= layout.config.widthMm && point.yMm <= layout.config.heightMm
+      )).toBe(true);
+    }
+  });
+});
+
 describe('PCB Gerber dynamic trace apertures', () => {
   it('declares and selects an aperture for every unique generated trace width', () => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
