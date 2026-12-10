@@ -314,6 +314,30 @@ describe('PLC lifecycle and hardware regression', () => {
     expect(plc.scan(program, { 'I0.0': 24 }, 10, true)['Q0.0']).toBe(0);
   });
 
+  it('rejects force-table addresses outside the selected hardware and marker image', () => {
+    const plc = new PLCEngine(8, 8);
+
+    plc.setForce('I1.0', 'FORCE_1');
+    plc.setForce('Q1.0', 'FORCE_1');
+    plc.setForce('M2.0', 'FORCE_1');
+    plc.setForce('M8', 'FORCE_1');
+    plc.setForce('NOT_AN_ADDRESS', 'FORCE_1');
+
+    // Valid marker aliases and bit addresses remain forceable.
+    plc.setForce('M0', 'FORCE_1');
+    plc.setForce('M1.7', 'FORCE_1');
+
+    plc.start();
+    plc.scan({ rungs: [] }, { 'I1.0': 24 }, 10);
+
+    expect(plc.forces).toEqual({
+      M0: 'FORCE_1',
+      'M1.7': 'FORCE_1',
+    });
+    expect(plc.memory.M).not.toHaveProperty('M2.0');
+    expect(plc.memory.M).not.toHaveProperty('M8');
+  });
+
   it('drives the upper bank correctly on a 16I/16O controller', () => {
     const plc = new PLCEngine(16, 16);
     plc.start();
