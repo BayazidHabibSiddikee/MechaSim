@@ -220,7 +220,7 @@ describe('controller-scoped PLC I/O mapping', () => {
 
   it('runs mapped input and output devices through a physical PLC scan without wires', () => {
     const plc = component('plc-a', 'plc_8i8o', {
-      program: 'Q0.0 = I0.0\\nQ0.1 = I0.0',
+      program: 'Q0.0 = I0.0\nQ0.1 = I0.0',
       auto_power: true,
     });
     const startSwitch = component('start-switch', 'switch_toggle', {
