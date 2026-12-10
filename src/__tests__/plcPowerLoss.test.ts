@@ -8,7 +8,7 @@ describe('PLC power-loss safety', () => {
       'TON(T1, I0.1, 1.0)',
       'CTU(C1, I0.2, 2)',
       'Q0.0 = M0.0',
-    ].join('\\n');
+    ].join('\n');
 
     const running = executePlcScanCycle(
       program,
