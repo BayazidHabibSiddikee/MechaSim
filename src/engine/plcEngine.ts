@@ -388,12 +388,18 @@ export function executePlcScanCycle(
     if (!(p in mem.outputs)) mem.outputs[p] = false;
   }
 
-  // If PLC 24V power is absent, all outputs drop safely to 0V
+  // A loss of the PLC's 24V supply is a cold power-down, not a paused scan.
+  // This engine has no retentive-memory configuration, so clear all volatile
+  // process state as well as the physical I/O image. Otherwise a latched marker,
+  // active timer, or completed counter could re-energize an output on power-up.
   if (!powered) {
-    for (const p of inputPorts) mem.inputs[p] = false;
-    for (const p of outputPorts) mem.outputs[p] = false;
-    return mem;
+    const safeMemory = createEmptyPlcMemory(inputPorts, outputPorts);
+    safeMemory.scanCount = mem.scanCount;
+    return safeMemory;
   }
+
+  // Reject invalid elapsed time and never allow timers to run backwards.
+  const elapsedSeconds = Number.isFinite(dt) ? Math.max(0, dt) : 0;
 
   // Step 1: Sample physical input ports (>15V = 1, <5V = 0)
   for (const port of inputPorts) {
@@ -441,7 +447,7 @@ export function executePlcScanCycle(
       cur.preset = preset;
       if (advanceTimers) {
         if (enable) {
-          cur.acc = Math.min(preset, Number((cur.acc + dt).toFixed(4)));
+          cur.acc = Math.min(preset, Number((cur.acc + elapsedSeconds).toFixed(4)));
         } else {
           cur.acc = 0;
         }
