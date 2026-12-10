@@ -3305,8 +3305,14 @@ export function solveElectricalAndDigital(
           powered,
           pass === 3 && dt > 0,
           inPorts,
-          outPorts
+          outPorts,
+          st.plcForces ?? {}
         );
+        // Forces are volatile simulation state: a cold power loss or rejected
+        // program clears them so restoration cannot unexpectedly re-energize IO.
+        if (!powered || (nextMem.errors?.length ?? 0) > 0) {
+          st.plcForces = undefined;
+        }
         st.plcInputs = nextMem.inputs;
         st.plcOutputs = nextMem.outputs;
         st.plcMarkers = nextMem.markers;

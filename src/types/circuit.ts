@@ -181,6 +181,8 @@ export interface ComponentSimState {
   plcTimers?: Record<string, { acc: number; done: boolean; preset: number }>;
   plcCounters?: Record<string, { acc: number; done: boolean; preset: number; prevClk: boolean }>;
   plcEdges?: Record<string, boolean>;
+  /** Simulation-only force overrides scoped to this physical PLC component. */
+  plcForces?: Record<string, 'AUTO' | 'FORCE_1' | 'FORCE_0'>;
   plcScanCount?: number;
   plcErrors?: string[];
   /** LED normalized luminous intensity percentage 0..100 */

@@ -1,3 +1,4 @@
+import type { ForceValue } from '../plc/types';
 import { PLCEngine } from '../plc/PLCEngine';
 import { evaluatePlcBooleanExpr as sharedEvaluatePlcBooleanExpr } from '../plc/booleanExpression';
 import { compilePlcTextProgram } from '../plc/structuredTextCompiler';
@@ -295,7 +296,8 @@ export function executePlcScanCycle(
   powered = true,
   advanceTimers = true,
   inputPorts: readonly string[] = PLC_INPUT_PORTS,
-  outputPorts: readonly string[] = PLC_OUTPUT_PORTS
+  outputPorts: readonly string[] = PLC_OUTPUT_PORTS,
+  forces: Record<string, ForceValue> = {}
 ): PlcScanMemory {
   const previous = prevMemory
     ? {
@@ -349,6 +351,10 @@ export function executePlcScanCycle(
     })
   );
   runtime.memory.edges = { ...(previous.edges ?? {}) };
+  // Each physical PLC receives only its own component-scoped simulation force table.
+  for (const [address, mode] of Object.entries(forces)) {
+    runtime.setForce(address, mode);
+  }
   runtime.lastTelemetry = {
     scanCount: previous.scanCount,
     lastScanMs: 0,

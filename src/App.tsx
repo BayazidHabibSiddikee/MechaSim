@@ -703,6 +703,15 @@ Ohm's Law:
         }
       }
 
+      // Forces are scoped to the selected physical PLC. Clear them when
+      // leaving that target so a hidden override cannot remain armed.
+      if (
+        targetId !== activePlcTargetId &&
+        activePlcTargetId !== VIRTUAL_PLC_TARGET_ID
+      ) {
+        sim.clearPlcForces(activePlcTargetId);
+      }
+
       // Only the virtual controller can have a live workspace scan or latched
       // outputs to clear. Physical-to-physical selection must not inject a
       // virtual zero-output image into the schematic plant.
@@ -744,7 +753,7 @@ Ohm's Law:
         setStatusMsg(`Bound PLC workspace to schematic device: ${target.name}`);
       }
     },
-    [activePlcTargetId, components, plc, virtualPlcProgram]
+    [activePlcTargetId, components, plc, sim.clearPlcForces, virtualPlcProgram]
   );
 
   // Keep the ladder workspace synchronized if a physical PLC program is edited
@@ -3137,7 +3146,11 @@ Ohm's Law:
               memory={plcWorkspaceMemory}
               telemetry={plcWorkspaceTelemetry}
               warnings={plc.warnings}
-              forces={isSchematicPlcTarget ? {} : plc.forces}
+              forces={
+                isSchematicPlcTarget
+                  ? (sim.physicalPlcForces[activePlcTargetId] ?? activeSchematicPlcState?.plcForces ?? {})
+                  : plc.forces
+              }
               plcRunning={isSchematicPlcTarget ? sim.simRunning : plc.plcRunning}
               plcTargets={schematicPlcTargets}
               activePlcTargetId={activePlcTargetId}
@@ -3158,9 +3171,16 @@ Ohm's Law:
               onSingleScan={isSchematicPlcTarget ? sim.stepSim : plc.singleScan}
               onResetPlc={handleTopBarReset}
               onSetForce={
-                isSchematicPlcTarget
-                  ? () => setStatusMsg('Force overrides are currently available on the virtual PLC only')
+                activeSchematicPlc
+                  ? (address, mode) => sim.setPlcForce(activeSchematicPlc.id, address, mode)
                   : plc.setForce
+              }
+              onClearForces={
+                activeSchematicPlc
+                  ? () => sim.clearPlcForces(activeSchematicPlc.id)
+                  : () => {
+                      Object.keys(plc.forces).forEach((address) => plc.setForce(address, 'AUTO'));
+                    }
               }
               onLoadTemplate={handleLoadPlcTemplate}
               onSetTimingRecording={plc.setTimingRecording}

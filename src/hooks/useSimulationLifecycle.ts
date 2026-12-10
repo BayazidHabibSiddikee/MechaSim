@@ -2,6 +2,7 @@ import { RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import {
   CircuitComponent,
   CircuitConnection,
+  ComponentSimState,
   ScopeProbeMarker,
   SimMode,
   SimulationSnapshot,
@@ -17,7 +18,7 @@ import {
   LIMIT_SWITCH_TYPES,
 } from '../symbols/catalog';
 import { DisplacementStepPoint, TelemetryPoint } from '../components/TelemetryGraph';
-import { PLCMemory } from '../plc/types';
+import { ForceValue, PLCMemory } from '../plc/types';
 import { soundFX } from '../utils/sound';
 import { pushStepFrames, ScopeRingBuffer, ScopeSampleFrame } from '../engine/scopeStream';
 import { useMcuParallelSimulator } from './useMcuParallelSimulator';
@@ -118,6 +119,46 @@ export interface UseSimulationLifecycleArgs {
   onStatus: (msg: string) => void;
 }
 
+
+/** Applies a volatile force override to one physical PLC's simulation state. */
+export function updatePhysicalPlcForceState(
+  states: Record<string, ComponentSimState>,
+  component: CircuitComponent,
+  address: string,
+  mode: ForceValue
+): Record<string, ForceValue> {
+  if (component.type !== 'plc_8i8o' && component.type !== 'plc_16i16o') return {};
+  const normalized = address.trim().toUpperCase();
+  const channelCount = component.type === 'plc_16i16o' ? 16 : 8;
+  const ioAddress = /^([IQ])(\d+)\.(\d+)$/.exec(normalized);
+  const validIo = Boolean(
+    ioAddress &&
+      Number(ioAddress[2]) * 8 + Number(ioAddress[3]) < channelCount &&
+      Number(ioAddress[3]) >= 0 && Number(ioAddress[3]) < 8
+  );
+  const validMarker = /^M[01]\.[0-7]$/.test(normalized);
+  if (!validIo && !validMarker) return states[component.id]?.plcForces ?? {};
+
+  let state = states[component.id];
+  if (!state) {
+    state = { portPressures: {}, portVoltages: {}, portLogic: {} };
+    states[component.id] = state;
+  }
+  const next: Record<string, ForceValue> = { ...(state.plcForces ?? {}) };
+  if (mode === 'AUTO') delete next[normalized];
+  else next[normalized] = mode;
+  state.plcForces = Object.keys(next).length > 0 ? next : undefined;
+  return next;
+}
+
+/** Clear only the selected physical PLC's volatile force table. */
+export function clearPhysicalPlcForceState(
+  states: Record<string, ComponentSimState>,
+  componentId: string
+): void {
+  if (states[componentId]) states[componentId].plcForces = undefined;
+}
+
 /**
  * Manages the full simulation engine lifecycle:
  * - Deterministic requestAnimationFrame fixed-timestep accumulator (0.5x–4x)
@@ -139,6 +180,7 @@ export function useSimulationLifecycle({
   const [simRunning, setSimRunning] = useState(false);
   const [simSpeed, setSimSpeed] = useState<number>(1);
   const [simSnapshot, setSimSnapshot] = useState<SimulationSnapshot | null>(null);
+  const [physicalPlcForces, setPhysicalPlcForces] = useState<Record<string, Record<string, ForceValue>>>({});
   const [telemetryHistory, setTelemetryHistory] = useState<Record<string, TelemetryPoint[]>>({});
   const [displacementHistory, setDisplacementHistory] = useState<DisplacementStepPoint[]>([]);
 
@@ -339,6 +381,108 @@ export function useSimulationLifecycle({
     };
   }, [simRunning, simSpeed, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
+
+  const setPlcForce = useCallback(
+    (componentId: string, address: string, mode: ForceValue) => {
+      const component = compsRef.current.find((candidate) => candidate.id === componentId);
+      if (!component) return;
+      const nextForces = updatePhysicalPlcForceState(
+        engineRef.current.states,
+        component,
+        address,
+        mode
+      );
+      setPhysicalPlcForces((prev) => {
+        const next = { ...prev };
+        if (Object.keys(nextForces).length > 0) next[componentId] = { ...nextForces };
+        else delete next[componentId];
+        return next;
+      });
+      setSimSnapshot((prev) => {
+        const previousState = prev?.componentStates[componentId];
+        if (!prev || !previousState) return prev;
+        return {
+          ...prev,
+          componentStates: {
+            ...prev.componentStates,
+            [componentId]: {
+              ...previousState,
+              plcForces: Object.keys(nextForces).length > 0 ? { ...nextForces } : undefined,
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const clearPlcForces = useCallback((componentId: string) => {
+    clearPhysicalPlcForceState(engineRef.current.states, componentId);
+    setPhysicalPlcForces((prev) => {
+      if (!prev[componentId]) return prev;
+      const next = { ...prev };
+      delete next[componentId];
+      return next;
+    });
+    setSimSnapshot((prev) => {
+      const previousState = prev?.componentStates[componentId];
+      if (!prev || !previousState || !previousState.plcForces) return prev;
+      return {
+        ...prev,
+        componentStates: {
+          ...prev.componentStates,
+          [componentId]: { ...previousState, plcForces: undefined },
+        },
+      };
+    });
+  }, []);
+
+  // Drop runtime state for deleted components so deleted PLC overrides cannot linger.
+  // Mirror power-loss / rejected-scan clears from the authoritative engine snapshot.
+  useEffect(() => {
+    if (!simSnapshot) return;
+    setPhysicalPlcForces((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const component of compsRef.current) {
+        if (component.type !== 'plc_8i8o' && component.type !== 'plc_16i16o') continue;
+        const forces = simSnapshot.componentStates[component.id]?.plcForces;
+        if (forces && Object.keys(forces).length > 0) {
+          const current = next[component.id];
+          const same = current &&
+            Object.keys(current).length === Object.keys(forces).length &&
+            Object.entries(forces).every(([address, mode]) => current[address] === mode);
+          if (!same) {
+            next[component.id] = { ...forces };
+            changed = true;
+          }
+        } else if (next[component.id]) {
+          delete next[component.id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [simSnapshot]);
+
+  useEffect(() => {
+    const liveIds = new Set(components.map((component) => component.id));
+    for (const id of Object.keys(engineRef.current.states)) {
+      if (!liveIds.has(id)) delete engineRef.current.states[id];
+    }
+    setPhysicalPlcForces((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const id of Object.keys(next)) {
+        if (!liveIds.has(id)) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [components]);
+
   const masterResetLights = useCallback(
     (announce = false) => {
       engineRef.current.masterResetLights(compsRef.current);
@@ -447,6 +591,7 @@ export function useSimulationLifecycle({
       notifyScopeSubscribers();
       lastSampleTimeRef.current = -1;
       setSimSnapshot(null);
+      setPhysicalPlcForces({});
       setTelemetryHistory({});
       setDisplacementHistory([]);
       if (!silent) onStatus('Simulation reset — all lights set to OFF');
@@ -542,12 +687,15 @@ export function useSimulationLifecycle({
     simSpeed,
     setSimSpeed,
     simSnapshot,
+    physicalPlcForces,
     telemetryHistory,
     displacementHistory,
     toggleSim,
     stepSim,
     stepIfActive,
     resetSim,
+    setPlcForce,
+    clearPlcForces,
     masterResetLights,
     clearTelemetry,
     getScopeFrames,
