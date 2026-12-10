@@ -17,6 +17,7 @@ type RouterInput = {
   pads: Pad[];
   traces: Trace[];
   vias: Via[];
+  keepouts?: Array<Point & { radiusMm: number }>;
 };
 type Cell = { x: number; y: number; g: number; f: number; parent: number; direction: number };
 
@@ -88,6 +89,9 @@ function pointBlocked(p: Point, input: RouterInput, cellInflation: number): bool
     if (via.netName === input.netName) continue;
     if (Math.hypot(p.xMm - via.xMm, p.yMm - via.yMm) <= via.outerDiaMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + cellInflation) return true;
   }
+  for (const keepout of input.keepouts ?? []) {
+    if (Math.hypot(p.xMm - keepout.xMm, p.yMm - keepout.yMm) <= keepout.radiusMm + input.clearanceMm + input.traceWidthMm / 2 + cellInflation) return true;
+  }
   return false;
 }
 
@@ -157,6 +161,12 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
     const radius = via.outerDiaMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + inflation;
     markBounds(via.xMm - radius, via.yMm - radius, via.xMm + radius, via.yMm + radius,
       (point) => Math.hypot(point.xMm - via.xMm, point.yMm - via.yMm) <= radius
+    );
+  }
+  for (const keepout of input.keepouts ?? []) {
+    const radius = keepout.radiusMm + input.clearanceMm + input.traceWidthMm / 2 + inflation;
+    markBounds(keepout.xMm - radius, keepout.yMm - radius, keepout.xMm + radius, keepout.yMm + radius,
+      (point) => Math.hypot(point.xMm - keepout.xMm, point.yMm - keepout.yMm) <= radius
     );
   }
   const isBlockedCell = (x: number, y: number): boolean =>
