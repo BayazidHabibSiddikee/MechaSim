@@ -201,6 +201,176 @@ describe('shared PLC compiler and runtime', () => {
 });
 
 
+describe('PLC timer and counter boundary semantics', () => {
+  it('TON completes exactly at its preset, resets immediately on loss of power, and starts a fresh interval', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'ton-boundary',
+        root: { id: 'ton', kind: 'TON', address: 'T1', presetMs: 100 },
+      }],
+    };
+
+    plc.scan(program, { 'I0.0': 24 }, 99);
+    // The rung is unconditional, so TON receives power for this scan.
+    expect(plc.memory.T.T1.elapsedMs).toBe(99);
+    expect(plc.memory.T.T1.q).toBe(false);
+
+    plc.scan(program, {}, 1);
+    expect(plc.memory.T.T1.elapsedMs).toBe(100);
+    expect(plc.memory.T.T1.q).toBe(true);
+
+    const unpowered: PLCProgram = {
+      rungs: [{
+        id: 'ton-boundary',
+        root: { id: 'ton', kind: 'TON', address: 'T1', presetMs: 100 },
+        condition: 'I0.0',
+      }],
+    };
+    plc.scan(unpowered, { 'I0.0': 0 }, 10);
+    expect(plc.memory.T.T1.elapsedMs).toBe(0);
+    expect(plc.memory.T.T1.q).toBe(false);
+
+    plc.scan(unpowered, { 'I0.0': 24 }, 40);
+    expect(plc.memory.T.T1.elapsedMs).toBe(40);
+    expect(plc.memory.T.T1.q).toBe(false);
+  });
+
+  it('TON enforces its minimum preset and bounds invalid or excessive scan deltas', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'ton-minimum',
+        root: { id: 'ton', kind: 'TON', address: 'T1', presetMs: 0 },
+      }],
+    };
+
+    plc.scan(program, {}, Number.NaN);
+    expect(plc.memory.T.T1.presetMs).toBe(10);
+    expect(plc.memory.T.T1.elapsedMs).toBe(0);
+    expect(plc.memory.T.T1.q).toBe(false);
+
+    plc.scan(program, {}, 5000);
+    expect(plc.memory.T.T1.elapsedMs).toBe(10);
+    expect(plc.memory.T.T1.q).toBe(true);
+  });
+
+  it('TOF holds its output for the exact off-delay interval and resets the interval on re-energization', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'tof-boundary',
+        condition: 'I0.0',
+        root: { id: 'tof', kind: 'TOF', address: 'T1', presetMs: 100 },
+      }],
+    };
+
+    plc.scan(program, { 'I0.0': 24 }, 10);
+    expect(plc.memory.T.T1.q).toBe(true);
+    expect(plc.memory.T.T1.elapsedMs).toBe(0);
+
+    plc.scan(program, { 'I0.0': 0 }, 99);
+    expect(plc.memory.T.T1.q).toBe(true);
+    expect(plc.memory.T.T1.elapsedMs).toBe(99);
+
+    plc.scan(program, { 'I0.0': 0 }, 1);
+    expect(plc.memory.T.T1.q).toBe(false);
+    expect(plc.memory.T.T1.elapsedMs).toBe(100);
+
+    plc.scan(program, { 'I0.0': 24 }, 10);
+    expect(plc.memory.T.T1.q).toBe(true);
+    expect(plc.memory.T.T1.elapsedMs).toBe(0);
+
+    plc.scan(program, { 'I0.0': 0 }, 40);
+    expect(plc.memory.T.T1.q).toBe(true);
+    expect(plc.memory.T.T1.elapsedMs).toBe(40);
+  });
+
+  it('CTU counts one rising edge per activation and requires a low scan before counting again', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'ctu-edge-count',
+        condition: 'I0.0',
+        root: { id: 'ctu', kind: 'CTU', address: 'C1', preset: 2 },
+      }],
+    };
+
+    plc.scan(program, { 'I0.0': 24 }, 10);
+    expect(plc.memory.C.C1.count).toBe(1);
+    expect(plc.memory.C.C1.q).toBe(false);
+
+    plc.scan(program, { 'I0.0': 24 }, 10);
+    plc.scan(program, { 'I0.0': 24 }, 10);
+    expect(plc.memory.C.C1.count).toBe(1);
+
+    plc.scan(program, { 'I0.0': 0 }, 10);
+    plc.scan(program, { 'I0.0': 24 }, 10);
+    expect(plc.memory.C.C1.count).toBe(2);
+    expect(plc.memory.C.C1.q).toBe(true);
+  });
+
+  it('CTU reset has priority over a simultaneous count edge and a later edge can count again', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'ctu-reset-priority',
+        condition: 'I0.0',
+        root: {
+          id: 'ctu',
+          kind: 'CTU',
+          address: 'C1',
+          preset: 2,
+          resetExpression: 'I0.1',
+        },
+      }],
+    };
+
+    plc.scan(program, { 'I0.0': 24, 'I0.1': 0 }, 10);
+    expect(plc.memory.C.C1.count).toBe(1);
+
+    plc.scan(program, { 'I0.0': 0, 'I0.1': 24 }, 10);
+    expect(plc.memory.C.C1.count).toBe(0);
+    expect(plc.memory.C.C1.q).toBe(false);
+
+    plc.scan(program, { 'I0.0': 24, 'I0.1': 0 }, 10);
+    expect(plc.memory.C.C1.count).toBe(1);
+  });
+
+  it('CTU updates done state when the preset changes without inventing a count edge', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const atTwo: PLCProgram = {
+      rungs: [{
+        id: 'ctu-dynamic-preset',
+        condition: 'I0.0',
+        root: { id: 'ctu', kind: 'CTU', address: 'C1', preset: 2 },
+      }],
+    };
+    const atOne: PLCProgram = {
+      rungs: [{
+        id: 'ctu-dynamic-preset',
+        condition: 'I0.0',
+        root: { id: 'ctu', kind: 'CTU', address: 'C1', preset: 1 },
+      }],
+    };
+
+    plc.scan(atTwo, { 'I0.0': 24 }, 10);
+    expect(plc.memory.C.C1.count).toBe(1);
+    expect(plc.memory.C.C1.q).toBe(false);
+
+    plc.scan(atOne, { 'I0.0': 24 }, 10);
+    expect(plc.memory.C.C1.count).toBe(1);
+    expect(plc.memory.C.C1.q).toBe(true);
+  });
+});
+
+
 describe('PLC lifecycle and hardware regression', () => {
   it('drops outputs on STOP while retaining runtime state for a later START', () => {
     const plc = new PLCEngine(8, 8);
