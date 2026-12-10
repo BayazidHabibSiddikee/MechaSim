@@ -141,7 +141,7 @@ export function updatePhysicalPlcForceState(
 
   let state = states[component.id];
   if (!state) {
-    state = { portPressures: {} };
+    state = { portPressures: {}, portVoltages: {}, portLogic: {} };
     states[component.id] = state;
   }
   const next: Record<string, ForceValue> = { ...(state.plcForces ?? {}) };
