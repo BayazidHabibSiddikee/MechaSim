@@ -265,8 +265,9 @@ export function createEmptyPlcMemory(
  *   5V..15V  => hold previous state
  */
 export function samplePlcInputVoltage(voltage: number, prev: boolean): boolean {
-  if (voltage > 15) return true;
-  if (voltage < 5) return false;
+  const safeVoltage = Number.isFinite(voltage) ? voltage : 0;
+  if (safeVoltage >= 15) return true;
+  if (safeVoltage <= 5) return false;
   return prev;
 }
 
@@ -398,8 +399,9 @@ export function executePlcScanCycle(
     return safeMemory;
   }
 
-  // Reject invalid elapsed time and never allow timers to run backwards.
-  const elapsedSeconds = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+  // Reject invalid elapsed time, cap long scheduler stalls, and never allow
+  // timers to run backwards. One second is the maximum accepted simulation step.
+  const elapsedSeconds = Number.isFinite(dt) ? Math.min(Math.max(0, dt), 1) : 0;
 
   // Step 1: Sample physical input ports (>15V = 1, <5V = 0)
   for (const port of inputPorts) {
