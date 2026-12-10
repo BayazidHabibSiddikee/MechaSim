@@ -6,7 +6,7 @@ import {
   PLCProgram,
   ScanTelemetry,
 } from './types';
-import { evaluatePlcBooleanExpr } from './booleanExpression';
+import { evaluatePlcBooleanExpr, getPlcBooleanExpression, PlcBooleanExpression } from './booleanExpression';
 import { normalizePlcScanDeltaMs, samplePlcInputVoltage } from './runtimeSemantics';
 
 /**
@@ -385,6 +385,188 @@ export class PLCEngine {
     return powerOut;
   }
 
+  private isReadableAddress(address: unknown): address is string {
+    if (typeof address !== 'string') return false;
+    const normalized = address.trim().toUpperCase();
+
+    if (/^[IQ]\\d+\\.\\d+$/.test(normalized)) {
+      const image = normalized.startsWith('I') ? this.memory.I : this.memory.Q;
+      return normalized in image;
+    }
+    if (/^M\\d+(?:\\.\\d+)?$/.test(normalized)) {
+      return normalized in this.memory.M;
+    }
+    return /^[TC]\\d+(?:\\.Q)?$/.test(normalized);
+  }
+
+  private isWritableAddress(address: unknown): address is string {
+    if (typeof address !== 'string') return false;
+    const normalized = address.trim().toUpperCase();
+    if (/^Q\\d+\\.\\d+$/.test(normalized)) return normalized in this.memory.Q;
+    if (/^M\\d+(?:\\.\\d+)?$/.test(normalized)) return normalized in this.memory.M;
+    return false;
+  }
+
+  private validateBooleanExpression(expression: unknown): string | null {
+    if (typeof expression !== 'string' || expression.trim().length === 0 || expression.length > 4096) {
+      return 'Boolean expression must be a non-empty string of at most 4096 characters.';
+    }
+
+    try {
+      const root = getPlcBooleanExpression(expression);
+      const visit = (node: PlcBooleanExpression): boolean => {
+        switch (node.type) {
+          case 'constant':
+            return true;
+          case 'symbol':
+            return this.isReadableAddress(node.symbol);
+          case 'edge':
+            return node.symbol === 'TRUE' || node.symbol === 'FALSE' ||
+              node.symbol === '1' || node.symbol === '0' ||
+              this.isReadableAddress(node.symbol);
+          case 'not':
+            return visit(node.operand);
+          case 'and':
+          case 'or':
+          case 'xor':
+            return visit(node.left) && visit(node.right);
+        }
+      };
+
+      return visit(root) ? null : 'Boolean expression references an address unavailable on this PLC.';
+    } catch (error) {
+      return error instanceof Error ? error.message : 'Invalid boolean expression.';
+    }
+  }
+
+  /**
+   * Validate the complete scan image before sampling inputs or executing any
+   * rung. Malformed trees and expressions must never leave a partially-written
+   * output image or advance only part of the program state.
+   */
+  private validateProgram(program: PLCProgram): string | null {
+    if (!program || typeof program !== 'object' || !Array.isArray(program.rungs)) {
+      return 'PLC program must contain a rung array.';
+    }
+    if (program.rungs.length > 1000) return 'PLC program exceeds the 1000-rung safety limit.';
+
+    const rungIds = new Set<string>();
+    const nodeIds = new Set<string>();
+    const visitedNodes = new WeakSet<object>();
+    let nodeCount = 0;
+
+    const visitNode = (node: unknown, depth: number): string | null => {
+      if (!node || typeof node !== 'object' || Array.isArray(node)) {
+        return 'Ladder node must be an object.';
+      }
+      if (depth > 64) return 'Ladder nesting exceeds the 64-level safety limit.';
+      if (visitedNodes.has(node)) return 'Ladder tree contains a cycle or a reused node instance.';
+      visitedNodes.add(node);
+      nodeCount += 1;
+      if (nodeCount > 4096) return 'PLC program exceeds the 4096-node safety limit.';
+
+      const candidate = node as Record<string, unknown>;
+      if (typeof candidate.id !== 'string' || candidate.id.trim().length === 0) {
+        return 'Every ladder node must have a non-empty ID.';
+      }
+      if (nodeIds.has(candidate.id)) return `Duplicate ladder node ID: ${candidate.id}.`;
+      nodeIds.add(candidate.id);
+
+      const address = candidate.address;
+      switch (candidate.kind) {
+        case 'SERIES': {
+          if (!Array.isArray(candidate.children)) return `SERIES node ${candidate.id} must contain a children array.`;
+          for (const child of candidate.children) {
+            const error = visitNode(child, depth + 1);
+            if (error) return error;
+          }
+          return null;
+        }
+        case 'PARALLEL': {
+          if (!Array.isArray(candidate.branches)) return `PARALLEL node ${candidate.id} must contain a branches array.`;
+          for (const branch of candidate.branches) {
+            const error = visitNode(branch, depth + 1);
+            if (error) return error;
+          }
+          return null;
+        }
+        case 'NO':
+        case 'NC':
+        case 'R_TRIG':
+        case 'F_TRIG':
+          return this.isReadableAddress(address)
+            ? null
+            : `Node ${candidate.id} references an unavailable bit address.`;
+        case 'COIL':
+        case 'SET':
+        case 'RESET':
+          return this.isWritableAddress(address)
+            ? null
+            : `Node ${candidate.id} writes to an invalid or unavailable output address.`;
+        case 'TON':
+        case 'TOF':
+          if (typeof address !== 'string' || !/^T\\d+$/i.test(address.trim())) {
+            return `Timer node ${candidate.id} must use a timer address such as T1.`;
+          }
+          return typeof candidate.presetMs === 'number'
+            ? null
+            : `Timer node ${candidate.id} must have a numeric preset.`;
+        case 'CTU':
+          if (typeof address !== 'string' || !/^C\\d+$/i.test(address.trim())) {
+            return `Counter node ${candidate.id} must use a counter address such as C1.`;
+          }
+          if (typeof candidate.preset !== 'number') {
+            return `Counter node ${candidate.id} must have a numeric preset.`;
+          }
+          if (candidate.resetExpression !== undefined) {
+            return this.validateBooleanExpression(candidate.resetExpression);
+          }
+          return null;
+        case 'CTU_RESET':
+          return typeof address === 'string' && /^C\\d+$/i.test(address.trim())
+            ? null
+            : `Counter reset node ${candidate.id} must use a counter address such as C1.`;
+        default:
+          return `Node ${candidate.id} has an unsupported instruction kind.`;
+      }
+    };
+
+    for (const rung of program.rungs) {
+      if (!rung || typeof rung !== 'object' || Array.isArray(rung)) {
+        return 'Every PLC rung must be an object.';
+      }
+      if (typeof rung.id !== 'string' || rung.id.trim().length === 0) {
+        return 'Every PLC rung must have a non-empty ID.';
+      }
+      if (rungIds.has(rung.id)) return `Duplicate PLC rung ID: ${rung.id}.`;
+      rungIds.add(rung.id);
+      if (rung.condition !== undefined) {
+        const expressionError = this.validateBooleanExpression(rung.condition);
+        if (expressionError) return `Rung ${rung.id}: ${expressionError}`;
+      }
+      const nodeError = visitNode(rung.root, 0);
+      if (nodeError) return `Rung ${rung.id}: ${nodeError}`;
+    }
+
+    return null;
+  }
+
+  private failSafeScan(dtMs: number, error: string): Record<string, number> {
+    const outputs: Record<string, number> = {};
+    for (const address of Object.keys(this.memory.Q)) {
+      this.memory.Q[address] = false;
+      outputs[address] = 0;
+    }
+    this.lastTelemetry = {
+      scanCount: this.lastTelemetry.scanCount,
+      lastScanMs: dtMs,
+      running: this.running,
+      nodePower: {},
+      error,
+    };
+    return outputs;
+  }
+
   /**
    * Executes one deterministic PLC scan cycle (Read Inputs -> Solve Rungs -> Write Outputs).
    * Returns physical output voltages (`0V` or `24V`) per Q0.x channel.
@@ -418,11 +600,22 @@ export class PLCEngine {
       return zeroOut;
     }
 
-    // 1. Sample physical inputs with IEC 61131-2 hysteresis & forces
-    this.sampleInputs(analogInputsV);
+    const programError = this.validateProgram(program);
+    if (programError) return this.failSafeScan(safeDtMs, programError);
+    if (!analogInputsV || typeof analogInputsV !== 'object' || Array.isArray(analogInputsV)) {
+      return this.failSafeScan(safeDtMs, 'Input voltage image must be a record of channel voltages.');
+    }
 
-    // 2. Evaluate all rungs top-to-bottom
-    for (const rung of program.rungs) {
+    // Keep a rollback image so an unexpected runtime exception cannot leave
+    // half of a scan's timer/counter/marker writes committed.
+    const previousMemory = this.snapshotMemory();
+
+    try {
+      // 1. Sample physical inputs with IEC 61131-2 hysteresis & forces
+      this.sampleInputs(analogInputsV);
+
+      // 2. Evaluate all rungs top-to-bottom
+      for (const rung of program.rungs) {
       const edgeEval = (kind: 'R_TRIG' | 'F_TRIG', symbol: string, index: number) => {
         const key = `condition:${rung.id}:${index}:${kind}:${symbol}`;
         const previous = Boolean(this.memory.edges[key]);
@@ -440,24 +633,29 @@ export class PLCEngine {
       this.evaluateNode(rung.root, rungPower, safeDtMs, nodePower, advanceTimers, rung.id);
     }
 
-    // 3. Apply output forces & produce 24V/0V physical output image
-    const outVoltages: Record<string, number> = {};
-    for (const qKey of Object.keys(this.memory.Q)) {
-      const forced = this.forces[qKey];
-      const logical =
-        forced === 'FORCE_1' ? true : forced === 'FORCE_0' ? false : Boolean(this.memory.Q[qKey]);
-      this.memory.Q[qKey] = logical;
-      outVoltages[qKey] = logical ? 24 : 0;
+      // 3. Apply output forces & produce 24V/0V physical output image
+      const outVoltages: Record<string, number> = {};
+      for (const qKey of Object.keys(this.memory.Q)) {
+        const forced = this.forces[qKey];
+        const logical =
+          forced === 'FORCE_1' ? true : forced === 'FORCE_0' ? false : Boolean(this.memory.Q[qKey]);
+        this.memory.Q[qKey] = logical;
+        outVoltages[qKey] = logical ? 24 : 0;
+      }
+
+      this.lastTelemetry = {
+        scanCount: this.lastTelemetry.scanCount + (advanceTimers ? 1 : 0),
+        lastScanMs: safeDtMs,
+        running: true,
+        nodePower,
+      };
+
+      return outVoltages;
+    } catch (error) {
+      this.memory = previousMemory;
+      const message = error instanceof Error ? error.message : 'Unexpected PLC scan failure.';
+      return this.failSafeScan(safeDtMs, `Scan aborted: ${message}`);
     }
-
-    this.lastTelemetry = {
-      scanCount: this.lastTelemetry.scanCount + (advanceTimers ? 1 : 0),
-      lastScanMs: safeDtMs,
-      running: true,
-      nodePower,
-    };
-
-    return outVoltages;
   }
 
   public snapshotMemory(): PLCMemory {
