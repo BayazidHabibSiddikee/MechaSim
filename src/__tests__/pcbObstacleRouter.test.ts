@@ -47,7 +47,7 @@ describe('obstacle-aware PCB autorouter', () => {
       ...base,
       start: { ...base.start, xMm: 3, yMm: 3 },
       end: { ...base.end, xMm: 27, yMm: 3 },
-      vias: [{ id: 'block-via', xMm: 15, yMm: 3, netName: 'NET_B', outerDiaMm: 1.2 }],
+      vias: [{ xMm: 15, yMm: 3, netName: 'NET_B', outerDiaMm: 1.2 }],
     });
     expect(route).not.toBeNull();
     const edge = base.clearanceMm + base.traceWidthMm / 2;
