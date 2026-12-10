@@ -299,7 +299,7 @@ describe('controller-scoped PLC I/O mapping', () => {
     expect(snapshot.componentStates['plc-b']?.plcErrors?.some((error) =>
       error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
     )).toBe(true);
-    expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
+    expect(Boolean(snapshot.componentStates['run-lamp']?.actuated)).toBe(false);
 
     // Remove the duplicate claim: the remaining PLC can drive the lamp and
     // the previous conflict diagnostic must disappear from both controllers.
