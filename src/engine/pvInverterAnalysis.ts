@@ -1560,6 +1560,51 @@ export function analyzeCircuitPowerHarmonics(
 
   const findRoot = buildQuickElectricalFindRoot(components, connections);
 
+  // Never label a single-phase approximation as a three-phase result.
+  const threePhaseSource = components.find((c) => c.type === 'three_phase_source');
+  if (threePhaseSource) {
+    return {
+      hasPowerStage: false,
+      topologyKind: 'none',
+      topologyLabel: 'Three-phase source detected — three-phase FFT is not available yet',
+      harmonicSpectrum: [],
+      waveformPreview: [],
+      fftSettings: {
+        f1Hz: f1Req,
+        fftWindowCycles: cyclesReq,
+        fftSampleRateHz: fsFftReq,
+        maxHarmonicOrder: maxOrderReq,
+        tSimSec: tSimReq,
+        windowFunction: windowFnReq,
+        averagingMode: avgModeReq,
+        averagingCount: avgCountReq,
+        fftSize: 0,
+        effectiveSampleRateHz: fsFftReq,
+        freqResolutionHz: Number((f1Req / cyclesReq).toFixed(3)),
+        solverStepUs: 0,
+        tWinStartSec: 0,
+        tWinEndSec: tSimReq,
+        maxOrderEvaluated: 0,
+      },
+      summary: {
+        sourceLabel: 'Three-phase source',
+        loadLabel: 'Not analysed',
+        vPrimaryRms: 0,
+        vSecondaryRms: 0,
+        vFundRms: 0,
+        iLoadRms: 0,
+        iLoadPk: 0,
+        pLoadW: 0,
+        thdPrimaryPct: 0,
+        thdSecondaryPct: 0,
+        thdCurrentPct: 0,
+        h3Pct: 0,
+        h5Pct: 0,
+      },
+      note: 'Three-phase source detected. The current analyzer reports single-phase channels only, so it does not generate a misleading single-phase approximation for this circuit.',
+    };
+  }
+
   // 1. Check for SPWM Full-Bridge PV Inverter
   const spwmVsi = components.find(
     (c) => c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
@@ -1683,15 +1728,36 @@ export function analyzeCircuitPowerHarmonics(
       const t = s * dt;
       const vAc = vAcPk * Math.sin(2 * Math.PI * f1 * t);
       const absV = Math.abs(vAc);
-      const iDiode = absV > vCap + vf ? (absV - vf - vCap) / rSrc : 0;
-      const iLoadOut = vCap / rLoad;
-      const dv = (iDiode - iLoadOut) / C;
-      vCap = Math.max(0, vCap + dv * dt);
+      const sourceAfterDrop = absV - vf;
+      const vCapAtStart = vCap;
+      let vCapAverage = vCapAtStart;
+      let iDiode = 0;
+
+      // Exact first-order RC integration avoids Euler instability when R·C is
+      // smaller than the fixed electrical time step.
+      if (sourceAfterDrop > vCapAtStart) {
+        const parallelR = (rSrc * rLoad) / (rSrc + rLoad);
+        const tau = Math.max(Number.EPSILON, C * parallelR);
+        const decay = Math.exp(-dt / tau);
+        const averageGain = -Math.expm1(-dt / tau) / (dt / tau);
+        const equilibriumV = (sourceAfterDrop * rLoad) / (rSrc + rLoad);
+        vCap = equilibriumV + (vCapAtStart - equilibriumV) * decay;
+        vCapAverage = equilibriumV + (vCapAtStart - equilibriumV) * averageGain;
+        iDiode = Math.max(0, (sourceAfterDrop - vCapAverage) / rSrc);
+      } else {
+        const tau = Math.max(Number.EPSILON, C * rLoad);
+        const decay = Math.exp(-dt / tau);
+        const averageGain = -Math.expm1(-dt / tau) / (dt / tau);
+        vCap = vCapAtStart * decay;
+        vCapAverage = vCapAtStart * averageGain;
+      }
+
+      const iLoadOut = vCapAverage / rLoad;
       const iAc = vAc >= 0 ? iDiode : -iDiode;
 
       while (nextStftIdx < stftTotalSamples && s >= nextStftStep) {
         stftVInv[nextStftIdx] = vAc;
-        stftVOut[nextStftIdx] = vCap;
+        stftVOut[nextStftIdx] = vCapAverage;
         stftILoad[nextStftIdx] = iAc;
         nextStftIdx++;
         nextStftStep = Math.round(
@@ -1702,15 +1768,15 @@ export function analyzeCircuitPowerHarmonics(
       if (t >= tWinStart - 1e-12) {
         winCount++;
         sumVAcSq += vAc * vAc;
-        sumVDcSq += vCap * vCap;
+        sumVDcSq += vCapAverage * vCapAverage;
         sumIAcSq += iAc * iAc;
-        sumPower += vCap * iLoadOut;
+        sumPower += vCapAverage * iLoadOut;
         if (Math.abs(iAc) > maxIPk) maxIPk = Math.abs(iAc);
         while (nextIdx < fftSize) {
           const tTarget = tWinStart + (nextIdx / fftSize) * tWinSpan;
           if (t + 0.5 * dt >= tTarget) {
             vAcSamples[nextIdx] = vAc;
-            vDcSamples[nextIdx] = vCap;
+            vDcSamples[nextIdx] = vCapAverage;
             iAcSamples[nextIdx] = iAc;
             nextIdx++;
           } else {
@@ -1856,7 +1922,12 @@ export function analyzeCircuitPowerHarmonics(
       genSrc.type === 'function_generator'
         ? Math.max(0.1, Number(genSrc.properties.amplitude_v ?? 5) / Math.SQRT2)
         : Math.max(0.1, Number(genSrc.properties.voltage ?? 24));
-    const vPk = waveform === 'square' ? vRms : vRms * Math.SQRT2;
+    const vPk =
+      waveform === 'square'
+        ? vRms
+        : waveform === 'triangle' || waveform === 'sawtooth'
+          ? vRms * Math.sqrt(3)
+          : vRms * Math.SQRT2;
     const rComp = components.find((c) => c.type === 'resistor');
     const rVal = rComp ? Math.max(1, Number(rComp.properties.resistance ?? 100)) : 100;
 
