@@ -6180,10 +6180,19 @@ export function solveElectricalAndDigital(
   // Preserve the last mapped spool position while evaluating bistable valve
   // output images, then clear stale overlays before computing this step's image.
   const previousMappedValvePositions = new Map<string, number>();
+  const previousMappedRunningTargets = new Set<string>();
+  const previousMappedOutputOwners = new Map<string, string>();
   for (const [compId, state] of Object.entries(states)) {
     if (typeof state.plcMappedValvePos === 'number') {
       previousMappedValvePositions.set(compId, state.plcMappedValvePos);
     }
+    if (typeof state.plcMappedRunning === 'boolean') {
+      previousMappedRunningTargets.add(compId);
+    }
+    if (state.plcMappedControllerId) {
+      previousMappedOutputOwners.set(compId, state.plcMappedControllerId);
+    }
+    state.plcMappedControllerId = undefined;
     state.plcMappedValvePos = undefined;
     state.plcMappedRunning = undefined;
   }
@@ -6210,6 +6219,7 @@ export function solveElectricalAndDigital(
       controllerState.plcErrors = [...existingErrors, message];
     }
   }
+  const activeMappedOutputTargets = new Set<string>();
   const componentsWithMappedValveState = components.map((component) => {
     const previousPosition = previousMappedValvePositions.get(component.id);
     if (previousPosition === undefined) return component;
@@ -6249,6 +6259,8 @@ export function solveElectricalAndDigital(
     for (const item of logicalPatches) {
       const targetState = states[item.compId];
       if (!targetState) continue;
+      targetState.plcMappedControllerId = plcComponent.id;
+      activeMappedOutputTargets.add(item.compId);
       if ('valve_pos' in item.patch) {
         targetState.plcMappedValvePos = Number(item.patch.valve_pos ?? 0);
       }
@@ -6259,6 +6271,45 @@ export function solveElectricalAndDigital(
         targetState.actuated = Boolean(item.patch.actuated);
         targetState.energized = Boolean(item.patch.actuated);
       }
+    }
+  }
+
+  // Drop stale logical commands when their selected binding disappears or its
+  // controller is removed. If the field device is now driven through a wired
+  // physical PLC terminal, the electrical network retains authority instead.
+  for (const [compId, previousControllerId] of previousMappedOutputOwners) {
+    if (activeMappedOutputTargets.has(compId)) continue;
+    const targetState = states[compId];
+    const targetComponent = compMap.get(compId);
+    if (!targetState || !targetComponent) continue;
+
+    const previousOwnerExists = components.some(
+      (component) =>
+        component.id === previousControllerId &&
+        (component.type === 'plc_8i8o' || component.type === 'plc_16i16o')
+    );
+    const wiredPhysicalClaim = components.some((plcComponent) => {
+      if (plcComponent.type !== 'plc_8i8o' && plcComponent.type !== 'plc_16i16o') return false;
+      return extractPhysicalIoDevices(components, undefined, plcComponent.id).some(
+        (device) =>
+          device.compId === compId &&
+          device.direction === 'DO' &&
+          Boolean(device.effectiveAddress) &&
+          wiredPorts.has(`${plcComponent.id}::${device.effectiveAddress}`)
+      );
+    });
+    if (wiredPhysicalClaim) continue;
+
+    if (previousMappedValvePositions.has(compId)) {
+      targetState.plcMappedValvePos = 0;
+      targetState.valvePos = 0;
+    }
+    if (previousMappedRunningTargets.has(compId)) {
+      targetState.plcMappedRunning = false;
+    }
+    if (!previousOwnerExists || !activeMappedOutputTargets.has(compId)) {
+      targetState.actuated = false;
+      targetState.energized = false;
     }
   }
 }
