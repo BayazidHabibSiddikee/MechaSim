@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-const PLC_DO_CHANNELS_FOR_TEST = Array.from({ length: 16 }, (_, index) => `Q${Math.floor(index / 8)}.${index % 8}`);
 import {
   buildAutoAssignIoPatches,
   buildControllerIoBindingsPatch,
   extractPhysicalIoDevices,
   getPlcControllerIoChannelPools,
+  mergeLogicalPlcInputs,
   resolveEffectivePlcInputs,
   resolvePlcOutputPatches,
 } from '../plc/ioMapping';
 import type { CircuitComponent, SimulationSnapshot } from '../types/circuit';
+
+const PLC_DO_CHANNELS_FOR_TEST = Array.from({ length: 16 }, (_, index) => `Q${Math.floor(index / 8)}.${index % 8}`);
 
 function component(
   id: string,
