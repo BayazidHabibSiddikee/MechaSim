@@ -537,6 +537,87 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(hydReport.topologyKind).toBe('none');
   });
 
+  it('keeps the requested RMS voltage consistent for sine, square, triangle and sawtooth sources', () => {
+    const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
+    const source = rectPreset.data.components.find((c) => c.type === 'ac_source')!;
+    const load = rectPreset.data.components.find((c) => c.type === 'resistor')!;
+
+    for (const waveform of ['sine', 'square', 'triangle', 'sawtooth']) {
+      const components = [
+        { ...source, properties: { ...source.properties, voltage: 120, freq_hz: 60, waveform } },
+        { ...load, properties: { ...load.properties, resistance: 100 } },
+      ];
+      const report = analyzeCircuitPowerHarmonics(components, [], {
+        f1Hz: 60,
+        fftWindowCycles: 5,
+        fftSampleRateHz: 12000,
+        maxHarmonicOrder: 40,
+        tSimSec: 0.2,
+      });
+
+      expect(report.hasPowerStage).toBe(true);
+      expect(report.summary.vPrimaryRms).toBeCloseTo(120, 1);
+    }
+  });
+
+  it('does not mislabel a three-phase source as a single-phase FFT result', () => {
+    const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
+    const source = rectPreset.data.components.find((c) => c.type === 'ac_source')!;
+    const threePhaseSource = { ...source, type: 'three_phase_source' };
+    const report = analyzeCircuitPowerHarmonics([threePhaseSource], [], {
+      f1Hz: 50,
+      fftWindowCycles: 5,
+      fftSampleRateHz: 50000,
+      maxHarmonicOrder: 50,
+      tSimSec: 0.3,
+    });
+
+    expect(report.hasPowerStage).toBe(false);
+    expect(report.topologyKind).toBe('none');
+    expect(report.topologyLabel).toContain('Three-phase source detected');
+    expect(report.note).toContain('single-phase channels only');
+  });
+
+  it('keeps rectifier FFT results finite when the load RC time constant is below the solver step', () => {
+    const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
+    const stressedComponents = rectPreset.data.components.map((component) => {
+      if (component.type === 'capacitor') {
+        return { ...component, properties: { ...component.properties, capacitance_uf: 1 } };
+      }
+      if (component.type === 'resistor') {
+        return { ...component, properties: { ...component.properties, resistance: 1 } };
+      }
+      if (component.type === 'ac_source') {
+        return { ...component, properties: { ...component.properties, voltage: 120 } };
+      }
+      return component;
+    });
+    const report = analyzeCircuitPowerHarmonics(stressedComponents, rectPreset.data.connections, {
+      f1Hz: 50,
+      fftWindowCycles: 3,
+      fftSampleRateHz: 25000,
+      maxHarmonicOrder: 40,
+      tSimSec: 0.3,
+    });
+    const measured = [
+      report.summary.vPrimaryRms,
+      report.summary.vSecondaryRms,
+      report.summary.iLoadRms,
+      report.summary.iLoadPk,
+      report.summary.pLoadW,
+      ...report.harmonicSpectrum.flatMap((point) => [
+        point.vInvRms,
+        point.vOutRms,
+        point.iLoadRms,
+      ]),
+    ];
+
+    expect(report.topologyKind).toBe('diode_rectifier');
+    expect(measured.every(Number.isFinite)).toBe(true);
+    expect(report.summary.vSecondaryRms).toBeGreaterThan(0);
+    expect(report.summary.vSecondaryRms).toBeLessThan(200);
+  });
+
   it('PowerElectronicsModal renders FFT fields and Recharts harmonic container via SSR when open', () => {
     const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter')!;
     const noop = () => {};
@@ -561,6 +642,7 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
         connections: pvPreset.data.connections,
         onClose: noop,
         onLoadPreset: noop,
+        defaultShowPeakMarkers: true,
       })
     );
     expect(openHtml).toContain('data-testid="power-electronics-modal"');
