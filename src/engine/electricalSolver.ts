@@ -3263,6 +3263,7 @@ export function solveElectricalAndDigital(
         st.plcCounters = nextMem.counters;
         st.plcEdges = nextMem.edges;
         st.plcScanCount = nextMem.scanCount;
+        st.plcErrors = nextMem.errors ?? [];
         st.energized = powered;
         st.logicOut = Object.values(nextMem.outputs).some(Boolean);
       } else if (MCU_TYPES.has(c.type)) {
