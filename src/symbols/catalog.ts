@@ -963,6 +963,17 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     meta: { spec: 'Constant Current · 4-20mA', wiring: '+ Source -> Load -> -', sensing: 'Compliance Clamped' },
   },
   {
+    id: 'pwr_flag',
+    name: 'Power Flag',
+    shortName: 'PWR_FLAG',
+    domain: 'electrical',
+    category: 'Power',
+    ports: [{ side: 'top', label: 'pwr' }],
+    defaults: {},
+    defaultSize: [48, 40],
+    meta: { spec: 'ERC power-driver marker', wiring: 'Attach to a net to declare an external power source', sensing: 'Electrical rule-check marker only' },
+  },
+  {
     id: 'ground',
     name: '0V Ground',
     shortName: '0V GND',
