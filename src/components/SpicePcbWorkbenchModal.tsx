@@ -46,6 +46,7 @@ import {
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
   exportGerberBundle,
+  runPcbDrc,
 } from '../engine/ultiboardPcbEngine';
 import {
   exportCircuitToKiCadSch,
@@ -299,6 +300,9 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const [pcbZoom, setPcbZoom] = useState<number>(1);
   const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
   const [selectedNetName, setSelectedNetName] = useState<string | null>(null);
+  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
+  const [selectedTraceVertexIndex, setSelectedTraceVertexIndex] = useState<number>(1);
+  const [pcbTraceEdits, setPcbTraceEdits] = useState<Record<string, Array<{ xMm: number; yMm: number }>>>({});
   const [pcbHoverCoord, setPcbHoverCoord] = useState<{ xMm: number; yMm: number } | null>(null);
 
   // Local override circuit when user loads a Quick Preset or imports inside the modal
@@ -388,7 +392,18 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     [components, connections, pcbConfig, cleanBoardName]
   );
 
-  const pcbLayout: PcbLayoutResult = importedKiCadPcbLayout ?? autoRoutedPcbLayout;
+  const basePcbLayout: PcbLayoutResult = importedKiCadPcbLayout ?? autoRoutedPcbLayout;
+  const pcbLayout: PcbLayoutResult = useMemo(() => {
+    const traces = basePcbLayout.traces.map((trace) => ({
+      ...trace,
+      points: pcbTraceEdits[trace.id] ?? trace.points,
+    }));
+    return {
+      ...basePcbLayout,
+      traces,
+      drc: runPcbDrc({ ...basePcbLayout, traces }),
+    };
+  }, [basePcbLayout, pcbTraceEdits]);
 
   // KiCad-compatible electrical checks are kept separate from geometric PCB DRC.
   const kicadErcReport = useMemo(
@@ -558,6 +573,25 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const bCuTraceCount = pcbLayout.traces.filter((t) => t.layer === 'B.Cu').length;
   const selectedFootprint: PcbFootprint | null =
     pcbLayout.footprints.find((f) => f.compId === selectedFootprintId) ?? null;
+  const selectedTrace = pcbLayout.traces.find((trace) => trace.id === selectedTraceId) ?? null;
+  const moveSelectedTraceVertex = (dx: number, dy: number) => {
+    if (!selectedTrace || selectedTrace.points.length < 3) return;
+    const index = Math.max(1, Math.min(selectedTrace.points.length - 2, selectedTraceVertexIndex));
+    const point = selectedTrace.points[index];
+    const nextPoints = selectedTrace.points.map((item, i) => i === index ? {
+      xMm: Number(Math.max(0, Math.min(pcbLayout.config.widthMm, point.xMm + dx)).toFixed(3)),
+      yMm: Number(Math.max(0, Math.min(pcbLayout.config.heightMm, point.yMm + dy)).toFixed(3)),
+    } : item);
+    setPcbTraceEdits((current) => ({ ...current, [selectedTrace.id]: nextPoints }));
+  };
+  const resetSelectedTrace = () => {
+    if (!selectedTrace) return;
+    setPcbTraceEdits((current) => {
+      const next = { ...current };
+      delete next[selectedTrace.id];
+      return next;
+    });
+  };
 
   const nextWorkflowStep: { id: WorkbenchTabId; label: string } | null =
     activeTab === 'validation'
@@ -2536,6 +2570,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     showGrid={showGrid}
                     selectedFootprintId={selectedFootprintId}
                     selectedNetName={selectedNetName}
+                    selectedTraceId={selectedTraceId}
+                    onSelectTrace={(traceId) => {
+                      const trace = pcbLayout.traces.find((item) => item.id === traceId);
+                      setSelectedTraceId((current) => current === traceId ? null : traceId);
+                      setSelectedTraceVertexIndex(trace ? Math.min(1, trace.points.length - 2) : 1);
+                    }}
                     onSelectFootprint={(compId) =>
                       setSelectedFootprintId((prev) => (prev === compId ? null : compId))
                     }
@@ -3986,6 +4026,8 @@ const UltiboardPcbSvgCanvas: React.FC<{
   showGrid: boolean;
   selectedFootprintId?: string | null;
   selectedNetName?: string | null;
+  selectedTraceId?: string | null;
+  onSelectTrace?: (traceId: string) => void;
   onSelectFootprint?: (compId: string) => void;
   onHoverMm?: (coord: { xMm: number; yMm: number } | null) => void;
 }> = ({
@@ -3998,6 +4040,8 @@ const UltiboardPcbSvgCanvas: React.FC<{
   showGrid,
   selectedFootprintId,
   selectedNetName,
+  selectedTraceId,
+  onSelectTrace,
   onSelectFootprint,
   onHoverMm,
 }) => {
@@ -4102,6 +4146,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
               <polyline
                 key={trk.id}
                 fill="none"
+                onClick={(event) => { event.stopPropagation(); onSelectTrace?.(trk.id); }}
                 stroke="#38bdf8"
                 strokeWidth={highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
                 strokeLinecap="round"
@@ -4122,6 +4167,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
               <polyline
                 key={trk.id}
                 fill="none"
+                onClick={(event) => { event.stopPropagation(); onSelectTrace?.(trk.id); }}
                 stroke="#ef4444"
                 strokeWidth={highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
                 strokeLinecap="round"
