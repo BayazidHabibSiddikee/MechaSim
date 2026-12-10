@@ -430,13 +430,18 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     [activeCircuitTitle, components, connections]
   );
 
-  const gerberFiles: GerberFileArtifact[] = useMemo(() => {
+  const gerberExportResult = useMemo(() => {
     try {
-      return exportGerberBundle(pcbLayout);
-    } catch {
-      return [];
+      return { files: exportGerberBundle(pcbLayout), error: null as string | null };
+    } catch (error) {
+      return {
+        files: [] as GerberFileArtifact[],
+        error: error instanceof Error ? error.message : 'Fabrication export validation failed.',
+      };
     }
   }, [pcbLayout]);
+  const gerberFiles = gerberExportResult.files;
+  const gerberExportError = gerberExportResult.error;
 
   // Only compute 2 MHz RK4 inverter simulation when inverter tab is active
   const invResult: InverterSimResult | null = useMemo(() => {
@@ -2438,6 +2443,11 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </button>
                 </div>
 
+                {gerberExportError && (
+                  <div role="alert" data-testid="pcb-gerber-export-blocked" className="rounded border border-amber-500/40 bg-amber-500/5 px-2.5 py-2 text-[11px] text-amber-200">
+                    {gerberExportError}
+                  </div>
+                )}
                 <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
                   {gerberFiles.map((g, idx) => (
                     <div
@@ -2475,7 +2485,9 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 <button
                   type="button"
                   data-testid="pcb-export-all-gerbers-btn"
+                  disabled={gerberFiles.length === 0}
                   onClick={() => {
+                    if (gerberFiles.length === 0) return;
                     const combinedManifest = gerberFiles
                       .map(
                         (g) =>
@@ -2487,10 +2499,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       combinedManifest
                     );
                     onStatus?.(
-                      `Exported complete 7-file RS-274X Gerber + Excellon Drill CAM package`
+                      `Exported complete 9-file RS-274X Gerber + separated PTH/NPTH Excellon Drill CAM package`
                     );
                   }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-xs cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Export Complete Gerber CAM Bundle</span>
