@@ -4,7 +4,7 @@ import { pointToPadCopperDistance, segmentToPadCopperDistance, padToPadCopperDis
 describe('rotated PCB pad geometry', () => {
   it('rotates rectangular pad coordinates before measuring copper distance', () => {
     const pad = { xMm: 10, yMm: 10, shape: 'rect' as const, widthMm: 4, heightMm: 1, rotationDeg: 90 };
-    expect(pointToPadCopperDistance({ xMm: 11.8, yMm: 10 }, pad)).toBeCloseTo(0, 5);
+    expect(pointToPadCopperDistance({ xMm: 10, yMm: 11.8 }, pad)).toBeCloseTo(0, 5);
     expect(pointToPadCopperDistance({ xMm: 10, yMm: 12.5 }, pad)).toBeGreaterThan(0.4);
   });
 
