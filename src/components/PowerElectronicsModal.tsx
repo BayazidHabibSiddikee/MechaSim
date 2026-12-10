@@ -1085,8 +1085,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       `MechaSim Power FFT Summary — ${targetCircuit.label}`,
       `Topology: ${report.topologyLabel}`,
       `Output Vo,rms: ${report.summary.vSecondaryRms.toFixed(2)} V (V1 = ${report.summary.vFundRms.toFixed(2)} V)`,
-      `${report.topologyKind === 'diode_rectifier' ? 'AC Line THDi' : 'Output THDv'}: ${thdValuePct.toFixed(2)}% (${thdExceedsTarget ? 'FAIL >5%' : 'PASS ≤5%'})`,
-      `Low-Order Harmonics: V3/V1 = ${report.summary.h3Pct.toFixed(2)}% (${v3ExceedsTarget ? 'FAIL >1%' : 'OK ≤1%'}), V5/V1 = ${report.summary.h5Pct.toFixed(2)}%`,
+      `${report.topologyKind === 'diode_rectifier' ? 'AC Line THDi' : 'Output THDv'}: ${thdValuePct.toFixed(2)}%${isPv ? (thdExceedsTarget ? ' (FAIL >5%)' : ' (PASS ≤5%)') : ' (measured; no universal limit applied)'}`,
+      `Low-Order Harmonics: V3/V1 = ${report.summary.h3Pct.toFixed(2)}%${isPv ? (v3ExceedsTarget ? ' (FAIL >1%)' : ' (OK ≤1%)') : ''}, V5/V1 = ${report.summary.h5Pct.toFixed(2)}%`,
       `Load Current: ${report.summary.iLoadRms.toFixed(2)} Arms (Peak ${report.summary.iLoadPk.toFixed(2)} A, P = ${report.summary.pLoadW.toFixed(0)} W)`,
       `FFT Window: ${activeWindowMeta.label}, f1=${report.fftSettings.f1Hz} Hz, ${report.fftSettings.fftWindowCycles} cycles, fs=${report.fftSettings.effectiveSampleRateHz} Hz, N=${report.fftSettings.fftSize}, df=${report.fftSettings.freqResolutionHz} Hz`,
     ];
@@ -1962,9 +1962,11 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     data-testid="power-spec-compliance-indicator"
                     role="status"
                     className={`px-3.5 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
-                      specLimitFailed
-                        ? 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)]'
-                        : 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
+                      !isPv
+                        ? 'border-[var(--fs-border)] bg-[var(--fs-surface-alt)] text-[var(--fs-text-2)]'
+                        : specLimitFailed
+                          ? 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)]'
+                          : 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
@@ -5842,13 +5844,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         <div className="font-semibold text-[var(--fs-text-2)]">Compliance Verification</div>
                         <div className="space-y-1.5 font-mono tabular-nums text-[11px]">
                           <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
-                            <span className="text-[var(--fs-text-3)]">Total Harmonic Distortion (≤ 5%)</span>
+                            <span className="text-[var(--fs-text-3)]">{isPv ? 'Total Harmonic Distortion (≤ 5%)' : 'Total Harmonic Distortion (measured)'}</span>
                             <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
                               {thdValuePct.toFixed(2)}% · {isPv ? (thdExceedsTarget ? 'FAIL' : 'PASS') : 'MEASURED'}
                             </span>
                           </div>
                           <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
-                            <span className="text-[var(--fs-text-3)]">3rd Harmonic Ratio V3/V1 (≤ 1%)</span>
+                            <span className="text-[var(--fs-text-3)]">{isPv ? '3rd Harmonic Ratio V3/V1 (≤ 1%)' : '3rd Harmonic Ratio V3/V1 (measured)'}</span>
                             <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
                               {report.summary.h3Pct.toFixed(2)}% · {isPv ? (v3ExceedsTarget ? 'FAIL' : 'PASS') : 'MEASURED'}
                             </span>
