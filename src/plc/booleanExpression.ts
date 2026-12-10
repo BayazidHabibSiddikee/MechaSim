@@ -18,15 +18,15 @@ function tokenize(expression: string): string[] {
       throw new SyntaxError(`Unexpected token near "${expression.slice(offset, offset + 16)}"`);
     }
     const token = match[1].toUpperCase();
-    const leadingWhitespace = match[0].match(/^\\s*/)?.[0].length ?? 0;
-    const trailingWhitespace = match[0].match(/\\s*$/)?.[0].length ?? 0;
+    const leadingWhitespace = match[0].match(/^\s*/)?.[0].length ?? 0;
+    const trailingWhitespace = match[0].match(/\s*$/)?.[0].length ?? 0;
     const tokenStart = offset + leadingWhitespace;
     const tokenEnd = TOKEN_RE.lastIndex - trailingWhitespace;
     const previousChar = expression[tokenStart - 1];
     const nextChar = expression[tokenEnd];
     const isSymbolicToken = /^[()&|^!~]$/.test(token);
-    const hasLeadingSeparator = leadingWhitespace > 0 || !previousChar || /[\\s(&|^!~)]/.test(previousChar);
-    const hasTrailingSeparator = trailingWhitespace > 0 || !nextChar || /[(),&|^!~]/.test(nextChar);
+    const hasLeadingSeparator = leadingWhitespace > 0 || !previousChar || /[\s(&|^!~)]/.test(previousChar);
+    const hasTrailingSeparator = trailingWhitespace > 0 || !nextChar || /[(),&|^!~\s]/.test(nextChar);
     if (!isSymbolicToken && !hasLeadingSeparator) {
       throw new SyntaxError('Missing separator before "' + token + '"');
     }
