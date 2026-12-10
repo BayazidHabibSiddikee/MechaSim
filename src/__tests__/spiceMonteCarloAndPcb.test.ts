@@ -20,6 +20,7 @@ import {
 import { SpicePcbWorkbenchModal } from '../components/SpicePcbWorkbenchModal';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
 import { runKiCadErc } from '../core/ecad/kicadBridge';
+import { findObstacleAwarePcbRoute } from '../core/ecad/pcbObstacleRouter';
 
 const SAMPLE_ANALOG_COMPONENTS: CircuitComponent[] = [
   {
@@ -258,9 +259,40 @@ function pcbFailedRouteDiagnostics(
   }]));
   return failedNames.map((netName) => {
     const net = layout.nets.find((item) => item.netName === netName)!;
+    const adjacentPads = net.padIds.map((id) => padById.get(id)).filter(Boolean);
+    const traceWidth = net.isPowerOrGround ? layout.config.powerTraceWidthMm : layout.config.signalTraceWidthMm;
+    const routeAttempts = adjacentPads.slice(0, -1).map((start, index) => {
+      const end = adjacentPads[index + 1]!;
+      const layers = start!.drillMm > 0 && end.drillMm > 0 ? ['F.Cu', 'B.Cu'] as const : ['F.Cu'] as const;
+      return {
+        from: start!.id, to: end.id,
+        layers: layers.map((layer) => ({
+          layer,
+          routeExists: findObstacleAwarePcbRoute({
+            widthMm: layout.config.widthMm,
+            heightMm: layout.config.heightMm,
+            gridPitchMm: layout.config.gridPitchMm,
+            clearanceMm: layout.config.clearanceMinMm,
+            traceWidthMm: traceWidth,
+            routingAngleMode: layout.config.routingAngleMode,
+            layer,
+            netName,
+            start: start!,
+            end,
+            pads: layout.footprints.flatMap((fp) => fp.pads),
+            traces: layout.traces,
+            vias: layout.vias,
+            keepouts: layout.mountingHoles.map((hole) => ({
+              xMm: hole.xMm, yMm: hole.yMm, radiusMm: hole.annularDiaMm / 2,
+            })),
+          }) !== null,
+        })),
+      };
+    });
     return {
       netName,
-      pads: net.padIds.map((id) => padById.get(id)),
+      pads: adjacentPads,
+      routeAttempts,
       traces: layout.traces.filter((trace) => trace.netName === netName).map((trace) => ({
         layer: trace.layer, widthMm: trace.widthMm, points: trace.points,
       })),
