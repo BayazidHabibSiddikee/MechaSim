@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+const PLC_DO_CHANNELS_FOR_TEST = Array.from({ length: 16 }, (_, index) => `Q${Math.floor(index / 8)}.${index % 8}`);
 import {
   buildAutoAssignIoPatches,
   buildControllerIoBindingsPatch,
@@ -147,14 +148,14 @@ describe('controller-scoped PLC I/O mapping', () => {
   it('auto-maps within controller capacity and preserves every other controller/global mapping', () => {
     const sensor = component('sensor-a', 'inductive_sensor', {
       tag: 'SENSOR_A',
-      plc_input: 'I0.7',
+      plc_input: '',
       plc_io_bindings: JSON.stringify({
         'plc-16': { plc_input: 'I1.4' },
       }),
     });
     const lamp = component('lamp-a', 'lamp', {
       tag: 'LAMP_A',
-      plc_output: 'Q0.7',
+      plc_output: '',
       plc_io_bindings: JSON.stringify({
         'plc-16': { plc_output: 'Q1.4' },
       }),
@@ -178,6 +179,22 @@ describe('controller-scoped PLC I/O mapping', () => {
     expect(lampPatch['plc-16'].plc_output).toBe('Q1.4');
     expect(result.compPatches['sensor-a'].plc_input).toBeUndefined();
     expect(result.compPatches['lamp-a'].plc_output).toBeUndefined();
+  });
+
+
+  it('rejects an upper-bank output assignment on compact hardware', () => {
+    const valve = component('valve-a', 'valve_4_3', {
+      plc_output: 'Q1.2',
+      plc_output_b: '',
+      plc_io_bindings: JSON.stringify({
+        'plc-8': { plc_output: 'Q1.2' },
+      }),
+    });
+    const compactOutputs = getPlcControllerIoChannelPools([controller8], 'plc-8').outputChannels;
+    expect(resolvePlcOutputPatches([valve], { 'Q1.2': 24 }, 'plc-8', compactOutputs, true)).toEqual([]);
+    expect(resolvePlcOutputPatches([valve], { 'Q1.2': 24 }, 'plc-16', PLC_DO_CHANNELS_FOR_TEST, true)).toEqual([
+      { compId: 'valve-a', patch: { valve_pos: 1, actuated: true } },
+    ]);
   });
 
   it('clearing one controller slot preserves other controllers and legacy properties', () => {
