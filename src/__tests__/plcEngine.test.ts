@@ -805,4 +805,102 @@ describe('IEC 61131-3 PLCEngine & Ladder Logic Suite', () => {
     expect(kinds.has('short_glitch')).toBe(true);
     expect(kinds.has('sequence_stall')).toBe(true);
   });
+
+  it('treats missing input channels as 0V and uses the same inclusive 5V/15V thresholds as 2D PLC', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      name: 'Input boundary and disconnect',
+      rungs: [{
+        id: 'r1',
+        root: {
+          id: 's1',
+          kind: 'SERIES',
+          children: [
+            { id: 'i0', kind: 'NO', address: 'I0.0' },
+            { id: 'q0', kind: 'COIL', address: 'Q0.0' },
+          ],
+        },
+      }],
+    };
+
+    expect(plc.scan(program, { 'I0.0': 15 }, 10)['Q0.0']).toBe(24);
+    expect(plc.scan(program, { 'I0.0': 10 }, 10)['Q0.0']).toBe(24);
+    expect(plc.scan(program, { 'I0.0': 5 }, 10)['Q0.0']).toBe(0);
+    expect(plc.scan(program, { 'I0.0': 24 }, 10)['Q0.0']).toBe(24);
+    expect(plc.scan(program, {}, 10)['Q0.0']).toBe(0);
+    expect(plc.memory.I['I0.0']).toBe(false);
+  });
+
+  it('clamps negative and non-finite scan deltas without corrupting TON state', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      name: 'Invalid scan delta',
+      rungs: [{
+        id: 'r1',
+        root: {
+          id: 's1',
+          kind: 'SERIES',
+          children: [
+            { id: 'i0', kind: 'NO', address: 'I0.0' },
+            { id: 't1', kind: 'TON', address: 'T1', presetMs: 100 },
+            { id: 'q0', kind: 'COIL', address: 'Q0.0' },
+          ],
+        },
+      }],
+    };
+
+    plc.scan(program, { 'I0.0': 24 }, 50);
+    plc.scan(program, { 'I0.0': 24 }, -500);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    plc.scan(program, { 'I0.0': 24 }, Number.NaN);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    plc.scan(program, { 'I0.0': 24 }, Number.POSITIVE_INFINITY);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    plc.scan(program, { 'I0.0': 24 }, 50);
+    expect(plc.memory.T.T1.elapsedMs).toBe(100);
+    expect(plc.memory.Q['Q0.0']).toBe(true);
+  });
+
+  it('keeps forced marker values authoritative when ladder rungs write the same marker', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      name: 'Marker force override',
+      rungs: [
+        {
+          id: 'write-marker',
+          root: {
+            id: 'write-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'input', kind: 'NO', address: 'I0.0' },
+              { id: 'marker', kind: 'COIL', address: 'M0.0' },
+            ],
+          },
+        },
+        {
+          id: 'read-marker',
+          root: {
+            id: 'read-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'marker-contact', kind: 'NO', address: 'M0.0' },
+              { id: 'output', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+      ],
+    };
+
+    plc.setForce('M0.0', 'FORCE_1');
+    expect(plc.scan(program, { 'I0.0': 0 }, 10)['Q0.0']).toBe(24);
+    expect(plc.memory.M['M0.0']).toBe(true);
+
+    plc.setForce('M0.0', 'FORCE_0');
+    expect(plc.scan(program, { 'I0.0': 24 }, 10)['Q0.0']).toBe(0);
+    expect(plc.memory.M['M0.0']).toBe(false);
+  });
+
 });
