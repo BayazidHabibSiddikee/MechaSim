@@ -286,13 +286,17 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
     const operation = Number(command[3]);
     if (operation === 2) { x = nextX; y = nextY; continue; }
     const aperture = apertures.get(selectedAperture) ?? { shape: 'circle' as const, width: 0.2, height: 0.2 };
+    const isFlash = operation === 3;
     primitives.push({
       kind: operation === 1 ? 'line' : 'flash',
-      x1: x, y1: y, x2: nextX, y2: nextY,
+      x1: isFlash ? nextX : x,
+      y1: isFlash ? nextY : y,
+      x2: nextX,
+      y2: nextY,
       width: aperture.width,
       height: aperture.height,
       shape: aperture.shape,
-      ...(operation === 3 && rotation !== 0 ? { rotation } : {}),
+      ...(isFlash && rotation !== 0 ? { rotation } : {}),
     });
     x = nextX; y = nextY;
   }
