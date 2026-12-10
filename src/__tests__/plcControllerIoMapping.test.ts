@@ -10,6 +10,7 @@ import {
   resolvePlcOutputPatches,
 } from '../plc/ioMapping';
 import type { CircuitComponent, SimulationSnapshot } from '../types/circuit';
+import { FluidSimEngine } from '../engine/simulation';
 
 const PLC_DO_CHANNELS_FOR_TEST = Array.from({ length: 16 }, (_, index) => `Q${Math.floor(index / 8)}.${index % 8}`);
 
@@ -213,6 +214,75 @@ describe('controller-scoped PLC I/O mapping', () => {
     expect(resolvePlcOutputPatches([valve], { 'Q1.2': 24 }, 'plc-16', PLC_DO_CHANNELS_FOR_TEST, true)).toEqual([
       { compId: 'valve-a', patch: { valve_pos: 1, actuated: true } },
     ]);
+  });
+
+
+  it('runs mapped input and output devices through a physical PLC scan without wires', () => {
+    const plc = component('plc-a', 'plc_8i8o', {
+      program: 'Q0.0 = I0.0',
+      auto_power: true,
+    });
+    const startSwitch = component('start-switch', 'switch_toggle', {
+      actuated: true,
+      plc_io_bindings: JSON.stringify({
+        'plc-a': { plc_input: 'I0.0' },
+      }),
+    });
+    const runLamp = component('run-lamp', 'lamp', {
+      actuated: false,
+      plc_io_bindings: JSON.stringify({
+        'plc-a': { plc_output: 'Q0.0' },
+      }),
+    });
+    const components = [plc, startSwitch, runLamp];
+    const engine = new FluidSimEngine();
+
+    let snapshot = engine.step(components, []);
+    expect(snapshot.componentStates['plc-a']?.plcInputs?.['I0.0']).toBe(true);
+    expect(snapshot.componentStates['plc-a']?.plcOutputs?.['Q0.0']).toBe(true);
+    expect(snapshot.componentStates['run-lamp']?.actuated).toBe(true);
+
+    startSwitch.properties.actuated = false;
+    snapshot = engine.step(components, []);
+    expect(snapshot.componentStates['plc-a']?.plcInputs?.['I0.0']).toBe(false);
+    expect(snapshot.componentStates['plc-a']?.plcOutputs?.['Q0.0']).toBe(false);
+    expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
+  });
+
+  it('blocks a logical actuator mapped to two PLCs and reports the ownership conflict', () => {
+    const plcA = component('plc-a', 'plc_8i8o', {
+      program: 'Q0.0 = I0.0',
+      auto_power: true,
+    });
+    const plcB = component('plc-b', 'plc_16i16o', {
+      program: 'Q0.0 = I0.0',
+      auto_power: true,
+    });
+    const startSwitch = component('start-switch', 'switch_toggle', {
+      actuated: true,
+      plc_io_bindings: JSON.stringify({
+        'plc-a': { plc_input: 'I0.0' },
+        'plc-b': { plc_input: 'I0.0' },
+      }),
+    });
+    const runLamp = component('run-lamp', 'lamp', {
+      actuated: false,
+      plc_io_bindings: JSON.stringify({
+        'plc-a': { plc_output: 'Q0.0' },
+        'plc-b': { plc_output: 'Q1.0' },
+      }),
+    });
+    const components = [plcA, plcB, startSwitch, runLamp];
+    const engine = new FluidSimEngine();
+    const snapshot = engine.step(components, []);
+
+    expect(snapshot.componentStates['plc-a']?.plcErrors?.some((error) =>
+      error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
+    )).toBe(true);
+    expect(snapshot.componentStates['plc-b']?.plcErrors?.some((error) =>
+      error.startsWith('IO_OUTPUT_CONFLICT:run-lamp:')
+    )).toBe(true);
+    expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
   });
 
   it('clearing one controller slot preserves other controllers and legacy properties', () => {
