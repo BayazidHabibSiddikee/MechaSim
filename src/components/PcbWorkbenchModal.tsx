@@ -224,6 +224,86 @@ function getPackageDims(pkg: PcbPackageStyle): { w: number; h: number } {
   }
 }
 
+type GerberPreviewPrimitive = {
+  kind: 'line' | 'flash' | 'drill';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  width: number;
+  height: number;
+  shape: 'circle' | 'rect' | 'oval';
+};
+
+function parseGerberPreview(content: string, format: GerberFileArtifact['format']): GerberPreviewPrimitive[] {
+  const primitives: GerberPreviewPrimitive[] = [];
+  if (format === 'CSV') return primitives;
+  if (format === 'Excellon') {
+    const tools = new Map<string, number>();
+    let activeTool = '';
+    for (const raw of content.split(/\\r?\\n/)) {
+      const line = raw.trim();
+      const toolDef = line.match(/^T(\\d+)C([0-9.]+)/i);
+      if (toolDef) { tools.set(toolDef[1], Number(toolDef[2])); continue; }
+      const toolSelect = line.match(/^T(\\d+)$/i);
+      if (toolSelect) { activeTool = toolSelect[1]; continue; }
+      const coordinate = line.match(/^X([+-]?[0-9.]+)Y([+-]?[0-9.]+)/i);
+      if (!coordinate) continue;
+      const diameter = tools.get(activeTool) ?? 0.8;
+      const x = Number(coordinate[1]), y = Number(coordinate[2]);
+      primitives.push({ kind: 'drill', x1: x, y1: y, x2: x, y2: y, width: diameter, height: diameter, shape: 'circle' });
+    }
+    return primitives;
+  }
+
+  const apertures = new Map<string, { shape: 'circle' | 'rect' | 'oval'; width: number; height: number }>();
+  let selectedAperture = '';
+  let x = 0, y = 0;
+  let scale = 0.0001;
+  let rotation = 0;
+  for (const raw of content.split(/\\r?\\n/)) {
+    const line = raw.trim();
+    const formatMatch = line.match(/%FSLAX(\\d)(\\d)Y\\d\\d\\*%/);
+    if (formatMatch) scale = Math.pow(10, -Number(formatMatch[2]));
+    const apertureMatch = line.match(/%ADD(\\d+)([CRO]),([0-9.]+)(?:X([0-9.]+))?\\*%/);
+    if (apertureMatch) {
+      const width = Number(apertureMatch[3]);
+      const height = Number(apertureMatch[4] ?? apertureMatch[3]);
+      apertures.set(apertureMatch[1], {
+        shape: apertureMatch[2] === 'R' ? 'rect' : apertureMatch[2] === 'O' ? 'oval' : 'circle',
+        width, height,
+      });
+      continue;
+    }
+    const rotationMatch = line.match(/^%LR(-?[0-9.]+)\\*%$/);
+    if (rotationMatch) { rotation = Number(rotationMatch[1]); continue; }
+    const selectMatch = line.match(/^D(\\d+)\\*$/);
+    if (selectMatch && Number(selectMatch[1]) >= 10) { selectedAperture = selectMatch[1]; continue; }
+    const command = line.match(/^X(-?\\d+)Y(-?\\d+)D0?([123])\\*$/);
+    if (!command) continue;
+    const nextX = Number(command[1]) * scale, nextY = Number(command[2]) * scale;
+    const operation = Number(command[3]);
+    if (operation === 2) { x = nextX; y = nextY; continue; }
+    const aperture = apertures.get(selectedAperture) ?? { shape: 'circle' as const, width: 0.2, height: 0.2 };
+    const angle = rotation * Math.PI / 180;
+    const width = aperture.shape === 'circle'
+      ? aperture.width
+      : Math.abs(Math.cos(angle)) * aperture.width + Math.abs(Math.sin(angle)) * aperture.height;
+    const height = aperture.shape === 'circle'
+      ? aperture.height
+      : Math.abs(Math.sin(angle)) * aperture.width + Math.abs(Math.cos(angle)) * aperture.height;
+    primitives.push({
+      kind: operation === 1 ? 'line' : 'flash',
+      x1: x, y1: y, x2: nextX, y2: nextY,
+      width: operation === 1 ? aperture.width : width,
+      height: operation === 1 ? aperture.width : height,
+      shape: aperture.shape,
+    });
+    x = nextX; y = nextY;
+  }
+  return primitives;
+}
+
 export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   open,
   embedded = false,
@@ -450,6 +530,10 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   }, [activeLayout]);
   const activeGerber =
     gerberFiles[Math.min(selectedGerberIdx, gerberFiles.length - 1)] ?? gerberFiles[0];
+  const activeGerberPreview = useMemo(
+    () => activeGerber ? parseGerberPreview(activeGerber.content, activeGerber.format) : [],
+    [activeGerber]
+  );
 
   const allViolations: Array<PcbDrcViolation | ConnectivityIssue> = useMemo(
     () => [...activeLayout.drc.violations, ...connectivityCheck.issues],
@@ -1401,8 +1485,48 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                     </button>
                   ))}
                 </div>
-                <div className="flex-1 rounded-lg border border-[var(--fs-border-strong)] bg-[#070c15] p-3 font-mono text-[11px] text-emerald-300 overflow-y-auto">
-                  <pre className="whitespace-pre-wrap">{activeGerber.content}</pre>
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 flex-1 min-h-0">
+                  <div className="min-h-[260px] rounded-lg border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
+                    <div className="flex items-center justify-between gap-2 mb-2 text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                      <span>Layer artwork preview</span>
+                      <span>{activeGerberPreview.length} primitives</span>
+                    </div>
+                    {activeGerber.format === 'CSV' ? (
+                      <div className="flex-1 grid place-items-center text-xs text-[var(--fs-text-3)]">Pick-and-place data has no 2D artwork preview.</div>
+                    ) : (
+                      <svg
+                        viewBox={`0 0 ${activeLayout.config.widthMm} ${activeLayout.config.heightMm}`}
+                        role="img"
+                        aria-label={`${activeGerber.layerLabel} artwork preview`}
+                        className="w-full flex-1 min-h-0 rounded bg-[#0b1422]"
+                        preserveAspectRatio="xMidYMid meet"
+                      >
+                        <rect x="0" y="0" width={activeLayout.config.widthMm} height={activeLayout.config.heightMm} fill="#0b1422" stroke="#64748b" strokeWidth="0.25" />
+                        <g transform={`translate(0 ${activeLayout.config.heightMm}) scale(1 -1)`}>
+                          {activeGerberPreview.map((primitive, index) => {
+                            const color = primitive.kind === 'drill' ? '#38bdf8' : primitive.kind === 'line' ? '#fbbf24' : '#34d399';
+                            if (primitive.kind === 'line') {
+                              return <line key={index} x1={primitive.x1} y1={primitive.y1} x2={primitive.x2} y2={primitive.y2} stroke={color} strokeWidth={primitive.width} strokeLinecap="round" />;
+                            }
+                            if (primitive.shape === 'rect') {
+                              return <rect key={index} x={primitive.x1 - primitive.width / 2} y={primitive.y1 - primitive.height / 2} width={primitive.width} height={primitive.height} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} rx={primitive.kind === 'drill' ? primitive.width / 2 : 0} />;
+                            }
+                            if (primitive.shape === 'oval') {
+                              return <ellipse key={index} cx={primitive.x1} cy={primitive.y1} rx={primitive.width / 2} ry={primitive.height / 2} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} />;
+                            }
+                            return <circle key={index} cx={primitive.x1} cy={primitive.y1} r={primitive.width / 2} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} />;
+                          })}
+                        </g>
+                      </svg>
+                    )}
+                    <div className="mt-2 flex flex-wrap gap-3 text-[10px] text-[var(--fs-text-3)]">
+                      <span className="text-amber-300">● Copper / artwork</span>
+                      <span className="text-sky-300">○ Drill locations</span>
+                    </div>
+                  </div>
+                  <div className="min-h-[260px] rounded-lg border border-[var(--fs-border-strong)] bg-[#070c15] p-3 font-mono text-[10px] text-emerald-300 overflow-auto">
+                    <pre className="whitespace-pre-wrap">{activeGerber.content}</pre>
+                  </div>
                 </div>
               </div>
             ) : pcbSubMode === 'report' ? (
