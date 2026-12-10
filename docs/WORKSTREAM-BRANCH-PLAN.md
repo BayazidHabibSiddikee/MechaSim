@@ -36,7 +36,7 @@ Parent implementation: [PR #6](https://github.com/BayazidHabibSiddikee/MechaSim/
 
 | Branch | Work | Initial base | PR target / dependency |
 |---|---|---|---|
-| `feat/plc-controller-io-mapping` | Per-controller I/O bindings, hardware capacity, solver contract, diagnostics | `feat/shared-plc-runtime` at `3227b70b50335a8f7114d89f72fced1d63b3a16b` | Target `feat/shared-plc-runtime` while PR #6 is open |
+| `feat/plc-controller-io-mapping` | Per-controller I/O bindings, channel capacity, logical I/O routing, wired-terminal precedence, conflict diagnostics | `feat/shared-plc-runtime` at `3227b70b50335a8f7114d89f72fced1d63b3a16b` | [Draft PR #9](https://github.com/BayazidHabibSiddikee/MechaSim/pull/9); Node 22/24 CI green on `17626f2`; final machine-level fault matrix remains in the integration branch |
 | `feat/plc-physical-force-overrides` | Per-PLC force state and fail-safe cleanup | Same PR #6 parent | Target `feat/shared-plc-runtime`; validate with mapping |
 | `feat/plc-physical-scan-telemetry` | Bounded per-controller scan history and UI | Same PR #6 parent | Target `feat/shared-plc-runtime`; use stable controller lifecycle |
 | `feat/phase-6-plc-integration-validation` | Multi-PLC integration tests and final Phase 6 gate | `feat/shared-plc-runtime` | Update after the three feature branches are integrated |
