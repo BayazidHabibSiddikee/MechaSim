@@ -14,19 +14,24 @@ This phase adds integration and acceptance evidence. It should not become a catc
 
 - Phase 5: native Linux packaging, independent 3D placement, and CAD mesh import/export.
 - Phase 6: shared PLC workspace, controller-scoped I/O mapping, physical force overrides, physical scan telemetry, and PLC integration validation.
-- Existing electrical/SPICE/PCB work must be brought to the same agreed integration baseline before final release validation.
+- Existing subsystem reviews: PR #3 (PCB hardening) and PR #7 (SPICE parser validation).
+- Phase 7 feature workstreams: `feat/reference-press-clamp-machine`, `feat/electrical-solenoid-driver-model`, `feat/spice-solenoid-driver-validation`, `feat/pcb-solenoid-driver-board`, and `feat/electrohydraulic-control-integration`.
+- Optional secondary controller validation: `feat/mcu-control-path-validation`.
 
-Do not begin final end-to-end acceptance on a branch that does not include the approved Phase 5 and Phase 6 results. Rebase or retarget this branch when those feature stacks have been integrated.
+Do not begin final end-to-end acceptance on a branch that does not include the approved Phase 5 and Phase 6 results and the reviewed SPICE/PCB baselines. The SPICE and PCB follow-up branches are stacked on PR #7 and PR #3 respectively. Rebase or retarget this branch when those feature stacks have been integrated.
+
+The recommended eight-hour validation schedule is documented in [MECHASIM-INTEGRATION-SPRINT.md](MECHASIM-INTEGRATION-SPRINT.md). The schedule assumes implementation is already complete; it is not a feature-development estimate.
 
 ## Scope
 
 ### Reference engineering project
 
-Create or maintain one small, deterministic reference project representing an electro-hydraulic control system:
+Use the hydraulic press + pneumatic clamp reference project as the primary machine fixture. Reuse existing press/clamp presets where appropriate and avoid duplicating a valid preset. It must represent:
 
-- hydraulic power source, directional valve, and loaded actuator;
-- electrical supply, protection, and solenoid control;
-- a physical PLC with sensors and actuators, with a virtual PLC alternative for a schematic without physical PLC hardware;
+- hydraulic power source, directional valve, loaded press actuator, and pneumatic clamp;
+- electrical supply, protection, solenoid-driver abstraction, and separate transistor-level SPICE validation;
+- a physical PLC with sensors and actuators, with a virtual PLC alternative; MCU remains an independently tested optional controller path;
+- matching SPICE and PCB artifacts for the solenoid driver, with DRC/model fidelity limitations recorded;
 - linked 2D schematic and 3D Digital Twin representation;
 - optional imported CAD mesh for physical context, kept separate from simulation topology.
 
@@ -43,6 +48,8 @@ The reference project must include setup instructions and documented expected be
 - Verify the reference project can be saved, reopened, and reproduced.
 
 ### Release evidence
+
+- Use the [eight-hour integration sprint](MECHASIM-INTEGRATION-SPRINT.md) as the operational acceptance checklist after all feature branches are ready.
 
 - Add a deterministic end-to-end regression suite for the reference project.
 - Record known limitations and any unsupported model behavior; do not label simplified models as fully validated physical behavior.
