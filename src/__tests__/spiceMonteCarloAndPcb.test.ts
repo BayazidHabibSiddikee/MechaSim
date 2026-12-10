@@ -267,18 +267,28 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(drc.passed, JSON.stringify(drc)).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
-    expect(gerbers.length).toBe(7);
+    expect(gerbers.length).toBe(9);
 
     const gtl = gerbers.find((g) => g.filename.endsWith('.GTL'));
     const gbl = gerbers.find((g) => g.filename.endsWith('.GBL'));
-    const drl = gerbers.find((g) => g.filename.endsWith('.DRL'));
+    const pth = gerbers.find((g) => g.filename.endsWith('_PTH.DRL'));
+    const npth = gerbers.find((g) => g.filename.endsWith('_NPTH.DRL'));
+    const topMask = gerbers.find((g) => g.filename.endsWith('.GTS'));
+    const bottomMask = gerbers.find((g) => g.filename.endsWith('.GBS'));
     const cpl = gerbers.find((g) => g.filename.endsWith('.csv'));
 
     expect(gtl?.content).toContain('%FSLAX24Y24*%');
     expect(gtl?.content).toContain('M02*');
     expect(gbl?.content).toContain('Bottom Copper (B.Cu)');
-    expect(drl?.content).toContain('M48');
-    expect(drl?.content).toContain('M30');
+    expect(pth?.content).toContain('PTH Excellon');
+    expect(pth?.content).toContain('M48');
+    expect(pth?.content).toContain('M30');
+    expect(npth?.content).toContain('NPTH Excellon');
+    expect(npth?.content).toContain('C3.200');
+    expect(npth?.content).toContain('M30');
+    expect(topMask?.content).toContain('%ADD');
+    expect(topMask?.content).toContain('Bottom');
+    expect(bottomMask?.content).toContain('%ADD');
     expect(cpl?.content).toContain('Designator,Component,Package,Mid X (mm),Mid Y (mm),Layer,Rotation');
   });
 });
