@@ -426,7 +426,10 @@ export function extractPhysicalIoDevices(
         st?.valvePos ?? comp.properties.valve_pos ?? (comp.properties.actuated ? 1 : 0)
       );
       const explicitA = resolveControllerIoAddress(comp, controllerId, 'plc_output');
-      const autoA = !explicitA && !anyValveExplicit && firstValve?.id === comp.id ? 'Q0.0' : '';
+      const autoA =
+        !controllerId && !explicitA && !anyValveExplicit && firstValve?.id === comp.id
+          ? 'Q0.0'
+          : '';
       const domain = resolveIoDeviceDomain(comp);
 
       devices.push({
@@ -452,7 +455,9 @@ export function extractPhysicalIoDevices(
       if (isDualCoilValve(comp.type)) {
         const explicitB = resolveControllerIoAddress(comp, controllerId, 'plc_output_b');
         const autoB =
-          !explicitB && !anyValveExplicit && firstValve?.id === comp.id ? 'Q0.1' : '';
+          !controllerId && !explicitB && !anyValveExplicit && firstValve?.id === comp.id
+            ? 'Q0.1'
+            : '';
 
         devices.push({
           key: `${comp.id}:retract`,
@@ -892,7 +897,8 @@ export function resolvePlcOutputPatches(
     if (DIRECTIONAL_VALVE_TYPES.has(comp.type)) {
       const explicitA = getOutputAddress(comp, 'plc_output');
       const explicitB = getOutputAddress(comp, 'plc_output_b');
-      const useLegacyDefault = !anyValveExplicit && firstValve?.id === comp.id;
+      const useLegacyDefault =
+        !controllerId && !anyValveExplicit && firstValve?.id === comp.id;
 
       const pinA = explicitA || (useLegacyDefault ? 'Q0.0' : '');
       const pinB = explicitB || (useLegacyDefault && isDualCoilValve(comp.type) ? 'Q0.1' : '');
