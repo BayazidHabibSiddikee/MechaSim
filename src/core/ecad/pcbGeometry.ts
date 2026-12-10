@@ -131,7 +131,7 @@ export function padCopperCorners(pad: PcbGeometryPad): PcbGeometryPoint[] {
 function padBoundarySamples(pad: PcbGeometryPad, count = 96): PcbGeometryPoint[] {
   if (pad.shape === 'rect') return padCopperCorners(pad);
   const rx = Math.max(pad.widthMm / 2, 1e-9);
-  const ry = Math.max(pad.heightMm / 2, 1e-9);
+  const ry = pad.shape === 'circle' ? rx : Math.max(pad.heightMm / 2, 1e-9);
   const angle = ((pad.rotationDeg ?? 0) * Math.PI) / 180;
   return Array.from({ length: count }, (_, index) => {
     const theta = (index / count) * Math.PI * 2;
