@@ -761,3 +761,34 @@ export function resolvePlcOutputPatches(
 
   return patches;
 }
+
+
+export interface PlcOutputDispatchHandlers {
+  onDriveValve?: (compId: string, valvePos: number, actuated: boolean) => void;
+  onDriveComponent?: (compId: string, patch: Record<string, number | string | boolean>) => void;
+}
+
+/**
+ * Applies a resolved PLC output image to the linked schematic plant.
+ * Component-level updates are preferred because they also cover electrical
+ * actuators and power sources; the valve callback remains a compatibility fallback.
+ */
+export function dispatchPlcOutputImage(
+  components: CircuitComponent[],
+  outVoltages: Record<string, number>,
+  handlers: PlcOutputDispatchHandlers
+): PlcOutputComponentPatch[] {
+  const patches = resolvePlcOutputPatches(components, outVoltages);
+  for (const item of patches) {
+    if (handlers.onDriveComponent) {
+      handlers.onDriveComponent(item.compId, item.patch);
+    } else if (handlers.onDriveValve && 'valve_pos' in item.patch) {
+      handlers.onDriveValve(
+        item.compId,
+        Number(item.patch.valve_pos ?? 0),
+        Boolean(item.patch.actuated)
+      );
+    }
+  }
+  return patches;
+}
