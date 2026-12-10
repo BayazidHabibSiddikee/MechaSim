@@ -853,55 +853,80 @@ export function buildPcbLayoutFromCircuit(
     a.net.netName.localeCompare(b.net.netName)
   );
 
-  for (const { net, traceW, pStart, pEnd } of routeRequests) {
-    const layers: PcbCopperLayer[] =
-      pStart.drillMm > 0 && pEnd.drillMm > 0
-        ? ['F.Cu', 'B.Cu']
-        : ['F.Cu'];
-    const candidates = layers
-      .map((layer) => ({
-        layer,
-        points: findObstacleAwarePcbRoute({
-          widthMm: config.widthMm,
-          heightMm: config.heightMm,
-          gridPitchMm: config.gridPitchMm,
-          clearanceMm: config.clearanceMinMm,
-          traceWidthMm: traceW,
-          routingAngleMode: config.routingAngleMode,
+  const routeWithOrder = (requests: typeof routeRequests): PcbTraceSegment[] => {
+    const planned: PcbTraceSegment[] = [];
+    for (const { net, traceW, pStart, pEnd } of requests) {
+      const layers: PcbCopperLayer[] =
+        pStart.drillMm > 0 && pEnd.drillMm > 0
+          ? ['F.Cu', 'B.Cu']
+          : ['F.Cu'];
+      const candidates = layers
+        .map((layer) => ({
           layer,
-          netName: net.netName,
-          start: pStart,
-          end: pEnd,
-          pads: allPads,
-          traces,
-          vias,
-          keepouts: mountingHoles.map((hole) => ({
-            xMm: hole.xMm,
-            yMm: hole.yMm,
-            radiusMm: hole.annularDiaMm / 2,
-          })),
-        }),
-      }))
-      .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
-        candidate.points !== null
-      )
-      .sort((a, b) => {
-        const length = (points: Array<{ xMm: number; yMm: number }>) =>
-          points.slice(1).reduce((sum, point, index) =>
-            sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
-        return length(a.points) - length(b.points);
+          points: findObstacleAwarePcbRoute({
+            widthMm: config.widthMm,
+            heightMm: config.heightMm,
+            gridPitchMm: config.gridPitchMm,
+            clearanceMm: config.clearanceMinMm,
+            traceWidthMm: traceW,
+            routingAngleMode: config.routingAngleMode,
+            layer,
+            netName: net.netName,
+            start: pStart,
+            end: pEnd,
+            pads: allPads,
+            traces: planned,
+            vias,
+            keepouts: mountingHoles.map((hole) => ({
+              xMm: hole.xMm,
+              yMm: hole.yMm,
+              radiusMm: hole.annularDiaMm / 2,
+            })),
+          }),
+        }))
+        .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
+          candidate.points !== null
+        )
+        .sort((a, b) => {
+          const length = (points: Array<{ xMm: number; yMm: number }>) =>
+            points.slice(1).reduce((sum, point, index) =>
+              sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
+          return length(a.points) - length(b.points);
+        });
+      const route = candidates[0];
+      if (!route) continue;
+      planned.push({
+        id: `trk_${planned.length + 1}`,
+        netName: net.netName,
+        layer: route.layer,
+        widthMm: traceW,
+        points: route.points,
       });
-    const route = candidates[0];
-    if (!route) continue;
+    }
+    return planned;
+  };
 
-    traces.push({
-      id: `trk_${traceCounter++}`,
-      netName: net.netName,
-      layer: route.layer,
-      widthMm: traceW,
-      points: route.points,
-    });
+  // First pass reserves space for the widest and longest connections.
+  let bestRoutePass = routeWithOrder(routeRequests);
+  // If congestion leaves nets open, rip up the first pass and try a different
+  // deterministic order from scratch. Keep the pass that connects the most
+  // requested pad pairs, breaking ties by total copper length.
+  if (bestRoutePass.length < routeRequests.length) {
+    const alternateOrder = [...routeRequests].sort((a, b) =>
+      a.traceW - b.traceW ||
+      a.distance - b.distance ||
+      a.net.netName.localeCompare(b.net.netName)
+    );
+    const alternatePass = routeWithOrder(alternateOrder);
+    const totalLength = (items: PcbTraceSegment[]) => items.reduce((sum, trace) =>
+      sum + trace.points.slice(1).reduce((length, point, index) =>
+        length + Math.hypot(point.xMm - trace.points[index].xMm, point.yMm - trace.points[index].yMm), 0), 0);
+    if (
+      alternatePass.length > bestRoutePass.length ||
+      (alternatePass.length === bestRoutePass.length && totalLength(alternatePass) < totalLength(bestRoutePass))
+    ) bestRoutePass = alternatePass;
   }
+  traces.push(...bestRoutePass);
 
   const drc = runPcbDrc({
     config,
