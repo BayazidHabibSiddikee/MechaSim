@@ -600,6 +600,158 @@ describe('PLC timer and counter boundary semantics', () => {
 });
 
 
+describe('PLC scan validation and fail-safe behavior', () => {
+  it('rejects a malformed later rung before any part of the scan can mutate state', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const validProgram: PLCProgram = {
+      rungs: [
+        {
+          id: 'healthy-output',
+          root: {
+            id: 'healthy-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'input', kind: 'NO', address: 'I0.0' },
+              { id: 'coil', kind: 'COIL', address: 'Q0.0' },
+            ],
+          },
+        },
+        { id: 'healthy-timer', root: { id: 'ton', kind: 'TON', address: 'T1', presetMs: 100 } },
+      ],
+    };
+
+    plc.scan(validProgram, { 'I0.0': 24 }, 20);
+    expect(plc.memory.Q['Q0.0']).toBe(true);
+    expect(plc.memory.T.T1.elapsedMs).toBe(20);
+    const before = plc.snapshotMemory();
+    const scanCount = plc.lastTelemetry.scanCount;
+
+    const malformedProgram: PLCProgram = {
+      rungs: [
+        {
+          id: 'would-write-first',
+          root: {
+            id: 'would-write-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'new-output-contact', kind: 'NO', address: 'I0.1' },
+              { id: 'new-output-coil', kind: 'COIL', address: 'Q0.1' },
+            ],
+          },
+        },
+        {
+          id: 'malformed-later-rung',
+          condition: 'I0.0 AND (',
+          root: { id: 'bad-output', kind: 'COIL', address: 'Q0.2' },
+        },
+      ],
+    };
+
+    const outputs = plc.scan(malformedProgram, { 'I0.0': 0, 'I0.1': 24 }, 100);
+    expect(Object.values(outputs).every((voltage) => voltage === 0)).toBe(true);
+    expect(plc.memory.I).toEqual(before.I); // Validation happens before input sampling.
+    expect(plc.memory.T).toEqual(before.T);
+    expect(plc.memory.C).toEqual(before.C);
+    expect(plc.memory.M).toEqual(before.M);
+    expect(plc.memory.Q).toEqual(Object.fromEntries(Object.keys(before.Q).map((key) => [key, false])));
+    expect(plc.lastTelemetry.scanCount).toBe(scanCount);
+    expect(plc.lastTelemetry.error).toMatch(/Rung malformed-later-rung/);
+  });
+
+  it('rejects unavailable contacts, invalid coil targets, duplicate IDs, and unsupported instructions', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const invalidPrograms: PLCProgram[] = [
+      { rungs: [{ id: 'bad-input', condition: 'I1.0', root: { id: 'coil-a', kind: 'COIL', address: 'Q0.0' } }] },
+      { rungs: [{ id: 'bad-coil', root: { id: 'coil-b', kind: 'COIL', address: 'I0.0' } }] },
+      {
+        rungs: [{
+          id: 'duplicate-nodes',
+          root: {
+            id: 'duplicate-series',
+            kind: 'SERIES',
+            children: [
+              { id: 'same-node', kind: 'COIL', address: 'Q0.0' },
+              { id: 'same-node', kind: 'COIL', address: 'Q0.1' },
+            ],
+          },
+        }],
+      },
+      { rungs: [{ id: 'unknown-kind', root: { id: 'unknown', kind: 'PWM' } as unknown as PLCProgram['rungs'][number]['root'] }] },
+    ];
+
+    for (const program of invalidPrograms) {
+      const outputs = plc.scan(program, { 'I0.0': 24 }, 10);
+      expect(Object.values(outputs).every((voltage) => voltage === 0)).toBe(true);
+      expect(plc.lastTelemetry.error).toBeTruthy();
+    }
+  });
+
+  it('rejects cyclic or excessively deep ladder trees without recursion failure', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const cyclic = { id: 'cycle', kind: 'SERIES', children: [] as unknown[] };
+    cyclic.children.push(cyclic);
+
+    const cyclicProgram = {
+      rungs: [{ id: 'cycle-rung', root: cyclic }],
+    } as unknown as PLCProgram;
+    const cyclicOutputs = plc.scan(cyclicProgram, {}, 10);
+    expect(Object.values(cyclicOutputs).every((voltage) => voltage === 0)).toBe(true);
+    expect(plc.lastTelemetry.error).toMatch(/cycle or a reused node/);
+
+    let deepNode: unknown = { id: 'deep-leaf', kind: 'COIL', address: 'Q0.0' };
+    for (let i = 0; i < 70; i += 1) {
+      deepNode = { id: `deep-${i}`, kind: 'SERIES', children: [deepNode] };
+    }
+    const deepProgram = {
+      rungs: [{ id: 'deep-rung', root: deepNode }],
+    } as unknown as PLCProgram;
+    const deepOutputs = plc.scan(deepProgram, {}, 10);
+    expect(Object.values(deepOutputs).every((voltage) => voltage === 0)).toBe(true);
+    expect(plc.lastTelemetry.error).toMatch(/64-level safety limit/);
+  });
+
+  it('recovers cleanly on the next valid scan after a rejected program', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const invalid: PLCProgram = {
+      rungs: [{ id: 'bad', condition: 'NOT (', root: { id: 'bad-coil', kind: 'COIL', address: 'Q0.0' } }],
+    };
+    plc.scan(invalid, {}, 10);
+    expect(plc.lastTelemetry.error).toBeTruthy();
+
+    const valid: PLCProgram = {
+      rungs: [{
+        id: 'good',
+        root: {
+          id: 'good-series',
+          kind: 'SERIES',
+          children: [
+            { id: 'input', kind: 'NO', address: 'I0.0' },
+            { id: 'output', kind: 'COIL', address: 'Q0.0' },
+          ],
+        },
+      }],
+    };
+    expect(plc.scan(valid, { 'I0.0': 24 }, 10)['Q0.0']).toBe(24);
+    expect(plc.lastTelemetry.error).toBeUndefined();
+    expect(plc.lastTelemetry.scanCount).toBe(1);
+  });
+
+  it('rejects a non-record input image and prevents forced outputs from bypassing fail-safe shutdown', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    plc.setForce('Q0.0', 'FORCE_1');
+    const outputs = plc.scan({ rungs: [] }, null as unknown as Record<string, number>, 10);
+
+    expect(outputs['Q0.0']).toBe(0);
+    expect(plc.memory.Q['Q0.0']).toBe(false);
+    expect(plc.lastTelemetry.error).toMatch(/Input voltage image must be a record/);
+  });
+});
+
 describe('PLC lifecycle and hardware regression', () => {
   it('drops outputs on STOP while retaining runtime state for a later START', () => {
     const plc = new PLCEngine(8, 8);
