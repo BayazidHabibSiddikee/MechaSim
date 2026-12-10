@@ -416,3 +416,27 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
 });
 
 
+
+
+describe('PCB Gerber dynamic trace apertures', () => {
+  it('declares and selects an aperture for every unique generated trace width', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
+    const layout = buildPcbLayoutFromCircuit(preset.data.components, preset.data.connections, {
+      ...createDefaultPcbBoardConfig('Dynamic_Aperture_Test'),
+      excludeFluidComponents: true,
+      signalTraceWidthMm: 0.47,
+      powerTraceWidthMm: 0.93,
+    });
+    const gerber = exportGerberBundle(layout).find((file) => file.filename.endsWith('.GTL'))!;
+    const definitions = [...gerber.content.matchAll(/%ADD(\\d+)C,([0-9.]+)\\*%/g)];
+    const apertureByWidth = new Map(definitions.map((match) => [match[2], match[1]]));
+    const widths = [...new Set(layout.traces.map((trace) => Number(trace.widthMm.toFixed(3)).toFixed(3)))];
+
+    expect(widths.length).toBeGreaterThan(0);
+    for (const width of widths) {
+      const dCode = apertureByWidth.get(width);
+      expect(dCode, \`missing aperture definition for \${width} mm\`).toBeDefined();
+      expect(gerber.content).toContain(\`D\${dCode}*\`);
+    }
+  });
+});
