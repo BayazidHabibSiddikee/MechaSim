@@ -11,6 +11,7 @@ MechaSim is a web-based, multi-domain mechatronics workbench for building and st
 - **PCB and ECAD** — KiCad schematic/PCB interchange, footprint placement, prototype routing, DRC diagnostics, and Gerber/Excellon export.
 - **MCU and hardware lab** — microcontroller-focused editing, hardware experiments, serial workflows, and supported Web Serial operations.
 - **3D digital twin** — a synchronized Three.js representation of supported schematic components and their simulated state.
+- **MCP for AI tools** — a local Model Context Protocol server for component discovery, circuit validation, headless simulation, schematic ERC, and model-coverage checks.
 
 ## Engineering scope and limitations
 
@@ -20,32 +21,35 @@ MechaSim is an evolving engineering and learning tool, not a certified replaceme
 - The PCB workspace currently provides prototype footprint mapping, routing, and rule checks. A DRC pass is not manufacturing certification; validate exported boards in a dedicated PCB tool and against the fabricator's design rules before ordering.
 - Synthetic PCB previews are demonstrations only. They are blocked from fabrication export.
 - Firmware execution in a simulated MCU is distinct from running firmware on a physical board. Check the selected board and upload path before treating a simulation result as hardware validation.
+- The current MCP server is local stdio only. Its schematic ERC tool is not PCB DRC, and its initial tool set does not yet expose SPICE analyses or PCB fabrication workflows.
 
 ## Getting started
 
 Requires Node.js 22.12 or newer (Vitest 5 runtime requirement).
 
-```bash
+\`\`\`bash
 npm ci
 npm run dev      # Dev server on http://localhost:3000
 npm test         # Run the Vitest unit and regression suite
 npm run lint     # TypeScript type check
 npm run build    # Production Vite bundle
-```
+npm run mcp      # Start the local stdio MCP server for an AI client
+\`\`\`
 
 For strict localhost-only binding on a local machine:
 
-```bash
+\`\`\`bash
 VITE_HOST=127.0.0.1 VITE_ALLOWED_HOSTS=localhost,127.0.0.1 npm run dev
-```
+\`\`\`
 
 ## Project documentation
 
-- `MISSION.md` — technical repository audit and architectural principles
-- `PLAN.md` — product scope, non-goals, and phased roadmap
-- `BACKLOG.md` — prioritized engineering work
-- `SESSIONS.md` — chronological engineering log
-- `AGENTS.md` — contributor and AI-agent rules
-- `DESIGN.md` — visual identity and layout standards
-- `SCHEMA.md` — circuit JSON schema and simulation state contracts
-- `SKILL.md` — repeatable engineering workflows
+- \`MISSION.md\` — technical repository audit and architectural principles
+- \`PLAN.md\` — product scope, non-goals, and phased roadmap
+- \`BACKLOG.md\` — prioritized engineering work
+- \`SESSIONS.md\` — chronological engineering log
+- \`AGENTS.md\` — contributor and AI-agent rules
+- \`DESIGN.md\` — visual identity and layout standards
+- \`SCHEMA.md\` — circuit JSON schema and simulation state contracts
+- \`SKILL.md\` — repeatable engineering workflows
+- [\`docs/MCP_SERVER.md\`](docs/MCP_SERVER.md) — MCP setup, supported tools, and client configuration
