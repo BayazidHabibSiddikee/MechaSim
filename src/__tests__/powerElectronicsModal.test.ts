@@ -678,6 +678,42 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(report.summary.vSecondaryRms).toBeLessThan(200);
   });
 
+  it('labels non-PV FFT output as measured data rather than passing unspecified assignment limits', () => {
+    const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
+    const html = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: rectPreset.title,
+        components: rectPreset.data.components,
+        connections: rectPreset.data.connections,
+        onClose: () => {},
+        onLoadPreset: () => {},
+      })
+    );
+
+    expect(html).toContain('Measured results:');
+    expect(html).toContain('Measurement only · no assignment limits');
+    expect(html).not.toContain('Assignment Spec Targets Met:');
+    expect(html).not.toContain('≤ 5% PASS');
+  });
+
+  it('keeps advanced FFT controls collapsed by default', () => {
+    const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter')!;
+    const html = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: pvPreset.title,
+        components: pvPreset.data.components,
+        connections: pvPreset.data.connections,
+        onClose: () => {},
+        onLoadPreset: () => {},
+      })
+    );
+
+    expect(html).toContain('data-testid="power-fft-advanced-toggle"');
+    expect(html).toMatch(/data-testid="power-fft-advanced-spectrum-controls" class="hidden"/);
+    expect(html).toMatch(/data-testid="fft-advanced-range" class="hidden"/);
+  });
   it('PowerElectronicsModal renders FFT fields and Recharts harmonic container via SSR when open', () => {
     const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter')!;
     const noop = () => {};
