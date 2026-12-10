@@ -1216,6 +1216,16 @@ function mmToGerberCoord(valMm: number): string {
  * Excellon NC Drill (.DRL), and Pick-and-Place Centroid (.CSV) for PCB fabrication.
  */
 export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[] {
+  // Assign a distinct aperture to every actual trace width.
+  const uniqueWidths = Array.from(
+    new Set(layout.traces.map((trace) => Number(trace.widthMm.toFixed(3))))
+  ).sort((a, b) => a - b);
+  const traceApertureMap = new Map<string, number>();
+  uniqueWidths.forEach((width, index) => traceApertureMap.set(width.toFixed(3), 10 + index));
+  const D_CIRCLE_PAD = 10 + uniqueWidths.length;
+  const D_RECT_PAD = D_CIRCLE_PAD + 1;
+  const D_VIA = D_RECT_PAD + 1;
+
   const buildCopperGerber = (layer: PcbCopperLayer, ext: string, desc: string): GerberFileArtifact => {
     const lines: string[] = [
       `G04 MechaSim Ultiboard RS-274X Gerber — ${desc}*`,
@@ -1223,34 +1233,39 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       `%FSLAX24Y24*%`,
       `%MOMM*%`,
       `%LPD*%`,
-      `%ADD10C,${layout.config.signalTraceWidthMm.toFixed(3)}*%`,
-      `%ADD11C,${layout.config.powerTraceWidthMm.toFixed(3)}*%`,
-      `%ADD12C,1.600*%`,
-      `%ADD13R,1.600X1.600*%`,
-      `%ADD14C,${layout.config.viaOuterMm.toFixed(3)}*%`,
     ];
+    for (const [width, dCode] of traceApertureMap) {
+      lines.push(`%ADD${dCode}C,${width}*%`);
+    }
+    lines.push(
+      `%ADD${D_CIRCLE_PAD}C,1.600*%`,
+      `%ADD${D_RECT_PAD}R,1.600X1.600*%`,
+      `%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`
+    );
 
     // Flash pads
     for (const fp of layout.footprints) {
       for (const pad of fp.pads) {
         // SMD pads only on F.Cu
         if (pad.drillMm === 0 && layer !== 'F.Cu') continue;
-        lines.push(pad.shape === 'rect' ? 'D13*' : 'D12*');
+        lines.push(pad.shape === 'rect' ? `D${D_RECT_PAD}*` : `D${D_CIRCLE_PAD}*`);
         lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
       }
     }
 
     // Flash vias
     for (const via of layout.vias) {
-      lines.push('D14*');
+      lines.push(`D${D_VIA}*`);
       lines.push(`X${mmToGerberCoord(via.xMm)}Y${mmToGerberCoord(via.yMm)}D03*`);
     }
 
     // Draw copper traces on this layer
     for (const trk of layout.traces) {
       if (trk.layer !== layer || trk.points.length < 2) continue;
-      const isPwr = trk.widthMm >= layout.config.powerTraceWidthMm;
-      lines.push(isPwr ? 'D11*' : 'D10*');
+      const widthKey = Number(trk.widthMm.toFixed(3)).toFixed(3);
+      const dCode = traceApertureMap.get(widthKey);
+      if (dCode === undefined) throw new Error(`Missing Gerber aperture for trace width ${widthKey} mm.`);
+      lines.push(`D${dCode}*`);
       lines.push(
         `X${mmToGerberCoord(trk.points[0].xMm)}Y${mmToGerberCoord(trk.points[0].yMm)}D02*`
       );
