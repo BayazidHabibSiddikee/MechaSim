@@ -17,7 +17,18 @@ function tokenize(expression: string): string[] {
       if (/^\s*$/.test(expression.slice(offset))) break;
       throw new SyntaxError(`Unexpected token near "${expression.slice(offset, offset + 16)}"`);
     }
-    tokens.push(match[1].toUpperCase());
+    const token = match[1].toUpperCase();
+    const leadingWhitespace = match[0].match(/^\\s*/)?.[0].length ?? 0;
+    const tokenStart = offset + leadingWhitespace;
+    const previousChar = expression[tokenStart - 1];
+    const nextChar = expression[TOKEN_RE.lastIndex];
+    if (token !== '(' && token !== ')' && previousChar && !/[\\s(]/.test(previousChar)) {
+      throw new SyntaxError('Missing separator before "' + token + '"');
+    }
+    if (token !== '(' && token !== ')' && nextChar && !/[\\s),&|^!~]/.test(nextChar)) {
+      throw new SyntaxError('Missing separator after "' + token + '"');
+    }
+    tokens.push(token);
     offset = TOKEN_RE.lastIndex;
   }
   if (tokens.length === 0) throw new SyntaxError('Boolean expression is empty');
