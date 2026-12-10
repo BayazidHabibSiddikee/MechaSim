@@ -18,6 +18,8 @@ export interface PlcCompilerOptions {
   outputPorts?: readonly string[];
 }
 
+const compiledProgramCache = new Map<string, PlcCompileResult>();
+
 const NUMBER = '[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?';
 const TARGET = '[QM]\\d+(?:\\.\\d+)?';
 
@@ -117,6 +119,9 @@ export function compilePlcTextProgram(
 ): PlcCompileResult {
   const inputPorts = options.inputPorts ?? Array.from({ length: 16 }, (_, i) => 'I' + Math.floor(i / 8) + '.' + (i % 8));
   const outputPorts = options.outputPorts ?? Array.from({ length: 16 }, (_, i) => 'Q' + Math.floor(i / 8) + '.' + (i % 8));
+  const cacheKey = inputPorts.join(',') + '|' + outputPorts.join(',') + '|' + (source ?? '');
+  const cached = compiledProgramCache.get(cacheKey);
+  if (cached) return cached;
   const diagnostics: PlcCompileDiagnostic[] = [];
   const rungs: PLCRung[] = [];
 
@@ -216,5 +221,11 @@ export function compilePlcTextProgram(
     });
   });
 
-  return { program: { name: 'Compiled PLC Text Program', rungs }, diagnostics };
+  const result = { program: { name: 'Compiled PLC Text Program', rungs }, diagnostics };
+  if (compiledProgramCache.size >= 128) {
+    const oldestKey = compiledProgramCache.keys().next().value;
+    if (oldestKey !== undefined) compiledProgramCache.delete(oldestKey);
+  }
+  compiledProgramCache.set(cacheKey, result);
+  return result;
 }
