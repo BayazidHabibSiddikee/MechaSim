@@ -21,6 +21,8 @@ import {
   computeSpectrumThdSummary,
   detectSpectrumPeaks,
   exactDftReal,
+  measureWaveform,
+  validateReferenceSignal,
   extractFundamentalHarmonicMarkers,
   extractHighlightedHarmonicMultiples,
   extractPrimaryAndSecondaryPeaks,
@@ -593,10 +595,14 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     }
   });
 
-  it('does not mislabel a three-phase source as a single-phase FFT result', () => {
+  it('analyses balanced three-phase source voltages with correct phase and line RMS values', () => {
     const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
-    const source = rectPreset.data.components.find((c) => c.type === 'ac_source')!;
-    const threePhaseSource = { ...source, type: 'three_phase_source' };
+    const source = rectPreset.data.components.find((component) => component.type === 'ac_source')!;
+    const threePhaseSource = {
+      ...source,
+      type: 'three_phase_source',
+      properties: { ...source.properties, voltage: 400, freq_hz: 50, running: true },
+    };
     const report = analyzeCircuitPowerHarmonics([threePhaseSource], [], {
       f1Hz: 50,
       fftWindowCycles: 5,
@@ -604,11 +610,130 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
       maxHarmonicOrder: 50,
       tSimSec: 0.3,
     });
+    const threePhase = report.threePhaseAnalysis!;
 
-    expect(report.hasPowerStage).toBe(false);
-    expect(report.topologyKind).toBe('none');
-    expect(report.topologyLabel).toContain('Three-phase source detected');
-    expect(report.note).toContain('single-phase channels only');
+    expect(report.hasPowerStage).toBe(true);
+    expect(report.topologyKind).toBe('three_phase');
+    expect(report.topologyLabel).toContain('3-Φ');
+    expect(threePhase.lineToLineRatedRmsV).toBeCloseTo(400, 6);
+    expect(threePhase.phaseToNeutralRatedRmsV).toBeCloseTo(400 / Math.sqrt(3), 6);
+    expect(threePhase.phases.L1.voltage.rms).toBeCloseTo(400 / Math.sqrt(3), 2);
+    expect(threePhase.phases.L2.phaseAngleDeg).toBe(-120);
+    expect(threePhase.phases.L3.phaseAngleDeg).toBe(-240);
+    expect(threePhase.lineVoltages['L1-L2'].rms).toBeCloseTo(400, 2);
+    expect(threePhase.lineVoltages['L2-L3'].rms).toBeCloseTo(400, 2);
+    expect(threePhase.lineVoltages['L3-L1'].rms).toBeCloseTo(400, 2);
+    expect(threePhase.loadModel).toBe('ideal-source-only');
+    expect(threePhase.phases.L1.current.rms).toBe(0);
+    expect(report.summary.pLoadW).toBe(0);
+    expect(report.fftSettings.fftSize).toBeGreaterThan(0);
+    expect(report.harmonicSpectrum[0].vInvRms).toBeCloseTo(400 / Math.sqrt(3), 2);
+    expect(report.spectralPeaks?.[0].peaks.some((peak) => peak.harmonicType === 'fundamental')).toBe(true);
+  });
+
+  it('calculates three-phase star-resistive load current, active power and neutral imbalance', () => {
+    const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
+    const source = rectPreset.data.components.find((component) => component.type === 'ac_source')!;
+    const resistor = rectPreset.data.components.find((component) => component.type === 'resistor')!;
+    const threePhaseSource = {
+      ...source,
+      id: 'tp',
+      type: 'three_phase_source',
+      properties: { ...source.properties, voltage: 400, freq_hz: 50, running: true },
+    };
+    const resistors = (['L1', 'L2', 'L3'] as const).map((phase, index) => ({
+      ...resistor,
+      id: `r${phase}`,
+      properties: { ...resistor.properties, resistance: index === 0 ? 100 : 100 },
+    }));
+    const connections = (['L1', 'L2', 'L3'] as const).flatMap((phase) => [
+      { id: `${phase}_a`, from_component: 'tp', from_port: phase, to_component: `r${phase}`, to_port: '1', points: [] },
+      { id: `${phase}_n`, from_component: `r${phase}`, from_port: '2', to_component: 'tp', to_port: 'N', points: [] },
+    ]);
+    const balanced = analyzeCircuitPowerHarmonics([threePhaseSource, ...resistors], connections, {
+      f1Hz: 50, fftWindowCycles: 5, fftSampleRateHz: 50000, maxHarmonicOrder: 50, tSimSec: 0.3,
+    });
+    expect(balanced.threePhaseAnalysis?.loadModel).toBe('star-resistive');
+    expect(balanced.threePhaseAnalysis?.phases.L1.current.rms).toBeCloseTo((400 / Math.sqrt(3)) / 100, 2);
+    expect(balanced.threePhaseAnalysis?.totalActivePowerW).toBeCloseTo(1600, 0);
+    expect(balanced.threePhaseAnalysis?.powerFactor).toBeCloseTo(1, 4);
+    expect(balanced.threePhaseAnalysis?.neutralCurrent.rms).toBeCloseTo(0, 4);
+
+    const unbalancedResistors = resistors.map((component, index) => ({
+      ...component,
+      properties: { ...component.properties, resistance: [100, 200, 400][index] },
+    }));
+    const unbalanced = analyzeCircuitPowerHarmonics([threePhaseSource, ...unbalancedResistors], connections, {
+      f1Hz: 50, fftWindowCycles: 5, fftSampleRateHz: 50000, maxHarmonicOrder: 50, tSimSec: 0.3,
+    });
+    expect(unbalanced.threePhaseAnalysis?.neutralCurrent.rms).toBeGreaterThan(0.5);
+  });
+
+  it('measures AC RMS separately from DC offset and validates time-aligned reference waveforms', () => {
+    const samples = new Float64Array(1024);
+    for (let i = 0; i < samples.length; i++) {
+      samples[i] = 3 + Math.SQRT2 * Math.sin(2 * Math.PI * i / samples.length);
+    }
+    const metrics = measureWaveform(samples);
+    expect(metrics.mean).toBeCloseTo(3, 5);
+    expect(metrics.acRms).toBeCloseTo(1, 3);
+    expect(metrics.rms).toBeCloseTo(Math.sqrt(10), 3);
+    expect(metrics.formFactor).toBeGreaterThan(1);
+    expect(metrics.crestFactor).toBeGreaterThan(1);
+
+    const comparison = validateReferenceSignal(samples, 1024, samples, 1024, 0.1);
+    expect(comparison.passed).toBe(true);
+    expect(comparison.rmse).toBeCloseTo(0, 6);
+    expect(comparison.correlation).toBeCloseTo(1, 6);
+
+    const shifted = Float64Array.from(samples, (value, index) => samples[(index + 128) % samples.length]);
+    expect(validateReferenceSignal(shifted, 1024, samples, 1024, 0.1).passed).toBe(false);
+  });
+
+  it('classifies switching carriers, PWM sidebands and interharmonics separately', async () => {
+    const { analyzeSignalSpectrum } = await import('../engine/pvInverterAnalysis');
+    const sampleRateHz = 8192;
+    const samples = new Float64Array(sampleRateHz);
+    for (let i = 0; i < samples.length; i++) {
+      const t = i / sampleRateHz;
+      samples[i] =
+        100 * Math.SQRT2 * Math.sin(2 * Math.PI * 50 * t) +
+        10 * Math.SQRT2 * Math.sin(2 * Math.PI * 1030 * t) +
+        5 * Math.SQRT2 * Math.sin(2 * Math.PI * 980 * t) +
+        4 * Math.SQRT2 * Math.sin(2 * Math.PI * 1080 * t) +
+        3 * Math.SQRT2 * Math.sin(2 * Math.PI * 317 * t);
+    }
+    const result = analyzeSignalSpectrum(samples, sampleRateHz, 50, 'rectangular', 80, 1030);
+    expect(result.peaks.some((peak) => peak.harmonicType === 'fundamental')).toBe(true);
+    expect(result.peaks.some((peak) => peak.harmonicType === 'switching' && Math.abs(peak.frequencyHz - 1030) < 1)).toBe(true);
+    expect(result.peaks.some((peak) => peak.harmonicType === 'sideband' && Math.abs(peak.frequencyHz - 980) < 1)).toBe(true);
+    expect(result.peaks.some((peak) => peak.harmonicType === 'sideband' && Math.abs(peak.frequencyHz - 1080) < 1)).toBe(true);
+    expect(result.peaks.some((peak) => peak.harmonicType === 'interharmonic' && Math.abs(peak.frequencyHz - 317) < 1)).toBe(true);
+  });
+
+  it('renders the three-phase FFT instrument and its waveform measurements', () => {
+    installMockWindow();
+    const rectPreset = CIRCUIT_PRESETS.find((p) => p.id === 'ac_rectifier_scope_lab')!;
+    const source = rectPreset.data.components.find((component) => component.type === 'ac_source')!;
+    const threePhaseSource = {
+      ...source,
+      type: 'three_phase_source',
+      properties: { ...source.properties, voltage: 400, freq_hz: 50 },
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(PowerElectronicsModal, {
+        open: true,
+        circuitName: 'Three Phase Test',
+        components: [threePhaseSource],
+        connections: [],
+        onClose: () => {},
+        onLoadPreset: () => {},
+      })
+    );
+    expect(html).toContain('fft-three-phase-analysis');
+    expect(html).toContain('Line-to-line RMS');
+    expect(html).toContain('L1 · 0°');
+    expect(html).toContain('Classified spectral peaks');
   });
 
   it('keeps rectifier FFT results finite when the load RC time constant is below the solver step', () => {
