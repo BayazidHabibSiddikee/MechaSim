@@ -255,6 +255,15 @@ describe('controller-scoped PLC I/O mapping', () => {
     expect(snapshot.componentStates['plc-a']?.plcOutputs?.['Q0.0']).toBe(false);
     expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
     expect(snapshot.componentStates['mapped-valve']?.valvePos).toBe(0);
+
+    // Re-energize the mapped lamp, then remove the mapping while the PLC output
+    // remains TRUE. The old logical command must not stay latched on the device.
+    startSwitch.properties.actuated = true;
+    snapshot = engine.step(components, []);
+    expect(snapshot.componentStates['run-lamp']?.actuated).toBe(true);
+    runLamp.properties.plc_io_bindings = JSON.stringify({});
+    snapshot = engine.step(components, []);
+    expect(snapshot.componentStates['run-lamp']?.actuated).toBe(false);
   });
 
   it('blocks a logical actuator mapped to two PLCs and reports the ownership conflict', () => {
