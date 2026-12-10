@@ -807,6 +807,21 @@ export function buildPcbLayoutFromCircuit(
     });
   }
 
+  // 4 M3 corner mounting holes
+  const holeInset = 5.0;
+  const mountingHoles: PcbMountingHole[] = [
+    { id: 'mh_1', xMm: holeInset, yMm: holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
+    { id: 'mh_2', xMm: config.widthMm - holeInset, yMm: holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
+    { id: 'mh_3', xMm: holeInset, yMm: config.heightMm - holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
+    {
+      id: 'mh_4',
+      xMm: config.widthMm - holeInset,
+      yMm: config.heightMm - holeInset,
+      drillDiaMm: 3.2,
+      annularDiaMm: 6.0,
+    },
+  ];
+
   // Obstacle-aware A* autorouting. Each accepted route becomes an obstacle for later nets.
   // SMD pads are top-layer only; through-hole endpoint pairs may use either copper layer.
   const traces: PcbTraceSegment[] = [];
@@ -845,6 +860,11 @@ export function buildPcbLayoutFromCircuit(
             pads: allPads,
             traces,
             vias,
+            keepouts: mountingHoles.map((hole) => ({
+              xMm: hole.xMm,
+              yMm: hole.yMm,
+              radiusMm: hole.annularDiaMm / 2,
+            })),
           }),
         }))
         .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
@@ -869,20 +889,7 @@ export function buildPcbLayoutFromCircuit(
     }
   }
 
-  // 4 M3 corner mounting holes
-  const holeInset = 5.0;
-  const mountingHoles: PcbMountingHole[] = [
-    { id: 'mh_1', xMm: holeInset, yMm: holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
-    { id: 'mh_2', xMm: config.widthMm - holeInset, yMm: holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
-    { id: 'mh_3', xMm: holeInset, yMm: config.heightMm - holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
-    {
-      id: 'mh_4',
-      xMm: config.widthMm - holeInset,
-      yMm: config.heightMm - holeInset,
-      drillDiaMm: 3.2,
-      annularDiaMm: 6.0,
-    },
-  ];
+
 
   const drc = runPcbDrc({
     config,
