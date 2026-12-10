@@ -109,6 +109,31 @@ describe('shared PLC compiler and runtime', () => {
     expect(memory.scanCount).toBe(scanCount);
   });
 
+  it('sanitizes non-finite persisted timer and counter state before scanning', () => {
+    const corrupted = executePlcScanCycle('# empty program', {}, undefined, 0);
+    corrupted.timers.T1 = { acc: Number.POSITIVE_INFINITY, done: true, preset: Number.POSITIVE_INFINITY };
+    corrupted.counters.C1 = {
+      acc: Number.POSITIVE_INFINITY,
+      done: true,
+      preset: Number.POSITIVE_INFINITY,
+      prevClk: false,
+    };
+
+    const recovered = executePlcScanCycle(
+      'TON(T1, I0.0, 0.1)\\nCTU(C1, I0.1, 2)',
+      { 'I0.0': 24, 'I0.1': 0 },
+      corrupted,
+      0.01
+    );
+
+    expect(recovered.timers.T1?.acc).toBeCloseTo(0.01);
+    expect(recovered.timers.T1?.done).toBe(false);
+    expect(recovered.counters.C1?.acc).toBe(0);
+    expect(recovered.counters.C1?.done).toBe(false);
+    expect(Number.isFinite(recovered.timers.T1?.acc)).toBe(true);
+    expect(Number.isFinite(recovered.counters.C1?.acc)).toBe(true);
+  });
+
   it('does not energize out-of-range I/O even when a caller supplies extra voltage channels', () => {
     const plc = new PLCEngine(8, 8);
     plc.start();
