@@ -482,6 +482,33 @@ describe('Obstacle-aware autorouting integration', () => {
 });
 
 describe('PCB Gerber dynamic trace apertures', () => {
+  it('exports actual pad apertures and every physical drill diameter', () => {
+    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
+    const layout = buildPcbLayoutFromCircuit(preset.data.components, preset.data.connections, {
+      ...createDefaultPcbBoardConfig('Pad_Aperture_Drill_Test'),
+      excludeFluidComponents: true,
+    });
+    const files = exportGerberBundle(layout);
+    const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
+    const drill = files.find((file) => file.filename.endsWith('.DRL'))!;
+    const pads = layout.footprints.flatMap((footprint) => footprint.pads);
+    const rectangularPad = pads.find((pad) => pad.shape === 'rect');
+    const ovalPad = pads.find((pad) => pad.shape === 'oval');
+    if (rectangularPad) {
+      expect(topCopper.content).toContain(`R,${rectangularPad.widthMm.toFixed(3)}X${rectangularPad.heightMm.toFixed(3)}*%`);
+    }
+    if (ovalPad) {
+      expect(topCopper.content).toContain(`O,${ovalPad.widthMm.toFixed(3)}X${ovalPad.heightMm.toFixed(3)}*%`);
+    }
+    const actualTools = [...drill.content.matchAll(/^T\\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
+    const expectedTools = [...new Set([
+      ...pads.filter((pad) => pad.drillMm > 0).map((pad) => pad.drillMm),
+      ...layout.vias.map((via) => via.drillDiaMm),
+      ...layout.mountingHoles.map((hole) => hole.drillDiaMm),
+    ].map((diameter) => Number(diameter.toFixed(3)).toFixed(3)))].sort((a, b) => Number(a) - Number(b));
+    expect(actualTools).toEqual(expectedTools);
+  });
+
   it('declares and selects an aperture for every unique generated trace width', () => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
     const layout = buildPcbLayoutFromCircuit(preset.data.components, preset.data.connections, {
