@@ -470,7 +470,7 @@ export function executePlcScanCycle(
         cur.done = true;
       } else {
         if (advanceTimers) {
-          cur.acc = Math.min(preset, Number((cur.acc + dt).toFixed(4)));
+          cur.acc = Math.min(preset, Number((cur.acc + elapsedSeconds).toFixed(4)));
         }
         cur.done = cur.acc < preset - 1e-4;
       }
