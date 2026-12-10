@@ -60,6 +60,8 @@ export interface ScanTelemetry {
   lastScanMs: number;
   running: boolean;
   nodePower: Record<string, { in: boolean; out: boolean }>;
+  /** Present when a scan is rejected or aborted; outputs are forced low. */
+  error?: string;
 }
 
 export interface PLCTemplate {
