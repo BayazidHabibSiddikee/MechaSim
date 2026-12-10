@@ -429,6 +429,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
             ...p,
             xMm: Number((newX + (lx * cos - ly * sin)).toFixed(2)),
             yMm: Number((newY + (lx * sin + ly * cos)).toFixed(2)),
+            rotationDeg: Number((((p.rotationDeg ?? fp.rotationDeg) + (rot - fp.rotationDeg)) % 360 + 360) % 360).toFixed(2),
           };
         }),
       };
