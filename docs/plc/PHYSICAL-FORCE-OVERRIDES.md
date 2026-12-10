@@ -6,21 +6,31 @@
 
 ## Current status
 
-The virtual `PLCEngine` supports `AUTO`, `FORCE_1`, and `FORCE_0`. The physical PLC scan adapter now accepts a force table scoped to the PLC component simulation state. The electrical solver passes only that component's table and clears it on 24 V loss or rejected program scans. Adapter-level regression tests cover forced inputs, forced outputs, power-loss precedence, and rejected-program behavior. UI wiring, force badges/warnings, timer/counter address validation, and reset/target-switch lifecycle verification remain.
+The existing `LadderEditor` is now connected to the selected physical PLC's component-scoped simulation force table. The app no longer hides physical forces behind an empty map or a disabled callback.
+
+- Force state is stored on the selected PLC's `ComponentSimState` and mirrored in simulation lifecycle UI state, including before the first simulation step.
+- The existing I/O Force drawer drives physical DI, DO, and marker bits through the same ladder editor and runtime path as the virtual PLC.
+- The drawer exposes model-correct DI/DO channels for 8I/8O and 16I/16O devices, plus marker bits, per-channel AUTO, and Clear All.
+- The ladder editor shows force badges and a simulation-only warning for a physical PLC target.
+- Switching away from a physical target clears that target's forces. Simulation reset, component deletion, 24 V power loss, and rejected scans also clear volatile forces.
+- Regression tests cover input/output force ordering, 24 V and rejected-scan fail-safe behavior, independent PLC component state, hardware channel limits, and targeted clear behavior.
+
+Timer and counter done-contact forcing (`Tn.Q` / `Cn.Q`) is not exposed in the physical force drawer yet. The PR remains draft while CI and the remaining UI/lifecycle verification complete.
 
 ## Remaining tasks
 
-- [x] Choose a per-component simulation-state contract: optional `ComponentSimState.plcForces`; never use one global force table shared by every PLC.
-- [x] Pass the selected component's force state to the physical scan adapter.
-- [ ] Support only validated addresses available to that physical model: DI `I`, DO `Q`, marker `M`, timer done `Tn.Q`, and counter done `Cn.Q`.
-- [ ] Keep input forces in the input sampling stage and output forces at final output arbitration. Preserve the normal rung write order when mode is AUTO.
-- [x] Ensure a force cannot keep an output energized while the PLC is unpowered or after a fail-safe rejection.
-- [ ] Define and test force behavior on STOP, RESET, loss/restoration of 24V, PLC target switching, and component deletion.
-- [ ] Add force badges and clear controls to the I/O mapping and watch views.
-- [ ] Display a clear simulation-only warning when any physical channel is forced.
-- [ ] Add clear-all-forces and per-channel AUTO recovery.
-- [ ] Add tests for invalid addresses, 8I/8O vs 16I/16O bounds, M/T.Q/C.Q behavior, multiple independent PLCs, and fail-safe cleanup. (Initial adapter tests now cover I/Q and fail-safe cases.)
-
+- [x] Use optional `ComponentSimState.plcForces` as the per-component force table; do not share force state between PLCs.
+- [x] Pass each physical PLC's own force table to the shared scan adapter.
+- [x] Validate DI/DO addresses against the selected 8I/8O or 16I/16O hardware model and support marker bits.
+- [x] Apply input forces during input sampling and output forces during final output arbitration; AUTO retains normal ladder behavior.
+- [x] Preserve 24 V power and fail-safe rejection precedence over all force modes.
+- [x] Connect the existing LadderEditor force drawer, badges, simulation-only warning, per-channel AUTO, and Clear All.
+- [x] Clear forces on physical target switch, simulation reset, component deletion, PLC power loss, and rejected scan.
+- [ ] Decide whether `Tn.Q` / `Cn.Q` should be forceable, then validate contacts against the active program/runtime and add UI controls if approved.
+- [ ] Add component-level tests for target-switch, reset, and deletion cleanup, plus rendered UI tests for force selection and Clear All.
+- [ ] Add an integration matrix for STOP, 24 V loss/restoration, invalid programs, wired/unwired I/O, and multiple physical PLCs.
+- [ ] Add equivalent bulk-clear affordance to the I/O Mapping view if force control remains available there.
+- [ ] Verify full Node 22 / Node 24 typecheck, test suite, and production build on the final head.
 ## Safety requirements
 
 - This override is only a simulation/debugging affordance.
