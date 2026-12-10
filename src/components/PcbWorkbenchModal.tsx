@@ -235,7 +235,7 @@ type GerberPreviewPrimitive = {
   shape: 'circle' | 'rect' | 'oval';
 };
 
-function parseGerberPreview(content: string, format: GerberFileArtifact['format']): GerberPreviewPrimitive[] {
+export function parseGerberPreview(content: string, format: GerberFileArtifact['format']): GerberPreviewPrimitive[] {
   const primitives: GerberPreviewPrimitive[] = [];
   if (format === 'CSV') return primitives;
   if (format === 'Excellon') {
