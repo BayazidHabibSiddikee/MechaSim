@@ -1419,15 +1419,21 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     `D10*`,
   ];
   for (const fp of layout.footprints) {
-    const x1 = fp.xMm - fp.widthMm / 2;
-    const y1 = fp.yMm - fp.heightMm / 2;
-    const x2 = fp.xMm + fp.widthMm / 2;
-    const y2 = fp.yMm + fp.heightMm / 2;
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y1)}D02*`);
-    silkLines.push(`X${mmToGerberCoord(x2)}Y${mmToGerberCoord(y1)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x2)}Y${mmToGerberCoord(y2)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y2)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y1)}D01*`);
+    const angle = (-fp.rotationDeg * Math.PI) / 180;
+    const corners = [
+      [-fp.widthMm / 2, -fp.heightMm / 2],
+      [fp.widthMm / 2, -fp.heightMm / 2],
+      [fp.widthMm / 2, fp.heightMm / 2],
+      [-fp.widthMm / 2, fp.heightMm / 2],
+    ].map(([localX, localY]) => ({
+      xMm: fp.xMm + localX * Math.cos(angle) - localY * Math.sin(angle),
+      yMm: fp.yMm + localX * Math.sin(angle) + localY * Math.cos(angle),
+    }));
+    silkLines.push(`X${mmToGerberCoord(corners[0].xMm)}Y${mmToGerberCoord(corners[0].yMm)}D02*`);
+    for (let index = 1; index <= corners.length; index++) {
+      const corner = corners[index % corners.length];
+      silkLines.push(`X${mmToGerberCoord(corner.xMm)}Y${mmToGerberCoord(corner.yMm)}D01*`);
+    }
   }
   silkLines.push('M02*');
   const silkContent = silkLines.join('\n');
