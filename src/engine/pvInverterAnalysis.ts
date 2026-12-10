@@ -2137,6 +2137,12 @@ export function analyzeCircuitPowerHarmonics(
       f1Hz: m.f1Hz,
     });
     const finalSpectrum = avgModeReq === 'off' ? res.harmonicSpectrum : avgResult.spectrum;
+    const invMeasurements = measureWaveform(res.vInvSamples);
+    const outMeasurements = measureWaveform(res.vOutSamples);
+    const currentMeasurements = measureWaveform(res.iLoadSamples);
+    const invSpectra = analyzeSignalSpectrum(res.vInvSamples, m.fftSampleRateHz, m.f1Hz, windowFnReq, maxOrderReq, m.fsHz);
+    const outSpectra = analyzeSignalSpectrum(res.vOutSamples, m.fftSampleRateHz, m.f1Hz, windowFnReq, maxOrderReq, m.fsHz);
+    const currentSpectra = analyzeSignalSpectrum(res.iLoadSamples, m.fftSampleRateHz, m.f1Hz, windowFnReq, maxOrderReq, m.fsHz);
     return {
       hasPowerStage: true,
       topologyKind: 'pv_inverter',
@@ -2146,6 +2152,16 @@ export function analyzeCircuitPowerHarmonics(
       harmonicSpectrum: finalSpectrum,
       signalAveraging: avgResult,
       waveformPreview: res.waveformPreview,
+      waveformMeasurements: {
+        primary: invMeasurements,
+        secondary: outMeasurements,
+        current: currentMeasurements,
+      },
+      spectralPeaks: [
+        { signalLabel: 'Pre-filter bridge voltage', peaks: invSpectra.peaks },
+        { signalLabel: 'Post-filter output voltage', peaks: outSpectra.peaks },
+        { signalLabel: 'Load current', peaks: currentSpectra.peaks },
+      ],
       gatePulsePreview: res.gatePulsePreview,
       stftTimeSeries: res.stftTimeSeries,
       fftSettings: {
@@ -2380,6 +2396,9 @@ export function analyzeCircuitPowerHarmonics(
     const finalSpectrum = avgModeReq === 'off' ? harmonicSpectrum : avgResult.spectrum;
     const h3Pt = finalSpectrum[2];
     const h5Pt = finalSpectrum[4];
+    const acSpectra = analyzeSignalSpectrum(vAcSamples, effectiveFs, f1, windowFnReq, maxOrderReq);
+    const dcSpectra = analyzeSignalSpectrum(vDcSamples, effectiveFs, f1, windowFnReq, maxOrderReq);
+    const currentSpectra = analyzeSignalSpectrum(iAcSamples, effectiveFs, f1, windowFnReq, maxOrderReq);
 
     return {
       hasPowerStage: true,
@@ -2388,6 +2407,16 @@ export function analyzeCircuitPowerHarmonics(
       harmonicSpectrum: finalSpectrum,
       signalAveraging: avgResult,
       waveformPreview,
+      waveformMeasurements: {
+        primary: measureWaveform(vAcSamples),
+        secondary: measureWaveform(vDcSamples),
+        current: measureWaveform(iAcSamples),
+      },
+      spectralPeaks: [
+        { signalLabel: 'AC source voltage', peaks: acSpectra.peaks },
+        { signalLabel: 'Rectified output voltage', peaks: dcSpectra.peaks },
+        { signalLabel: 'AC input current', peaks: currentSpectra.peaks },
+      ],
       stftTimeSeries: stftBuf,
       fftSettings: {
         f1Hz: f1,
@@ -2421,7 +2450,7 @@ export function analyzeCircuitPowerHarmonics(
         h3Pct: h3Pt?.iLoadPct ?? 0,
         h5Pct: h5Pt?.iLoadPct ?? 0,
       },
-      note: 'Bridge rectifier AC line current exhibits high odd harmonic distortion (H3, H5, H7...) due to pulsed capacitor charging near the AC peak; DC output shows 2·f1 (100 Hz) ripple.',
+      note: 'Bridge rectifier is represented by a reduced RC charge/discharge model; use a full SPICE transient solver for diode commutation, transformer impedance and detailed switching behaviour. AC input current exhibits pulse-charging harmonics and the DC output has 2·f1 ripple.',
     };
   }
 
@@ -2535,14 +2564,32 @@ export function analyzeCircuitPowerHarmonics(
       f1Hz: f1,
     });
     const finalSpectrum = avgModeReq === 'off' ? harmonicSpectrum : avgResult.spectrum;
+    const switchingHzRaw = Number(
+      fftInput.switchingFrequencyHz ??
+      genSrc.properties.switching_freq_hz ??
+      genSrc.properties.fs_hz ??
+      0
+    );
+    const switchingHz = Number.isFinite(switchingHzRaw) && switchingHzRaw > f1 ? switchingHzRaw : undefined;
+    const voltageSpectra = analyzeSignalSpectrum(vSamples, effectiveFs, f1, windowFnReq, maxOrderReq, switchingHz);
+    const currentSpectra = analyzeSignalSpectrum(iSamples, effectiveFs, f1, windowFnReq, maxOrderReq, switchingHz);
 
     return {
       hasPowerStage: true,
       topologyKind: 'ac_converter',
-      topologyLabel: `${genSrc.name} (${waveform.toUpperCase()} @ ${f1} Hz)`,
+      topologyLabel: `${genSrc.name} (${waveform.toUpperCase()} @ ${f1} Hz) · ideal source-to-resistor model`,
       harmonicSpectrum: finalSpectrum,
       signalAveraging: avgResult,
       waveformPreview,
+      waveformMeasurements: {
+        primary: measureWaveform(vSamples),
+        secondary: measureWaveform(vSamples),
+        current: measureWaveform(iSamples),
+      },
+      spectralPeaks: [
+        { signalLabel: 'Source voltage', peaks: voltageSpectra.peaks },
+        { signalLabel: 'Resistive-load current', peaks: currentSpectra.peaks },
+      ],
       fftSettings: {
         f1Hz: f1,
         fftWindowCycles: cyclesReq,
