@@ -3146,7 +3146,11 @@ Ohm's Law:
               memory={plcWorkspaceMemory}
               telemetry={plcWorkspaceTelemetry}
               warnings={plc.warnings}
-              forces={isSchematicPlcTarget ? (activeSchematicPlcState?.plcForces ?? {}) : plc.forces}
+              forces={
+                isSchematicPlcTarget
+                  ? (sim.physicalPlcForces[activePlcTargetId] ?? activeSchematicPlcState?.plcForces ?? {})
+                  : plc.forces
+              }
               plcRunning={isSchematicPlcTarget ? sim.simRunning : plc.plcRunning}
               plcTargets={schematicPlcTargets}
               activePlcTargetId={activePlcTargetId}
