@@ -176,6 +176,7 @@ export interface ComponentSimState {
   plcCounters?: Record<string, { acc: number; done: boolean; preset: number; prevClk: boolean }>;
   plcEdges?: Record<string, boolean>;
   plcScanCount?: number;
+  plcErrors?: string[];
   /** LED normalized luminous intensity percentage 0..100 */
   ledBrightnessPct?: number;
   /** Embedded microcontroller internal flip-flop, edge, oscillator, and firmware VM runtime state */
