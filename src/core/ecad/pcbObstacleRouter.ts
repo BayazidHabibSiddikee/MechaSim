@@ -101,7 +101,8 @@ function pointBlocked(p: Point, input: RouterInput, cellInflation: number): bool
  * Returns null when no legal path exists; it never falls back to a straight-line collision.
  */
 export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
-  const step = Math.max(0.25, Math.min(0.5, input.gridPitchMm / 2));
+  // A quarter-millimeter grid preserves narrow legal channels between fine-pitch pads.
+  const step = Math.max(0.2, Math.min(0.25, input.gridPitchMm / 8));
   const inflation = step * Math.SQRT2 / 2;
   const cols = Math.floor(input.widthMm / step) + 1;
   const rows = Math.floor(input.heightMm / step) + 1;
