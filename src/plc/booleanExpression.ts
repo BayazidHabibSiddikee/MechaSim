@@ -22,10 +22,11 @@ function tokenize(expression: string): string[] {
     const tokenStart = offset + leadingWhitespace;
     const previousChar = expression[tokenStart - 1];
     const nextChar = expression[TOKEN_RE.lastIndex];
-    if (token !== '(' && token !== ')' && previousChar && !/[\\s(]/.test(previousChar)) {
+    const isSymbolicToken = /^[()&|^!~]$/.test(token);
+    if (!isSymbolicToken && previousChar && !/[\\s(&|^!~)]/.test(previousChar)) {
       throw new SyntaxError('Missing separator before "' + token + '"');
     }
-    if (token !== '(' && token !== ')' && nextChar && !/[\\s),&|^!~]/.test(nextChar)) {
+    if (!isSymbolicToken && nextChar && !/[\\s),&|^!~]/.test(nextChar)) {
       throw new SyntaxError('Missing separator after "' + token + '"');
     }
     tokens.push(token);
