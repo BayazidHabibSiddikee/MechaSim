@@ -314,19 +314,39 @@ export function executePlcScanCycle(
   runtime.memory.Q = Object.fromEntries(outputPorts.map((address) => [address, Boolean(previous.outputs[address])]));
   runtime.memory.M = { ...runtime.memory.M, ...previous.markers };
   runtime.memory.T = Object.fromEntries(
-    Object.entries(previous.timers).map(([address, timer]) => [address, {
-      elapsedMs: Math.max(0, Number(timer.acc) || 0) * 1000,
-      presetMs: Math.max(10, (Number(timer.preset) || 0.05) * 1000),
-      q: Boolean(timer.done),
-    }])
+    Object.entries(previous.timers).map(([address, timer]) => {
+      const rawPresetMs = Number(timer.preset) * 1000;
+      const presetMs = Number.isFinite(rawPresetMs)
+        ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(10, rawPresetMs))
+        : 50;
+      const rawElapsedMs = Number(timer.acc) * 1000;
+      const elapsedMs = Number.isFinite(rawElapsedMs)
+        ? Math.min(presetMs, Math.max(0, rawElapsedMs))
+        : 0;
+      return [address, {
+        elapsedMs,
+        presetMs,
+        q: Number.isFinite(rawElapsedMs) && Boolean(timer.done),
+      }];
+    })
   );
   runtime.memory.C = Object.fromEntries(
-    Object.entries(previous.counters).map(([address, counter]) => [address, {
-      count: Math.max(0, Math.trunc(Number(counter.acc) || 0)),
-      preset: Math.max(1, Math.trunc(Number(counter.preset) || 1)),
-      q: Boolean(counter.done),
-      prevIn: Boolean(counter.prevClk),
-    }])
+    Object.entries(previous.counters).map(([address, counter]) => {
+      const rawCount = Number(counter.acc);
+      const count = Number.isFinite(rawCount)
+        ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(0, Math.trunc(rawCount)))
+        : 0;
+      const rawPreset = Number(counter.preset);
+      const preset = Number.isFinite(rawPreset)
+        ? Math.min(Number.MAX_SAFE_INTEGER, Math.max(1, Math.trunc(rawPreset)))
+        : 1;
+      return [address, {
+        count,
+        preset,
+        q: count >= preset,
+        prevIn: Boolean(counter.prevClk),
+      }];
+    })
   );
   runtime.memory.edges = { ...(previous.edges ?? {}) };
   runtime.lastTelemetry = {
