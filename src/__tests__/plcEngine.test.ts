@@ -904,3 +904,26 @@ describe('IEC 61131-3 PLCEngine & Ladder Logic Suite', () => {
   });
 
 });
+
+
+describe('PLC output writer diagnostics', () => {
+  it('warns when a non-retentive COIL is mixed with latched SET/RESET writers', () => {
+    const program: PLCProgram = {
+      rungs: [
+        { id: 'coil-rung', root: { id: 'coil', kind: 'COIL', address: 'Q0.3' } },
+        { id: 'set-rung', root: { id: 'set', kind: 'SET', address: ' q0.3 ' } },
+        { id: 'reset-rung', root: { id: 'reset', kind: 'RESET', address: 'Q0.3' } },
+        { id: 'latch-set', root: { id: 'latch-set-node', kind: 'SET', address: 'Q0.4' } },
+        { id: 'latch-reset', root: { id: 'latch-reset-node', kind: 'RESET', address: 'Q0.4' } },
+      ],
+    };
+
+    const warnings = lintPLCProgram(program);
+    const mixed = warnings.filter((warning) => warning.message.includes('Mixed output writers on Q0.3'));
+
+    expect(mixed).toHaveLength(3);
+    expect(mixed.every((warning) => warning.severity === 'warning')).toBe(true);
+    // A SET/RESET pair is a normal latch pattern; its rung order defines priority.
+    expect(warnings.some((warning) => warning.message.includes('Q0.4'))).toBe(false);
+  });
+});
