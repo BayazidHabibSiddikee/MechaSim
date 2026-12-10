@@ -1297,8 +1297,8 @@ function mmToGerberCoord(valMm: number): string {
 }
 
 /**
- * Exports industry-standard RS-274X Extended Gerber files (.GTL, .GBL, .GTS, .GTO, .GKO),
- * Excellon NC Drill (.DRL), and Pick-and-Place Centroid (.CSV) for PCB fabrication.
+ * Exports RS-274X copper, per-pad top/bottom solder masks, silkscreen and board outline,
+ * separate plated/non-plated Excellon drill files, and Pick-and-Place centroid data.
  */
 export function assertPcbLayoutExportEligible(layout: PcbLayoutResult): void {
   if (layout.usingSyntheticFallback) {
