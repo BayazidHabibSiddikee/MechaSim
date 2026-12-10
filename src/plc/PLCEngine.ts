@@ -250,14 +250,21 @@ export class PLCEngine {
         };
         existing.presetMs = presetMs;
         if (powerIn) {
-          existing.elapsedMs = 0;
-          existing.q = true;
-        } else if (existing.q && advanceTimers) {
-          existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
-          if (existing.elapsedMs >= presetMs) existing.q = false;
+          if (advanceTimers) {
+            existing.elapsedMs = 0;
+            existing.q = true;
+          }
+          // During intermediate solver passes, reflect the live input without
+          // mutating the stored off-delay state.
+          powerOut = true;
+        } else {
+          if (existing.q && advanceTimers) {
+            existing.elapsedMs = Math.min(presetMs, existing.elapsedMs + dtMs);
+            if (existing.elapsedMs >= presetMs) existing.q = false;
+          }
+          powerOut = existing.q;
         }
         this.memory.T[node.address] = existing;
-        powerOut = existing.q;
         break;
       }
 
@@ -283,9 +290,13 @@ export class PLCEngine {
               return kind === 'R_TRIG' ? current && !previous : !current && previous;
             })
           : false;
-        if (resetRequested) existing.count = 0;
-        else if (advanceTimers && powerIn && !existing.prevIn) existing.count += 1;
-        if (advanceTimers) existing.prevIn = powerIn;
+        // Counter state changes only on the committed PLC scan. The 2D
+        // electrical solver may evaluate this rung several times per timestep.
+        if (advanceTimers) {
+          if (resetRequested) existing.count = 0;
+          else if (powerIn && !existing.prevIn) existing.count += 1;
+          existing.prevIn = powerIn;
+        }
         existing.q = existing.count >= preset;
         this.memory.C[node.address] = existing;
         powerOut = existing.q;
