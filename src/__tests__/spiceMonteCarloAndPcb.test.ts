@@ -262,7 +262,7 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(layersUsed.has('F.Cu') || layersUsed.has('B.Cu')).toBe(true);
 
     const drc = runPcbDrc(layout);
-    expect(drc.routedNetCount).toBe(drc.totalNetCount);
+    expect(drc.routedNetCount, JSON.stringify(drc.violations)).toBe(drc.totalNetCount);
     expect(drc.totalTraceLengthMm).toBeGreaterThan(0);
     expect(drc.passed, JSON.stringify(drc)).toBe(true);
 
@@ -488,6 +488,8 @@ describe('PCB Gerber dynamic trace apertures', () => {
       ...createDefaultPcbBoardConfig('Pad_Aperture_Drill_Test'),
       excludeFluidComponents: true,
     });
+    const report = runPcbDrc(layout);
+    expect(report.passed, JSON.stringify(report.violations)).toBe(true);
     const files = exportGerberBundle(layout);
     const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
     const drill = files.find((file) => file.filename.endsWith('.DRL'))!;
@@ -517,6 +519,8 @@ describe('PCB Gerber dynamic trace apertures', () => {
       signalTraceWidthMm: 0.47,
       powerTraceWidthMm: 0.93,
     });
+    const report = runPcbDrc(layout);
+    expect(report.passed, JSON.stringify(report.violations)).toBe(true);
     const gerber = exportGerberBundle(layout).find((file) => file.filename.endsWith('.GTL'))!;
     const definitions = [...gerber.content.matchAll(/%ADD(\d+)C,([0-9.]+)\*%/g)];
     const apertureByWidth = new Map(definitions.map((match) => [match[2], match[1]]));
