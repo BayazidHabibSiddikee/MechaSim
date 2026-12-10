@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { executePlcScanCycle, PLC_16_INPUT_PORTS, PLC_16_OUTPUT_PORTS, PLC_INPUT_PORTS } from '../engine/plcEngine';
+import { compilePlcTextProgram } from '../plc/structuredTextCompiler';
+import { PLCEngine } from '../plc/PLCEngine';
+import { PLCProgram } from '../plc/types';
+
+describe('shared PLC compiler and runtime', () => {
+  it('compiles compact PLC text into the same rung AST used by the ladder workspace', () => {
+    const compiled = compilePlcTextProgram([
+      'M0 = (I0.0 OR M0) AND I0.1',
+      'TON(T1, M0 AND I0.2, 0.1)',
+      'CTU(C1, R_TRIG(I0.3), 2, I0.4)',
+      'Q0.0 = M0 AND T1.Q',
+    ].join('\n'));
+
+    expect(compiled.diagnostics).toEqual([]);
+    expect(compiled.program.rungs).toHaveLength(4);
+    expect(compiled.program.rungs[0].condition).toBe('(I0.0 OR M0) AND I0.1');
+    expect(compiled.program.rungs[2].root.kind).toBe('CTU');
+    if (compiled.program.rungs[2].root.kind === 'CTU') {
+      expect(compiled.program.rungs[2].root.resetExpression).toBe('I0.4');
+    }
+  });
+
+  it('runs text programs through the same scan engine, including TON state and 24V outputs', () => {
+    const program = [
+      'M0 = (I0.0 OR M0) AND I0.1',
+      'TON(T1, M0, 0.1)',
+      'Q0.0 = M0 AND T1.Q',
+    ].join('\n');
+
+    let memory = executePlcScanCycle(program, { 'I0.0': 24, 'I0.1': 24 }, undefined, 0.05);
+    expect(memory.markers.M0).toBe(true);
+    expect(memory.timers.T1?.acc).toBeCloseTo(0.05);
+    expect(memory.outputs['Q0.0']).toBe(false);
+
+    memory = executePlcScanCycle(program, { 'I0.0': 0, 'I0.1': 24 }, memory, 0.05);
+    expect(memory.timers.T1?.done).toBe(true);
+    expect(memory.outputs['Q0.0']).toBe(true);
+    expect(memory.scanCount).toBe(2);
+  });
+
+  it('keeps iterative solver passes from advancing timers, counters, edges, or scan telemetry', () => {
+    const program = 'TON(T1, I0.0, 0.1)\nQ0.0 = T1.Q';
+    let memory = executePlcScanCycle(program, { 'I0.0': 24 }, undefined, 0.05);
+    const scanCount = memory.scanCount;
+    memory = executePlcScanCycle(program, { 'I0.0': 24 }, memory, 0.05, true, false);
+    expect(memory.timers.T1?.acc).toBeCloseTo(0.05);
+    expect(memory.scanCount).toBe(scanCount);
+    expect(memory.outputs['Q0.0']).toBe(false);
+  });
+
+  it('fails closed on malformed expressions, unsupported statements, and out-of-range I/O', () => {
+    const malformed = compilePlcTextProgram('Q0.0 = I0.0 AND (I0.1');
+    expect(malformed.diagnostics[0]?.code).toBe('INVALID_EXPRESSION');
+
+    const unsupported = compilePlcTextProgram('PWM(Q0.0, 1000)');
+    expect(unsupported.diagnostics[0]?.code).toBe('UNSUPPORTED_STATEMENT');
+
+    const outOfRange = compilePlcTextProgram('Q0.0 = I1.0', {
+      inputPorts: PLC_INPUT_PORTS,
+    });
+    expect(outOfRange.diagnostics[0]?.code).toBe('IO_OUT_OF_RANGE');
+
+    const stopped = executePlcScanCycle('Q0.0 = I0.0\nUNSUPPORTED()', { 'I0.0': 24 }, undefined, 0.05);
+    expect(stopped.outputs['Q0.0']).toBe(false);
+    expect(stopped.errors?.length).toBeGreaterThan(0);
+  });
+
+  it('preserves 16I/16O program addresses and cold power-loss semantics', () => {
+    const compiled = compilePlcTextProgram('Q1.7 = I1.7', {
+      inputPorts: PLC_16_INPUT_PORTS,
+      outputPorts: PLC_16_OUTPUT_PORTS,
+    });
+    expect(compiled.diagnostics).toEqual([]);
+
+    let memory = executePlcScanCycle(
+      'SET(M1.7, I1.7)\nQ1.7 = M1.7',
+      { 'I1.7': 24 },
+      undefined,
+      0.05,
+      true,
+      true,
+      PLC_16_INPUT_PORTS,
+      PLC_16_OUTPUT_PORTS
+    );
+    expect(memory.outputs['Q1.7']).toBe(true);
+    const scanCount = memory.scanCount;
+
+    memory = executePlcScanCycle(
+      'SET(M1.7, I1.7)\nQ1.7 = M1.7',
+      {},
+      memory,
+      0.05,
+      false,
+      true,
+      PLC_16_INPUT_PORTS,
+      PLC_16_OUTPUT_PORTS
+    );
+    expect(memory.outputs['Q1.7']).toBe(false);
+    expect(memory.markers['M1.7']).toBe(false);
+    expect(memory.scanCount).toBe(scanCount);
+  });
+
+  it('keeps standalone ladder scans on the same input thresholds and timer semantics', () => {
+    const plc = new PLCEngine(8, 8);
+    plc.start();
+    const program: PLCProgram = {
+      rungs: [{
+        id: 'r1',
+        root: {
+          id: 's1',
+          kind: 'SERIES',
+          children: [
+            { id: 'input', kind: 'NO', address: 'I0.0' },
+            { id: 'timer', kind: 'TON', address: 'T1', presetMs: 100 },
+            { id: 'coil', kind: 'COIL', address: 'Q0.0' },
+          ],
+        },
+      }],
+    };
+
+    plc.scan(program, { 'I0.0': 15 }, 50);
+    expect(plc.memory.T.T1.elapsedMs).toBe(50);
+    plc.scan(program, { 'I0.0': 10 }, 50);
+    expect(plc.memory.T.T1.elapsedMs).toBe(100);
+    expect(plc.memory.Q['Q0.0']).toBe(true);
+  });
+});
