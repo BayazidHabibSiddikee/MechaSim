@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
