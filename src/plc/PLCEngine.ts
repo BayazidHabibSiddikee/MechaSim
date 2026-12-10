@@ -90,9 +90,23 @@ export class PLCEngine {
   public setForce(address: BitAddress, mode: ForceValue): void {
     if (mode === 'AUTO') {
       delete this.forces[address];
-    } else {
-      this.forces[address] = mode;
+      return;
     }
+
+    // Force-table entries must use an address exposed by this controller.
+    // In particular, do not let an invalid M address create a new memory bit
+    // during sampleInputs(), which would bypass the normal marker-image guard.
+    const isPhysicalInput = address.startsWith('I') && address in this.memory.I;
+    const isPhysicalOutput = address.startsWith('Q') && address in this.memory.Q;
+    const isMarker = address.startsWith('M') && address in this.memory.M;
+    const isTimerContact = /^T\\d+\\.Q$/i.test(address);
+    const isCounterContact = /^C\\d+\\.Q$/i.test(address);
+
+    if (!isPhysicalInput && !isPhysicalOutput && !isMarker && !isTimerContact && !isCounterContact) {
+      return;
+    }
+
+    this.forces[address] = mode;
   }
 
   public readBit(address: BitAddress): boolean {
