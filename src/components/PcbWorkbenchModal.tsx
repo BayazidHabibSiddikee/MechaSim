@@ -553,6 +553,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     entryMode === 'create' &&
     !activeLayout.usingSyntheticFallback &&
     activeLayout.drc.passed &&
+    !activeLayout.drc.violations.some((violation) => violation.ruleCode === 'COPPER_CLEARANCE') &&
     !allViolations.some((violation) => violation.severity === 'error');
 
   const validationReportMarkdown = useMemo(() => {
@@ -1132,7 +1133,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 <div className="font-semibold text-[var(--fs-text-1)]">7. Export Fabrication</div>
                 {!canExportManufacturing && (
                   <div role="alert" data-testid="pcb-fabrication-export-blocked" className="rounded border border-rose-800/70 bg-rose-950/30 px-2.5 py-2 text-[10.5px] text-rose-200">
-                    Fabrication exports are disabled until the layout is schematic-derived, all footprint pins are mapped, and every net passes connectivity DRC.
+                    Fabrication exports are disabled until the layout is schematic-derived, all footprint pins are mapped, every net passes connectivity DRC, and all copper-clearance violations are resolved.
                     {activeLayout.usingSyntheticFallback ? ' The current board is a synthetic demo layout.' : ''}
                   </div>
                 )}
