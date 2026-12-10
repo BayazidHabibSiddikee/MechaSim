@@ -75,11 +75,12 @@ export function padToPadCopperDistance(a: PcbGeometryPad, b: PcbGeometryPad): nu
   if (aCorners.length) measureEdges(aCorners, b);
   if (bCorners.length && best > 1e-9) measureEdges(bCorners, a);
   if (!aCorners.length && !bCorners.length) {
-    best = Math.max(0, pointToPadCopperDistance(a, b));
+    const centerDistance = Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm);
+    best = Math.max(0, centerDistance - Math.max(a.widthMm, a.heightMm) / 2 - Math.max(b.widthMm, b.heightMm) / 2);
   } else if (!aCorners.length && best > 1e-9) {
-    best = Math.min(best, pointToPadCopperDistance(a, b));
+    best = Math.min(best, Math.max(0, pointToPadCopperDistance(a, b) - Math.max(a.widthMm, a.heightMm) / 2));
   } else if (!bCorners.length && best > 1e-9) {
-    best = Math.min(best, pointToPadCopperDistance(b, a));
+    best = Math.min(best, Math.max(0, pointToPadCopperDistance(b, a) - Math.max(b.widthMm, b.heightMm) / 2));
   }
   return best;
 }
