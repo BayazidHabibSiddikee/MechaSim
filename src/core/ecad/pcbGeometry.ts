@@ -128,9 +128,32 @@ export function padCopperCorners(pad: PcbGeometryPad): PcbGeometryPoint[] {
   }));
 }
 
+function padBoundarySamples(pad: PcbGeometryPad, count = 96): PcbGeometryPoint[] {
+  if (pad.shape === 'rect') return padCopperCorners(pad);
+  const rx = Math.max(pad.widthMm / 2, 1e-9);
+  const ry = Math.max(pad.heightMm / 2, 1e-9);
+  const angle = ((pad.rotationDeg ?? 0) * Math.PI) / 180;
+  return Array.from({ length: count }, (_, index) => {
+    const theta = (index / count) * Math.PI * 2;
+    const x = rx * Math.cos(theta), y = ry * Math.sin(theta);
+    return {
+      xMm: pad.xMm + x * Math.cos(angle) - y * Math.sin(angle),
+      yMm: pad.yMm + x * Math.sin(angle) + y * Math.cos(angle),
+    };
+  });
+}
+
 export function padToPadCopperDistance(a: PcbGeometryPad, b: PcbGeometryPad): number {
   const aCorners = padCopperCorners(a);
   const bCorners = padCopperCorners(b);
+  if (!aCorners.length && !bCorners.length) {
+    const aSamples = padBoundarySamples(a), bSamples = padBoundarySamples(b);
+    let sampledBest = Number.POSITIVE_INFINITY;
+    for (const point of aSamples) sampledBest = Math.min(sampledBest, pointToPadCopperDistance(point, b));
+    for (const point of bSamples) sampledBest = Math.min(sampledBest, pointToPadCopperDistance(point, a));
+    if (pointToPadCopperDistance(a, b) <= 1e-9 || pointToPadCopperDistance(b, a) <= 1e-9) return 0;
+    return sampledBest;
+  }
   let best = Number.POSITIVE_INFINITY;
   const measureEdges = (corners: PcbGeometryPoint[], target: PcbGeometryPad) => {
     for (let i = 0; i < corners.length; i++) {
@@ -141,13 +164,12 @@ export function padToPadCopperDistance(a: PcbGeometryPad, b: PcbGeometryPad): nu
   };
   if (aCorners.length) measureEdges(aCorners, b);
   if (bCorners.length && best > 1e-9) measureEdges(bCorners, a);
-  if (!aCorners.length && !bCorners.length) {
-    const centerDistance = Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm);
-    best = Math.max(0, centerDistance - Math.max(a.widthMm, a.heightMm) / 2 - Math.max(b.widthMm, b.heightMm) / 2);
-  } else if (!aCorners.length && best > 1e-9) {
-    best = Math.min(best, Math.max(0, pointToPadCopperDistance(a, b) - Math.max(a.widthMm, a.heightMm) / 2));
+  if (!aCorners.length && best > 1e-9) {
+    const samples = padBoundarySamples(a);
+    for (const point of samples) best = Math.min(best, segmentToPadCopperDistance(point, point, b));
   } else if (!bCorners.length && best > 1e-9) {
-    best = Math.min(best, Math.max(0, pointToPadCopperDistance(b, a) - Math.max(b.widthMm, b.heightMm) / 2));
+    const samples = padBoundarySamples(b);
+    for (const point of samples) best = Math.min(best, segmentToPadCopperDistance(point, point, a));
   }
   return best;
 }
