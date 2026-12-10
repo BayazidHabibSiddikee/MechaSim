@@ -30,6 +30,22 @@ describe('rotated PCB pad geometry', () => {
     expect(pointToPadCopperDistance({ xMm: 10, yMm: 12.5 }, pad)).toBeGreaterThan(0.4);
   });
 
+  it('blocks CAM export when imported copper zones are not preserved', () => {
+    const pcb = `(kicad_pcb
+      (version 20240108)
+      (general (thickness 1.6))
+      (title_block (title "Copper_Zone_Export_Gate"))
+      (gr_rect (start 0 0) (end 50 50) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
+      (net 1 "GND")
+      (zone (net 1) (net_name "GND") (layer "F.Cu"))
+    )`;
+    const imported = importKiCadPcb(pcb);
+    expect(imported.layout.fabricationBlockers).toContain(
+      'Imported copper zones/pours are not yet preserved in CAM output.'
+    );
+    expect(() => exportGerberBundle(imported.layout)).toThrow(/copper zones\/pours/);
+  });
+
   it('imports KiCad NPTH pads as mechanical holes rather than copper terminals', () => {
     const pcb = `(kicad_pcb
       (version 20240108)
