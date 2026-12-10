@@ -140,7 +140,7 @@ export function compilePlcTextProgram(
       validatePhysicalAddresses(condition, lineNumber, inputPorts, outputPorts, diagnostics);
       rungs.push(makeRung(lineNumber, condition, {
         id: 'timer-' + lineNumber, kind: 'TON', address: address.toUpperCase(),
-        presetMs: Math.max(10, Number(match[3]) * 1000),
+        presetMs: Math.min(Number.MAX_SAFE_INTEGER, Math.max(10, Number(match[3]) * 1000)),
       }, line));
       return;
     }
@@ -153,7 +153,7 @@ export function compilePlcTextProgram(
       validatePhysicalAddresses(condition, lineNumber, inputPorts, outputPorts, diagnostics);
       rungs.push(makeRung(lineNumber, condition, {
         id: 'timer-' + lineNumber, kind: 'TOF', address: address.toUpperCase(),
-        presetMs: Math.max(10, Number(match[3]) * 1000),
+        presetMs: Math.min(Number.MAX_SAFE_INTEGER, Math.max(10, Number(match[3]) * 1000)),
       }, line));
       return;
     }
