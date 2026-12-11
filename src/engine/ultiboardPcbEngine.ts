@@ -29,6 +29,7 @@ export interface PcbPad {
   widthMm: number;
   heightMm: number;
   drillMm: number; // 0 for SMD pad, >0 for plated through-hole
+  rotationDeg?: number; // pad aperture orientation relative to board coordinates
 }
 
 export interface PcbFootprint {
@@ -1292,7 +1293,20 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
         const dCode = padApertureMap.get(padApertureKey(pad));
         if (dCode === undefined) throw new Error(`Missing Gerber aperture for pad ${pad.id}.`);
         lines.push(`D${dCode}*`);
-        lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+        const rotation = ((pad.rotationDeg ?? fp.rotationDeg ?? 0) % 360 + 360) % 360;
+        if (pad.shape !== 'circle' && rotation !== 0) {
+          // RS-274X layer rotation turns both the aperture and its flash
+          // coordinates around the origin. Inverse-rotate the flash point so
+          // that the pad remains at its absolute board coordinate.
+          lines.push(`%LR${rotation}*%`);
+          const angle = (rotation * Math.PI) / 180;
+          const localX = pad.xMm * Math.cos(angle) + pad.yMm * Math.sin(angle);
+          const localY = -pad.xMm * Math.sin(angle) + pad.yMm * Math.cos(angle);
+          lines.push(`X${mmToGerberCoord(localX)}Y${mmToGerberCoord(localY)}D03*`);
+          lines.push('%LR0*%');
+        } else {
+          lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+        }
       }
     }
 
@@ -1357,6 +1371,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   // both dimensions by 0.20 mm (0.10 mm radial mask expansion).
   const maskPads = layout.footprints.flatMap((fp) => fp.pads.map((pad) => ({
     ...pad,
+    rotationDeg: pad.rotationDeg ?? fp.rotationDeg ?? 0,
     widthMm: pad.widthMm + 0.2,
     heightMm: pad.heightMm + 0.2,
   })));
@@ -1386,7 +1401,17 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     const dCode = maskDCodeMap.get(maskPadKey(pad));
     if (dCode === undefined) throw new Error(`Missing solder-mask aperture for pad ${pad.id}.`);
     maskLines.push(`D${dCode}*`);
-    maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+    const rotation = ((pad.rotationDeg ?? 0) % 360 + 360) % 360;
+    if (pad.shape !== 'circle' && rotation !== 0) {
+      maskLines.push(`%LR${rotation}*%`);
+      const angle = (rotation * Math.PI) / 180;
+      const localX = pad.xMm * Math.cos(angle) + pad.yMm * Math.sin(angle);
+      const localY = -pad.xMm * Math.sin(angle) + pad.yMm * Math.cos(angle);
+      maskLines.push(`X${mmToGerberCoord(localX)}Y${mmToGerberCoord(localY)}D03*`);
+      maskLines.push('%LR0*%');
+    } else {
+      maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+    }
   }
   maskLines.push('M02*');
   const maskContent = maskLines.join('\n');
