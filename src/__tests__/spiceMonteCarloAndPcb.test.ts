@@ -528,7 +528,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(bottomMask.content).toContain('C,1.450*%');
     expect(bottomMask.content).not.toContain('R,1.600X2.000*%');
     expect(bottomMask.content).not.toContain('O,2.400X1.300*%');
-    expect((bottomMask.content.match(/D03\\*/g) ?? []).length).toBe(1);
+    expect((bottomMask.content.match(/D03\*/g) ?? []).length).toBe(1);
     expect(bottomMask.content).toContain('X150000Y150000D03*');
   });
 
