@@ -330,7 +330,7 @@ Ohm's Law:
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const filename = `robosim-simulation-logs-${new Date().toISOString().slice(0, 10)}.txt`;
+    const filename = `mechasim-simulation-logs-${new Date().toISOString().slice(0, 10)}.txt`;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
