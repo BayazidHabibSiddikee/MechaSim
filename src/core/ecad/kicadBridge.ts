@@ -1176,7 +1176,6 @@ export function importKiCadSchematic(
   pxPerMm = 8
 ): KiCadImportSummary {
   const warnings: string[] = [];
-  const fabricationBlockers: string[] = [];
   const roots = parseSExpr(fileText);
   const schRoot = roots.find((r): r is SExprNode[] => Array.isArray(r) && r[0] === 'kicad_sch');
   if (!schRoot) {
@@ -1530,6 +1529,7 @@ export function importKiCadPcb(
   fallbackBoardName = 'Imported_KiCad_PCB'
 ): KiCadPcbImportSummary {
   const warnings: string[] = [];
+  const fabricationBlockers: string[] = [];
   const roots = parseSExpr(fileText);
   const pcbRoot = roots.find((r): r is SExprNode[] => Array.isArray(r) && r[0] === 'kicad_pcb');
   if (!pcbRoot) {

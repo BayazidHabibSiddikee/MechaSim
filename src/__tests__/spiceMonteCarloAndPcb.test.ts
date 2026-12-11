@@ -539,8 +539,8 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(pth.content).toContain('T01C0.700');
     expect(pth.content).toContain('X15.000Y15.000');
     expect(npth.content).not.toContain('X15.000Y15.000');
-    expect(new Set([...topCopper.content.matchAll(/%ADD(\d+)/g)].map((match) => match[1])).size)
-      .toBe([...topCopper.content.matchAll(/%ADD(\\d+)/g)].length);
+    const dCodeDefinitions = [...topCopper.content.matchAll(/%ADD([0-9]+)/g)];
+    expect(new Set(dCodeDefinitions.map((match) => match[1])).size).toBe(dCodeDefinitions.length);
     layout.vias = [{ id: 'duplicate-via', netName: 'N1', xMm: 15, yMm: 15, outerDiaMm: 0.9, drillDiaMm: 0.45 }];
     expect(() => exportGerberBundle(layout)).toThrow('duplicate drill hit');
     layout.vias = [];
