@@ -7,7 +7,7 @@ describe('Power Electronics FFT DC-offset handling', () => {
   it.each(windows)('keeps AC harmonics unchanged with a DC offset using the %s window', (window) => {
     const sampleCount = 1024;
     const sampleRateHz = 8192;
-    const fundamentalHz = 64;
+    const fundamentalHz = 8;
     const ac = Float64Array.from({ length: sampleCount }, (_, index) => {
       const t = index / sampleRateHz;
       return 10 * Math.SQRT2 * Math.cos(2 * Math.PI * fundamentalHz * t + 0.37)
