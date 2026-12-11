@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findObstacleAwarePcbRoute } from '../core/ecad/pcbObstacleRouter';
+import { pointToPadCopperDistance } from '../core/ecad/pcbGeometry';
 
 const base = {
   widthMm: 30,
@@ -29,22 +30,27 @@ describe('obstacle-aware PCB autorouter', () => {
   });
 
   it('respects rotated rectangular pad copper extents', () => {
+    const obstacle = {
+      xMm: 15,
+      yMm: 10,
+      shape: 'rect' as const,
+      widthMm: 5,
+      heightMm: 1,
+      rotationDeg: 90,
+    };
     const route = findObstacleAwarePcbRoute({
       ...base,
-      pads: [{
-        id: 'rotated-pad',
-        xMm: 15,
-        yMm: 10,
-        netName: 'NET_B',
-        widthMm: 5,
-        heightMm: 1,
-        drillMm: 0,
-        shape: 'rect',
-        rotationDeg: 90,
-      }],
+      pads: [{ id: 'rotated-pad', ...obstacle, netName: 'NET_B', drillMm: 0 }],
     });
     expect(route).not.toBeNull();
-    expect(route!.some((point) => Math.abs(point.yMm - 10) > 3)).toBe(true);
+    // The rotated 5x1 mm rectangle has a 0.5 mm horizontal and 2.5 mm
+    // vertical half-extent. A 0.35 mm track at 0.2 mm clearance therefore
+    // needs 2.875 mm centreline offset; verify the actual copper distance
+    // rather than requiring a larger arbitrary detour.
+    expect(route!.some((point) => Math.abs(point.yMm - 10) > 2.8)).toBe(true);
+    expect(route!.every((point) =>
+      pointToPadCopperDistance(point, obstacle) >= base.clearanceMm + base.traceWidthMm / 2
+    )).toBe(true);
   });
 
   it('routes around mounting-hole copper keepouts', () => {
