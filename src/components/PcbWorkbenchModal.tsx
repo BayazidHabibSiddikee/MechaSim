@@ -377,6 +377,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [pcbZoom, setPcbZoom] = useState<number>(1);
   const [pcbHoverCoord, setPcbHoverCoord] = useState<{ xMm: number; yMm: number } | null>(null);
   const [selectedGerberIdx, setSelectedGerberIdx] = useState<number>(0);
+  const [gerberZoom, setGerberZoom] = useState<number>(1);
+  const [showGerberDrillOverlay, setShowGerberDrillOverlay] = useState<boolean>(false);
+  const [showGerberBoardOutline, setShowGerberBoardOutline] = useState<boolean>(true);
   const [pcbSubMode, setPcbSubMode] = useState<PcbViewportSubMode>('artwork');
   const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
   const [selectedNetName, setSelectedNetName] = useState<string | null>(null);
@@ -572,6 +575,32 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     () => activeGerber ? parseGerberPreview(activeGerber.content, activeGerber.format) : [],
     [activeGerber]
   );
+  const outlineGerber = gerberFiles.find((file) => file.filename.endsWith('.GKO'));
+  const boardOutlinePreview = useMemo(
+    () => outlineGerber ? parseGerberPreview(outlineGerber.content, outlineGerber.format) : [],
+    [outlineGerber]
+  );
+  const pthDrillGerber = gerberFiles.find((file) => file.filename.endsWith('_PTH.DRL'));
+  const npthDrillGerber = gerberFiles.find((file) => file.filename.endsWith('_NPTH.DRL'));
+  const pthDrillPreview = useMemo(
+    () => showGerberDrillOverlay && pthDrillGerber
+      ? parseGerberPreview(pthDrillGerber.content, pthDrillGerber.format)
+      : [],
+    [showGerberDrillOverlay, pthDrillGerber]
+  );
+  const npthDrillPreview = useMemo(
+    () => showGerberDrillOverlay && npthDrillGerber
+      ? parseGerberPreview(npthDrillGerber.content, npthDrillGerber.format)
+      : [],
+    [showGerberDrillOverlay, npthDrillGerber]
+  );
+  const gerberPreviewViewBox = useMemo(() => {
+    const width = activeLayout.config.widthMm;
+    const height = activeLayout.config.heightMm;
+    const visibleWidth = width / gerberZoom;
+    const visibleHeight = height / gerberZoom;
+    return `${((width - visibleWidth) / 2).toFixed(4)} ${((height - visibleHeight) / 2).toFixed(4)} ${visibleWidth.toFixed(4)} ${visibleHeight.toFixed(4)}`;
+  }, [activeLayout.config.widthMm, activeLayout.config.heightMm, gerberZoom]);
 
   const allViolations: Array<PcbDrcViolation | ConnectivityIssue> = useMemo(
     () => [...activeLayout.drc.violations, ...connectivityCheck.issues],
@@ -1526,15 +1555,61 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 </div>
                 <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 flex-1 min-h-0">
                   <div className="min-h-[260px] rounded-lg border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
-                    <div className="flex items-center justify-between gap-2 mb-2 text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-[10px] uppercase tracking-wider text-[var(--fs-text-3)]">
                       <span>Layer artwork preview</span>
-                      <span>{activeGerberPreview.length} primitives</span>
+                      <div className="flex flex-wrap items-center gap-2 normal-case tracking-normal">
+                        <span>{activeGerberPreview.length} primitives</span>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="gerber-outline-overlay-toggle"
+                            checked={showGerberBoardOutline}
+                            onChange={(event) => setShowGerberBoardOutline(event.target.checked)}
+                          />
+                          <span>Edge.Cuts</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            data-testid="gerber-drill-overlay-toggle"
+                            checked={showGerberDrillOverlay}
+                            onChange={(event) => setShowGerberDrillOverlay(event.target.checked)}
+                          />
+                          <span>Drills</span>
+                        </label>
+                        <div className="flex items-center gap-1 border-l border-[var(--fs-border)] pl-2">
+                          <button
+                            type="button"
+                            data-testid="gerber-zoom-out"
+                            aria-label="Zoom out Gerber preview"
+                            disabled={gerberZoom <= 1}
+                            onClick={() => setGerberZoom((zoom) => Math.max(1, Number((zoom - 0.25).toFixed(2))))}
+                            className="rounded border border-[var(--fs-border)] px-1.5 py-0.5 disabled:opacity-40"
+                          >−</button>
+                          <span className="font-mono tabular-nums w-9 text-center">{Math.round(gerberZoom * 100)}%</span>
+                          <button
+                            type="button"
+                            data-testid="gerber-zoom-in"
+                            aria-label="Zoom in Gerber preview"
+                            disabled={gerberZoom >= 4}
+                            onClick={() => setGerberZoom((zoom) => Math.min(4, Number((zoom + 0.25).toFixed(2))))}
+                            className="rounded border border-[var(--fs-border)] px-1.5 py-0.5 disabled:opacity-40"
+                          >+</button>
+                          <button
+                            type="button"
+                            data-testid="gerber-zoom-fit"
+                            aria-label="Fit Gerber preview"
+                            onClick={() => setGerberZoom(1)}
+                            className="rounded border border-[var(--fs-border)] px-1.5 py-0.5"
+                          >Fit</button>
+                        </div>
+                      </div>
                     </div>
                     {activeGerber.format === 'CSV' ? (
                       <div className="flex-1 grid place-items-center text-xs text-[var(--fs-text-3)]">Pick-and-place data has no 2D artwork preview.</div>
                     ) : (
                       <svg
-                        viewBox={`0 0 ${activeLayout.config.widthMm} ${activeLayout.config.heightMm}`}
+                        viewBox={gerberPreviewViewBox}
                         role="img"
                         aria-label={`${activeGerber.layerLabel} artwork preview`}
                         className="w-full flex-1 min-h-0 rounded bg-[#0b1422]"
@@ -1558,6 +1633,21 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                             }
                             return <circle key={index} cx={primitive.x1} cy={primitive.y1} r={primitive.width / 2} fill={color} opacity={primitive.kind === 'drill' ? 0 : 0.9} stroke={color} strokeWidth={primitive.kind === 'drill' ? 0.18 : 0} />;
                           })}
+                          {showGerberBoardOutline && boardOutlinePreview.map((primitive, index) => {
+                            if (primitive.kind === 'region' && primitive.points) {
+                              return <polygon key={`outline-${index}`} points={primitive.points.map((point) => `${point.x},${point.y}`).join(' ')} fill="none" stroke="#e2e8f0" strokeWidth={0.22} strokeDasharray="0.8 0.4" />;
+                            }
+                            if (primitive.kind === 'line') {
+                              return <line key={`outline-${index}`} x1={primitive.x1} y1={primitive.y1} x2={primitive.x2} y2={primitive.y2} stroke="#e2e8f0" strokeWidth={0.22} strokeDasharray="0.8 0.4" />;
+                            }
+                            return null;
+                          })}
+                          {pthDrillPreview.map((primitive, index) => (
+                            <circle key={`pth-${index}`} cx={primitive.x1} cy={primitive.y1} r={primitive.width / 2} fill="none" stroke="#38bdf8" strokeWidth={0.12} />
+                          ))}
+                          {npthDrillPreview.map((primitive, index) => (
+                            <circle key={`npth-${index}`} cx={primitive.x1} cy={primitive.y1} r={primitive.width / 2} fill="none" stroke="#f472b6" strokeWidth={0.14} />
+                          ))}
                         </g>
                       </svg>
                     )}
