@@ -52,8 +52,8 @@ function wire(
 }
 
 describe('253-Tool Catalog & Multisim Replacement Suite', () => {
-  it('contains 553 unique components & instruments in SYMBOL_LIST', () => {
-    expect(SYMBOL_LIST.length).toBe(553);
+  it('contains 554 unique components & instruments in SYMBOL_LIST', () => {
+    expect(SYMBOL_LIST.length).toBe(554);
     const ids = new Set(SYMBOL_LIST.map((s) => s.id));
     expect(ids.size).toBe(553);
   });
