@@ -283,7 +283,7 @@ Ohm's Law:
       timestamp: Date.now() - 2000,
       level: 'status',
       category: 'system',
-      message: 'RoboSim simulation engine initialized successfully.',
+      message: 'MechaSim simulation engine initialized successfully.',
     },
     {
       id: 'init-2',
@@ -316,7 +316,7 @@ Ohm's Law:
   }, []);
 
   const handleExportLogs = useCallback(() => {
-    const header = `# RoboSim Simulation Logs (${new Date().toISOString()})`;
+    const header = `# MechaSim Simulation Logs (${new Date().toISOString()})`;
     const body =
       simLogs.length > 0
         ? simLogs
@@ -2203,7 +2203,7 @@ Ohm's Law:
           <RoboSimLogoIcon className="w-7 h-7 shrink-0 rounded-md shadow-sm" size={28} />
           <div className="flex flex-col leading-none shrink-0">
             <span className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] whitespace-nowrap">
-              RoboSim
+              MechaSim
             </span>
             <span className="text-[10px] font-medium tracking-wide text-[var(--fs-text-3)] whitespace-nowrap mt-0.5">
               - Simulation to Creation

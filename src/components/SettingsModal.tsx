@@ -1272,25 +1272,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     id: 'coffee-1',
                     title: '1× Hot Winter Espresso',
                     subtitle: 'Quick winter warm-up for late-night solver coding',
-                    subject: 'RoboSim Winter Support — 1x Hot Winter Espresso',
+                    subject: 'MechaSim Winter Support — 1x Hot Winter Espresso',
                   },
                   {
                     id: 'coffee-3',
                     title: '3× Hot Winter Coffees',
                     subtitle: 'Fuel new 3D Digital Twin & MCU sensors',
-                    subject: 'RoboSim Winter Support — 3x Hot Winter Coffees',
+                    subject: 'MechaSim Winter Support — 3x Hot Winter Coffees',
                   },
                   {
                     id: 'coffee-5',
                     title: '5× Mechatronics Lab Fuel',
                     subtitle: 'Sponsor full cross-platform engineering modules',
-                    subject: 'RoboSim Winter Support — 5x Mechatronics Lab Fuel',
+                    subject: 'MechaSim Winter Support — 5x Mechatronics Lab Fuel',
                   },
                 ].map((tier) => (
                   <a
                     key={tier.id}
                     href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(tier.subject)}&body=${encodeURIComponent(
-                      `Hi Bayazid,\n\nI would love to support RoboSim with ${tier.title} this winter!\n`
+                      `Hi Bayazid,\n\nI would love to support MechaSim with ${tier.title} this winter!\n`
                     )}`}
                     data-testid={`support-coffee-tier-${tier.id}`}
                     className="p-2.5 rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] hover:border-amber-500/60 hover:bg-[var(--fs-elevated)] transition-colors flex flex-col justify-between gap-1.5"
@@ -1585,7 +1585,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(
-                      'RoboSim Support & Hot Winter Coffee'
+                      'MechaSim Support & Hot Winter Coffee'
                     )}`}
                     data-testid="support-email-mailto-link"
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white transition-colors"
@@ -1641,9 +1641,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <a
                   href={`mailto:${AUTHOR_EMAIL}?subject=${encodeURIComponent(
-                    'RoboSim Bug Report'
+                    'MechaSim Bug Report'
                   )}&body=${encodeURIComponent(
-                    `Hi Bayazid,\n\nI found a bug in RoboSim:\n\n1. What happened:\n2. Steps to reproduce:\n3. Theme / View Mode: ${settings.uiTheme} (${circuitCount} circuits)\n`
+                    `Hi Bayazid,\n\nI found a bug in MechaSim:\n\n1. What happened:\n2. Steps to reproduce:\n3. Theme / View Mode: ${settings.uiTheme} (${circuitCount} circuits)\n`
                   )}`}
                   data-testid="report-bug-email-link"
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium bg-rose-600 hover:bg-rose-500 text-white transition-colors"
@@ -1667,7 +1667,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() =>
                     handleCopyText(
                       'bug',
-                      `RoboSim Bug Report\nContact: ${AUTHOR_EMAIL} | ${AUTHOR_GITHUB_ISSUES_URL}\nActive Theme: ${settings.uiTheme}\nWorkspace Circuits: ${circuitCount}, CAD Models: ${cadCount}\nDescription of bug: `
+                      `MechaSim Bug Report\nContact: ${AUTHOR_EMAIL} | ${AUTHOR_GITHUB_ISSUES_URL}\nActive Theme: ${settings.uiTheme}\nWorkspace Circuits: ${circuitCount}, CAD Models: ${cadCount}\nDescription of bug: `
                     )
                   }
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-medium bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] border border-[var(--fs-border)] cursor-pointer transition-colors"
@@ -1697,7 +1697,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <RoboSimLogoIcon className="w-11 h-11 shrink-0 rounded-xl shadow-md" size={44} />
                   <div>
                     <div className="font-semibold text-[var(--fs-text-1)]">
-                      RoboSim Application Icon &amp; Cross-Platform Readiness
+                      MechaSim Application Icon &amp; Cross-Platform Readiness
                     </div>
                     <div className="text-[11px] text-[var(--fs-text-3)]">
                       Native icon assets &amp; standalone installation ready for Windows, Linux, and Apple (macOS &amp; iOS)
@@ -1738,20 +1738,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            {/* Can RoboSim Surpass NI Multisim? Comparison Summary */}
+            {/* Can MechaSim Surpass NI Multisim? Comparison Summary */}
             <div
               data-testid="support-multisim-comparison-card"
               className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2"
             >
               <div className="flex items-center gap-2 font-semibold text-[var(--fs-text-1)]">
                 <Sparkles className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
-                <span>Can RoboSim Surpass NI Multisim?</span>
+                <span>Can MechaSim Surpass NI Multisim?</span>
               </div>
               <p className="text-[11px] text-[var(--fs-text-2)] leading-relaxed">
-                <strong>Where RoboSim already surpasses NI Multisim:</strong> Multisim is restricted to electronic circuits on Windows, whereas RoboSim unifies <strong>4 coupled engineering domains in real time</strong> — ISO 1219 Hydraulics &amp; Pneumatics, Electronics &amp; Digital Logic, an interactive 3D Digital Twin with live thermal/stress heat-maps, IEC 61131-3 PLC Ladder, and live C++ Arduino/ESP32 MCU execution driving LCD/OLED screens and physical USB hardware via Web Serial across Windows, Linux, and Apple.
+                <strong>Where MechaSim already surpasses NI Multisim:</strong> Multisim is restricted to electronic circuits on Windows, whereas MechaSim unifies <strong>4 coupled engineering domains in real time</strong> — ISO 1219 Hydraulics &amp; Pneumatics, Electronics &amp; Digital Logic, an interactive 3D Digital Twin with live thermal/stress heat-maps, IEC 61131-3 PLC Ladder, and live C++ Arduino/ESP32 MCU execution driving LCD/OLED screens and physical USB hardware via Web Serial across Windows, Linux, and Apple.
               </p>
               <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
-                <strong>Analog/RF SPICE, Monte Carlo &amp; Ultiboard PCB Now Included:</strong> RoboSim now also includes pure transistor-level analog/RF SPICE parameter sweeps (Bode magnitude/phase, S11/S21, VSWR, Ebers-Moll/Shichman-Hodges IV curve tracer &amp; SPICE3f5 <code className="font-mono">.cir</code> netlists), Monte Carlo statistical tolerance &amp; Cpk yield analysis, and Ultiboard 2-layer PCB auto-routing with RS-274X Gerber (<code className="font-mono">.GTL</code>/<code className="font-mono">.GBL</code>/<code className="font-mono">.DRL</code>) export.
+                <strong>Analog/RF SPICE, Monte Carlo &amp; Ultiboard PCB Now Included:</strong> MechaSim now also includes pure transistor-level analog/RF SPICE parameter sweeps (Bode magnitude/phase, S11/S21, VSWR, Ebers-Moll/Shichman-Hodges IV curve tracer &amp; SPICE3f5 <code className="font-mono">.cir</code> netlists), Monte Carlo statistical tolerance &amp; Cpk yield analysis, and Ultiboard 2-layer PCB auto-routing with RS-274X Gerber (<code className="font-mono">.GTL</code>/<code className="font-mono">.GBL</code>/<code className="font-mono">.DRL</code>) export.
               </p>
             </div>
           </div>
