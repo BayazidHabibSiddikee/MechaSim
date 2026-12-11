@@ -668,6 +668,99 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     } : item);
     setPcbTraceEdits((current) => ({ ...current, [selectedTrace.id]: nextPoints }));
   };
+  const handleTraceVertexDrag = (
+    traceId: string,
+    vertexIndex: number,
+    desiredPoint: { xMm: number; yMm: number }
+  ) => {
+    const trace = pcbLayout.traces.find((item) => item.id === traceId);
+    if (!trace || trace.points.length < 2) return;
+    const point = {
+      xMm: Number(Math.max(0, Math.min(pcbLayout.config.widthMm, desiredPoint.xMm)).toFixed(3)),
+      yMm: Number(Math.max(0, Math.min(pcbLayout.config.heightMm, desiredPoint.yMm)).toFixed(3)),
+    };
+    if (vertexIndex > 0 && vertexIndex < trace.points.length - 1) {
+      setPcbTraceEdits((current) => ({
+        ...current,
+        [trace.id]: trace.points.map((item, index) => index === vertexIndex ? point : item),
+      }));
+      return;
+    }
+
+    // Endpoints are pad-attached: a dragged endpoint must snap to another pad
+    // on this same net, then the full connection is routed again through A*.
+    const netPads = pcbLayout.footprints.flatMap((footprint) => footprint.pads)
+      .filter((pad) => pad.netName === trace.netName);
+    const nearestPad = (
+      position: { xMm: number; yMm: number },
+      candidates: typeof netPads,
+      toleranceMm: number
+    ) => candidates
+      .map((pad) => ({ pad, distance: Math.hypot(pad.xMm - position.xMm, pad.yMm - position.yMm) }))
+      .sort((a, b) => a.distance - b.distance)[0]
+      ?.distance! <= toleranceMm
+      ? candidates
+          .map((pad) => ({ pad, distance: Math.hypot(pad.xMm - position.xMm, pad.yMm - position.yMm) }))
+          .sort((a, b) => a.distance - b.distance)[0].pad
+      : null;
+    const endpoint = trace.points[vertexIndex];
+    const attachedPad = nearestPad(endpoint, netPads, Math.max(0.8, pcbLayout.config.gridPitchMm * 0.4));
+    const targetPad = nearestPad(point, netPads, Math.max(2.0, pcbLayout.config.gridPitchMm * 1.5));
+    if (!attachedPad || !targetPad || attachedPad.id === targetPad.id) {
+      setPcbRouteMessage('Endpoint drag cancelled: release near a different pad on the same net to preserve electrical connectivity.');
+      return;
+    }
+    const oppositePoint = vertexIndex === 0
+      ? trace.points[trace.points.length - 1]
+      : trace.points[0];
+    const oppositePad = nearestPad(oppositePoint, netPads, Math.max(0.8, pcbLayout.config.gridPitchMm * 0.4));
+    if (!oppositePad) {
+      setPcbRouteMessage('Endpoint drag cancelled: the other route endpoint is not attached to a known net pad.');
+      return;
+    }
+    const start = vertexIndex === 0 ? targetPad : oppositePad;
+    const end = vertexIndex === 0 ? oppositePad : targetPad;
+    const otherTraces = pcbLayout.traces.filter((item) => item.id !== trace.id);
+    const candidates = (start.drillMm > 0 && end.drillMm > 0 ? ['F.Cu', 'B.Cu'] as const : ['F.Cu'] as const)
+      .map((layer) => ({
+        layer,
+        points: findObstacleAwarePcbRoute({
+          widthMm: pcbLayout.config.widthMm,
+          heightMm: pcbLayout.config.heightMm,
+          gridPitchMm: pcbLayout.config.gridPitchMm,
+          clearanceMm: pcbLayout.config.clearanceMinMm,
+          traceWidthMm: trace.widthMm,
+          routingAngleMode: pcbLayout.config.routingAngleMode,
+          layer,
+          netName: trace.netName,
+          start,
+          end,
+          pads: pcbLayout.footprints.flatMap((footprint) => footprint.pads),
+          traces: otherTraces,
+          vias: pcbLayout.vias,
+          keepouts: pcbLayout.mountingHoles.map((hole) => ({
+            xMm: hole.xMm, yMm: hole.yMm, radiusMm: hole.annularDiaMm / 2,
+          })),
+        }),
+      }))
+      .filter((candidate): candidate is { layer: 'F.Cu' | 'B.Cu'; points: Array<{ xMm: number; yMm: number }> } =>
+        candidate.points !== null
+      )
+      .sort((a, b) => {
+        const length = (points: Array<{ xMm: number; yMm: number }>) =>
+          points.slice(1).reduce((sum, item, index) =>
+            sum + Math.hypot(item.xMm - points[index].xMm, item.yMm - points[index].yMm), 0);
+        return length(a.points) - length(b.points);
+      });
+    if (!candidates[0]) {
+      setPcbRouteMessage('Endpoint drag rejected: no legal obstacle-aware route exists to that same-net pad.');
+      return;
+    }
+    setPcbTraceEdits((current) => ({ ...current, [trace.id]: candidates[0].points }));
+    setSelectedTraceVertexIndex(vertexIndex === 0 ? 1 : candidates[0].points.length - 2);
+    setPcbRouteMessage(`Rerouted ${trace.id} to ${targetPad.portLabel} on ${trace.netName}; DRC will recalculate.`);
+  };
+
   const resetSelectedTrace = () => {
     if (!selectedTrace) return;
     setPcbTraceEdits((current) => {
@@ -2708,6 +2801,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       setSelectedTraceId((current) => current === traceId ? null : traceId);
                       setSelectedTraceVertexIndex(trace ? Math.min(1, trace.points.length - 2) : 1);
                     }}
+                    onMoveTraceVertex={handleTraceVertexDrag}
                     onSelectFootprint={(compId) =>
                       setSelectedFootprintId((prev) => (prev === compId ? null : compId))
                     }
@@ -4162,6 +4256,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
   routingStartPadId?: string | null;
   onSelectPad?: (padId: string) => void;
   onSelectTrace?: (traceId: string) => void;
+  onMoveTraceVertex?: (traceId: string, vertexIndex: number, point: { xMm: number; yMm: number }) => void;
   onSelectFootprint?: (compId: string) => void;
   onHoverMm?: (coord: { xMm: number; yMm: number } | null) => void;
 }> = ({
@@ -4178,9 +4273,11 @@ const UltiboardPcbSvgCanvas: React.FC<{
   routingStartPadId,
   onSelectPad,
   onSelectTrace,
+  onMoveTraceVertex,
   onSelectFootprint,
   onHoverMm,
 }) => {
+  const [draggingVertex, setDraggingVertex] = useState<{ traceId: string; index: number } | null>(null);
   const marginMm = 8;
   const W = layout.config.widthMm + marginMm * 2;
   const H = layout.config.heightMm + marginMm * 2;
@@ -4230,6 +4327,28 @@ const UltiboardPcbSvgCanvas: React.FC<{
         onHoverMm({ xMm: clampedX, yMm: clampedY });
       }}
       onMouseLeave={() => onHoverMm?.(null)}
+      onPointerMove={(event) => {
+        if (!draggingVertex || !onMoveTraceVertex) return;
+        const matrix = event.currentTarget.getScreenCTM();
+        if (!matrix) return;
+        const svgPoint = event.currentTarget.createSVGPoint();
+        svgPoint.x = event.clientX;
+        svgPoint.y = event.clientY;
+        const local = svgPoint.matrixTransform(matrix.inverse());
+        onMoveTraceVertex(draggingVertex.traceId, draggingVertex.index, {
+          xMm: local.x,
+          yMm: local.y,
+        });
+      }}
+      onPointerUp={(event) => {
+        if (draggingVertex) {
+          setDraggingVertex(null);
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          }
+        }
+      }}
+      onPointerCancel={() => setDraggingVertex(null)}
     >
       {/* FR-4 Solder Mask Board Substrate */}
       <rect
@@ -4313,6 +4432,35 @@ const UltiboardPcbSvgCanvas: React.FC<{
               />
             );
           })}
+
+      {/* Selected trace vertices are directly draggable. Endpoints snap to same-net pads and reroute. */}
+      {selectedTraceId && layout.traces.filter((trace) => trace.id === selectedTraceId).map((trace) =>
+        trace.points.map((point, index) => (
+          <circle
+            key={`${trace.id}_vertex_${index}`}
+            data-testid={`pcb-trace-vertex-${index}`}
+            cx={point.xMm}
+            cy={point.yMm}
+            r={index === 0 || index === trace.points.length - 1 ? 1.0 : 0.78}
+            fill={index === 0 || index === trace.points.length - 1 ? '#f59e0b' : '#38bdf8'}
+            stroke="#f8fafc"
+            strokeWidth={0.18}
+            className="cursor-grab active:cursor-grabbing"
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              event.preventDefault();
+              setDraggingVertex({ traceId: trace.id, index });
+              event.currentTarget.ownerSVGElement?.setPointerCapture(event.pointerId);
+            }}
+            onPointerUp={(event) => {
+              event.stopPropagation();
+              setDraggingVertex(null);
+              const svg = event.currentTarget.ownerSVGElement;
+              if (svg?.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
+            }}
+          />
+        ))
+      )}
 
       {/* Plated Inter-Layer Vias */}
       {showVias &&
