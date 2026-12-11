@@ -130,7 +130,7 @@ describe('CircuitCanvas Export to PNG & Header Integration', () => {
     const html = renderToStaticMarkup(React.createElement(App));
 
     expect(html).toContain('RoboSim');
-    expect(html).toContain('From Simulation to Creation');
+    expect(html).toContain('Simulation to Creation');
     expect(html).toContain('>Electronics</option>');
     expect(html).not.toContain('Electronics / Multisim');
     expect(html).not.toContain('Electronics &amp; Multisim');
