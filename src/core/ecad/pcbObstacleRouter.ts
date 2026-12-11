@@ -88,14 +88,12 @@ function pointInPolygon(point: Point, loop: Point[]): boolean {
 }
 
 function pointMeetsOutlineClearance(point: Point, loops: Point[][], clearance: number): boolean {
-  const valid = loops.filter((loop) => loop.length >= 3)
-    .sort((a, b) => polygonArea(b) - polygonArea(a));
-  if (!valid.length) return true;
-  if (!pointInPolygon(point, valid[0])) return false;
-  for (const hole of valid.slice(1)) {
+  if (!loops.length) return true;
+  if (!pointInPolygon(point, loops[0])) return false;
+  for (const hole of loops.slice(1)) {
     if (pointInPolygon(point, hole)) return false;
   }
-  for (const loop of valid) {
+  for (const loop of loops) {
     for (let i = 1; i <= loop.length; i++) {
       if (pointSegmentDistance(point, loop[i - 1], loop[i % loop.length]) < clearance) return false;
     }
@@ -156,6 +154,11 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   if (cols * rows > 500_000) return null;
   const toIndex = (x: number, y: number) => y * cols + x;
   const toPoint = (x: number, y: number): Point => ({ xMm: x * step, yMm: y * step });
+  // Normalize once: this is consulted for every raster cell and every exact
+  // path sample, so sorting/filtering inside the predicate is prohibitively costly.
+  const boardOutlineLoops = (input.boardOutlineLoops ?? [])
+    .filter((loop) => loop.length >= 3)
+    .sort((a, b) => polygonArea(b) - polygonArea(a));
   // Rasterize obstacle geometry once. Testing every candidate A* cell against
   // every pad and trace segment made larger boards scale poorly.
   const blocked = new Uint8Array(cols * rows);
@@ -175,8 +178,8 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   markBounds(0, 0, input.widthMm, input.heightMm, (point) =>
     point.xMm < edgeKeepIn || point.yMm < edgeKeepIn ||
     point.xMm > input.widthMm - edgeKeepIn || point.yMm > input.heightMm - edgeKeepIn ||
-    (input.boardOutlineLoops?.length
-      ? !pointMeetsOutlineClearance(point, input.boardOutlineLoops, edgeKeepIn)
+    (boardOutlineLoops.length
+      ? !pointMeetsOutlineClearance(point, boardOutlineLoops, edgeKeepIn)
       : false)
   );
   for (const pad of input.pads) {
@@ -397,8 +400,8 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
               point.xMm < edgeKeepIn || point.yMm < edgeKeepIn ||
               point.xMm > input.widthMm - edgeKeepIn ||
               point.yMm > input.heightMm - edgeKeepIn ||
-              (input.boardOutlineLoops?.length &&
-                !pointMeetsOutlineClearance(point, input.boardOutlineLoops, edgeKeepIn))
+              (boardOutlineLoops.length &&
+                !pointMeetsOutlineClearance(point, boardOutlineLoops, edgeKeepIn))
             ) return false;
 
             for (const pad of input.pads) {
