@@ -1,0 +1,24 @@
+# PCB Studio preflight baseline
+
+The global header is owned by `App.tsx` and remains mounted when the PCB workspace opens. PCB Studio is the embedded `PcbWorkbenchModal` below it.
+
+## Controls and interactions
+
+| Control | Current behavior | Classification |
+| --- | --- | --- |
+| Create/import PCB, sample board, link schematic | Loads or generates a layout | Working |
+| Footprint package, arrow nudges, 90° rotate | Changes local overrides for generated footprints | Partial: edits are lost when the workspace closes |
+| Board width, height, routing settings | Regenerates the layout | Partial: no saved PCB document |
+| Footprint click, net click, DRC marker click | Selects an item or highlights a net | Working for inspection |
+| Copper/silkscreen/via/grid switches and zoom | Changes visibility or viewport | Working |
+| Gerber, KiCad PCB and report downloads | Produces artifacts from current layout | Working for supported geometry; fabrication needs independent validation |
+| Place, drag, multi-select, duplicate, delete, undo/redo | No direct editor controls | Missing |
+| Manual track, via, zone and board-outline editing | No direct editor controls | Missing |
+
+Click selects a footprint; drag does not move it. The create view exposes nudge and rotation buttons. Double-click, keyboard shortcuts and right-click have no PCB-specific editing action. Imported boards are inspection-only. The visible 4/5 “Place Parts / Route & Vias” step labels currently overstate the available interaction.
+
+## Data and persistence
+
+`PcbLayoutResult` holds board config in millimeters, footprints and absolute pad positions, nets, two copper layers of traces, vias, mounting holes and a derived DRC report. Generated boards come from schematic components and connections. Package and placement overrides live only in `PcbWorkbenchModal` state. `FluidSimProject` stores circuit, PLC, CAD and telemetry nodes, but no PCB document. Consequently PCB adjustments do not survive closing and reopening the workspace.
+
+Phase 1 starts with a versioned document envelope and round-trip validation. The save/reopen gate still requires connecting that document to the project filesystem and the editor. Phase 2 should then add direct placement and editing controls backed by that persistent document.
