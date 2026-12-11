@@ -64,3 +64,24 @@ test('sets an exact footprint coordinate and restores it on reopen', async ({ pa
   await expect(x).toHaveValue('42.25');
   await expect(rotation).toHaveValue('45');
 });
+
+test('undoes and redoes a placement edit with buttons and keyboard shortcuts', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-create-btn').click();
+  const footprint = page.locator('[data-testid^="pcb-footprint-"]').first();
+  await footprint.click();
+  const placement = page.getByText(/Place .*\([\d.]+,\s*[\d.]+ mm\)/).first();
+  const before = await placement.textContent();
+  await page.getByTitle('Nudge Right 2.54mm').click();
+  const changed = await placement.textContent();
+  expect(changed).not.toBe(before);
+  await page.getByTestId('pcb-undo-btn').click();
+  await expect(placement).toHaveText(before ?? '');
+  await page.getByTestId('pcb-redo-btn').click();
+  await expect(placement).toHaveText(changed ?? '');
+  await page.keyboard.press('Control+Z');
+  await expect(placement).toHaveText(before ?? '');
+  await page.keyboard.press('Control+Shift+Z');
+  await expect(placement).toHaveText(changed ?? '');
+});
