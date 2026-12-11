@@ -870,57 +870,111 @@ export function buildPcbLayoutFromCircuit(
     a.net.netName.localeCompare(b.net.netName)
   );
 
-  const routeWithOrder = (requests: typeof routeRequests): PcbTraceSegment[] => {
-    const planned: PcbTraceSegment[] = [];
-    for (const { net, traceW, pStart, pEnd } of requests) {
-      const layers: PcbCopperLayer[] =
-        pStart.drillMm > 0 && pEnd.drillMm > 0
-          ? ['F.Cu', 'B.Cu']
-          : ['F.Cu'];
-      const candidates = layers
-        .map((layer) => ({
+  const keepouts = mountingHoles.map((hole) => ({
+    xMm: hole.xMm,
+    yMm: hole.yMm,
+    radiusMm: hole.annularDiaMm / 2,
+  }));
+  const findBestRoute = (
+    request: (typeof routeRequests)[number],
+    existing: PcbTraceSegment[]
+  ): { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } | null => {
+    const layers: PcbCopperLayer[] =
+      request.pStart.drillMm > 0 && request.pEnd.drillMm > 0
+        ? ['F.Cu', 'B.Cu']
+        : ['F.Cu'];
+    const candidates = layers
+      .map((layer) => ({
+        layer,
+        points: findObstacleAwarePcbRoute({
+          widthMm: config.widthMm,
+          heightMm: config.heightMm,
+          gridPitchMm: config.gridPitchMm,
+          clearanceMm: config.clearanceMinMm,
+          traceWidthMm: request.traceW,
+          routingAngleMode: config.routingAngleMode,
           layer,
-          points: findObstacleAwarePcbRoute({
-            widthMm: config.widthMm,
-            heightMm: config.heightMm,
-            gridPitchMm: config.gridPitchMm,
-            clearanceMm: config.clearanceMinMm,
-            traceWidthMm: traceW,
-            routingAngleMode: config.routingAngleMode,
-            layer,
-            netName: net.netName,
-            start: pStart,
-            end: pEnd,
-            pads: allPads,
-            traces: planned,
-            vias,
-            keepouts: mountingHoles.map((hole) => ({
-              xMm: hole.xMm,
-              yMm: hole.yMm,
-              radiusMm: hole.annularDiaMm / 2,
-            })),
-          }),
-        }))
-        .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
-          candidate.points !== null
-        )
-        .sort((a, b) => {
-          const length = (points: Array<{ xMm: number; yMm: number }>) =>
-            points.slice(1).reduce((sum, point, index) =>
-              sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
-          return length(a.points) - length(b.points);
-        });
-      const route = candidates[0];
-      if (!route) continue;
-      planned.push({
-        id: `trk_${planned.length + 1}`,
-        netName: net.netName,
-        layer: route.layer,
-        widthMm: traceW,
-        points: route.points,
+          netName: request.net.netName,
+          start: request.pStart,
+          end: request.pEnd,
+          pads: allPads,
+          traces: existing,
+          vias,
+          keepouts,
+        }),
+      }))
+      .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
+        candidate.points !== null
+      )
+      .sort((a, b) => {
+        const length = (points: Array<{ xMm: number; yMm: number }>) =>
+          points.slice(1).reduce((sum, point, index) =>
+            sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
+        return length(a.points) - length(b.points);
       });
+    return candidates[0] ?? null;
+  };
+
+  type PlannedPcbRoute = { request: (typeof routeRequests)[number]; trace: PcbTraceSegment };
+  const routeWithOrder = (requests: typeof routeRequests): PcbTraceSegment[] => {
+    const planned: PlannedPcbRoute[] = [];
+    let traceId = 1;
+    for (const request of requests) {
+      const route = findBestRoute(request, planned.map((item) => item.trace));
+      if (route) {
+        planned.push({
+          request,
+          trace: {
+            id: `trk_${traceId++}`,
+            netName: request.net.netName,
+            layer: route.layer,
+            widthMm: request.traceW,
+            points: route.points,
+          },
+        });
+        continue;
+      }
+
+      // One-level rip-up/reroute: temporarily remove a recently accepted track,
+      // route the blocked connection, then route the displaced connection around
+      // the new copper. Commit the swap only when both routes remain legal.
+      let swapped = false;
+      for (const blocker of [...planned].reverse().slice(0, 24)) {
+        if (blocker.request.net.netName === request.net.netName) continue;
+        const withoutBlocker = planned.filter((item) => item.trace.id !== blocker.trace.id);
+        const newRoute = findBestRoute(request, withoutBlocker.map((item) => item.trace));
+        if (!newRoute) continue;
+        const newTrace: PcbTraceSegment = {
+          id: `trk_${traceId++}`,
+          netName: request.net.netName,
+          layer: newRoute.layer,
+          widthMm: request.traceW,
+          points: newRoute.points,
+        };
+        const reroutedBlocker = findBestRoute(blocker.request, [
+          ...withoutBlocker.map((item) => item.trace),
+          newTrace,
+        ]);
+        if (!reroutedBlocker) {
+          traceId--;
+          continue;
+        }
+        const restoredTrace: PcbTraceSegment = {
+          ...blocker.trace,
+          layer: reroutedBlocker.layer,
+          points: reroutedBlocker.points,
+        };
+        planned.splice(0, planned.length, ...withoutBlocker, {
+          request, trace: newTrace,
+        }, {
+          request: blocker.request, trace: restoredTrace,
+        });
+        swapped = true;
+        break;
+      }
+      if (!swapped) continue;
     }
-    return planned;
+    return planned.map((item) => item.trace);
   };
 
   const totalLength = (items: PcbTraceSegment[]) => items.reduce((sum, trace) =>
@@ -966,7 +1020,7 @@ export function buildPcbLayoutFromCircuit(
     if (rankRoutePass(candidate, bestRoutePass)) bestRoutePass = candidate;
     if (bestRoutePass.length === routeRequests.length) break;
   }
-  traces.push(...bestRoutePass);
+    traces.push(...bestRoutePass);
 
   const drc = runPcbDrc({
     config,
