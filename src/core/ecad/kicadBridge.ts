@@ -243,7 +243,6 @@ export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
       { portId: 'N', number: '4', name: 'N', x: 0, y: -7.62, angle: 90, length: 2.54, elecType: 'power_in' },
     ],
   },
-
   dc_supply: {
     libId: 'Device:Battery',
     refPrefix: 'V',
@@ -1564,8 +1563,99 @@ export function importKiCadPcb(
     if (x > edgeMaxX) edgeMaxX = x;
     if (y > edgeMaxY) edgeMaxY = y;
   };
+  const isEdgeCuts = (node: SExprNode[]) => {
+    const layerNode = findSExprChild(node, 'layer');
+    return layerNode?.[1] === 'Edge.Cuts';
+  };
+  const edgeRectNodes = findAllSExprChildren(pcbRoot, 'gr_rect').filter(isEdgeCuts);
+  const edgeLineNodes = findAllSExprChildren(pcbRoot, 'gr_line').filter(isEdgeCuts);
+  const edgePolyNodes = findAllSExprChildren(pcbRoot, 'gr_poly').filter(isEdgeCuts);
+  const edgeArcNodes = findAllSExprChildren(pcbRoot, 'gr_arc').filter(isEdgeCuts);
+  const fabricationBlockers: string[] = [];
+  const sampledEdgeArcs: Array<Array<{ x: number; y: number }>> = [];
+  const positiveAngle = (angle: number) => ((angle % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  for (const [arcIndex, arc] of edgeArcNodes.entries()) {
+    const startNode = findSExprChild(arc, 'start');
+    const midNode = findSExprChild(arc, 'mid');
+    const endNode = findSExprChild(arc, 'end');
+    if (!startNode || !midNode || !endNode) {
+      fabricationBlockers.push(
+        `Edge.Cuts arc ${arcIndex + 1} does not contain KiCad start/mid/end points; this arc encoding cannot be exported safely.`
+      );
+      continue;
+    }
+    const start = { x: Number(startNode[1]), y: Number(startNode[2]) };
+    const mid = { x: Number(midNode[1]), y: Number(midNode[2]) };
+    const end = { x: Number(endNode[1]), y: Number(endNode[2]) };
+    if (![start.x, start.y, mid.x, mid.y, end.x, end.y].every(Number.isFinite)) {
+      fabricationBlockers.push(`Edge.Cuts arc ${arcIndex + 1} contains non-finite coordinates.`);
+      continue;
+    }
+    // Resolve the circumcircle through KiCad's start/mid/end points. Sampling
+    // preserves the intended sweep (including arcs greater than 180 degrees).
+    const determinant = 2 * (
+      start.x * (mid.y - end.y) +
+      mid.x * (end.y - start.y) +
+      end.x * (start.y - mid.y)
+    );
+    if (Math.abs(determinant) < 1e-8) {
+      fabricationBlockers.push(`Edge.Cuts arc ${arcIndex + 1} is degenerate or nearly collinear.`);
+      continue;
+    }
+    const startSq = start.x * start.x + start.y * start.y;
+    const midSq = mid.x * mid.x + mid.y * mid.y;
+    const endSq = end.x * end.x + end.y * end.y;
+    const center = {
+      x: (
+        startSq * (mid.y - end.y) +
+        midSq * (end.y - start.y) +
+        endSq * (start.y - mid.y)
+      ) / determinant,
+      y: (
+        startSq * (end.x - mid.x) +
+        midSq * (start.x - end.x) +
+        endSq * (mid.x - start.x)
+      ) / determinant,
+    };
+    const radius = Math.hypot(start.x - center.x, start.y - center.y);
+    const midRadius = Math.hypot(mid.x - center.x, mid.y - center.y);
+    const endRadius = Math.hypot(end.x - center.x, end.y - center.y);
+    if (
+      !Number.isFinite(radius) || radius < 0.05 ||
+      Math.max(Math.abs(radius - midRadius), Math.abs(radius - endRadius)) > Math.max(0.05, radius * 0.002)
+    ) {
+      fabricationBlockers.push(`Edge.Cuts arc ${arcIndex + 1} has inconsistent radius geometry.`);
+      continue;
+    }
+    const startAngle = Math.atan2(start.y - center.y, start.x - center.x);
+    const midAngle = Math.atan2(mid.y - center.y, mid.x - center.x);
+    const endAngle = Math.atan2(end.y - center.y, end.x - center.x);
+    const ccwSweep = positiveAngle(endAngle - startAngle);
+    const midCcwSweep = positiveAngle(midAngle - startAngle);
+    const sweep = midCcwSweep <= ccwSweep + 1e-8 ? ccwSweep : ccwSweep - 2 * Math.PI;
+    if (Math.abs(sweep) < 1e-8) {
+      fabricationBlockers.push(`Edge.Cuts arc ${arcIndex + 1} has a zero-length sweep.`);
+      continue;
+    }
+    const maxStepByError = radius > 0.03
+      ? 2 * Math.acos(Math.max(-1, Math.min(1, 1 - 0.03 / radius)))
+      : Math.PI / 36;
+    const maxAngularStep = Math.max(Math.PI / 360, Math.min(Math.PI / 36, maxStepByError));
+    const segmentCount = Math.max(2, Math.ceil(Math.abs(sweep) / maxAngularStep));
+    const points = Array.from({ length: segmentCount + 1 }, (_, index) => {
+      if (index === 0) return start;
+      if (index === segmentCount) return end;
+      const angle = startAngle + sweep * (index / segmentCount);
+      return {
+        x: center.x + radius * Math.cos(angle),
+        y: center.y + radius * Math.sin(angle),
+      };
+    });
+    for (const point of points) recordEdgePt(point.x, point.y);
+    sampledEdgeArcs.push(points);
+  }
 
-  for (const gr of [...findAllSExprChildren(pcbRoot, 'gr_rect'), ...findAllSExprChildren(pcbRoot, 'gr_line')]) {
+  for (const gr of [...edgeRectNodes, ...edgeLineNodes]) {
     const layerNode = findSExprChild(gr, 'layer');
     const layer = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : '';
     if (layer !== 'Edge.Cuts') continue;
@@ -1574,7 +1664,7 @@ export function importKiCadPcb(
     if (startNode) recordEdgePt(Number(startNode[1]), Number(startNode[2]));
     if (endNode) recordEdgePt(Number(endNode[1]), Number(endNode[2]));
   }
-  for (const poly of findAllSExprChildren(pcbRoot, 'gr_poly')) {
+  for (const poly of edgePolyNodes) {
     const layerNode = findSExprChild(poly, 'layer');
     const layer = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : '';
     if (layer !== 'Edge.Cuts') continue;
@@ -1634,6 +1724,167 @@ export function importKiCadPcb(
   const originY = edgeMinY;
   const boardW = Number(Math.max(40, edgeMaxX - edgeMinX).toFixed(2));
   const boardH = Number(Math.max(30, edgeMaxY - edgeMinY).toFixed(2));
+
+  const toBoardPoint = (x: number, y: number) => ({
+    xMm: Number((x - originX).toFixed(4)),
+    yMm: Number((y - originY).toFixed(4)),
+  });
+  const closeLoop = (points: Array<{ xMm: number; yMm: number }>) => {
+    if (points.length < 3) return points;
+    const first = points[0], last = points[points.length - 1];
+    return Math.hypot(last.xMm - first.xMm, last.yMm - first.yMm) <= 0.001
+      ? points
+      : [...points, { ...first }];
+  };
+  const boardOutlineLoops: Array<{ id: string; points: Array<{ xMm: number; yMm: number }> }> = [];
+
+  // Rectangular Edge.Cuts graphics are converted to a closed four-edge loop.
+  edgeRectNodes.forEach((rect, index) => {
+    const start = findSExprChild(rect, 'start');
+    const end = findSExprChild(rect, 'end');
+    if (!start || !end) return;
+    const x1 = Number(start[1]), y1 = Number(start[2]);
+    const x2 = Number(end[1]), y2 = Number(end[2]);
+    boardOutlineLoops.push({
+      id: `edge_rect_${index + 1}`,
+      points: closeLoop([
+        toBoardPoint(x1, y1),
+        toBoardPoint(x2, y1),
+        toBoardPoint(x2, y2),
+        toBoardPoint(x1, y2),
+      ]),
+    });
+  });
+
+  // KiCad polygon outlines are preserved vertex-for-vertex in board-local mm.
+  edgePolyNodes.forEach((poly, index) => {
+    const ptsNode = findSExprChild(poly, 'pts');
+    if (!ptsNode) return;
+    const points = findAllSExprChildren(ptsNode, 'xy')
+      .map((xy) => toBoardPoint(Number(xy[1]), Number(xy[2])));
+    if (points.length >= 3) boardOutlineLoops.push({
+      id: `edge_poly_${index + 1}`,
+      points: closeLoop(points),
+    });
+  });
+
+  // Reconnect segmented straight Edge.Cuts lines into closed loops. Open chains
+  // remain in the import model for inspection but are blocked from fabrication.
+  const pendingEdges: Array<{
+    id: number;
+    a: { xMm: number; yMm: number };
+    b: { xMm: number; yMm: number };
+  }> = [];
+  edgeLineNodes.forEach((line, index) => {
+    const start = findSExprChild(line, 'start');
+    const end = findSExprChild(line, 'end');
+    if (!start || !end) return;
+    pendingEdges.push({
+      id: index,
+      a: toBoardPoint(Number(start[1]), Number(start[2])),
+      b: toBoardPoint(Number(end[1]), Number(end[2])),
+    });
+  });
+  let arcEdgeId = edgeLineNodes.length;
+  for (const arcPoints of sampledEdgeArcs) {
+    for (let index = 1; index < arcPoints.length; index++) {
+      pendingEdges.push({
+        id: arcEdgeId++,
+        a: toBoardPoint(arcPoints[index - 1].x, arcPoints[index - 1].y),
+        b: toBoardPoint(arcPoints[index].x, arcPoints[index].y),
+      });
+    }
+  }
+  const unusedEdges = new Set(pendingEdges.map((edge) => edge.id));
+  const pointsMatch = (a: { xMm: number; yMm: number }, b: { xMm: number; yMm: number }) =>
+    Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) <= 0.02;
+  let openEdgeChain = false;
+  while (unusedEdges.size > 0) {
+    const firstEdge = pendingEdges.find((edge) => unusedEdges.has(edge.id))!;
+    unusedEdges.delete(firstEdge.id);
+    const points = [firstEdge.a, firstEdge.b];
+    let current = firstEdge.b;
+    let closed = pointsMatch(current, points[0]);
+    let guard = 0;
+    while (!closed && unusedEdges.size > 0 && guard++ <= pendingEdges.length) {
+      const nextEdge = pendingEdges.find((edge) =>
+        unusedEdges.has(edge.id) && (pointsMatch(edge.a, current) || pointsMatch(edge.b, current))
+      );
+      if (!nextEdge) break;
+      unusedEdges.delete(nextEdge.id);
+      current = pointsMatch(nextEdge.a, current) ? nextEdge.b : nextEdge.a;
+      points.push(current);
+      closed = pointsMatch(current, points[0]);
+    }
+    if (closed && points.length >= 4) {
+      boardOutlineLoops.push({
+        id: `edge_lines_${firstEdge.id + 1}`,
+        points: closeLoop(points),
+      });
+    } else {
+      openEdgeChain = true;
+    }
+  }
+  if (openEdgeChain) {
+    fabricationBlockers.push('Some segmented Edge.Cuts lines do not form a closed outline loop.');
+  }
+  if (boardOutlineLoops.length === 0) {
+    fabricationBlockers.push('No closed Edge.Cuts outline was found; automatically fitted bounds are not a fabrication outline.');
+  }
+
+  // Preserve KiCad filled copper islands. These polygons are the actual filled
+  // copper (including resolved clearances and thermal spokes), not the zone's
+  // unfilled design boundary. Zones with no filled geometry or keepout semantics
+  // are blocked rather than silently exported as incomplete copper.
+  const copperZones: Array<{
+    id: string; layer: PcbCopperLayer; netName: string;
+    points: Array<{ xMm: number; yMm: number }>;
+  }> = [];
+  const zoneNodes = findAllSExprChildren(pcbRoot, 'zone');
+  zoneNodes.forEach((zone, zoneIndex) => {
+    const keepoutNode = findSExprChild(zone, 'keepout');
+    if (keepoutNode) {
+      fabricationBlockers.push(`KiCad zone ${zoneIndex + 1} is a keepout zone and is not represented as copper geometry.`);
+      return;
+    }
+    const layerNode = findSExprChild(zone, 'layer');
+    const zoneLayerName = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : '';
+    const netNameNode = findSExprChild(zone, 'net_name');
+    const netIdNode = findSExprChild(zone, 'net');
+    const netId = netIdNode ? Number(netIdNode[1]) : 0;
+    const netName = netNameNode && typeof netNameNode[1] === 'string'
+      ? netNameNode[1]
+      : netById.get(netId) ?? '';
+    const filledPolygons = findAllSExprChildren(zone, 'filled_polygon');
+    if (filledPolygons.length === 0) {
+      fabricationBlockers.push(`KiCad copper zone ${zoneIndex + 1} has no filled_polygon geometry; refill it in KiCad before CAM export.`);
+      return;
+    }
+    filledPolygons.forEach((polygon, polygonIndex) => {
+      const polygonLayerNode = findSExprChild(polygon, 'layer');
+      const polygonLayerName = polygonLayerNode && typeof polygonLayerNode[1] === 'string'
+        ? polygonLayerNode[1]
+        : zoneLayerName;
+      if (polygonLayerName !== 'F.Cu' && polygonLayerName !== 'B.Cu') {
+        fabricationBlockers.push(`KiCad zone ${zoneIndex + 1} includes unsupported copper layer ${polygonLayerName || '(unknown)'}.`);
+        return;
+      }
+      const ptsNode = findSExprChild(polygon, 'pts');
+      const points = ptsNode
+        ? findAllSExprChildren(ptsNode, 'xy').map((xy) => toBoardPoint(Number(xy[1]), Number(xy[2])))
+        : [];
+      if (points.length < 3) {
+        fabricationBlockers.push(`KiCad zone ${zoneIndex + 1} has a filled island without at least three polygon vertices.`);
+        return;
+      }
+      copperZones.push({
+        id: `zone_${zoneIndex + 1}_island_${polygonIndex + 1}`,
+        layer: polygonLayerName as PcbCopperLayer,
+        netName,
+        points: closeLoop(points),
+      });
+    });
+  });
 
   const footprints: PcbFootprint[] = [];
   const mountingHoles: PcbMountingHole[] = [];
@@ -1727,6 +1978,20 @@ export function importKiCadPcb(
         }
       }
 
+      // KiCad NPTH pads are mechanical holes, not copper terminals. Keep
+      // them in the board's mechanical keepout/drill model instead of adding
+      // them to the electrical netlist or copper artwork.
+      if (padType === 'np_thru_hole' && drill > 0) {
+        mountingHoles.push({
+          id: `mh_kicad_${idx + 1}_pad_${pIdx + 1}`,
+          xMm: px,
+          yMm: py,
+          drillDiaMm: Number(drill.toFixed(2)),
+          annularDiaMm: Number(Math.max(w, h).toFixed(2)),
+        });
+        return;
+      }
+
       const netNode = findSExprChild(pNode, 'net');
       let netName: string | null = null;
       if (netNode) {
@@ -1743,6 +2008,10 @@ export function importKiCadPcb(
             ? 'oval'
             : 'circle';
 
+      const localPadRotation = pAt && pAt.length >= 4 && Number.isFinite(Number(pAt[3]))
+        ? Number(pAt[3])
+        : 0;
+      const padRotationDeg = Number((((localPadRotation - rotDeg) % 360 + 360) % 360).toFixed(2));
       pads.push({
         id: padId,
         pinNumber: pIdx + 1,
@@ -1754,6 +2023,7 @@ export function importKiCadPcb(
         widthMm: Number(w.toFixed(2)),
         heightMm: Number(h.toFixed(2)),
         drillMm: Number(drill.toFixed(2)),
+        rotationDeg: padRotationDeg,
       });
 
       if (netName) {
@@ -1861,6 +2131,9 @@ export function importKiCadPcb(
     traces,
     vias,
     mountingHoles,
+    fabricationBlockers,
+    boardOutlineLoops,
+    copperZones,
   };
   const drc = runPcbDrc(baseLayout);
 

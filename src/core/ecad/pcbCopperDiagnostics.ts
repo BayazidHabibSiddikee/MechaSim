@@ -1,3 +1,4 @@
+import { padToPadCopperDistance, pointToPadCopperDistance, segmentToPadCopperDistance } from './pcbGeometry';
 import type { PcbDrcViolation, PcbLayoutResult, PcbTraceSegment } from '../../engine/ultiboardPcbEngine';
 
 type CopperLayout = Pick<PcbLayoutResult, 'config' | 'footprints' | 'traces' | 'vias'>;
@@ -59,11 +60,11 @@ function makeWarning(id: string, message: string, point: Point): PcbDrcViolation
 }
 
 /**
- * Reports likely copper-spacing problems across different nets.
+ * Reports geometric copper-spacing problems across different nets.
  *
- * These are warnings, not fabrication sign-off: the current auto-router is
- * heuristic and does not yet route around obstacles. Exact pad shapes and
- * rotated footprint geometry are also simplified to conservative extents.
+ * The obstacle-aware router avoids modeled pads and tracks, while this
+ * independent post-route pass catches missed geometry and imported-board
+ * conflicts. Fabrication export remains gated by the full DRC report.
  */
 export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViolation[] {
   const minClearance = Math.max(0, layout.config.clearanceMinMm);
@@ -103,23 +104,22 @@ export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViol
   for (const footprint of layout.footprints) {
     for (const pad of footprint.pads) {
       if (!pad.netName) continue;
-      const padRadius = Math.max(pad.widthMm, pad.heightMm) / 2;
       for (const segment of segments) {
         if (segment.trace.netName === pad.netName) continue;
         if (pad.drillMm === 0 && segment.trace.layer !== 'F.Cu') continue;
-        const required = minClearance + padRadius + segment.trace.widthMm / 2;
-        const distance = pointToSegmentDistance(pad, segment.start, segment.end);
+        const distance = segmentToPadCopperDistance(segment.start, segment.end, pad);
+        const required = minClearance + segment.trace.widthMm / 2;
         if (distance + 1e-6 >= required) continue;
         add(makeWarning(
           `pad_track_${pad.id}_${segment.trace.id}_${segment.index}`,
-          `Copper track ${segment.trace.netName} is within ${Math.max(0, distance - padRadius - segment.trace.widthMm / 2).toFixed(2)} mm of pad ${footprint.designator}:${pad.portLabel} (${pad.netName}); minimum is ${minClearance.toFixed(2)} mm.`,
+          `Copper track ${segment.trace.netName} is within ${Math.max(0, distance - segment.trace.widthMm / 2).toFixed(2)} mm of pad ${footprint.designator}:${pad.portLabel} (${pad.netName}); minimum is ${minClearance.toFixed(2)} mm.`,
           pad
         ));
       }
     }
   }
 
-  // Pad-to-pad clearance uses axis-aligned rectangular pad extents.
+  // Pad-to-pad clearance uses rotated rectangle outlines and shape-aware round-pad radii.
   const pads = layout.footprints.flatMap((footprint) =>
     footprint.pads.filter((pad) => Boolean(pad.netName)).map((pad) => ({ footprint, pad }))
   );
@@ -128,15 +128,31 @@ export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViol
     for (let j = i + 1; j < pads.length; j++) {
       const b = pads[j];
       if (a.pad.netName === b.pad.netName) continue;
-      const dx = Math.max(0, Math.abs(a.pad.xMm - b.pad.xMm) - (a.pad.widthMm + b.pad.widthMm) / 2);
-      const dy = Math.max(0, Math.abs(a.pad.yMm - b.pad.yMm) - (a.pad.heightMm + b.pad.heightMm) / 2);
-      const distance = Math.hypot(dx, dy);
+      const distance = padToPadCopperDistance(a.pad, b.pad);
       if (distance + 1e-6 >= minClearance) continue;
       add(makeWarning(
         `pads_${a.pad.id}_${b.pad.id}`,
         `Pads ${a.footprint.designator}:${a.pad.portLabel} and ${b.footprint.designator}:${b.pad.portLabel} on different nets have ${distance.toFixed(2)} mm clearance; minimum is ${minClearance.toFixed(2)} mm.`,
         { xMm: (a.pad.xMm + b.pad.xMm) / 2, yMm: (a.pad.yMm + b.pad.yMm) / 2 }
       ));
+    }
+  }
+
+  // A through-via occupies both copper layers, so check its annulus against
+  // every foreign-net pad (SMD on F.Cu, through-hole on both layers).
+  for (const via of layout.vias) {
+    for (const footprint of layout.footprints) {
+      for (const pad of footprint.pads) {
+        if (!pad.netName || pad.netName === via.netName) continue;
+        const distance = pointToPadCopperDistance(via, pad);
+        const required = minClearance + via.outerDiaMm / 2;
+        if (distance + 1e-6 >= required) continue;
+        add(makeWarning(
+          `via_pad_${via.id}_${pad.id}`,
+          `Via ${via.id} and pad ${footprint.designator}:${pad.portLabel} on different nets have ${Math.max(0, distance - via.outerDiaMm / 2).toFixed(2)} mm copper clearance; minimum is ${minClearance.toFixed(2)} mm.`,
+          via
+        ));
+      }
     }
   }
 

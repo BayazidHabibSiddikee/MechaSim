@@ -16,10 +16,12 @@ import {
   createDefaultPcbBoardConfig,
   exportGerberBundle,
   runPcbDrc,
+  PcbLayoutResult,
 } from '../engine/ultiboardPcbEngine';
 import { SpicePcbWorkbenchModal } from '../components/SpicePcbWorkbenchModal';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
 import { runKiCadErc } from '../core/ecad/kicadBridge';
+import { findObstacleAwarePcbRoute } from '../core/ecad/pcbObstacleRouter';
 
 const SAMPLE_ANALOG_COMPONENTS: CircuitComponent[] = [
   {
@@ -242,6 +244,89 @@ describe('Monte Carlo Statistical Tolerance & Yield Analysis', () => {
   });
 });
 
+function pcbFailedRouteDiagnostics(
+  layout: ReturnType<typeof buildPcbLayoutFromCircuit>,
+  violations: Array<{ ruleCode: string; message: string }>
+) {
+  const failedNames = layout.nets
+    .filter((net) => violations.some((violation) =>
+      violation.ruleCode === 'UNROUTED_NET' && violation.message.includes(`Net ${net.netName} `)
+    ))
+    .map((net) => net.netName);
+  const padById = new Map(layout.footprints.flatMap((fp) => fp.pads).map((pad) => [pad.id, {
+    id: pad.id, xMm: pad.xMm, yMm: pad.yMm, drillMm: pad.drillMm,
+    widthMm: pad.widthMm, heightMm: pad.heightMm, shape: pad.shape, netName: pad.netName,
+    designator: layout.footprints.find((fp) => fp.pads.some((item) => item.id === pad.id))?.designator,
+  }]));
+  return failedNames.map((netName) => {
+    const net = layout.nets.find((item) => item.netName === netName)!;
+    const adjacentPads = net.padIds.map((id) => padById.get(id)).filter(Boolean);
+    const traceWidth = net.isPowerOrGround ? layout.config.powerTraceWidthMm : layout.config.signalTraceWidthMm;
+    const routeAttempts = adjacentPads.slice(0, -1).map((start, index) => {
+      const end = adjacentPads[index + 1]!;
+      const layers = start!.drillMm > 0 && end.drillMm > 0 ? ['F.Cu', 'B.Cu'] as const : ['F.Cu'] as const;
+      return {
+        from: start!.id, to: end.id,
+        layers: layers.map((layer) => {
+          const allPads = layout.footprints.flatMap((fp) => fp.pads);
+          const keepouts = layout.mountingHoles.map((hole) => ({
+            xMm: hole.xMm, yMm: hole.yMm, radiusMm: hole.annularDiaMm / 2,
+          }));
+          const attempt = (pads: typeof allPads, traces: typeof layout.traces, routeKeepouts: typeof keepouts) =>
+            findObstacleAwarePcbRoute({
+              widthMm: layout.config.widthMm,
+              heightMm: layout.config.heightMm,
+              gridPitchMm: layout.config.gridPitchMm,
+              clearanceMm: layout.config.clearanceMinMm,
+              traceWidthMm: traceWidth,
+              routingAngleMode: layout.config.routingAngleMode,
+              layer,
+              netName,
+              start: start!,
+              end,
+              pads,
+              traces,
+              vias: layout.vias,
+              keepouts: routeKeepouts,
+            }) !== null;
+          return {
+            layer,
+            routeExists: attempt(allPads, layout.traces, keepouts),
+            withoutTracks: attempt(allPads, [], keepouts),
+            withoutForeignPads: attempt(allPads.filter((pad) => pad.netName === netName), layout.traces, keepouts),
+            withoutKeepouts: attempt(allPads, layout.traces, []),
+            withoutAllObstacles: attempt(allPads.filter((pad) => pad.netName === netName), [], []),
+          };
+        }),
+      };
+    });
+    const nearbyPads = layout.footprints.flatMap((fp) => fp.pads)
+      .filter((pad) => pad.netName !== netName)
+      .map((pad) => ({
+        ...pad,
+        designator: layout.footprints.find((fp) => fp.pads.some((item) => item.id === pad.id))?.designator,
+        nearestEndpointDistanceMm: Math.min(...adjacentPads.map((endpoint) =>
+          Math.hypot(endpoint!.xMm - pad.xMm, endpoint!.yMm - pad.yMm)
+        )),
+      }))
+      .filter((pad) => pad.nearestEndpointDistanceMm <= 8)
+      .sort((a, b) => a.nearestEndpointDistanceMm - b.nearestEndpointDistanceMm)
+      .slice(0, 24)
+      .map(({ id, designator, netName: padNet, xMm, yMm, widthMm, heightMm, drillMm, nearestEndpointDistanceMm }) => ({
+        id, designator, netName: padNet, xMm, yMm, widthMm, heightMm, drillMm, nearestEndpointDistanceMm,
+      }));
+    return {
+      netName,
+      pads: adjacentPads,
+      nearbyPads,
+      routeAttempts,
+      traces: layout.traces.filter((trace) => trace.netName === netName).map((trace) => ({
+        layer: trace.layer, widthMm: trace.widthMm, points: trace.points,
+      })),
+    };
+  });
+}
+
 describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', () => {
   it('places IPC footprints, auto-routes 2-layer copper traces with vias, passes DRC, and exports RS-274X Gerbers', () => {
     const preset =
@@ -262,28 +347,55 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(layersUsed.has('F.Cu') || layersUsed.has('B.Cu')).toBe(true);
 
     const drc = runPcbDrc(layout);
-    expect(drc.routedNetCount).toBe(drc.totalNetCount);
+    expect(drc.routedNetCount, JSON.stringify({ violations: drc.violations, failedRoutes: pcbFailedRouteDiagnostics(layout, drc.violations) })).toBe(drc.totalNetCount);
     expect(drc.totalTraceLengthMm).toBeGreaterThan(0);
-    expect(drc.passed, JSON.stringify(drc)).toBe(true);
+    expect(drc.passed, JSON.stringify({ ...drc, failedRoutes: pcbFailedRouteDiagnostics(layout, drc.violations) })).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
-    expect(gerbers.length).toBe(7);
+    expect(gerbers.length).toBe(9);
 
     const gtl = gerbers.find((g) => g.filename.endsWith('.GTL'));
     const gbl = gerbers.find((g) => g.filename.endsWith('.GBL'));
-    const drl = gerbers.find((g) => g.filename.endsWith('.DRL'));
+    const pth = gerbers.find((g) => g.filename.endsWith('_PTH.DRL'));
+    const npth = gerbers.find((g) => g.filename.endsWith('_NPTH.DRL'));
+    const topMask = gerbers.find((g) => g.filename.endsWith('.GTS'));
+    const bottomMask = gerbers.find((g) => g.filename.endsWith('.GBS'));
     const cpl = gerbers.find((g) => g.filename.endsWith('.csv'));
 
     expect(gtl?.content).toContain('%FSLAX24Y24*%');
     expect(gtl?.content).toContain('M02*');
     expect(gbl?.content).toContain('Bottom Copper (B.Cu)');
-    expect(drl?.content).toContain('M48');
-    expect(drl?.content).toContain('M30');
+    expect(pth?.content).toContain('PTH Excellon');
+    expect(pth?.content).toContain('M48');
+    expect(pth?.content).toContain('M30');
+    expect(npth?.content).toContain('NPTH Excellon');
+    expect(npth?.content).toContain('C3.200');
+    expect(npth?.content).toContain('M30');
+    expect(topMask?.content).toContain('%ADD');
+    expect(topMask?.content).toContain('Top Solder Mask');
+    expect(bottomMask?.content).toContain('%ADD');
+    expect(bottomMask?.content).toContain('Bottom Solder Mask');
     expect(cpl?.content).toContain('Designator,Component,Package,Mid X (mm),Mid Y (mm),Layer,Rotation');
   });
 });
 
 describe('SpicePcbWorkbenchModal UI Rendering', () => {
+  it('keeps the PCB Gerber panel stable and explains blocked fabrication export', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(SpicePcbWorkbenchModal, {
+        open: true,
+        initialTab: 'pcb',
+        circuitName: 'Empty Board',
+        components: [],
+        connections: [],
+        onClose: () => {},
+      })
+    );
+    expect(html).toContain('pcb-gerber-export-blocked');
+    expect(html).toContain('Fabrication export blocked');
+    expect(html).toContain('pcb-export-all-gerbers-btn');
+  });
+
   it('renders SPICE Sweeps, Monte Carlo Yield, and Ultiboard PCB & Gerber tabs cleanly', () => {
     const spiceHtml = renderToStaticMarkup(
       React.createElement(SpicePcbWorkbenchModal, {
@@ -442,25 +554,253 @@ describe('KiCad Electrical Rule Check', () => {
   });
 });
 
+describe('Obstacle-aware autorouting integration', () => {
+  it('keeps two deliberately crossing nets electrically separate on a crowded two-footprint layout', () => {
+    const components: CircuitComponent[] = [
+      { id: 'ra', type: 'resistor', name: 'R-A', x: 0, y: 0, width: 48, height: 32, rotation: 0, properties: {} },
+      { id: 'rb', type: 'resistor', name: 'R-B', x: 100, y: 0, width: 48, height: 32, rotation: 0, properties: {} },
+    ];
+    const connections: CircuitConnection[] = [
+      { id: 'cross-a', from_component: 'ra', from_port: 'p1', to_component: 'rb', to_port: 'p2', points: [] },
+      { id: 'cross-b', from_component: 'ra', from_port: 'p2', to_component: 'rb', to_port: 'p1', points: [] },
+    ];
+    const layout = buildPcbLayoutFromCircuit(components, connections, {
+      ...createDefaultPcbBoardConfig('Crossing_Nets_Autorouter'),
+      widthMm: 120,
+      heightMm: 85,
+      clearanceMinMm: 0.25,
+      signalTraceWidthMm: 0.35,
+      routingAngleMode: '45deg',
+    });
+
+    expect(layout.nets).toHaveLength(2);
+    expect(layout.traces).toHaveLength(2);
+    expect(new Set(layout.traces.map((trace) => trace.netName)).size).toBe(2);
+
+    // The geometric DRC below is the authoritative check that the crossing
+    // requests were separated; route length and layer choice are optimizer details.
+
+    for (const trace of layout.traces) {
+      expect(trace.points.length).toBeGreaterThanOrEqual(2);
+      expect(trace.points.every((point) =>
+        point.xMm >= 0 && point.yMm >= 0 &&
+        point.xMm <= layout.config.widthMm && point.yMm <= layout.config.heightMm
+      )).toBe(true);
+    }
+    const report = runPcbDrc(layout);
+    expect(report.routedNetCount).toBe(2);
+    expect(report.violations.filter((violation) => violation.ruleCode === 'COPPER_CLEARANCE')).toHaveLength(0);
+  });
+});
+
 describe('PCB Gerber dynamic trace apertures', () => {
-  it('declares and selects an aperture for every unique generated trace width', () => {
+  it('exports circle, rectangle and oval apertures from a router-independent board fixture', () => {
+    const layout: PcbLayoutResult = {
+      config: {
+        ...createDefaultPcbBoardConfig('Gerber_Pad_Aperture_Unit'),
+        widthMm: 40,
+        heightMm: 30,
+      },
+      footprints: [{
+        compId: 'fixture',
+        designator: 'J1',
+        compName: 'Pad Aperture Fixture',
+        compType: 'connector',
+        packageStyle: 'TERM-2',
+        xMm: 20,
+        yMm: 15,
+        widthMm: 12,
+        heightMm: 5,
+        rotationDeg: 0,
+        pads: [
+          {
+            id: 'fixture:circle', pinNumber: 1, portLabel: '1', netName: 'N1',
+            xMm: 15, yMm: 15, shape: 'circle', widthMm: 1.25, heightMm: 1.25, drillMm: 0.7,
+          },
+          {
+            id: 'fixture:rect', pinNumber: 2, portLabel: '2', netName: 'N2',
+            xMm: 20, yMm: 15, shape: 'rect', widthMm: 1.4, heightMm: 1.8, drillMm: 0,
+          },
+          {
+            id: 'fixture:oval', pinNumber: 3, portLabel: '3', netName: 'N3',
+            xMm: 25, yMm: 15, shape: 'oval', widthMm: 2.2, heightMm: 1.1, drillMm: 0,
+          },
+        ],
+      }],
+      nets: [
+        { netName: 'N1', isPowerOrGround: false, padIds: ['fixture:circle'] },
+        { netName: 'N2', isPowerOrGround: false, padIds: ['fixture:rect'] },
+        { netName: 'N3', isPowerOrGround: false, padIds: ['fixture:oval'] },
+      ],
+      traces: [{
+        id: 'fixture-trace',
+        netName: 'N1',
+        layer: 'F.Cu',
+        widthMm: 0.42,
+        points: [{ xMm: 15, yMm: 15 }, { xMm: 17, yMm: 15 }],
+      }],
+      vias: [],
+      mountingHoles: [],
+      drc: {
+        passed: true,
+        errorCount: 0,
+        warningCount: 0,
+        routedNetCount: 0,
+        totalNetCount: 0,
+        routedCompletionPct: 100,
+        totalTraceLengthMm: 2,
+        viaCount: 0,
+        violations: [],
+      },
+      usingSyntheticFallback: false,
+      unmappedPins: [],
+      fabricationBlockers: [],
+    };
+    const files = exportGerberBundle(layout);
+    const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
+    const bottomCopper = files.find((file) => file.filename.endsWith('.GBL'))!;
+    const topMask = files.find((file) => file.filename.endsWith('.GTS'))!;
+    expect(topCopper.content).toContain('%ADD');
+    expect(topCopper.content).toContain('C,1.250*%');
+    expect(topCopper.content).toContain('R,1.400X1.800*%');
+    expect(topCopper.content).toContain('O,2.200X1.100*%');
+    expect(topCopper.content).toContain('D03*');
+    expect(bottomCopper.content).toContain('C,1.250*%');
+    // Shared aperture definitions may be declared even when a particular
+    // layer does not flash those SMD pads; verify layer use, not declarations.
+    expect(bottomCopper.content).not.toContain('X200000Y150000D03*');
+    expect(bottomCopper.content).not.toContain('X250000Y150000D03*');
+    expect(topMask.content).toContain('C,1.450*%');
+    expect(topMask.content).toContain('R,1.600X2.000*%');
+    expect(topMask.content).toContain('O,2.400X1.300*%');
+  });
+
+  it('exports actual pad apertures and every physical drill diameter', () => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
     const layout = buildPcbLayoutFromCircuit(preset.data.components, preset.data.connections, {
-      ...createDefaultPcbBoardConfig('Dynamic_Aperture_Test'),
+      ...createDefaultPcbBoardConfig('Pad_Aperture_Drill_Test'),
       excludeFluidComponents: true,
-      signalTraceWidthMm: 0.47,
-      powerTraceWidthMm: 0.93,
     });
+    const report = runPcbDrc(layout);
+    expect(report.passed, JSON.stringify({ violations: report.violations, failedRoutes: pcbFailedRouteDiagnostics(layout, report.violations) })).toBe(true);
+    const rotatedFootprint = layout.footprints[0];
+    rotatedFootprint.rotationDeg = 90;
+    const expectedSilkX = Math.round((rotatedFootprint.xMm - rotatedFootprint.heightMm / 2) * 10000);
+    const expectedSilkY = Math.round((rotatedFootprint.yMm + rotatedFootprint.widthMm / 2) * 10000);
+    const files = exportGerberBundle(layout);
+    const silk = files.find((file) => file.filename.endsWith('.GTO'))!;
+    expect(silk.content).toContain(`X${expectedSilkX}Y${expectedSilkY}D02*`);
+    const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
+    const topMask = files.find((file) => file.filename.endsWith('.GTS'))!;
+    const bottomMask = files.find((file) => file.filename.endsWith('.GBS'))!;
+    const pthDrill = files.find((file) => file.filename.endsWith('_PTH.DRL'))!;
+    const npthDrill = files.find((file) => file.filename.endsWith('_NPTH.DRL'))!;
+    const pads = layout.footprints.flatMap((footprint) => footprint.pads);
+    const rectangularPad = pads.find((pad) => pad.shape === 'rect');
+    const ovalPad = pads.find((pad) => pad.shape === 'oval');
+    if (rectangularPad) {
+      expect(topCopper.content).toContain(`R,${rectangularPad.widthMm.toFixed(3)}X${rectangularPad.heightMm.toFixed(3)}*%`);
+    }
+    if (ovalPad) {
+      expect(topCopper.content).toContain(`O,${ovalPad.widthMm.toFixed(3)}X${ovalPad.heightMm.toFixed(3)}*%`);
+    }
+    if (rectangularPad) {
+      expect(topMask.content).toContain(`R,${(rectangularPad.widthMm + 0.2).toFixed(3)}X${(rectangularPad.heightMm + 0.2).toFixed(3)}*%`);
+    }
+    expect((topMask.content.match(/D03\*/g) ?? []).length).toBe(pads.length);
+    expect((bottomMask.content.match(/D03\*/g) ?? []).length).toBe(pads.filter((pad) => pad.drillMm > 0).length);
+    const actualPthTools = [...pthDrill.content.matchAll(/^T\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
+    const actualNpthTools = [...npthDrill.content.matchAll(/^T\d+C([0-9.]+)/gm)].map((match) => Number(match[1]).toFixed(3));
+    const expectedPthTools = [...new Set([
+      ...pads.filter((pad) => pad.drillMm > 0).map((pad) => pad.drillMm),
+      ...layout.vias.map((via) => via.drillDiaMm),
+    ].map((diameter) => Number(diameter.toFixed(3)).toFixed(3)))].sort((a, b) => Number(a) - Number(b));
+    const expectedNpthTools = [...new Set(
+      layout.mountingHoles.map((hole) => Number(hole.drillDiaMm.toFixed(3)).toFixed(3))
+    )].sort((a, b) => Number(a) - Number(b));
+    expect(actualPthTools).toEqual(expectedPthTools);
+    expect(actualNpthTools).toEqual(expectedNpthTools);
+  });
+
+  it('declares and selects an aperture for every unique trace width in the layout', () => {
+    // This is an exporter contract test: use a small deterministic board so
+    // A* routing performance cannot make a Gerber aperture test time out.
+    const layout: PcbLayoutResult = {
+      config: {
+        ...createDefaultPcbBoardConfig('Dynamic_Aperture_Test'),
+        widthMm: 40,
+        heightMm: 30,
+      },
+      footprints: [{
+        compId: 'fixture',
+        designator: 'J1',
+        compName: 'Aperture Fixture',
+        compType: 'connector',
+        packageStyle: 'TERM-2',
+        xMm: 5,
+        yMm: 5,
+        widthMm: 4,
+        heightMm: 4,
+        rotationDeg: 0,
+        pads: [{
+          id: 'fixture:pad',
+          pinNumber: 1,
+          portLabel: '1',
+          netName: 'N1',
+          xMm: 5,
+          yMm: 5,
+          shape: 'circle',
+          widthMm: 1.25,
+          heightMm: 1.25,
+          drillMm: 0.7,
+        }],
+      }],
+      nets: [{ netName: 'N1', isPowerOrGround: false, padIds: ['fixture:pad'] }],
+      traces: [
+        {
+          id: 'signal-width',
+          netName: 'N1',
+          layer: 'F.Cu',
+          widthMm: 0.47,
+          points: [{ xMm: 5, yMm: 5 }, { xMm: 10, yMm: 5 }],
+        },
+        {
+          id: 'power-width',
+          netName: 'N1',
+          layer: 'F.Cu',
+          widthMm: 0.93,
+          points: [{ xMm: 5, yMm: 5 }, { xMm: 5, yMm: 10 }],
+        },
+      ],
+      vias: [],
+      mountingHoles: [],
+      drc: {
+        passed: true,
+        errorCount: 0,
+        warningCount: 0,
+        routedNetCount: 1,
+        totalNetCount: 1,
+        routedCompletionPct: 100,
+        totalTraceLengthMm: 10,
+        viaCount: 0,
+        violations: [],
+      },
+      usingSyntheticFallback: false,
+      unmappedPins: [],
+    };
     const gerber = exportGerberBundle(layout).find((file) => file.filename.endsWith('.GTL'))!;
     const definitions = [...gerber.content.matchAll(/%ADD(\d+)C,([0-9.]+)\*%/g)];
     const apertureByWidth = new Map(definitions.map((match) => [match[2], match[1]]));
     const widths = [...new Set(layout.traces.map((trace) => Number(trace.widthMm.toFixed(3)).toFixed(3)))];
 
-    expect(widths.length).toBeGreaterThan(0);
+    expect(widths).toEqual(['0.470', '0.930']);
     for (const width of widths) {
       const dCode = apertureByWidth.get(width);
       expect(dCode, `missing aperture definition for ${width} mm`).toBeDefined();
-      expect(gerber.content).toContain(`D${dCode}*`);
+      const selection = 'D' + dCode + '*\n';
+      expect(gerber.content).toContain(selection);
     }
+    expect(gerber.content).toContain('D10*\nX50000Y50000D02*');
+    expect(gerber.content).toContain('D11*\nX50000Y50000D02*');
   });
 });

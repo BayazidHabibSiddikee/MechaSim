@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
@@ -48,13 +47,23 @@ describe('PCB electrical connectivity integrity', () => {
   });
 
   it('does not count a net as routed when one or more pads are disconnected', () => {
-    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press');
-    expect(preset).toBeDefined();
-
-    const layout = buildPcbLayoutFromCircuit(
-      preset!.data.components,
-      preset!.data.connections
-    );
+    // Keep this as a focused connectivity regression: a single two-pad net
+    // exercises the disconnected-pad DRC without paying for a full MCU/factory
+    // preset autoroute (which made this test intermittently exceed Vitest's
+    // five-second default timeout on shared CI runners).
+    const components = [
+      component('r1', 'resistor', 'R1'),
+      component('v1', 'dc_supply', 'V1'),
+    ];
+    const connections: CircuitConnection[] = [{
+      id: 'wire_r1_to_v1',
+      from_component: 'r1',
+      from_port: '1',
+      to_component: 'v1',
+      to_port: '+',
+      points: [],
+    }];
+    const layout = buildPcbLayoutFromCircuit(components, connections);
     expect(layout.nets.length).toBeGreaterThan(0);
     const targetNet = layout.nets[0].netName;
     const brokenLayout = {

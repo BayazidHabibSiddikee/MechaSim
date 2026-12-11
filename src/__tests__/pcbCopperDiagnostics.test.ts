@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultPcbBoardConfig, runPcbDrc, type PcbLayoutResult } from '../engine/ultiboardPcbEngine';
+import { createDefaultPcbBoardConfig, exportGerberBundle, runPcbDrc, type PcbLayoutResult } from '../engine/ultiboardPcbEngine';
 
 function makeLayout(overrides: Partial<PcbLayoutResult> = {}): PcbLayoutResult {
   const config = { ...createDefaultPcbBoardConfig('Copper_Clearance_Test'), clearanceMinMm: 0.2 };
@@ -38,9 +38,22 @@ describe('PCB copper-clearance diagnostics', () => {
     const report = runPcbDrc(layout);
     expect(report.violations.some((item) => item.ruleCode === 'COPPER_CLEARANCE')).toBe(true);
     expect(report.warningCount).toBeGreaterThan(0);
-    // These diagnostics are explicitly advisory until obstacle-aware routing exists.
+    // Keep diagnostics visible in the report; fabrication export has a stricter gate for unresolved clearance warnings.
     expect(report.passed).toBe(true);
     expect(report.errorCount).toBe(0);
+  });
+
+  it('blocks fabrication export when copper-clearance diagnostics remain unresolved', () => {
+    const layout = makeLayout({
+      traces: [
+        { id: 'export-a', netName: 'NET_A', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 5, yMm: 10 }, { xMm: 15, yMm: 10 }] },
+        { id: 'export-b', netName: 'NET_B', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 10, yMm: 5 }, { xMm: 10, yMm: 15 }] },
+      ],
+    });
+    const report = runPcbDrc(layout);
+    expect(report.passed).toBe(true);
+    expect(report.violations.some((item) => item.ruleCode === 'COPPER_CLEARANCE')).toBe(true);
+    expect(() => exportGerberBundle({ ...layout, drc: report })).toThrow(/copper-clearance violation/);
   });
 
   it('does not report same-net crossings or tracks on different copper layers', () => {
@@ -77,6 +90,135 @@ describe('PCB copper-clearance diagnostics', () => {
     });
     expect(runPcbDrc(layout).violations.some((item) =>
       item.ruleCode === 'COPPER_CLEARANCE' && item.message.includes('U1:1')
+    )).toBe(true);
+  });
+
+  it('blocks copper routed through a mounting-hole keepout', () => {
+    const layout = makeLayout({
+      mountingHoles: [{ id: 'mh-test', xMm: 10, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 }],
+      traces: [{
+        id: 'through-hole-track', netName: 'NET_A', layer: 'F.Cu', widthMm: 0.35,
+        points: [{ xMm: 5, yMm: 10 }, { xMm: 15, yMm: 10 }],
+      }],
+    });
+    const report = runPcbDrc(layout);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'COPPER_CLEARANCE' && item.message.includes('mounting-hole keepout')
+    )).toBe(true);
+    expect(report.errorCount).toBeGreaterThan(0);
+    expect(report.passed).toBe(false);
+  });
+
+  it('detects plated drill overlap with a mounting hole', () => {
+    const layout = makeLayout({
+      mountingHoles: [{ id: 'mh-test', xMm: 10, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 }],
+      footprints: [{
+        compId: 'j1', designator: 'J1', compName: 'Header', compType: 'connector', packageStyle: 'HDR-4',
+        xMm: 10, yMm: 10, widthMm: 4, heightMm: 4, rotationDeg: 0,
+        pads: [{
+          id: 'j1-pad', pinNumber: 1, portLabel: '1', netName: 'NET_A',
+          xMm: 10, yMm: 10, shape: 'circle', widthMm: 1.6, heightMm: 1.6, drillMm: 0.9,
+        }],
+      }],
+    });
+    expect(runPcbDrc(layout).violations.some((item) => item.ruleCode === 'DRILL_OVERLAP')).toBe(true);
+  });
+
+  it('checks mounting-hole drill edge clearance and plated drill-to-drill overlaps', () => {
+    const edgeLayout = makeLayout({
+      mountingHoles: [{ id: 'edge-hole', xMm: 1, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 }],
+    });
+    expect(runPcbDrc(edgeLayout).violations.some((item) =>
+      item.ruleCode === 'EDGE_DIST' && item.message.includes('Mounting hole edge-hole')
+    )).toBe(true);
+
+    const holeOverlapLayout = makeLayout({
+      mountingHoles: [
+        { id: 'mh-a', xMm: 10, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 },
+        { id: 'mh-b', xMm: 12, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 },
+      ],
+    });
+    expect(runPcbDrc(holeOverlapLayout).violations.some((item) =>
+      item.ruleCode === 'DRILL_OVERLAP' && item.message.includes('Mounting-hole drills')
+    )).toBe(true);
+
+    const drillLayout = makeLayout({
+      footprints: [{
+        compId: 'j1', designator: 'J1', compName: 'Header', compType: 'connector', packageStyle: 'HDR-4',
+        xMm: 10, yMm: 10, widthMm: 4, heightMm: 4, rotationDeg: 0,
+        pads: [
+          { id: 'j1-pad-a', pinNumber: 1, portLabel: '1', netName: 'NET_A', xMm: 10, yMm: 10, shape: 'circle', widthMm: 1.6, heightMm: 1.6, drillMm: 0.9 },
+          { id: 'j1-pad-b', pinNumber: 2, portLabel: '2', netName: 'NET_B', xMm: 10.5, yMm: 10, shape: 'circle', widthMm: 1.6, heightMm: 1.6, drillMm: 0.9 },
+        ],
+      }],
+      vias: [
+        { id: 'v1', netName: 'NET_A', xMm: 10, yMm: 10, outerDiaMm: 0.9, drillDiaMm: 0.45 },
+        { id: 'v2', netName: 'NET_B', xMm: 10.1, yMm: 10, outerDiaMm: 0.9, drillDiaMm: 0.45 },
+      ],
+    });
+    const report = runPcbDrc(drillLayout);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'DRILL_OVERLAP' && item.message.includes('Drilled pads')
+    )).toBe(true);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'DRILL_OVERLAP' && item.message.includes('overlaps pad')
+    )).toBe(true);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'DRILL_OVERLAP' && item.message.includes('Drills for vias')
+    )).toBe(true);
+  });
+
+  it('checks copper against imported polygonal board outlines instead of only the bounding box', () => {
+    const outline = [
+      { xMm: 0, yMm: 0 },
+      { xMm: 120, yMm: 0 },
+      { xMm: 0, yMm: 85 },
+      { xMm: 0, yMm: 0 },
+    ];
+    const layout = makeLayout({
+      boardOutlineLoops: [{ id: 'triangle', points: outline }],
+      traces: [{
+        id: 'outside-triangle',
+        netName: 'NET_A',
+        layer: 'F.Cu',
+        widthMm: 0.35,
+        points: [{ xMm: 88, yMm: 70 }, { xMm: 92, yMm: 70 }],
+      }],
+    });
+    const report = runPcbDrc(layout);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'EDGE_DIST' && item.message.includes('custom Edge.Cuts')
+    )).toBe(true);
+    expect(report.passed).toBe(false);
+  });
+
+  it('blocks imported copper segments that violate board-edge keep-in', () => {
+    const layout = makeLayout({
+      traces: [{
+        id: 'edge-track', netName: 'NET_A', layer: 'F.Cu', widthMm: 0.35,
+        points: [{ xMm: 0.1, yMm: 8 }, { xMm: 5, yMm: 8 }],
+      }],
+    });
+    expect(runPcbDrc(layout).violations.some((item) => item.ruleCode === 'EDGE_DIST')).toBe(true);
+  });
+
+  it('reports via-to-pad proximity across different nets on both copper layers', () => {
+    const layout = makeLayout({
+      footprints: [{
+        compId: 'u1', designator: 'U1', compName: 'IC', compType: 'ic', packageStyle: 'SOIC-8',
+        xMm: 10, yMm: 10, widthMm: 4, heightMm: 4, rotationDeg: 0,
+        pads: [{
+          id: 'u1-smd-pad', pinNumber: 1, portLabel: '1', netName: 'NET_PAD',
+          xMm: 10, yMm: 10, shape: 'rect', widthMm: 1, heightMm: 1, drillMm: 0,
+        }],
+      }],
+      vias: [{
+        id: 'via-near-smd', netName: 'NET_VIA', xMm: 11, yMm: 10,
+        outerDiaMm: 0.9, drillDiaMm: 0.45,
+      }],
+    });
+    expect(runPcbDrc(layout).violations.some((item) =>
+      item.ruleCode === 'COPPER_CLEARANCE' && item.message.includes('via-near-smd') && item.message.includes('U1:1')
     )).toBe(true);
   });
 

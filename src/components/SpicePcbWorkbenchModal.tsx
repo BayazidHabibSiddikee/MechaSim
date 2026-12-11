@@ -43,9 +43,11 @@ import {
   PcbBoardConfig,
   PcbFootprint,
   PcbLayoutResult,
+  PcbTraceSegment,
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
   exportGerberBundle,
+  runPcbDrc,
 } from '../engine/ultiboardPcbEngine';
 import {
   exportCircuitToKiCadSch,
@@ -55,6 +57,7 @@ import {
   runKiCadErc,
 } from '../core/ecad/kicadBridge';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
+import { findObstacleAwarePcbRoute } from '../core/ecad/pcbObstacleRouter';
 import { importEdifToCircuit } from '../core/ecad/edifExporter';
 import {
   createDefaultInverterSimConfig,
@@ -299,6 +302,15 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const [pcbZoom, setPcbZoom] = useState<number>(1);
   const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
   const [selectedNetName, setSelectedNetName] = useState<string | null>(null);
+  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
+  const [selectedTraceVertexIndex, setSelectedTraceVertexIndex] = useState<number>(1);
+  const [pcbTraceEdits, setPcbTraceEdits] = useState<Record<string, Array<{ xMm: number; yMm: number }>>>({});
+  const [pcbAddedTraces, setPcbAddedTraces] = useState<PcbTraceSegment[]>([]);
+  // Monotonic IDs prevent a deleted manual route from colliding with a later one.
+  const nextManualTraceIdRef = useRef(1);
+  const [routingStartPadId, setRoutingStartPadId] = useState<string | null>(null);
+  const [pcbRouteMessage, setPcbRouteMessage] = useState<string>('Click two pads on the same net to place a routed connection.');
+  const [pcbRerouteNonce, setPcbRerouteNonce] = useState<number>(0);
   const [pcbHoverCoord, setPcbHoverCoord] = useState<{ xMm: number; yMm: number } | null>(null);
 
   // Local override circuit when user loads a Quick Preset or imports inside the modal
@@ -385,10 +397,29 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         ...pcbConfig,
         boardName: cleanBoardName,
       }),
-    [components, connections, pcbConfig, cleanBoardName]
+    [components, connections, pcbConfig, cleanBoardName, pcbRerouteNonce]
   );
 
-  const pcbLayout: PcbLayoutResult = importedKiCadPcbLayout ?? autoRoutedPcbLayout;
+  const basePcbLayout: PcbLayoutResult = importedKiCadPcbLayout ?? autoRoutedPcbLayout;
+  const pcbLayout: PcbLayoutResult = useMemo(() => {
+    const traces = [...basePcbLayout.traces, ...pcbAddedTraces].map((trace) => ({
+      ...trace,
+      points: pcbTraceEdits[trace.id] ?? trace.points,
+    }));
+    return {
+      ...basePcbLayout,
+      traces,
+      drc: runPcbDrc({ ...basePcbLayout, traces }),
+    };
+  }, [basePcbLayout, pcbTraceEdits, pcbAddedTraces]);
+
+  React.useEffect(() => {
+    setPcbTraceEdits({});
+    setPcbAddedTraces([]);
+    setRoutingStartPadId(null);
+    setSelectedTraceId(null);
+    setSelectedTraceVertexIndex(1);
+  }, [basePcbLayout]);
 
   // KiCad-compatible electrical checks are kept separate from geometric PCB DRC.
   const kicadErcReport = useMemo(
@@ -401,13 +432,18 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     [activeCircuitTitle, components, connections]
   );
 
-  const gerberFiles: GerberFileArtifact[] = useMemo(() => {
+  const gerberExportResult = useMemo(() => {
     try {
-      return exportGerberBundle(pcbLayout);
-    } catch {
-      return [];
+      return { files: exportGerberBundle(pcbLayout), error: null as string | null };
+    } catch (error) {
+      return {
+        files: [] as GerberFileArtifact[],
+        error: error instanceof Error ? error.message : 'Fabrication export validation failed.',
+      };
     }
   }, [pcbLayout]);
+  const gerberFiles = gerberExportResult.files;
+  const gerberExportError = gerberExportResult.error;
 
   // Only compute 2 MHz RK4 inverter simulation when inverter tab is active
   const invResult: InverterSimResult | null = useMemo(() => {
@@ -558,6 +594,188 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const bCuTraceCount = pcbLayout.traces.filter((t) => t.layer === 'B.Cu').length;
   const selectedFootprint: PcbFootprint | null =
     pcbLayout.footprints.find((f) => f.compId === selectedFootprintId) ?? null;
+  const selectedTrace = pcbLayout.traces.find((trace) => trace.id === selectedTraceId) ?? null;
+  const handleManualRoutePad = (padId: string) => {
+    const pads = pcbLayout.footprints.flatMap((footprint) => footprint.pads);
+    const target = pads.find((pad) => pad.id === padId);
+    if (!target?.netName) {
+      setPcbRouteMessage('That pad is not assigned to a net.');
+      return;
+    }
+    if (!routingStartPadId) {
+      setRoutingStartPadId(padId);
+      setPcbRouteMessage(`Start pad selected: ${target.portLabel}. Select another pad on ${target.netName}.`);
+      return;
+    }
+    const start = pads.find((pad) => pad.id === routingStartPadId);
+    if (!start || start.id === target.id) {
+      setRoutingStartPadId(null);
+      setPcbRouteMessage('Route start cleared. Select a new start pad.');
+      return;
+    }
+    if (start.netName !== target.netName) {
+      setPcbRouteMessage('Manual route rejected: both pads must belong to the same net.');
+      return;
+    }
+    const net = pcbLayout.nets.find((item) => item.netName === target.netName);
+    const widthMm = net?.isPowerOrGround ? pcbLayout.config.powerTraceWidthMm : pcbLayout.config.signalTraceWidthMm;
+    const layers = start.drillMm > 0 && target.drillMm > 0 ? (['F.Cu', 'B.Cu'] as const) : (['F.Cu'] as const);
+    const candidates = layers.map((layer) => ({
+      layer,
+      points: findObstacleAwarePcbRoute({
+        widthMm: pcbLayout.config.widthMm,
+        heightMm: pcbLayout.config.heightMm,
+        gridPitchMm: pcbLayout.config.gridPitchMm,
+        clearanceMm: pcbLayout.config.clearanceMinMm,
+        traceWidthMm: widthMm,
+        routingAngleMode: pcbLayout.config.routingAngleMode,
+        layer,
+        netName: target.netName!,
+        start,
+        end: target,
+        pads,
+        traces: pcbLayout.traces,
+        vias: pcbLayout.vias,
+        keepouts: pcbLayout.mountingHoles.map((hole) => ({
+          xMm: hole.xMm,
+          yMm: hole.yMm,
+          radiusMm: hole.annularDiaMm / 2,
+        })),
+        boardOutlineLoops: pcbLayout.boardOutlineLoops?.map((loop) => loop.points),
+      }),
+    })).filter((candidate): candidate is { layer: 'F.Cu' | 'B.Cu'; points: Array<{ xMm: number; yMm: number }> } => candidate.points !== null);
+    candidates.sort((a, b) => {
+      const length = (points: Array<{ xMm: number; yMm: number }>) => points.slice(1).reduce((sum, point, index) => sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
+      return length(a.points) - length(b.points);
+    });
+    const route = candidates[0];
+    if (!route) {
+      setPcbRouteMessage('No legal route found between these pads. Try another layer or adjust placement/clearance.');
+      setRoutingStartPadId(null);
+      return;
+    }
+    const id = `manual_trk_${nextManualTraceIdRef.current++}`;
+    setPcbAddedTraces((current) => [...current, { id, netName: target.netName!, layer: route.layer, widthMm, points: route.points }]);
+    setSelectedTraceId(id);
+    setSelectedTraceVertexIndex(Math.min(1, route.points.length - 2));
+    setRoutingStartPadId(null);
+    setPcbRouteMessage(`Placed ${route.layer} route ${id} on ${target.netName}.`);
+  };
+  const moveSelectedTraceVertex = (dx: number, dy: number) => {
+    if (!selectedTrace || selectedTrace.points.length < 3) return;
+    const index = Math.max(1, Math.min(selectedTrace.points.length - 2, selectedTraceVertexIndex));
+    const point = selectedTrace.points[index];
+    const nextPoints = selectedTrace.points.map((item, i) => i === index ? {
+      xMm: Number(Math.max(0, Math.min(pcbLayout.config.widthMm, point.xMm + dx)).toFixed(3)),
+      yMm: Number(Math.max(0, Math.min(pcbLayout.config.heightMm, point.yMm + dy)).toFixed(3)),
+    } : item);
+    setPcbTraceEdits((current) => ({ ...current, [selectedTrace.id]: nextPoints }));
+  };
+  const handleTraceVertexDrag = (
+    traceId: string,
+    vertexIndex: number,
+    desiredPoint: { xMm: number; yMm: number }
+  ) => {
+    const trace = pcbLayout.traces.find((item) => item.id === traceId);
+    if (!trace || trace.points.length < 2) return;
+    const point = {
+      xMm: Number(Math.max(0, Math.min(pcbLayout.config.widthMm, desiredPoint.xMm)).toFixed(3)),
+      yMm: Number(Math.max(0, Math.min(pcbLayout.config.heightMm, desiredPoint.yMm)).toFixed(3)),
+    };
+    if (vertexIndex > 0 && vertexIndex < trace.points.length - 1) {
+      setPcbTraceEdits((current) => ({
+        ...current,
+        [trace.id]: trace.points.map((item, index) => index === vertexIndex ? point : item),
+      }));
+      return;
+    }
+
+    // Endpoints are pad-attached: a dragged endpoint must snap to another pad
+    // on this same net, then the full connection is routed again through A*.
+    const netPads = pcbLayout.footprints.flatMap((footprint) => footprint.pads)
+      .filter((pad) => pad.netName === trace.netName);
+    const nearestPad = (
+      position: { xMm: number; yMm: number },
+      candidates: typeof netPads,
+      toleranceMm: number
+    ) => {
+      const nearest = candidates
+        .map((pad) => ({ pad, distance: Math.hypot(pad.xMm - position.xMm, pad.yMm - position.yMm) }))
+        .sort((a, b) => a.distance - b.distance)[0];
+      return nearest && nearest.distance <= toleranceMm ? nearest.pad : null;
+    };
+    const endpoint = trace.points[vertexIndex];
+    const attachedPad = nearestPad(endpoint, netPads, Math.max(0.8, pcbLayout.config.gridPitchMm * 0.4));
+    const targetPad = nearestPad(point, netPads, Math.max(2.0, pcbLayout.config.gridPitchMm * 1.5));
+    if (!attachedPad || !targetPad || attachedPad.id === targetPad.id) {
+      setPcbRouteMessage('Endpoint drag cancelled: release near a different pad on the same net to preserve electrical connectivity.');
+      return;
+    }
+    const oppositePoint = vertexIndex === 0
+      ? trace.points[trace.points.length - 1]
+      : trace.points[0];
+    const oppositePad = nearestPad(oppositePoint, netPads, Math.max(0.8, pcbLayout.config.gridPitchMm * 0.4));
+    if (!oppositePad) {
+      setPcbRouteMessage('Endpoint drag cancelled: the other route endpoint is not attached to a known net pad.');
+      return;
+    }
+    const start = vertexIndex === 0 ? targetPad : oppositePad;
+    const end = vertexIndex === 0 ? oppositePad : targetPad;
+    const otherTraces = pcbLayout.traces.filter((item) => item.id !== trace.id);
+    const candidates = (start.drillMm > 0 && end.drillMm > 0 ? ['F.Cu', 'B.Cu'] as const : ['F.Cu'] as const)
+      .map((layer) => ({
+        layer,
+        points: findObstacleAwarePcbRoute({
+          widthMm: pcbLayout.config.widthMm,
+          heightMm: pcbLayout.config.heightMm,
+          gridPitchMm: pcbLayout.config.gridPitchMm,
+          clearanceMm: pcbLayout.config.clearanceMinMm,
+          traceWidthMm: trace.widthMm,
+          routingAngleMode: pcbLayout.config.routingAngleMode,
+          layer,
+          netName: trace.netName,
+          start,
+          end,
+          pads: pcbLayout.footprints.flatMap((footprint) => footprint.pads),
+          traces: otherTraces,
+          vias: pcbLayout.vias,
+          keepouts: pcbLayout.mountingHoles.map((hole) => ({
+            xMm: hole.xMm, yMm: hole.yMm, radiusMm: hole.annularDiaMm / 2,
+          })),
+          boardOutlineLoops: pcbLayout.boardOutlineLoops?.map((loop) => loop.points),
+        }),
+      }))
+      .filter((candidate): candidate is { layer: 'F.Cu' | 'B.Cu'; points: Array<{ xMm: number; yMm: number }> } =>
+        candidate.points !== null
+      )
+      .sort((a, b) => {
+        const length = (points: Array<{ xMm: number; yMm: number }>) =>
+          points.slice(1).reduce((sum, item, index) =>
+            sum + Math.hypot(item.xMm - points[index].xMm, item.yMm - points[index].yMm), 0);
+        return length(a.points) - length(b.points);
+      });
+    if (!candidates[0]) {
+      setPcbRouteMessage('Endpoint drag rejected: no legal obstacle-aware route exists to that same-net pad.');
+      return;
+    }
+    setPcbTraceEdits((current) => ({ ...current, [trace.id]: candidates[0].points }));
+    setSelectedTraceVertexIndex(vertexIndex === 0 ? 1 : candidates[0].points.length - 2);
+    setPcbRouteMessage(`Rerouted ${trace.id} to ${targetPad.portLabel} on ${trace.netName}; DRC will recalculate.`);
+  };
+
+  const resetSelectedTrace = () => {
+    if (!selectedTrace) return;
+    setPcbTraceEdits((current) => {
+      const next = { ...current };
+      delete next[selectedTrace.id];
+      return next;
+    });
+    if (selectedTrace.id.startsWith('manual_trk_')) {
+      setPcbAddedTraces((current) => current.filter((trace) => trace.id !== selectedTrace.id));
+      setSelectedTraceId(null);
+      setPcbRouteMessage(`Removed manual route ${selectedTrace.id}.`);
+    }
+  };
 
   const nextWorkflowStep: { id: WorkbenchTabId; label: string } | null =
     activeTab === 'validation'
@@ -2320,6 +2538,11 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </button>
                 </div>
 
+                {gerberExportError && (
+                  <div role="alert" data-testid="pcb-gerber-export-blocked" className="rounded border border-amber-500/40 bg-amber-500/5 px-2.5 py-2 text-[11px] text-amber-200">
+                    {gerberExportError}
+                  </div>
+                )}
                 <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
                   {gerberFiles.map((g, idx) => (
                     <div
@@ -2357,7 +2580,9 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 <button
                   type="button"
                   data-testid="pcb-export-all-gerbers-btn"
+                  disabled={gerberFiles.length === 0}
                   onClick={() => {
+                    if (gerberFiles.length === 0) return;
                     const combinedManifest = gerberFiles
                       .map(
                         (g) =>
@@ -2369,10 +2594,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       combinedManifest
                     );
                     onStatus?.(
-                      `Exported complete 7-file RS-274X Gerber + Excellon Drill CAM package`
+                      `Exported complete 9-file RS-274X Gerber + separated PTH/NPTH Excellon Drill CAM package`
                     );
                   }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-xs cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Export Complete Gerber CAM Bundle</span>
@@ -2512,6 +2737,40 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 </div>
               )}
 
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs">
+                <span className="font-semibold text-emerald-300">Manual trace placement</span>
+                <span className="text-[var(--fs-text-2)]">{pcbRouteMessage}</span>
+                {routingStartPadId && <button type="button" onClick={() => { setRoutingStartPadId(null); setPcbRouteMessage('Route start cleared.'); }} className="rounded border border-[var(--fs-border)] px-2 py-1">Cancel</button>}
+              </div>
+              {selectedTrace && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/5 px-3 py-2 text-xs">
+                  <span className="font-mono font-semibold text-sky-300">
+                    Editing {selectedTrace.id} · {selectedTrace.netName} · {selectedTrace.layer}
+                  </span>
+                  <span className="text-[var(--fs-text-3)]">
+                    Waypoint {Math.min(selectedTraceVertexIndex + 1, selectedTrace.points.length)} / {selectedTrace.points.length}
+                  </span>
+                  <button type="button" disabled={selectedTrace.points.length < 3 || selectedTraceVertexIndex <= 1} onClick={() => setSelectedTraceVertexIndex((i) => Math.max(1, i - 1))} className="rounded border border-[var(--fs-border)] px-2 py-1 disabled:opacity-40">Prev</button>
+                  <button type="button" disabled={selectedTrace.points.length < 3 || selectedTraceVertexIndex >= selectedTrace.points.length - 2} onClick={() => setSelectedTraceVertexIndex((i) => Math.min(selectedTrace.points.length - 2, i + 1))} className="rounded border border-[var(--fs-border)] px-2 py-1 disabled:opacity-40">Next</button>
+                  <span className="text-[var(--fs-text-3)]">Nudge waypoint:</span>
+                  {([
+                    ['←', -pcbLayout.config.gridPitchMm, 0],
+                    ['→', pcbLayout.config.gridPitchMm, 0],
+                    ['↑', 0, -pcbLayout.config.gridPitchMm],
+                    ['↓', 0, pcbLayout.config.gridPitchMm],
+                  ] as const).map(([label, dx, dy]) => (
+                    <button key={label} type="button" disabled={selectedTrace.points.length < 3} onClick={() => moveSelectedTraceVertex(dx, dy)} className="rounded border border-[var(--fs-border)] px-2 py-1 disabled:opacity-40">{label}</button>
+                  ))}
+                  <button type="button" onClick={resetSelectedTrace} className="rounded border border-[var(--fs-warn-border)] px-2 py-1 text-[var(--fs-warn-text)]">{selectedTrace.id.startsWith('manual_trk_') ? 'Delete manual route' : 'Reset route'}</button>
+                  {!importedKiCadPcbLayout && (
+                    <button type="button" onClick={() => { setPcbTraceEdits({}); setSelectedTraceId(null); setPcbRerouteNonce((value) => value + 1); }} className="rounded border border-sky-500/50 px-2 py-1 text-sky-300">Rebuild autoroutes</button>
+                  )}
+                  <span className={pcbLayout.drc.passed ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-warn-text)]'}>
+                    DRC: {pcbLayout.drc.errorCount} errors · {pcbLayout.drc.warningCount} warnings
+                  </span>
+                </div>
+              )}
+
               {/* Primary 2-Layer PCB SVG Viewport (Always rendered so pcbSvgRef & data-testid="ultiboard-pcb-svg-canvas" are present) */}
               <div
                 className={`flex-1 min-h-[360px] rounded-xl border border-[var(--fs-border-strong)] bg-[#050d09] p-3 flex flex-col overflow-auto ${
@@ -2536,6 +2795,15 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     showGrid={showGrid}
                     selectedFootprintId={selectedFootprintId}
                     selectedNetName={selectedNetName}
+                    selectedTraceId={selectedTraceId}
+                    routingStartPadId={routingStartPadId}
+                    onSelectPad={handleManualRoutePad}
+                    onSelectTrace={(traceId) => {
+                      const trace = pcbLayout.traces.find((item) => item.id === traceId);
+                      setSelectedTraceId((current) => current === traceId ? null : traceId);
+                      setSelectedTraceVertexIndex(trace ? Math.min(1, trace.points.length - 2) : 1);
+                    }}
+                    onMoveTraceVertex={handleTraceVertexDrag}
                     onSelectFootprint={(compId) =>
                       setSelectedFootprintId((prev) => (prev === compId ? null : compId))
                     }
@@ -3986,6 +4254,11 @@ const UltiboardPcbSvgCanvas: React.FC<{
   showGrid: boolean;
   selectedFootprintId?: string | null;
   selectedNetName?: string | null;
+  selectedTraceId?: string | null;
+  routingStartPadId?: string | null;
+  onSelectPad?: (padId: string) => void;
+  onSelectTrace?: (traceId: string) => void;
+  onMoveTraceVertex?: (traceId: string, vertexIndex: number, point: { xMm: number; yMm: number }) => void;
   onSelectFootprint?: (compId: string) => void;
   onHoverMm?: (coord: { xMm: number; yMm: number } | null) => void;
 }> = ({
@@ -3998,9 +4271,16 @@ const UltiboardPcbSvgCanvas: React.FC<{
   showGrid,
   selectedFootprintId,
   selectedNetName,
+  selectedTraceId,
+  routingStartPadId,
+  onSelectPad,
+  onSelectTrace,
+  onMoveTraceVertex,
   onSelectFootprint,
   onHoverMm,
 }) => {
+  const [draggingVertex, setDraggingVertex] = useState<{ traceId: string; index: number } | null>(null);
+  const [dragPreviewPoint, setDragPreviewPoint] = useState<{ xMm: number; yMm: number } | null>(null);
   const marginMm = 8;
   const W = layout.config.widthMm + marginMm * 2;
   const H = layout.config.heightMm + marginMm * 2;
@@ -4050,6 +4330,30 @@ const UltiboardPcbSvgCanvas: React.FC<{
         onHoverMm({ xMm: clampedX, yMm: clampedY });
       }}
       onMouseLeave={() => onHoverMm?.(null)}
+      onPointerMove={(event) => {
+        if (!draggingVertex) return;
+        const matrix = event.currentTarget.getScreenCTM();
+        if (!matrix) return;
+        const svgPoint = event.currentTarget.createSVGPoint();
+        svgPoint.x = event.clientX;
+        svgPoint.y = event.clientY;
+        const local = svgPoint.matrixTransform(matrix.inverse());
+        setDragPreviewPoint({ xMm: local.x, yMm: local.y });
+      }}
+      onPointerUp={(event) => {
+        if (draggingVertex && dragPreviewPoint && onMoveTraceVertex) {
+          onMoveTraceVertex(draggingVertex.traceId, draggingVertex.index, dragPreviewPoint);
+        }
+        setDraggingVertex(null);
+        setDragPreviewPoint(null);
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+      }}
+      onPointerCancel={() => {
+        setDraggingVertex(null);
+        setDragPreviewPoint(null);
+      }}
     >
       {/* FR-4 Solder Mask Board Substrate */}
       <rect
@@ -4102,8 +4406,9 @@ const UltiboardPcbSvgCanvas: React.FC<{
               <polyline
                 key={trk.id}
                 fill="none"
+                onClick={(event) => { event.stopPropagation(); onSelectTrace?.(trk.id); }}
                 stroke="#38bdf8"
-                strokeWidth={highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
+                strokeWidth={selectedTraceId === trk.id ? Math.max(trk.widthMm * 2, 0.7) : highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 opacity={highlighted ? 0.92 : 0.2}
@@ -4122,6 +4427,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
               <polyline
                 key={trk.id}
                 fill="none"
+                onClick={(event) => { event.stopPropagation(); onSelectTrace?.(trk.id); }}
                 stroke="#ef4444"
                 strokeWidth={highlighted && selectedNetName === trk.netName ? trk.widthMm * 1.45 : trk.widthMm}
                 strokeLinecap="round"
@@ -4131,6 +4437,34 @@ const UltiboardPcbSvgCanvas: React.FC<{
               />
             );
           })}
+
+      {/* Selected trace vertices are directly draggable. Endpoints snap to same-net pads and reroute. */}
+      {selectedTraceId && layout.traces.filter((trace) => trace.id === selectedTraceId).map((trace) =>
+        trace.points.map((point, index) => {
+          const isDragging = draggingVertex?.traceId === trace.id && draggingVertex.index === index;
+          const visualPoint = isDragging && dragPreviewPoint ? dragPreviewPoint : point;
+          return (
+            <circle
+              key={`${trace.id}_vertex_${index}`}
+              data-testid={`pcb-trace-vertex-${index}`}
+              cx={visualPoint.xMm}
+              cy={visualPoint.yMm}
+              r={index === 0 || index === trace.points.length - 1 ? 1.0 : 0.78}
+              fill={index === 0 || index === trace.points.length - 1 ? '#f59e0b' : '#38bdf8'}
+              stroke="#f8fafc"
+              strokeWidth={0.18}
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                event.preventDefault();
+                setDraggingVertex({ traceId: trace.id, index });
+                setDragPreviewPoint(point);
+                event.currentTarget.ownerSVGElement?.setPointerCapture(event.pointerId);
+              }}
+            />
+          );
+        })
+      )}
 
       {/* Plated Inter-Layer Vias */}
       {showVias &&
@@ -4168,6 +4502,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
                   width={fp.widthMm}
                   height={fp.heightMm}
                   rx={0.5}
+                  transform={`rotate(${fp.rotationDeg} ${fp.xMm} ${fp.yMm})`}
                   fill={isFpSelected ? '#38bdf8' : 'none'}
                   fillOpacity={isFpSelected ? 0.14 : 0}
                   stroke={isFpSelected ? '#38bdf8' : '#fef08a'}
@@ -4178,6 +4513,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
                   cx={fp.xMm - fp.widthMm / 2 + 1.2}
                   cy={fp.yMm - fp.heightMm / 2 + 1.2}
                   r={0.45}
+                  transform={`rotate(${fp.rotationDeg} ${fp.xMm} ${fp.yMm})`}
                   fill="#fef08a"
                 />
                 <text
@@ -4199,7 +4535,12 @@ const UltiboardPcbSvgCanvas: React.FC<{
               const padColor = pad.drillMm === 0 ? '#ef4444' : '#f59e0b';
               const padHighlighted = isFpSelected || isNetHighlighted(pad.netName);
               return (
-                <g key={pad.id} opacity={padHighlighted ? 1 : 0.35}>
+                <g
+                  key={pad.id}
+                  opacity={padHighlighted ? 1 : 0.35}
+                  onClick={(event) => { event.stopPropagation(); onSelectPad?.(pad.id); }}
+                  className="cursor-crosshair"
+                >
                   {pad.shape === 'rect' ? (
                     <rect
                       x={pad.xMm - pad.widthMm / 2}
@@ -4207,18 +4548,30 @@ const UltiboardPcbSvgCanvas: React.FC<{
                       width={pad.widthMm}
                       height={pad.heightMm}
                       rx={0.18}
+                      transform={`rotate(${pad.rotationDeg ?? fp.rotationDeg} ${pad.xMm} ${pad.yMm})`}
                       fill={padColor}
-                      stroke="#fde68a"
-                      strokeWidth={0.12}
+                      stroke={routingStartPadId === pad.id ? '#22c55e' : '#fde68a'}
+                      strokeWidth={routingStartPadId === pad.id ? 0.35 : 0.12}
+                    />
+                  ) : pad.shape === 'oval' ? (
+                    <ellipse
+                      cx={pad.xMm}
+                      cy={pad.yMm}
+                      rx={pad.widthMm / 2}
+                      ry={pad.heightMm / 2}
+                      transform={`rotate(${pad.rotationDeg ?? fp.rotationDeg} ${pad.xMm} ${pad.yMm})`}
+                      fill={padColor}
+                      stroke={routingStartPadId === pad.id ? '#22c55e' : '#fde68a'}
+                      strokeWidth={routingStartPadId === pad.id ? 0.35 : 0.12}
                     />
                   ) : (
                     <circle
                       cx={pad.xMm}
                       cy={pad.yMm}
-                      r={pad.widthMm / 2}
+                      r={Math.max(pad.widthMm, pad.heightMm) / 2}
                       fill={padColor}
-                      stroke="#fde68a"
-                      strokeWidth={0.12}
+                      stroke={routingStartPadId === pad.id ? '#22c55e' : '#fde68a'}
+                      strokeWidth={routingStartPadId === pad.id ? 0.35 : 0.12}
                     />
                   )}
                   {pad.drillMm > 0 && (
