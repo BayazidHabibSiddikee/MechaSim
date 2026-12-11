@@ -79,6 +79,7 @@ describe('wireVisuals', () => {
     expect(highP.telemetryText).toBe('145.0 bar · 36.0 L/min');
     expect(highP.currentBadgeText).toBe('36.0 L/m');
     expect(highP.electronPacketColor).toBe('#F0F9FF');
+    expect(highP.electronPacketDashArray).toBe('4 20');
   });
 
   it('scales pneumatic pressures against 8 bar and flags overpressure alerts', () => {
