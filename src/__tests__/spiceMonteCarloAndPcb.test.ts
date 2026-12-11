@@ -299,9 +299,25 @@ function pcbFailedRouteDiagnostics(
         }),
       };
     });
+    const nearbyPads = layout.footprints.flatMap((fp) => fp.pads)
+      .filter((pad) => pad.netName !== netName)
+      .map((pad) => ({
+        ...pad,
+        designator: layout.footprints.find((fp) => fp.pads.some((item) => item.id === pad.id))?.designator,
+        nearestEndpointDistanceMm: Math.min(...adjacentPads.map((endpoint) =>
+          Math.hypot(endpoint!.xMm - pad.xMm, endpoint!.yMm - pad.yMm)
+        )),
+      }))
+      .filter((pad) => pad.nearestEndpointDistanceMm <= 8)
+      .sort((a, b) => a.nearestEndpointDistanceMm - b.nearestEndpointDistanceMm)
+      .slice(0, 24)
+      .map(({ id, designator, netName: padNet, xMm, yMm, widthMm, heightMm, drillMm, nearestEndpointDistanceMm }) => ({
+        id, designator, netName: padNet, xMm, yMm, widthMm, heightMm, drillMm, nearestEndpointDistanceMm,
+      }));
     return {
       netName,
       pads: adjacentPads,
+      nearbyPads,
       routeAttempts,
       traces: layout.traces.filter((trace) => trace.netName === netName).map((trace) => ({
         layer: trace.layer, widthMm: trace.widthMm, points: trace.points,
