@@ -105,7 +105,10 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   // Increase pitch adaptively on unusually large boards to cap memory and search cost.
   const baseStep = Math.max(0.2, Math.min(0.25, input.gridPitchMm / 8));
   const step = Math.max(baseStep, Math.sqrt((input.widthMm * input.heightMm) / 450_000));
-  const inflation = step * Math.SQRT2 / 2;
+  // Raster inflation is kept below half-cell diagonal so narrow legal
+  // channels between fine-pitch pads remain representable. Every final path
+  // is checked again against exact geometry with a sampling error margin.
+  const inflation = step / 6;
   const cols = Math.floor(input.widthMm / step) + 1;
   const rows = Math.floor(input.heightMm / step) + 1;
   if (cols * rows > 500_000) return null;
@@ -323,7 +326,62 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
         const last = compact[compact.length - 1];
         if (!last || Math.hypot(point.xMm - last.xMm, point.yMm - last.yMm) > 0.02) compact.push(point);
       }
-      return compact.map(p => ({ xMm: Number(p.xMm.toFixed(3)), yMm: Number(p.yMm.toFixed(3)) }));
+
+      // Exact-shape validation is the authority; the raster is only the search
+      // accelerator. Sampling margin covers the maximum half-step between
+      // validation points so the smaller occupancy inflation cannot leak an
+      // actual clearance violation into the returned route.
+      const validationMargin = step / 6 + 1e-4;
+      const edgeKeepIn = input.clearanceMm + input.traceWidthMm / 2 + validationMargin;
+      const isExactPathClear = (): boolean => {
+        for (let segmentIndex = 1; segmentIndex < compact.length; segmentIndex++) {
+          const a = compact[segmentIndex - 1], b = compact[segmentIndex];
+          const length = Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm);
+          const samples = Math.max(1, Math.ceil(length / (step / 3)));
+          for (let sample = 0; sample <= samples; sample++) {
+            const t = sample / samples;
+            const point = {
+              xMm: a.xMm + (b.xMm - a.xMm) * t,
+              yMm: a.yMm + (b.yMm - a.yMm) * t,
+            };
+            if (
+              point.xMm < edgeKeepIn || point.yMm < edgeKeepIn ||
+              point.xMm > input.widthMm - edgeKeepIn ||
+              point.yMm > input.heightMm - edgeKeepIn
+            ) return false;
+
+            for (const pad of input.pads) {
+              if (pad.drillMm === 0 && input.layer !== 'F.Cu') continue;
+              if (pad.netName === input.netName || pad.id === input.start.id || pad.id === input.end.id) continue;
+              if (pointToPadCopperDistance(point, {
+                xMm: pad.xMm, yMm: pad.yMm, shape: pad.shape ?? 'rect',
+                widthMm: pad.widthMm, heightMm: pad.heightMm, rotationDeg: pad.rotationDeg,
+              }) <= input.clearanceMm + input.traceWidthMm / 2 + validationMargin) return false;
+            }
+            for (const trace of input.traces) {
+              if (trace.layer !== input.layer || trace.netName === input.netName) continue;
+              const required = input.clearanceMm + (input.traceWidthMm + trace.widthMm) / 2 + validationMargin;
+              for (let i = 1; i < trace.points.length; i++) {
+                if (pointSegmentDistance(point, trace.points[i - 1], trace.points[i]) <= required) return false;
+              }
+            }
+            for (const via of input.vias) {
+              if (via.netName === input.netName) continue;
+              if (Math.hypot(point.xMm - via.xMm, point.yMm - via.yMm) <=
+                  via.outerDiaMm / 2 + input.clearanceMm + input.traceWidthMm / 2 + validationMargin) return false;
+            }
+            for (const keepout of input.keepouts ?? []) {
+              if (Math.hypot(point.xMm - keepout.xMm, point.yMm - keepout.yMm) <=
+                  keepout.radiusMm + input.clearanceMm + input.traceWidthMm / 2 + validationMargin) return false;
+            }
+          }
+        }
+        return true;
+      };
+      if (isExactPathClear()) {
+        return compact.map(p => ({ xMm: Number(p.xMm.toFixed(3)), yMm: Number(p.yMm.toFixed(3)) }));
+      }
+      continue;
     }
     for (let d = 0; d < directions.length; d++) {
       const [dx, dy] = directions[d];
