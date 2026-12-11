@@ -194,7 +194,7 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
     return true;
   };
 
-  const directions = input.routingAngleMode === 'orthogonal'
+  const neighbourDirections = input.routingAngleMode === 'orthogonal'
     ? [[1, 0], [-1, 0], [0, 1], [0, -1]]
     : [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
   const escapeRadius = 16; // 4 mm search around each pad at the 0.25 mm grid
@@ -213,7 +213,7 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
           const x = cx + dx, y = cy + dy;
           if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
           if (!leadIsClear(origin, toPoint(x, y))) continue;
-          const openNeighbours = directions.reduce((count, [nx, ny]) =>
+          const openNeighbours = neighbourDirections.reduce((count, [nx, ny]) =>
             count + (isBlockedCell(x + nx, y + ny) ? 0 : 1), 0);
           let localOpen = 0;
           for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
