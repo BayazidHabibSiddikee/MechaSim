@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "MechaSim — From Simulation to Creation",
+  "name": "MechaSim - Simulation to Creation",
   "short_name": "MechaSim",
-  "description": "Multi-domain Hydraulic, Pneumatic, Electronics, Analog/RF SPICE, Ultiboard PCB, 3D Digital Twin, PLC & C++ MCU Mechatronics Simulator for Windows, Linux, and macOS.",
+  "description": "Mechatronics simulation software for fluid power, electrical and SPICE analysis, power electronics, FFT, PLC automation, PCB/ECAD, MCU workflows, and 3D visualization.",
   "theme_color": "#ffffff",
   "background_color": "#ffffff",
   "display": "standalone",

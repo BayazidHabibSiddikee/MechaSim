@@ -124,7 +124,7 @@ export const OriginStoryModal: React.FC<OriginStoryModalProps> = ({ open, onClos
         {/* Footer */}
         <footer className="shrink-0 flex items-center justify-between px-5 py-3 bg-[var(--fs-surface-alt)] border-t border-[var(--fs-border)] text-xs">
           <span className="text-[var(--fs-text-3)] font-mono text-[11px]">
-            MechaSim · From Simulation To Creation
+            MechaSim - Simulation to Creation
           </span>
           <button
             type="button"

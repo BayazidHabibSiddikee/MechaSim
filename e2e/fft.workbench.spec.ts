@@ -8,6 +8,7 @@ test('opens FFT, changes spectrum settings, and returns to the schematic', async
   const modal = page.getByTestId('power-electronics-modal');
   await expect(modal).toBeVisible();
   await expect(modal.getByTestId('power-view-spectrum-btn')).toBeVisible();
+  await expect(modal.getByText('Frequency (Hz)')).toBeVisible();
   await modal.getByTestId('power-fft-advanced-toggle').click();
   await expect(modal.getByTestId('fft-window-select')).toBeVisible();
   await modal.getByTestId('power-modal-close-btn').click();
