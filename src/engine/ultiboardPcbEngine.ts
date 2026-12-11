@@ -1242,6 +1242,39 @@ export function assertPcbLayoutExportEligible(layout: PcbLayoutResult): void {
       `Fabrication export blocked: ${layout.unmappedPins!.length} schematic pin(s) could not be mapped to physical pads.`
     );
   }
+  for (const trace of layout.traces) {
+    if (!Number.isFinite(trace.widthMm) || trace.widthMm <= 0 || Number(trace.widthMm.toFixed(3)) <= 0 ||
+        trace.points.some((point) => !Number.isFinite(point.xMm) || !Number.isFinite(point.yMm))) {
+      throw new Error('Fabrication export blocked: invalid trace geometry for ' + trace.id + '.');
+    }
+  }
+  for (const fp of layout.footprints) {
+    for (const pad of fp.pads) {
+      if (![pad.xMm, pad.yMm, pad.widthMm, pad.heightMm].every(Number.isFinite) || pad.widthMm <= 0 || pad.heightMm <= 0 ||
+          (pad.rotationDeg !== undefined && !Number.isFinite(pad.rotationDeg))) {
+        throw new Error('Fabrication export blocked: invalid pad geometry for ' + pad.id + '.');
+      }
+      if (pad.shape === 'circle' && Number(pad.widthMm.toFixed(3)) !== Number(pad.heightMm.toFixed(3))) {
+        throw new Error('Fabrication export blocked: circular pad ' + pad.id + ' has unequal width and height.');
+      }
+      const maskMargin = pad.solderMaskMarginMm ?? 0.1;
+      if (!Number.isFinite(maskMargin) || pad.widthMm + 2 * maskMargin <= 0 || pad.heightMm + 2 * maskMargin <= 0) {
+        throw new Error('Fabrication export blocked: invalid solder-mask geometry for pad ' + pad.id + '.');
+      }
+    }
+  }
+  for (const via of layout.vias) {
+    if (![via.xMm, via.yMm, via.outerDiaMm, via.drillDiaMm].every(Number.isFinite) ||
+        via.outerDiaMm <= 0 || via.drillDiaMm <= 0 || via.outerDiaMm <= via.drillDiaMm) {
+      throw new Error('Fabrication export blocked: invalid via geometry for ' + via.id + '.');
+    }
+  }
+  for (const hole of layout.mountingHoles) {
+    if (![hole.xMm, hole.yMm, hole.drillDiaMm, hole.annularDiaMm].every(Number.isFinite) ||
+        hole.drillDiaMm <= 0 || hole.annularDiaMm < hole.drillDiaMm) {
+      throw new Error('Fabrication export blocked: invalid mounting-hole geometry for ' + hole.id + '.');
+    }
+  }
   const drillHits = [
     ...layout.footprints.flatMap((fp) => fp.pads.filter((pad) => pad.drillMm > 0).map((pad) => ({ id: pad.id, xMm: pad.xMm, yMm: pad.yMm, diameterMm: pad.drillMm }))),
     ...layout.vias.map((via) => ({ id: via.id, xMm: via.xMm, yMm: via.yMm, diameterMm: via.drillDiaMm })),

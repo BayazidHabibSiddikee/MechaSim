@@ -1539,6 +1539,7 @@ export function importKiCadPcb(
   const setupNode = findSExprChild(pcbRoot, 'setup');
   const boardMaskMarginNode = setupNode ? findSExprChild(setupNode, 'pad_to_mask_clearance') : undefined;
   const boardMaskMarginMm = boardMaskMarginNode && Number.isFinite(Number(boardMaskMarginNode[1])) ? Number(boardMaskMarginNode[1]) : 0;
+  if (boardMaskMarginNode && !Number.isFinite(Number(boardMaskMarginNode[1]))) fabricationBlockers.push('KiCad board has an invalid solder-mask clearance.');
   const titleBlock = findSExprChild(pcbRoot, 'title_block');
   const titleNode = titleBlock ? findSExprChild(titleBlock, 'title') : undefined;
   const boardTitle =
@@ -1607,6 +1608,9 @@ export function importKiCadPcb(
   ];
   const segNodes = findAllSExprChildren(pcbRoot, 'segment');
   const viaNodes = findAllSExprChildren(pcbRoot, 'via');
+  if (pcbRoot.some((node) => Array.isArray(node) && node[0] === 'arc')) {
+    fabricationBlockers.push('KiCad copper track arcs are not represented by the CAM exporter.');
+  }
 
   // If no Edge.Cuts was found, compute bounding box from footprints + traces with 10mm border
   if (!Number.isFinite(edgeMinX) || !Number.isFinite(edgeMaxX) || edgeMaxX - edgeMinX < 5) {
@@ -1647,8 +1651,8 @@ export function importKiCadPcb(
 
   const originX = edgeMinX;
   const originY = edgeMinY;
-  const boardW = Number((edgeMaxX - edgeMinX).toFixed(2));
-  const boardH = Number((edgeMaxY - edgeMinY).toFixed(2));
+  const boardW = Number((edgeMaxX - edgeMinX).toFixed(4));
+  const boardH = Number((edgeMaxY - edgeMinY).toFixed(4));
   if (warnings.some((warning) => warning.includes('No Edge.Cuts outline'))) fabricationBlockers.push('KiCad board has no explicit Edge.Cuts outline.');
 
   const footprints: PcbFootprint[] = [];
@@ -1660,11 +1664,12 @@ export function importKiCadPcb(
     const fpLayerName = findSExprChild(fp, 'layer')?.[1];
     if (fpLayerName === 'B.Cu') fabricationBlockers.push('Back-side KiCad footprint transforms are not represented exactly for ' + fpLibName + '.');
     const atNode = findSExprChild(fp, 'at');
+    if (!atNode || !Number.isFinite(Number(atNode[1])) || !Number.isFinite(Number(atNode[2]))) fabricationBlockers.push('Missing or invalid KiCad footprint position for ' + fpLibName + '.');
     const rawX = atNode ? Number(atNode[1]) || 0 : 0;
     const rawY = atNode ? Number(atNode[2]) || 0 : 0;
     const rotDeg = atNode && atNode.length >= 4 ? Number(atNode[3]) || 0 : 0;
-    const xMm = Number((rawX - originX).toFixed(2));
-    const yMm = Number((rawY - originY).toFixed(2));
+    const xMm = Number((rawX - originX).toFixed(4));
+    const yMm = Number((rawY - originY).toFixed(4));
 
     let ref = `U${idx + 1}`;
     let value = fpLibName.includes(':') ? fpLibName.split(':')[1] : fpLibName;
@@ -1693,7 +1698,9 @@ export function importKiCadPcb(
       padNodes.length <= 1
     ) {
       const drillNode = padNodes[0] ? findSExprChild(padNodes[0], 'drill') : undefined;
-      const drillDia = drillNode ? Number(drillNode[1]) || 3.2 : 3.2;
+      const parsedDrillDia = drillNode ? Number(drillNode[1]) : NaN;
+      const drillDia = Number.isFinite(parsedDrillDia) && parsedDrillDia > 0 ? parsedDrillDia : 3.2;
+      if (!Number.isFinite(parsedDrillDia) || parsedDrillDia <= 0) fabricationBlockers.push('Missing or invalid drill diameter for mounting-hole footprint ' + fpLibName + '.');
       mountingHoles.push({
         id: `mh_kicad_${idx + 1}`,
         xMm,
@@ -1716,6 +1723,8 @@ export function importKiCadPcb(
       const padNum = typeof pNode[1] === 'string' ? pNode[1] : String(pIdx + 1);
       const padType = typeof pNode[2] === 'string' ? pNode[2] : 'thru_hole';
       const padShapeRaw = typeof pNode[3] === 'string' ? pNode[3] : 'circle';
+      if (typeof pNode[2] !== 'string') fabricationBlockers.push('KiCad pad type is missing for ' + ref + ':' + padNum + '.');
+      if (typeof pNode[3] !== 'string') fabricationBlockers.push('KiCad pad shape is missing for ' + ref + ':' + padNum + '.');
       if (padType !== 'smd') hasSmdOnly = false;
       if (padType === 'np_thru_hole') { /* classified below as NPTH */ }
       else if (!['smd', 'thru_hole', 'connect'].includes(padType)) fabricationBlockers.push('Unsupported KiCad pad type ' + padType + ' on ' + ref + '.');
@@ -1723,12 +1732,13 @@ export function importKiCadPcb(
       else if (!['circle', 'rect', 'oval'].includes(padShapeRaw)) fabricationBlockers.push('Unsupported KiCad pad shape ' + padShapeRaw + ' on ' + ref + '.');
 
       const pAt = findSExprChild(pNode, 'at');
+      if (!pAt || !Number.isFinite(Number(pAt[1])) || !Number.isFinite(Number(pAt[2]))) fabricationBlockers.push('Missing or invalid KiCad pad position for ' + ref + ':' + padNum + '.');
       const lx = pAt ? Number(pAt[1]) || 0 : 0;
       const ly = pAt ? Number(pAt[2]) || 0 : 0;
       const rx = lx * cos - ly * sin;
       const ry = lx * sin + ly * cos;
-      const px = Number((xMm + rx).toFixed(2));
-      const py = Number((yMm + ry).toFixed(2));
+      const px = Number((xMm + rx).toFixed(4));
+      const py = Number((yMm + ry).toFixed(4));
 
       minPadX = Math.min(minPadX, rx);
       maxPadX = Math.max(maxPadX, rx);
@@ -1736,10 +1746,15 @@ export function importKiCadPcb(
       maxPadY = Math.max(maxPadY, ry);
 
       const sizeNode = findSExprChild(pNode, 'size');
-      const w = sizeNode ? Math.max(0.6, Number(sizeNode[1]) || 1.6) : 1.6;
-      const h = sizeNode ? Math.max(0.6, Number(sizeNode[2]) || w) : w;
+      const rawW = sizeNode ? Number(sizeNode[1]) : NaN;
+      const w = Number.isFinite(rawW) && rawW > 0 ? rawW : 1.6;
+      if (!sizeNode || !Number.isFinite(rawW) || rawW <= 0) fabricationBlockers.push('Missing or invalid width for KiCad pad ' + ref + ':' + padNum + '.');
+      const rawH = sizeNode ? Number(sizeNode[2]) : NaN;
+      const h = Number.isFinite(rawH) && rawH > 0 ? rawH : w;
+      if (!sizeNode || !Number.isFinite(rawH) || rawH <= 0) fabricationBlockers.push('Missing or invalid height for KiCad pad ' + ref + ':' + padNum + '.');
 
       const maskMarginNode = findSExprChild(pNode, 'solder_mask_margin');
+      if (maskMarginNode && !Number.isFinite(Number(maskMarginNode[1]))) fabricationBlockers.push('Invalid KiCad solder-mask margin for ' + ref + ':' + padNum + '.');
       const maskMarginMm = maskMarginNode && Number.isFinite(Number(maskMarginNode[1]))
         ? Number(maskMarginNode[1])
         : boardMaskMarginMm;
@@ -1749,11 +1764,11 @@ export function importKiCadPcb(
       if (drillNode) {
         if (drillNode.some((part) => part === 'oval')) fabricationBlockers.push('Oval KiCad drill on ' + ref + ':' + padNum + ' is not represented exactly.');
         if (findSExprChild(drillNode, 'offset')) fabricationBlockers.push('Offset KiCad drill on ' + ref + ':' + padNum + ' is not represented exactly.');
-        const dVal = Number(drillNode[1]);
-        if (Number.isFinite(dVal) && dVal > 0) drill = dVal;
-        else if (drillNode.length >= 3 && Number.isFinite(Number(drillNode[2]))) {
-          drill = Number(drillNode[2]);
-        }
+        const drillSize = Number(drillNode[1]);
+        const ovalDrillWidth = Number(drillNode[2]);
+        if (Number.isFinite(drillSize) && drillSize > 0) drill = drillSize;
+        else if (drillNode.some((part) => part === 'oval') && Number.isFinite(ovalDrillWidth) && ovalDrillWidth > 0) drill = ovalDrillWidth;
+        else fabricationBlockers.push('Invalid KiCad drill diameter for ' + ref + ':' + padNum + '.');
       }
 
       const netNode = findSExprChild(pNode, 'net');
@@ -1780,8 +1795,8 @@ export function importKiCadPcb(
         xMm: px,
         yMm: py,
         shape,
-        widthMm: Number(w.toFixed(2)),
-        heightMm: Number(h.toFixed(2)),
+        widthMm: Number(w.toFixed(4)),
+        heightMm: Number(h.toFixed(4)),
         drillMm: Number(drill.toFixed(3)),
         drillType: padType === 'np_thru_hole' ? 'non-plated' : 'plated',
         solderMaskMarginMm: Number(maskMarginMm.toFixed(3)),
@@ -1821,25 +1836,39 @@ export function importKiCadPcb(
     const widthNode = findSExprChild(seg, 'width');
     const layerNode = findSExprChild(seg, 'layer');
     const netNode = findSExprChild(seg, 'net');
-    if (!startNode || !endNode) return;
+    if (!startNode || !endNode || !widthNode) {
+      fabricationBlockers.push('KiCad copper segment is missing endpoint or width data.');
+      return;
+    }
     const x1 = Number(startNode[1]) - originX;
     const y1 = Number(startNode[2]) - originY;
     const x2 = Number(endNode[1]) - originX;
     const y2 = Number(endNode[2]) - originY;
-    if (![x1, y1, x2, y2].every(Number.isFinite)) return;
-    const layerStr = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : 'F.Cu';
-    const layer: PcbCopperLayer = layerStr === 'B.Cu' ? 'B.Cu' : 'F.Cu';
+    if (![x1, y1, x2, y2].every(Number.isFinite)) {
+      fabricationBlockers.push('KiCad copper segment has invalid endpoint coordinates.');
+      return;
+    }
+    const layerStr = layerNode && typeof layerNode[1] === 'string' ? layerNode[1] : '';
+    if (layerStr !== 'F.Cu' && layerStr !== 'B.Cu') {
+      fabricationBlockers.push('KiCad copper layer ' + (layerStr || '(missing)') + ' is not supported.');
+      return;
+    }
+    const layer: PcbCopperLayer = layerStr;
     const netId = netNode ? Number(netNode[1]) : 0;
     const netName = netById.get(netId) ?? `NET_${String(netId || idx + 1).padStart(3, '0')}`;
-    const widthMm = widthNode ? Math.max(0.15, Number(widthNode[1]) || 0.35) : 0.35;
+    const widthMm = Number(widthNode[1]);
+    if (!Number.isFinite(widthMm) || widthMm <= 0) {
+      fabricationBlockers.push('KiCad copper segment has invalid width.');
+      return;
+    }
     traces.push({
       id: `kpcb_trk_${idx + 1}`,
       netName,
       layer,
-      widthMm: Number(widthMm.toFixed(3)),
+      widthMm: Number(widthMm.toFixed(4)),
       points: [
-        { xMm: Number(x1.toFixed(2)), yMm: Number(y1.toFixed(2)) },
-        { xMm: Number(x2.toFixed(2)), yMm: Number(y2.toFixed(2)) },
+        { xMm: Number(x1.toFixed(4)), yMm: Number(y1.toFixed(4)) },
+        { xMm: Number(x2.toFixed(4)), yMm: Number(y2.toFixed(4)) },
       ],
     });
   });
@@ -1850,21 +1879,29 @@ export function importKiCadPcb(
     const atNode = findSExprChild(via, 'at');
     const sizeNode = findSExprChild(via, 'size');
     const drillNode = findSExprChild(via, 'drill');
+    const layerNode = findSExprChild(via, 'layers');
     const netNode = findSExprChild(via, 'net');
-    if (!atNode) return;
+    const viaId = `kpcb_via_${idx + 1}`;
+    if (!atNode || !Number.isFinite(Number(atNode[1])) || !Number.isFinite(Number(atNode[2]))) {
+      fabricationBlockers.push('Missing or invalid KiCad via position for ' + viaId + '.');
+      return;
+    }
     const vx = Number(atNode[1]) - originX;
     const vy = Number(atNode[2]) - originY;
-    if (!Number.isFinite(vx) || !Number.isFinite(vy)) return;
+    const parsedOuterDiaMm = sizeNode ? Number(sizeNode[1]) : NaN;
+    const parsedDrillDiaMm = drillNode ? Number(drillNode[1]) : NaN;
+    const outerDiaMm = Number.isFinite(parsedOuterDiaMm) && parsedOuterDiaMm > 0 ? parsedOuterDiaMm : 0.9;
+    const drillDiaMm = Number.isFinite(parsedDrillDiaMm) && parsedDrillDiaMm > 0 ? parsedDrillDiaMm : 0.45;
+    if (!Number.isFinite(parsedOuterDiaMm) || parsedOuterDiaMm <= 0 || !Number.isFinite(parsedDrillDiaMm) || parsedDrillDiaMm <= 0 || outerDiaMm <= drillDiaMm) {
+      fabricationBlockers.push('Missing or invalid KiCad via size/drill for ' + viaId + '.');
+    }
+    const viaLayers = layerNode?.slice(1).filter((layer): layer is string => typeof layer === 'string') ?? [];
+    if (viaLayers.length !== 2 || !viaLayers.includes('F.Cu') || !viaLayers.includes('B.Cu')) {
+      fabricationBlockers.push('Blind or buried KiCad via is not represented exactly: ' + viaId + '.');
+    }
     const netId = netNode ? Number(netNode[1]) : 0;
     const netName = netById.get(netId) ?? `NET_${String(netId || idx + 1).padStart(3, '0')}`;
-    vias.push({
-      id: `kpcb_via_${idx + 1}`,
-      netName,
-      xMm: Number(vx.toFixed(2)),
-      yMm: Number(vy.toFixed(2)),
-      outerDiaMm: sizeNode ? Math.max(0.4, Number(sizeNode[1]) || 0.9) : 0.9,
-      drillDiaMm: drillNode ? Math.max(0.2, Number(drillNode[1]) || 0.45) : 0.45,
-    });
+    vias.push({ id: viaId, netName, xMm: Number(vx.toFixed(4)), yMm: Number(vy.toFixed(4)), outerDiaMm, drillDiaMm });
   });
 
   const nets: PcbLayoutResult['nets'] = Array.from(netPadMap.entries()).map(([netName, padIds]) => {

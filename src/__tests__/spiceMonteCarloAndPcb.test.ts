@@ -564,6 +564,10 @@ describe('PCB Gerber dynamic trace apertures', () => {
     layout.vias = [{ id: 'duplicate-via', netName: 'N1', xMm: 15, yMm: 15, outerDiaMm: 0.9, drillDiaMm: 0.45 }];
     expect(() => exportGerberBundle(layout)).toThrow('duplicate drill hit');
     layout.vias = [];
+    layout.fabricationBlockers = undefined;
+    layout.footprints[0].pads[0].widthMm = 1.5;
+    expect(() => exportGerberBundle(layout)).toThrow('unequal width and height');
+    layout.footprints[0].pads[0].widthMm = 1.25;
     layout.fabricationBlockers = ['unsupported outline'];
     expect(() => exportGerberBundle(layout)).toThrow('unsupported outline');
   });
