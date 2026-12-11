@@ -492,6 +492,7 @@ D1 0 N001 D1N4148
     expect(nativeImp.traceCount).toBe(2);
     expect(nativeImp.viaCount).toBe(1);
     expect(nativeImp.netCount).toBe(2);
+    expect(nativeImp.layout.fabricationBlockers).toContainEqual(expect.stringContaining('Round-rectangle KiCad pad'));
     // R1 is rotated 90 deg and normalized to origin (10,20) -> center at (20,20), pads along Y axis
     const r1Fp = nativeImp.layout.footprints.find((f) => f.designator === 'R1');
     expect(r1Fp?.pads.length).toBe(2);

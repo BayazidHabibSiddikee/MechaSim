@@ -538,6 +538,17 @@ describe('PCB Gerber dynamic trace apertures', () => {
     const npth = files.find((file) => file.filename.endsWith('_NPTH.DRL'))!;
     expect(pth.content).toContain('T01C0.700');
     expect(pth.content).toContain('X15.000Y15.000');
+    const parsedTools = new Map([...pth.content.matchAll(/^T([0-9]+)C([0-9.]+)$/gm)].map((match) => [match[1], Number(match[2])]));
+    let activeTool = '';
+    const parsedHits: Array<{ tool: string; x: number; y: number }> = [];
+    for (const line of pth.content.split('\n')) {
+      const selection = line.match(/^T([0-9]+)$/);
+      const hit = line.match(/^X(-?[0-9.]+)Y(-?[0-9.]+)$/);
+      if (selection) activeTool = selection[1];
+      else if (hit) parsedHits.push({ tool: activeTool, x: Number(hit[1]), y: Number(hit[2]) });
+    }
+    expect(parsedTools.get('01')).toBe(0.7);
+    expect(parsedHits).toContainEqual({ tool: '01', x: 15, y: 15 });
     expect(npth.content).not.toContain('X15.000Y15.000');
     const dCodeDefinitions = [...topCopper.content.matchAll(/%ADD([0-9]+)/g)];
     expect(new Set(dCodeDefinitions.map((match) => match[1])).size).toBe(dCodeDefinitions.length);

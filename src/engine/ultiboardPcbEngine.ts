@@ -1371,26 +1371,15 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   };
 
   // Top Silkscreen (.GTO)
+  // Silkscreen primitives are not modeled; emit a valid empty layer instead of
+  // inventing footprint outlines that were never present in the source design.
   const silkLines: string[] = [
-    `G04 MechaSim Ultiboard RS-274X Gerber — Top Silkscreen (F.SilkS)*`,
-    `%FSLAX24Y24*%`,
-    `%MOMM*%`,
-    `%LPD*%`,
-    `%ADD10C,0.150*%`,
-    `D10*`,
+    'G04 MechaSim RS-274X Top Silkscreen (no source primitives modeled)*',
+    '%FSLAX24Y24*%',
+    '%MOMM*%',
+    '%LPD*%',
+    'M02*',
   ];
-  for (const fp of layout.footprints) {
-    const x1 = fp.xMm - fp.widthMm / 2;
-    const y1 = fp.yMm - fp.heightMm / 2;
-    const x2 = fp.xMm + fp.widthMm / 2;
-    const y2 = fp.yMm + fp.heightMm / 2;
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y1)}D02*`);
-    silkLines.push(`X${mmToGerberCoord(x2)}Y${mmToGerberCoord(y1)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x2)}Y${mmToGerberCoord(y2)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y2)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y1)}D01*`);
-  }
-  silkLines.push('M02*');
   const silkContent = silkLines.join('\n');
 
   // Top and bottom solder-mask openings follow each exposed pad's real geometry.

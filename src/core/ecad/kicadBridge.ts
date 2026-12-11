@@ -1586,6 +1586,17 @@ export function importKiCadPcb(
     }
   }
 
+  const edgeCutRects = findAllSExprChildren(pcbRoot, 'gr_rect').filter((node) => findSExprChild(node, 'layer')?.[1] === 'Edge.Cuts');
+  const unsupportedEdgeGraphics = ['gr_line', 'gr_poly', 'gr_arc'].flatMap((kind) =>
+    findAllSExprChildren(pcbRoot, kind).filter((node) => findSExprChild(node, 'layer')?.[1] === 'Edge.Cuts')
+  );
+  if (edgeCutRects.length !== 1 || unsupportedEdgeGraphics.length > 0) {
+    fabricationBlockers.push('KiCad outline is not one rectangular Edge.Cuts primitive.');
+  }
+  if (findAllSExprChildren(pcbRoot, 'zone').length > 0) {
+    fabricationBlockers.push('KiCad copper zones or keepouts are not represented by the CAM exporter.');
+  }
+
   // 3. Parse footprints (KiCad 6-9) and modules (KiCad 5)
   const fpNodes = [
     ...findAllSExprChildren(pcbRoot, 'footprint'),
@@ -1643,6 +1654,8 @@ export function importKiCadPcb(
 
   fpNodes.forEach((fp, idx) => {
     const fpLibName = typeof fp[1] === 'string' ? fp[1] : `Footprint_${idx + 1}`;
+    const fpLayerName = findSExprChild(fp, 'layer')?.[1];
+    if (fpLayerName === 'B.Cu') fabricationBlockers.push('Back-side KiCad footprint transforms are not represented exactly for ' + fpLibName + '.');
     const atNode = findSExprChild(fp, 'at');
     const rawX = atNode ? Number(atNode[1]) || 0 : 0;
     const rawY = atNode ? Number(atNode[2]) || 0 : 0;
@@ -1764,7 +1777,7 @@ export function importKiCadPcb(
         heightMm: Number(h.toFixed(2)),
         drillMm: Number(drill.toFixed(3)),
         drillType: padType === 'np_thru_hole' ? 'non-plated' : 'plated',
-        rotationDeg: Number((((pAt && pAt.length >= 4 ? Number(pAt[3]) || 0 : 0) - rotDeg + 360) % 360).toFixed(2)),
+        rotationDeg: Number((((((pAt && pAt.length >= 4 ? Number(pAt[3]) || 0 : 0) - rotDeg) % 360) + 360) % 360).toFixed(2)),
       });
 
       if (netName) {
@@ -1787,7 +1800,7 @@ export function importKiCadPcb(
       widthMm: bodyW,
       heightMm: bodyH,
       rotationDeg: rotDeg,
-      layer: findSExprChild(fp, 'layer')?.[1] === 'B.Cu' ? 'B.Cu' : 'F.Cu',
+      layer: fpLayerName === 'B.Cu' ? 'B.Cu' : 'F.Cu',
       pads,
     });
   });
