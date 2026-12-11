@@ -331,7 +331,13 @@ export function computeSpiceTraceFft(
     const peakThresholdRatio = windowType === 'rect' ? 0.25 : windowType === 'hann' ? 0.05 : windowType === 'hamming' ? 0.02 : 0.01;
     const peakThreshold = Math.max(1e-9, acPeakMax * peakThresholdRatio);
     for (let k = 1; k < dominantBin; k++) {
-      if (rawMags[k] >= peakThreshold && rawMags[k] >= rawMags[k - 1] && rawMags[k] >= rawMags[k + 1]) {
+      const harmonicRatio = dominantBin / k;
+      const nearestOrder = Math.round(harmonicRatio);
+      const ratioTolerance = Math.max(0.04, 0.75 / k);
+      const alignsWithHarmonicFamily =
+        nearestOrder >= 2 && nearestOrder <= 16 && Math.abs(harmonicRatio - nearestOrder) <= ratioTolerance;
+      const isLocalPeak = rawMags[k] >= rawMags[k - 1] && rawMags[k] >= rawMags[k + 1];
+      if (alignsWithHarmonicFamily && isLocalPeak && rawMags[k] >= peakThreshold) {
         fundamentalBin = k;
         break;
       }
