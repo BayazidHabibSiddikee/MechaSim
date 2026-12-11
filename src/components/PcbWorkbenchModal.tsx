@@ -70,6 +70,8 @@ interface ConnectivityIssue {
   yMm?: number;
 }
 
+type PcbPlacementOverrides = Record<string, { dxMm: number; dyMm: number; rotDeg: number }>;
+
 const CREATE_STEPS = [
   '1. Load Schematic',
   '2. Footprints',
@@ -216,13 +218,13 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     const base = buildPcbLayoutFromCircuit(components, connections, savedDocument.layout.config);
     return restorePcbEditorOverrides(base, savedDocument).footprintOverrides;
   });
-  const [placementOverrides, setPlacementOverrides] = useState<
-    Record<string, { dxMm: number; dyMm: number; rotDeg: number }>
-  >(() => {
+  const [placementOverrides, setPlacementOverrides] = useState<PcbPlacementOverrides>(() => {
     if (!savedDocument || externalKiCadPcb) return {};
     const base = buildPcbLayoutFromCircuit(components, connections, savedDocument.layout.config);
     return restorePcbEditorOverrides(base, savedDocument).placementOverrides;
   });
+  const [placementHistory, setPlacementHistory] = useState<PcbPlacementOverrides[]>([]);
+  const [placementFuture, setPlacementFuture] = useState<PcbPlacementOverrides[]>([]);
 
   // Visibility & viewport state
   const [showTopCopper, setShowTopCopper] = useState<boolean>(true);
@@ -242,6 +244,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     startYmm: number;
     startDxMm: number;
     startDyMm: number;
+    beforeOverrides: PcbPlacementOverrides;
   } | null>(null);
   const [selectedNetName, setSelectedNetName] = useState<string | null>(null);
   const [selectedViolationId, setSelectedViolationId] = useState<string | null>(null);
@@ -266,17 +269,45 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const pcbFileInputRef = useRef<HTMLInputElement>(null);
   const schFileInputRef = useRef<HTMLInputElement>(null);
   const pcbSvgRef = useRef<SVGSVGElement>(null);
-  const footprintDragRef = useRef<{
-    compId: string; pointerId: number; startX: number; startY: number;
-    dxMm: number; dyMm: number; rotDeg: number;
-  } | null>(null);
-
-  const boardPointFromClient = (clientX: number, clientY: number) => {
-    const matrix = pcbSvgRef.current?.getScreenCTM();
-    if (!matrix) return null;
-    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
-    return { x: point.x, y: point.y };
+  const commitPlacementOverrides = (next: PcbPlacementOverrides) => {
+    if (JSON.stringify(next) === JSON.stringify(placementOverrides)) return;
+    setPlacementHistory((history) => [...history, placementOverrides]);
+    setPlacementFuture([]);
+    setPlacementOverrides(next);
   };
+
+  const undoPlacement = () => {
+    const previous = placementHistory[placementHistory.length - 1];
+    if (!previous) return;
+    setPlacementHistory((history) => history.slice(0, -1));
+    setPlacementFuture((future) => [...future, placementOverrides]);
+    setPlacementOverrides(previous);
+  };
+
+  const redoPlacement = () => {
+    const next = placementFuture[placementFuture.length - 1];
+    if (!next) return;
+    setPlacementFuture((future) => future.slice(0, -1));
+    setPlacementHistory((history) => [...history, placementOverrides]);
+    setPlacementOverrides(next);
+  };
+
+  React.useEffect(() => {
+    if (!open || entryMode !== 'create') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redoPlacement();
+        else undoPlacement();
+      } else if (event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redoPlacement();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, entryMode, placementHistory, placementFuture, placementOverrides]);
 
   React.useEffect(() => {
     if (!externalKiCadPcb) return;
@@ -605,6 +636,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       startYmm: point.yMm,
       startDxMm: current?.dxMm ?? 0,
       startDyMm: current?.dyMm ?? 0,
+      beforeOverrides: placementOverrides,
     };
     setSelectedFootprintId(footprint.compId);
     try {
@@ -637,25 +669,27 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     const drag = pcbDragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     pcbDragRef.current = null;
+    if (JSON.stringify(drag.beforeOverrides) !== JSON.stringify(placementOverrides)) {
+      setPlacementHistory((history) => [...history, drag.beforeOverrides]);
+      setPlacementFuture([]);
+    }
     onStatus?.(`Moved ${activeLayout.footprints.find((fp) => fp.compId === drag.compId)?.designator ?? 'footprint'}; copper and DRC recalculated.`);
   };
 
   const nudgeSelectedFootprint = (dxMm: number, dyMm: number, deltaRot = 0) => {
     if (!selectedFp || entryMode !== 'create') return;
-    setPlacementOverrides((prev) => {
-      const cur = prev[selectedFp.compId] ?? {
-        dxMm: 0,
-        dyMm: 0,
-        rotDeg: selectedFp.rotationDeg,
-      };
-      return {
-        ...prev,
-        [selectedFp.compId]: {
-          dxMm: Number((cur.dxMm + dxMm).toFixed(2)),
-          dyMm: Number((cur.dyMm + dyMm).toFixed(2)),
-          rotDeg: (cur.rotDeg + deltaRot + 360) % 360,
-        },
-      };
+    const cur = placementOverrides[selectedFp.compId] ?? {
+      dxMm: 0,
+      dyMm: 0,
+      rotDeg: selectedFp.rotationDeg,
+    };
+    commitPlacementOverrides({
+      ...placementOverrides,
+      [selectedFp.compId]: {
+        dxMm: Number((cur.dxMm + dxMm).toFixed(2)),
+        dyMm: Number((cur.dyMm + dyMm).toFixed(2)),
+        rotDeg: (cur.rotDeg + deltaRot + 360) % 360,
+      },
     });
   };
 
@@ -666,16 +700,14 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     const max = axis === 'xMm' ? pcbConfig.widthMm - 4 : pcbConfig.heightMm - 4;
     const target = Number(Math.max(4, Math.min(max, requested)).toFixed(2));
     const delta = Number((target - selectedFp[axis]).toFixed(2));
-    setPlacementOverrides((prev) => {
-      const current = prev[selectedFp.compId] ?? { dxMm: 0, dyMm: 0, rotDeg: selectedFp.rotationDeg };
-      const offsetKey = axis === 'xMm' ? 'dxMm' : 'dyMm';
-      return {
-        ...prev,
-        [selectedFp.compId]: {
-          ...current,
-          [offsetKey]: Number((current[offsetKey] + delta).toFixed(2)),
-        },
-      };
+    const current = placementOverrides[selectedFp.compId] ?? { dxMm: 0, dyMm: 0, rotDeg: selectedFp.rotationDeg };
+    const offsetKey = axis === 'xMm' ? 'dxMm' : 'dyMm';
+    commitPlacementOverrides({
+      ...placementOverrides,
+      [selectedFp.compId]: {
+        ...current,
+        [offsetKey]: Number((current[offsetKey] + delta).toFixed(2)),
+      },
     });
   };
 
@@ -684,14 +716,14 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     const requested = Number(raw);
     if (!Number.isFinite(requested)) return;
     const rotDeg = Number((((requested % 360) + 360) % 360).toFixed(2));
-    setPlacementOverrides((prev) => ({
-      ...prev,
+    commitPlacementOverrides({
+      ...placementOverrides,
       [selectedFp.compId]: {
-        dxMm: prev[selectedFp.compId]?.dxMm ?? 0,
-        dyMm: prev[selectedFp.compId]?.dyMm ?? 0,
+        dxMm: placementOverrides[selectedFp.compId]?.dxMm ?? 0,
+        dyMm: placementOverrides[selectedFp.compId]?.dyMm ?? 0,
         rotDeg,
       },
-    }));
+    });
   };
 
   const workbenchShell = (
@@ -1081,6 +1113,28 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono"
                       />
                     </label>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid="pcb-undo-btn"
+                        onClick={undoPlacement}
+                        disabled={placementHistory.length === 0}
+                        title="Undo placement edit (Ctrl/Cmd+Z)"
+                        className="px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] disabled:opacity-40"
+                      >
+                        Undo
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pcb-redo-btn"
+                        onClick={redoPlacement}
+                        disabled={placementFuture.length === 0}
+                        title="Redo placement edit (Ctrl/Cmd+Shift+Z)"
+                        className="px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] disabled:opacity-40"
+                      >
+                        Redo
+                      </button>
+                    </div>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
