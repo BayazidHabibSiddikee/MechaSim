@@ -5,6 +5,10 @@ import { PLC_TEMPLATES } from '../../plc/editorUtils';
 import { createBlankPlcProgram } from '../../plc/buildPlc';
 import { ImportedCadModel } from '../cad/types';
 import { FluidSimProject, FsNode } from './types';
+import {
+  sanitizeBrowserStorageValue,
+  serializeBrowserStorageValue,
+} from '../../utils/browserStoragePolicy';
 
 const DB_NAME = 'FluidSimStudioFS';
 const DB_VERSION = 1;
@@ -790,7 +794,7 @@ export async function savePersistedProject(project: FluidSimProject): Promise<vo
     const db = await openFsDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(project, ACTIVE_KEY);
+      tx.objectStore(STORE_NAME).put(sanitizeBrowserStorageValue(project), ACTIVE_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -801,7 +805,7 @@ export async function savePersistedProject(project: FluidSimProject): Promise<vo
   }
 
   try {
-    const serialized = JSON.stringify(project);
+    const serialized = serializeBrowserStorageValue(project);
     if (serialized.length < 3_500_000) {
       window.localStorage.setItem(FALLBACK_LS_KEY, serialized);
     }
