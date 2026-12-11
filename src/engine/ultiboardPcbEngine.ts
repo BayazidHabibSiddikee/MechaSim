@@ -1038,10 +1038,20 @@ export function buildPcbLayoutFromCircuit(
   );
   const routeOrders = [
     constrainedFirst,
+    // Long links get priority in one pass so the board reserves corridors
+    // before local routing fills them.
     [...routeRequests].sort((a, b) =>
       b.net.padIds.length - a.net.padIds.length ||
       b.traceW - a.traceW ||
       b.distance - a.distance ||
+      a.net.netName.localeCompare(b.net.netName)
+    ),
+    // Alternate short-branch-first ordering for multi-drop power/ground nets.
+    // This grows local copper trees before attempting their long feeder links.
+    [...routeRequests].sort((a, b) =>
+      b.net.padIds.length - a.net.padIds.length ||
+      b.traceW - a.traceW ||
+      a.distance - b.distance ||
       a.net.netName.localeCompare(b.net.netName)
     ),
     routeRequests,
@@ -1052,7 +1062,7 @@ export function buildPcbLayoutFromCircuit(
     const key = order.map((item) => `${item.net.netName}:${item.pStart.id}:${item.pEnd.id}`).join('|');
     if (seenOrderKeys.has(key)) continue;
     seenOrderKeys.add(key);
-    const candidate = routeWithOrder(order, seenOrderKeys.size === 1);
+    const candidate = routeWithOrder(order, seenOrderKeys.size <= 2);
     if (rankRoutePass(candidate, bestRoutePass)) bestRoutePass = candidate;
     if (bestRoutePass.length === routeRequests.length) break;
   }
