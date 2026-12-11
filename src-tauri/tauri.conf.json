@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "MechaSim — From Simulation To Creation",
+        "title": "MechaSim - Simulation to Creation",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
@@ -35,7 +35,7 @@
     ],
     "category": "Education",
     "shortDescription": "Cross-platform hydraulic, pneumatic, electrical, MCU & 3D simulator",
-    "longDescription": "MechaSim — From Simulation To Creation unifies ISO 1219 hydraulic and pneumatic simulation, electrical circuits, IEC 61131-3 PLC ladder logic, Arduino/ESP32/STM32 firmware execution, and a live 3D Digital Twin across Linux, Windows, and macOS.",
+    "longDescription": "MechaSim is mechatronics simulation software for designing and studying connected hydraulic, pneumatic, electrical, automation, embedded, and electromechanical systems. It combines supported SPICE analysis, power-electronics and FFT tools, PLC workflows, PCB/ECAD tools, and a live 3D digital twin across Linux, Windows, and macOS.",
     "linux": {
       "deb": {
         "depends": []
