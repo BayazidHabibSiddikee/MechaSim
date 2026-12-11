@@ -84,7 +84,7 @@ export interface PcbUnmappedPin {
 export interface PcbDrcViolation {
   id: string;
   severity: 'error' | 'warning';
-  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'UNMAPPED_PIN' | 'DRILL_OVERLAP' | 'COPPER_CLEARANCE';
+  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'UNMAPPED_PIN' | 'DRILL_OVERLAP' | 'COPPER_CLEARANCE' | 'ANNULAR_RING';
   message: string;
   xMm: number;
   yMm: number;
@@ -112,6 +112,8 @@ export interface PcbBoardConfig {
   clearanceMinMm: number;
   viaOuterMm: number;
   viaDrillMm: number;
+  /** Minimum radial annular ring for plated pads and vias, in mm. */
+  minAnnularRingMm?: number;
   preferSmdPassives: boolean;
   routingAngleMode: '45deg' | 'orthogonal';
   excludeFluidComponents?: boolean;
@@ -196,6 +198,7 @@ export function createDefaultPcbBoardConfig(boardName = 'MechaSim_Mechatronics_P
     clearanceMinMm: 0.2,
     viaOuterMm: 0.9,
     viaDrillMm: 0.45,
+    minAnnularRingMm: 0.15,
     preferSmdPassives: false,
     routingAngleMode: '45deg',
     excludeFluidComponents: false,
@@ -1654,6 +1657,43 @@ export function runPcbDrc(
           message: `Drill for via ${via.id} overlaps mounting hole ${hole.id}.`,
           xMm: (hole.xMm + via.xMm) / 2,
           yMm: (hole.yMm + via.yMm) / 2,
+        });
+      }
+    }
+  }
+
+  // Use the board's fabrication profile when supplied; legacy boards retain the
+  // conservative 0.15 mm default. This is a configurable project rule, not a
+  // universal board-house guarantee.
+  const configuredAnnularRing = layout.config.minAnnularRingMm;
+  const minAnnularRingMm = Number.isFinite(configuredAnnularRing) && configuredAnnularRing! >= 0
+    ? configuredAnnularRing!
+    : 0.15;
+  for (const via of layout.vias) {
+    const ring = (via.outerDiaMm - via.drillDiaMm) / 2;
+    if (ring + 1e-9 < minAnnularRingMm) {
+      violations.push({
+        id: `drc_annular_via_${via.id}`,
+        severity: 'error',
+        ruleCode: 'ANNULAR_RING',
+        message: `Via ${via.id} has ${ring.toFixed(3)} mm radial annular ring; minimum is ${minAnnularRingMm.toFixed(2)} mm.`,
+        xMm: via.xMm,
+        yMm: via.yMm,
+      });
+    }
+  }
+  for (const footprint of layout.footprints) {
+    for (const pad of footprint.pads) {
+      if (pad.drillMm <= 0) continue;
+      const ring = (Math.min(pad.widthMm, pad.heightMm) - pad.drillMm) / 2;
+      if (ring + 1e-9 < minAnnularRingMm) {
+        violations.push({
+          id: `drc_annular_pad_${pad.id}`,
+          severity: 'error',
+          ruleCode: 'ANNULAR_RING',
+          message: `Pad ${footprint.designator}:${pad.portLabel} has ${ring.toFixed(3)} mm minimum radial annular ring; minimum is ${minAnnularRingMm.toFixed(2)} mm.`,
+          xMm: pad.xMm,
+          yMm: pad.yMm,
         });
       }
     }
