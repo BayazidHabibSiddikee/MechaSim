@@ -11,7 +11,7 @@ describe('About MechaSim', () => {
 
     expect(html).toContain('MechaSim');
     expect(html).toContain('Simulation to Creation');
-    expect(html).toContain('Mechatronics simulation software');
+    expect(html).toContain('mechatronics simulation software');
     expect(html).toContain('Fluid power &amp; mechanics');
     expect(html).toContain('Electrical &amp; SPICE');
     expect(html).toContain('Power electronics &amp; FFT');
