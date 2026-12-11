@@ -666,7 +666,10 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(topCopper.content).toContain('O,2.200X1.100*%');
     expect(topCopper.content).toContain('D03*');
     expect(bottomCopper.content).toContain('C,1.250*%');
-    expect(bottomCopper.content).not.toContain('R,1.400X1.800*%');
+    // Shared aperture definitions may be declared even when a particular
+    // layer does not flash those SMD pads; verify layer use, not declarations.
+    expect(bottomCopper.content).not.toContain('X200000Y150000D03*');
+    expect(bottomCopper.content).not.toContain('X250000Y150000D03*');
     expect(topMask.content).toContain('C,1.450*%');
     expect(topMask.content).toContain('R,1.600X2.000*%');
     expect(topMask.content).toContain('O,2.400X1.300*%');
