@@ -39,13 +39,24 @@ export interface HardwareSerialTerminalProps {
 
 export function filterSerialEntries(
   entries: SerialTerminalEntry[],
-  filter: SerialLogFilter
+  filter: SerialLogFilter,
+  query = ''
 ): SerialTerminalEntry[] {
-  if (filter === 'all') return entries;
-  if (filter === 'runtime') {
-    return entries.filter((e) => e.category === 'runtime' || e.category === 'tx');
-  }
-  return entries.filter((e) => e.category === filter);
+  const byCategory =
+    filter === 'all'
+      ? entries
+      : filter === 'runtime'
+        ? entries.filter((e) => e.category === 'runtime' || e.category === 'tx')
+        : entries.filter((e) => e.category === filter);
+
+  const q = query.trim().toLowerCase();
+  if (!q) return byCategory;
+  return byCategory.filter(
+    (e) =>
+      e.message.toLowerCase().includes(q) ||
+      e.source.toLowerCase().includes(q) ||
+      e.timestamp.toLowerCase().includes(q)
+  );
 }
 
 export function getSerialCategoryMeta(category: SerialLogCategory): {

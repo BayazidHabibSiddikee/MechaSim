@@ -5,6 +5,7 @@ import { ImportedCadModel } from '../cad/types';
 export type FsNodeKind = 'folder' | 'circuit' | 'plc' | 'cad' | 'telemetry';
 
 export interface FsNode {
+  thumbnailDataUrl?: string;
   id: string;
   parentId: string | null;
   name: string;
@@ -37,4 +38,6 @@ export interface FluidSimProject {
   activeTabId: string | null;
   openPlcTabIds?: string[];
   activePlcTabId?: string | null;
+  /** Most recently opened circuit node IDs, ordered newest-first (max 5). */
+  recentCircuitIds?: string[];
 }

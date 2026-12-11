@@ -12,7 +12,7 @@ import {
   sanitizeKeybindings,
 } from './keyboardShortcuts';
 
-export type UiThemeId = 'dark' | 'white' | 'skyblue' | 'green' | 'pink';
+export type UiThemeId = 'dark' | 'white' | 'skyblue' | 'green' | 'pink' | 'brown';
 
 export interface UiThemeMeta {
   id: UiThemeId;
@@ -81,6 +81,17 @@ export const UI_THEMES: UiThemeMeta[] = [
     swatchAccent: '#EC4899',
     swatchText: '#FDF2F8',
     description: 'Rich plum-rose studio palette with vibrant magenta active controls.',
+  },
+  {
+    id: 'brown',
+    label: 'Black Brown White',
+    shortLabel: 'Brown',
+    isLight: false,
+    swatchBg: '#000000',
+    swatchSurface: '#2B1B11',
+    swatchAccent: '#8B5A2B',
+    swatchText: '#FFFFFF',
+    description: 'Strict black, espresso brown, and pure white high-contrast studio theme.',
   },
 ];
 
@@ -362,7 +373,8 @@ export function isValidUiTheme(value: unknown): value is UiThemeId {
     value === 'white' ||
     value === 'skyblue' ||
     value === 'green' ||
-    value === 'pink'
+    value === 'pink' ||
+    value === 'brown'
   );
 }
 

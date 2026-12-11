@@ -1,3 +1,5 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
@@ -26,7 +28,12 @@ import {
 } from '../engine/solver/hydraulicSolver';
 import { FluidSimEngine } from '../engine/simulation';
 import { advanceAccumulator } from '../hooks/useSimulationLifecycle';
-import { buildTelemetryCsvFilename, formatTelemetryCsv } from '../utils/telemetryCsv';
+import {
+  buildTelemetryCsvFilename,
+  formatDisplacementStepCsv,
+  formatTelemetryCsv,
+} from '../utils/telemetryCsv';
+import { TelemetryGraph } from '../components/TelemetryGraph';
 import { soundFX } from '../utils/sound';
 import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
 
@@ -468,6 +475,62 @@ describe('Audit Fixes & Phase 3/4 — Timing Robustness, CSV Export & Procedural
     expect(csvDouble).toContain('Double Cyl,0.200,110.200,14.800,18.500');
 
     expect(buildTelemetryCsvFilename('4/2 Main Valve #1')).toBe('fluidsim-telemetry-4-2-main-valve-1.csv');
+
+    const csvElectrical = formatTelemetryCsv(
+      'Main Voltmeter',
+      [{ t: 0.5, pressure: 0, flow: 0, voltage: 24.05, currentA: 0.48, measuredValue: 24.05, measuredUnit: 'V' }],
+      false,
+      { isElectricalOrMeter: true }
+    );
+    expect(csvElectrical).toContain('component,time_s,voltage_v,current_a,measured_value,measured_unit');
+    expect(csvElectrical).toContain('Main Voltmeter,0.500,24.0500,0.4800,24.0500,V');
+
+    const csvDisp = formatDisplacementStepCsv(
+      [{ t: 0.4, cyl_c1: 85, sol_s1: 1 }],
+      [
+        { key: 'cyl_c1', label: 'Cyl A Stroke' },
+        { key: 'sol_s1', label: 'Coil Y1' },
+      ]
+    );
+    expect(csvDisp).toContain('time_s,Cyl A Stroke,Coil Y1');
+    expect(csvDisp).toContain('0.400,85,1');
+  });
+
+  it('renders Export Telemetry to CSV button in TelemetryGraph (disabled when empty, enabled with data)', () => {
+    const pump = makeComp('p1', 'pump', { displacement: 10 });
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(TelemetryGraph, {
+        open: true,
+        onToggleOpen: () => {},
+        selectedComponent: pump,
+        components: [pump],
+        onSelectComponent: () => {},
+        series: [],
+        displacementSeries: [],
+        simRunning: false,
+        onClearSeries: () => {},
+      })
+    );
+    expect(emptyHtml).toContain('data-testid="telemetry-export-csv-btn"');
+    expect(emptyHtml).toContain('Export Telemetry to CSV');
+    expect(emptyHtml).toContain('disabled=""');
+
+    const activeHtml = renderToStaticMarkup(
+      React.createElement(TelemetryGraph, {
+        open: true,
+        onToggleOpen: () => {},
+        selectedComponent: pump,
+        components: [pump],
+        onSelectComponent: () => {},
+        series: [{ t: 0.1, pressure: 115.4, flow: 24.2 }],
+        displacementSeries: [],
+        simRunning: true,
+        onClearSeries: () => {},
+      })
+    );
+    expect(activeHtml).toContain('data-testid="telemetry-export-csv-btn"');
+    expect(activeHtml).toContain('Export Telemetry to CSV');
+    expect(activeHtml).not.toContain('disabled=""');
   });
 
   it('keeps procedural soundFX and working music completely safe in headless Node/Vitest environments', () => {

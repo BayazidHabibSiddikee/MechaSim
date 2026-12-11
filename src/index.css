@@ -136,6 +136,38 @@
   color-scheme: dark;
 }
 
+[data-ui-theme="brown"] {
+  --fs-bg: #000000;
+  --fs-surface: #1a100a;
+  --fs-surface-alt: #110a06;
+  --fs-surface-muted: #150d08;
+  --fs-elevated: #2b1b11;
+  --fs-elevated-hover: #3b2517;
+  --fs-input: #080503;
+  --fs-border: #4a2e1b;
+  --fs-border-strong: #6b442a;
+  --fs-text-1: #ffffff;
+  --fs-text-2: #f0dfd0;
+  --fs-text-3: #c49a76;
+  --fs-text-4: #8c6242;
+  --fs-accent: #7c4a27;
+  --fs-accent-hover: #965b32;
+  --fs-accent-soft: rgba(139, 90, 43, 0.25);
+  --fs-accent-text: #ffffff;
+  --fs-accent-border: #a67046;
+  --fs-ok-text: #ffffff;
+  --fs-ok-soft: rgba(139, 90, 43, 0.22);
+  --fs-ok-border: #8b5a2b;
+  --fs-warn-text: #d9b18c;
+  --fs-warn-soft: rgba(124, 74, 39, 0.25);
+  --fs-warn-border: #965b32;
+  --fs-err-text: #ffffff;
+  --fs-err-soft: rgba(92, 52, 26, 0.35);
+  --fs-err-border: #b88256;
+  --fs-grid-stroke: #291a10;
+  color-scheme: dark;
+}
+
 @layer base {
   html,
   body,
@@ -331,4 +363,15 @@
 }
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.45);
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
 }
