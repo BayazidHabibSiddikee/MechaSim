@@ -1858,7 +1858,12 @@ const SymbolGraphicBody: React.FC<SymbolRendererProps> = ({
           strokeWidth={1.8}
           strokeLinejoin="round"
         />
-        {!thumbnail && <text x={cx + 1} y={cy + 19} textAnchor="middle" fontSize={7.5} fontWeight={700} fill="#92400E">PWR</text>}
+        <path d={`M ${cx + 4} ${cy - 3} L ${cx + 12} ${cy - 3}`} stroke="#B45309" strokeWidth={1.2} />
+        {!thumbnail && (
+          <text x={cx + 1} y={cy + 19} textAnchor="middle" fontSize={7.5} fontWeight={700} fill="#92400E">
+            PWR
+          </text>
+        )}
       </g>
     );
   }
