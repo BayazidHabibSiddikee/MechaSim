@@ -2206,7 +2206,7 @@ Ohm's Law:
               RoboSim
             </span>
             <span className="text-[10px] font-medium tracking-wide text-[var(--fs-text-3)] whitespace-nowrap mt-0.5">
-              Simulation to Creation
+              - Simulation to Creation
             </span>
           </div>
           <div className="hidden sm:block h-4 w-px bg-[var(--fs-border)] shrink-0" />
