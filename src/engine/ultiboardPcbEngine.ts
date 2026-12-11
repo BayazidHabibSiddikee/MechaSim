@@ -2,7 +2,7 @@ import { CircuitComponent, CircuitConnection } from '../types/circuit';
 import { SYMBOL_MAP } from '../symbols/catalog';
 import { findPcbCopperClearanceWarnings } from '../core/ecad/pcbCopperDiagnostics';
 import { findObstacleAwarePcbRoute } from '../core/ecad/pcbObstacleRouter';
-import { pointToPadCopperDistance } from '../core/ecad/pcbGeometry';
+import { padCopperBoundarySamples, pointToPadCopperDistance } from '../core/ecad/pcbGeometry';
 
 export type PcbCopperLayer = 'F.Cu' | 'B.Cu';
 export type PcbPackageStyle =
@@ -1379,33 +1379,7 @@ function distanceToOutlineSet(
 }
 
 function samplePadBoundary(pad: PcbPad): Array<{ xMm: number; yMm: number }> {
-  const angle = ((pad.rotationDeg ?? 0) * Math.PI) / 180;
-  const rx = pad.widthMm / 2, ry = pad.heightMm / 2;
-  const toWorld = (x: number, y: number) => ({
-    xMm: pad.xMm + x * Math.cos(angle) - y * Math.sin(angle),
-    yMm: pad.yMm + x * Math.sin(angle) + y * Math.cos(angle),
-  });
-  if (pad.shape !== 'rect') {
-    return Array.from({ length: 48 }, (_, index) => {
-      const theta = (index / 48) * Math.PI * 2;
-      return toWorld(rx * Math.cos(theta), ry * Math.sin(theta));
-    });
-  }
-  const corners = [
-    toWorld(-rx, -ry), toWorld(rx, -ry), toWorld(rx, ry), toWorld(-rx, ry),
-  ];
-  const points: Array<{ xMm: number; yMm: number }> = [];
-  for (let edge = 0; edge < corners.length; edge++) {
-    const a = corners[edge], b = corners[(edge + 1) % corners.length];
-    for (let step = 0; step < 8; step++) {
-      const t = step / 8;
-      points.push({
-        xMm: a.xMm + (b.xMm - a.xMm) * t,
-        yMm: a.yMm + (b.yMm - a.yMm) * t,
-      });
-    }
-  }
-  return points;
+  return padCopperBoundarySamples(pad);
 }
 
 export function runPcbDrc(
