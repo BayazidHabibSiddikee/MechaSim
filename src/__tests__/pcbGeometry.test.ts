@@ -30,20 +30,48 @@ describe('rotated PCB pad geometry', () => {
     expect(pointToPadCopperDistance({ xMm: 10, yMm: 12.5 }, pad)).toBeGreaterThan(0.4);
   });
 
-  it('blocks CAM export when imported copper zones are not preserved', () => {
+  it('preserves custom polygonal Edge.Cuts and filled copper-zone Gerber regions', () => {
     const pcb = `(kicad_pcb
       (version 20240108)
       (general (thickness 1.6))
-      (title_block (title "Copper_Zone_Export_Gate"))
+      (title_block (title "Polygon_Outline_Zone_Export"))
+      (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+      (net 1 "GND")
+      (gr_poly
+        (pts (xy 0 0) (xy 50 0) (xy 42 40) (xy 8 40))
+        (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts")
+      )
+      (zone
+        (net 1) (net_name "GND") (layer "F.Cu")
+        (polygon (pts (xy 5 5) (xy 35 5) (xy 35 30) (xy 5 30)))
+        (filled_polygon (layer "F.Cu") (pts (xy 5 5) (xy 35 5) (xy 35 30) (xy 5 30)))
+      )
+    )`;
+    const imported = importKiCadPcb(pcb);
+    expect(imported.layout.fabricationBlockers).toBeUndefined();
+    expect(imported.layout.boardOutlineLoops).toHaveLength(1);
+    expect(imported.layout.copperZones).toHaveLength(1);
+    const files = exportGerberBundle(imported.layout);
+    const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
+    const outline = files.find((file) => file.filename.endsWith('.GKO'))!;
+    expect(topCopper.content).toContain('G36*');
+    expect(topCopper.content).toContain('G37*');
+    expect(outline.content).toContain('X500000Y0D01*');
+    expect(outline.content).not.toContain('X500000Y400000D01*');
+  });
+
+  it('blocks fabrication export for unfilled or keepout copper zones', () => {
+    const pcb = `(kicad_pcb
+      (version 20240108)
+      (general (thickness 1.6))
+      (title_block (title "Unfilled_Zone_Export_Gate"))
       (gr_rect (start 0 0) (end 50 50) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
       (net 1 "GND")
       (zone (net 1) (net_name "GND") (layer "F.Cu"))
     )`;
     const imported = importKiCadPcb(pcb);
-    expect(imported.layout.fabricationBlockers).toContain(
-      'Imported copper zones/pours are not yet preserved in CAM output.'
-    );
-    expect(() => exportGerberBundle(imported.layout)).toThrow(/copper zones\/pours/);
+    expect(imported.layout.fabricationBlockers?.some((reason) => reason.includes('no filled_polygon'))).toBe(true);
+    expect(() => exportGerberBundle(imported.layout)).toThrow(/no filled_polygon/);
   });
 
   it('imports KiCad NPTH pads as mechanical holes rather than copper terminals', () => {
