@@ -916,9 +916,10 @@ export function buildPcbLayoutFromCircuit(
   };
 
   type PlannedPcbRoute = { request: (typeof routeRequests)[number]; trace: PcbTraceSegment };
-  const routeWithOrder = (requests: typeof routeRequests): PcbTraceSegment[] => {
+  const routeWithOrder = (requests: typeof routeRequests, allowRipUp: boolean): PcbTraceSegment[] => {
     const planned: PlannedPcbRoute[] = [];
     let traceId = 1;
+    let ripUpBudget = allowRipUp ? 2 : 0;
     for (const request of requests) {
       const route = findBestRoute(request, planned.map((item) => item.trace));
       if (route) {
@@ -939,8 +940,9 @@ export function buildPcbLayoutFromCircuit(
       // route the blocked connection, then route the displaced connection around
       // the new copper. Commit the swap only when both routes remain legal.
       let swapped = false;
-      for (const blocker of [...planned].reverse().slice(0, 24)) {
+      for (const blocker of ripUpBudget > 0 ? [...planned].reverse().slice(0, 2) : []) {
         if (blocker.request.net.netName === request.net.netName) continue;
+        ripUpBudget--;
         const withoutBlocker = planned.filter((item) => item.trace.id !== blocker.trace.id);
         const newRoute = findBestRoute(request, withoutBlocker.map((item) => item.trace));
         if (!newRoute) continue;
@@ -1000,15 +1002,6 @@ export function buildPcbLayoutFromCircuit(
       b.traceW - a.traceW ||
       a.net.netName.localeCompare(b.net.netName)
     ),
-    [...routeRequests].sort((a, b) =>
-      a.distance - b.distance ||
-      b.net.padIds.length - a.net.padIds.length ||
-      a.net.netName.localeCompare(b.net.netName)
-    ),
-    [...routeRequests].sort((a, b) =>
-      a.net.netName.localeCompare(b.net.netName) ||
-      b.distance - a.distance
-    ),
   ];
   const seenOrderKeys = new Set<string>();
   let bestRoutePass: PcbTraceSegment[] = [];
@@ -1016,7 +1009,7 @@ export function buildPcbLayoutFromCircuit(
     const key = order.map((item) => `${item.net.netName}:${item.pStart.id}:${item.pEnd.id}`).join('|');
     if (seenOrderKeys.has(key)) continue;
     seenOrderKeys.add(key);
-    const candidate = routeWithOrder(order);
+    const candidate = routeWithOrder(order, seenOrderKeys.size === 1);
     if (rankRoutePass(candidate, bestRoutePass)) bestRoutePass = candidate;
     if (bestRoutePass.length === routeRequests.length) break;
   }
