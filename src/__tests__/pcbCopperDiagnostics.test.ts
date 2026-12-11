@@ -168,6 +168,30 @@ describe('PCB copper-clearance diagnostics', () => {
     )).toBe(true);
   });
 
+  it('checks copper against imported polygonal board outlines instead of only the bounding box', () => {
+    const outline = [
+      { xMm: 0, yMm: 0 },
+      { xMm: 120, yMm: 0 },
+      { xMm: 0, yMm: 85 },
+      { xMm: 0, yMm: 0 },
+    ];
+    const layout = makeLayout({
+      boardOutlineLoops: [{ id: 'triangle', points: outline }],
+      traces: [{
+        id: 'outside-triangle',
+        netName: 'NET_A',
+        layer: 'F.Cu',
+        widthMm: 0.35,
+        points: [{ xMm: 88, yMm: 70 }, { xMm: 92, yMm: 70 }],
+      }],
+    });
+    const report = runPcbDrc(layout);
+    expect(report.violations.some((item) =>
+      item.ruleCode === 'EDGE_DIST' && item.message.includes('custom Edge.Cuts')
+    )).toBe(true);
+    expect(report.passed).toBe(false);
+  });
+
   it('blocks imported copper segments that violate board-edge keep-in', () => {
     const layout = makeLayout({
       traces: [{
