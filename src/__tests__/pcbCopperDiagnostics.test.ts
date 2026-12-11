@@ -124,6 +124,27 @@ describe('PCB copper-clearance diagnostics', () => {
     expect(runPcbDrc(layout).violations.some((item) => item.ruleCode === 'DRILL_OVERLAP')).toBe(true);
   });
 
+  it('rejects via and plated-pad annular rings below the fabrication minimum', () => {
+    const layout = makeLayout({
+      vias: [
+        { id: 'thin-ring-via', netName: 'NET_A', xMm: 10, yMm: 10, outerDiaMm: 0.7, drillDiaMm: 0.5 },
+        { id: 'good-ring-via', netName: 'NET_B', xMm: 20, yMm: 20, outerDiaMm: 0.9, drillDiaMm: 0.45 },
+      ],
+      footprints: [{
+        compId: 'j1', designator: 'J1', compName: 'Header', compType: 'connector', packageStyle: 'HDR-2',
+        xMm: 30, yMm: 30, widthMm: 4, heightMm: 4, rotationDeg: 0,
+        pads: [
+          { id: 'thin-ring-pad', pinNumber: 1, portLabel: '1', netName: 'NET_C', xMm: 30, yMm: 30, shape: 'circle', widthMm: 0.9, heightMm: 0.9, drillMm: 0.7 },
+          { id: 'good-ring-pad', pinNumber: 2, portLabel: '2', netName: 'NET_D', xMm: 34, yMm: 30, shape: 'circle', widthMm: 1.6, heightMm: 1.6, drillMm: 0.8 },
+        ],
+      }],
+    });
+    const issues = runPcbDrc(layout).violations.filter((item) => item.ruleCode === 'ANNULAR_RING');
+    expect(issues).toHaveLength(2);
+    expect(issues.some((item) => item.message.includes('thin-ring-via'))).toBe(true);
+    expect(issues.some((item) => item.message.includes('J1:1'))).toBe(true);
+  });
+
   it('checks mounting-hole drill edge clearance and plated drill-to-drill overlaps', () => {
     const edgeLayout = makeLayout({
       mountingHoles: [{ id: 'edge-hole', xMm: 1, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 }],
