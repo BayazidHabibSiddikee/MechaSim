@@ -131,7 +131,7 @@ describe('PCB copper-clearance diagnostics', () => {
         { id: 'good-ring-via', netName: 'NET_B', xMm: 20, yMm: 20, outerDiaMm: 0.9, drillDiaMm: 0.45 },
       ],
       footprints: [{
-        compId: 'j1', designator: 'J1', compName: 'Header', compType: 'connector', packageStyle: 'HDR-2',
+        compId: 'j1', designator: 'J1', compName: 'Header', compType: 'connector', packageStyle: 'HDR-4',
         xMm: 30, yMm: 30, widthMm: 4, heightMm: 4, rotationDeg: 0,
         pads: [
           { id: 'thin-ring-pad', pinNumber: 1, portLabel: '1', netName: 'NET_C', xMm: 30, yMm: 30, shape: 'circle', widthMm: 0.9, heightMm: 0.9, drillMm: 0.7 },
