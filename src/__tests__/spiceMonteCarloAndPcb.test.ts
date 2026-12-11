@@ -280,7 +280,7 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(gtl?.content).toContain('M02*');
     expect(gbl?.content).toContain('Bottom Copper (B.Cu)');
     expect(pth?.content).toContain('M48');
-    expect(pth?.content).toContain('T01C0.900');
+    expect(pth?.content).toContain('T02C0.900');
     expect(pth?.content).toContain('M30');
     expect(npth?.content).toContain('M48');
     expect(npth?.content).toContain('M30');
