@@ -907,47 +907,57 @@ export function buildPcbLayoutFromCircuit(
     request: (typeof routeRequests)[number],
     existing: PcbTraceSegment[]
   ): { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } | null => {
-    const layers: PcbCopperLayer[] =
-      request.pStart.drillMm > 0 && request.pEnd.drillMm > 0
-        ? ['F.Cu', 'B.Cu']
-        : ['F.Cu'];
-    const candidates = layers
-      .map((layer) => ({
+    const throughHolePair = request.pStart.drillMm > 0 && request.pEnd.drillMm > 0;
+    const layerLoad = (layer: PcbCopperLayer) =>
+      existing.filter((trace) => trace.layer === layer).length;
+    const routeOnLayer = (layer: PcbCopperLayer) =>
+      findObstacleAwarePcbRoute({
+        widthMm: config.widthMm,
+        heightMm: config.heightMm,
+        gridPitchMm: config.gridPitchMm,
+        clearanceMm: config.clearanceMinMm,
+        traceWidthMm: request.traceW,
+        routingAngleMode: config.routingAngleMode,
         layer,
-        points: findObstacleAwarePcbRoute({
-          widthMm: config.widthMm,
-          heightMm: config.heightMm,
-          gridPitchMm: config.gridPitchMm,
-          clearanceMm: config.clearanceMinMm,
-          traceWidthMm: request.traceW,
-          routingAngleMode: config.routingAngleMode,
-          layer,
-          netName: request.net.netName,
-          start: request.pStart,
-          end: request.pEnd,
-          pads: allPads,
-          traces: existing,
-          vias,
-          keepouts,
-        }),
-      }))
-      .filter((candidate): candidate is { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } =>
-        candidate.points !== null
-      )
-      .sort((a, b) => {
-        const length = (points: Array<{ xMm: number; yMm: number }>) =>
-          points.slice(1).reduce((sum, point, index) =>
-            sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
-        // Do not greedily put every through-hole net on F.Cu just because its
-        // first route is a few millimetres shorter. Both surfaces have finite
-        // routing capacity; spread tracks before the board becomes fragmented.
-        const layerLoad = (layer: PcbCopperLayer) =>
-          existing.filter((trace) => trace.layer === layer).length;
-        const congestionCost = (candidate: { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> }) =>
-          length(candidate.points) + layerLoad(candidate.layer) * 12;
-        return congestionCost(a) - congestionCost(b);
+        netName: request.net.netName,
+        start: request.pStart,
+        end: request.pEnd,
+        pads: allPads,
+        traces: existing,
+        vias,
+        keepouts,
       });
-    return candidates[0] ?? null;
+    const front = routeOnLayer('F.Cu');
+    if (!throughHolePair) {
+      return front ? { layer: 'F.Cu', points: front } : null;
+    }
+    if (!front) {
+      const back = routeOnLayer('B.Cu');
+      return back ? { layer: 'B.Cu', points: back } : null;
+    }
+
+    const length = (points: Array<{ xMm: number; yMm: number }>) =>
+      points.slice(1).reduce((sum, point, index) =>
+        sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
+    const frontLoad = layerLoad('F.Cu');
+    const backLoad = layerLoad('B.Cu');
+    const frontLength = length(front);
+    const directDistance = Math.max(0.1, request.distance);
+
+    // Most short and uncongested nets can safely stay on F.Cu without solving
+    // a second full A* search. Probe B.Cu only when the front route is notably
+    // detoured or the front layer is materially more congested.
+    if (frontLoad <= backLoad + 3 && frontLength <= directDistance * 1.35 + 2) {
+      return { layer: 'F.Cu', points: front };
+    }
+
+    const back = routeOnLayer('B.Cu');
+    if (!back) return { layer: 'F.Cu', points: front };
+    const frontCost = frontLength + frontLoad * 12;
+    const backCost = length(back) + backLoad * 12;
+    return backCost < frontCost
+      ? { layer: 'B.Cu', points: back }
+      : { layer: 'F.Cu', points: front };
   };
 
   type PlannedPcbRoute = { request: (typeof routeRequests)[number]; trace: PcbTraceSegment };
