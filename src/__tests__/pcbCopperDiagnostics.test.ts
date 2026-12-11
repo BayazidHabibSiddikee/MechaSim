@@ -202,6 +202,26 @@ describe('PCB copper-clearance diagnostics', () => {
     expect(runPcbDrc(layout).violations.some((item) => item.ruleCode === 'EDGE_DIST')).toBe(true);
   });
 
+  it('reports via-to-pad proximity across different nets on both copper layers', () => {
+    const layout = makeLayout({
+      footprints: [{
+        compId: 'u1', designator: 'U1', compName: 'IC', compType: 'ic', packageStyle: 'SOIC-8',
+        xMm: 10, yMm: 10, widthMm: 4, heightMm: 4, rotationDeg: 0,
+        pads: [{
+          id: 'u1-smd-pad', pinNumber: 1, portLabel: '1', netName: 'NET_PAD',
+          xMm: 10, yMm: 10, shape: 'rect', widthMm: 1, heightMm: 1, drillMm: 0,
+        }],
+      }],
+      vias: [{
+        id: 'via-near-smd', netName: 'NET_VIA', xMm: 11, yMm: 10,
+        outerDiaMm: 0.9, drillDiaMm: 0.45,
+      }],
+    });
+    expect(runPcbDrc(layout).violations.some((item) =>
+      item.ruleCode === 'COPPER_CLEARANCE' && item.message.includes('via-near-smd') && item.message.includes('U1:1')
+    )).toBe(true);
+  });
+
   it('reports via-to-track proximity across different nets', () => {
     const layout = makeLayout({
       traces: [{
