@@ -2174,7 +2174,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('click', onClick);
-        clearAssembly();
+      clearAssembly();
       clearCadModels();
       collisionMarkerGeo.dispose();
       benchGroup.traverse((obj) => {
