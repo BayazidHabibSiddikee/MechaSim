@@ -1,11 +1,11 @@
 import React from 'react';
 
-export interface RoboSimLogoIconProps {
+export interface MechaSimLogoIconProps {
   className?: string;
   size?: number;
 }
 
-export const RoboSimLogoIcon: React.FC<RoboSimLogoIconProps> = ({
+export const MechaSimLogoIcon: React.FC<MechaSimLogoIconProps> = ({
   className = 'w-7 h-7',
   size = 28,
 }) => (
@@ -15,8 +15,8 @@ export const RoboSimLogoIcon: React.FC<RoboSimLogoIconProps> = ({
     width={size}
     height={size}
     role="img"
-    aria-label="RoboSim Application Icon"
-    data-testid="robosim-app-icon"
+    aria-label="MechaSim Application Icon"
+    data-testid="mechasim-app-icon"
     className={className}
   >
     <defs>
@@ -151,3 +151,7 @@ export const RoboSimLogoIcon: React.FC<RoboSimLogoIconProps> = ({
     />
   </svg>
 );
+
+
+/** @deprecated Use MechaSimLogoIcon. */
+export const RoboSimLogoIcon = MechaSimLogoIcon;

@@ -2,7 +2,6 @@ name: CI — Lint, Test & Build
 
 on:
   push:
-    branches: [main, feat/merge-fluidsim-linux-new]
   pull_request:
 
 concurrency:

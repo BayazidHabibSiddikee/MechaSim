@@ -1,11 +1,11 @@
 import { expect, test } from '@playwright/test';
 
-test.describe('FluidSim Studio — 2D Schematic, Simulation & 3D Digital Twin E2E', () => {
+test.describe('MechaSim — 2D Schematic, Simulation & 3D Digital Twin E2E', () => {
   test('boots cleanly, starts simulation, actuates valve, and streams live telemetry', async ({ page }) => {
     await page.goto('/');
 
     // Header brand & starter hydraulic circuit present
-    await expect(page.getByText('FluidSim Studio')).toBeVisible();
+    await expect(page.getByText('MechaSim')).toBeVisible();
     await expect(page.getByText('Circuit Valid')).toBeVisible();
 
     // Start simulation via Start button

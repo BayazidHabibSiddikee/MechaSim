@@ -1,26 +1,36 @@
-# FluidSim Studio
+# MechaSim
 
-An interactive web-based hydraulic, pneumatic, electrical, and digital mechatronics simulator with ISO 1219 / IEC vector symbols, a modular multi-domain physics engine, and real-time Recharts telemetry.
+MechaSim is a web-based, multi-domain mechatronics workbench for building and studying hydraulic, pneumatic, electrical, PLC, and electromechanical systems. It combines a 2D schematic editor with simulation telemetry, a Three.js digital-twin view, and engineering-oriented analysis workspaces.
 
-## Features
+## Current workspaces
 
-- **Modular Multi-Domain Physics Engine**
-  - **Fluid Network Solver**: Nodal pressure-flow conservation across hydraulic/pneumatic manifolds, orifice/throttle conductance, proportional pressure relief cracking with bypass flow to tank, check & pilot-check reverse blocking, pressure reducers, configurable `4/3` & `5/3` valve centers (`closed`, `open`, `tandem`, `float`), shuttle (`OR`) and two-pressure (`AND`) logic valves, and dynamic tank fluid volume tracking.
-  - **Mechanical Dynamics Solver**: Newton's Second Law cylinder motion ($a = (F_A - F_B - F_{\text{spring}} - F_{\text{load}} - F_{\text{friction}}) / m$) with real swept volumetric flow coupling, plus displacement-governed hydraulic/air motor speed and torque.
-  - **Closed-Loop Electrical & Digital Solver**: Full return-path continuity to `-` / `0V GND`, Ohm's law branch current ($I = V / R$), series/parallel voltage division, open-circuit & short-circuit detection, fuse overcurrent trips, and digital logic (`AND`, `OR`, `NOT`, `NAND`, `NOR`, `XOR`, `SR Latch`, `On-Delay Timer`, `PLC`).
-- **Interactive CAD Workbench & Real-Time Oscilloscope**
-  - 60+ ISO 1219 / IEC symbols across Hydraulic, Pneumatic, Electrical, and Digital domains with snap-to-grid placement, synchronized 90° rotation, 4-corner resize handles, and orthogonal wire routing.
-  - Collapsible Recharts dual-axis live telemetry graph plotting Pressure (`bar`) and Flow Rate (`L/min`).
-  - Exact fixed-timestep playback speeds (`0.5x`, `1x`, `2x`, `4x`), full Undo/Redo across all geometry and property edits, strict JSON schema import validation, and crisp SVG export.
+- **Fluid power and mechanics** — hydraulic and pneumatic network simulation, valves, cylinders, motors, pressure/flow telemetry, and coupled mechanical dynamics.
+- **Electrical and SPICE analysis** — circuit authoring, a TypeScript SPICE-compatible Modified Nodal Analysis solver for a defined device/directive subset, transient/DC/AC analysis, waveform probing, measurements, and FFT.
+- **Power electronics** — inverter scenarios, switching waveforms, harmonic analysis, and THD-oriented reports.
+- **PLC** — ladder-logic editing, scan-cycle execution, I/O mapping, watch tools, timing views, and program deployment into the simulated circuit.
+- **PCB and ECAD** — KiCad schematic/PCB interchange, footprint placement, prototype routing, DRC diagnostics, and Gerber/Excellon export.
+- **MCU and hardware lab** — microcontroller-focused editing, hardware experiments, serial workflows, and supported Web Serial operations.
+- **3D digital twin** — a synchronized Three.js representation of supported schematic components and their simulated state.
 
-## Getting Started
+## Engineering scope and limitations
+
+MechaSim is an evolving engineering and learning tool, not a certified replacement for every commercial simulator or PCB CAD package.
+
+- The built-in SPICE solver implements a documented subset of SPICE devices and analysis directives. It is not ngspice and does not support every vendor model or SPICE dialect.
+- The PCB workspace currently provides prototype footprint mapping, routing, and rule checks. A DRC pass is not manufacturing certification; validate exported boards in a dedicated PCB tool and against the fabricator's design rules before ordering.
+- Synthetic PCB previews are demonstrations only. They are blocked from fabrication export.
+- Firmware execution in a simulated MCU is distinct from running firmware on a physical board. Check the selected board and upload path before treating a simulation result as hardware validation.
+
+## Getting started
+
+Requires Node.js 22.12 or newer (Vitest 5 runtime requirement).
 
 ```bash
-npm install
+npm ci
 npm run dev      # Dev server on http://localhost:3000
-npm test         # Run Vitest physics, electrical, schema & history test suite
-npm run lint     # TypeScript strict type-check (tsc --noEmit)
-npm run build    # Production bundle
+npm test         # Run the Vitest unit and regression suite
+npm run lint     # TypeScript type check
+npm run build    # Production Vite bundle
 ```
 
 For strict localhost-only binding on a local machine:
@@ -29,12 +39,13 @@ For strict localhost-only binding on a local machine:
 VITE_HOST=127.0.0.1 VITE_ALLOWED_HOSTS=localhost,127.0.0.1 npm run dev
 ```
 
-## Documentation
-- `MISSION.md` — Technical repository audit, architectural principles, and long-term Digital Twin vision
-- `PLAN.md` — Product scope, explicit non-goals, and phased roadmap
-- `BACKLOG.md` — Prioritized task tracker
-- `SESSIONS.md` — Chronological engineering log
-- `AGENTS.md` — AI agent & contributor rules
-- `DESIGN.md` — Visual identity, tokens, and layout standards
-- `SCHEMA.md` — Circuit JSON schema and simulation state contracts
-- `SKILL.md` — Repeatable engineering workflows
+## Project documentation
+
+- `MISSION.md` — technical repository audit and architectural principles
+- `PLAN.md` — product scope, non-goals, and phased roadmap
+- `BACKLOG.md` — prioritized engineering work
+- `SESSIONS.md` — chronological engineering log
+- `AGENTS.md` — contributor and AI-agent rules
+- `DESIGN.md` — visual identity and layout standards
+- `SCHEMA.md` — circuit JSON schema and simulation state contracts
+- `SKILL.md` — repeatable engineering workflows

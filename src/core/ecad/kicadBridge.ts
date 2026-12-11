@@ -31,7 +31,7 @@ import {
 } from './ecadNetlist';
 
 export interface KiCadPinDef {
-  portId: string; // Matches RoboSim SYMBOL_MAP port label
+  portId: string; // Matches MechaSim SYMBOL_MAP port label
   number: string; // KiCad pin number ("1", "2", ...)
   name: string; // Displayed pin label ("A1", "I0.0", "Q0.0")
   x: number; // Symbol-local mm (Y-UP)
@@ -189,7 +189,7 @@ const PWR_FLAG_SYMBOL: KiCadSymbolDef = {
   ],
 };
 
-/** Self-contained KiCad 8/9 symbol registry mapped to RoboSim catalog types */
+/** Self-contained KiCad 8/9 symbol registry mapped to MechaSim catalog types */
 export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
   rail_24v: {
     libId: 'power:+24V',
@@ -602,7 +602,7 @@ export function detectKiCadJunctions(segments: KiCadSegment[]): Array<{ x: numbe
 
 /**
  * Generates a complete, self-contained KiCad 8/9 `.kicad_sch` (version 20231120) file
- * from a RoboSim circuit, filtering out pure hydraulic/pneumatic components.
+ * from a MechaSim circuit, filtering out pure hydraulic/pneumatic components.
  */
 export function exportCircuitToKiCadSch(
   circuit: CircuitData,
@@ -615,7 +615,7 @@ export function exportCircuitToKiCadSch(
   let uuidSeq = 1;
   const nextUuid = (salt: string) => makeDeterministicUuid(uuidSeq++, salt);
   const rootUuid = nextUuid(`root:${graph.title}`);
-  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Project';
+  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Project';
 
   const originOffsetX = 50.8;
   const originOffsetY = 38.1;
@@ -821,8 +821,8 @@ ${symbolBlocks.join('\n')}
   };
 }
 
-/** Mapping from KiCad lib_id strings back into native RoboSim catalog component types */
-const KICAD_LIBID_TO_ROBOSIM: Record<string, string> = {
+/** Mapping from KiCad lib_id strings back into native MechaSim catalog component types */
+const KICAD_LIBID_TO_MECHASIM: Record<string, string> = {
   'Device:R': 'resistor',
   'Device:R_Small': 'resistor',
   'Device:R_US': 'resistor',
@@ -931,13 +931,13 @@ export interface KiCadMappingResolution {
 }
 
 /**
- * Resolves a KiCad `lib_id` into a RoboSim component type while explicitly reporting
+ * Resolves a KiCad `lib_id` into a MechaSim component type while explicitly reporting
  * simulation model fidelity (`exact` vs `behavioral` vs `unmapped`) so unrecognized ICs
  * are never silently misrepresented as verified passive parts.
  */
 export function resolveKiCadLibIdMapping(libId: string): KiCadMappingResolution {
-  if (KICAD_LIBID_TO_ROBOSIM[libId]) {
-    const type = KICAD_LIBID_TO_ROBOSIM[libId];
+  if (KICAD_LIBID_TO_MECHASIM[libId]) {
+    const type = KICAD_LIBID_TO_MECHASIM[libId];
     return {
       type,
       fidelity: BEHAVIORAL_MAPPED_TYPES.has(type) ? 'behavioral' : 'exact',
@@ -1498,7 +1498,7 @@ function mapKiCadFootprintToStyle(fpName: string, padCount: number, hasSmdOnly: 
 /**
  * Native KiCad v6–v9 (and v5 legacy) `.kicad_pcb` S-Expression Importer.
  * Parses Edge.Cuts board outline, footprints + pads (with rotation), copper traces (F.Cu / B.Cu),
- * vias, and netlists directly into RoboSim's Ultiboard PCB & RS-274X Gerber engine.
+ * vias, and netlists directly into MechaSim's Ultiboard PCB & RS-274X Gerber engine.
  */
 export function importKiCadPcb(
   fileText: string,
@@ -1856,7 +1856,7 @@ export function importKiCadPcb(
 }
 
 /**
- * Exports a RoboSim Ultiboard 2-layer PCB layout to a native KiCad 8/9 `.kicad_pcb` S-expression board file.
+ * Exports a MechaSim Ultiboard 2-layer PCB layout to a native KiCad 8/9 `.kicad_pcb` S-expression board file.
  */
 export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   filename: string;
@@ -1897,7 +1897,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   // Footprints + Pads
   for (const fp of layout.footprints) {
     lines.push(
-      `  (footprint "RoboSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
+      `  (footprint "MechaSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
       `    (property "Reference" "${esc(fp.designator)}" (at 0 ${(-fp.heightMm / 2 - 1.5).toFixed(2)} 0) (layer "F.SilkS"))`,
       `    (property "Value" "${esc(fp.compName)}" (at 0 ${(fp.heightMm / 2 + 1.5).toFixed(2)} 0) (layer "F.Fab"))`
     );

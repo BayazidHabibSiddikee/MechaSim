@@ -10,9 +10,12 @@ export type PcbPackageStyle =
   | 'AXIAL-0.4'
   | 'SMD-0805'
   | 'HDR-16'
+  | 'HDR-8'
   | 'HDR-4'
   | 'TERM-2'
-  | 'RELAY-5P';
+  | 'RELAY-5P'
+  | 'RELAY-8P'
+  | 'MCU-MODULE';
 
 export interface PcbPad {
   id: string;
@@ -66,10 +69,18 @@ export interface PcbMountingHole {
   annularDiaMm: number;
 }
 
+export interface PcbUnmappedPin {
+  id: string;
+  connectionId: string;
+  componentId: string;
+  componentName: string;
+  portLabel: string;
+}
+
 export interface PcbDrcViolation {
   id: string;
   severity: 'error' | 'warning';
-  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'DRILL_OVERLAP';
+  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'UNMAPPED_PIN' | 'DRILL_OVERLAP';
   message: string;
   xMm: number;
   yMm: number;
@@ -116,6 +127,8 @@ export interface PcbLayoutResult {
   drc: PcbDrcReport;
   filteredFluidCount?: number;
   usingSyntheticFallback?: boolean;
+  /** Electrical connection endpoints that could not be mapped to a physical footprint pad. */
+  unmappedPins?: PcbUnmappedPin[];
 }
 
 export interface GerberFileArtifact {
@@ -150,7 +163,7 @@ export function isFluidOnlyComponent(comp: CircuitComponent): boolean {
   );
 }
 
-export function createDefaultPcbBoardConfig(boardName = 'RoboSim_Mechatronics_PCB'): PcbBoardConfig {
+export function createDefaultPcbBoardConfig(boardName = 'MechaSim_Mechatronics_PCB'): PcbBoardConfig {
   return {
     boardName,
     widthMm: 120,
@@ -205,7 +218,9 @@ function classifyPackageForComponent(
       '5V', '3V3', 'VCC', 'GND', 'D2', 'D3', 'D4', 'D7', 'D8', 'D9', 'D12', 'D13', 'A0', 'A1',
       'GPIO2', 'GPIO4', 'GPIO12', 'GPIO18', 'GPIO21', 'GPIO22', 'SDA', 'SCL',
     ];
-    const ports = (catalogPorts.length >= 4 ? catalogPorts : fallbackPorts).slice(0, 16);
+    // Preserve the complete board pinout. Truncating to 16 pads silently lost
+    // power/GND and higher GPIO pins, which could make an invalid PCB appear routed.
+    const ports = catalogPorts.length >= 4 ? catalogPorts : fallbackPorts;
     const half = Math.ceil(ports.length / 2);
     const pinDefs = ports.map((lbl, idx) => {
       const col = idx < half ? -7.62 : 7.62;
@@ -221,7 +236,7 @@ function classifyPackageForComponent(
       };
     });
     return {
-      style: 'DIP-28',
+      style: 'MCU-MODULE',
       prefix: 'U',
       bodyW: 20.0,
       bodyH: Math.max(18.0, Number((half * 2.54 + 3.2).toFixed(1))),
@@ -229,12 +244,10 @@ function classifyPackageForComponent(
     };
   }
 
-  if (t === 'lcd_1602') {
-    const ports = (
-      catalogPorts.length >= 4
-        ? catalogPorts
-        : ['VSS', 'VDD', 'RS', 'EN', 'D4', 'D5', 'D6', 'D7', 'IN', 'GND']
-    ).slice(0, 8);
+  if (t === 'lcd_1602' || t === 'lcd_16x2') {
+    const ports = catalogPorts.length >= 4
+      ? catalogPorts.slice(0, 8)
+      : ['VCC', 'GND', 'RS', 'EN', 'D4', 'D5', 'D6', 'D7'];
     const pinDefs = ports.map((lbl, idx) => ({
       portLabel: lbl,
       dx: Number(((idx - (ports.length - 1) / 2) * 2.54).toFixed(2)),
@@ -245,10 +258,10 @@ function classifyPackageForComponent(
       shape: (idx === 0 ? 'rect' : 'circle') as 'rect' | 'circle',
     }));
     return {
-      style: 'HDR-16',
+      style: 'HDR-8',
       prefix: 'DS',
-      bodyW: 23.0,
-      bodyH: 12.0,
+      bodyW: Math.max(14.0, Number((ports.length * 2.54 + 2).toFixed(1))),
+      bodyH: 8.0,
       pinDefs,
     };
   }
@@ -354,6 +367,28 @@ function classifyPackageForComponent(
       prefix: t === 'voltage_regulator' || t === 'ldo_regulator' ? 'U' : 'Q',
       bodyW: 10.5,
       bodyH: 8.5,
+      pinDefs,
+    };
+  }
+
+  if (t === 'relay_module') {
+    const ports = catalogPorts.length >= 8
+      ? catalogPorts.slice(0, 8)
+      : ['VCC', 'GND', 'IN1', 'IN2', 'COM1', 'NO1', 'COM2', 'NO2'];
+    const pinDefs = ports.map((portLabel, idx) => ({
+      portLabel,
+      dx: idx < 4 ? -5.08 : 5.08,
+      dy: (((idx % 4) - 1.5) * 2.54),
+      drill: 0.9,
+      w: 1.6,
+      h: 1.6,
+      shape: (idx === 0 ? 'rect' : 'circle') as 'rect' | 'circle',
+    }));
+    return {
+      style: 'RELAY-8P',
+      prefix: 'K',
+      bodyW: 14.0,
+      bodyH: 13.0,
       pinDefs,
     };
   }
@@ -632,24 +667,25 @@ export function buildPcbLayoutFromCircuit(
   }
 
   const PORT_ALIAS_GROUPS: string[][] = [
-    ['1', 'p1', '+', 'pos', 'a', 'a1', 'in', 't1', 'l'],
-    ['2', 'p2', '-', 'neg', 'k', 'a2', 'out', 'n'],
+    ['1', 'p1'],
+    ['2', 'p2'],
     ['g', 'gnd', '0v', 'vss'],
-    ['vcc', '5v', '3v3', 'vdd', '+24v', '24v'],
   ];
 
-  const resolvePadForPort = (compId: string, portLabel: string, fallbackIdx = 0): PcbPad | null => {
+  const unmappedPins: PcbUnmappedPin[] = [];
+  const resolvePadForPort = (compId: string, portLabel: string): PcbPad | null => {
     const fp = fpByCompId.get(compId);
     if (!fp || fp.pads.length === 0) return null;
     const target = portLabel.trim().toLowerCase();
     const exact = fp.pads.find((p) => p.portLabel.trim().toLowerCase() === target);
     if (exact) return exact;
     const aliasGroup = PORT_ALIAS_GROUPS.find((grp) => grp.includes(target));
-    if (aliasGroup) {
-      const aliased = fp.pads.find((p) => aliasGroup.includes(p.portLabel.trim().toLowerCase()));
-      if (aliased) return aliased;
-    }
-    return fp.pads[fallbackIdx % fp.pads.length];
+    if (!aliasGroup) return null;
+
+    // An alias is safe only when it identifies exactly one physical pad.
+    // Ambiguous or unknown aliases must never be guessed by array position.
+    const aliased = fp.pads.filter((p) => aliasGroup.includes(p.portLabel.trim().toLowerCase()));
+    return aliased.length === 1 ? aliased[0] : null;
   };
 
   // Disjoint-set union for connected pads
@@ -672,9 +708,31 @@ export function buildPcbLayoutFromCircuit(
   );
 
   if (validConnections.length > 0) {
-    validConnections.forEach((conn, idx) => {
-      const pA = resolvePadForPort(conn.from_component, conn.from_port, idx);
-      const pB = resolvePadForPort(conn.to_component, conn.to_port, idx + 1);
+    validConnections.forEach((conn) => {
+      const fromFootprint = fpByCompId.get(conn.from_component);
+      const toFootprint = fpByCompId.get(conn.to_component);
+      const pA = resolvePadForPort(conn.from_component, conn.from_port);
+      const pB = resolvePadForPort(conn.to_component, conn.to_port);
+
+      if (!pA && fromFootprint) {
+        unmappedPins.push({
+          id: `unmapped_${conn.id}_from`,
+          connectionId: conn.id,
+          componentId: conn.from_component,
+          componentName: fromFootprint.compName,
+          portLabel: conn.from_port,
+        });
+      }
+      if (!pB && toFootprint) {
+        unmappedPins.push({
+          id: `unmapped_${conn.id}_to`,
+          connectionId: conn.id,
+          componentId: conn.to_component,
+          componentName: toFootprint.compName,
+          portLabel: conn.to_port,
+        });
+      }
+
       if (pA && pB && pA.id !== pB.id) {
         parent.set(pA.id, findRoot(pA.id));
         parent.set(pB.id, findRoot(pB.id));
@@ -763,10 +821,15 @@ export function buildPcbLayoutFromCircuit(
       const dy = pEnd.yMm - pStart.yMm;
       const dist = Math.hypot(dx, dy);
 
-      // Assign predominant horizontal routes to F.Cu (Top Red) and vertical/long routes to B.Cu (Bottom Blue) with via transition
-      const useTwoLayerVia = dist > 38 && netIdx % 2 === 1;
+      // SMD pads exist only on F.Cu. Use B.Cu only when both endpoints are
+      // plated through-hole pads; otherwise a direct bottom-layer route would
+      // visually touch a pad without making an electrical connection.
+      const bothThroughHole = pStart.drillMm > 0 && pEnd.drillMm > 0;
+      const useTwoLayerVia = bothThroughHole && dist > 38 && netIdx % 2 === 1;
       const primaryLayer: PcbCopperLayer =
-        Math.abs(dx) >= Math.abs(dy) ? 'F.Cu' : netIdx % 2 === 0 ? 'F.Cu' : 'B.Cu';
+        bothThroughHole && Math.abs(dx) < Math.abs(dy) && netIdx % 2 === 1
+          ? 'B.Cu'
+          : 'F.Cu';
 
       if (useTwoLayerVia) {
         const midX = Number(((pStart.xMm + pEnd.xMm) / 2).toFixed(2));
@@ -848,6 +911,7 @@ export function buildPcbLayoutFromCircuit(
     traces,
     vias,
     mountingHoles,
+    unmappedPins,
   });
 
   return {
@@ -859,7 +923,8 @@ export function buildPcbLayoutFromCircuit(
     mountingHoles,
     drc,
     filteredFluidCount,
-    usingSyntheticFallback: candidateComponents.length === 0,
+    usingSyntheticFallback: candidateComponents.length === 0 || validConnections.length === 0,
+    unmappedPins,
   };
 }
 
@@ -909,11 +974,145 @@ function buildChamferedSegmentPoints(
   }
 }
 
+function pointToSegmentDistanceMm(
+  point: { xMm: number; yMm: number },
+  start: { xMm: number; yMm: number },
+  end: { xMm: number; yMm: number }
+): number {
+  const dx = end.xMm - start.xMm;
+  const dy = end.yMm - start.yMm;
+  const lengthSq = dx * dx + dy * dy;
+  if (lengthSq <= 1e-12) return Math.hypot(point.xMm - start.xMm, point.yMm - start.yMm);
+  const t = Math.max(
+    0,
+    Math.min(1, ((point.xMm - start.xMm) * dx + (point.yMm - start.yMm) * dy) / lengthSq)
+  );
+  const closestX = start.xMm + t * dx;
+  const closestY = start.yMm + t * dy;
+  return Math.hypot(point.xMm - closestX, point.yMm - closestY);
+}
+
+function isPcbNetFullyRouted(
+  net: PcbLayoutResult['nets'][number],
+  layout: Omit<PcbLayoutResult, 'drc'>
+): boolean {
+  if (net.padIds.length < 2) return true;
+
+  const padsById = new Map<string, PcbPad>();
+  for (const footprint of layout.footprints) {
+    for (const pad of footprint.pads) padsById.set(pad.id, pad);
+  }
+  const pads = net.padIds.map((id) => padsById.get(id));
+  if (pads.some((pad) => !pad)) return false;
+
+  const traces = layout.traces.filter(
+    (trace) => trace.netName === net.netName && trace.points.length >= 2
+  );
+  if (traces.length === 0) return false;
+
+  const parent = new Map<string, string>();
+  const find = (id: string): string => {
+    const p = parent.get(id) ?? id;
+    if (p === id) return id;
+    const root = find(p);
+    parent.set(id, root);
+    return root;
+  };
+  const add = (id: string) => {
+    if (!parent.has(id)) parent.set(id, id);
+  };
+  const union = (a: string, b: string) => {
+    add(a);
+    add(b);
+    const rootA = find(a);
+    const rootB = find(b);
+    if (rootA !== rootB) parent.set(rootB, rootA);
+  };
+  const pointKey = (layer: PcbCopperLayer, point: { xMm: number; yMm: number }) =>
+    `${layer}:${point.xMm.toFixed(3)}:${point.yMm.toFixed(3)}`;
+
+  for (const trace of traces) {
+    for (let i = 1; i < trace.points.length; i++) {
+      union(
+        pointKey(trace.layer, trace.points[i - 1]),
+        pointKey(trace.layer, trace.points[i])
+      );
+    }
+  }
+
+  // A plated via connects the same copper coordinate on both board layers.
+  for (const via of layout.vias.filter((item) => item.netName === net.netName)) {
+    const topKey = pointKey('F.Cu', via);
+    const bottomKey = pointKey('B.Cu', via);
+    union(topKey, bottomKey);
+
+    // Imported tracks may pass through a via without listing it as a polyline
+    // vertex. Join only the via's own net and layer when the copper overlaps.
+    for (const trace of traces) {
+      for (let i = 1; i < trace.points.length; i++) {
+        if (
+          pointToSegmentDistanceMm(via, trace.points[i - 1], trace.points[i]) <=
+          via.outerDiaMm / 2 + trace.widthMm / 2 + 0.03
+        ) {
+          union(pointKey(trace.layer, trace.points[0]), pointKey(trace.layer, via));
+        }
+      }
+    }
+  }
+
+  const padRoots: string[] = [];
+  for (const pad of pads as PcbPad[]) {
+    const padNode = `PAD:${pad.id}`;
+    add(padNode);
+    const padRadius = Math.max(pad.widthMm, pad.heightMm) / 2;
+    let connected = false;
+
+    for (const trace of traces) {
+      // Surface-mount pads are copper-accessible only from the top layer.
+      if (pad.drillMm === 0 && trace.layer !== 'F.Cu') continue;
+      for (let i = 1; i < trace.points.length; i++) {
+        const distance = pointToSegmentDistanceMm(
+          pad,
+          trace.points[i - 1],
+          trace.points[i]
+        );
+        if (distance <= padRadius + trace.widthMm / 2 + 0.03) {
+          union(padNode, pointKey(trace.layer, trace.points[0]));
+          connected = true;
+          break;
+        }
+      }
+      // Plated through-hole pads can join copper on both board layers, so
+      // continue checking tracks after the first contact. SMD pads are
+      // restricted to F.Cu by the layer guard above.
+    }
+
+    if (!connected) return false;
+    padRoots.push(padNode);
+  }
+
+  const connectedRoot = find(padRoots[0]);
+  return padRoots.every((padNode) => find(padNode) === connectedRoot);
+}
+
 export function runPcbDrc(
   layout: Omit<PcbLayoutResult, 'drc'>
 ): PcbDrcReport {
   const violations: PcbDrcViolation[] = [];
   let totalTraceLengthMm = 0;
+
+  const footprintById = new Map(layout.footprints.map((fp) => [fp.compId, fp]));
+  for (const pin of layout.unmappedPins ?? []) {
+    const footprint = footprintById.get(pin.componentId);
+    violations.push({
+      id: `drc_unmapped_${pin.id}`,
+      severity: 'error',
+      ruleCode: 'UNMAPPED_PIN',
+      message: `Cannot map schematic port ${pin.componentName}.${pin.portLabel} to a physical PCB pad (connection ${pin.connectionId}).`,
+      xMm: footprint?.xMm ?? layout.config.widthMm / 2,
+      yMm: footprint?.yMm ?? layout.config.heightMm / 2,
+    });
+  }
 
   for (const trk of layout.traces) {
     for (let i = 0; i < trk.points.length - 1; i++) {
@@ -964,12 +1163,32 @@ export function runPcbDrc(
     }
   }
 
+  const totalNetCount = layout.nets.length;
+  // Connectivity is expensive (it builds a DSU over copper geometry), so
+  // evaluate it once per net and reuse the result for both metrics and DRC.
+  const routedStatusByNet = new Map(
+    layout.nets.map((net) => [net.netName, isPcbNetFullyRouted(net, layout)] as const)
+  );
+  const routedNetCount = [...routedStatusByNet.values()].filter(Boolean).length;
+
+  for (const net of layout.nets) {
+    if (routedStatusByNet.get(net.netName)) continue;
+    const firstPad = layout.footprints
+      .flatMap((fp) => fp.pads)
+      .find((pad) => net.padIds.includes(pad.id));
+    violations.push({
+      id: `drc_unrouted_${net.netName}`,
+      severity: 'error',
+      ruleCode: 'UNROUTED_NET',
+      message: `Net ${net.netName} is not electrically continuous across all ${net.padIds.length} assigned pads.`,
+      xMm: firstPad?.xMm ?? layout.config.widthMm / 2,
+      yMm: firstPad?.yMm ?? layout.config.heightMm / 2,
+    });
+  }
+
   const errorCount = violations.filter((v) => v.severity === 'error').length;
   const warningCount = violations.filter((v) => v.severity === 'warning').length;
-  const totalNetCount = layout.nets.length;
-  const routedNetCount = layout.nets.filter((n) =>
-    layout.traces.some((t) => t.netName === n.netName)
-  ).length;
+
   const routedCompletionPct =
     totalNetCount === 0 ? 100 : Number(((routedNetCount / totalNetCount) * 100).toFixed(1));
 
@@ -999,7 +1218,7 @@ function mmToGerberCoord(valMm: number): string {
 export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[] {
   const buildCopperGerber = (layer: PcbCopperLayer, ext: string, desc: string): GerberFileArtifact => {
     const lines: string[] = [
-      `G04 RoboSim Ultiboard RS-274X Gerber — ${desc}*`,
+      `G04 MechaSim Ultiboard RS-274X Gerber — ${desc}*`,
       `G04 Board: ${layout.config.boardName} (${layout.config.widthMm}x${layout.config.heightMm} mm)*`,
       `%FSLAX24Y24*%`,
       `%MOMM*%`,
@@ -1055,7 +1274,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
 
   // Top Silkscreen (.GTO)
   const silkLines: string[] = [
-    `G04 RoboSim Ultiboard RS-274X Gerber — Top Silkscreen (F.SilkS)*`,
+    `G04 MechaSim Ultiboard RS-274X Gerber — Top Silkscreen (F.SilkS)*`,
     `%FSLAX24Y24*%`,
     `%MOMM*%`,
     `%LPD*%`,
@@ -1078,7 +1297,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
 
   // Top Solder Mask (.GTS)
   const maskLines: string[] = [
-    `G04 RoboSim Ultiboard RS-274X Gerber — Top Solder Mask (F.Mask)*`,
+    `G04 MechaSim Ultiboard RS-274X Gerber — Top Solder Mask (F.Mask)*`,
     `%FSLAX24Y24*%`,
     `%MOMM*%`,
     `%LPD*%`,
@@ -1097,7 +1316,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   const wCoord = mmToGerberCoord(layout.config.widthMm);
   const hCoord = mmToGerberCoord(layout.config.heightMm);
   const outlineContent = [
-    `G04 RoboSim Ultiboard RS-274X Gerber — Board Outline (Edge.Cuts)*`,
+    `G04 MechaSim Ultiboard RS-274X Gerber — Board Outline (Edge.Cuts)*`,
     `%FSLAX24Y24*%`,
     `%MOMM*%`,
     `%LPD*%`,
@@ -1114,7 +1333,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   // Excellon NC Drill (.DRL)
   const drillLines: string[] = [
     `M48`,
-    `; RoboSim Ultiboard Excellon NC Drill File`,
+    `; MechaSim Ultiboard Excellon NC Drill File`,
     `METRIC,TZ`,
     `T01C0.850`,
     `T02C${layout.config.viaDrillMm.toFixed(3)}`,

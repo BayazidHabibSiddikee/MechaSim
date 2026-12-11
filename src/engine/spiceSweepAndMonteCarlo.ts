@@ -307,7 +307,7 @@ export function generateSpiceNetlist(
 ): string {
   const ext = extractAnalogParametersFromCircuit(components);
   const lines: string[] = [
-    `* RoboSim SPICE3f5 / RF Analog Deck — From Simulation to Creation`,
+    `* MechaSim SPICE3f5 / RF Analog Deck — From Simulation to Creation`,
     `* Topology: ${ext.stageTopologySummary}`,
     `.TEMP ${config.ambientTempC}`,
     `.OPTIONS ABSTOL=1e-12 RELTOL=1e-4 VNTOL=1e-6 GMIN=1e-12`,

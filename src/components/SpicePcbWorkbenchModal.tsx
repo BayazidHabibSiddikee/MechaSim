@@ -180,7 +180,7 @@ const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
   (via (at 76.54 41.0) (size 0.9) (drill 0.45) (layers "F.Cu" "B.Cu") (net 3))
 )`;
 
-const SAMPLE_SPICE_RF_AMP_DECK = `* RoboSim SPICE3f5 Common-Emitter RF / Analog Amplifier Deck
+const SAMPLE_SPICE_RF_AMP_DECK = `* MechaSim SPICE3f5 Common-Emitter RF / Analog Amplifier Deck
 V1 VCC 0 DC 12V
 R1 VCC N_COL 2.2k
 R2 VCC N_BASE 15k
@@ -282,7 +282,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   );
 
   const cleanInitialBoardName =
-    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB';
+    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Mechatronics_PCB';
 
   const [pcbConfig, setPcbConfig] = useState<PcbBoardConfig>(() => ({
     ...createDefaultPcbBoardConfig(cleanInitialBoardName),
@@ -364,7 +364,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const activeCircuitTitle = localCircuitOverride?.name || circuitName || 'Untitled Schematic';
 
   const cleanBoardName = useMemo(
-    () => activeCircuitTitle.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB',
+    () => activeCircuitTitle.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Mechatronics_PCB',
     [activeCircuitTitle]
   );
 

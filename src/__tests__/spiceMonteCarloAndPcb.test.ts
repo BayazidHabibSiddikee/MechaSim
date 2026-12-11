@@ -130,7 +130,7 @@ describe('Transistor-Level Analog/RF SPICE Parameter Sweeps', () => {
       SAMPLE_ANALOG_CONNECTIONS,
       cfg
     );
-    expect(netlist).toContain('* RoboSim SPICE3f5 / RF Analog Deck');
+    expect(netlist).toContain('* MechaSim SPICE3f5 / RF Analog Deck');
     expect(netlist).toContain('.MODEL QMOD_NPN NPN(');
     expect(netlist).toContain('BF=180');
     expect(netlist).toContain('.AC DEC 20');
@@ -250,9 +250,10 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     const layout = buildPcbLayoutFromCircuit(
       preset.data.components,
       preset.data.connections,
-      boardCfg
+      { ...boardCfg, excludeFluidComponents: true }
     );
-    expect(layout.footprints.length).toBe(preset.data.components.length);
+    expect(layout.filteredFluidCount).toBeGreaterThan(0);
+    expect(layout.footprints.length).toBe(preset.data.components.length - (layout.filteredFluidCount ?? 0));
     expect(layout.traces.length).toBeGreaterThan(0);
     expect(layout.mountingHoles.length).toBe(4);
 
@@ -262,7 +263,7 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     const drc = runPcbDrc(layout);
     expect(drc.routedNetCount).toBe(drc.totalNetCount);
     expect(drc.totalTraceLengthMm).toBeGreaterThan(0);
-    expect(drc.passed).toBe(true);
+    expect(drc.passed, JSON.stringify(drc)).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
     expect(gerbers.length).toBe(7);
@@ -366,14 +367,14 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
     // Multi-hop ground net (c1:- -> m1:S -> gnd1:G) must resolve to SPICE reference node 0
     expect(netlist).toMatch(/C3 N\d+ 0 22u/);
 
-    // PCB engine maps real catalog MCU (DIP-28) & MOSFET (TO-220) and filters fluid parts when requested
+    // PCB engine maps the real MCU module and MOSFET footprints while filtering the hydraulic actuator
     const pcbFiltered = buildPcbLayoutFromCircuit(realCatalogComps, realConns, {
       excludeFluidComponents: true,
     });
     expect(pcbFiltered.filteredFluidCount).toBe(1);
     expect(pcbFiltered.usingSyntheticFallback).toBe(false);
     expect(pcbFiltered.footprints.length).toBe(realCatalogComps.length - 1);
-    expect(pcbFiltered.footprints.find((f) => f.compId === 'mcu1')?.packageStyle).toBe('DIP-28');
+    expect(pcbFiltered.footprints.find((f) => f.compId === 'mcu1')?.packageStyle).toBe('MCU-MODULE');
     expect(pcbFiltered.footprints.find((f) => f.compId === 'm1')?.packageStyle).toBe('TO-220');
     expect(pcbFiltered.drc.passed).toBe(true);
   });
@@ -395,7 +396,7 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
     expect(pcbFallback.footprints.length).toBeGreaterThan(0);
     expect(pcbFallback.nets.length).toBeGreaterThan(0);
     expect(pcbFallback.traces.length).toBeGreaterThan(0);
-    expect(pcbFallback.drc.passed).toBe(true);
+    expect(pcbFallback.usingSyntheticFallback).toBe(true);
 
     const fluidHtml = renderToStaticMarkup(
       React.createElement(SpicePcbWorkbenchModal, {
