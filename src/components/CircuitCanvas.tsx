@@ -1749,9 +1749,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       onOpenInstrumentGraph
     ) {
       onOpenInstrumentGraph(comp.id);
-    } else if (isActuatable(comp.type)) {
-      onToggleActuation(comp.id);
     }
+    // Actuatable components are handled by the single-click path above.
   };
 
   const handlePortPointerDown = (e: React.PointerEvent, port: WorldPort) => {
@@ -3103,6 +3102,21 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 <g
                   transform={`rotate(${rot}, ${cx}, ${cy}) translate(${comp.x}, ${comp.y})`}
                   onPointerDown={(e) => handleComponentPointerDown(e, comp)}
+                  onClick={(e) => {
+                    if (activeTool !== 'select') return;
+                    if (isActuatable(comp.type)) {
+                      // A normal click is a physical press; a drag never emits click.
+                      e.stopPropagation();
+                      onToggleActuation(comp.id);
+                    } else if (
+                      (comp.type === 'text_label' || comp.type === 'sticky_note') &&
+                      onUpdateProperty
+                    ) {
+                      // Edit text boxes immediately; dragging still moves them.
+                      e.stopPropagation();
+                      startInlineTextEdit(comp.id, String(comp.properties.text ?? ''));
+                    }
+                  }}
                   onDoubleClick={(e) => handleComponentDoubleClick(e, comp)}
                   className={
                     activeTool === 'delete'
@@ -4508,7 +4522,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   onClick={() =>
                     startInlineTextEdit(selectedComp.id, String(selectedComp.properties.text ?? ''))
                   }
-                  title="Edit text inline (or double-click box)"
+                  title="Click text box to edit inline; drag to move"
                   className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 border border-[var(--fs-accent-border)] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Pencil className="w-3 h-3" />

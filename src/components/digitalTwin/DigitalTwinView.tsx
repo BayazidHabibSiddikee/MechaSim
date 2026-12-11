@@ -144,6 +144,13 @@ export function resolveDigitalTwinClickAction(params: {
   if (picked.cadId) {
     return { actuateCompId: null, selectCompId: null, selectCadId: picked.cadId };
   }
+  if (activeTool === 'select' && picked.compId) {
+    const comp = components.find((c) => c.id === picked.compId);
+    if (comp && isActuatable(comp.type)) {
+      // One click both selects and physically presses the component.
+      return { actuateCompId: comp.id, selectCompId: comp.id, selectCadId: null };
+    }
+  }
   return { actuateCompId: null, selectCompId: picked.compId, selectCadId: null };
 }
 
@@ -1655,23 +1662,11 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       requestRender();
     };
 
-    const onDblClick = (e: MouseEvent) => {
-      if (activeToolRef.current === 'toggle') return;
-      const picked = pickTarget(e);
-      if (!picked.compId) return;
-      const comp = componentsRef.current.find((c) => c.id === picked.compId);
-      if (comp && isActuatable(comp.type)) {
-        callbacksRef.current.onToggleActuation(picked.compId);
-        requestRender();
-      }
-    };
-
     renderer.domElement.addEventListener('pointerdown', onPointerDown, { capture: true });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('click', onClick);
-    renderer.domElement.addEventListener('dblclick', onDblClick);
 
     // Update all 3D mechanical assemblies, tracked world port anchors & hoses from SimulationSnapshot
     const updateSceneKinematics = (dt: number): boolean => {
@@ -2179,7 +2174,6 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('click', onClick);
-      renderer.domElement.removeEventListener('dblclick', onDblClick);
       clearAssembly();
       clearCadModels();
       collisionMarkerGeo.dispose();

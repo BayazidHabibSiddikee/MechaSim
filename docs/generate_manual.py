@@ -103,7 +103,7 @@ def build():
         ("1", "Getting Started & Workspace", [
             ("1.1 Installation & Running", "Clone https://github.com/Sword-Hall/MechaSim.git, run npm install, and start the dev server with npm run dev. Open http://127.0.0.1:3000 in your browser."),
             ("1.2 Canvas, Pan, Zoom & Grid", "Use the left Symbol Library Panel to drag-and-drop components onto the SVG canvas. Hold Space or middle-mouse to pan, scroll to zoom, and toggle snap-to-grid from the toolbar."),
-            ("1.3 Annotate Tool & Inline Text Boxes", "Press T (or select Text/Annotate in the left panel) to place multi-line text_label annotations. Double-click any text box to edit inline, or customize box style and alignment in PropertiesPanel."),
+            ("1.3 Annotate Tool & Inline Text Boxes", "Press T (or select Text/Annotate in the left panel) to place multi-line text_label annotations. Single-click a text box to edit inline; drag it to move it. Customize box style and alignment in PropertiesPanel."),
             ("1.4 Wire Layers & Routing", "Toggle wire layer visibility by domain (pneumatic, hydraulic, electrical, plc) to keep complex multi-domain schematics readable."),
         ]),
         ("2", "Pneumatic & Hydraulic Simulation", [
