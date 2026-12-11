@@ -84,7 +84,7 @@ export interface PcbUnmappedPin {
 export interface PcbDrcViolation {
   id: string;
   severity: 'error' | 'warning';
-  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'UNMAPPED_PIN' | 'DRILL_OVERLAP' | 'COPPER_CLEARANCE';
+  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'UNMAPPED_PIN' | 'DRILL_OVERLAP' | 'COPPER_CLEARANCE' | 'ANNULAR_RING';
   message: string;
   xMm: number;
   yMm: number;
@@ -1654,6 +1654,39 @@ export function runPcbDrc(
           message: `Drill for via ${via.id} overlaps mounting hole ${hole.id}.`,
           xMm: (hole.xMm + via.xMm) / 2,
           yMm: (hole.yMm + via.yMm) / 2,
+        });
+      }
+    }
+  }
+
+  // Conservative fabrication rule: minimum radial annular ring of 0.15 mm.
+  // This is a project default, not a claim that every board house uses the same limit.
+  const minAnnularRingMm = 0.15;
+  for (const via of layout.vias) {
+    const ring = (via.outerDiaMm - via.drillDiaMm) / 2;
+    if (ring + 1e-9 < minAnnularRingMm) {
+      violations.push({
+        id: `drc_annular_via_${via.id}`,
+        severity: 'error',
+        ruleCode: 'ANNULAR_RING',
+        message: `Via ${via.id} has ${ring.toFixed(3)} mm radial annular ring; minimum is ${minAnnularRingMm.toFixed(2)} mm.`,
+        xMm: via.xMm,
+        yMm: via.yMm,
+      });
+    }
+  }
+  for (const footprint of layout.footprints) {
+    for (const pad of footprint.pads) {
+      if (pad.drillMm <= 0) continue;
+      const ring = (Math.min(pad.widthMm, pad.heightMm) - pad.drillMm) / 2;
+      if (ring + 1e-9 < minAnnularRingMm) {
+        violations.push({
+          id: `drc_annular_pad_${pad.id}`,
+          severity: 'error',
+          ruleCode: 'ANNULAR_RING',
+          message: `Pad ${footprint.designator}:${pad.portLabel} has ${ring.toFixed(3)} mm minimum radial annular ring; minimum is ${minAnnularRingMm.toFixed(2)} mm.`,
+          xMm: pad.xMm,
+          yMm: pad.yMm,
         });
       }
     }
