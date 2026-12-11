@@ -172,6 +172,13 @@ describe('rotated PCB pad geometry', () => {
     expect(padToPadCopperDistance(a, b)).toBeCloseTo(0.5, 3);
   });
 
+  it('detects overlapping nested rectangular pads even when their edges do not intersect', () => {
+    const outer = { xMm: 10, yMm: 10, shape: 'rect' as const, widthMm: 8, heightMm: 6, rotationDeg: 30 };
+    const inner = { xMm: 10, yMm: 10, shape: 'rect' as const, widthMm: 2, heightMm: 1, rotationDeg: 30 };
+    expect(padToPadCopperDistance(outer, inner)).toBe(0);
+    expect(padToPadCopperDistance(inner, outer)).toBe(0);
+  });
+
   it('uses pad shape geometry instead of center-to-center bounding boxes', () => {
     const a = { xMm: 10, yMm: 10, shape: 'rect' as const, widthMm: 4, heightMm: 1, rotationDeg: 90 };
     const b = { xMm: 10, yMm: 12, shape: 'circle' as const, widthMm: 1, heightMm: 1 };
