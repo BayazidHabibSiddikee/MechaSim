@@ -472,7 +472,7 @@ D1 0 N001 D1N4148
   (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 30 40 90)
     (property "Reference" "R1")
     (property "Value" "4.7k")
-    (pad "1" smd roundrect (at -1.0 0) (size 1.0 1.2) (layers "F.Cu" "F.Mask") (net 1 "VCC"))
+    (pad "1" smd roundrect (at -1.0 0) (size 1.0 1.2) (solder_mask_margin 0.05) (layers "F.Cu" "F.Mask") (net 1 "VCC"))
     (pad "2" smd roundrect (at 1.0 0) (size 1.0 1.2) (layers "F.Cu" "F.Mask") (net 2 "GND"))
   )
   (footprint "LED_THT:LED_D5.0mm" (layer "F.Cu") (at 60 40 0)
@@ -497,6 +497,7 @@ D1 0 N001 D1N4148
     const r1Fp = nativeImp.layout.footprints.find((f) => f.designator === 'R1');
     expect(r1Fp?.pads.length).toBe(2);
     expect(r1Fp?.pads[0].drillMm).toBe(0);
+    expect(r1Fp?.pads[0].solderMaskMarginMm).toBe(0.05);
     expect(Math.abs((r1Fp?.pads[0].yMm ?? 0) - (r1Fp?.pads[1].yMm ?? 0))).toBeCloseTo(2.0, 1);
   });
 

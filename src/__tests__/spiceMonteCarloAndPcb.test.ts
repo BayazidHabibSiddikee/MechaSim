@@ -479,6 +479,11 @@ describe('PCB Gerber dynamic trace apertures', () => {
             id: 'fixture:oval', pinNumber: 3, portLabel: '3', netName: 'N3',
             xMm: 25, yMm: 15, shape: 'oval', widthMm: 2.2, heightMm: 1.1, drillMm: 0,
           },
+          {
+            id: 'fixture:npth', pinNumber: 4, portLabel: '4', netName: null,
+            xMm: 10, yMm: 10, shape: 'circle', widthMm: 1.4, heightMm: 1.4, drillMm: 0.7,
+            drillType: 'non-plated',
+          },
         ],
       }],
       nets: [
@@ -549,7 +554,11 @@ describe('PCB Gerber dynamic trace apertures', () => {
     }
     expect(parsedTools.get('01')).toBe(0.7);
     expect(parsedHits).toContainEqual({ tool: '01', x: 15, y: 15 });
+    expect(npth.content).toContain('T01C0.700');
+    expect(npth.content).toContain('X10.000Y10.000');
     expect(npth.content).not.toContain('X15.000Y15.000');
+    expect(topCopper.content).not.toContain('X100000Y100000D03*');
+    expect(topMask.content).not.toContain('X100000Y100000D03*');
     const dCodeDefinitions = [...topCopper.content.matchAll(/%ADD([0-9]+)/g)];
     expect(new Set(dCodeDefinitions.map((match) => match[1])).size).toBe(dCodeDefinitions.length);
     layout.vias = [{ id: 'duplicate-via', netName: 'N1', xMm: 15, yMm: 15, outerDiaMm: 0.9, drillDiaMm: 0.45 }];

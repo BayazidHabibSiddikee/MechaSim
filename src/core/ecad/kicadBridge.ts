@@ -1536,6 +1536,9 @@ export function importKiCadPcb(
     throw new Error('Invalid KiCad PCB file: missing top-level (kicad_pcb ...) S-expression.');
   }
 
+  const setupNode = findSExprChild(pcbRoot, 'setup');
+  const boardMaskMarginNode = setupNode ? findSExprChild(setupNode, 'pad_to_mask_clearance') : undefined;
+  const boardMaskMarginMm = boardMaskMarginNode && Number.isFinite(Number(boardMaskMarginNode[1])) ? Number(boardMaskMarginNode[1]) : 0;
   const titleBlock = findSExprChild(pcbRoot, 'title_block');
   const titleNode = titleBlock ? findSExprChild(titleBlock, 'title') : undefined;
   const boardTitle =
@@ -1736,6 +1739,10 @@ export function importKiCadPcb(
       const w = sizeNode ? Math.max(0.6, Number(sizeNode[1]) || 1.6) : 1.6;
       const h = sizeNode ? Math.max(0.6, Number(sizeNode[2]) || w) : w;
 
+      const maskMarginNode = findSExprChild(pNode, 'solder_mask_margin');
+      const maskMarginMm = maskMarginNode && Number.isFinite(Number(maskMarginNode[1]))
+        ? Number(maskMarginNode[1])
+        : boardMaskMarginMm;
       const drillNode = findSExprChild(pNode, 'drill');
       let drill = 0;
       if (padType !== 'smd' && !drillNode) fabricationBlockers.push('Missing drill definition for through-hole pad ' + ref + ':' + padNum + '.');
@@ -1777,6 +1784,7 @@ export function importKiCadPcb(
         heightMm: Number(h.toFixed(2)),
         drillMm: Number(drill.toFixed(3)),
         drillType: padType === 'np_thru_hole' ? 'non-plated' : 'plated',
+        solderMaskMarginMm: Number(maskMarginMm.toFixed(3)),
         rotationDeg: Number((((((pAt && pAt.length >= 4 ? Number(pAt[3]) || 0 : 0) - rotDeg) % 360) + 360) % 360).toFixed(2)),
       });
 
