@@ -4278,6 +4278,7 @@ const UltiboardPcbSvgCanvas: React.FC<{
   onHoverMm,
 }) => {
   const [draggingVertex, setDraggingVertex] = useState<{ traceId: string; index: number } | null>(null);
+  const [dragPreviewPoint, setDragPreviewPoint] = useState<{ xMm: number; yMm: number } | null>(null);
   const marginMm = 8;
   const W = layout.config.widthMm + marginMm * 2;
   const H = layout.config.heightMm + marginMm * 2;
@@ -4328,27 +4329,29 @@ const UltiboardPcbSvgCanvas: React.FC<{
       }}
       onMouseLeave={() => onHoverMm?.(null)}
       onPointerMove={(event) => {
-        if (!draggingVertex || !onMoveTraceVertex) return;
+        if (!draggingVertex) return;
         const matrix = event.currentTarget.getScreenCTM();
         if (!matrix) return;
         const svgPoint = event.currentTarget.createSVGPoint();
         svgPoint.x = event.clientX;
         svgPoint.y = event.clientY;
         const local = svgPoint.matrixTransform(matrix.inverse());
-        onMoveTraceVertex(draggingVertex.traceId, draggingVertex.index, {
-          xMm: local.x,
-          yMm: local.y,
-        });
+        setDragPreviewPoint({ xMm: local.x, yMm: local.y });
       }}
       onPointerUp={(event) => {
-        if (draggingVertex) {
-          setDraggingVertex(null);
-          if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-            event.currentTarget.releasePointerCapture(event.pointerId);
-          }
+        if (draggingVertex && dragPreviewPoint && onMoveTraceVertex) {
+          onMoveTraceVertex(draggingVertex.traceId, draggingVertex.index, dragPreviewPoint);
+        }
+        setDraggingVertex(null);
+        setDragPreviewPoint(null);
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
         }
       }}
-      onPointerCancel={() => setDraggingVertex(null)}
+      onPointerCancel={() => {
+        setDraggingVertex(null);
+        setDragPreviewPoint(null);
+      }}
     >
       {/* FR-4 Solder Mask Board Substrate */}
       <rect
@@ -4435,31 +4438,30 @@ const UltiboardPcbSvgCanvas: React.FC<{
 
       {/* Selected trace vertices are directly draggable. Endpoints snap to same-net pads and reroute. */}
       {selectedTraceId && layout.traces.filter((trace) => trace.id === selectedTraceId).map((trace) =>
-        trace.points.map((point, index) => (
-          <circle
-            key={`${trace.id}_vertex_${index}`}
-            data-testid={`pcb-trace-vertex-${index}`}
-            cx={point.xMm}
-            cy={point.yMm}
-            r={index === 0 || index === trace.points.length - 1 ? 1.0 : 0.78}
-            fill={index === 0 || index === trace.points.length - 1 ? '#f59e0b' : '#38bdf8'}
-            stroke="#f8fafc"
-            strokeWidth={0.18}
-            className="cursor-grab active:cursor-grabbing"
-            onPointerDown={(event) => {
-              event.stopPropagation();
-              event.preventDefault();
-              setDraggingVertex({ traceId: trace.id, index });
-              event.currentTarget.ownerSVGElement?.setPointerCapture(event.pointerId);
-            }}
-            onPointerUp={(event) => {
-              event.stopPropagation();
-              setDraggingVertex(null);
-              const svg = event.currentTarget.ownerSVGElement;
-              if (svg?.hasPointerCapture(event.pointerId)) svg.releasePointerCapture(event.pointerId);
-            }}
-          />
-        ))
+        trace.points.map((point, index) => {
+          const isDragging = draggingVertex?.traceId === trace.id && draggingVertex.index === index;
+          const visualPoint = isDragging && dragPreviewPoint ? dragPreviewPoint : point;
+          return (
+            <circle
+              key={`${trace.id}_vertex_${index}`}
+              data-testid={`pcb-trace-vertex-${index}`}
+              cx={visualPoint.xMm}
+              cy={visualPoint.yMm}
+              r={index === 0 || index === trace.points.length - 1 ? 1.0 : 0.78}
+              fill={index === 0 || index === trace.points.length - 1 ? '#f59e0b' : '#38bdf8'}
+              stroke="#f8fafc"
+              strokeWidth={0.18}
+              className="cursor-grab active:cursor-grabbing"
+              onPointerDown={(event) => {
+                event.stopPropagation();
+                event.preventDefault();
+                setDraggingVertex({ traceId: trace.id, index });
+                setDragPreviewPoint(point);
+                event.currentTarget.ownerSVGElement?.setPointerCapture(event.pointerId);
+              }}
+            />
+          );
+        })
       )}
 
       {/* Plated Inter-Layer Vias */}
