@@ -266,27 +266,37 @@ function pcbFailedRouteDiagnostics(
       const layers = start!.drillMm > 0 && end.drillMm > 0 ? ['F.Cu', 'B.Cu'] as const : ['F.Cu'] as const;
       return {
         from: start!.id, to: end.id,
-        layers: layers.map((layer) => ({
-          layer,
-          routeExists: findObstacleAwarePcbRoute({
-            widthMm: layout.config.widthMm,
-            heightMm: layout.config.heightMm,
-            gridPitchMm: layout.config.gridPitchMm,
-            clearanceMm: layout.config.clearanceMinMm,
-            traceWidthMm: traceWidth,
-            routingAngleMode: layout.config.routingAngleMode,
+        layers: layers.map((layer) => {
+          const allPads = layout.footprints.flatMap((fp) => fp.pads);
+          const keepouts = layout.mountingHoles.map((hole) => ({
+            xMm: hole.xMm, yMm: hole.yMm, radiusMm: hole.annularDiaMm / 2,
+          }));
+          const attempt = (pads: typeof allPads, traces: typeof layout.traces, routeKeepouts: typeof keepouts) =>
+            findObstacleAwarePcbRoute({
+              widthMm: layout.config.widthMm,
+              heightMm: layout.config.heightMm,
+              gridPitchMm: layout.config.gridPitchMm,
+              clearanceMm: layout.config.clearanceMinMm,
+              traceWidthMm: traceWidth,
+              routingAngleMode: layout.config.routingAngleMode,
+              layer,
+              netName,
+              start: start!,
+              end,
+              pads,
+              traces,
+              vias: layout.vias,
+              keepouts: routeKeepouts,
+            }) !== null;
+          return {
             layer,
-            netName,
-            start: start!,
-            end,
-            pads: layout.footprints.flatMap((fp) => fp.pads),
-            traces: layout.traces,
-            vias: layout.vias,
-            keepouts: layout.mountingHoles.map((hole) => ({
-              xMm: hole.xMm, yMm: hole.yMm, radiusMm: hole.annularDiaMm / 2,
-            })),
-          }) !== null,
-        })),
+            routeExists: attempt(allPads, layout.traces, keepouts),
+            withoutTracks: attempt(allPads, [], keepouts),
+            withoutForeignPads: attempt(allPads.filter((pad) => pad.netName === netName), layout.traces, keepouts),
+            withoutKeepouts: attempt(allPads, layout.traces, []),
+            withoutAllObstacles: attempt(allPads.filter((pad) => pad.netName === netName), [], []),
+          };
+        }),
       };
     });
     return {
@@ -623,7 +633,10 @@ describe('PCB Gerber dynamic trace apertures', () => {
       powerTraceWidthMm: 0.93,
     });
     const report = runPcbDrc(layout);
-    expect(report.passed, JSON.stringify(report.violations)).toBe(true);
+    expect(report.passed, JSON.stringify({
+      violations: report.violations,
+      failedRoutes: pcbFailedRouteDiagnostics(layout, report.violations),
+    })).toBe(true);
     const gerber = exportGerberBundle(layout).find((file) => file.filename.endsWith('.GTL'))!;
     const definitions = [...gerber.content.matchAll(/%ADD(\d+)C,([0-9.]+)\*%/g)];
     const apertureByWidth = new Map(definitions.map((match) => [match[2], match[1]]));
