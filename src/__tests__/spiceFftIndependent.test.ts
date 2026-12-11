@@ -122,6 +122,13 @@ describe('SPICE FFT independent numerical references', () => {
   });
 
 
+  it('preserves a valid in-band tone during anti-aliased downsampling', () => {
+    const { time, values } = samples((t) => 1.25 * Math.sin(2 * Math.PI * 40 * t), 4097);
+    const result = computeSpiceTraceFft(time, 's', trace(values), { maxSamples: 128, windowType: 'hann' });
+    expect(result).not.toBeNull();
+    expect(result!.fundamentalHz).toBeCloseTo(40, 1);
+    expect(result!.fundamentalPeakMag).toBeCloseTo(1.25, 1);
+  });
   it('keeps H1 as the fundamental when H3 has the largest amplitude', () => {
     const { time, values } = samples((t) => Math.sin(2 * Math.PI * 50 * t) + 3 * Math.sin(2 * Math.PI * 150 * t));
     const result = computeSpiceTraceFft(time, 's', trace(values), { windowType: 'hann' });
