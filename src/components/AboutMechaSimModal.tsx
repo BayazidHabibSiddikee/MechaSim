@@ -87,7 +87,7 @@ export const AboutMechaSimModal: React.FC<AboutMechaSimModalProps> = ({ open, on
               <h2 id="about-mechasim-title" className="text-base font-bold tracking-tight">
                 MechaSim
               </h2>
-              <p className="text-xs text-[var(--fs-text-3)]">Simulation to Creation</p>
+              <p className="text-xs text-[var(--fs-text-3)]">- Simulation to Creation</p>
             </div>
           </div>
           <button
