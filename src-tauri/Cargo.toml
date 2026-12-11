@@ -1,0 +1,14 @@
+[package]
+name = "mechasim"
+version = "1.0.0"
+description = "MechaSim engineering simulation workspace"
+authors = ["MechaSim contributors"]
+edition = "2021"
+rust-version = "1.77"
+build = "build.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

@@ -401,10 +401,13 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     [activeCircuitTitle, components, connections]
   );
 
-  const gerberFiles: GerberFileArtifact[] = useMemo(
-    () => exportGerberBundle(pcbLayout),
-    [pcbLayout]
-  );
+  const gerberFiles: GerberFileArtifact[] = useMemo(() => {
+    try {
+      return exportGerberBundle(pcbLayout);
+    } catch {
+      return [];
+    }
+  }, [pcbLayout]);
 
   // Only compute 2 MHz RK4 inverter simulation when inverter tab is active
   const invResult: InverterSimResult | null = useMemo(() => {

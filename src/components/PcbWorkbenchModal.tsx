@@ -441,10 +441,13 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     };
   }, [entryMode, associatedNetlist, activeLayout]);
 
-  const gerberFiles: GerberFileArtifact[] = useMemo(
-    () => exportGerberBundle(activeLayout),
-    [activeLayout]
-  );
+  const gerberFiles: GerberFileArtifact[] = useMemo(() => {
+    try {
+      return exportGerberBundle(activeLayout);
+    } catch {
+      return [];
+    }
+  }, [activeLayout]);
   const activeGerber =
     gerberFiles[Math.min(selectedGerberIdx, gerberFiles.length - 1)] ?? gerberFiles[0];
 
@@ -452,6 +455,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     () => [...activeLayout.drc.violations, ...connectivityCheck.issues],
     [activeLayout.drc.violations, connectivityCheck.issues]
   );
+
+  const netlistWarnings = useMemo(() => {
+    if (entryMode !== 'create') return [];
+    return extractUnifiedEcadGraph({
+      name: circuitName,
+      components,
+      connections,
+    }).warnings;
+  }, [entryMode, circuitName, components, connections]);
 
   const canExportManufacturing =
     entryMode === 'create' &&
@@ -1015,6 +1027,22 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {netlistWarnings.length > 0 && (
+                <div
+                  data-testid="pcb-netlist-warnings"
+                  className="space-y-1 rounded border border-amber-800/70 bg-amber-950/30 px-2.5 py-2 text-[10.5px] text-amber-200"
+                >
+                  <div className="font-semibold text-amber-300">
+                    Netlist Diagnostics ({netlistWarnings.length} Warning{netlistWarnings.length === 1 ? '' : 's'})
+                  </div>
+                  <ul className="list-disc pl-4 space-y-0.5">
+                    {netlistWarnings.map((w, idx) => (
+                      <li key={`${idx}_${w}`}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <div className="font-semibold text-[var(--fs-text-1)]">7. Export Fabrication</div>
