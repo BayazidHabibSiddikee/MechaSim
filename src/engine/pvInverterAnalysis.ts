@@ -1716,7 +1716,15 @@ export function analyzeSignalSpectrum(
 ): { harmonics: HarmonicSpectrumPoint[]; peaks: ClassifiedSpectralPeak[] } {
   const n = samples.length;
   if (n < 4 || !(sampleRateHz > 0) || !(fundamentalHz > 0)) return { harmonics: [], peaks: [] };
-  const windowed = applyFftWindow(samples, windowFunction);
+  // Harmonic analysis is an AC measurement. Remove the record mean before
+  // applying the window; otherwise the window's own spectrum leaks DC into
+  // low-frequency bins and inflates H1/THD on offset waveforms.
+  let dcMean = 0;
+  for (let i = 0; i < n; i++) dcMean += samples[i];
+  dcMean /= n;
+  const acSamples = new Float64Array(n);
+  for (let i = 0; i < n; i++) acSamples[i] = samples[i] - dcMean;
+  const windowed = applyFftWindow(acSamples, windowFunction);
   const dft = exactDftReal(windowed.windowed);
   const nyquistBin = Math.floor(n / 2);
   const binHz = sampleRateHz / n;
