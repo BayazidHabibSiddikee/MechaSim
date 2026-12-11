@@ -31,6 +31,18 @@ function makeComp(
 }
 
 describe('3D Digital Twin Actuate Mode Behavior', () => {
+  it('treats a toggle-tool click as the complete actuation gesture', () => {
+    const valve = makeComp('v1', 'valve_4_2');
+    const outcome = resolveDigitalTwinClickAction({
+      activeTool: 'toggle',
+      picked: { compId: valve.id, cadId: null },
+      components: [valve],
+    });
+
+    expect(outcome.actuateCompId).toBe('v1');
+    expect(outcome.selectCompId).toBeUndefined();
+  });
+
   it('actuates valves and switches without selecting components or CAD models when activeTool is toggle', () => {
     const valve = makeComp('v1', 'valve_4_2');
     const sw = makeComp('sw1', 'switch_toggle');
