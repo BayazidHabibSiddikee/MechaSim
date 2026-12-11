@@ -302,7 +302,9 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   while (heap.size && visited < total) {
     const current = heap.pop()!;
     const index = toIndex(current.x, current.y);
-    if (closed[index]) continue;
+    // Ignore superseded heap entries; without this guard an older, more
+    // expensive path can close a cell before its improved entry is popped.
+    if (closed[index] || current.g > best[index] + 1e-9) continue;
     closed[index] = 1; visited++;
     if (endMask[index] === 1) {
       const cells: Point[] = [];
