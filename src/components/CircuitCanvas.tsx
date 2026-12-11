@@ -2520,8 +2520,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               isFault || (isHovered && !wireSession && (visual.telemetryText || heatConn?.badgeText))
                 ? geometricMidpoint
                 : null;
+            const isElectricalFlow = visual.category.startsWith('electrical_');
             const flowMarkers =
-              simRunning && visual.shouldAnimateFlow
+              simRunning && visual.shouldAnimateFlow && !isElectricalFlow
                 ? computePolylineFlowMarkers(conn.points, 4)
                 : [];
 
@@ -2699,7 +2700,26 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     pointerEvents="none"
                   />
                 )}
-                {simRunning && visual.shouldAnimateFlow && (
+                {simRunning && visual.shouldAnimateFlow && isElectricalFlow && (
+                  <g
+                    data-testid={`wire-electron-dot-${conn.id}`}
+                    pointerEvents="none"
+                  >
+                    <circle r={5.2} fill={visual.pulseStroke} opacity={0.42} />
+                    <circle
+                      r={2.8}
+                      fill="#FFFFFF"
+                      stroke={visual.baseStroke}
+                      strokeWidth={1.15}
+                    />
+                    <animateMotion
+                      dur={`${(visual.flowDurationSec * 1.15).toFixed(2)}s`}
+                      repeatCount="indefinite"
+                      path={d}
+                    />
+                  </g>
+                )}
+                {simRunning && visual.shouldAnimateFlow && !isElectricalFlow && (
                   <>
                     <path
                       d={d}
