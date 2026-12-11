@@ -965,6 +965,9 @@ export function buildPcbLayoutFromCircuit(
     const planned: PlannedPcbRoute[] = [];
     let traceId = 1;
     let ripUpBudget = allowRipUp ? 6 : 0;
+    // At most one two-track recovery attempt per full route pass. This keeps
+    // bounded rip-up from multiplying A* work for every unroutable branch.
+    let pairRipUpBudget = allowRipUp ? 1 : 0;
     for (const request of requests) {
       const route = findBestRoute(request, planned.map((item) => item.trace));
       if (route) {
@@ -1022,7 +1025,8 @@ export function buildPcbLayoutFromCircuit(
       // blocker is not enough, temporarily remove two recent tracks, route the
       // constrained net, then restore both blockers in both possible orders.
       // This is a deterministic congestion recovery step, not full shove routing.
-      if (!swapped && allowRipUp) {
+      if (!swapped && pairRipUpBudget > 0) {
+        pairRipUpBudget--;
         const recent = [...planned].reverse().slice(0, 6);
         let pairTried = false;
         for (let first = 0; first < recent.length && !pairTried; first++) {
