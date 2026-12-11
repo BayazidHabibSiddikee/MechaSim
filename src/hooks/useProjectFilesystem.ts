@@ -35,6 +35,7 @@ import {
 import { FluidSimProject, FsNode } from '../core/filesystem/types';
 import { PLCProgram } from '../plc/types';
 import { PNEUMATIC_CONTROL_PRESET_IDS } from '../presets/circuits';
+import { PcbDocument } from '../core/ecad/pcbDocument';
 
 const PNEU_LABS_AUTO_OPEN_KEY = 'fluidsim_opened_pneu_control_labs_v2';
 
@@ -925,8 +926,17 @@ export function useProjectFilesystem({
     callbacksRef.current.onStatus('Cleared recent circuits list');
   }, []);
 
+  const savePcbDocument = useCallback((sourceCircuitId: string, document: PcbDocument) => {
+    setProject((prev) => ({
+      ...prev,
+      pcbDocuments: { ...prev.pcbDocuments, [sourceCircuitId]: document },
+      updatedAt: new Date().toISOString(),
+    }));
+  }, []);
+
   return {
     project,
+    savePcbDocument,
     cadModels,
     dirtyTabIds,
     dirtyPlcTabIds,
