@@ -910,7 +910,14 @@ export function buildPcbLayoutFromCircuit(
         const length = (points: Array<{ xMm: number; yMm: number }>) =>
           points.slice(1).reduce((sum, point, index) =>
             sum + Math.hypot(point.xMm - points[index].xMm, point.yMm - points[index].yMm), 0);
-        return length(a.points) - length(b.points);
+        // Do not greedily put every through-hole net on F.Cu just because its
+        // first route is a few millimetres shorter. Both surfaces have finite
+        // routing capacity; spread tracks before the board becomes fragmented.
+        const layerLoad = (layer: PcbCopperLayer) =>
+          existing.filter((trace) => trace.layer === layer).length;
+        const congestionCost = (candidate: { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> }) =>
+          length(candidate.points) + layerLoad(candidate.layer) * 12;
+        return congestionCost(a) - congestionCost(b);
       });
     return candidates[0] ?? null;
   };
@@ -919,7 +926,7 @@ export function buildPcbLayoutFromCircuit(
   const routeWithOrder = (requests: typeof routeRequests, allowRipUp: boolean): PcbTraceSegment[] => {
     const planned: PlannedPcbRoute[] = [];
     let traceId = 1;
-    let ripUpBudget = allowRipUp ? 2 : 0;
+    let ripUpBudget = allowRipUp ? Math.min(16, Math.max(4, planned.length * 2 + 2)) : 0;
     for (const request of requests) {
       const route = findBestRoute(request, planned.map((item) => item.trace));
       if (route) {
@@ -940,7 +947,7 @@ export function buildPcbLayoutFromCircuit(
       // route the blocked connection, then route the displaced connection around
       // the new copper. Commit the swap only when both routes remain legal.
       let swapped = false;
-      for (const blocker of ripUpBudget > 0 ? [...planned].reverse().slice(0, 2) : []) {
+      for (const blocker of ripUpBudget > 0 ? [...planned].reverse().slice(0, 8) : []) {
         if (blocker.request.net.netName === request.net.netName) continue;
         ripUpBudget--;
         const withoutBlocker = planned.filter((item) => item.trace.id !== blocker.trace.id);
