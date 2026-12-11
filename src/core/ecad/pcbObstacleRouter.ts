@@ -192,15 +192,24 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
     }
     return true;
   };
-  // Do not select merely the first free grid cell around a pad: it may be
-  // visible as an empty cell but its straight pad lead can cross a neighbor.
-  // Search for a free cell whose complete lead segment is obstacle-clear.
+  // A crowded fine-pitch connector may have no clear lead among the first
+  // few grid rings. Search radial escape corridors out to 16 mm rather than
+  // rejecting a valid board merely because the nearest free cell is trapped.
+  // Each candidate still requires a fully clear straight pad-entry/exit lead.
+  const escapeDirections = Array.from({ length: 32 }, (_, index) => {
+    const angle = (index / 32) * Math.PI * 2;
+    return [Math.cos(angle), Math.sin(angle)] as const;
+  });
   const findFree = (cx: number, cy: number, origin: Point): [number, number] | null => {
-    for (let radius = 0; radius <= 24; radius++) {
-      for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
-        const x = cx + dx, y = cy + dy;
-        if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
+    const tried = new Set<number>();
+    for (let radius = 1; radius <= 64; radius++) {
+      for (const [dx, dy] of escapeDirections) {
+        const x = cx + Math.round(dx * radius), y = cy + Math.round(dy * radius);
+        if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+        const index = toIndex(x, y);
+        if (tried.has(index)) continue;
+        tried.add(index);
+        if (isBlockedCell(x, y)) continue;
         if (leadIsClear(origin, toPoint(x, y))) return [x, y];
       }
     }
