@@ -254,7 +254,7 @@ function pcbFailedRouteDiagnostics(
     .map((net) => net.netName);
   const padById = new Map(layout.footprints.flatMap((fp) => fp.pads).map((pad) => [pad.id, {
     id: pad.id, xMm: pad.xMm, yMm: pad.yMm, drillMm: pad.drillMm,
-    widthMm: pad.widthMm, heightMm: pad.heightMm, shape: pad.shape,
+    widthMm: pad.widthMm, heightMm: pad.heightMm, shape: pad.shape, netName: pad.netName,
     designator: layout.footprints.find((fp) => fp.pads.some((item) => item.id === pad.id))?.designator,
   }]));
   return failedNames.map((netName) => {
