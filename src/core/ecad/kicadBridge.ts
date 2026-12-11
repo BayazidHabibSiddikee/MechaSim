@@ -1722,6 +1722,10 @@ export function importKiCadPcb(
       }
 
       const padId = `${compId}:pad_${pIdx + 1}`;
+      const localPadRotation = pAt && pAt.length >= 4 && Number.isFinite(Number(pAt[3]))
+        ? Number(pAt[3])
+        : 0;
+      const padRotationDeg = Number((((localPadRotation - rotDeg) % 360 + 360) % 360).toFixed(2));
       const shape: PcbPad['shape'] =
         padShapeRaw === 'rect' || padShapeRaw === 'roundrect'
           ? 'rect'
@@ -1740,6 +1744,7 @@ export function importKiCadPcb(
         widthMm: Number(w.toFixed(2)),
         heightMm: Number(h.toFixed(2)),
         drillMm: Number(drill.toFixed(2)),
+        rotationDeg: padRotationDeg,
       });
 
       if (netName) {
