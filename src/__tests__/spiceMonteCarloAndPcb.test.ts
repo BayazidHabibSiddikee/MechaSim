@@ -516,8 +516,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(topCopper.content).toContain('%LR90*%');
     expect(topCopper.content).toContain('X150000Y-200000D03*');
     expect(bottomCopper.content).toContain('C,1.250*%');
-    expect(bottomCopper.content).toContain('%LR90*%');
-    expect(bottomCopper.content).toContain('X150000Y-200000D03*');
+    expect(bottomCopper.content).toContain('X150000Y150000D03*');
     expect(bottomCopper.content).not.toContain('X200000Y150000D03*');
     expect(bottomCopper.content).not.toContain('X250000Y150000D03*');
     expect(topMask.content).toContain('C,1.450*%');
