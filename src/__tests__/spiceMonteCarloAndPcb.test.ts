@@ -268,7 +268,7 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(drc.passed, JSON.stringify(drc)).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
-    expect(gerbers.length).toBe(7);
+    expect(gerbers.length).toBe(8);
 
     const gtl = gerbers.find((g) => g.filename.endsWith('.GTL'));
     const gbl = gerbers.find((g) => g.filename.endsWith('.GBL'));
@@ -509,6 +509,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
     const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
     const bottomCopper = files.find((file) => file.filename.endsWith('.GBL'))!;
     const topMask = files.find((file) => file.filename.endsWith('.GTS'))!;
+    const bottomMask = files.find((file) => file.filename.endsWith('.GBS'))!;
     expect(topCopper.content).toContain('C,1.250*%');
     expect(topCopper.content).toContain('R,1.400X1.800*%');
     expect(topCopper.content).toContain('O,2.200X1.100*%');
@@ -524,6 +525,11 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(topMask.content).toContain('O,2.400X1.300*%');
     expect(topMask.content).toContain('%LR90*%');
     expect(topMask.content).toContain('X150000Y-200000D03*');
+    expect(bottomMask.content).toContain('C,1.450*%');
+    expect(bottomMask.content).not.toContain('R,1.600X2.000*%');
+    expect(bottomMask.content).not.toContain('O,2.400X1.300*%');
+    expect((bottomMask.content.match(/D03\\*/g) ?? []).length).toBe(1);
+    expect(bottomMask.content).toContain('X150000Y150000D03*');
   });
 
   it('declares and selects an aperture for every unique generated trace width', () => {
