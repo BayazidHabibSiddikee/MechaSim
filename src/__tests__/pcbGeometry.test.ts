@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pointToPadCopperDistance, segmentToPadCopperDistance, padToPadCopperDistance } from '../core/ecad/pcbGeometry';
+import { pointToPadCopperDistance, segmentToPadCopperDistance, padToPadCopperDistance, padCopperBoundarySamples } from '../core/ecad/pcbGeometry';
 import { importKiCadPcb } from '../core/ecad/kicadBridge';
 import { exportGerberBundle } from '../engine/ultiboardPcbEngine';
 
@@ -120,6 +120,15 @@ describe('rotated PCB pad geometry', () => {
     expect(pth.content).toContain('C0.800');
     expect(npth.content).toContain('C3.200');
     expect(npth.content).toContain('X20.000Y18.000');
+  });
+
+  it('samples the true obround boundary for custom-outline DRC', () => {
+    const obround = { xMm: 0, yMm: 0, shape: 'oval' as const, widthMm: 4, heightMm: 2 };
+    const boundary = padCopperBoundarySamples(obround);
+    expect(boundary).toHaveLength(96);
+    expect(Math.max(...boundary.map((point) => point.xMm))).toBeCloseTo(2, 5);
+    expect(Math.max(...boundary.map((point) => point.yMm))).toBeCloseTo(1, 5);
+    expect(boundary.some((point) => Math.abs(point.xMm - 1) < 1e-6 && Math.abs(point.yMm - 1) < 1e-6)).toBe(true);
   });
 
   it('models KiCad oval pads as obround capsules rather than ellipses', () => {
