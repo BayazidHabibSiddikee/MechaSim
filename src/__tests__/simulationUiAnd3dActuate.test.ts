@@ -290,8 +290,25 @@ describe('Simulation Running Explanation Suppression', () => {
         selectedConnId: null,
         activeTool: 'select',
         activeSymbolId: null,
-        simSnapshot: null,
+        simSnapshot: {
+          time: 0.1,
+          componentStates: {},
+          connectionStates: Object.fromEntries(
+            preset!.data.connections.map((connection) => [
+              connection.id,
+              {
+                pressureBar: 0,
+                currentA: 0.25,
+                voltage: 24,
+                energized: true,
+                flowing: true,
+                domain: 'electrical',
+              },
+            ])
+          ),
+        } as any,
         simRunning: true,
+        simMode: 'electrical',
         zoom: 1,
         pan: { x: 0, y: 0 },
         svgRef,
