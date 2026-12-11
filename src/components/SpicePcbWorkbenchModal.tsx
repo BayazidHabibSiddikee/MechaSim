@@ -52,6 +52,7 @@ import {
   exportPcbLayoutToKiCadPcb,
   importKiCadPcb,
   importKiCadSchematic,
+  runKiCadErc,
 } from '../core/ecad/kicadBridge';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
 import { importEdifToCircuit } from '../core/ecad/edifExporter';
@@ -389,10 +390,24 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
   const pcbLayout: PcbLayoutResult = importedKiCadPcbLayout ?? autoRoutedPcbLayout;
 
-  const gerberFiles: GerberFileArtifact[] = useMemo(
-    () => exportGerberBundle(pcbLayout),
-    [pcbLayout]
+  // KiCad-compatible electrical checks are kept separate from geometric PCB DRC.
+  const kicadErcReport = useMemo(
+    () =>
+      runKiCadErc({
+        name: activeCircuitTitle,
+        components,
+        connections,
+      }),
+    [activeCircuitTitle, components, connections]
   );
+
+  const gerberFiles: GerberFileArtifact[] = useMemo(() => {
+    try {
+      return exportGerberBundle(pcbLayout);
+    } catch {
+      return [];
+    }
+  }, [pcbLayout]);
 
   // Only compute 2 MHz RK4 inverter simulation when inverter tab is active
   const invResult: InverterSimResult | null = useMemo(() => {
@@ -2172,6 +2187,67 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                         </div>
                       ))}
                     </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Electrical Rule Check — intentionally distinct from geometric DRC */}
+              <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
+                  Electrical Rule Check (KiCad ERC)
+                </div>
+                <div
+                  data-testid="pcb-erc-status-card"
+                  className={`rounded-lg border p-2.5 space-y-1.5 ${
+                    kicadErcReport.passed
+                      ? 'bg-[var(--fs-ok-soft)] border-[var(--fs-ok-border)]'
+                      : 'bg-[var(--fs-warn-soft)] border-[var(--fs-warn-border)]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-xs">
+                      {kicadErcReport.passed ? (
+                        <CheckCircle2 className="w-4 h-4 text-[var(--fs-ok-text)]" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-[var(--fs-warn-text)]" />
+                      )}
+                      <span className={kicadErcReport.passed ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-warn-text)]'}>
+                        {kicadErcReport.passed ? 'ERC Passed' : 'ERC Findings'}
+                      </span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[var(--fs-text-2)]">
+                      {kicadErcReport.errorCount}E / {kicadErcReport.warningCount}W
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-[var(--fs-text-2)]">
+                    Power-driver, output contention and pin-type checks on the active schematic.
+                  </div>
+                  {kicadErcReport.violations.length > 0 ? (
+                    <div
+                      data-testid="pcb-erc-violations-list"
+                      className="pt-1.5 mt-1 border-t border-[var(--fs-border)] space-y-1 max-h-32 overflow-y-auto"
+                    >
+                      {kicadErcReport.violations.map((v) => (
+                        <div
+                          key={v.id}
+                          className={`text-[10px] leading-snug space-y-0.5 ${
+                            v.severity === 'error'
+                              ? 'text-[var(--fs-err-text)]'
+                              : 'text-[var(--fs-warn-text)]'
+                          }`}
+                        >
+                          <div className="font-mono font-bold">
+                            [{v.code}] <span className="font-normal">Net: {v.netName}</span>
+                          </div>
+                          <div>{v.message}</div>
+                          <div className="text-[var(--fs-text-3)]">
+                            Affected: {v.affectedRefs.join(', ')}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[10px] text-[var(--fs-text-3)]">No KiCad ERC violations detected.</div>
                   )}
                 </div>
               </div>

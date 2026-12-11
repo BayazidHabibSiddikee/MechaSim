@@ -184,7 +184,15 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
       ...createDefaultPcbBoardConfig(),
       boardName: cleanBoardName,
     });
-    const exported = exportPcbLayoutToKiCadPcb(layout);
+    let exported: { filename: string; content: string };
+    try {
+      exported = exportPcbLayoutToKiCadPcb(layout);
+    } catch (err) {
+      exported = {
+        filename: `${cleanBoardName}.kicad_pcb`,
+        content: `; Export blocked: ${err instanceof Error ? err.message : 'Invalid or synthetic PCB layout'}`,
+      };
+    }
     return {
       ...exported,
       footprintCount: layout.footprints.length,

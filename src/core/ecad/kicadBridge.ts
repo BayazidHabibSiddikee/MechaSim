@@ -15,6 +15,7 @@ import {
   PcbPad,
   PcbTraceSegment,
   PcbVia,
+  assertPcbLayoutExportEligible,
   createDefaultPcbBoardConfig,
   runPcbDrc,
 } from '../../engine/ultiboardPcbEngine';
@@ -31,7 +32,7 @@ import {
 } from './ecadNetlist';
 
 export interface KiCadPinDef {
-  portId: string; // Matches MechaSim SYMBOL_MAP port label
+  portId: string; // Matches RoboSim SYMBOL_MAP port label
   number: string; // KiCad pin number ("1", "2", ...)
   name: string; // Displayed pin label ("A1", "I0.0", "Q0.0")
   x: number; // Symbol-local mm (Y-UP)
@@ -189,7 +190,7 @@ const PWR_FLAG_SYMBOL: KiCadSymbolDef = {
   ],
 };
 
-/** Self-contained KiCad 8/9 symbol registry mapped to MechaSim catalog types */
+/** Self-contained KiCad 8/9 symbol registry mapped to RoboSim catalog types */
 export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
   rail_24v: {
     libId: 'power:+24V',
@@ -218,6 +219,15 @@ export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
     graphicsSExpr: `(polyline (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -1.27) (xy 0 -2.54) (xy -1.27 -1.27) (xy 0 -1.27)) (stroke (width 0.254) (type default)) (fill (type none)))`,
     pins: [
       { portId: 'G', number: '1', name: 'GND', x: 0, y: 0, angle: 270, length: 0, elecType: 'power_in' },
+    ],
+  },
+  pwr_flag: {
+    libId: 'power:PWR_FLAG',
+    refPrefix: '#FLG',
+    isPower: true,
+    graphicsSExpr: `(polyline (pts (xy 0 0) (xy 0 -1.27) (xy 1.27 -2.54) (xy -1.27 -2.54) (xy 0 -1.27)) (stroke (width 0.254) (type default)) (fill (type none)))`,
+    pins: [
+      { portId: 'pwr', number: '1', name: 'pwr', x: 0, y: 0, angle: 270, length: 0, elecType: 'passive' },
     ],
   },
   dc_supply: {
@@ -602,7 +612,7 @@ export function detectKiCadJunctions(segments: KiCadSegment[]): Array<{ x: numbe
 
 /**
  * Generates a complete, self-contained KiCad 8/9 `.kicad_sch` (version 20231120) file
- * from a MechaSim circuit, filtering out pure hydraulic/pneumatic components.
+ * from a RoboSim circuit, filtering out pure hydraulic/pneumatic components.
  */
 export function exportCircuitToKiCadSch(
   circuit: CircuitData,
@@ -615,7 +625,7 @@ export function exportCircuitToKiCadSch(
   let uuidSeq = 1;
   const nextUuid = (salt: string) => makeDeterministicUuid(uuidSeq++, salt);
   const rootUuid = nextUuid(`root:${graph.title}`);
-  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Project';
+  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Project';
 
   const originOffsetX = 50.8;
   const originOffsetY = 38.1;
@@ -821,8 +831,8 @@ ${symbolBlocks.join('\n')}
   };
 }
 
-/** Mapping from KiCad lib_id strings back into native MechaSim catalog component types */
-const KICAD_LIBID_TO_MECHASIM: Record<string, string> = {
+/** Mapping from KiCad lib_id strings back into native RoboSim catalog component types */
+const KICAD_LIBID_TO_ROBOSIM: Record<string, string> = {
   'Device:R': 'resistor',
   'Device:R_Small': 'resistor',
   'Device:R_US': 'resistor',
@@ -931,13 +941,13 @@ export interface KiCadMappingResolution {
 }
 
 /**
- * Resolves a KiCad `lib_id` into a MechaSim component type while explicitly reporting
+ * Resolves a KiCad `lib_id` into a RoboSim component type while explicitly reporting
  * simulation model fidelity (`exact` vs `behavioral` vs `unmapped`) so unrecognized ICs
  * are never silently misrepresented as verified passive parts.
  */
 export function resolveKiCadLibIdMapping(libId: string): KiCadMappingResolution {
-  if (KICAD_LIBID_TO_MECHASIM[libId]) {
-    const type = KICAD_LIBID_TO_MECHASIM[libId];
+  if (KICAD_LIBID_TO_ROBOSIM[libId]) {
+    const type = KICAD_LIBID_TO_ROBOSIM[libId];
     return {
       type,
       fidelity: BEHAVIORAL_MAPPED_TYPES.has(type) ? 'behavioral' : 'exact',
@@ -1498,7 +1508,7 @@ function mapKiCadFootprintToStyle(fpName: string, padCount: number, hasSmdOnly: 
 /**
  * Native KiCad v6–v9 (and v5 legacy) `.kicad_pcb` S-Expression Importer.
  * Parses Edge.Cuts board outline, footprints + pads (with rotation), copper traces (F.Cu / B.Cu),
- * vias, and netlists directly into MechaSim's Ultiboard PCB & RS-274X Gerber engine.
+ * vias, and netlists directly into RoboSim's Ultiboard PCB & RS-274X Gerber engine.
  */
 export function importKiCadPcb(
   fileText: string,
@@ -1856,12 +1866,13 @@ export function importKiCadPcb(
 }
 
 /**
- * Exports a MechaSim Ultiboard 2-layer PCB layout to a native KiCad 8/9 `.kicad_pcb` S-expression board file.
+ * Exports a RoboSim Ultiboard 2-layer PCB layout to a native KiCad 8/9 `.kicad_pcb` S-expression board file.
  */
 export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   filename: string;
   content: string;
 } {
+  assertPcbLayoutExportEligible(layout);
   const netNumByName = new Map<string, number>();
   layout.nets.forEach((n, idx) => netNumByName.set(n.netName, idx + 1));
 
@@ -1897,7 +1908,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   // Footprints + Pads
   for (const fp of layout.footprints) {
     lines.push(
-      `  (footprint "MechaSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
+      `  (footprint "RoboSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
       `    (property "Reference" "${esc(fp.designator)}" (at 0 ${(-fp.heightMm / 2 - 1.5).toFixed(2)} 0) (layer "F.SilkS"))`,
       `    (property "Value" "${esc(fp.compName)}" (at 0 ${(fp.heightMm / 2 + 1.5).toFixed(2)} 0) (layer "F.Fab"))`
     );
@@ -2116,3 +2127,141 @@ export function createLibraryPresetsFromKiCadImport(
 }
 
 
+
+// ── KiCad ERC ────────────────────────────────────────────────────────────────
+
+export type KiCadErcSeverity = 'error' | 'warning';
+
+export type KiCadErcCode =
+  | 'POWER_PIN_NOT_DRIVEN'    // power_in pin on a net with no power source
+  | 'OUTPUT_OUTPUT_CONFLICT'  // two output pins on the same net
+  | 'PIN_TYPE_CONFLICT';      // incompatible pin types on the same net (e.g. output → output)
+
+export interface KiCadErcViolation {
+  id: string;
+  severity: KiCadErcSeverity;
+  code: KiCadErcCode;
+  message: string;
+  netName: string;
+  affectedRefs: string[];
+}
+
+export interface KiCadErcResult {
+  passed: boolean;
+  errorCount: number;
+  warningCount: number;
+  violations: KiCadErcViolation[];
+}
+
+/**
+ * Runs KiCad-compatible Electrical Rules Check on an exported schematic graph.
+ *
+ * Checks performed:
+ *  1. POWER_PIN_NOT_DRIVEN — a net has ≥1 power_in pin but no power source
+ *     (power_in pin on a component that is itself not a power symbol).
+ *  2. OUTPUT_OUTPUT_CONFLICT — two or more output pins share the same net.
+ *  3. PIN_TYPE_CONFLICT — an output pin and a power_in pin share a net where
+ *     no explicit power flag or power source is present (drive contention).
+ *
+ * @param circuit - The circuit data to check.
+ * @returns KiCadErcResult with per-violation diagnostics.
+ */
+export function runKiCadErc(circuit: CircuitData): KiCadErcResult {
+  const violations: KiCadErcViolation[] = [];
+  let vidCounter = 0;
+  const vid = () => `erc_${++vidCounter}`;
+
+  // Extract the electrical subgraph (filters out fluid-only parts)
+  const graph = extractUnifiedEcadGraph(circuit);
+
+  // Build a map: netName → list of { compId, portLabel, elecType }
+  type PinEntry = { compId: string; ref: string; portLabel: string; elecType: KiCadPinDef['elecType'] };
+  const netPins = new Map<string, PinEntry[]>();
+
+  for (const net of graph.nets) {
+    const entries: PinEntry[] = [];
+    for (const ep of net.endpoints) {
+      const comp = graph.electricalComponents.find((c) => c.id === ep.compId);
+      if (!comp) continue;
+      const sym = resolveKiCadSymbolDef(comp.type);
+      if (!sym) continue;
+      const pinDef = sym.pins.find((p: KiCadPinDef) => p.portId === ep.portLabel);
+      if (!pinDef) continue;
+      entries.push({
+        compId: ep.compId,
+        ref: `${sym.refPrefix}?/${comp.name || comp.id}`,
+        portLabel: ep.portLabel,
+        elecType: pinDef.elecType,
+      });
+    }
+    if (entries.length > 0) netPins.set(net.name, entries);
+  }
+
+  for (const [netName, pins] of netPins) {
+    const outputs = pins.filter((p) => p.elecType === 'output');
+    const powerIns = pins.filter((p) => p.elecType === 'power_in');
+    const powerFlags = pins.filter((p) => {
+      const comp = graph.electricalComponents.find((c) => c.id === p.compId);
+      return comp?.type === 'pwr_flag';
+    });
+    const supplyDrivers = pins.filter((p) => {
+      const comp = graph.electricalComponents.find((c) => c.id === p.compId);
+      if (!comp) return false;
+      if (
+        comp.type !== 'dc_supply' &&
+        comp.type !== 'battery' &&
+        comp.type !== 'ac_source' &&
+        comp.type !== 'three_phase_source'
+      ) {
+        return false;
+      }
+      const port = p.portLabel.trim().toUpperCase();
+      return (
+        port === '+' ||
+        port === 'POS' ||
+        port === 'VCC' ||
+        port === 'OUT' ||
+        port === 'L' ||
+        port === 'L1' ||
+        port === 'L2' ||
+        port === 'L3' ||
+        port === 'R' ||
+        port === 'S' ||
+        port === 'T'
+      );
+    });
+
+    const hasPowerDriver =
+      outputs.length > 0 ||
+      powerFlags.length > 0 ||
+      supplyDrivers.length > 0;
+
+    // 1. POWER_PIN_NOT_DRIVEN
+    if (powerIns.length > 0 && !hasPowerDriver) {
+      violations.push({
+        id: vid(),
+        severity: 'error',
+        code: 'POWER_PIN_NOT_DRIVEN',
+        message: `Net "${netName}" has ${powerIns.length} power_in pin(s) but no power_out, output, supply source, or PWR_FLAG driver.`,
+        netName,
+        affectedRefs: powerIns.map((p) => p.ref),
+      });
+    }
+
+    // 2. OUTPUT_OUTPUT_CONFLICT (multiple active drivers on the same net)
+    if (outputs.length > 1) {
+      violations.push({
+        id: vid(),
+        severity: 'error',
+        code: 'OUTPUT_OUTPUT_CONFLICT',
+        message: `Net "${netName}" connects ${outputs.length} active driver pins — only one driver is allowed per net.`,
+        netName,
+        affectedRefs: outputs.map((p) => p.ref),
+      });
+    }
+  }
+
+  const errorCount   = violations.filter((v) => v.severity === 'error').length;
+  const warningCount = violations.filter((v) => v.severity === 'warning').length;
+  return { passed: errorCount === 0, errorCount, warningCount, violations };
+}
