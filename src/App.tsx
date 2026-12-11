@@ -1,6 +1,7 @@
 import { Keyboard } from 'lucide-react';
 import { KeyboardShortcutsCheatSheetModal } from './components/KeyboardShortcutsCheatSheetModal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PcbDocument } from './core/ecad/pcbDocument';
 import {
   Play,
   Pause,
@@ -610,6 +611,9 @@ Ohm's Law:
     fileSettings: settings.fileSettings,
     enabledAddons: settings.enabledAddons,
   });
+  const saveActivePcbDocument = useCallback((document: PcbDocument) => {
+    if (fs.project.activeTabId) fs.savePcbDocument(fs.project.activeTabId, document);
+  }, [fs.project.activeTabId, fs.savePcbDocument]);
   fsSyncRef.current = (nextComps, nextConns) => fs.syncActiveCircuit(nextComps, nextConns, simMode);
 
   loadFromFsRef.current = (data: CircuitData, mode: SimMode) => {
@@ -3002,8 +3006,11 @@ Ohm's Law:
             />
           ) : viewMode === 'pcb' ? (
             <PcbWorkbenchModal
+              key={externalKiCadPcb ? `imported-${externalKiCadPcb.seq}` : fs.project.activeTabId ?? 'unsaved-board'}
               embedded
               open
+              savedDocument={fs.project.activeTabId ? fs.project.pcbDocuments?.[fs.project.activeTabId] : null}
+              onSaveDocument={fs.project.activeTabId ? saveActivePcbDocument : undefined}
               circuitName={circuitName}
               components={components}
               connections={connections}

@@ -1,6 +1,7 @@
 import { CircuitData, SimMode } from '../../types/circuit';
 import { PLCProgram } from '../../plc/types';
 import { ImportedCadModel } from '../cad/types';
+import { PcbDocument } from '../ecad/pcbDocument';
 
 export type FsNodeKind = 'folder' | 'circuit' | 'plc' | 'cad' | 'telemetry';
 
@@ -40,4 +41,6 @@ export interface FluidSimProject {
   activePlcTabId?: string | null;
   /** Most recently opened circuit node IDs, ordered newest-first (max 5). */
   recentCircuitIds?: string[];
+  /** Board documents keyed by the schematic node that produced them. */
+  pcbDocuments?: Record<string, PcbDocument>;
 }
