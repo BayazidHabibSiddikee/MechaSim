@@ -112,6 +112,8 @@ export interface PcbBoardConfig {
   clearanceMinMm: number;
   viaOuterMm: number;
   viaDrillMm: number;
+  /** Minimum radial annular ring for plated pads and vias, in mm. */
+  minAnnularRingMm?: number;
   preferSmdPassives: boolean;
   routingAngleMode: '45deg' | 'orthogonal';
   excludeFluidComponents?: boolean;
@@ -196,6 +198,7 @@ export function createDefaultPcbBoardConfig(boardName = 'MechaSim_Mechatronics_P
     clearanceMinMm: 0.2,
     viaOuterMm: 0.9,
     viaDrillMm: 0.45,
+    minAnnularRingMm: 0.15,
     preferSmdPassives: false,
     routingAngleMode: '45deg',
     excludeFluidComponents: false,
@@ -1659,9 +1662,13 @@ export function runPcbDrc(
     }
   }
 
-  // Conservative fabrication rule: minimum radial annular ring of 0.15 mm.
-  // This is a project default, not a claim that every board house uses the same limit.
-  const minAnnularRingMm = 0.15;
+  // Use the board's fabrication profile when supplied; legacy boards retain the
+  // conservative 0.15 mm default. This is a configurable project rule, not a
+  // universal board-house guarantee.
+  const configuredAnnularRing = layout.config.minAnnularRingMm;
+  const minAnnularRingMm = Number.isFinite(configuredAnnularRing) && configuredAnnularRing! >= 0
+    ? configuredAnnularRing!
+    : 0.15;
   for (const via of layout.vias) {
     const ring = (via.outerDiaMm - via.drillDiaMm) / 2;
     if (ring + 1e-9 < minAnnularRingMm) {
