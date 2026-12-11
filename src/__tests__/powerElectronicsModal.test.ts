@@ -836,7 +836,7 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
 
     expect(html).toContain('data-testid="power-fft-advanced-toggle"');
     expect(html).toMatch(/data-testid="power-fft-advanced-spectrum-controls" class="hidden"/);
-    expect(html).toMatch(/data-testid="fft-advanced-range" class="hidden"/);
+    expect(html).toMatch(/class="hidden"[^>]*data-testid="fft-advanced-range"/);
   });
   it('PowerElectronicsModal renders FFT fields and Recharts harmonic container via SSR when open', () => {
     const pvPreset = CIRCUIT_PRESETS.find((p) => p.id === 'pv_single_phase_inverter')!;
