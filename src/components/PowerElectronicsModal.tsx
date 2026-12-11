@@ -1142,7 +1142,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       }
       role={embedded ? 'region' : 'dialog'}
       aria-modal={embedded ? undefined : 'true'}
-      aria-label="Power Electronics Analysis and Harmonic Spectrum"
+      aria-label="Power FFT Workbench and Harmonic Spectrum"
       data-testid="power-electronics-modal"
       data-embedded={embedded ? 'true' : 'false'}
       onClick={(e) => {
@@ -1153,7 +1153,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
         className={
           embedded
             ? 'w-full h-full flex-1 min-h-0 flex flex-col bg-[var(--fs-surface)] overflow-hidden text-[var(--fs-text-1)]'
-            : 'w-full max-w-[1440px] h-[94vh] max-h-[940px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]'
+            : 'w-full max-w-[1680px] h-[96vh] max-h-[1080px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]'
         }
       >
         {/* Top Instrument Header Bar */}
@@ -1164,13 +1164,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <BarChart3 className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
             <h2 className="text-sm font-semibold tracking-tight whitespace-nowrap shrink-0">
-              Power Electronics Analysis
+              Power FFT Workbench
             </h2>
             <span className="hidden xl:inline text-xs text-[var(--fs-text-3)] truncate">
               <span aria-hidden="true">· </span>
               {report.topologyLabel}
               <span aria-hidden="true"> · </span>
-              Coherent {fftSettings.fftWindowCycles}-Cycle FFT
+              Frequency spectrum · harmonic analysis · {fftSettings.fftWindowCycles}-cycle window
             </span>
           </div>
 
@@ -1290,7 +1290,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 type="button"
                 data-testid="power-modal-close-btn"
                 onClick={onClose}
-                aria-label="Close Power Electronics Analysis"
+                aria-label="Close Power FFT Workbench"
                 title="Close (Esc)"
                 className="p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors shrink-0"
               >
@@ -4520,7 +4520,12 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             bottom: 22,
                           }}
                           onClick={(state) => {
-                            const ord = Number(state?.activeLabel);
+                            const activePayload = Array.isArray(state?.activePayload) ? state.activePayload[0] : undefined;
+                            const activePoint = activePayload && typeof activePayload === 'object' && 'payload' in activePayload
+                              ? (activePayload as { payload?: { order?: number } }).payload
+                              : undefined;
+                            const activeFrequencyHz = Number(state?.activeLabel);
+                            const ord = Number(activePoint?.order ?? Math.round(activeFrequencyHz / Math.max(1, report.fftSettings.f1Hz)));
                             if (Number.isFinite(ord) && ord >= 1) {
                               if (showFftHarmonicCursors) {
                                 const snapped = snapToNearestIntegerHarmonic(chartSpectrumData, {
@@ -4542,13 +4547,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         >
                           <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" vertical={false} />
                           <XAxis
-                            dataKey="order"
-                            tickFormatter={(h: number) => `H${h}`}
+                            type="number"
+                            dataKey="freqHz"
+                            domain={[0, 'dataMax']}
+                            tickFormatter={(frequencyHz: number) => formatFrequencyCompact(frequencyHz)}
                             stroke="#64748B"
                             tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-3)' }}
-                            minTickGap={18}
+                            tickCount={8}
+                            minTickGap={30}
                             label={{
-                              value: `Harmonic Order (f1 = ${report.fftSettings.f1Hz} Hz)`,
+                              value: 'Frequency (Hz)',
                               position: 'insideBottom',
                               offset: -14,
                               style: { fill: 'var(--fs-text-3)', fontSize: 10.5, fontFamily: 'IBM Plex Mono, monospace' },
@@ -4596,8 +4604,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               fontFamily: 'IBM Plex Mono, monospace',
                               color: 'var(--fs-text-1)',
                             }}
-                            labelFormatter={(ord) => {
-                              const h = Number(ord);
+                            labelFormatter={(frequency, payload) => {
+                              const firstPayload = Array.isArray(payload) ? payload[0] : undefined;
+                              const point = firstPayload && typeof firstPayload === 'object' && 'payload' in firstPayload
+                                ? (firstPayload as { payload?: { order?: number; freqHz?: number } }).payload
+                                : undefined;
+                              const frequencyHz = Number(point?.freqHz ?? frequency ?? 0);
+                              const h = Number(point?.order ?? Math.round(frequencyHz / Math.max(1, report.fftSettings.f1Hz)));
                               const peakTag =
                                 primaryPeak?.order === h
                                   ? ' · 1° PRIMARY PEAK'
@@ -4619,7 +4632,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                           : `${phBin.maxRms.toFixed(2)} ${peakHoldSummary.unit}`
                                     } (+${phBin.deltaDb.toFixed(1)} dB @ ${phBin.peakTimeMs.toFixed(1)} ms)`
                                   : '';
-                              return `Harmonic H${h} (${(h * report.fftSettings.f1Hz).toFixed(0)} Hz)${peakTag}${multipleTag}${phTag}`;
+                              return `Harmonic H${h} · ${formatFrequencyCompact(frequencyHz)}${peakTag}${multipleTag}${phTag}`;
                             }}
                             formatter={(value: unknown, name: unknown) => {
                               const num = Number(value ?? 0);
@@ -4780,14 +4793,14 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`mult-${hm.order}`}>
                                     <ReferenceLine
-                                      x={hm.order}
+                                      x={hm.order * report.fftSettings.f1Hz}
                                       stroke={multipleColor}
                                       strokeWidth={isSelected ? 1.75 : 1.15}
                                       strokeOpacity={isSelected ? 0.92 : 0.48}
                                       strokeDasharray="3 3"
                                     />
                                     <ReferenceDot
-                                      x={hm.order}
+                                      x={hm.order * report.fftSettings.f1Hz}
                                       y={hm.chartY}
                                       r={isSelected ? 5.25 : 3.75}
                                       fill={multipleColor}
@@ -4838,7 +4851,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`peak-${peak.order}`}>
                                     <ReferenceLine
-                                      x={peak.order}
+                                      x={peak.order * report.fftSettings.f1Hz}
                                       stroke={markerColor}
                                       strokeWidth={isPrimary || isSecondary ? 1.5 : 1}
                                       strokeOpacity={
@@ -4847,7 +4860,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                       strokeDasharray={isPrimary ? '4 2' : '2 3'}
                                     />
                                     <ReferenceDot
-                                      x={peak.order}
+                                      x={peak.order * report.fftSettings.f1Hz}
                                       y={peak.chartY}
                                       r={
                                         isSelected
@@ -4900,13 +4913,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`harm-${hm.order}`}>
                                     <ReferenceLine
-                                      x={hm.order}
+                                      x={hm.order * report.fftSettings.f1Hz}
                                       stroke={harmonicColor}
                                       strokeOpacity={isSelected ? 0.9 : 0.55}
                                       strokeDasharray="3 2"
                                     />
                                     <ReferenceDot
-                                      x={hm.order}
+                                      x={hm.order * report.fftSettings.f1Hz}
                                       y={hm.chartY}
                                       r={isSelected ? 5.5 : isPrimary || isSecondary ? 4.75 : 4.25}
                                       fill={harmonicColor}
@@ -4952,7 +4965,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <ReferenceDot
                                     key={`unavg-ref-${pt.order}`}
-                                    x={pt.order}
+                                    x={pt.order * report.fftSettings.f1Hz}
                                     y={unavgY}
                                     r={2.4}
                                     fill="none"
@@ -4994,7 +5007,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               return (
                                 <ReferenceDot
                                   key={`peak-hold-dot-${pt.order}`}
-                                  x={pt.order}
+                                  x={pt.order * report.fftSettings.f1Hz}
                                   y={peakY}
                                   r={isDominantTransient ? 3.8 : 2.8}
                                   fill={isDominantTransient ? '#F59E0B' : '#FBBF24'}
@@ -5007,13 +5020,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           {showFftHarmonicCursors && fftCursorMeasurement.cursor1 && (
                             <React.Fragment key="fft-cursor-c1">
                               <ReferenceLine
-                                x={fftCursorMeasurement.cursor1.order}
+                                x={fftCursorMeasurement.cursor1.freqHz}
                                 stroke="#38BDF8"
                                 strokeWidth={2}
                                 strokeDasharray="5 2"
                               />
                               <ReferenceDot
-                                x={fftCursorMeasurement.cursor1.order}
+                                x={fftCursorMeasurement.cursor1.freqHz}
                                 y={getCursorChartY(fftCursorMeasurement.cursor1)}
                                 r={5.75}
                                 fill="#0284C7"
@@ -5038,13 +5051,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             fftCursorMeasurement.delta && (
                               <React.Fragment key="fft-cursor-c2">
                                 <ReferenceLine
-                                  x={fftCursorMeasurement.cursor2.order}
+                                  x={fftCursorMeasurement.cursor2.freqHz}
                                   stroke="#C084FC"
                                   strokeWidth={2}
                                   strokeDasharray="5 2"
                                 />
                                 <ReferenceDot
-                                  x={fftCursorMeasurement.cursor2.order}
+                                  x={fftCursorMeasurement.cursor2.freqHz}
                                   y={getCursorChartY(fftCursorMeasurement.cursor2)}
                                   r={5.75}
                                   fill="#9333EA"
