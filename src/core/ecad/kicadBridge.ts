@@ -230,6 +230,19 @@ export const KICAD_SYMBOL_LIBRARY: Record<string, KiCadSymbolDef> = {
       { portId: 'pwr', number: '1', name: 'pwr', x: 0, y: 0, angle: 270, length: 0, elecType: 'passive' },
     ],
   },
+  three_phase_source: {
+    libId: 'FluidSim:Three_Phase_Source',
+    refPrefix: 'PS',
+    graphicsSExpr: `
+      (rectangle (start -5.08 5.08) (end 5.08 -5.08) (stroke (width 0.254) (type default)) (fill (type background)))
+      (polyline (pts (xy -2.54 0) (xy -1.27 1.27) (xy 0 0) (xy 1.27 -1.27) (xy 2.54 0)) (stroke (width 0.254) (type default)) (fill (type none)))`,
+    pins: [
+      { portId: 'L1', number: '1', name: 'L1', x: -2.54, y: 7.62, angle: 270, length: 2.54, elecType: 'output' },
+      { portId: 'L2', number: '2', name: 'L2', x: 0, y: 7.62, angle: 270, length: 2.54, elecType: 'output' },
+      { portId: 'L3', number: '3', name: 'L3', x: 2.54, y: 7.62, angle: 270, length: 2.54, elecType: 'output' },
+      { portId: 'N', number: '4', name: 'N', x: 0, y: -7.62, angle: 90, length: 2.54, elecType: 'power_in' },
+    ],
+  },
   dc_supply: {
     libId: 'Device:Battery',
     refPrefix: 'V',
