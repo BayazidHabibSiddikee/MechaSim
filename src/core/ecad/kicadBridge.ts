@@ -1572,8 +1572,87 @@ export function importKiCadPcb(
   const edgePolyNodes = findAllSExprChildren(pcbRoot, 'gr_poly').filter(isEdgeCuts);
   const edgeArcNodes = findAllSExprChildren(pcbRoot, 'gr_arc').filter(isEdgeCuts);
   const fabricationBlockers: string[] = [];
-  if (edgeArcNodes.length > 0) {
-    fabricationBlockers.push('Arc-based Edge.Cuts geometry is not yet supported by the CAM outline exporter.');
+  const sampledEdgeArcs: Array<Array<{ x: number; y: number }>> = [];
+  const positiveAngle = (angle: number) => ((angle % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  for (const [arcIndex, arc] of edgeArcNodes.entries()) {
+    const startNode = findSExprChild(arc, 'start');
+    const midNode = findSExprChild(arc, 'mid');
+    const endNode = findSExprChild(arc, 'end');
+    if (!startNode || !midNode || !endNode) {
+      fabricationBlockers.push(
+        `Edge.Cuts arc ${arcIndex + 1} does not contain KiCad start/mid/end points; this arc encoding cannot be exported safely.`
+      );
+      continue;
+    }
+    const start = { x: Number(startNode[1]), y: Number(startNode[2]) };
+    const mid = { x: Number(midNode[1]), y: Number(midNode[2]) };
+    const end = { x: Number(endNode[1]), y: Number(endNode[2]) };
+    if (![start.x, start.y, mid.x, mid.y, end.x, end.y].every(Number.isFinite)) {
+      fabricationBlockers.push(`Edge.Cuts arc ${arcIndex + 1} contains non-finite coordinates.`);
+      continue;
+    }
+    // Resolve the circumcircle through KiCad's start/mid/end points. Sampling
+    // preserves the intended sweep (including arcs greater than 180 degrees).
+    const determinant = 2 * (
+      start.x * (mid.y - end.y) +
+      mid.x * (end.y - start.y) +
+      end.x * (start.y - mid.y)
+    );
+    if (Math.abs(determinant) < 1e-8) {
+      fabricationBlockers.push(`Edge.Cuts arc ${arcIndex + 1} is degenerate or nearly collinear.`);
+      continue;
+    }
+    const startSq = start.x * start.x + start.y * start.y;
+    const midSq = mid.x * mid.x + mid.y * mid.y;
+    const endSq = end.x * end.x + end.y * end.y;
+    const center = {
+      x: (
+        startSq * (mid.y - end.y) +
+        midSq * (end.y - start.y) +
+        endSq * (start.y - mid.y)
+      ) / determinant,
+      y: (
+        startSq * (end.x - mid.x) +
+        midSq * (start.x - end.x) +
+        endSq * (mid.x - start.x)
+      ) / determinant,
+    };
+    const radius = Math.hypot(start.x - center.x, start.y - center.y);
+    const midRadius = Math.hypot(mid.x - center.x, mid.y - center.y);
+    const endRadius = Math.hypot(end.x - center.x, end.y - center.y);
+    if (
+      !Number.isFinite(radius) || radius < 0.05 ||
+      Math.max(Math.abs(radius - midRadius), Math.abs(radius - endRadius)) > Math.max(0.05, radius * 0.002)
+    ) {
+      fabricationBlockers.push(`Edge.Cuts arc ${arcIndex + 1} has inconsistent radius geometry.`);
+      continue;
+    }
+    const startAngle = Math.atan2(start.y - center.y, start.x - center.x);
+    const midAngle = Math.atan2(mid.y - center.y, mid.x - center.x);
+    const endAngle = Math.atan2(end.y - center.y, end.x - center.x);
+    const ccwSweep = positiveAngle(endAngle - startAngle);
+    const midCcwSweep = positiveAngle(midAngle - startAngle);
+    const sweep = midCcwSweep <= ccwSweep + 1e-8 ? ccwSweep : ccwSweep - 2 * Math.PI;
+    if (Math.abs(sweep) < 1e-8) {
+      fabricationBlockers.push(`Edge.Cuts arc ${arcIndex + 1} has a zero-length sweep.`);
+      continue;
+    }
+    const maxStepByError = radius > 0.03
+      ? 2 * Math.acos(Math.max(-1, Math.min(1, 1 - 0.03 / radius)))
+      : Math.PI / 36;
+    const maxAngularStep = Math.max(Math.PI / 360, Math.min(Math.PI / 36, maxStepByError));
+    const segmentCount = Math.max(2, Math.ceil(Math.abs(sweep) / maxAngularStep));
+    const points = Array.from({ length: segmentCount + 1 }, (_, index) => {
+      if (index === 0) return start;
+      if (index === segmentCount) return end;
+      const angle = startAngle + sweep * (index / segmentCount);
+      return {
+        x: center.x + radius * Math.cos(angle),
+        y: center.y + radius * Math.sin(angle),
+      };
+    });
+    for (const point of points) recordEdgePt(point.x, point.y);
+    sampledEdgeArcs.push(points);
   }
 
   for (const gr of [...edgeRectNodes, ...edgeLineNodes]) {
@@ -1691,13 +1770,31 @@ export function importKiCadPcb(
 
   // Reconnect segmented straight Edge.Cuts lines into closed loops. Open chains
   // remain in the import model for inspection but are blocked from fabrication.
-  const pendingEdges = edgeLineNodes.map((line, index) => {
+  const pendingEdges: Array<{
+    id: number;
+    a: { xMm: number; yMm: number };
+    b: { xMm: number; yMm: number };
+  }> = [];
+  edgeLineNodes.forEach((line, index) => {
     const start = findSExprChild(line, 'start');
     const end = findSExprChild(line, 'end');
-    return start && end
-      ? { id: index, a: toBoardPoint(Number(start[1]), Number(start[2])), b: toBoardPoint(Number(end[1]), Number(end[2])) }
-      : null;
-  }).filter((edge): edge is { id: number; a: { xMm: number; yMm: number }; b: { xMm: number; yMm: number } } => edge !== null);
+    if (!start || !end) return;
+    pendingEdges.push({
+      id: index,
+      a: toBoardPoint(Number(start[1]), Number(start[2])),
+      b: toBoardPoint(Number(end[1]), Number(end[2])),
+    });
+  });
+  let arcEdgeId = edgeLineNodes.length;
+  for (const arcPoints of sampledEdgeArcs) {
+    for (let index = 1; index < arcPoints.length; index++) {
+      pendingEdges.push({
+        id: arcEdgeId++,
+        a: toBoardPoint(arcPoints[index - 1].x, arcPoints[index - 1].y),
+        b: toBoardPoint(arcPoints[index].x, arcPoints[index].y),
+      });
+    }
+  }
   const unusedEdges = new Set(pendingEdges.map((edge) => edge.id));
   const pointsMatch = (a: { xMm: number; yMm: number }, b: { xMm: number; yMm: number }) =>
     Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) <= 0.02;
