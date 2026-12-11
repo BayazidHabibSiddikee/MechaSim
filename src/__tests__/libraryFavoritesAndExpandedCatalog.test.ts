@@ -12,13 +12,13 @@ import type { McuBoardType } from '../engine/mcuEngine';
 import { Esp32CamCanvasOverlay, Esp32CamInspectorFeed } from '../components/Esp32CamSimulator';
 
 describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
-  it('contains 553 unique functional components', () => {
-    expect(SYMBOL_LIST.length).toBe(553);
+  it('contains 554 unique functional components', () => {
+    expect(SYMBOL_LIST.length).toBe(554);
     const ids = new Set(SYMBOL_LIST.map((s) => s.id));
-    expect(ids.size).toEqual(553);
+    expect(ids.size).toEqual(554);
   });
 
-  it('renders all 253 symbols cleanly without hitting fallback generic boxes or generic DIP boxes', () => {
+  it('renders all catalog symbols cleanly without hitting fallback generic boxes or generic DIP boxes', () => {
     for (const sym of SYMBOL_LIST) {
       const markup = renderToStaticMarkup(
         React.createElement(SymbolGraphic, {
@@ -64,7 +64,7 @@ describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
     expect(Array.isArray(settings.favoriteSymbols)).toBe(true);
   });
 
-  it('gives every Modern SMD IC 8 to 16 authentic pins and expands Hydraulic & Pneumatic catalogs within 553 total parts', () => {
+  it('gives every Modern SMD IC 8 to 16 authentic pins and expands Hydraulic & Pneumatic catalogs within 554 total parts', () => {
     const smds = SYMBOL_LIST.filter((s) => s.id.startsWith('modern_smd_ic_'));
     const hydraulics = SYMBOL_LIST.filter((s) => s.domain === 'hydraulic');
     const pneumatics = SYMBOL_LIST.filter((s) => s.domain === 'pneumatic');
@@ -76,7 +76,7 @@ describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
     }
     expect(hydraulics.length).toBeGreaterThanOrEqual(105);
     expect(pneumatics.length).toBeGreaterThanOrEqual(95);
-    expect(SYMBOL_LIST.length).toBe(553);
+    expect(SYMBOL_LIST.length).toBe(554);
   });
 
   it('simulates ESP32-CAM Live Camera View on SSD1306 OLED preset and compiles all ESP/Arduino/STM32 sketches cleanly', () => {
