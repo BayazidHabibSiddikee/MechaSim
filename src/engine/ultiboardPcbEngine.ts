@@ -926,55 +926,7 @@ export function buildPcbLayoutFromCircuit(
   const routeWithOrder = (requests: typeof routeRequests, allowRipUp: boolean): PcbTraceSegment[] => {
     const planned: PlannedPcbRoute[] = [];
     let traceId = 1;
-    let ripUpBudget = allowRipUp ? 24 : 0;
-
-    const attemptRipUp = (
-      request: (typeof routeRequests)[number],
-      blockers: PlannedPcbRoute[]
-    ): boolean => {
-      const blockerIds = new Set(blockers.map((item) => item.trace.id));
-      const unaffected = planned.filter((item) => !blockerIds.has(item.trace.id));
-      const newRoute = findBestRoute(request, unaffected.map((item) => item.trace));
-      if (!newRoute) return false;
-
-      const newTrace: PcbTraceSegment = {
-        id: `trk_${traceId}`,
-        netName: request.net.netName,
-        layer: newRoute.layer,
-        widthMm: request.traceW,
-        points: newRoute.points,
-      };
-      const occupied: PcbTraceSegment[] = [
-        ...unaffected.map((item) => item.trace),
-        newTrace,
-      ];
-      // Re-home the displaced high-width/long routes first so the easiest
-      // connections take the remaining legal corridors.
-      const orderedBlockers = [...blockers].sort((a, b) =>
-        b.request.traceW - a.request.traceW ||
-        b.request.distance - a.request.distance ||
-        a.request.net.netName.localeCompare(b.request.net.netName)
-      );
-      const restored: PlannedPcbRoute[] = [];
-      for (const blocker of orderedBlockers) {
-        const rerouted = findBestRoute(blocker.request, occupied);
-        if (!rerouted) return false;
-        const trace: PcbTraceSegment = {
-          ...blocker.trace,
-          layer: rerouted.layer,
-          points: rerouted.points,
-        };
-        restored.push({ request: blocker.request, trace });
-        occupied.push(trace);
-      }
-
-      planned.splice(0, planned.length, ...unaffected, {
-        request, trace: newTrace,
-      }, ...restored);
-      traceId++;
-      return true;
-    };
-
+    let ripUpBudget = allowRipUp ? 6 : 0;
     for (const request of requests) {
       const route = findBestRoute(request, planned.map((item) => item.trace));
       if (route) {
@@ -991,31 +943,42 @@ export function buildPcbLayoutFromCircuit(
         continue;
       }
 
-      // First try moving a single blocking route. If that is insufficient,
-      // move pairs of recent tracks together, route the blocked net, then
-      // restore both displaced nets on whichever copper layer remains clear.
+      // Bounded one-track rip-up: remove one recent blocker, route the
+      // constrained connection, then restore that blocker on either layer.
       let swapped = false;
-      const candidates = [...planned].reverse()
-        .filter((item) => item.request.net.netName !== request.net.netName)
-        .slice(0, 8);
-      for (const blocker of candidates) {
-        if (ripUpBudget <= 0) break;
+      for (const blocker of ripUpBudget > 0 ? [...planned].reverse().slice(0, 6) : []) {
+        if (blocker.request.net.netName === request.net.netName) continue;
         ripUpBudget--;
-        if (attemptRipUp(request, [blocker])) {
-          swapped = true;
-          break;
+        const withoutBlocker = planned.filter((item) => item.trace.id !== blocker.trace.id);
+        const newRoute = findBestRoute(request, withoutBlocker.map((item) => item.trace));
+        if (!newRoute) continue;
+        const newTrace: PcbTraceSegment = {
+          id: `trk_${traceId++}`,
+          netName: request.net.netName,
+          layer: newRoute.layer,
+          widthMm: request.traceW,
+          points: newRoute.points,
+        };
+        const reroutedBlocker = findBestRoute(blocker.request, [
+          ...withoutBlocker.map((item) => item.trace),
+          newTrace,
+        ]);
+        if (!reroutedBlocker) {
+          traceId--;
+          continue;
         }
-      }
-      if (!swapped) {
-        for (let i = 0; i < candidates.length && !swapped && ripUpBudget > 0; i++) {
-          for (let j = i + 1; j < candidates.length && ripUpBudget > 0; j++) {
-            ripUpBudget--;
-            if (attemptRipUp(request, [candidates[i], candidates[j]])) {
-              swapped = true;
-              break;
-            }
-          }
-        }
+        const restoredTrace: PcbTraceSegment = {
+          ...blocker.trace,
+          layer: reroutedBlocker.layer,
+          points: reroutedBlocker.points,
+        };
+        planned.splice(0, planned.length, ...withoutBlocker, {
+          request, trace: newTrace,
+        }, {
+          request: blocker.request, trace: restoredTrace,
+        });
+        swapped = true;
+        break;
       }
       if (!swapped) continue;
     }
@@ -1032,19 +995,28 @@ export function buildPcbLayoutFromCircuit(
   // Deterministic multi-pass rip-up/re-route. Net fanout is important: routing
   // a long pair from a high-fanout rail early may reserve a corridor that later
   // pairs can share, while a distance-only order can fragment that same rail.
+  const endpointEscapePressure = (pad: PcbPad, netName: string) =>
+    allPads.reduce((score, other) => {
+      if (other.id === pad.id || other.netName === netName) return score;
+      const distance = Math.hypot(other.xMm - pad.xMm, other.yMm - pad.yMm);
+      return score + (distance < 5 ? (5 - distance) / 5 : 0);
+    }, 0);
+  const constrainedFirst = [...routeRequests].sort((a, b) =>
+    (endpointEscapePressure(b.pStart, b.net.netName) + endpointEscapePressure(b.pEnd, b.net.netName)) -
+    (endpointEscapePressure(a.pStart, a.net.netName) + endpointEscapePressure(a.pEnd, a.net.netName)) ||
+    b.traceW - a.traceW ||
+    b.distance - a.distance ||
+    a.net.netName.localeCompare(b.net.netName)
+  );
   const routeOrders = [
-    routeRequests,
+    constrainedFirst,
     [...routeRequests].sort((a, b) =>
       b.net.padIds.length - a.net.padIds.length ||
       b.traceW - a.traceW ||
       b.distance - a.distance ||
       a.net.netName.localeCompare(b.net.netName)
     ),
-    [...routeRequests].sort((a, b) =>
-      b.distance - a.distance ||
-      b.traceW - a.traceW ||
-      a.net.netName.localeCompare(b.net.netName)
-    ),
+    routeRequests,
   ];
   const seenOrderKeys = new Set<string>();
   let bestRoutePass: PcbTraceSegment[] = [];
@@ -1052,7 +1024,7 @@ export function buildPcbLayoutFromCircuit(
     const key = order.map((item) => `${item.net.netName}:${item.pStart.id}:${item.pEnd.id}`).join('|');
     if (seenOrderKeys.has(key)) continue;
     seenOrderKeys.add(key);
-    const candidate = routeWithOrder(order, seenOrderKeys.size <= 2);
+    const candidate = routeWithOrder(order, seenOrderKeys.size === 1);
     if (rankRoutePass(candidate, bestRoutePass)) bestRoutePass = candidate;
     if (bestRoutePass.length === routeRequests.length) break;
   }
