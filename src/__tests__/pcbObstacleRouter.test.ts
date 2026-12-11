@@ -92,6 +92,26 @@ describe('obstacle-aware PCB autorouter', () => {
     expect(route!.some((point) => Math.abs(point.yMm - 3) > 1)).toBe(true);
   });
 
+  it('keeps manual routes inside custom polygonal board outlines', () => {
+    const outline = [[
+      { xMm: 0, yMm: 0 },
+      { xMm: 30, yMm: 0 },
+      { xMm: 0, yMm: 20 },
+      { xMm: 0, yMm: 0 },
+    ]];
+    const route = findObstacleAwarePcbRoute({
+      ...base,
+      start: { ...base.start, xMm: 3, yMm: 3 },
+      end: { ...base.end, xMm: 25, yMm: 2 },
+      boardOutlineLoops: outline,
+    });
+    expect(route).not.toBeNull();
+    const inside = (point: { xMm: number; yMm: number }) =>
+      point.xMm >= 0 && point.yMm >= 0 &&
+      point.yMm <= 20 - (2 / 3) * point.xMm;
+    expect(route!.every(inside)).toBe(true);
+  });
+
   it('returns null when the board is too narrow to fit a legal route', () => {
     const route = findObstacleAwarePcbRoute({
       ...base,
