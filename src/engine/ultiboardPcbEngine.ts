@@ -1246,9 +1246,20 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   ).sort((a, b) => a - b);
   const traceApertureMap = new Map<string, number>();
   uniqueWidths.forEach((width, index) => traceApertureMap.set(width.toFixed(3), 10 + index));
-  const D_CIRCLE_PAD = 10 + uniqueWidths.length;
-  const D_RECT_PAD = D_CIRCLE_PAD + 1;
-  const D_VIA = D_RECT_PAD + 1;
+  const padApertureKey = (pad: PcbPad) =>
+    `${pad.shape}:${Number(pad.widthMm.toFixed(3)).toFixed(3)}:${Number(pad.heightMm.toFixed(3)).toFixed(3)}`;
+  const uniquePadApertures = Array.from(new Map(
+    layout.footprints.flatMap((fp) => fp.pads).map((pad) => [padApertureKey(pad), {
+      key: padApertureKey(pad),
+      shape: pad.shape,
+      widthMm: pad.widthMm,
+      heightMm: pad.heightMm,
+    }])
+  ).values());
+  const padApertureMap = new Map(
+    uniquePadApertures.map((pad, index) => [pad.key, 10 + uniqueWidths.length + index])
+  );
+  const D_VIA = 10 + uniqueWidths.length + uniquePadApertures.length;
 
   const buildCopperGerber = (layer: PcbCopperLayer, ext: string, desc: string): GerberFileArtifact => {
     const lines: string[] = [
@@ -1261,18 +1272,26 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     for (const [width, dCode] of traceApertureMap) {
       lines.push(`%ADD${dCode}C,${width}*%`);
     }
-    lines.push(
-      `%ADD${D_CIRCLE_PAD}C,1.600*%`,
-      `%ADD${D_RECT_PAD}R,1.600X1.600*%`,
-      `%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`
-    );
+    for (const pad of uniquePadApertures) {
+      const dCode = padApertureMap.get(pad.key)!;
+      const shapeCode = pad.shape === 'rect' ? 'R' : pad.shape === 'oval' ? 'O' : 'C';
+      const width = Number(pad.widthMm.toFixed(3)).toFixed(3);
+      const height = Number(pad.heightMm.toFixed(3)).toFixed(3);
+      const dimensions = shapeCode === 'C'
+        ? Number(Math.max(pad.widthMm, pad.heightMm).toFixed(3)).toFixed(3)
+        : `${width}X${height}`;
+      lines.push(`%ADD${dCode}${shapeCode},${dimensions}*%`);
+    }
+    lines.push(`%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`);
 
     // Flash pads
     for (const fp of layout.footprints) {
       for (const pad of fp.pads) {
         // SMD pads only on F.Cu
         if (pad.drillMm === 0 && layer !== 'F.Cu') continue;
-        lines.push(pad.shape === 'rect' ? `D${D_RECT_PAD}*` : `D${D_CIRCLE_PAD}*`);
+        const dCode = padApertureMap.get(padApertureKey(pad));
+        if (dCode === undefined) throw new Error(`Missing Gerber aperture for pad ${pad.id}.`);
+        lines.push(`D${dCode}*`);
         lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
       }
     }
@@ -1334,19 +1353,40 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   silkLines.push('M02*');
   const silkContent = silkLines.join('\n');
 
-  // Top Solder Mask (.GTS)
+  // Top Solder Mask (.GTS). Each opening follows its pad shape and expands
+  // both dimensions by 0.20 mm (0.10 mm radial mask expansion).
+  const maskPads = layout.footprints.flatMap((fp) => fp.pads.map((pad) => ({
+    ...pad,
+    widthMm: pad.widthMm + 0.2,
+    heightMm: pad.heightMm + 0.2,
+  })));
+  const maskPadKey = (pad: PcbPad) =>
+    `${pad.shape}:${Number(pad.widthMm.toFixed(3)).toFixed(3)}:${Number(pad.heightMm.toFixed(3)).toFixed(3)}`;
+  const maskApertures = Array.from(new Map(maskPads.map((pad) => [maskPadKey(pad), {
+    key: maskPadKey(pad), shape: pad.shape, widthMm: pad.widthMm, heightMm: pad.heightMm,
+  }])).values());
+  const maskDCodeMap = new Map(maskApertures.map((pad, index) => [pad.key, index + 10]));
   const maskLines: string[] = [
     `G04 MechaSim Ultiboard RS-274X Gerber — Top Solder Mask (F.Mask)*`,
     `%FSLAX24Y24*%`,
     `%MOMM*%`,
     `%LPD*%`,
-    `%ADD12C,1.750*%`,
-    `D12*`,
   ];
-  for (const fp of layout.footprints) {
-    for (const pad of fp.pads) {
-      maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
-    }
+  for (const pad of maskApertures) {
+    const dCode = maskDCodeMap.get(pad.key)!;
+    const shapeCode = pad.shape === 'rect' ? 'R' : pad.shape === 'oval' ? 'O' : 'C';
+    const width = Number(pad.widthMm.toFixed(3)).toFixed(3);
+    const height = Number(pad.heightMm.toFixed(3)).toFixed(3);
+    const dimensions = shapeCode === 'C'
+      ? Number(Math.max(pad.widthMm, pad.heightMm).toFixed(3)).toFixed(3)
+      : `${width}X${height}`;
+    maskLines.push(`%ADD${dCode}${shapeCode},${dimensions}*%`);
+  }
+  for (const pad of maskPads) {
+    const dCode = maskDCodeMap.get(maskPadKey(pad));
+    if (dCode === undefined) throw new Error(`Missing solder-mask aperture for pad ${pad.id}.`);
+    maskLines.push(`D${dCode}*`);
+    maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
   }
   maskLines.push('M02*');
   const maskContent = maskLines.join('\n');
