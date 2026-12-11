@@ -4,7 +4,6 @@ import {
   AudioWaveform,
   Box,
   CircuitBoard,
-  Cpu,
   ExternalLink,
   Gauge,
   Layers,
