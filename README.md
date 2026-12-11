@@ -1,4 +1,4 @@
- #MechaSim - Simulation to Creation
+# MechaSim - Simulation to Creation
 
 MechaSim is mechatronics simulation software and a web-based, multi-domain engineering workbench for building and studying hydraulic, pneumatic, electrical, PLC, and electromechanical systems. It combines a 2D schematic editor with simulation telemetry, a Three.js digital-twin view, and engineering-oriented analysis workspaces.
 
