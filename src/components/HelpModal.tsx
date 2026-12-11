@@ -178,7 +178,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
                 Keyboard Shortcuts
               </h2>
               <p className="text-[11px] text-[var(--fs-text-3)] truncate">
-                RoboSim — From Simulation to Creation · Click Edit on any action to customize
+                MechaSim - Simulation to Creation · Click Edit on any action to customize
               </p>
             </div>
           </div>
