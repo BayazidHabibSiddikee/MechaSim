@@ -276,15 +276,17 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   const heap = new MinHeap();
   const endMask = new Uint8Array(total);
   for (const candidate of endCandidates) endMask[candidate.index] = 1;
-  const maxGoalEscape = escapeRadius * 2;
+  const targetGridX = Math.round(input.end.xMm / step);
+  const targetGridY = Math.round(input.end.yMm / step);
+  // Exact admissible lower bound to the destination escape square. The
+  // previous scalar 2R subtraction collapsed short routes to Dijkstra (h=0)
+  // and made each reroute pass repeatedly explore most of the board.
   const heuristic = (x: number, y: number) => {
-    const dx = Math.abs(Math.round(input.end.xMm / step) - x);
-    const dy = Math.abs(Math.round(input.end.yMm / step) - y);
-    const lowerBound = input.routingAngleMode === 'orthogonal'
+    const dx = Math.max(0, Math.abs(targetGridX - x) - escapeRadius);
+    const dy = Math.max(0, Math.abs(targetGridY - y) - escapeRadius);
+    return input.routingAngleMode === 'orthogonal'
       ? dx + dy
       : Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
-    // Any destination escape is within a square of escapeRadius cells.
-    return Math.max(0, lowerBound - maxGoalEscape);
   };
   for (const candidate of startCandidates) {
     if (candidate.leadCost >= best[candidate.index]) continue;
