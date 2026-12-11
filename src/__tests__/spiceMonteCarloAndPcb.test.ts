@@ -789,7 +789,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
       unmappedPins: [],
     };
     const gerber = exportGerberBundle(layout).find((file) => file.filename.endsWith('.GTL'))!;
-    const definitions = [...gerber.content.matchAll(/%ADD(\\d+)C,([0-9.]+)\\*%/g)];
+    const definitions = [...gerber.content.matchAll(/%ADD(\d+)C,([0-9.]+)\*%/g)];
     const apertureByWidth = new Map(definitions.map((match) => [match[2], match[1]]));
     const widths = [...new Set(layout.traces.map((trace) => Number(trace.widthMm.toFixed(3)).toFixed(3)))];
 
@@ -797,10 +797,10 @@ describe('PCB Gerber dynamic trace apertures', () => {
     for (const width of widths) {
       const dCode = apertureByWidth.get(width);
       expect(dCode, `missing aperture definition for ${width} mm`).toBeDefined();
-      const selection = `D${dCode}*\\n`;
+      const selection = \`D\${dCode}*\n\`;
       expect(gerber.content).toContain(selection);
     }
-    expect(gerber.content).toContain('D10*\\nX50000Y50000D02*');
-    expect(gerber.content).toContain('D11*\\nX50000Y50000D02*');
+    expect(gerber.content).toContain('D10*\nX50000Y50000D02*');
+    expect(gerber.content).toContain('D11*\nX50000Y50000D02*');
   });
 });
