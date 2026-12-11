@@ -11,6 +11,7 @@ import {
   KeybindingMap,
   sanitizeKeybindings,
 } from './keyboardShortcuts';
+import { serializeBrowserStorageValue } from '../../utils/browserStoragePolicy';
 
 export type UiThemeId = 'dark' | 'white' | 'skyblue' | 'green' | 'pink' | 'brown';
 
@@ -516,7 +517,7 @@ export function loadWorkspaceSettings(): WorkspaceSettings {
 export function saveWorkspaceSettings(settings: WorkspaceSettings): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, serializeBrowserStorageValue(settings));
   } catch {
     // Ignore storage quota errors
   }
@@ -640,11 +641,14 @@ export function createProjectSnapshot(
   const next = [entry, ...existing].slice(0, MAX_SNAPSHOTS);
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, serializeBrowserStorageValue(next));
     } catch {
       // If quota exceeded, keep fewer snapshots
       try {
-        window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, JSON.stringify(next.slice(0, 2)));
+        window.localStorage.setItem(
+          SNAPSHOTS_STORAGE_KEY,
+          serializeBrowserStorageValue(next.slice(0, 2))
+        );
       } catch {
         // Ignore quota errors
       }
@@ -657,7 +661,7 @@ export function deleteProjectSnapshot(snapshotId: string): ProjectSnapshotEntry[
   const next = loadProjectSnapshots().filter((s) => s.id !== snapshotId);
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, serializeBrowserStorageValue(next));
     } catch {
       // Ignore storage errors
     }

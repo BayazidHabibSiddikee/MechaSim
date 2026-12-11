@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { getAllowedExternalUrl } from '../utils/externalUrlPolicy';
 import {
   Activity,
   AudioWaveform,
@@ -11,6 +12,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+
+const MECHASIM_REPOSITORY_URL = getAllowedExternalUrl(
+  'https://github.com/BayazidHabibSiddikee/MechaSim'
+)!;
 
 interface AboutMechaSimModalProps {
   open: boolean;
@@ -171,7 +176,7 @@ export const AboutMechaSimModal: React.FC<AboutMechaSimModalProps> = ({ open, on
             MechaSim - Simulation to Creation
           </span>
           <a
-            href="https://github.com/BayazidHabibSiddikee/MechaSim"
+            href={MECHASIM_REPOSITORY_URL}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-md border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] px-3 py-1.5 text-xs font-medium transition-colors hover:bg-[var(--fs-elevated)]"
