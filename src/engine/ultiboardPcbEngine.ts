@@ -29,6 +29,9 @@ export interface PcbPad {
   widthMm: number;
   heightMm: number;
   drillMm: number; // 0 for SMD pad, >0 for plated through-hole
+  rotationDeg?: number; // pad aperture orientation relative to board coordinates
+  drillType?: 'plated' | 'non-plated';
+  solderMaskMarginMm?: number;
 }
 
 export interface PcbFootprint {
@@ -43,6 +46,7 @@ export interface PcbFootprint {
   heightMm: number;
   rotationDeg: number;
   pads: PcbPad[];
+  layer?: 'F.Cu' | 'B.Cu';
 }
 
 export interface PcbTraceSegment {
@@ -130,6 +134,7 @@ export interface PcbLayoutResult {
   usingSyntheticFallback?: boolean;
   /** Electrical connection endpoints that could not be mapped to a physical footprint pad. */
   unmappedPins?: PcbUnmappedPin[];
+  fabricationBlockers?: string[];
 }
 
 export interface GerberFileArtifact {
@@ -1221,6 +1226,12 @@ function mmToGerberCoord(valMm: number): string {
  * Excellon NC Drill (.DRL), and Pick-and-Place Centroid (.CSV) for PCB fabrication.
  */
 export function assertPcbLayoutExportEligible(layout: PcbLayoutResult): void {
+  if (layout.fabricationBlockers?.length) {
+    throw new Error('Fabrication export blocked: ' + layout.fabricationBlockers.join('; '));
+  }
+  if (!layout.config.boardName.trim() || !Number.isFinite(layout.config.widthMm) || !Number.isFinite(layout.config.heightMm) || layout.config.widthMm <= 0 || layout.config.heightMm <= 0) {
+    throw new Error('Fabrication export blocked: board name and positive finite board dimensions are required.');
+  }
   if (layout.usingSyntheticFallback) {
     throw new Error(
       'Fabrication export blocked: layout is a synthetic demonstration board, not derived from a real schematic.'
@@ -1230,6 +1241,53 @@ export function assertPcbLayoutExportEligible(layout: PcbLayoutResult): void {
     throw new Error(
       `Fabrication export blocked: ${layout.unmappedPins!.length} schematic pin(s) could not be mapped to physical pads.`
     );
+  }
+  for (const trace of layout.traces) {
+    if (!Number.isFinite(trace.widthMm) || trace.widthMm <= 0 || Number(trace.widthMm.toFixed(3)) <= 0 ||
+        trace.points.some((point) => !Number.isFinite(point.xMm) || !Number.isFinite(point.yMm))) {
+      throw new Error('Fabrication export blocked: invalid trace geometry for ' + trace.id + '.');
+    }
+  }
+  for (const fp of layout.footprints) {
+    for (const pad of fp.pads) {
+      if (![pad.xMm, pad.yMm, pad.widthMm, pad.heightMm].every(Number.isFinite) || pad.widthMm <= 0 || pad.heightMm <= 0 ||
+          (pad.rotationDeg !== undefined && !Number.isFinite(pad.rotationDeg))) {
+        throw new Error('Fabrication export blocked: invalid pad geometry for ' + pad.id + '.');
+      }
+      if (pad.shape === 'circle' && Number(pad.widthMm.toFixed(3)) !== Number(pad.heightMm.toFixed(3))) {
+        throw new Error('Fabrication export blocked: circular pad ' + pad.id + ' has unequal width and height.');
+      }
+      const maskMargin = pad.solderMaskMarginMm ?? 0.1;
+      if (!Number.isFinite(maskMargin) || pad.widthMm + 2 * maskMargin <= 0 || pad.heightMm + 2 * maskMargin <= 0) {
+        throw new Error('Fabrication export blocked: invalid solder-mask geometry for pad ' + pad.id + '.');
+      }
+    }
+  }
+  for (const via of layout.vias) {
+    if (![via.xMm, via.yMm, via.outerDiaMm, via.drillDiaMm].every(Number.isFinite) ||
+        via.outerDiaMm <= 0 || via.drillDiaMm <= 0 || via.outerDiaMm <= via.drillDiaMm) {
+      throw new Error('Fabrication export blocked: invalid via geometry for ' + via.id + '.');
+    }
+  }
+  for (const hole of layout.mountingHoles) {
+    if (![hole.xMm, hole.yMm, hole.drillDiaMm, hole.annularDiaMm].every(Number.isFinite) ||
+        hole.drillDiaMm <= 0 || hole.annularDiaMm < hole.drillDiaMm) {
+      throw new Error('Fabrication export blocked: invalid mounting-hole geometry for ' + hole.id + '.');
+    }
+  }
+  const drillHits = [
+    ...layout.footprints.flatMap((fp) => fp.pads.filter((pad) => pad.drillMm > 0).map((pad) => ({ id: pad.id, xMm: pad.xMm, yMm: pad.yMm, diameterMm: pad.drillMm }))),
+    ...layout.vias.map((via) => ({ id: via.id, xMm: via.xMm, yMm: via.yMm, diameterMm: via.drillDiaMm })),
+    ...layout.mountingHoles.map((hole) => ({ id: hole.id, xMm: hole.xMm, yMm: hole.yMm, diameterMm: hole.drillDiaMm })),
+  ];
+  const drillCoordinates = new Set<string>();
+  for (const hit of drillHits) {
+    if (!Number.isFinite(hit.xMm) || !Number.isFinite(hit.yMm) || !Number.isFinite(hit.diameterMm) || hit.diameterMm <= 0) {
+      throw new Error('Fabrication export blocked: invalid drill geometry for ' + hit.id + '.');
+    }
+    const key = hit.xMm.toFixed(3) + ':' + hit.yMm.toFixed(3);
+    if (drillCoordinates.has(key)) throw new Error('Fabrication export blocked: duplicate drill hit at ' + key + '.');
+    drillCoordinates.add(key);
   }
   if (!layout.drc.passed || layout.drc.errorCount > 0) {
     throw new Error(
@@ -1246,9 +1304,21 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   ).sort((a, b) => a - b);
   const traceApertureMap = new Map<string, number>();
   uniqueWidths.forEach((width, index) => traceApertureMap.set(width.toFixed(3), 10 + index));
-  const D_CIRCLE_PAD = 10 + uniqueWidths.length;
-  const D_RECT_PAD = D_CIRCLE_PAD + 1;
-  const D_VIA = D_RECT_PAD + 1;
+  const padApertureKey = (pad: PcbPad) =>
+    `${pad.shape}:${Number(pad.widthMm.toFixed(3)).toFixed(3)}:${Number(pad.heightMm.toFixed(3)).toFixed(3)}`;
+  const exportPads = layout.footprints.flatMap((fp) => fp.pads).filter((pad) => pad.drillType !== 'non-plated');
+  const uniquePadApertures = Array.from(new Map(
+    exportPads.map((pad) => [padApertureKey(pad), {
+      key: padApertureKey(pad),
+      shape: pad.shape,
+      widthMm: pad.widthMm,
+      heightMm: pad.heightMm,
+    }])
+  ).values());
+  const padApertureMap = new Map(
+    uniquePadApertures.map((pad, index) => [pad.key, 10 + uniqueWidths.length + index])
+  );
+  const D_VIA = 10 + uniqueWidths.length + uniquePadApertures.length;
 
   const buildCopperGerber = (layer: PcbCopperLayer, ext: string, desc: string): GerberFileArtifact => {
     const lines: string[] = [
@@ -1261,19 +1331,41 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     for (const [width, dCode] of traceApertureMap) {
       lines.push(`%ADD${dCode}C,${width}*%`);
     }
-    lines.push(
-      `%ADD${D_CIRCLE_PAD}C,1.600*%`,
-      `%ADD${D_RECT_PAD}R,1.600X1.600*%`,
-      `%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`
-    );
+    for (const pad of uniquePadApertures) {
+      const dCode = padApertureMap.get(pad.key)!;
+      const shapeCode = pad.shape === 'rect' ? 'R' : pad.shape === 'oval' ? 'O' : 'C';
+      const width = Number(pad.widthMm.toFixed(3)).toFixed(3);
+      const height = Number(pad.heightMm.toFixed(3)).toFixed(3);
+      const dimensions = shapeCode === 'C'
+        ? Number(Math.max(pad.widthMm, pad.heightMm).toFixed(3)).toFixed(3)
+        : `${width}X${height}`;
+      lines.push(`%ADD${dCode}${shapeCode},${dimensions}*%`);
+    }
+    lines.push(`%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`);
 
     // Flash pads
     for (const fp of layout.footprints) {
       for (const pad of fp.pads) {
         // SMD pads only on F.Cu
-        if (pad.drillMm === 0 && layer !== 'F.Cu') continue;
-        lines.push(pad.shape === 'rect' ? `D${D_RECT_PAD}*` : `D${D_CIRCLE_PAD}*`);
-        lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+        if (pad.drillType === 'non-plated') continue;
+        if (pad.drillMm === 0 && (fp.layer === 'B.Cu' ? layer !== 'B.Cu' : layer !== 'F.Cu')) continue;
+        const dCode = padApertureMap.get(padApertureKey(pad));
+        if (dCode === undefined) throw new Error(`Missing Gerber aperture for pad ${pad.id}.`);
+        lines.push(`D${dCode}*`);
+        const rotation = ((pad.rotationDeg ?? fp.rotationDeg ?? 0) % 360 + 360) % 360;
+        if (pad.shape !== 'circle' && rotation !== 0) {
+          // RS-274X layer rotation turns both the aperture and its flash
+          // coordinates around the origin. Inverse-rotate the flash point so
+          // that the pad remains at its absolute board coordinate.
+          lines.push(`%LR${rotation}*%`);
+          const angle = (rotation * Math.PI) / 180;
+          const localX = pad.xMm * Math.cos(angle) + pad.yMm * Math.sin(angle);
+          const localY = -pad.xMm * Math.sin(angle) + pad.yMm * Math.cos(angle);
+          lines.push(`X${mmToGerberCoord(localX)}Y${mmToGerberCoord(localY)}D03*`);
+          lines.push('%LR0*%');
+        } else {
+          lines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+        }
       }
     }
 
@@ -1312,44 +1404,79 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   };
 
   // Top Silkscreen (.GTO)
+  // Silkscreen primitives are not modeled; emit a valid empty layer instead of
+  // inventing footprint outlines that were never present in the source design.
   const silkLines: string[] = [
-    `G04 MechaSim Ultiboard RS-274X Gerber — Top Silkscreen (F.SilkS)*`,
-    `%FSLAX24Y24*%`,
-    `%MOMM*%`,
-    `%LPD*%`,
-    `%ADD10C,0.150*%`,
-    `D10*`,
+    'G04 MechaSim RS-274X Top Silkscreen (no source primitives modeled)*',
+    '%FSLAX24Y24*%',
+    '%MOMM*%',
+    '%LPD*%',
+    'M02*',
   ];
-  for (const fp of layout.footprints) {
-    const x1 = fp.xMm - fp.widthMm / 2;
-    const y1 = fp.yMm - fp.heightMm / 2;
-    const x2 = fp.xMm + fp.widthMm / 2;
-    const y2 = fp.yMm + fp.heightMm / 2;
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y1)}D02*`);
-    silkLines.push(`X${mmToGerberCoord(x2)}Y${mmToGerberCoord(y1)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x2)}Y${mmToGerberCoord(y2)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y2)}D01*`);
-    silkLines.push(`X${mmToGerberCoord(x1)}Y${mmToGerberCoord(y1)}D01*`);
-  }
-  silkLines.push('M02*');
   const silkContent = silkLines.join('\n');
 
-  // Top Solder Mask (.GTS)
-  const maskLines: string[] = [
-    `G04 MechaSim Ultiboard RS-274X Gerber — Top Solder Mask (F.Mask)*`,
-    `%FSLAX24Y24*%`,
-    `%MOMM*%`,
-    `%LPD*%`,
-    `%ADD12C,1.750*%`,
-    `D12*`,
-  ];
-  for (const fp of layout.footprints) {
-    for (const pad of fp.pads) {
-      maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+  // Top and bottom solder-mask openings follow each exposed pad's real geometry.
+  // A 0.10 mm expansion is applied per side. SMD pads open on F.Mask only;
+  // plated through-hole pads open on both sides.
+  const buildSolderMaskGerber = (layer: 'F.Mask' | 'B.Mask'): GerberFileArtifact => {
+    const maskPads = layout.footprints.flatMap((fp) => fp.pads
+      .filter((pad) => pad.drillType !== 'non-plated' && (layer === 'F.Mask' ? fp.layer !== 'B.Cu' : pad.drillMm > 0 || fp.layer === 'B.Cu'))
+      .map((pad) => ({
+        ...pad,
+        rotationDeg: pad.rotationDeg ?? fp.rotationDeg ?? 0,
+        widthMm: pad.widthMm + 2 * (pad.solderMaskMarginMm ?? 0.1),
+        heightMm: pad.heightMm + 2 * (pad.solderMaskMarginMm ?? 0.1),
+      })));
+    const maskPadKey = (pad: PcbPad) =>
+      `${pad.shape}:${Number(pad.widthMm.toFixed(3)).toFixed(3)}:${Number(pad.heightMm.toFixed(3)).toFixed(3)}`;
+    const maskApertures = Array.from(new Map(maskPads.map((pad) => [maskPadKey(pad), {
+      key: maskPadKey(pad), shape: pad.shape, widthMm: pad.widthMm, heightMm: pad.heightMm,
+    }])).values());
+    const maskDCodeMap = new Map(maskApertures.map((pad, index) => [pad.key, index + 10]));
+    const side = layer === 'F.Mask' ? 'Top' : 'Bottom';
+    const extension = layer === 'F.Mask' ? 'GTS' : 'GBS';
+    const maskLines: string[] = [
+      `G04 MechaSim Ultiboard RS-274X Gerber — ${side} Solder Mask (${layer})*`,
+      '%FSLAX24Y24*%',
+      '%MOMM*%',
+      '%LPD*%',
+    ];
+    for (const pad of maskApertures) {
+      const dCode = maskDCodeMap.get(pad.key)!;
+      const shapeCode = pad.shape === 'rect' ? 'R' : pad.shape === 'oval' ? 'O' : 'C';
+      const width = Number(pad.widthMm.toFixed(3)).toFixed(3);
+      const height = Number(pad.heightMm.toFixed(3)).toFixed(3);
+      const dimensions = shapeCode === 'C'
+        ? Number(Math.max(pad.widthMm, pad.heightMm).toFixed(3)).toFixed(3)
+        : `${width}X${height}`;
+      maskLines.push(`%ADD${dCode}${shapeCode},${dimensions}*%`);
     }
-  }
-  maskLines.push('M02*');
-  const maskContent = maskLines.join('\n');
+    for (const pad of maskPads) {
+      const dCode = maskDCodeMap.get(maskPadKey(pad));
+      if (dCode === undefined) throw new Error(`Missing ${side.toLowerCase()} solder-mask aperture for pad ${pad.id}.`);
+      maskLines.push(`D${dCode}*`);
+      const rotation = ((pad.rotationDeg ?? 0) % 360 + 360) % 360;
+      if (pad.shape !== 'circle' && rotation !== 0) {
+        maskLines.push(`%LR${rotation}*%`);
+        const angle = (rotation * Math.PI) / 180;
+        const localX = pad.xMm * Math.cos(angle) + pad.yMm * Math.sin(angle);
+        const localY = -pad.xMm * Math.sin(angle) + pad.yMm * Math.cos(angle);
+        maskLines.push(`X${mmToGerberCoord(localX)}Y${mmToGerberCoord(localY)}D03*`);
+        maskLines.push('%LR0*%');
+      } else {
+        maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+      }
+    }
+    maskLines.push('M02*');
+    const content = maskLines.join('\n');
+    return {
+      filename: `${layout.config.boardName}_${side}SolderMask.${extension}`,
+      layerLabel: `${side} Solder Mask (${layer})`,
+      format: 'RS-274X',
+      content,
+      sizeBytes: content.length,
+    };
+  };
 
   // Board Outline (.GKO)
   const wCoord = mmToGerberCoord(layout.config.widthMm);
@@ -1369,39 +1496,30 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     `M02*`,
   ].join('\n');
 
-  // Excellon NC Drill (.DRL)
-  const drillLines: string[] = [
-    `M48`,
-    `; MechaSim Ultiboard Excellon NC Drill File`,
-    `METRIC,TZ`,
-    `T01C0.850`,
-    `T02C${layout.config.viaDrillMm.toFixed(3)}`,
-    `T03C3.200`,
-    `%`,
-    `G90`,
-    `G05`,
-    `T01`,
+  // Excellon drill files use the same board origin as Gerber.
+  const allDrills = [
+    ...layout.footprints.flatMap((fp) => fp.pads.filter((pad) => pad.drillMm > 0).map((pad) => ({
+      kind: pad.drillType === 'non-plated' ? 'npth' as const : 'pth' as const, xMm: pad.xMm, yMm: pad.yMm, diameterMm: pad.drillMm,
+    }))),
+    ...layout.vias.map((via) => ({ kind: 'pth' as const, xMm: via.xMm, yMm: via.yMm, diameterMm: via.drillDiaMm })),
+    ...layout.mountingHoles.map((hole) => ({ kind: 'npth' as const, xMm: hole.xMm, yMm: hole.yMm, diameterMm: hole.drillDiaMm })),
   ];
-  for (const fp of layout.footprints) {
-    for (const pad of fp.pads) {
-      if (pad.drillMm > 0) {
-        drillLines.push(`X${pad.xMm.toFixed(3)}Y${pad.yMm.toFixed(3)}`);
-      }
+  const makeDrillFile = (kind: 'pth' | 'npth'): GerberFileArtifact => {
+    const drills = allDrills.filter((drill) => drill.kind === kind);
+    const diameters = Array.from(new Set(drills.map((drill) => Number(drill.diameterMm.toFixed(3))))).sort((a, b) => a - b);
+    const toolForDiameter = new Map(diameters.map((diameter, index) => [diameter.toFixed(3), index + 1]));
+    const lines = ['M48', '; MechaSim ' + kind.toUpperCase() + ' Excellon NC Drill File', 'METRIC,TZ'];
+    diameters.forEach((diameter, index) => lines.push('T' + String(index + 1).padStart(2, '0') + 'C' + diameter.toFixed(3)));
+    lines.push('%', 'G90', 'G05');
+    for (const diameter of diameters) {
+      lines.push('T' + String(toolForDiameter.get(diameter.toFixed(3))!).padStart(2, '0'));
+      for (const drill of drills.filter((item) => Number(item.diameterMm.toFixed(3)) === diameter)) lines.push('X' + drill.xMm.toFixed(3) + 'Y' + drill.yMm.toFixed(3));
     }
-  }
-  if (layout.vias.length > 0) {
-    drillLines.push('T02');
-    for (const via of layout.vias) {
-      drillLines.push(`X${via.xMm.toFixed(3)}Y${via.yMm.toFixed(3)}`);
-    }
-  }
-  drillLines.push('T03');
-  for (const mh of layout.mountingHoles) {
-    drillLines.push(`X${mh.xMm.toFixed(3)}Y${mh.yMm.toFixed(3)}`);
-  }
-  drillLines.push('T00', 'M30');
-  const drillContent = drillLines.join('\n');
-
+    lines.push('T00', 'M30');
+    const content = lines.join('\n');
+    const suffix = kind === 'pth' ? 'PTH' : 'NPTH';
+    return { filename: layout.config.boardName + '_' + suffix + '.DRL', layerLabel: kind.toUpperCase() + ' Excellon Drill', format: 'Excellon', content, sizeBytes: content.length };
+  };
   // Pick & Place Centroid CSV
   const cplLines: string[] = [
     `Designator,Component,Package,Mid X (mm),Mid Y (mm),Layer,Rotation`,
@@ -1415,13 +1533,8 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   return [
     buildCopperGerber('F.Cu', 'TopCopper.GTL', 'Top Copper (F.Cu)'),
     buildCopperGerber('B.Cu', 'BottomCopper.GBL', 'Bottom Copper (B.Cu)'),
-    {
-      filename: `${layout.config.boardName}_TopSolderMask.GTS`,
-      layerLabel: 'Top Solder Mask (F.Mask)',
-      format: 'RS-274X',
-      content: maskContent,
-      sizeBytes: maskContent.length,
-    },
+    buildSolderMaskGerber('F.Mask'),
+    buildSolderMaskGerber('B.Mask'),
     {
       filename: `${layout.config.boardName}_TopSilkscreen.GTO`,
       layerLabel: 'Top Silkscreen (F.SilkS)',
@@ -1436,13 +1549,8 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       content: outlineContent,
       sizeBytes: outlineContent.length,
     },
-    {
-      filename: `${layout.config.boardName}_NCDrill.DRL`,
-      layerLabel: 'Excellon Plated & Mounting Holes',
-      format: 'Excellon',
-      content: drillContent,
-      sizeBytes: drillContent.length,
-    },
+    makeDrillFile('pth'),
+    makeDrillFile('npth'),
     {
       filename: `${layout.config.boardName}_PickAndPlace_CPL.csv`,
       layerLabel: 'Pick & Place Centroid Assembly',

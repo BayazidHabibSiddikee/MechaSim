@@ -472,7 +472,7 @@ D1 0 N001 D1N4148
   (footprint "Resistor_SMD:R_0805" (layer "F.Cu") (at 30 40 90)
     (property "Reference" "R1")
     (property "Value" "4.7k")
-    (pad "1" smd roundrect (at -1.0 0) (size 1.0 1.2) (layers "F.Cu" "F.Mask") (net 1 "VCC"))
+    (pad "1" smd roundrect (at -1.0035 0) (size 0.5035 0.7) (solder_mask_margin 0.05) (layers "F.Cu" "F.Mask") (net 1 "VCC"))
     (pad "2" smd roundrect (at 1.0 0) (size 1.0 1.2) (layers "F.Cu" "F.Mask") (net 2 "GND"))
   )
   (footprint "LED_THT:LED_D5.0mm" (layer "F.Cu") (at 60 40 0)
@@ -492,10 +492,20 @@ D1 0 N001 D1N4148
     expect(nativeImp.traceCount).toBe(2);
     expect(nativeImp.viaCount).toBe(1);
     expect(nativeImp.netCount).toBe(2);
+    expect(nativeImp.layout.fabricationBlockers).toContainEqual(expect.stringContaining('Round-rectangle KiCad pad'));
+    const missingDrills = importKiCadPcb(nativePcb.replaceAll('(drill 0.9)', ''), 'Missing_Drill_Test');
+    expect(missingDrills.layout.fabricationBlockers).toContainEqual(expect.stringContaining('Missing drill definition'));
+    const missingViaDimensions = importKiCadPcb(nativePcb.replace('(size 0.8) (drill 0.4)', ''), 'Missing_Via_Test');
+    expect(missingViaDimensions.layout.fabricationBlockers).toContainEqual(expect.stringContaining('Missing or invalid KiCad via size/drill'));
+
     // R1 is rotated 90 deg and normalized to origin (10,20) -> center at (20,20), pads along Y axis
     const r1Fp = nativeImp.layout.footprints.find((f) => f.designator === 'R1');
     expect(r1Fp?.pads.length).toBe(2);
     expect(r1Fp?.pads[0].drillMm).toBe(0);
+    expect(r1Fp?.pads[0].solderMaskMarginMm).toBe(0.05);
+    expect(r1Fp?.pads[0].widthMm).toBe(0.5035);
+    expect(r1Fp?.pads[0].heightMm).toBe(0.7);
+    expect(r1Fp?.pads[0].yMm).toBe(21.0035);
     expect(Math.abs((r1Fp?.pads[0].yMm ?? 0) - (r1Fp?.pads[1].yMm ?? 0))).toBeCloseTo(2.0, 1);
   });
 

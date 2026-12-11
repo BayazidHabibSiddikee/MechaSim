@@ -15,6 +15,7 @@ import {
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
   exportGerberBundle,
+  PcbLayoutResult,
   runPcbDrc,
 } from '../engine/ultiboardPcbEngine';
 import { SpicePcbWorkbenchModal } from '../components/SpicePcbWorkbenchModal';
@@ -267,18 +268,22 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(drc.passed, JSON.stringify(drc)).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
-    expect(gerbers.length).toBe(7);
+    expect(gerbers.length).toBe(9);
 
     const gtl = gerbers.find((g) => g.filename.endsWith('.GTL'));
     const gbl = gerbers.find((g) => g.filename.endsWith('.GBL'));
-    const drl = gerbers.find((g) => g.filename.endsWith('.DRL'));
+    const pth = gerbers.find((g) => g.filename.endsWith('_PTH.DRL'));
+    const npth = gerbers.find((g) => g.filename.endsWith('_NPTH.DRL'));
     const cpl = gerbers.find((g) => g.filename.endsWith('.csv'));
 
     expect(gtl?.content).toContain('%FSLAX24Y24*%');
     expect(gtl?.content).toContain('M02*');
     expect(gbl?.content).toContain('Bottom Copper (B.Cu)');
-    expect(drl?.content).toContain('M48');
-    expect(drl?.content).toContain('M30');
+    expect(pth?.content).toContain('M48');
+    expect(pth?.content).toContain('T02C0.900');
+    expect(pth?.content).toContain('M30');
+    expect(npth?.content).toContain('M48');
+    expect(npth?.content).toContain('M30');
     expect(cpl?.content).toContain('Designator,Component,Package,Mid X (mm),Mid Y (mm),Layer,Rotation');
   });
 });
@@ -443,6 +448,130 @@ describe('KiCad Electrical Rule Check', () => {
 });
 
 describe('PCB Gerber dynamic trace apertures', () => {
+  it('exports actual circle, rectangle and oval pad apertures and expanded mask openings', () => {
+    const layout: PcbLayoutResult = {
+      config: {
+        ...createDefaultPcbBoardConfig('Gerber_Pad_Aperture_Unit'),
+        widthMm: 40,
+        heightMm: 30,
+      },
+      footprints: [{
+        compId: 'fixture',
+        designator: 'J1',
+        compName: 'Pad Aperture Fixture',
+        compType: 'connector',
+        packageStyle: 'TERM-2',
+        xMm: 20,
+        yMm: 15,
+        widthMm: 12,
+        heightMm: 5,
+        rotationDeg: 90,
+        pads: [
+          {
+            id: 'fixture:circle', pinNumber: 1, portLabel: '1', netName: 'N1',
+            xMm: 15, yMm: 15, shape: 'circle', widthMm: 1.25, heightMm: 1.25, drillMm: 0.7,
+          },
+          {
+            id: 'fixture:rect', pinNumber: 2, portLabel: '2', netName: 'N2',
+            xMm: 20, yMm: 15, shape: 'rect', widthMm: 1.4, heightMm: 1.8, drillMm: 0,
+          },
+          {
+            id: 'fixture:oval', pinNumber: 3, portLabel: '3', netName: 'N3',
+            xMm: 25, yMm: 15, shape: 'oval', widthMm: 2.2, heightMm: 1.1, drillMm: 0,
+          },
+          {
+            id: 'fixture:npth', pinNumber: 4, portLabel: '4', netName: null,
+            xMm: 10, yMm: 10, shape: 'circle', widthMm: 1.4, heightMm: 1.4, drillMm: 0.7,
+            drillType: 'non-plated',
+          },
+        ],
+      }],
+      nets: [
+        { netName: 'N1', isPowerOrGround: false, padIds: ['fixture:circle'] },
+        { netName: 'N2', isPowerOrGround: false, padIds: ['fixture:rect'] },
+        { netName: 'N3', isPowerOrGround: false, padIds: ['fixture:oval'] },
+      ],
+      traces: [{
+        id: 'fixture-trace',
+        netName: 'N1',
+        layer: 'F.Cu',
+        widthMm: 0.42,
+        points: [{ xMm: 15, yMm: 15 }, { xMm: 17, yMm: 15 }],
+      }],
+      vias: [],
+      mountingHoles: [],
+      drc: {
+        passed: true,
+        errorCount: 0,
+        warningCount: 0,
+        routedNetCount: 0,
+        totalNetCount: 0,
+        routedCompletionPct: 100,
+        totalTraceLengthMm: 2,
+        viaCount: 0,
+        violations: [],
+      },
+      usingSyntheticFallback: false,
+      unmappedPins: [],
+    };
+    const files = exportGerberBundle(layout);
+    const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
+    const bottomCopper = files.find((file) => file.filename.endsWith('.GBL'))!;
+    const topMask = files.find((file) => file.filename.endsWith('.GTS'))!;
+    const bottomMask = files.find((file) => file.filename.endsWith('.GBS'))!;
+    expect(topCopper.content).toContain('C,1.250*%');
+    expect(topCopper.content).toContain('R,1.400X1.800*%');
+    expect(topCopper.content).toContain('O,2.200X1.100*%');
+    expect(topCopper.content).toContain('D03*');
+    expect(topCopper.content).toContain('%LR90*%');
+    expect(topCopper.content).toContain('X150000Y-200000D03*');
+    expect(bottomCopper.content).toContain('C,1.250*%');
+    expect(bottomCopper.content).toContain('X150000Y150000D03*');
+    expect(bottomCopper.content).not.toContain('X200000Y150000D03*');
+    expect(bottomCopper.content).not.toContain('X250000Y150000D03*');
+    expect(topMask.content).toContain('C,1.450*%');
+    expect(topMask.content).toContain('R,1.600X2.000*%');
+    expect(topMask.content).toContain('O,2.400X1.300*%');
+    expect(topMask.content).toContain('%LR90*%');
+    expect(topMask.content).toContain('X150000Y-200000D03*');
+    expect(bottomMask.content).toContain('C,1.450*%');
+    expect(bottomMask.content).not.toContain('R,1.600X2.000*%');
+    expect(bottomMask.content).not.toContain('O,2.400X1.300*%');
+    expect((bottomMask.content.match(/D03\*/g) ?? []).length).toBe(1);
+    expect(bottomMask.content).toContain('X150000Y150000D03*');
+    const pth = files.find((file) => file.filename.endsWith('_PTH.DRL'))!;
+    const npth = files.find((file) => file.filename.endsWith('_NPTH.DRL'))!;
+    expect(pth.content).toContain('T01C0.700');
+    expect(pth.content).toContain('X15.000Y15.000');
+    const parsedTools = new Map([...pth.content.matchAll(/^T([0-9]+)C([0-9.]+)$/gm)].map((match) => [match[1], Number(match[2])]));
+    let activeTool = '';
+    const parsedHits: Array<{ tool: string; x: number; y: number }> = [];
+    for (const line of pth.content.split('\n')) {
+      const selection = line.match(/^T([0-9]+)$/);
+      const hit = line.match(/^X(-?[0-9.]+)Y(-?[0-9.]+)$/);
+      if (selection) activeTool = selection[1];
+      else if (hit) parsedHits.push({ tool: activeTool, x: Number(hit[1]), y: Number(hit[2]) });
+    }
+    expect(parsedTools.get('01')).toBe(0.7);
+    expect(parsedHits).toContainEqual({ tool: '01', x: 15, y: 15 });
+    expect(npth.content).toContain('T01C0.700');
+    expect(npth.content).toContain('X10.000Y10.000');
+    expect(npth.content).not.toContain('X15.000Y15.000');
+    expect(topCopper.content).not.toContain('X100000Y100000D03*');
+    expect(topMask.content).not.toContain('X100000Y100000D03*');
+    const dCodeDefinitions = [...topCopper.content.matchAll(/%ADD([0-9]+)/g)];
+    expect(new Set(dCodeDefinitions.map((match) => match[1])).size).toBe(dCodeDefinitions.length);
+    layout.vias = [{ id: 'duplicate-via', netName: 'N1', xMm: 15, yMm: 15, outerDiaMm: 0.9, drillDiaMm: 0.45 }];
+    expect(() => exportGerberBundle(layout)).toThrow('duplicate drill hit');
+    layout.vias = [];
+    layout.fabricationBlockers = undefined;
+    layout.footprints[0].pads[0].widthMm = 1.5;
+    expect(() => exportGerberBundle(layout)).toThrow('unequal width and height');
+    layout.footprints[0].pads[0].widthMm = 1.25;
+    layout.fabricationBlockers = ['unsupported outline'];
+    expect(() => exportGerberBundle(layout)).toThrow('unsupported outline');
+  });
+
   it('declares and selects an aperture for every unique generated trace width', () => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
     const layout = buildPcbLayoutFromCircuit(preset.data.components, preset.data.connections, {

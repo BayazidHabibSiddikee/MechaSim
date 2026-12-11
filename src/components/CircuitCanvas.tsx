@@ -1707,7 +1707,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
-    if (activeTool === 'toggle') {
+    if (activeTool === 'toggle' || (simRunning && isActuatable(comp.type))) {
       if (isActuatable(comp.type)) {
         onToggleActuation(comp.id);
       }
@@ -2933,7 +2933,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       data-testid={`wire-electron-stream-${conn.id}`}
                       fill="none"
                       stroke={visual.electronPacketColor}
-                      strokeWidth={Math.max(1.6, visual.strokeWidth * 0.72)}
+                      strokeWidth={Math.max(2.8, visual.strokeWidth * 0.82)}
                       strokeDasharray={visual.electronPacketDashArray}
                       strokeLinejoin="round"
                       strokeLinecap="round"
