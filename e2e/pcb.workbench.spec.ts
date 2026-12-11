@@ -12,3 +12,36 @@ test('opens the PCB workspace and inspects a sample board', async ({ page }) => 
   await expect(page.getByTestId('pcb-export-validation-report-btn')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('moves a footprint and restores its position after closing PCB Studio', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-create-btn').click();
+  const footprint = page.locator('[data-testid^="pcb-footprint-"]').first();
+  await expect(footprint).toBeVisible();
+  await footprint.click();
+  const placement = page.getByText(/Place .*\([\d.]+,\s*[\d.]+ mm\)/).first();
+  const before = await placement.textContent();
+  await page.getByTitle('Nudge Right 2.54mm').click();
+  await expect(placement).not.toHaveText(before ?? '');
+  const after = await placement.textContent();
+
+  await page.getByRole('button', { name: /^2D$/ }).click();
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-create-btn').click();
+  await footprint.click();
+  await expect(placement).toHaveText(after ?? '');
+  const box = await footprint.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box!.x + box!.width / 2 + 35, box!.y + box!.height / 2 + 20, { steps: 8 });
+  await page.mouse.up();
+  await expect(placement).not.toHaveText(after ?? '');
+  const dragged = await placement.textContent();
+  await page.getByRole('button', { name: /^2D$/ }).click();
+  await page.getByTestId('header-open-pcb-btn').click();
+  await footprint.click();
+  await expect(placement).toHaveText(dragged ?? '');
+  await expect(page.getByTestId('header-open-pcb-btn')).toBeVisible();
+});

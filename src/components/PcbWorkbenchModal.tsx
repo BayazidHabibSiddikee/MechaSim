@@ -297,6 +297,17 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const pcbFileInputRef = useRef<HTMLInputElement>(null);
   const schFileInputRef = useRef<HTMLInputElement>(null);
   const pcbSvgRef = useRef<SVGSVGElement>(null);
+  const footprintDragRef = useRef<{
+    compId: string; pointerId: number; startX: number; startY: number;
+    dxMm: number; dyMm: number; rotDeg: number;
+  } | null>(null);
+
+  const boardPointFromClient = (clientX: number, clientY: number) => {
+    const matrix = pcbSvgRef.current?.getScreenCTM();
+    if (!matrix) return null;
+    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+    return { x: point.x, y: point.y };
+  };
 
   React.useEffect(() => {
     if (!externalKiCadPcb) return;
@@ -1448,6 +1459,25 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                   viewBox={`-4 -4 ${activeLayout.config.widthMm + 8} ${activeLayout.config.heightMm + 8}`}
                   style={{ transform: `scale(${pcbZoom})`, transformOrigin: 'center center' }}
                   className="w-full h-full select-none max-h-[540px] transition-transform"
+                  onPointerMove={(e) => {
+                    const drag = footprintDragRef.current;
+                    if (!drag || drag.pointerId !== e.pointerId) return;
+                    const point = boardPointFromClient(e.clientX, e.clientY);
+                    if (!point) return;
+                    const grid = Math.max(0.1, activeLayout.config.gridPitchMm);
+                    const snap = (value: number) => Number((Math.round(value / grid) * grid).toFixed(2));
+                    setPlacementOverrides((prev) => ({
+                      ...prev,
+                      [drag.compId]: {
+                        dxMm: snap(drag.dxMm + point.x - drag.startX),
+                        dyMm: snap(drag.dyMm + point.y - drag.startY),
+                        rotDeg: drag.rotDeg,
+                      },
+                    }));
+                  }}
+                  onPointerUp={(e) => {
+                    if (footprintDragRef.current?.pointerId === e.pointerId) footprintDragRef.current = null;
+                  }}
                   onMouseMove={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     const xMm =
@@ -1565,6 +1595,21 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                   {activeLayout.footprints.map((fp) => (
                     <g
                       key={fp.compId}
+                      data-testid={`pcb-footprint-${fp.compId}`}
+                      onPointerDown={(e) => {
+                        if (entryMode !== 'create' || e.button !== 0) return;
+                        const point = boardPointFromClient(e.clientX, e.clientY);
+                        if (!point) return;
+                        const override = placementOverrides[fp.compId];
+                        footprintDragRef.current = {
+                          compId: fp.compId, pointerId: e.pointerId,
+                          startX: point.x, startY: point.y,
+                          dxMm: override?.dxMm ?? 0, dyMm: override?.dyMm ?? 0,
+                          rotDeg: override?.rotDeg ?? fp.rotationDeg,
+                        };
+                        pcbSvgRef.current?.setPointerCapture(e.pointerId);
+                        setSelectedFootprintId(fp.compId);
+                      }}
                       onClick={() => setSelectedFootprintId(fp.compId)}
                       className="cursor-pointer"
                     >
@@ -1573,7 +1618,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         y={fp.yMm - fp.heightMm / 2}
                         width={fp.widthMm}
                         height={fp.heightMm}
-                        fill={selectedFootprintId === fp.compId ? '#38bdf8' : 'none'}
+                        fill={selectedFootprintId === fp.compId ? '#38bdf8' : 'transparent'}
                         fillOpacity={0.18}
                         stroke={showSilkscreen ? '#fef08a' : 'transparent'}
                         strokeWidth={0.28}
