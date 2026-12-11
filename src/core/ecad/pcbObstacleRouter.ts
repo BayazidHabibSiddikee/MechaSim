@@ -184,63 +184,84 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
     const samples = Math.max(1, Math.ceil(distance / (step / 3)));
     for (let i = 1; i <= samples; i++) {
       const t = i / samples;
-      const point = {
-        xMm: from.xMm + (to.xMm - from.xMm) * t,
-        yMm: from.yMm + (to.yMm - from.yMm) * t,
-      };
-      if (pointBlocked(point, input, inflation)) return false;
+      const x = Math.round((from.xMm + (to.xMm - from.xMm) * t) / step);
+      const y = Math.round((from.yMm + (to.yMm - from.yMm) * t) / step);
+      // The occupancy grid already includes half-cell clearance inflation,
+      // so sampling it is both conservative and much cheaper than rescanning
+      // every pad, segment and via for each lead sample.
+      if (isBlockedCell(x, y)) return false;
     }
     return true;
   };
-  // A crowded fine-pitch connector may have no clear lead among the first
-  // few grid rings. Search radial escape corridors out to 16 mm rather than
-  // rejecting a valid board merely because the nearest free cell is trapped.
-  // Each candidate still requires a fully clear straight pad-entry/exit lead.
-  const escapeDirections = Array.from({ length: 48 }, (_, index) => {
-    const angle = (index / 48) * Math.PI * 2;
-    return [Math.cos(angle), Math.sin(angle)] as const;
-  });
-  const freeDirections = input.routingAngleMode === 'orthogonal'
+
+  const directions = input.routingAngleMode === 'orthogonal'
     ? [[1, 0], [-1, 0], [0, 1], [0, -1]]
     : [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-  const findFree = (
+  const escapeRadius = 16; // 4 mm search around each pad at the 0.25 mm grid
+  const candidatesPerSector = 6;
+  type EscapeCandidate = { x: number; y: number; index: number; leadCost: number; score: number };
+  const findEscapeCandidates = (
     cx: number,
     cy: number,
     origin: Point,
     target: Point
-  ): [number, number] | null => {
-    // Do not take the first visible cell around a pad. Several cells can have
-    // a clear lead but terminate in a pocket between neighbouring connector
-    // pads. Prefer an escape cell with the largest open neighbourhood, then
-    // the shortest lead and the closest direction toward the target.
-    const candidates = new Map<number, { x: number; y: number; score: number }>();
-    for (let radius = 1; radius <= 40; radius++) {
-      for (const [dx, dy] of escapeDirections) {
-        const x = cx + Math.round(dx * radius), y = cy + Math.round(dy * radius);
-        if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
-        const index = toIndex(x, y);
-        if (candidates.has(index) || !leadIsClear(origin, toPoint(x, y))) continue;
-        const openNeighbours = freeDirections.reduce((count, [nx, ny]) =>
-          count + (isBlockedCell(x + nx, y + ny) ? 0 : 1), 0);
-        const leadLength = Math.hypot(x - cx, y - cy);
-        const targetDistance = Math.hypot(target.xMm / step - x, target.yMm / step - y);
-        const score = openNeighbours * 100 - leadLength * 1.5 - targetDistance * 0.02;
-        candidates.set(index, { x, y, score });
+  ): EscapeCandidate[] => {
+    const sectors: EscapeCandidate[][] = Array.from({ length: 8 }, () => []);
+    for (let radius = 1; radius <= escapeRadius; radius++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (const dy of [-radius, radius]) {
+          const x = cx + dx, y = cy + dy;
+          if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
+          if (!leadIsClear(origin, toPoint(x, y))) continue;
+          const openNeighbours = directions.reduce((count, [nx, ny]) =>
+            count + (isBlockedCell(x + nx, y + ny) ? 0 : 1), 0);
+          let localOpen = 0;
+          for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
+            if (!isBlockedCell(x + ox, y + oy)) localOpen++;
+          }
+          const leadCost = Math.hypot(x - cx, y - cy);
+          const targetDistance = Math.hypot(target.xMm / step - x, target.yMm / step - y);
+          const score = openNeighbours * 20 + localOpen * 0.5 - leadCost * 2 - targetDistance * 0.005;
+          const sector = (Math.floor((Math.atan2(dy, dx) + Math.PI) / (Math.PI / 4)) + 8) % 8;
+          const bucket = sectors[sector];
+          bucket.push({ x, y, index: toIndex(x, y), leadCost, score });
+          bucket.sort((a, b) => b.score - a.score);
+          if (bucket.length > candidatesPerSector) bucket.pop();
+        }
       }
-      // Once we have a completely open escape neighbourhood at this small
-      // radius, later rings cannot improve its primary score materially.
-      if ([...candidates.values()].some((candidate) => {
-        const x = candidate.x, y = candidate.y;
-        return freeDirections.every(([nx, ny]) => !isBlockedCell(x + nx, y + ny)) &&
-          Math.hypot(x - cx, y - cy) <= radius;
-      })) break;
+      for (let dy = -radius + 1; dy < radius; dy++) {
+        for (const dx of [-radius, radius]) {
+          const x = cx + dx, y = cy + dy;
+          if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
+          if (!leadIsClear(origin, toPoint(x, y))) continue;
+          const openNeighbours = directions.reduce((count, [nx, ny]) =>
+            count + (isBlockedCell(x + nx, y + ny) ? 0 : 1), 0);
+          let localOpen = 0;
+          for (let oy = -2; oy <= 2; oy++) for (let ox = -2; ox <= 2; ox++) {
+            if (!isBlockedCell(x + ox, y + oy)) localOpen++;
+          }
+          const leadCost = Math.hypot(x - cx, y - cy);
+          const targetDistance = Math.hypot(target.xMm / step - x, target.yMm / step - y);
+          const score = openNeighbours * 20 + localOpen * 0.5 - leadCost * 2 - targetDistance * 0.005;
+          const sector = (Math.floor((Math.atan2(dy, dx) + Math.PI) / (Math.PI / 4)) + 8) % 8;
+          const bucket = sectors[sector];
+          bucket.push({ x, y, index: toIndex(x, y), leadCost, score });
+          bucket.sort((a, b) => b.score - a.score);
+          if (bucket.length > candidatesPerSector) bucket.pop();
+        }
+      }
     }
-    const best = [...candidates.values()].sort((a, b) => b.score - a.score)[0];
-    return best ? [best.x, best.y] : null;
+    const unique = new Map<number, EscapeCandidate>();
+    for (const candidate of sectors.flat()) {
+      const existing = unique.get(candidate.index);
+      if (!existing || candidate.score > existing.score) unique.set(candidate.index, candidate);
+    }
+    return [...unique.values()];
   };
-  const start = findFree(startX, startY, input.start, input.end);
-  const end = findFree(endX, endY, input.end, input.start);
-  if (!start || !end) return null;
+
+  const startCandidates = findEscapeCandidates(startX, startY, input.start, input.end);
+  const endCandidates = findEscapeCandidates(endX, endY, input.end, input.start);
+  if (startCandidates.length === 0 || endCandidates.length === 0) return null;
 
   const directions = input.routingAngleMode === 'orthogonal'
     ? [[1,0],[-1,0],[0,1],[0,-1]]
@@ -250,19 +271,35 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   const parent = new Int32Array(total); parent.fill(-1);
   const closed = new Uint8Array(total);
   const heap = new MinHeap();
-  const startIndex = toIndex(start[0], start[1]), endIndex = toIndex(end[0], end[1]);
-  const heuristic = (x: number, y: number) => input.routingAngleMode === 'orthogonal'
-    ? Math.abs(end[0] - x) + Math.abs(end[1] - y)
-    : Math.max(Math.abs(end[0] - x), Math.abs(end[1] - y)) + (Math.SQRT2 - 1) * Math.min(Math.abs(end[0] - x), Math.abs(end[1] - y));
-  best[startIndex] = 0;
-  heap.push({ x: start[0], y: start[1], g: 0, f: heuristic(start[0], start[1]), parent: -1, direction: -1 });
+  const endMask = new Uint8Array(total);
+  for (const candidate of endCandidates) endMask[candidate.index] = 1;
+  const maxGoalEscape = escapeRadius * 2;
+  const heuristic = (x: number, y: number) => {
+    const dx = Math.abs(Math.round(input.end.xMm / step) - x);
+    const dy = Math.abs(Math.round(input.end.yMm / step) - y);
+    const lowerBound = input.routingAngleMode === 'orthogonal'
+      ? dx + dy
+      : Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+    // Any destination escape is within a square of escapeRadius cells.
+    return Math.max(0, lowerBound - maxGoalEscape);
+  };
+  for (const candidate of startCandidates) {
+    if (candidate.leadCost >= best[candidate.index]) continue;
+    best[candidate.index] = candidate.leadCost;
+    heap.push({
+      x: candidate.x, y: candidate.y,
+      g: candidate.leadCost,
+      f: candidate.leadCost + heuristic(candidate.x, candidate.y),
+      parent: -1, direction: -1,
+    });
+  }
   let visited = 0;
   while (heap.size && visited < total) {
     const current = heap.pop()!;
     const index = toIndex(current.x, current.y);
     if (closed[index]) continue;
     closed[index] = 1; visited++;
-    if (index === endIndex) {
+    if (endMask[index] === 1) {
       const cells: Point[] = [];
       let cursor = index;
       while (cursor >= 0) {
