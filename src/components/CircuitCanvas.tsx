@@ -1749,9 +1749,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       onOpenInstrumentGraph
     ) {
       onOpenInstrumentGraph(comp.id);
-    } else if (isActuatable(comp.type)) {
-      onToggleActuation(comp.id);
     }
+    // Actuatable components are handled by the single-click path above.
   };
 
   const handlePortPointerDown = (e: React.PointerEvent, port: WorldPort) => {
@@ -3103,6 +3102,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 <g
                   transform={`rotate(${rot}, ${cx}, ${cy}) translate(${comp.x}, ${comp.y})`}
                   onPointerDown={(e) => handleComponentPointerDown(e, comp)}
+                  onClick={(e) => {
+                    // In normal select mode, a single click is a physical press
+                    // for actuatable parts. Dragging does not emit click, so
+                    // component movement remains unaffected.
+                    if (activeTool === 'select' && isActuatable(comp.type)) {
+                      e.stopPropagation();
+                      onToggleActuation(comp.id);
+                    }
+                  }}
                   onDoubleClick={(e) => handleComponentDoubleClick(e, comp)}
                   className={
                     activeTool === 'delete'
