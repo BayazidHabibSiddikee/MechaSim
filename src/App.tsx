@@ -142,6 +142,7 @@ import { PropertiesPanel } from './components/PropertiesPanel';
 import { PlcEditorDrawer } from './components/PlcEditorDrawer';
 import { McuIdeDrawer } from './components/McuIdeDrawer';
 import { HelpModal } from './components/HelpModal';
+import { AboutMechaSimModal } from './components/AboutMechaSimModal';
 import { TelemetryGraph } from './components/TelemetryGraph';
 import { SimulationLogsConsole, SimLogEntry } from './components/SimulationLogsConsole';
 import { SettingsModal, SettingsModalTab } from './components/SettingsModal';
@@ -202,6 +203,7 @@ export function App() {
 
   const [settings, setSettings] = useState<WorkspaceSettings>(() => loadWorkspaceSettings());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsModalTab>('ui');
   const [addonsOpen, setAddonsOpen] = useState(false);
   const [snapshots, setSnapshots] = useState<ProjectSnapshotEntry[]>(() => loadProjectSnapshots());
@@ -2204,7 +2206,7 @@ Ohm's Law:
               MechaSim
             </span>
             <span className="text-[10px] font-medium tracking-wide text-[var(--fs-text-3)] whitespace-nowrap mt-0.5">
-              From Simulation to Creation
+              Simulation to Creation
             </span>
           </div>
           <div className="hidden sm:block h-4 w-px bg-[var(--fs-border)] shrink-0" />
@@ -2645,6 +2647,7 @@ Ohm's Law:
               onToggleSound={() => setSoundEnabled((v) => !v)}
               onOpenLearn={() => setLearnOpen(true)}
               onOpenHelp={() => setHelpOpen(true)}
+              onOpenAbout={() => setAboutOpen(true)}
             />
           </div>
         </div>
@@ -3825,6 +3828,7 @@ Ohm's Law:
         onOpenCustomizeModal={() => setHelpOpen(true)}
         onStatus={setStatusMsg}
       />
+      <AboutMechaSimModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
       <HelpModal
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
