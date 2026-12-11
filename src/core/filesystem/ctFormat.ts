@@ -503,6 +503,7 @@ export function exportPrjArchive(project: FluidSimProject): Uint8Array {
     activeTabId: project.activeTabId,
     openPlcTabIds: project.openPlcTabIds ?? [],
     activePlcTabId: project.activePlcTabId ?? null,
+    pcbDocuments: project.pcbDocuments ?? {},
     nodes: Object.values(project.nodes).map((n) => ({
       id: n.id,
       parentId: n.parentId,
@@ -571,6 +572,7 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
       activeTabId?: string | null;
       openPlcTabIds?: string[];
       activePlcTabId?: string | null;
+      pcbDocuments?: FluidSimProject['pcbDocuments'];
       nodes?: FsNode[];
     };
 
@@ -627,6 +629,7 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
       activeTabId: manifest.activeTabId ?? null,
       openPlcTabIds: manifest.openPlcTabIds ?? [],
       activePlcTabId: manifest.activePlcTabId ?? null,
+      pcbDocuments: manifest.pcbDocuments ?? {},
     };
   }
 

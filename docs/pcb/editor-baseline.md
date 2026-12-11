@@ -21,4 +21,4 @@ Click selects a footprint; drag does not move it. The create view exposes nudge 
 
 `PcbLayoutResult` holds board config in millimeters, footprints and absolute pad positions, nets, two copper layers of traces, vias, mounting holes and a derived DRC report. Generated boards come from schematic components and connections. Package and placement overrides live only in `PcbWorkbenchModal` state. `FluidSimProject` stores circuit, PLC, CAD and telemetry nodes, but no PCB document. Consequently PCB adjustments do not survive closing and reopening the workspace.
 
-Phase 1 starts with a versioned document envelope and round-trip validation. The save/reopen gate still requires connecting that document to the project filesystem and the editor. Phase 2 should then add direct placement and editing controls backed by that persistent document.
+Phase 1 now has a versioned document envelope and `.prj` archive round-trip validation. The save/reopen gate still requires connecting board edits in the editor to the project document. Phase 2 should then add direct placement and editing controls backed by that persistent document.

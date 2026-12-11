@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createPcbDocument, parsePcbDocument, serializePcbDocument } from '../core/ecad/pcbDocument';
 import { buildPcbLayoutFromCircuit, createDefaultPcbBoardConfig } from '../engine/ultiboardPcbEngine';
+import { exportPrjArchive, importPrjArchive } from '../core/filesystem/ctFormat';
+import { createDefaultFluidSimProject } from '../core/filesystem/projectStore';
 
 describe('versioned PCB document', () => {
   const layout = buildPcbLayoutFromCircuit([], [], createDefaultPcbBoardConfig('TestBoard'));
@@ -28,5 +30,14 @@ describe('versioned PCB document', () => {
     const broken = createPcbDocument(layout);
     broken.layout.config.widthMm = -1;
     expect(() => parsePcbDocument(serializePcbDocument(broken))).toThrow(/geometry/);
+  });
+
+  it('survives a .prj project archive round trip', () => {
+    const project = createDefaultFluidSimProject();
+    const document = createPcbDocument(layout, project.activeTabId);
+    project.pcbDocuments = { [project.activeTabId ?? 'board']: document };
+    const bytes = exportPrjArchive(project);
+    const reopened = importPrjArchive(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, 'board.prj');
+    expect(reopened.pcbDocuments).toEqual(project.pcbDocuments);
   });
 });
