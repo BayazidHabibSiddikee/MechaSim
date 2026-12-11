@@ -225,7 +225,7 @@ function getPackageDims(pkg: PcbPackageStyle): { w: number; h: number } {
 }
 
 type GerberPreviewPrimitive = {
-  kind: 'line' | 'flash' | 'drill';
+  kind: 'line' | 'flash' | 'drill' | 'region';
   x1: number;
   y1: number;
   x2: number;
@@ -234,6 +234,7 @@ type GerberPreviewPrimitive = {
   height: number;
   shape: 'circle' | 'rect' | 'oval';
   rotation?: number;
+  points?: Array<{ x: number; y: number }>;
 };
 
 export function parseGerberPreview(content: string, format: GerberFileArtifact['format']): GerberPreviewPrimitive[] {
@@ -262,8 +263,29 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
   let x = 0, y = 0;
   let scale = 0.0001;
   let rotation = 0;
+  let inRegion = false;
+  let regionPoints: Array<{ x: number; y: number }> = [];
   for (const raw of content.split(/\r?\n/)) {
     const line = raw.trim();
+    if (line === 'G36*') {
+      inRegion = true;
+      regionPoints = [];
+      continue;
+    }
+    if (line === 'G37*') {
+      if (regionPoints.length >= 3) {
+        primitives.push({
+          kind: 'region',
+          x1: regionPoints[0].x, y1: regionPoints[0].y,
+          x2: regionPoints[regionPoints.length - 1].x, y2: regionPoints[regionPoints.length - 1].y,
+          width: 0, height: 0, shape: 'circle',
+          points: regionPoints,
+        });
+      }
+      inRegion = false;
+      regionPoints = [];
+      continue;
+    }
     const formatMatch = line.match(/%FSLAX(\d)(\d)Y\d\d\*%/);
     if (formatMatch) scale = Math.pow(10, -Number(formatMatch[2]));
     const apertureMatch = line.match(/%ADD(\d+)([CRO]),([0-9.]+)(?:X([0-9.]+))?\*%/);
@@ -287,7 +309,14 @@ export function parseGerberPreview(content: string, format: GerberFileArtifact['
     const nextX = Number((rawX * Math.cos(angle) - rawY * Math.sin(angle)).toFixed(4));
     const nextY = Number((rawX * Math.sin(angle) + rawY * Math.cos(angle)).toFixed(4));
     const operation = Number(command[3]);
-    if (operation === 2) { x = nextX; y = nextY; continue; }
+    if (operation === 2) {
+      if (inRegion) regionPoints.push({ x: nextX, y: nextY });
+      x = nextX; y = nextY; continue;
+    }
+    if (inRegion && operation === 1) {
+      regionPoints.push({ x: nextX, y: nextY });
+      x = nextX; y = nextY; continue;
+    }
     const aperture = apertures.get(selectedAperture) ?? { shape: 'circle' as const, width: 0.2, height: 0.2 };
     const isFlash = operation === 3;
     primitives.push({
@@ -1515,6 +1544,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         <g transform={`translate(0 ${activeLayout.config.heightMm}) scale(1 -1)`}>
                           {activeGerberPreview.map((primitive, index) => {
                             const color = primitive.kind === 'drill' ? '#38bdf8' : primitive.kind === 'line' ? '#fbbf24' : '#34d399';
+                            if (primitive.kind === 'region' && primitive.points) {
+                              return <polygon key={index} points={primitive.points.map((point) => `${point.x},${point.y}`).join(' ')} fill={color} fillOpacity={0.38} stroke={color} strokeWidth={0.12} />;
+                            }
                             if (primitive.kind === 'line') {
                               return <line key={index} x1={primitive.x1} y1={primitive.y1} x2={primitive.x2} y2={primitive.y2} stroke={color} strokeWidth={primitive.width} strokeLinecap="round" />;
                             }
