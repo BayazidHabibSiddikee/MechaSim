@@ -4789,14 +4789,14 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`mult-${hm.order}`}>
                                     <ReferenceLine
-                                      x={hm.order * report.fftSettings.f1Hz}
+                                      x={hm.freqHz}
                                       stroke={multipleColor}
                                       strokeWidth={isSelected ? 1.75 : 1.15}
                                       strokeOpacity={isSelected ? 0.92 : 0.48}
                                       strokeDasharray="3 3"
                                     />
                                     <ReferenceDot
-                                      x={hm.order * report.fftSettings.f1Hz}
+                                      x={hm.freqHz}
                                       y={hm.chartY}
                                       r={isSelected ? 5.25 : 3.75}
                                       fill={multipleColor}
@@ -4847,7 +4847,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`peak-${peak.order}`}>
                                     <ReferenceLine
-                                      x={peak.order * report.fftSettings.f1Hz}
+                                      x={peak.freqHz}
                                       stroke={markerColor}
                                       strokeWidth={isPrimary || isSecondary ? 1.5 : 1}
                                       strokeOpacity={
@@ -4856,7 +4856,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                       strokeDasharray={isPrimary ? '4 2' : '2 3'}
                                     />
                                     <ReferenceDot
-                                      x={peak.order * report.fftSettings.f1Hz}
+                                      x={peak.freqHz}
                                       y={peak.chartY}
                                       r={
                                         isSelected
@@ -4909,13 +4909,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`harm-${hm.order}`}>
                                     <ReferenceLine
-                                      x={hm.order * report.fftSettings.f1Hz}
+                                      x={hm.freqHz}
                                       stroke={harmonicColor}
                                       strokeOpacity={isSelected ? 0.9 : 0.55}
                                       strokeDasharray="3 2"
                                     />
                                     <ReferenceDot
-                                      x={hm.order * report.fftSettings.f1Hz}
+                                      x={hm.freqHz}
                                       y={hm.chartY}
                                       r={isSelected ? 5.5 : isPrimary || isSecondary ? 4.75 : 4.25}
                                       fill={harmonicColor}
@@ -4961,7 +4961,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <ReferenceDot
                                     key={`unavg-ref-${pt.order}`}
-                                    x={pt.order * report.fftSettings.f1Hz}
+                                    x={pt.freqHz}
                                     y={unavgY}
                                     r={2.4}
                                     fill="none"
@@ -5003,7 +5003,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               return (
                                 <ReferenceDot
                                   key={`peak-hold-dot-${pt.order}`}
-                                  x={pt.order * report.fftSettings.f1Hz}
+                                  x={pt.freqHz}
                                   y={peakY}
                                   r={isDominantTransient ? 3.8 : 2.8}
                                   fill={isDominantTransient ? '#F59E0B' : '#FBBF24'}
