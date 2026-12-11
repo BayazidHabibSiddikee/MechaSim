@@ -852,18 +852,46 @@ export function buildPcbLayoutFromCircuit(
   // the board before the constrained nets are considered.
   const routeRequests = nets.flatMap((net) => {
     const traceW = net.isPowerOrGround ? config.powerTraceWidthMm : config.signalTraceWidthMm;
-    return net.padIds.slice(0, -1).flatMap((padId, index) => {
-      const pStart = padById.get(padId);
-      const pEnd = padById.get(net.padIds[index + 1]);
-      if (!pStart || !pEnd) return [];
-      return [{
-        net,
-        traceW,
-        pStart,
-        pEnd,
-        distance: Math.hypot(pEnd.xMm - pStart.xMm, pEnd.yMm - pStart.yMm),
-      }];
-    });
+    const pads = net.padIds
+      .map((padId) => padById.get(padId))
+      .filter((pad): pad is PcbPad => Boolean(pad));
+    if (pads.length < 2) return [];
+
+    // A net with fanout greater than two should be routed as a geometric tree,
+    // not as an arbitrary chain in schematic connection order. Prim's MST
+    // minimizes the initial copper skeleton and keeps local branches local.
+    const connected = [pads[0]];
+    const remaining = new Map(pads.slice(1).map((pad) => [pad.id, pad]));
+    const requests: Array<{
+      net: typeof nets[number];
+      traceW: number;
+      pStart: PcbPad;
+      pEnd: PcbPad;
+      distance: number;
+    }> = [];
+    while (remaining.size > 0) {
+      let best:
+        | { pStart: PcbPad; pEnd: PcbPad; distance: number }
+        | null = null;
+      for (const pStart of connected) {
+        for (const pEnd of remaining.values()) {
+          const distance = Math.hypot(pEnd.xMm - pStart.xMm, pEnd.yMm - pStart.yMm);
+          if (
+            !best ||
+            distance < best.distance - 1e-9 ||
+            (Math.abs(distance - best.distance) <= 1e-9 &&
+              `${pStart.id}:${pEnd.id}`.localeCompare(`${best.pStart.id}:${best.pEnd.id}`) < 0)
+          ) {
+            best = { pStart, pEnd, distance };
+          }
+        }
+      }
+      if (!best) break;
+      requests.push({ net, traceW, ...best });
+      connected.push(best.pEnd);
+      remaining.delete(best.pEnd.id);
+    }
+    return requests;
   }).sort((a, b) =>
     b.traceW - a.traceW ||
     b.distance - a.distance ||
