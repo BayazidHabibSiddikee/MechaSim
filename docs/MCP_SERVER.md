@@ -71,6 +71,8 @@ Use the MCP server management UI in VS Code to start or enable the MechaSim serv
 | `list_components` | Searches the component catalog by category, domain, or name/type. Supports `limit` (1–100) and `offset` pagination. |
 | `validate_circuit` | Validates a circuit JSON object against MechaSim's strict component, connection, and port schema. |
 | `run_simulation` | Runs the headless multi-domain FluidSim engine and returns final component/connection states. |
+
+The simulation engine advances in fixed 20 ms steps. `stepMs` may be omitted or set to 20; other values are rejected. The requested duration is rounded down to a whole number of steps, and `simulatedDurationMs` reports the time actually advanced. Durations below 20 ms execute zero steps and return a null final state.
 | `run_erc_and_coverage` | Runs schematic electrical rule checks and model-fidelity coverage analysis. |
 | `run_validation_suite` | Runs the built-in Validation Lab reference benchmark suite. |
 

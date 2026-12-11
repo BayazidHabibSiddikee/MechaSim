@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   createMechaSimMcpServer,
   getMechaSimInfoHandler,
@@ -79,6 +81,27 @@ describe('MechaSim MCP Server', () => {
     expect(result.stepsExecuted).toBe(3);
     expect(result.simulatedDurationMs).toBe(60);
     expect(result.finalState).toBeDefined();
+  });
+
+  it('reports actual simulated time and rejects unsupported steps through MCP', async () => {
+    const server = createMechaSimMcpServer();
+    const client = new Client({ name: 'timing-test', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const response = await client.callTool({ name: 'run_simulation', arguments: { components: [], connections: [], durationMs: 65 } });
+      const content = response.content as Array<{ type: string; text: string }>;
+      const result = JSON.parse(content[0].text);
+      expect(result.stepsExecuted).toBe(3);
+      expect(result.simulatedDurationMs).toBe(60);
+      expect(result.finalState.time).toBeCloseTo(0.06);
+      const rejected = await client.callTool({ name: 'run_simulation', arguments: { components: [], connections: [], stepMs: 5 } });
+      expect(rejected.isError).toBe(true);
+      expect(JSON.stringify(rejected.content)).toContain('requires 20 ms');
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 
   it('rejects malformed circuits before simulation', () => {

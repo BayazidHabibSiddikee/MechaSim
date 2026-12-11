@@ -145,12 +145,13 @@ function getValidatedCircuit(input: CircuitInput) {
 export function runSimulationHandler(args: SimulationInput) {
   const circuit = getValidatedCircuit(args);
   const requestedDuration = Number.isFinite(args.durationMs) ? (args.durationMs as number) : 500;
-  const requestedStep = Number.isFinite(args.stepMs) ? (args.stepMs as number) : 20;
   const durationMs = Math.max(10, Math.min(requestedDuration, 10000));
-  const stepMs = Math.min(Math.max(5, Math.min(requestedStep, 200)), durationMs);
-  const steps = Math.max(1, Math.floor(durationMs / stepMs));
-
   const engine = new FluidSimEngine();
+  const stepMs = engine.dt * 1000;
+  if (args.stepMs !== undefined && args.stepMs !== stepMs) {
+    throw new Error(`Unsupported timestep: the simulation engine requires ${stepMs} ms.`);
+  }
+  const steps = Math.floor(durationMs / stepMs);
   let state: unknown = null;
   for (let index = 0; index < steps; index += 1) {
     state = engine.step(circuit.components, circuit.connections);
@@ -221,7 +222,7 @@ export function createMechaSimMcpServer(): McpServer {
       components: z.array(z.unknown()).max(MCP_MAX_COMPONENTS).describe('Array of CircuitComponent objects (maximum 500)'),
       connections: z.array(z.unknown()).max(MCP_MAX_CONNECTIONS).describe('Array of CircuitConnection objects (maximum 1000)'),
       durationMs: z.number().finite().optional().describe('Requested simulation duration in ms (default 500, clamped to 10–10000)'),
-      stepMs: z.number().finite().optional().describe('Requested timestep in ms (default 20, clamped to 5–200)'),
+      stepMs: z.number().finite().optional().describe('Engine timestep in ms; only 20 is supported'),
     },
     async (args) => ({
       content: [
