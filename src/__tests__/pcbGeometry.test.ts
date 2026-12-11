@@ -48,7 +48,7 @@ describe('rotated PCB pad geometry', () => {
       )
     )`;
     const imported = importKiCadPcb(pcb);
-    expect(imported.layout.fabricationBlockers).toBeUndefined();
+    expect(imported.layout.fabricationBlockers).toEqual([]);
     expect(imported.layout.boardOutlineLoops).toHaveLength(1);
     expect(imported.layout.copperZones).toHaveLength(1);
     const files = exportGerberBundle(imported.layout);
