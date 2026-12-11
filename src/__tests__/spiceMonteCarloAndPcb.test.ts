@@ -268,18 +268,22 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(drc.passed, JSON.stringify(drc)).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
-    expect(gerbers.length).toBe(8);
+    expect(gerbers.length).toBe(9);
 
     const gtl = gerbers.find((g) => g.filename.endsWith('.GTL'));
     const gbl = gerbers.find((g) => g.filename.endsWith('.GBL'));
-    const drl = gerbers.find((g) => g.filename.endsWith('.DRL'));
+    const pth = gerbers.find((g) => g.filename.endsWith('_PTH.DRL'));
+    const npth = gerbers.find((g) => g.filename.endsWith('_NPTH.DRL'));
     const cpl = gerbers.find((g) => g.filename.endsWith('.csv'));
 
     expect(gtl?.content).toContain('%FSLAX24Y24*%');
     expect(gtl?.content).toContain('M02*');
     expect(gbl?.content).toContain('Bottom Copper (B.Cu)');
-    expect(drl?.content).toContain('M48');
-    expect(drl?.content).toContain('M30');
+    expect(pth?.content).toContain('M48');
+    expect(pth?.content).toContain('T01C0.900');
+    expect(pth?.content).toContain('M30');
+    expect(npth?.content).toContain('M48');
+    expect(npth?.content).toContain('M30');
     expect(cpl?.content).toContain('Designator,Component,Package,Mid X (mm),Mid Y (mm),Layer,Rotation');
   });
 });
@@ -530,6 +534,18 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(bottomMask.content).not.toContain('O,2.400X1.300*%');
     expect((bottomMask.content.match(/D03\*/g) ?? []).length).toBe(1);
     expect(bottomMask.content).toContain('X150000Y150000D03*');
+    const pth = files.find((file) => file.filename.endsWith('_PTH.DRL'))!;
+    const npth = files.find((file) => file.filename.endsWith('_NPTH.DRL'))!;
+    expect(pth.content).toContain('T01C0.700');
+    expect(pth.content).toContain('X15.000Y15.000');
+    expect(npth.content).not.toContain('X15.000Y15.000');
+    expect(new Set([...topCopper.content.matchAll(/%ADD(\d+)/g)].map((match) => match[1])).size)
+      .toBe([...topCopper.content.matchAll(/%ADD(\\d+)/g)].length);
+    layout.vias = [{ id: 'duplicate-via', netName: 'N1', xMm: 15, yMm: 15, outerDiaMm: 0.9, drillDiaMm: 0.45 }];
+    expect(() => exportGerberBundle(layout)).toThrow('duplicate drill hit');
+    layout.vias = [];
+    layout.fabricationBlockers = ['unsupported outline'];
+    expect(() => exportGerberBundle(layout)).toThrow('unsupported outline');
   });
 
   it('declares and selects an aperture for every unique generated trace width', () => {

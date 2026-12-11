@@ -1176,6 +1176,7 @@ export function importKiCadSchematic(
   pxPerMm = 8
 ): KiCadImportSummary {
   const warnings: string[] = [];
+  const fabricationBlockers: string[] = [];
   const roots = parseSExpr(fileText);
   const schRoot = roots.find((r): r is SExprNode[] => Array.isArray(r) && r[0] === 'kicad_sch');
   if (!schRoot) {
@@ -1632,8 +1633,9 @@ export function importKiCadPcb(
 
   const originX = edgeMinX;
   const originY = edgeMinY;
-  const boardW = Number(Math.max(40, edgeMaxX - edgeMinX).toFixed(2));
-  const boardH = Number(Math.max(30, edgeMaxY - edgeMinY).toFixed(2));
+  const boardW = Number((edgeMaxX - edgeMinX).toFixed(2));
+  const boardH = Number((edgeMaxY - edgeMinY).toFixed(2));
+  if (warnings.some((warning) => warning.includes('No Edge.Cuts outline'))) fabricationBlockers.push('KiCad board has no explicit Edge.Cuts outline.');
 
   const footprints: PcbFootprint[] = [];
   const mountingHoles: PcbMountingHole[] = [];
@@ -1699,6 +1701,10 @@ export function importKiCadPcb(
       const padType = typeof pNode[2] === 'string' ? pNode[2] : 'thru_hole';
       const padShapeRaw = typeof pNode[3] === 'string' ? pNode[3] : 'circle';
       if (padType !== 'smd') hasSmdOnly = false;
+      if (padType === 'np_thru_hole') { /* classified below as NPTH */ }
+      else if (!['smd', 'thru_hole', 'connect'].includes(padType)) fabricationBlockers.push('Unsupported KiCad pad type ' + padType + ' on ' + ref + '.');
+      if (padShapeRaw === 'roundrect') fabricationBlockers.push('Round-rectangle KiCad pad on ' + ref + ' is not represented exactly.');
+      else if (!['circle', 'rect', 'oval'].includes(padShapeRaw)) fabricationBlockers.push('Unsupported KiCad pad shape ' + padShapeRaw + ' on ' + ref + '.');
 
       const pAt = findSExprChild(pNode, 'at');
       const lx = pAt ? Number(pAt[1]) || 0 : 0;
@@ -1718,8 +1724,11 @@ export function importKiCadPcb(
       const h = sizeNode ? Math.max(0.6, Number(sizeNode[2]) || w) : w;
 
       const drillNode = findSExprChild(pNode, 'drill');
-      let drill = padType === 'smd' ? 0 : 0.85;
+      let drill = 0;
+      if (padType !== 'smd' && !drillNode) fabricationBlockers.push('Missing drill definition for through-hole pad ' + ref + ':' + padNum + '.');
       if (drillNode) {
+        if (drillNode.some((part) => part === 'oval')) fabricationBlockers.push('Oval KiCad drill on ' + ref + ':' + padNum + ' is not represented exactly.');
+        if (findSExprChild(drillNode, 'offset')) fabricationBlockers.push('Offset KiCad drill on ' + ref + ':' + padNum + ' is not represented exactly.');
         const dVal = Number(drillNode[1]);
         if (Number.isFinite(dVal) && dVal > 0) drill = dVal;
         else if (drillNode.length >= 3 && Number.isFinite(Number(drillNode[2]))) {
@@ -1737,7 +1746,7 @@ export function importKiCadPcb(
 
       const padId = `${compId}:pad_${pIdx + 1}`;
       const shape: PcbPad['shape'] =
-        padShapeRaw === 'rect' || padShapeRaw === 'roundrect'
+        padShapeRaw === 'rect'
           ? 'rect'
           : padShapeRaw === 'oval'
             ? 'oval'
@@ -1753,7 +1762,9 @@ export function importKiCadPcb(
         shape,
         widthMm: Number(w.toFixed(2)),
         heightMm: Number(h.toFixed(2)),
-        drillMm: Number(drill.toFixed(2)),
+        drillMm: Number(drill.toFixed(3)),
+        drillType: padType === 'np_thru_hole' ? 'non-plated' : 'plated',
+        rotationDeg: Number((((pAt && pAt.length >= 4 ? Number(pAt[3]) || 0 : 0) - rotDeg + 360) % 360).toFixed(2)),
       });
 
       if (netName) {
@@ -1776,6 +1787,7 @@ export function importKiCadPcb(
       widthMm: bodyW,
       heightMm: bodyH,
       rotationDeg: rotDeg,
+      layer: findSExprChild(fp, 'layer')?.[1] === 'B.Cu' ? 'B.Cu' : 'F.Cu',
       pads,
     });
   });
@@ -1869,7 +1881,7 @@ export function importKiCadPcb(
   }
 
   return {
-    layout: { ...baseLayout, drc },
+    layout: { ...baseLayout, drc, fabricationBlockers },
     boardTitle,
     footprintCount: footprints.length,
     traceCount: traces.length,

@@ -1707,7 +1707,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
-    if (activeTool === 'toggle') {
+    if (activeTool === 'toggle' || (simRunning && isActuatable(comp.type))) {
       if (isActuatable(comp.type)) {
         onToggleActuation(comp.id);
       }
