@@ -152,3 +152,46 @@ export function padToPadCopperDistance(a: PcbGeometryPad, b: PcbGeometryPad): nu
   if (bCorners.length && !aCorners.length && pointToPadCopperDistance(a, b) <= 1e-9) return 0;
   return best;
 }
+
+/** Returns board-coordinate samples on the actual copper boundary of a pad. */
+export function padCopperBoundarySamples(pad: PcbGeometryPad, count = 96): PcbGeometryPoint[] {
+  if (pad.shape === 'rect') return padCopperCorners(pad);
+  const halfWidth = Math.max(0, pad.widthMm / 2);
+  const halfHeight = Math.max(0, pad.heightMm / 2);
+  const rotation = ((pad.rotationDeg ?? 0) * Math.PI) / 180;
+  const toWorld = (x: number, y: number): PcbGeometryPoint => ({
+    xMm: pad.xMm + x * Math.cos(rotation) - y * Math.sin(rotation),
+    yMm: pad.yMm + x * Math.sin(rotation) + y * Math.cos(rotation),
+  });
+  if (pad.shape === 'circle') {
+    const radius = Math.max(halfWidth, halfHeight);
+    return Array.from({ length: count }, (_, index) => {
+      const angle = (index / count) * Math.PI * 2;
+      return toWorld(radius * Math.cos(angle), radius * Math.sin(angle));
+    });
+  }
+  const radius = Math.min(halfWidth, halfHeight);
+  const halfSegment = Math.abs(halfWidth - halfHeight);
+  const samplesPerCap = Math.max(8, Math.floor(count / 2));
+  const points: PcbGeometryPoint[] = [];
+  if (halfWidth >= halfHeight) {
+    for (let i = 0; i < samplesPerCap; i++) {
+      const angle = -Math.PI / 2 + (i / (samplesPerCap - 1)) * Math.PI;
+      points.push(toWorld(halfSegment + radius * Math.cos(angle), radius * Math.sin(angle)));
+    }
+    for (let i = 0; i < samplesPerCap; i++) {
+      const angle = Math.PI / 2 + (i / (samplesPerCap - 1)) * Math.PI;
+      points.push(toWorld(-halfSegment + radius * Math.cos(angle), radius * Math.sin(angle)));
+    }
+  } else {
+    for (let i = 0; i < samplesPerCap; i++) {
+      const angle = (i / (samplesPerCap - 1)) * Math.PI;
+      points.push(toWorld(radius * Math.cos(angle), halfSegment + radius * Math.sin(angle)));
+    }
+    for (let i = 0; i < samplesPerCap; i++) {
+      const angle = Math.PI + (i / (samplesPerCap - 1)) * Math.PI;
+      points.push(toWorld(radius * Math.cos(angle), -halfSegment + radius * Math.sin(angle)));
+    }
+  }
+  return points;
+}
