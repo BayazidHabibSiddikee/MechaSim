@@ -20,30 +20,17 @@ export function pointToPadCopperDistance(point: PcbGeometryPoint, pad: PcbGeomet
   const rx = Math.max(0, pad.widthMm / 2), ry = Math.max(0, pad.heightMm / 2);
   if (pad.shape === 'circle') return Math.max(0, Math.hypot(local.xMm, local.yMm) - Math.max(rx, ry));
   if (pad.shape === 'oval') {
-    const a = Math.max(rx, 1e-9), b = Math.max(ry, 1e-9);
-    const px = Math.abs(local.xMm), py = Math.abs(local.yMm);
-    if ((px / a) ** 2 + (py / b) ** 2 <= 1) return 0;
-    if (px < 1e-12) return Math.max(0, py - b);
-    if (py < 1e-12) return Math.max(0, px - a);
-    // Find the nearest point on the ellipse boundary by minimizing Euclidean
-    // distance over its first quadrant. The radial approximation is not the
-    // true shortest distance except on the principal axes.
-    const distanceAt = (theta: number) =>
-      (a * Math.cos(theta) - px) ** 2 + (b * Math.sin(theta) - py) ** 2;
-    let lo = 0, hi = Math.PI / 2;
-    const ratio = (Math.sqrt(5) - 1) / 2;
-    let left = hi - ratio * (hi - lo), right = lo + ratio * (hi - lo);
-    let leftValue = distanceAt(left), rightValue = distanceAt(right);
-    for (let i = 0; i < 48; i++) {
-      if (leftValue <= rightValue) {
-        hi = right; right = left; rightValue = leftValue;
-        left = hi - ratio * (hi - lo); leftValue = distanceAt(left);
-      } else {
-        lo = left; left = right; leftValue = rightValue;
-        right = lo + ratio * (hi - lo); rightValue = distanceAt(right);
-      }
-    }
-    return Math.sqrt(Math.max(0, Math.min(distanceAt(lo), distanceAt(hi), distanceAt((lo + hi) / 2))));
+    // KiCad/Gerber oval pads are obround capsules, not ellipses: a straight
+    // center segment with semicircular ends. Measure against that Minkowski sum.
+    const radius = Math.min(rx, ry);
+    const halfSegment = Math.abs(rx - ry);
+    const start = rx >= ry
+      ? { xMm: -halfSegment, yMm: 0 }
+      : { xMm: 0, yMm: -halfSegment };
+    const end = rx >= ry
+      ? { xMm: halfSegment, yMm: 0 }
+      : { xMm: 0, yMm: halfSegment };
+    return Math.max(0, pointToSegmentDistance(local, start, end) - radius);
   }
   const dx = Math.max(Math.abs(local.xMm) - rx, 0);
   const dy = Math.max(Math.abs(local.yMm) - ry, 0);
@@ -105,17 +92,15 @@ export function segmentToPadCopperDistance(
     for (let i = 0; i < 4; i++) best = Math.min(best, segmentSegmentDistance(a, b, corners[i], corners[(i + 1) % 4]));
     return best;
   }
-  const distanceAt = (t: number) => pointToPadCopperDistance({
-    xMm: a.xMm + (b.xMm - a.xMm) * t,
-    yMm: a.yMm + (b.yMm - a.yMm) * t,
-  }, { xMm: 0, yMm: 0, shape: 'oval', widthMm: pad.widthMm, heightMm: pad.heightMm });
-  let lo = 0, hi = 1;
-  for (let i = 0; i < 24; i++) {
-    const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
-    if (distanceAt(m1) <= distanceAt(m2)) hi = m2;
-    else lo = m1;
-  }
-  return Math.min(distanceAt(0), distanceAt(1), distanceAt((lo + hi) / 2));
+  const radius = Math.min(hx, hy);
+  const halfSegment = Math.abs(hx - hy);
+  const capsuleStart = hx >= hy
+    ? { xMm: -halfSegment, yMm: 0 }
+    : { xMm: 0, yMm: -halfSegment };
+  const capsuleEnd = hx >= hy
+    ? { xMm: halfSegment, yMm: 0 }
+    : { xMm: 0, yMm: halfSegment };
+  return Math.max(0, segmentSegmentDistance(a, b, capsuleStart, capsuleEnd) - radius);
 }
 
 export function padCopperCorners(pad: PcbGeometryPad): PcbGeometryPoint[] {
@@ -128,48 +113,42 @@ export function padCopperCorners(pad: PcbGeometryPad): PcbGeometryPoint[] {
   }));
 }
 
-function padBoundarySamples(pad: PcbGeometryPad, count = 96): PcbGeometryPoint[] {
-  if (pad.shape === 'rect') return padCopperCorners(pad);
-  const rx = Math.max(pad.widthMm / 2, 1e-9);
-  const ry = pad.shape === 'circle' ? rx : Math.max(pad.heightMm / 2, 1e-9);
+function padCapsuleCenterline(pad: PcbGeometryPad): { start: PcbGeometryPoint; end: PcbGeometryPoint; radius: number } {
+  const halfWidth = Math.max(0, pad.widthMm / 2);
+  const halfHeight = Math.max(0, pad.heightMm / 2);
   const angle = ((pad.rotationDeg ?? 0) * Math.PI) / 180;
-  return Array.from({ length: count }, (_, index) => {
-    const theta = (index / count) * Math.PI * 2;
-    const x = rx * Math.cos(theta), y = ry * Math.sin(theta);
-    return {
-      xMm: pad.xMm + x * Math.cos(angle) - y * Math.sin(angle),
-      yMm: pad.yMm + x * Math.sin(angle) + y * Math.cos(angle),
-    };
-  });
+  const radius = pad.shape === 'circle' ? Math.max(halfWidth, halfHeight) : Math.min(halfWidth, halfHeight);
+  const halfSegment = pad.shape === 'circle' ? 0 : Math.abs(halfWidth - halfHeight);
+  const alongX = halfWidth >= halfHeight;
+  const dx = alongX ? Math.cos(angle) * halfSegment : -Math.sin(angle) * halfSegment;
+  const dy = alongX ? Math.sin(angle) * halfSegment : Math.cos(angle) * halfSegment;
+  return {
+    start: { xMm: pad.xMm - dx, yMm: pad.yMm - dy },
+    end: { xMm: pad.xMm + dx, yMm: pad.yMm + dy },
+    radius,
+  };
 }
 
 export function padToPadCopperDistance(a: PcbGeometryPad, b: PcbGeometryPad): number {
   const aCorners = padCopperCorners(a);
   const bCorners = padCopperCorners(b);
   if (!aCorners.length && !bCorners.length) {
-    const aSamples = padBoundarySamples(a), bSamples = padBoundarySamples(b);
-    let sampledBest = Number.POSITIVE_INFINITY;
-    for (const point of aSamples) sampledBest = Math.min(sampledBest, pointToPadCopperDistance(point, b));
-    for (const point of bSamples) sampledBest = Math.min(sampledBest, pointToPadCopperDistance(point, a));
-    if (pointToPadCopperDistance(a, b) <= 1e-9 || pointToPadCopperDistance(b, a) <= 1e-9) return 0;
-    return sampledBest;
+    const ac = padCapsuleCenterline(a), bc = padCapsuleCenterline(b);
+    return Math.max(0, segmentSegmentDistance(ac.start, ac.end, bc.start, bc.end) - ac.radius - bc.radius);
   }
+
   let best = Number.POSITIVE_INFINITY;
-  const measureEdges = (corners: PcbGeometryPoint[], target: PcbGeometryPad) => {
+  const measureRectEdges = (corners: PcbGeometryPoint[], target: PcbGeometryPad) => {
     for (let i = 0; i < corners.length; i++) {
-      const start = corners[i], end = corners[(i + 1) % corners.length];
-      best = Math.min(best, segmentToPadCopperDistance(start, end, target));
+      best = Math.min(best, segmentToPadCopperDistance(corners[i], corners[(i + 1) % corners.length], target));
       if (best <= 1e-9) return;
     }
   };
-  if (aCorners.length) measureEdges(aCorners, b);
-  if (bCorners.length && best > 1e-9) measureEdges(bCorners, a);
-  if (!aCorners.length && best > 1e-9) {
-    const samples = padBoundarySamples(a);
-    for (const point of samples) best = Math.min(best, segmentToPadCopperDistance(point, point, b));
-  } else if (!bCorners.length && best > 1e-9) {
-    const samples = padBoundarySamples(b);
-    for (const point of samples) best = Math.min(best, segmentToPadCopperDistance(point, point, a));
-  }
+  if (aCorners.length) measureRectEdges(aCorners, b);
+  if (bCorners.length && best > 1e-9) measureRectEdges(bCorners, a);
+  // A round/obround pad fully contained by a rectangle has no boundary
+  // intersection, so explicitly test its center against the rectangle.
+  if (aCorners.length && !bCorners.length && pointToPadCopperDistance(b, a) <= 1e-9) return 0;
+  if (bCorners.length && !aCorners.length && pointToPadCopperDistance(a, b) <= 1e-9) return 0;
   return best;
 }
