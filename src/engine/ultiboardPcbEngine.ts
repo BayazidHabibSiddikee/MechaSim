@@ -907,25 +907,48 @@ export function buildPcbLayoutFromCircuit(
     return planned;
   };
 
-  // First pass reserves space for the widest and longest connections.
-  let bestRoutePass = routeWithOrder(routeRequests);
-  // If congestion leaves nets open, rip up the first pass and try a different
-  // deterministic order from scratch. Keep the pass that connects the most
-  // requested pad pairs, breaking ties by total copper length.
-  if (bestRoutePass.length < routeRequests.length) {
-    const alternateOrder = [...routeRequests].sort((a, b) =>
-      a.traceW - b.traceW ||
-      a.distance - b.distance ||
+  const totalLength = (items: PcbTraceSegment[]) => items.reduce((sum, trace) =>
+    sum + trace.points.slice(1).reduce((length, point, index) =>
+      length + Math.hypot(point.xMm - trace.points[index].xMm, point.yMm - trace.points[index].yMm), 0), 0);
+  const rankRoutePass = (candidate: PcbTraceSegment[], current: PcbTraceSegment[]) =>
+    candidate.length > current.length ||
+    (candidate.length === current.length && totalLength(candidate) < totalLength(current));
+
+  // Deterministic multi-pass rip-up/re-route. Net fanout is important: routing
+  // a long pair from a high-fanout rail early may reserve a corridor that later
+  // pairs can share, while a distance-only order can fragment that same rail.
+  const routeOrders = [
+    routeRequests,
+    [...routeRequests].sort((a, b) =>
+      b.net.padIds.length - a.net.padIds.length ||
+      b.traceW - a.traceW ||
+      b.distance - a.distance ||
       a.net.netName.localeCompare(b.net.netName)
-    );
-    const alternatePass = routeWithOrder(alternateOrder);
-    const totalLength = (items: PcbTraceSegment[]) => items.reduce((sum, trace) =>
-      sum + trace.points.slice(1).reduce((length, point, index) =>
-        length + Math.hypot(point.xMm - trace.points[index].xMm, point.yMm - trace.points[index].yMm), 0), 0);
-    if (
-      alternatePass.length > bestRoutePass.length ||
-      (alternatePass.length === bestRoutePass.length && totalLength(alternatePass) < totalLength(bestRoutePass))
-    ) bestRoutePass = alternatePass;
+    ),
+    [...routeRequests].sort((a, b) =>
+      b.distance - a.distance ||
+      b.traceW - a.traceW ||
+      a.net.netName.localeCompare(b.net.netName)
+    ),
+    [...routeRequests].sort((a, b) =>
+      a.distance - b.distance ||
+      b.net.padIds.length - a.net.padIds.length ||
+      a.net.netName.localeCompare(b.net.netName)
+    ),
+    [...routeRequests].sort((a, b) =>
+      a.net.netName.localeCompare(b.net.netName) ||
+      b.distance - a.distance
+    ),
+  ];
+  const seenOrderKeys = new Set<string>();
+  let bestRoutePass: PcbTraceSegment[] = [];
+  for (const order of routeOrders) {
+    const key = order.map((item) => `${item.net.netName}:${item.pStart.id}:${item.pEnd.id}`).join('|');
+    if (seenOrderKeys.has(key)) continue;
+    seenOrderKeys.add(key);
+    const candidate = routeWithOrder(order);
+    if (rankRoutePass(candidate, bestRoutePass)) bestRoutePass = candidate;
+    if (bestRoutePass.length === routeRequests.length) break;
   }
   traces.push(...bestRoutePass);
 
