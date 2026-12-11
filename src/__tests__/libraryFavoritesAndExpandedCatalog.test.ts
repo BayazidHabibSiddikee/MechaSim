@@ -18,7 +18,7 @@ describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
     expect(ids.size).toEqual(554);
   });
 
-  it('renders all 253 symbols cleanly without hitting fallback generic boxes or generic DIP boxes', () => {
+  it('renders all catalog symbols cleanly without hitting fallback generic boxes or generic DIP boxes', () => {
     for (const sym of SYMBOL_LIST) {
       const markup = renderToStaticMarkup(
         React.createElement(SymbolGraphic, {
