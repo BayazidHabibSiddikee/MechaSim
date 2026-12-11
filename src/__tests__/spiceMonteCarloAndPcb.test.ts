@@ -15,6 +15,7 @@ import {
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
   exportGerberBundle,
+  PcbLayoutResult,
   runPcbDrc,
 } from '../engine/ultiboardPcbEngine';
 import { SpicePcbWorkbenchModal } from '../components/SpicePcbWorkbenchModal';
@@ -443,6 +444,82 @@ describe('KiCad Electrical Rule Check', () => {
 });
 
 describe('PCB Gerber dynamic trace apertures', () => {
+  it('exports actual circle, rectangle and oval pad apertures and expanded mask openings', () => {
+    const layout: PcbLayoutResult = {
+      config: {
+        ...createDefaultPcbBoardConfig('Gerber_Pad_Aperture_Unit'),
+        widthMm: 40,
+        heightMm: 30,
+      },
+      footprints: [{
+        compId: 'fixture',
+        designator: 'J1',
+        compName: 'Pad Aperture Fixture',
+        compType: 'connector',
+        packageStyle: 'TERM-2',
+        xMm: 20,
+        yMm: 15,
+        widthMm: 12,
+        heightMm: 5,
+        rotationDeg: 0,
+        pads: [
+          {
+            id: 'fixture:circle', pinNumber: 1, portLabel: '1', netName: 'N1',
+            xMm: 15, yMm: 15, shape: 'circle', widthMm: 1.25, heightMm: 1.25, drillMm: 0.7,
+          },
+          {
+            id: 'fixture:rect', pinNumber: 2, portLabel: '2', netName: 'N2',
+            xMm: 20, yMm: 15, shape: 'rect', widthMm: 1.4, heightMm: 1.8, drillMm: 0,
+          },
+          {
+            id: 'fixture:oval', pinNumber: 3, portLabel: '3', netName: 'N3',
+            xMm: 25, yMm: 15, shape: 'oval', widthMm: 2.2, heightMm: 1.1, drillMm: 0,
+          },
+        ],
+      }],
+      nets: [
+        { netName: 'N1', isPowerOrGround: false, padIds: ['fixture:circle'] },
+        { netName: 'N2', isPowerOrGround: false, padIds: ['fixture:rect'] },
+        { netName: 'N3', isPowerOrGround: false, padIds: ['fixture:oval'] },
+      ],
+      traces: [{
+        id: 'fixture-trace',
+        netName: 'N1',
+        layer: 'F.Cu',
+        widthMm: 0.42,
+        points: [{ xMm: 15, yMm: 15 }, { xMm: 17, yMm: 15 }],
+      }],
+      vias: [],
+      mountingHoles: [],
+      drc: {
+        passed: true,
+        errorCount: 0,
+        warningCount: 0,
+        routedNetCount: 0,
+        totalNetCount: 0,
+        totalTraceLengthMm: 2,
+        viaCount: 0,
+        violations: [],
+      },
+      usingSyntheticFallback: false,
+      unmappedPins: [],
+    };
+    const files = exportGerberBundle(layout);
+    const topCopper = files.find((file) => file.filename.endsWith('.GTL'))!;
+    const bottomCopper = files.find((file) => file.filename.endsWith('.GBL'))!;
+    const topMask = files.find((file) => file.filename.endsWith('.GTS'))!;
+    expect(topCopper.content).toContain('C,1.250*%');
+    expect(topCopper.content).toContain('R,1.400X1.800*%');
+    expect(topCopper.content).toContain('O,2.200X1.100*%');
+    expect(topCopper.content).toContain('D03*');
+    expect(bottomCopper.content).toContain('C,1.250*%');
+    expect(bottomCopper.content).not.toContain('X200000Y150000D03*');
+    expect(bottomCopper.content).not.toContain('X250000Y150000D03*');
+    expect(topMask.content).toContain('C,1.450*%');
+    expect(topMask.content).toContain('R,1.600X2.000*%');
+    expect(topMask.content).toContain('O,2.400X1.300*%');
+  });
+
   it('declares and selects an aperture for every unique generated trace width', () => {
     const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
     const layout = buildPcbLayoutFromCircuit(preset.data.components, preset.data.connections, {
