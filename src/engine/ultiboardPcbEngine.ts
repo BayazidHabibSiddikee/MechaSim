@@ -1367,54 +1367,68 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   silkLines.push('M02*');
   const silkContent = silkLines.join('\n');
 
-  // Top Solder Mask (.GTS). Each opening follows its pad shape and expands
-  // both dimensions by 0.20 mm (0.10 mm radial mask expansion).
-  const maskPads = layout.footprints.flatMap((fp) => fp.pads.map((pad) => ({
-    ...pad,
-    rotationDeg: pad.rotationDeg ?? fp.rotationDeg ?? 0,
-    widthMm: pad.widthMm + 0.2,
-    heightMm: pad.heightMm + 0.2,
-  })));
-  const maskPadKey = (pad: PcbPad) =>
-    `${pad.shape}:${Number(pad.widthMm.toFixed(3)).toFixed(3)}:${Number(pad.heightMm.toFixed(3)).toFixed(3)}`;
-  const maskApertures = Array.from(new Map(maskPads.map((pad) => [maskPadKey(pad), {
-    key: maskPadKey(pad), shape: pad.shape, widthMm: pad.widthMm, heightMm: pad.heightMm,
-  }])).values());
-  const maskDCodeMap = new Map(maskApertures.map((pad, index) => [pad.key, index + 10]));
-  const maskLines: string[] = [
-    `G04 MechaSim Ultiboard RS-274X Gerber — Top Solder Mask (F.Mask)*`,
-    `%FSLAX24Y24*%`,
-    `%MOMM*%`,
-    `%LPD*%`,
-  ];
-  for (const pad of maskApertures) {
-    const dCode = maskDCodeMap.get(pad.key)!;
-    const shapeCode = pad.shape === 'rect' ? 'R' : pad.shape === 'oval' ? 'O' : 'C';
-    const width = Number(pad.widthMm.toFixed(3)).toFixed(3);
-    const height = Number(pad.heightMm.toFixed(3)).toFixed(3);
-    const dimensions = shapeCode === 'C'
-      ? Number(Math.max(pad.widthMm, pad.heightMm).toFixed(3)).toFixed(3)
-      : `${width}X${height}`;
-    maskLines.push(`%ADD${dCode}${shapeCode},${dimensions}*%`);
-  }
-  for (const pad of maskPads) {
-    const dCode = maskDCodeMap.get(maskPadKey(pad));
-    if (dCode === undefined) throw new Error(`Missing solder-mask aperture for pad ${pad.id}.`);
-    maskLines.push(`D${dCode}*`);
-    const rotation = ((pad.rotationDeg ?? 0) % 360 + 360) % 360;
-    if (pad.shape !== 'circle' && rotation !== 0) {
-      maskLines.push(`%LR${rotation}*%`);
-      const angle = (rotation * Math.PI) / 180;
-      const localX = pad.xMm * Math.cos(angle) + pad.yMm * Math.sin(angle);
-      const localY = -pad.xMm * Math.sin(angle) + pad.yMm * Math.cos(angle);
-      maskLines.push(`X${mmToGerberCoord(localX)}Y${mmToGerberCoord(localY)}D03*`);
-      maskLines.push('%LR0*%');
-    } else {
-      maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+  // Top and bottom solder-mask openings follow each exposed pad's real geometry.
+  // A 0.10 mm expansion is applied per side. SMD pads open on F.Mask only;
+  // plated through-hole pads open on both sides.
+  const buildSolderMaskGerber = (layer: 'F.Mask' | 'B.Mask'): GerberFileArtifact => {
+    const maskPads = layout.footprints.flatMap((fp) => fp.pads
+      .filter((pad) => layer === 'F.Mask' || pad.drillMm > 0)
+      .map((pad) => ({
+        ...pad,
+        rotationDeg: pad.rotationDeg ?? fp.rotationDeg ?? 0,
+        widthMm: pad.widthMm + 0.2,
+        heightMm: pad.heightMm + 0.2,
+      })));
+    const maskPadKey = (pad: PcbPad) =>
+      `${pad.shape}:${Number(pad.widthMm.toFixed(3)).toFixed(3)}:${Number(pad.heightMm.toFixed(3)).toFixed(3)}`;
+    const maskApertures = Array.from(new Map(maskPads.map((pad) => [maskPadKey(pad), {
+      key: maskPadKey(pad), shape: pad.shape, widthMm: pad.widthMm, heightMm: pad.heightMm,
+    }])).values());
+    const maskDCodeMap = new Map(maskApertures.map((pad, index) => [pad.key, index + 10]));
+    const side = layer === 'F.Mask' ? 'Top' : 'Bottom';
+    const extension = layer === 'F.Mask' ? 'GTS' : 'GBS';
+    const maskLines: string[] = [
+      `G04 MechaSim Ultiboard RS-274X Gerber — ${side} Solder Mask (${layer})*`,
+      '%FSLAX24Y24*%',
+      '%MOMM*%',
+      '%LPD*%',
+    ];
+    for (const pad of maskApertures) {
+      const dCode = maskDCodeMap.get(pad.key)!;
+      const shapeCode = pad.shape === 'rect' ? 'R' : pad.shape === 'oval' ? 'O' : 'C';
+      const width = Number(pad.widthMm.toFixed(3)).toFixed(3);
+      const height = Number(pad.heightMm.toFixed(3)).toFixed(3);
+      const dimensions = shapeCode === 'C'
+        ? Number(Math.max(pad.widthMm, pad.heightMm).toFixed(3)).toFixed(3)
+        : `${width}X${height}`;
+      maskLines.push(`%ADD${dCode}${shapeCode},${dimensions}*%`);
     }
-  }
-  maskLines.push('M02*');
-  const maskContent = maskLines.join('\n');
+    for (const pad of maskPads) {
+      const dCode = maskDCodeMap.get(maskPadKey(pad));
+      if (dCode === undefined) throw new Error(`Missing ${side.toLowerCase()} solder-mask aperture for pad ${pad.id}.`);
+      maskLines.push(`D${dCode}*`);
+      const rotation = ((pad.rotationDeg ?? 0) % 360 + 360) % 360;
+      if (pad.shape !== 'circle' && rotation !== 0) {
+        maskLines.push(`%LR${rotation}*%`);
+        const angle = (rotation * Math.PI) / 180;
+        const localX = pad.xMm * Math.cos(angle) + pad.yMm * Math.sin(angle);
+        const localY = -pad.xMm * Math.sin(angle) + pad.yMm * Math.cos(angle);
+        maskLines.push(`X${mmToGerberCoord(localX)}Y${mmToGerberCoord(localY)}D03*`);
+        maskLines.push('%LR0*%');
+      } else {
+        maskLines.push(`X${mmToGerberCoord(pad.xMm)}Y${mmToGerberCoord(pad.yMm)}D03*`);
+      }
+    }
+    maskLines.push('M02*');
+    const content = maskLines.join('\\n');
+    return {
+      filename: `${layout.config.boardName}_${side}SolderMask.${extension}`,
+      layerLabel: `${side} Solder Mask (${layer})`,
+      format: 'RS-274X',
+      content,
+      sizeBytes: content.length,
+    };
+  };
 
   // Board Outline (.GKO)
   const wCoord = mmToGerberCoord(layout.config.widthMm);
@@ -1480,13 +1494,8 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
   return [
     buildCopperGerber('F.Cu', 'TopCopper.GTL', 'Top Copper (F.Cu)'),
     buildCopperGerber('B.Cu', 'BottomCopper.GBL', 'Bottom Copper (B.Cu)'),
-    {
-      filename: `${layout.config.boardName}_TopSolderMask.GTS`,
-      layerLabel: 'Top Solder Mask (F.Mask)',
-      format: 'RS-274X',
-      content: maskContent,
-      sizeBytes: maskContent.length,
-    },
+    buildSolderMaskGerber('F.Mask'),
+    buildSolderMaskGerber('B.Mask'),
     {
       filename: `${layout.config.boardName}_TopSilkscreen.GTO`,
       layerLabel: 'Top Silkscreen (F.SilkS)',
