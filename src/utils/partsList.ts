@@ -13,6 +13,7 @@ export interface PartsListItemRow {
   category: string;
   specSummary: string;
   faultMode: ComponentFaultMode;
+  properties: Record<string, number | string | boolean>;
 }
 
 export interface PartsListGroupRow {
@@ -24,6 +25,8 @@ export interface PartsListGroupRow {
   specSummary: string;
   count: number;
   tags: string[];
+  primaryName: string;
+  primaryProperties: Record<string, number | string | boolean>;
 }
 
 export interface PartsListResult {
@@ -101,6 +104,7 @@ export function buildPartsList(components: CircuitComponent[]): PartsListResult 
       category: def?.category ?? 'General',
       specSummary: summarizeComponentSpecs(comp),
       faultMode,
+      properties: { ...(comp.properties ?? {}) },
     };
   });
 
@@ -121,6 +125,8 @@ export function buildPartsList(components: CircuitComponent[]): PartsListResult 
         specSummary: item.specSummary,
         count: 1,
         tags: [item.name],
+        primaryName: item.name,
+        primaryProperties: { ...item.properties },
       });
     }
   }

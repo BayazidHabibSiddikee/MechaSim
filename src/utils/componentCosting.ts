@@ -21,12 +21,33 @@ export interface ComponentCostGroupRow {
   catalogNames: string[];
   compIds: string[];
   primaryCompId: string;
+  /** Catalog symbol type of the primary component in this BOM group */
+  primaryType: string;
+  /** Snapshot of the primary component's configured properties for drag-to-place association */
+  primaryProperties: Record<string, number | string | boolean>;
   domain: Exclude<DomainMode, 'all'>;
   quantity: number;
   unitCostUsd: number;
   subtotalUsd: number;
   hasFault: boolean;
   costSource: 'custom' | 'catalog';
+}
+
+export interface BomDragPlacementPayload {
+  symbolId: string;
+  label: string;
+  customName: string;
+  properties: Record<string, number | string | boolean>;
+}
+
+/** Builds a drag-and-drop placement payload from a BOM row, preserving symbol type, name, and properties. */
+export function buildBomDragPayload(row: ComponentCostGroupRow): BomDragPlacementPayload {
+  return {
+    symbolId: row.primaryType,
+    label: row.componentName,
+    customName: row.componentName,
+    properties: { ...row.primaryProperties },
+  };
 }
 
 export interface ComponentCostingSummary {
@@ -281,6 +302,8 @@ export function buildComponentCostingSummary(
     catalogNames: Set<string>;
     compIds: string[];
     primaryCompId: string;
+    primaryType: string;
+    primaryProperties: Record<string, number | string | boolean>;
     domain: Exclude<DomainMode, 'all'>;
     quantity: number;
     subtotalUsd: number;
@@ -314,6 +337,8 @@ export function buildComponentCostingSummary(
         catalogNames: new Set([catalogName]),
         compIds: [comp.id],
         primaryCompId: comp.id,
+        primaryType: comp.type,
+        primaryProperties: { ...(comp.properties ?? {}) },
         domain,
         quantity: 1,
         subtotalUsd: unitCostUsd,
@@ -329,6 +354,8 @@ export function buildComponentCostingSummary(
       catalogNames: Array.from(entry.catalogNames),
       compIds: entry.compIds,
       primaryCompId: entry.primaryCompId,
+      primaryType: entry.primaryType,
+      primaryProperties: entry.primaryProperties,
       domain: entry.domain,
       quantity: entry.quantity,
       unitCostUsd: roundUsd(entry.subtotalUsd / entry.quantity),
