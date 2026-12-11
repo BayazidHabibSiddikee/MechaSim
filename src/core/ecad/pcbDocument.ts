@@ -1,4 +1,5 @@
 import { PcbLayoutResult } from '../../engine/ultiboardPcbEngine';
+import { PcbPackageStyle } from '../../engine/ultiboardPcbEngine';
 
 export interface PcbDocument {
   format: 'mechasim-pcb';
@@ -13,6 +14,26 @@ export function createPcbDocument(layout: PcbLayoutResult, sourceCircuitId: stri
 
 export function serializePcbDocument(document: PcbDocument): string {
   return JSON.stringify(document);
+}
+
+export function restorePcbEditorOverrides(base: PcbLayoutResult, saved: PcbDocument) {
+  const footprintOverrides: Record<string, PcbPackageStyle> = {};
+  const placementOverrides: Record<string, { dxMm: number; dyMm: number; rotDeg: number }> = {};
+  for (const footprint of saved.layout.footprints) {
+    const original = base.footprints.find((item) => item.compId === footprint.compId);
+    if (!original) continue;
+    if (footprint.packageStyle !== original.packageStyle) {
+      footprintOverrides[footprint.compId] = footprint.packageStyle;
+    }
+    if (footprint.xMm !== original.xMm || footprint.yMm !== original.yMm || footprint.rotationDeg !== original.rotationDeg) {
+      placementOverrides[footprint.compId] = {
+        dxMm: Number((footprint.xMm - original.xMm).toFixed(2)),
+        dyMm: Number((footprint.yMm - original.yMm).toFixed(2)),
+        rotDeg: footprint.rotationDeg,
+      };
+    }
+  }
+  return { footprintOverrides, placementOverrides };
 }
 
 /** Reject corrupt or unsupported documents before they enter the editor. */

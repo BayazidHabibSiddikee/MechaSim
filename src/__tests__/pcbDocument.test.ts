@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createPcbDocument, parsePcbDocument, serializePcbDocument } from '../core/ecad/pcbDocument';
+import { createPcbDocument, parsePcbDocument, restorePcbEditorOverrides, serializePcbDocument } from '../core/ecad/pcbDocument';
 import { buildPcbLayoutFromCircuit, createDefaultPcbBoardConfig } from '../engine/ultiboardPcbEngine';
 import { exportPrjArchive, importPrjArchive } from '../core/filesystem/ctFormat';
 import { createDefaultFluidSimProject } from '../core/filesystem/projectStore';
@@ -39,5 +39,20 @@ describe('versioned PCB document', () => {
     const bytes = exportPrjArchive(project);
     const reopened = importPrjArchive(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, 'board.prj');
     expect(reopened.pcbDocuments).toEqual(project.pcbDocuments);
+  });
+
+  it('restores saved placement, rotation and package edits for the editor', () => {
+    const edited = structuredClone(layout);
+    const original = {
+      compId: 'r1', designator: 'R1', compName: 'Resistor', compType: 'resistor',
+      packageStyle: 'AXIAL-0.4' as const, xMm: 20, yMm: 30, widthMm: 5, heightMm: 2,
+      rotationDeg: 0, pads: [],
+    };
+    layout.footprints.push(original);
+    edited.footprints.push({ ...original, xMm: 25, yMm: 28, rotationDeg: 90, packageStyle: 'SMD-0805' });
+    expect(restorePcbEditorOverrides(layout, createPcbDocument(edited))).toEqual({
+      footprintOverrides: { r1: 'SMD-0805' },
+      placementOverrides: { r1: { dxMm: 5, dyMm: -2, rotDeg: 90 } },
+    });
   });
 });

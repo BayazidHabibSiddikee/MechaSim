@@ -37,6 +37,7 @@ import {
 } from '../core/ecad/kicadBridge';
 import { extractUnifiedEcadGraph } from '../core/ecad/ecadNetlist';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
+import { createPcbDocument, PcbDocument, restorePcbEditorOverrides } from '../core/ecad/pcbDocument';
 
 export type PcbEntryMode = 'create' | 'inspect';
 export type PcbViewportSubMode = 'artwork' | 'inspector' | 'gerber' | 'report';
@@ -48,6 +49,8 @@ export interface PcbWorkbenchModalProps {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   externalKiCadPcb?: { name: string; layout: PcbLayoutResult; seq: number } | null;
+  savedDocument?: PcbDocument | null;
+  onSaveDocument?: (document: PcbDocument) => void;
   onClose: () => void;
   onStatus?: (msg: string) => void;
 }
@@ -183,6 +186,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   components,
   connections,
   externalKiCadPcb,
+  savedDocument,
+  onSaveDocument,
   onClose,
   onStatus,
 }) => {
@@ -195,7 +200,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [activeStepIdx, setActiveStepIdx] = useState<number>(externalKiCadPcb ? 1 : 0);
 
   const [pcbConfig, setPcbConfig] = useState<PcbBoardConfig>(() =>
-    externalKiCadPcb
+    savedDocument && !externalKiCadPcb
+      ? savedDocument.layout.config
+      : externalKiCadPcb
       ? externalKiCadPcb.layout.config
       : {
           ...createDefaultPcbBoardConfig(cleanInitialBoardName),
@@ -204,9 +211,18 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   );
 
   // Interactive overrides for Create New PCB placement & footprint packages
+  const [footprintOverrides, setFootprintOverrides] = useState<Record<string, PcbPackageStyle>>(() => {
+    if (!savedDocument || externalKiCadPcb) return {};
+    const base = buildPcbLayoutFromCircuit(components, connections, savedDocument.layout.config);
+    return restorePcbEditorOverrides(base, savedDocument).footprintOverrides;
+  });
   const [placementOverrides, setPlacementOverrides] = useState<
     Record<string, { dxMm: number; dyMm: number; rotDeg: number }>
-  >({});
+  >(() => {
+    if (!savedDocument || externalKiCadPcb) return {};
+    const base = buildPcbLayoutFromCircuit(components, connections, savedDocument.layout.config);
+    return restorePcbEditorOverrides(base, savedDocument).placementOverrides;
+  });
 
   // Visibility & viewport state
   const [showTopCopper, setShowTopCopper] = useState<boolean>(true);
@@ -338,6 +354,10 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
             : !activeLayout.drc.passed
               ? `PCB validation has ${activeLayout.drc.errorCount} blocking error(s). Resolve them before exporting fabrication files.`
           : null;
+
+  React.useEffect(() => {
+    if (entryMode === 'create') onSaveDocument?.(createPcbDocument(createModePcbLayout, savedDocument?.sourceCircuitId ?? null));
+  }, [createModePcbLayout, entryMode, onSaveDocument]);
 
   // Schematic / Netlist cross-check for Inspect Existing PCB (or Create mode consistency)
   const connectivityCheck = useMemo<{
