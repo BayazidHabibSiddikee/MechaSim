@@ -122,6 +122,19 @@ describe('rotated PCB pad geometry', () => {
     expect(npth.content).toContain('X20.000Y18.000');
   });
 
+  it('models KiCad oval pads as obround capsules rather than ellipses', () => {
+    const obround = { xMm: 0, yMm: 0, shape: 'oval' as const, widthMm: 4, heightMm: 2 };
+    // The point lies inside the straight-sided shoulder of a 4x2 obround.
+    // An elliptical approximation incorrectly classifies it as outside.
+    expect(pointToPadCopperDistance({ xMm: 1.2, yMm: 0.9 }, obround)).toBe(0);
+    expect(pointToPadCopperDistance({ xMm: 1.2, yMm: 1.1 }, obround)).toBeCloseTo(0.118, 2);
+    expect(segmentToPadCopperDistance(
+      { xMm: -2, yMm: 1.1 }, { xMm: 2, yMm: 1.1 }, obround
+    )).toBeCloseTo(0.1, 1);
+    const nearbyCircle = { xMm: 3, yMm: 0, shape: 'circle' as const, widthMm: 1, heightMm: 1 };
+    expect(padToPadCopperDistance(obround, nearbyCircle)).toBeCloseTo(0.5, 5);
+  });
+
   it('returns true Euclidean clearance for oval pads and zero for points inside copper', () => {
     const oval = { xMm: 0, yMm: 0, shape: 'oval' as const, widthMm: 4, heightMm: 2 };
     expect(pointToPadCopperDistance({ xMm: 0, yMm: 2 }, oval)).toBeCloseTo(1, 5);
