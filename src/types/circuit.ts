@@ -32,7 +32,27 @@ export interface WorldPort {
   pos: Point;
 }
 
+export interface ComponentGroupContainer {
+  id: string;
+  name: string;
+  compIds: string[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  contentBounds: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  };
+}
+
 export interface CircuitComponent {
+  notes?: string;
+  tag?: string;
+  groupId?: string;
+  groupName?: string;
   id: string;
   type: string;
   name: string;

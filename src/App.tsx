@@ -1,3 +1,5 @@
+import { Keyboard } from 'lucide-react';
+import { KeyboardShortcutsCheatSheetModal } from './components/KeyboardShortcutsCheatSheetModal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
@@ -355,6 +357,7 @@ Ohm's Law:
   const probeEventTokenRef = useRef(0);
   const [roadmapOpen, setRoadmapOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [cheatSheetOpen, setCheatSheetOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [learnOpen, setLearnOpen] = useState(false);
   const [partsListOpen, setPartsListOpen] = useState(false);
@@ -1898,6 +1901,9 @@ Ohm's Law:
           case 'tool_toggle':
             setActiveTool('toggle');
             return;
+          case 'tool_annotate':
+            setActiveTool('annotate');
+            return;
           case 'tool_delete':
             setActiveTool('delete');
             return;
@@ -2490,6 +2496,17 @@ Ohm's Law:
               <Usb className="w-3.5 h-3.5 shrink-0" />
               <span>Hardware</span>
             </button>
+              <button
+                type="button"
+                data-testid="open-cheatsheet-modal-btn"
+                onClick={() => setCheatSheetOpen(true)}
+                title="Visual Keyboard Shortcuts Cheat Sheet & settings.keybindings Inspector"
+                className="flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-[var(--fs-elevated)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]"
+              >
+                <Keyboard className="w-3 h-3 shrink-0" />
+                <span className="hidden sm:inline">Shortcuts</span>
+              </button>
+
             <button
               type="button"
               data-testid="header-open-pcb-btn"
@@ -2810,6 +2827,7 @@ Ohm's Law:
                   dirtyPlcTabIds={fs.dirtyPlcTabIds}
                   selectedCadId={fs.selectedCadId}
                   filePickerAccept={fileAcceptString}
+                  onClearRecentFiles={fs.clearRecentFiles}
                   onOpenCircuit={(nodeId) => {
                     fs.openCircuitTab(nodeId);
                     if (viewMode === 'plc') handleSwitchViewMode('2d');
@@ -3799,6 +3817,14 @@ Ohm's Law:
         </div>
       </footer>
 
+      <KeyboardShortcutsCheatSheetModal
+        open={cheatSheetOpen}
+        onClose={() => setCheatSheetOpen(false)}
+        keybindings={settings.keybindings}
+        onResetKeybindings={handleResetKeybindings}
+        onOpenCustomizeModal={() => setHelpOpen(true)}
+        onStatus={setStatusMsg}
+      />
       <HelpModal
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
@@ -4029,6 +4055,11 @@ Ohm's Law:
         connections={connections}
         onClose={() => setPowerAnalysisOpen(false)}
         onLoadPreset={handleLoadPreset}
+        onSwitchToSpicePcb={(tab = 'spice') => {
+          setPowerAnalysisOpen(false);
+          setSpicePcbTab(tab);
+          handleSwitchViewMode(tab === 'pcb' ? 'pcb' : 'spice_pcb');
+        }}
         onApplyPvOverrides={handleApplyPvOverrides}
         onStatus={setStatusMsg}
       />

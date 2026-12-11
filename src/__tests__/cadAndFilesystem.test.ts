@@ -1,3 +1,5 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { importCadFile } from '../core/cad/cadImporter';
 import {
@@ -15,15 +17,20 @@ import {
 } from '../core/filesystem/ctFormat';
 import {
   DEFAULT_FOLDER_IDS,
+  MAX_RECENT_CIRCUITS,
   addCadAssetNode,
+  clearRecentCircuits,
   createCircuitNode,
   createDefaultFluidSimProject,
   createFolderNode,
   deleteFsNode,
   duplicateFsNode,
   getAllCadModels,
+  getRecentCircuitNodes,
+  recordRecentCircuit,
   renameFsNode,
 } from '../core/filesystem/projectStore';
+import { ProjectExplorerPanel } from '../components/ProjectExplorerPanel';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
 
 describe('CAD File Importer (FreeCAD, Fusion 360, SolidWorks, STEP/IGES/DXF)', () => {
@@ -222,5 +229,92 @@ To_Port=T
     const afterDelete = deleteFsNode(restored, folderRes.nodeId);
     expect(afterDelete.nodes[folderRes.nodeId]).toBeUndefined();
     expect(afterDelete.nodes[ctRes.nodeId]).toBeUndefined();
+  });
+
+  it('tracks and caps Recent Files to the last 5 opened circuits in ProjectExplorerPanel', () => {
+    let project = createDefaultFluidSimProject();
+    expect(MAX_RECENT_CIRCUITS).toBe(5);
+
+    const circuitIds = Object.values(project.nodes)
+      .filter((n) => n.kind === 'circuit')
+      .map((n) => n.id);
+    expect(circuitIds.length).toBeGreaterThanOrEqual(7);
+
+    // Open 7 circuits in sequence -> retains only the last 5, newest-first
+    const openedOrder = circuitIds.slice(0, 7);
+    for (const id of openedOrder) {
+      project = recordRecentCircuit(project, id);
+    }
+
+    expect(project.recentCircuitIds).toEqual(openedOrder.slice(-5).reverse());
+    expect(getRecentCircuitNodes(project)).toHaveLength(5);
+
+    // Reopening an older item in the recent list promotes it to the top without duplicating
+    const promotedId = openedOrder[3];
+    project = recordRecentCircuit(project, promotedId);
+    expect(project.recentCircuitIds?.[0]).toBe(promotedId);
+    expect(project.recentCircuitIds).toHaveLength(5);
+
+    // Deleting a circuit node removes it from Recent Files cleanly
+    project = deleteFsNode(project, promotedId);
+    expect(project.recentCircuitIds).not.toContain(promotedId);
+    expect(getRecentCircuitNodes(project)).toHaveLength(4);
+
+    // Render ProjectExplorerPanel with Recent Files section
+    const html = renderToStaticMarkup(
+      React.createElement(ProjectExplorerPanel, {
+        project,
+        dirtyTabIds: new Set<string>(),
+        selectedCadId: null,
+        onOpenCircuit: () => {},
+        onSelectCad: () => {},
+        onToggleCadVisibility: () => {},
+        onCreateCircuit: () => {},
+        onCreateFolder: () => {},
+        onRenameNode: () => {},
+        onDuplicateNode: () => {},
+        onDeleteNode: () => {},
+        onOpenCadModal: () => {},
+        onImportFiles: () => {},
+        onExportPrj: () => {},
+        onRenameProject: () => {},
+        onResetWorkspace: () => {},
+        onClearRecentFiles: () => {},
+      })
+    );
+
+    expect(html).toContain('data-testid="recent-files-section"');
+    expect(html).toContain('Recent Files');
+    expect(html).toContain('4/5');
+    expect(html).toContain('data-testid="clear-recent-files-btn"');
+    for (const id of project.recentCircuitIds ?? []) {
+      expect(html).toContain(`data-testid="recent-file-${id}"`);
+    }
+
+    // Clearing recent circuits renders empty hint without breaking legacy fallback
+    const cleared = clearRecentCircuits(project);
+    expect(getRecentCircuitNodes(cleared)).toEqual([]);
+    const clearedHtml = renderToStaticMarkup(
+      React.createElement(ProjectExplorerPanel, {
+        project: cleared,
+        dirtyTabIds: new Set<string>(),
+        selectedCadId: null,
+        onOpenCircuit: () => {},
+        onSelectCad: () => {},
+        onToggleCadVisibility: () => {},
+        onCreateCircuit: () => {},
+        onCreateFolder: () => {},
+        onRenameNode: () => {},
+        onDuplicateNode: () => {},
+        onDeleteNode: () => {},
+        onOpenCadModal: () => {},
+        onImportFiles: () => {},
+        onExportPrj: () => {},
+        onRenameProject: () => {},
+        onResetWorkspace: () => {},
+        onClearRecentFiles: () => {},
+      })
+    );
+    expect(clearedHtml).toContain('No recent circuits opened yet.');
   });
 });

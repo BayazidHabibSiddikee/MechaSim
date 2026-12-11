@@ -141,6 +141,42 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       }
     }
 
+    let groupId: string | undefined;
+    if (item.groupId !== undefined) {
+      if (typeof item.groupId !== 'string' || item.groupId.trim().length === 0) {
+        errors.push(`${prefix} ("${id}").groupId must be a non-empty string when provided`);
+        return;
+      }
+      groupId = item.groupId.trim();
+    }
+
+    let groupName: string | undefined;
+    if (item.groupName !== undefined) {
+      if (typeof item.groupName !== 'string' || item.groupName.trim().length === 0) {
+        errors.push(`${prefix} ("${id}").groupName must be a non-empty string when provided`);
+        return;
+      }
+      groupName = item.groupName.trim();
+    }
+
+    let tag: string | undefined;
+    if (item.tag !== undefined) {
+      if (typeof item.tag !== 'string') {
+        errors.push(`${prefix} ("${id}").tag must be a string when provided`);
+        return;
+      }
+      tag = item.tag;
+    }
+
+    let notes: string | undefined;
+    if (item.notes !== undefined) {
+      if (typeof item.notes !== 'string') {
+        errors.push(`${prefix} ("${id}").notes must be a string when provided`);
+        return;
+      }
+      notes = item.notes;
+    }
+
     const comp: CircuitComponent = {
       id,
       type,
@@ -151,6 +187,10 @@ export function validateCircuitData(raw: unknown): CircuitSchemaValidationResult
       height: item.height,
       rotation,
       properties,
+      ...(tag !== undefined ? { tag } : {}),
+      ...(notes !== undefined ? { notes } : {}),
+      ...(groupId !== undefined ? { groupId } : {}),
+      ...(groupName !== undefined ? { groupName } : {}),
     };
 
     components.push(comp);

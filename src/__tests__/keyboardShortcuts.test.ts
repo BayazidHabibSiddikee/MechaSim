@@ -2,16 +2,22 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  CATEGORIZED_SHORTCUT_DEFINITIONS,
   DEFAULT_KEYBINDINGS,
+  SHORTCUT_CHEATSHEET_CATEGORIES,
   SHORTCUT_CHEATSHEET_ENTRIES,
   assignShortcutBinding,
+  buildCategorizedShortcutCheatSheet,
+  filterCategorizedShortcutCheatSheet,
   findConflictingShortcutAction,
   formatBindingDisplay,
   formatShortBadge,
+  matchesCategorizedShortcutSearch,
   normalizeKeyboardEventToBinding,
   normalizeKeybindingString,
   resolveTriggeredShortcut,
   sanitizeKeybindings,
+  splitBindingKeycaps,
 } from '../core/workspace/keyboardShortcuts';
 import {
   createDefaultWorkspaceSettings,
@@ -20,6 +26,7 @@ import {
   saveWorkspaceSettings,
 } from '../core/workspace/workspaceSettings';
 import { HelpModal } from '../components/HelpModal';
+import { KeyboardShortcutsCheatSheetModal } from '../components/KeyboardShortcutsCheatSheetModal';
 
 function installMockWindowStorage() {
   const store = new Map<string, string>();
@@ -164,6 +171,7 @@ describe('Keyboard Shortcuts Cheatsheet & Customization', () => {
         keybindings: customBindings,
         onUpdateKeybindings: () => {},
         onResetKeybindings: () => {},
+        onOpenVisualCheatSheet: () => {},
       })
     );
 
@@ -171,6 +179,7 @@ describe('Keyboard Shortcuts Cheatsheet & Customization', () => {
     expect(html).toContain('Keyboard Shortcuts');
     expect(html).toContain('data-testid="shortcut-search-input"');
     expect(html).toContain('data-testid="reset-shortcuts-btn"');
+    expect(html).toContain('data-testid="help-open-visual-cheatsheet-btn"');
     expect(html).toContain('F1');
     expect(html).toContain('F5');
     expect(html).toContain('Ctrl + Z');
@@ -180,4 +189,143 @@ describe('Keyboard Shortcuts Cheatsheet & Customization', () => {
     expect(html).toContain('data-testid="reset-shortcut-rotate_cw"');
     expect(SHORTCUT_CHEATSHEET_ENTRIES.some((e) => e.actionId === 'open_shortcuts')).toBe(true);
   });
+
+  it('groups all settings.keybindings shortcuts into Simulation, Tools, and Files categories', () => {
+    expect(SHORTCUT_CHEATSHEET_CATEGORIES).toEqual(['Simulation', 'Tools', 'Files']);
+    expect(CATEGORIZED_SHORTCUT_DEFINITIONS.length).toBe(Object.keys(DEFAULT_KEYBINDINGS).length);
+
+    const customBindings = {
+      ...DEFAULT_KEYBINDINGS,
+      sim_toggle: 'space',
+      save_circuit: 'ctrl+alt+s',
+    };
+    const cheatSheet = buildCategorizedShortcutCheatSheet(customBindings);
+    expect(cheatSheet.totalCount).toBe(24);
+    expect(cheatSheet.customCount).toBe(2);
+    expect(cheatSheet.keybindingsObject.sim_toggle).toBe('space');
+    expect(cheatSheet.keybindingsObject.save_circuit).toBe('ctrl+alt+s');
+    expect(cheatSheet.keybindingsObject.print_circuit).toBe('ctrl+p');
+    expect(cheatSheet.categories.map((g) => g.category)).toEqual(['Simulation', 'Tools', 'Files']);
+
+    const simGroup = cheatSheet.categories.find((g) => g.category === 'Simulation')!;
+    const toolsGroup = cheatSheet.categories.find((g) => g.category === 'Tools')!;
+    const filesGroup = cheatSheet.categories.find((g) => g.category === 'Files')!;
+
+    expect(simGroup.items.map((i) => i.actionId)).toEqual([
+      'sim_toggle',
+      'sim_step',
+      'sim_reset',
+      'toggle_heat_map',
+    ]);
+    expect(toolsGroup.items.length).toBe(16);
+    expect(toolsGroup.items.some((i) => i.actionId === 'print_circuit' && i.rawBinding === 'ctrl+p')).toBe(true);
+    expect(filesGroup.items.map((i) => i.actionId)).toEqual([
+      'save_circuit',
+      'undo',
+      'redo',
+      'open_shortcuts',
+    ]);
+
+    expect(resolveTriggeredShortcut({ key: 'p', ctrlKey: true }, DEFAULT_KEYBINDINGS)).toEqual({
+      actionId: 'print_circuit',
+    });
+
+    expect(splitBindingKeycaps('ctrl+shift+g')).toEqual(['Ctrl', 'Shift', 'G']);
+    expect(splitBindingKeycaps('r')).toEqual(['R']);
+  });
+
+  it('renders KeyboardShortcutsCheatSheetModal with Simulation, Tools, and Files groups and settings.keybindings JSON object inspector', () => {
+    const customBindings = {
+      ...DEFAULT_KEYBINDINGS,
+      sim_toggle: 'space',
+      rotate_cw: 'k',
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(KeyboardShortcutsCheatSheetModal, {
+        open: true,
+        onClose: () => {},
+        keybindings: customBindings,
+        onResetKeybindings: () => {},
+        onOpenCustomizeModal: () => {},
+      })
+    );
+
+    expect(html).toContain('data-testid="keyboard-cheatsheet-modal"');
+    expect(html).toContain('Keyboard Shortcuts Cheat Sheet');
+    expect(html).toContain('data-testid="cheatsheet-search-input"');
+    expect(html).toContain('data-testid="cheatsheet-search-match-count"');
+    expect(html).toContain('data-testid="cheatsheet-category-simulation"');
+    expect(html).toContain('data-testid="cheatsheet-category-tools"');
+    expect(html).toContain('data-testid="cheatsheet-category-files"');
+    expect(html).toContain('data-testid="cheatsheet-keybindings-inspector"');
+    expect(html).toContain('data-testid="cheatsheet-keybindings-json"');
+    expect(html).toContain('settings.keybindings.sim_toggle');
+    expect(html).toContain('settings.keybindings.print_circuit');
+    expect(html).toContain('data-testid="cheatsheet-card-print_circuit"');
+    expect(html).toContain('settings.keybindings.save_circuit');
+    expect(html).toContain('&quot;sim_toggle&quot;: &quot;space&quot;');
+    expect(html).toContain('&quot;rotate_cw&quot;: &quot;k&quot;');
+  });
+
+  it('filters categorized shortcuts by action name and key combination in KeyboardShortcutsCheatSheetModal', () => {
+    const cheatSheet = buildCategorizedShortcutCheatSheet(DEFAULT_KEYBINDINGS);
+
+    // Filter by action name ("Rotate")
+    const byActionName = filterCategorizedShortcutCheatSheet(cheatSheet, {
+      searchQuery: 'Rotate',
+    });
+    expect(byActionName.matchedCount).toBe(1);
+    expect(byActionName.matchedItems[0].actionId).toBe('rotate_cw');
+
+    // Filter by normalized key combination ("Shift + Ctrl + G" -> matches ctrl+shift+g)
+    const byChord = filterCategorizedShortcutCheatSheet(cheatSheet, {
+      searchQuery: 'Shift + Ctrl + G',
+    });
+    expect(byChord.matchedCount).toBe(1);
+    expect(byChord.matchedItems[0].actionId).toBe('ungroup_comps');
+
+    // Filter by formatted key combination ("Ctrl + Z")
+    const byUndoKey = filterCategorizedShortcutCheatSheet(cheatSheet, {
+      searchQuery: 'Ctrl + Z',
+    });
+    expect(byUndoKey.matchedItems.map((i) => i.actionId)).toContain('undo');
+
+    // Filter by secondary alias ("Backspace")
+    const byAlias = filterCategorizedShortcutCheatSheet(cheatSheet, {
+      searchQuery: 'Backspace',
+    });
+    expect(byAlias.matchedCount).toBe(1);
+    expect(byAlias.matchedItems[0].actionId).toBe('delete_sel');
+
+    // Verify SSR rendering with an active key combination filter ("Ctrl+S")
+    const filteredHtml = renderToStaticMarkup(
+      React.createElement(KeyboardShortcutsCheatSheetModal, {
+        open: true,
+        onClose: () => {},
+        keybindings: DEFAULT_KEYBINDINGS,
+        initialSearchQuery: 'Ctrl+S',
+      })
+    );
+    expect(filteredHtml).toContain('data-testid="cheatsheet-search-clear-btn"');
+    expect(filteredHtml).toContain('data-testid="cheatsheet-card-save_circuit"');
+    expect(filteredHtml).not.toContain('data-testid="cheatsheet-card-sim_toggle"');
+
+    // Verify SSR rendering when no shortcuts match the search query
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(KeyboardShortcutsCheatSheetModal, {
+        open: true,
+        onClose: () => {},
+        keybindings: DEFAULT_KEYBINDINGS,
+        initialSearchQuery: 'NonExistentKeychord999',
+      })
+    );
+    expect(emptyHtml).toContain('data-testid="cheatsheet-empty-state"');
+    expect(emptyHtml).toContain('data-testid="cheatsheet-empty-reset-btn"');
+    expect(
+      matchesCategorizedShortcutSearch(cheatSheet.flatItems[0], 'NonExistentKeychord999')
+    ).toBe(false);
+  });
 });
+
+

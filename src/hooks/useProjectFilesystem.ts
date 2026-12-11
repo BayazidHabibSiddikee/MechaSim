@@ -14,6 +14,7 @@ import {
   DEFAULT_FOLDER_IDS,
   addCadAssetNode,
   addTelemetryNode,
+  clearRecentCircuits,
   createCircuitNode,
   createDefaultFluidSimProject,
   createFolderNode,
@@ -24,6 +25,7 @@ import {
   loadPersistedProject,
   normalizePlcFileName,
   openPresetsInProject,
+  recordRecentCircuit,
   renameFsNode,
   savePersistedProject,
   savePlcNode,
@@ -103,14 +105,20 @@ export function useProjectFilesystem({
         } catch {
           // Ignore storage access errors in restricted environments
         }
+        const activeNode = nextProject.activeTabId
+          ? nextProject.nodes[nextProject.activeTabId]
+          : undefined;
+        if (
+          activeNode?.kind === 'circuit' &&
+          nextProject.recentCircuitIds === undefined
+        ) {
+          nextProject = recordRecentCircuit(nextProject, activeNode.id);
+        }
         setProject(nextProject);
         projectRef.current = nextProject;
         if (nextProject !== stored) {
           void savePersistedProject(nextProject);
         }
-        const activeNode = nextProject.activeTabId
-          ? nextProject.nodes[nextProject.activeTabId]
-          : undefined;
         if (activeNode?.kind === 'circuit' && activeNode.circuitData) {
           callbacksRef.current.onOpenCircuit(
             activeNode.circuitData,
@@ -201,11 +209,18 @@ export function useProjectFilesystem({
     const node = projectRef.current.nodes[nodeId];
     if (!node || node.kind !== 'circuit' || !node.circuitData) return;
 
-    setProject((prev) => ({
-      ...prev,
-      openTabIds: prev.openTabIds.includes(nodeId) ? prev.openTabIds : [...prev.openTabIds, nodeId],
-      activeTabId: nodeId,
-    }));
+    setProject((prev) =>
+      recordRecentCircuit(
+        {
+          ...prev,
+          openTabIds: prev.openTabIds.includes(nodeId)
+            ? prev.openTabIds
+            : [...prev.openTabIds, nodeId],
+          activeTabId: nodeId,
+        },
+        nodeId
+      )
+    );
 
     callbacksRef.current.onOpenCircuit(
       node.circuitData,
@@ -246,11 +261,14 @@ export function useProjectFilesystem({
       if (nextActiveId && nextActiveId !== prev.activeTabId) {
         nextActive = prev.nodes[nextActiveId];
       }
-      return {
+      const nextState: FluidSimProject = {
         ...prev,
         openTabIds: nextTabs,
         activeTabId: nextActiveId,
       };
+      return nextActive?.kind === 'circuit'
+        ? recordRecentCircuit(nextState, nextActive.id)
+        : nextState;
     });
 
     if (nextActive?.kind === 'circuit' && nextActive.circuitData) {
@@ -748,12 +766,16 @@ export function useProjectFilesystem({
         try {
           if (lower.endsWith('.prj')) {
             const buf = await file.arrayBuffer();
-            const loadedProject = importPrjArchive(buf, file.name);
+            const rawLoadedProject = importPrjArchive(buf, file.name);
+            const active = rawLoadedProject.activeTabId
+              ? rawLoadedProject.nodes[rawLoadedProject.activeTabId]
+              : Object.values(rawLoadedProject.nodes).find((n) => n.kind === 'circuit');
+            const loadedProject =
+              active?.kind === 'circuit' && rawLoadedProject.recentCircuitIds === undefined
+                ? recordRecentCircuit(rawLoadedProject, active.id)
+                : rawLoadedProject;
             setProject(loadedProject);
             projectRef.current = loadedProject;
-            const active = loadedProject.activeTabId
-              ? loadedProject.nodes[loadedProject.activeTabId]
-              : Object.values(loadedProject.nodes).find((n) => n.kind === 'circuit');
             if (active?.kind === 'circuit' && active.circuitData) {
               callbacksRef.current.onOpenCircuit(
                 active.circuitData,
@@ -856,6 +878,14 @@ export function useProjectFilesystem({
     const active = nextProject.activeTabId
       ? nextProject.nodes[nextProject.activeTabId]
       : Object.values(nextProject.nodes).find((n) => n.kind === 'circuit');
+    const resolvedProject =
+      active?.kind === 'circuit' && nextProject.recentCircuitIds === undefined
+        ? recordRecentCircuit(nextProject, active.id)
+        : nextProject;
+    setProject(resolvedProject);
+    projectRef.current = resolvedProject;
+    setSelectedCadId(null);
+    setDirtyTabIds(new Set());
     if (active?.kind === 'circuit' && active.circuitData) {
       callbacksRef.current.onOpenCircuit(
         active.circuitData,
@@ -888,6 +918,11 @@ export function useProjectFilesystem({
       fileName: `${clean}.prj`,
       updatedAt: new Date().toISOString(),
     }));
+  }, []);
+
+  const clearRecentFiles = useCallback(() => {
+    setProject((prev) => clearRecentCircuits(prev));
+    callbacksRef.current.onStatus('Cleared recent circuits list');
   }, []);
 
   return {
@@ -923,5 +958,6 @@ export function useProjectFilesystem({
     replaceProject,
     resetToDefaultWorkspace,
     renameProject,
+    clearRecentFiles,
   };
 }

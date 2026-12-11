@@ -19,6 +19,64 @@ export const DEFAULT_FOLDER_IDS = {
   exports: 'dir_exports',
 } as const;
 
+export const MAX_RECENT_CIRCUITS = 5;
+
+/** Prepends a circuit node ID to project.recentCircuitIds (deduplicated, capped at limit). */
+export function recordRecentCircuit(
+  project: FluidSimProject,
+  nodeId: string,
+  limit = MAX_RECENT_CIRCUITS
+): FluidSimProject {
+  const node = project.nodes[nodeId];
+  if (!node || node.kind !== 'circuit') return project;
+  const existing = (project.recentCircuitIds ?? []).filter(
+    (id) => id !== nodeId && project.nodes[id]?.kind === 'circuit'
+  );
+  const nextRecent = [nodeId, ...existing].slice(0, Math.max(1, limit));
+  const cur = project.recentCircuitIds ?? [];
+  if (cur.length === nextRecent.length && cur.every((id, i) => id === nextRecent[i])) {
+    return project;
+  }
+  return {
+    ...project,
+    recentCircuitIds: nextRecent,
+  };
+}
+
+/** Returns up to `limit` most recently opened valid circuit nodes, newest-first. */
+export function getRecentCircuitNodes(
+  project: FluidSimProject,
+  limit = MAX_RECENT_CIRCUITS
+): FsNode[] {
+  const rawIds =
+    project.recentCircuitIds !== undefined
+      ? project.recentCircuitIds
+      : project.activeTabId
+        ? [project.activeTabId]
+        : [];
+  const seen = new Set<string>();
+  const result: FsNode[] = [];
+  for (const id of rawIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = project.nodes[id];
+    if (node && node.kind === 'circuit') {
+      result.push(node);
+      if (result.length >= limit) break;
+    }
+  }
+  return result;
+}
+
+/** Clears the recent circuits list while keeping open tabs and files untouched. */
+export function clearRecentCircuits(project: FluidSimProject): FluidSimProject {
+  if (project.recentCircuitIds && project.recentCircuitIds.length === 0) return project;
+  return {
+    ...project,
+    recentCircuitIds: [],
+  };
+}
+
 export function makeNodeId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -177,12 +235,13 @@ export function openPresetsInProject(
   const activeTabId =
     synced.nodes[desiredActiveId]?.kind === 'circuit' ? desiredActiveId : validNodeIds[0];
 
-  return {
+  const withTabs: FluidSimProject = {
     ...synced,
     updatedAt: new Date().toISOString(),
     openTabIds,
     activeTabId,
   };
+  return activeTabId ? recordRecentCircuit(withTabs, activeTabId) : withTabs;
 }
 
 /** Creates the default Festo FluidSIM-style project tree seeded with starter .ct circuits. */
@@ -260,6 +319,7 @@ export function createDefaultFluidSimProject(): FluidSimProject {
     activeTabId: defaultActiveTab,
     openPlcTabIds: [starterPlcId],
     activePlcTabId: starterPlcId,
+    recentCircuitIds: defaultActiveTab ? [defaultActiveTab] : [],
   };
 }
 
@@ -328,15 +388,20 @@ export function createCircuitNode(
     ? project.openTabIds
     : [...project.openTabIds, nodeId];
 
-  return {
-    nodeId,
-    project: {
+  const nextProject = recordRecentCircuit(
+    {
       ...project,
       updatedAt: now,
       nodes: { ...project.nodes, [nodeId]: node },
       openTabIds,
       activeTabId: nodeId,
     },
+    nodeId
+  );
+
+  return {
+    nodeId,
+    project: nextProject,
   };
 }
 
@@ -576,6 +641,7 @@ export function deleteFsNode(project: FluidSimProject, nodeId: string): FluidSim
   if (nextActiveTab && toDelete.has(nextActiveTab)) {
     nextActiveTab = nextOpenTabs[nextOpenTabs.length - 1] ?? null;
   }
+  const nextRecentCircuitIds = project.recentCircuitIds?.filter((id) => !toDelete.has(id));
 
   const nextOpenPlcTabs = (project.openPlcTabIds ?? []).filter((id) => !toDelete.has(id));
   let nextActivePlcTab = project.activePlcTabId ?? null;
@@ -591,6 +657,7 @@ export function deleteFsNode(project: FluidSimProject, nodeId: string): FluidSim
     activeTabId: nextActiveTab,
     openPlcTabIds: nextOpenPlcTabs,
     activePlcTabId: nextActivePlcTab,
+    ...(nextRecentCircuitIds !== undefined ? { recentCircuitIds: nextRecentCircuitIds } : {}),
   };
 }
 

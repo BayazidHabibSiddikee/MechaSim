@@ -55,16 +55,21 @@ function installMockWindowStorage() {
   return store;
 }
 
-describe('Workspace Settings, Resizable Panels, 5 UI Themes & File System Add-ons', () => {
+describe('Workspace Settings, Resizable Panels, 6 UI Themes & File System Add-ons', () => {
   afterEach(() => {
     delete (globalThis as unknown as { window?: unknown }).window;
   });
 
-  it('exposes all 5 distinct UI themes (dark, white, skyblue, green, pink)', () => {
+  it('exposes all 6 distinct UI themes including Black Brown White (brown)', () => {
     const ids = UI_THEMES.map((t) => t.id);
-    expect(ids).toEqual(['dark', 'white', 'skyblue', 'green', 'pink']);
+    expect(ids).toEqual(['dark', 'white', 'skyblue', 'green', 'pink', 'brown']);
     expect(UI_THEMES.find((t) => t.id === 'white')?.isLight).toBe(true);
     expect(UI_THEMES.find((t) => t.id === 'dark')?.isLight).toBe(false);
+    const brownTheme = UI_THEMES.find((t) => t.id === 'brown');
+    expect(brownTheme?.label).toBe('Black Brown White');
+    expect(brownTheme?.swatchBg).toBe('#000000');
+    expect(brownTheme?.swatchText).toBe('#FFFFFF');
+    expect(sanitizeWorkspaceSettings({ uiTheme: 'brown' }).uiTheme).toBe('brown');
   });
 
   it('clamps left and right resizable panel widths within strict bounds and rejects NaN', () => {
