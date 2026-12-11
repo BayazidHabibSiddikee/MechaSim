@@ -60,6 +60,25 @@ describe('rotated PCB pad geometry', () => {
     expect(outline.content).not.toContain('X500000Y400000D01*');
   });
 
+  it('converts KiCad three-point Edge.Cuts arcs into closed CAM outline segments', () => {
+    const pcb = `(kicad_pcb
+      (version 20240108)
+      (general (thickness 1.6))
+      (title_block (title "Arc_Outline_Export"))
+      (gr_line (start 0 0) (end 40 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+      (gr_arc (start 40 0) (mid 60 20) (end 40 40) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+      (gr_line (start 40 40) (end 0 40) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+      (gr_line (start 0 40) (end 0 0) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts"))
+    )`;
+    const imported = importKiCadPcb(pcb);
+    expect(imported.layout.fabricationBlockers).toEqual([]);
+    expect(imported.layout.boardOutlineLoops).toHaveLength(1);
+    expect(imported.layout.boardOutlineLoops?.[0].points.length).toBeGreaterThan(20);
+    const outline = exportGerberBundle(imported.layout).find((file) => file.filename.endsWith('.GKO'))!;
+    expect(outline.content).toContain('X600000Y200000D01*');
+    expect(outline.content).toContain('X400000Y400000D01*');
+  });
+
   it('blocks fabrication export for unfilled or keepout copper zones', () => {
     const pcb = `(kicad_pcb
       (version 20240108)
