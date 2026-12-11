@@ -34,6 +34,7 @@ import { TwinMaterialLibrary } from '../components/digitalTwin/materials';
 import {
   computeAssemblyStructureKey,
   computeCadStructureKey,
+  resolveDigitalTwinClickAction,
 } from '../components/digitalTwin/DigitalTwinView';
 import { ImportedCadModel } from '../core/cad/types';
 import { MCU_TYPES, SYMBOL_MAP } from '../symbols/catalog';
@@ -249,6 +250,43 @@ describe('Microcontroller + Relay Electro-Mechanical Integration', () => {
     expect(snap.componentStates.mcu_sol1.energized).toBe(true);
     expect(snap.componentStates.mcu_val.valvePos).toBe(1);
     expect((snap.componentStates.mcu_cyl.position ?? 0)).toBeGreaterThan(0.02);
+  });
+});
+
+describe('3D single-click component interaction', () => {
+  it('actuates a mechanical control with one click in select mode and keeps it selected', () => {
+    const button = makeComp('push-1', 'switch_push', { properties: { actuated: false } });
+    const outcome = resolveDigitalTwinClickAction({
+      activeTool: 'select',
+      picked: { compId: button.id, cadId: null },
+      components: [button],
+    });
+    expect(outcome).toEqual({
+      actuateCompId: button.id,
+      selectCompId: button.id,
+      selectCadId: null,
+    });
+  });
+
+  it('keeps the dedicated toggle tool as a single-click actuation action', () => {
+    const button = makeComp('push-2', 'switch_push', { properties: { actuated: false } });
+    const outcome = resolveDigitalTwinClickAction({
+      activeTool: 'toggle',
+      picked: { compId: button.id, cadId: null },
+      components: [button],
+    });
+    expect(outcome.actuateCompId).toBe(button.id);
+  });
+
+  it('does not actuate non-actuatable parts on a normal selection click', () => {
+    const motor = makeComp('motor-1', 'motor');
+    const outcome = resolveDigitalTwinClickAction({
+      activeTool: 'select',
+      picked: { compId: motor.id, cadId: null },
+      components: [motor],
+    });
+    expect(outcome.actuateCompId).toBeNull();
+    expect(outcome.selectCompId).toBe(motor.id);
   });
 });
 
