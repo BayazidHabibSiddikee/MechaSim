@@ -1259,7 +1259,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </span>
                     </div>
                     <p className="text-[11.5px] text-[var(--fs-text-2)] leading-relaxed">
-                      Building <strong>RoboSim (From Simulation to Creation)</strong> across Hydraulics, Pneumatics, Electronics, 3D Digital Twin, PLC Ladder, and C++ MCU firmware takes many late winter nights. If RoboSim helps your engineering labs, coursework, or robotics projects, please send a few coffees in this hot winter!
+                      Building <strong>MechaSim - Simulation to Creation</strong> across Hydraulics, Pneumatics, Electronics, 3D Digital Twin, PLC Ladder, and C++ MCU firmware takes many late winter nights. If MechaSim helps your engineering labs, coursework, or robotics projects, please send a few coffees in this hot winter!
                     </p>
                   </div>
                 </div>
