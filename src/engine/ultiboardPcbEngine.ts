@@ -1844,7 +1844,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       }
     }
     lines.push('M02*');
-    const content = lines.join('\\n');
+    const content = lines.join('\n');
     return {
       filename: `${layout.config.boardName}_${layer === 'F.Mask' ? 'Top' : 'Bottom'}SolderMask.${layer === 'F.Mask' ? 'GTS' : 'GBS'}`,
       layerLabel: `${layer === 'F.Mask' ? 'Top' : 'Bottom'} Solder Mask (${layer})`,
@@ -1922,7 +1922,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       lines.push(`X${operation.xMm.toFixed(3)}Y${operation.yMm.toFixed(3)}`);
     }
     lines.push('T00', 'M30');
-    const content = lines.join('\\n');
+    const content = lines.join('\n');
     return {
       filename: `${layout.config.boardName}_${kind}.DRL`,
       layerLabel: kind === 'PTH' ? 'Plated Through-Holes & Vias' : 'Non-Plated Mounting Holes',
