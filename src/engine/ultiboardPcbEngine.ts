@@ -1159,6 +1159,73 @@ function isPcbNetFullyRouted(
   return padRoots.every((padNode) => find(padNode) === connectedRoot);
 }
 
+function pointInsideOutlineSet(
+  point: { xMm: number; yMm: number },
+  loops: PcbOutlineLoop[]
+): boolean {
+  let inside = false;
+  for (const loop of loops) {
+    const points = loop.points;
+    for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+      const a = points[i], b = points[j];
+      const crosses = (a.yMm > point.yMm) !== (b.yMm > point.yMm) &&
+        point.xMm < ((b.xMm - a.xMm) * (point.yMm - a.yMm)) / ((b.yMm - a.yMm) || 1e-12) + a.xMm;
+      if (crosses) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function distanceToOutlineSet(
+  point: { xMm: number; yMm: number },
+  loops: PcbOutlineLoop[]
+): number {
+  let minimum = Number.POSITIVE_INFINITY;
+  for (const loop of loops) {
+    for (let i = 1; i < loop.points.length; i++) {
+      minimum = Math.min(minimum, pointToSegmentDistanceMm(point, loop.points[i - 1], loop.points[i]));
+    }
+    if (loop.points.length > 2 &&
+        Math.hypot(loop.points[0].xMm - loop.points[loop.points.length - 1].xMm,
+          loop.points[0].yMm - loop.points[loop.points.length - 1].yMm) > 0.001) {
+      minimum = Math.min(minimum, pointToSegmentDistanceMm(
+        point, loop.points[loop.points.length - 1], loop.points[0]
+      ));
+    }
+  }
+  return minimum;
+}
+
+function samplePadBoundary(pad: PcbPad): Array<{ xMm: number; yMm: number }> {
+  const angle = ((pad.rotationDeg ?? 0) * Math.PI) / 180;
+  const rx = pad.widthMm / 2, ry = pad.heightMm / 2;
+  const toWorld = (x: number, y: number) => ({
+    xMm: pad.xMm + x * Math.cos(angle) - y * Math.sin(angle),
+    yMm: pad.yMm + x * Math.sin(angle) + y * Math.cos(angle),
+  });
+  if (pad.shape !== 'rect') {
+    return Array.from({ length: 48 }, (_, index) => {
+      const theta = (index / 48) * Math.PI * 2;
+      return toWorld(rx * Math.cos(theta), ry * Math.sin(theta));
+    });
+  }
+  const corners = [
+    toWorld(-rx, -ry), toWorld(rx, -ry), toWorld(rx, ry), toWorld(-rx, ry),
+  ];
+  const points: Array<{ xMm: number; yMm: number }> = [];
+  for (let edge = 0; edge < corners.length; edge++) {
+    const a = corners[edge], b = corners[(edge + 1) % corners.length];
+    for (let step = 0; step < 8; step++) {
+      const t = step / 8;
+      points.push({
+        xMm: a.xMm + (b.xMm - a.xMm) * t,
+        yMm: a.yMm + (b.yMm - a.yMm) * t,
+      });
+    }
+  }
+  return points;
+}
+
 export function runPcbDrc(
   layout: Omit<PcbLayoutResult, 'drc'>
 ): PcbDrcReport {
@@ -1250,6 +1317,95 @@ export function runPcbDrc(
           message: `Courtyard proximity between ${fpA.designator} and ${fpB.designator} (${centerDist.toFixed(1)} mm).`,
           xMm: Number(((fpA.xMm + fpB.xMm) / 2).toFixed(2)),
           yMm: Number(((fpA.yMm + fpB.yMm) / 2).toFixed(2)),
+        });
+      }
+    }
+  }
+
+  // If KiCad supplied a non-rectangular outline, validate actual copper geometry
+  // against the closed Edge.Cuts loops instead of trusting only the bounding box.
+  if (layout.boardOutlineLoops?.length) {
+    for (const trace of layout.traces) {
+      const edgeClearance = layout.config.clearanceMinMm + trace.widthMm / 2;
+      for (let index = 1; index < trace.points.length; index++) {
+        const a = trace.points[index - 1], b = trace.points[index];
+        const length = Math.hypot(b.xMm - a.xMm, b.yMm - a.yMm);
+        const samples = Math.max(1, Math.ceil(length / 0.5));
+        let failed = false;
+        for (let sample = 0; sample <= samples; sample++) {
+          const t = sample / samples;
+          const point = {
+            xMm: a.xMm + (b.xMm - a.xMm) * t,
+            yMm: a.yMm + (b.yMm - a.yMm) * t,
+          };
+          if (
+            !pointInsideOutlineSet(point, layout.boardOutlineLoops) ||
+            distanceToOutlineSet(point, layout.boardOutlineLoops) < edgeClearance
+          ) {
+            failed = true;
+            break;
+          }
+        }
+        if (failed) {
+          violations.push({
+            id: `drc_custom_outline_track_${trace.id}_${index}`,
+            severity: 'error',
+            ruleCode: 'EDGE_DIST',
+            message: `Track ${trace.id} violates custom Edge.Cuts copper clearance.`,
+            xMm: (a.xMm + b.xMm) / 2,
+            yMm: (a.yMm + b.yMm) / 2,
+          });
+        }
+      }
+    }
+    for (const footprint of layout.footprints) {
+      for (const pad of footprint.pads) {
+        const clearance = 1.5;
+        const failed = samplePadBoundary(pad).some((point) =>
+          !pointInsideOutlineSet(point, layout.boardOutlineLoops!) ||
+          distanceToOutlineSet(point, layout.boardOutlineLoops!) < clearance
+        );
+        if (failed) {
+          violations.push({
+            id: `drc_custom_outline_pad_${pad.id}`,
+            severity: 'error',
+            ruleCode: 'EDGE_DIST',
+            message: `Pad ${footprint.designator}:${pad.portLabel} violates custom Edge.Cuts copper clearance.`,
+            xMm: pad.xMm,
+            yMm: pad.yMm,
+          });
+        }
+      }
+    }
+    for (const via of layout.vias) {
+      const edgeClearance = via.outerDiaMm / 2 + layout.config.clearanceMinMm;
+      if (
+        !pointInsideOutlineSet(via, layout.boardOutlineLoops) ||
+        distanceToOutlineSet(via, layout.boardOutlineLoops) < edgeClearance
+      ) {
+        violations.push({
+          id: `drc_custom_outline_via_${via.id}`,
+          severity: 'error',
+          ruleCode: 'EDGE_DIST',
+          message: `Via ${via.id} violates custom Edge.Cuts copper clearance.`,
+          xMm: via.xMm,
+          yMm: via.yMm,
+        });
+      }
+    }
+    for (const hole of layout.mountingHoles) {
+      const edgeClearance = hole.drillDiaMm / 2 + 1.5;
+      if (
+        !pointInsideOutlineSet(hole, layout.boardOutlineLoops) ||
+        distanceToOutlineSet(hole, layout.boardOutlineLoops) < edgeClearance
+      ) {
+        violations.push({
+          id: `drc_custom_outline_hole_${hole.id}`,
+          severity: 'error',
+          ruleCode: 'EDGE_DIST',
+          message: `Mounting hole ${hole.id} violates custom Edge.Cuts drill clearance.`,
+          xMm: hole.xMm,
+          yMm: hole.yMm,
         });
       }
     }
