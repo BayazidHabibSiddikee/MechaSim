@@ -641,6 +641,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
           yMm: hole.yMm,
           radiusMm: hole.annularDiaMm / 2,
         })),
+        boardOutlineLoops: pcbLayout.boardOutlineLoops?.map((loop) => loop.points),
       }),
     })).filter((candidate): candidate is { layer: 'F.Cu' | 'B.Cu'; points: Array<{ xMm: number; yMm: number }> } => candidate.points !== null);
     candidates.sort((a, b) => {
@@ -741,6 +742,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
           keepouts: pcbLayout.mountingHoles.map((hole) => ({
             xMm: hole.xMm, yMm: hole.yMm, radiusMm: hole.annularDiaMm / 2,
           })),
+          boardOutlineLoops: pcbLayout.boardOutlineLoops?.map((loop) => loop.points),
         }),
       }))
       .filter((candidate): candidate is { layer: 'F.Cu' | 'B.Cu'; points: Array<{ xMm: number; yMm: number }> } =>
