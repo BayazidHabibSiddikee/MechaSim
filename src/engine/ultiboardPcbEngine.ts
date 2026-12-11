@@ -117,6 +117,18 @@ export interface PcbBoardConfig {
   excludeFluidComponents?: boolean;
 }
 
+export interface PcbOutlineLoop {
+  id: string;
+  points: Array<{ xMm: number; yMm: number }>;
+}
+
+export interface PcbCopperZonePolygon {
+  id: string;
+  layer: PcbCopperLayer;
+  netName: string;
+  points: Array<{ xMm: number; yMm: number }>;
+}
+
 export interface PcbLayoutResult {
   config: PcbBoardConfig;
   footprints: PcbFootprint[];
@@ -135,6 +147,10 @@ export interface PcbLayoutResult {
   unmappedPins?: PcbUnmappedPin[];
   /** Imported fabrication features that the current model cannot preserve safely. */
   fabricationBlockers?: string[];
+  /** Closed Edge.Cuts loops in board-local millimeters, including cut-outs. */
+  boardOutlineLoops?: PcbOutlineLoop[];
+  /** Filled KiCad copper-zone islands, including generated thermal-relief geometry. */
+  copperZones?: PcbCopperZonePolygon[];
 }
 
 export interface GerberFileArtifact {
@@ -1519,6 +1535,10 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       lines.push(`%ADD${dCode}${shapeCode},${dimensions}*%`);
     }
     lines.push(`%ADD${D_VIA}C,${layout.config.viaOuterMm.toFixed(3)}*%`);
+    const D_ZONE = D_VIA + 1;
+    if ((layout.copperZones ?? []).some((zone) => zone.layer === layer)) {
+      lines.push(`%ADD${D_ZONE}C,0.100*%`);
+    }
 
     // Flash pads using each pad's actual copper aperture and orientation.
     for (const fp of layout.footprints) {
@@ -1566,6 +1586,24 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
           `X${mmToGerberCoord(trk.points[i].xMm)}Y${mmToGerberCoord(trk.points[i].yMm)}D01*`
         );
       }
+    }
+
+    // KiCad filled_polygon islands already encode the final zone copper shape,
+    // including clearances and generated thermal spokes. Emit each island as
+    // an RS-274X region rather than approximating it with an aperture stroke.
+    for (const zone of layout.copperZones ?? []) {
+      if (zone.layer !== layer || zone.points.length < 3) continue;
+      const points = zone.points;
+      lines.push(`D${D_ZONE}*`, 'G36*');
+      lines.push(`X${mmToGerberCoord(points[0].xMm)}Y${mmToGerberCoord(points[0].yMm)}D02*`);
+      for (let index = 1; index < points.length; index++) {
+        lines.push(`X${mmToGerberCoord(points[index].xMm)}Y${mmToGerberCoord(points[index].yMm)}D01*`);
+      }
+      const first = points[0], last = points[points.length - 1];
+      if (Math.hypot(last.xMm - first.xMm, last.yMm - first.yMm) > 0.001) {
+        lines.push(`X${mmToGerberCoord(first.xMm)}Y${mmToGerberCoord(first.yMm)}D01*`);
+      }
+      lines.push('G37*');
     }
 
     lines.push('M02*');
@@ -1660,23 +1698,41 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
     };
   };
 
-  // Board Outline (.GKO)
-  const wCoord = mmToGerberCoord(layout.config.widthMm);
-  const hCoord = mmToGerberCoord(layout.config.heightMm);
-  const outlineContent = [
+  // Board Outline (.GKO). Imported closed loops are preserved as drawn;
+  // native MechaSim boards without imported geometry use the rectangular board.
+  const outlineLines = [
     `G04 MechaSim Ultiboard RS-274X Gerber — Board Outline (Edge.Cuts)*`,
-    `%FSLAX24Y24*%`,
-    `%MOMM*%`,
-    `%LPD*%`,
-    `%ADD10C,0.200*%`,
-    `D10*`,
-    `X0Y0D02*`,
-    `X${wCoord}Y0D01*`,
-    `X${wCoord}Y${hCoord}D01*`,
-    `X0Y${hCoord}D01*`,
-    `X0Y0D01*`,
-    `M02*`,
-  ].join('\n');
+    '%FSLAX24Y24*%',
+    '%MOMM*%',
+    '%LPD*%',
+    '%ADD10C,0.200*%',
+    'D10*',
+  ];
+  const outlineLoops = layout.boardOutlineLoops?.length
+    ? layout.boardOutlineLoops
+    : [{
+        id: 'board-rectangle',
+        points: [
+          { xMm: 0, yMm: 0 },
+          { xMm: layout.config.widthMm, yMm: 0 },
+          { xMm: layout.config.widthMm, yMm: layout.config.heightMm },
+          { xMm: 0, yMm: layout.config.heightMm },
+          { xMm: 0, yMm: 0 },
+        ],
+      }];
+  for (const loop of outlineLoops) {
+    if (loop.points.length < 3) continue;
+    outlineLines.push(`X${mmToGerberCoord(loop.points[0].xMm)}Y${mmToGerberCoord(loop.points[0].yMm)}D02*`);
+    for (let index = 1; index < loop.points.length; index++) {
+      outlineLines.push(`X${mmToGerberCoord(loop.points[index].xMm)}Y${mmToGerberCoord(loop.points[index].yMm)}D01*`);
+    }
+    const first = loop.points[0], last = loop.points[loop.points.length - 1];
+    if (Math.hypot(last.xMm - first.xMm, last.yMm - first.yMm) > 0.001) {
+      outlineLines.push(`X${mmToGerberCoord(first.xMm)}Y${mmToGerberCoord(first.yMm)}D01*`);
+    }
+  }
+  outlineLines.push('M02*');
+  const outlineContent = outlineLines.join('\n');
 
   // Keep plated and non-plated holes in separate Excellon files.
   const platedDrills = [
