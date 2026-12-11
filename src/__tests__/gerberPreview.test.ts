@@ -33,6 +33,30 @@ describe('Gerber and Excellon artwork preview parser', () => {
     ]);
   });
 
+  it('parses filled Gerber regions for copper pours and thermal islands', () => {
+    const content = [
+      '%FSLAX24Y24*%',
+      '%MOMM*%',
+      '%ADD10C,0.100*%',
+      'D10*',
+      'G36*',
+      'X000000Y000000D02*',
+      'X100000Y000000D01*',
+      'X100000Y100000D01*',
+      'X000000Y100000D01*',
+      'G37*',
+      'M02*',
+    ].join('\\n');
+    const preview = parseGerberPreview(content, 'RS-274X');
+    expect(preview).toMatchObject([{
+      kind: 'region',
+      points: [
+        { x: 0, y: 0 }, { x: 10, y: 0 },
+        { x: 10, y: 10 }, { x: 0, y: 10 },
+      ],
+    }]);
+  });
+
   it('parses rectangular and obround flashes with their real dimensions', () => {
     const content = [
       '%FSLAX24Y24*%',
