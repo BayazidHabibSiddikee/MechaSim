@@ -4522,7 +4522,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   onClick={() =>
                     startInlineTextEdit(selectedComp.id, String(selectedComp.properties.text ?? ''))
                   }
-                  title="Edit text inline (or double-click box)"
+                  title="Click text box to edit inline; drag to move"
                   className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 border border-[var(--fs-accent-border)] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Pencil className="w-3 h-3" />
