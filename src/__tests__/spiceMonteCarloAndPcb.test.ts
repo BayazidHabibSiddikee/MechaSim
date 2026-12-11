@@ -722,29 +722,85 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(actualNpthTools).toEqual(expectedNpthTools);
   });
 
-  it('declares and selects an aperture for every unique generated trace width', () => {
-    const preset = CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
-    const layout = buildPcbLayoutFromCircuit(preset.data.components, preset.data.connections, {
-      ...createDefaultPcbBoardConfig('Dynamic_Aperture_Test'),
-      excludeFluidComponents: true,
-      signalTraceWidthMm: 0.47,
-      powerTraceWidthMm: 0.93,
-    });
-    const report = runPcbDrc(layout);
-    expect(report.passed, JSON.stringify({
-      violations: report.violations,
-      failedRoutes: pcbFailedRouteDiagnostics(layout, report.violations),
-    })).toBe(true);
+  it('declares and selects an aperture for every unique trace width in the layout', () => {
+    // This is an exporter contract test: use a small deterministic board so
+    // A* routing performance cannot make a Gerber aperture test time out.
+    const layout: PcbLayoutResult = {
+      config: {
+        ...createDefaultPcbBoardConfig('Dynamic_Aperture_Test'),
+        widthMm: 40,
+        heightMm: 30,
+      },
+      footprints: [{
+        compId: 'fixture',
+        designator: 'J1',
+        compName: 'Aperture Fixture',
+        compType: 'connector',
+        packageStyle: 'TERM-2',
+        xMm: 5,
+        yMm: 5,
+        widthMm: 4,
+        heightMm: 4,
+        rotationDeg: 0,
+        pads: [{
+          id: 'fixture:pad',
+          pinNumber: 1,
+          portLabel: '1',
+          netName: 'N1',
+          xMm: 5,
+          yMm: 5,
+          shape: 'circle',
+          widthMm: 1.25,
+          heightMm: 1.25,
+          drillMm: 0.7,
+        }],
+      }],
+      nets: [{ netName: 'N1', isPowerOrGround: false, padIds: ['fixture:pad'] }],
+      traces: [
+        {
+          id: 'signal-width',
+          netName: 'N1',
+          layer: 'F.Cu',
+          widthMm: 0.47,
+          points: [{ xMm: 5, yMm: 5 }, { xMm: 10, yMm: 5 }],
+        },
+        {
+          id: 'power-width',
+          netName: 'N1',
+          layer: 'F.Cu',
+          widthMm: 0.93,
+          points: [{ xMm: 5, yMm: 5 }, { xMm: 5, yMm: 10 }],
+        },
+      ],
+      vias: [],
+      mountingHoles: [],
+      drc: {
+        passed: true,
+        errorCount: 0,
+        warningCount: 0,
+        routedNetCount: 1,
+        totalNetCount: 1,
+        routedCompletionPct: 100,
+        totalTraceLengthMm: 10,
+        viaCount: 0,
+        violations: [],
+      },
+      usingSyntheticFallback: false,
+      unmappedPins: [],
+    };
     const gerber = exportGerberBundle(layout).find((file) => file.filename.endsWith('.GTL'))!;
-    const definitions = [...gerber.content.matchAll(/%ADD(\d+)C,([0-9.]+)\*%/g)];
+    const definitions = [...gerber.content.matchAll(/%ADD(\\d+)C,([0-9.]+)\\*%/g)];
     const apertureByWidth = new Map(definitions.map((match) => [match[2], match[1]]));
     const widths = [...new Set(layout.traces.map((trace) => Number(trace.widthMm.toFixed(3)).toFixed(3)))];
 
-    expect(widths.length).toBeGreaterThan(0);
+    expect(widths).toEqual(['0.470', '0.930']);
     for (const width of widths) {
       const dCode = apertureByWidth.get(width);
       expect(dCode, `missing aperture definition for ${width} mm`).toBeDefined();
-      expect(gerber.content).toContain(`D${dCode}*`);
+      const selection = `D${dCode}*\\n`;
+      expect(gerber.content).toContain(selection);
     }
+    expect(gerber.content).toContain('D10*\\nX50000Y50000D02*');
+    expect(gerber.content).toContain('D11*\\nX50000Y50000D02*');
   });
 });
