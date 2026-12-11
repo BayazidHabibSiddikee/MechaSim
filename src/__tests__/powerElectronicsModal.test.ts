@@ -21,6 +21,7 @@ import {
   computeSpectrumThdSummary,
   detectSpectrumPeaks,
   exactDftReal,
+  analyzeSignalSpectrum,
   measureWaveform,
   validateReferenceSignal,
   extractFundamentalHarmonicMarkers,
@@ -1501,6 +1502,35 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(html).toContain('data-testid="power-fft-cursor-harmonic-chip-1"');
     expect(html).toContain('data-testid="power-fft-cursor-harmonic-chip-3"');
     expect(html).toContain('data-testid="power-fft-cursor-harmonic-chip-5"');
+  });
+
+  it('uses single-sided RMS scaling correctly at the Nyquist bin and ignores invalid waveform samples', () => {
+    const sampleRateHz = 8000;
+    const sampleCount = 1024;
+    const nyquistSamples = Float64Array.from(
+      { length: sampleCount },
+      (_, index) => 12 * Math.cos(Math.PI * index)
+    );
+    const spectrum = analyzeSignalSpectrum(
+      nyquistSamples,
+      sampleRateHz,
+      1000,
+      'rectangular',
+      4
+    );
+    expect(spectrum.harmonics.find((point) => point.order === 4)?.vInvRms).toBeCloseTo(12, 5);
+
+    const measured = measureWaveform([1, Number.NaN, 3, Number.POSITIVE_INFINITY]);
+    expect(measured.sampleCount).toBe(2);
+    expect(measured.mean).toBe(2);
+    expect(measured.rms).toBeCloseTo(Math.sqrt(5), 6);
+    expect(measured.positivePeak).toBe(3);
+    expect(measured.negativePeak).toBe(1);
+
+    const invalidOnly = measureWaveform([Number.NaN, Number.POSITIVE_INFINITY]);
+    expect(invalidOnly.sampleCount).toBe(0);
+    expect(invalidOnly.rms).toBe(0);
+    expect(Number.isFinite(invalidOnly.crestFactor)).toBe(true);
   });
 
   it('tracks and latches the Peak Hold maximum magnitude reached for every frequency bin across the simulation run', () => {
