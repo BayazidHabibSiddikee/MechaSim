@@ -1311,6 +1311,7 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   dc_supply: buildDinModulePorts,
   battery: buildDinModulePorts,
   ac_source: buildDinModulePorts,
+  pwr_flag: buildDinModulePorts,
   three_phase_source: buildDinModulePorts,
   current_source: buildDinModulePorts,
   ground: buildDinModulePorts,
