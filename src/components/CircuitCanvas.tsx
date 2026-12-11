@@ -3103,12 +3103,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   transform={`rotate(${rot}, ${cx}, ${cy}) translate(${comp.x}, ${comp.y})`}
                   onPointerDown={(e) => handleComponentPointerDown(e, comp)}
                   onClick={(e) => {
-                    // In normal select mode, a single click is a physical press
-                    // for actuatable parts. Dragging does not emit click, so
-                    // component movement remains unaffected.
-                    if (activeTool === 'select' && isActuatable(comp.type)) {
+                    if (activeTool !== 'select') return;
+                    if (isActuatable(comp.type)) {
+                      // A normal click is a physical press; a drag never emits click.
                       e.stopPropagation();
                       onToggleActuation(comp.id);
+                    } else if (
+                      (comp.type === 'text_label' || comp.type === 'sticky_note') &&
+                      onUpdateProperty
+                    ) {
+                      // Edit text boxes immediately; dragging still moves them.
+                      e.stopPropagation();
+                      startInlineTextEdit(comp.id, String(comp.properties.text ?? ''));
                     }
                   }}
                   onDoubleClick={(e) => handleComponentDoubleClick(e, comp)}
