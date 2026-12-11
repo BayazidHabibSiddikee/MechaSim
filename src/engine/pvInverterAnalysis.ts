@@ -2513,6 +2513,7 @@ export function analyzeCircuitPowerHarmonics(
       } else {
         val = vPk * Math.sin(2 * Math.PI * phase);
       }
+      val += vOffset;
       const cur = val / rVal;
       vSamples[n] = val;
       iSamples[n] = cur;
