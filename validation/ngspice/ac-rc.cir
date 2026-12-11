@@ -1,0 +1,7 @@
+* 1k / 1 uF low-pass at fc=159.155 Hz
+V1 in 0 AC 1
+R1 in out 1k
+C1 out 0 1u
+.ac lin 2 159.1549431 159.1559431
+.print ac vm(out) vp(out)
+.end

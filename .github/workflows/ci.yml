@@ -69,3 +69,23 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  spice-reference:
+    name: Independent ngspice reference validation
+    runs-on: ubuntu-latest
+    env:
+      NGSPICE_VERSION: 45.2
+      NGSPICE_PACKAGE_VERSION: 45.2+ds-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+      - name: Install pinned ngspice
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes "ngspice=${NGSPICE_PACKAGE_VERSION}"
+          sudo apt-mark hold ngspice
+          ngspice -v | grep -F "ngspice-${NGSPICE_VERSION}"
+      - name: Run independent SPICE fixtures
+        run: npm run test:ngspice
