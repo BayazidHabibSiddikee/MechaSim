@@ -1582,32 +1582,33 @@ export interface CircuitPowerHarmonicReport {
 
 /** Time-domain measurements with explicit DC and AC RMS separation. */
 export function measureWaveform(samples: ArrayLike<number>): WaveformMeasurements {
-  const count = samples.length;
-  if (count === 0) {
-    return {
-      sampleCount: 0, mean: 0, rms: 0, acRms: 0,
-      positivePeak: 0, negativePeak: 0, peakToPeak: 0,
-      rectifiedMean: 0, formFactor: 0, crestFactor: 0,
-    };
-  }
+  let validCount = 0;
   let sum = 0, sumSq = 0, sumAbs = 0;
   let positivePeak = Number.NEGATIVE_INFINITY;
   let negativePeak = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < count; i++) {
+  for (let i = 0; i < samples.length; i++) {
     const value = Number(samples[i]);
     if (!Number.isFinite(value)) continue;
+    validCount++;
     sum += value;
     sumSq += value * value;
     sumAbs += Math.abs(value);
     positivePeak = Math.max(positivePeak, value);
     negativePeak = Math.min(negativePeak, value);
   }
-  const mean = sum / count;
-  const rms = Math.sqrt(sumSq / count);
-  const rectifiedMean = sumAbs / count;
+  if (validCount === 0) {
+    return {
+      sampleCount: 0, mean: 0, rms: 0, acRms: 0,
+      positivePeak: 0, negativePeak: 0, peakToPeak: 0,
+      rectifiedMean: 0, formFactor: 0, crestFactor: 0,
+    };
+  }
+  const mean = sum / validCount;
+  const rms = Math.sqrt(sumSq / validCount);
+  const rectifiedMean = sumAbs / validCount;
   const peak = Math.max(Math.abs(positivePeak), Math.abs(negativePeak));
   return {
-    sampleCount: count,
+    sampleCount: validCount,
     mean: Number(mean.toFixed(6)),
     rms: Number(rms.toFixed(6)),
     acRms: Number(Math.sqrt(Math.max(0, rms * rms - mean * mean)).toFixed(6)),
@@ -1705,11 +1706,16 @@ export function analyzeSignalSpectrum(
   const dft = exactDftReal(windowed.windowed);
   const nyquistBin = Math.floor(n / 2);
   const binHz = sampleRateHz / n;
-  const scale = Math.SQRT2 / (n * windowed.coherentGain);
+  const amplitudeScale = 1 / (n * windowed.coherentGain);
   const magnitudes = new Float64Array(nyquistBin + 1);
   const phases = new Float64Array(nyquistBin + 1);
   for (let bin = 1; bin <= nyquistBin; bin++) {
-    magnitudes[bin] = Math.hypot(dft.re[bin] ?? 0, dft.im[bin] ?? 0) * scale;
+    // Interior positive-frequency bins represent a conjugate pair and need √2
+    // for RMS recovery. The even-length Nyquist bin is self-conjugate and does not.
+    const oneSidedRmsScale = n % 2 === 0 && bin === nyquistBin
+      ? amplitudeScale
+      : Math.SQRT2 * amplitudeScale;
+    magnitudes[bin] = Math.hypot(dft.re[bin] ?? 0, dft.im[bin] ?? 0) * oneSidedRmsScale;
     phases[bin] = Math.atan2(dft.im[bin] ?? 0, dft.re[bin] ?? 0);
   }
   const fundamentalBin = Math.round(fundamentalHz / binHz);
