@@ -196,21 +196,23 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   // few grid rings. Search radial escape corridors out to 16 mm rather than
   // rejecting a valid board merely because the nearest free cell is trapped.
   // Each candidate still requires a fully clear straight pad-entry/exit lead.
-  const escapeDirections = Array.from({ length: 32 }, (_, index) => {
-    const angle = (index / 32) * Math.PI * 2;
-    return [Math.cos(angle), Math.sin(angle)] as const;
-  });
   const findFree = (cx: number, cy: number, origin: Point): [number, number] | null => {
-    const tried = new Set<number>();
+    // Enumerate every grid cell on each Chebyshev ring. A fixed set of rays can
+    // miss narrow escape slots between connector pads and neighbouring tracks.
     for (let radius = 1; radius <= 64; radius++) {
-      for (const [dx, dy] of escapeDirections) {
-        const x = cx + Math.round(dx * radius), y = cy + Math.round(dy * radius);
-        if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
-        const index = toIndex(x, y);
-        if (tried.has(index)) continue;
-        tried.add(index);
-        if (isBlockedCell(x, y)) continue;
-        if (leadIsClear(origin, toPoint(x, y))) return [x, y];
+      for (let dx = -radius; dx <= radius; dx++) {
+        for (const dy of [-radius, radius]) {
+          const x = cx + dx, y = cy + dy;
+          if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
+          if (leadIsClear(origin, toPoint(x, y))) return [x, y];
+        }
+      }
+      for (let dy = -radius + 1; dy < radius; dy++) {
+        for (const dx of [-radius, radius]) {
+          const x = cx + dx, y = cy + dy;
+          if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
+          if (leadIsClear(origin, toPoint(x, y))) return [x, y];
+        }
       }
     }
     return null;
