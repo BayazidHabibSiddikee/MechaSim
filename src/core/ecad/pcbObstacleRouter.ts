@@ -196,29 +196,50 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   // few grid rings. Search radial escape corridors out to 16 mm rather than
   // rejecting a valid board merely because the nearest free cell is trapped.
   // Each candidate still requires a fully clear straight pad-entry/exit lead.
-  const escapeDirections = Array.from({ length: 32 }, (_, index) => {
-    const angle = (index / 32) * Math.PI * 2;
+  const escapeDirections = Array.from({ length: 48 }, (_, index) => {
+    const angle = (index / 48) * Math.PI * 2;
     return [Math.cos(angle), Math.sin(angle)] as const;
   });
-  const findFree = (cx: number, cy: number, origin: Point): [number, number] | null => {
-    // Check radial escape corridors from the pad center. Every candidate lead
-    // is still clearance-tested against the complete obstacle set.
-    const tried = new Set<number>();
-    for (let radius = 1; radius <= 64; radius++) {
+  const freeDirections = input.routingAngleMode === 'orthogonal'
+    ? [[1, 0], [-1, 0], [0, 1], [0, -1]]
+    : [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  const findFree = (
+    cx: number,
+    cy: number,
+    origin: Point,
+    target: Point
+  ): [number, number] | null => {
+    // Do not take the first visible cell around a pad. Several cells can have
+    // a clear lead but terminate in a pocket between neighbouring connector
+    // pads. Prefer an escape cell with the largest open neighbourhood, then
+    // the shortest lead and the closest direction toward the target.
+    const candidates = new Map<number, { x: number; y: number; score: number }>();
+    for (let radius = 1; radius <= 40; radius++) {
       for (const [dx, dy] of escapeDirections) {
         const x = cx + Math.round(dx * radius), y = cy + Math.round(dy * radius);
-        if (x < 0 || y < 0 || x >= cols || y >= rows) continue;
+        if (x < 0 || y < 0 || x >= cols || y >= rows || isBlockedCell(x, y)) continue;
         const index = toIndex(x, y);
-        if (tried.has(index)) continue;
-        tried.add(index);
-        if (isBlockedCell(x, y)) continue;
-        if (leadIsClear(origin, toPoint(x, y))) return [x, y];
+        if (candidates.has(index) || !leadIsClear(origin, toPoint(x, y))) continue;
+        const openNeighbours = freeDirections.reduce((count, [nx, ny]) =>
+          count + (isBlockedCell(x + nx, y + ny) ? 0 : 1), 0);
+        const leadLength = Math.hypot(x - cx, y - cy);
+        const targetDistance = Math.hypot(target.xMm / step - x, target.yMm / step - y);
+        const score = openNeighbours * 100 - leadLength * 1.5 - targetDistance * 0.02;
+        candidates.set(index, { x, y, score });
       }
+      // Once we have a completely open escape neighbourhood at this small
+      // radius, later rings cannot improve its primary score materially.
+      if ([...candidates.values()].some((candidate) => {
+        const x = candidate.x, y = candidate.y;
+        return freeDirections.every(([nx, ny]) => !isBlockedCell(x + nx, y + ny)) &&
+          Math.hypot(x - cx, y - cy) <= radius;
+      })) break;
     }
-    return null;
+    const best = [...candidates.values()].sort((a, b) => b.score - a.score)[0];
+    return best ? [best.x, best.y] : null;
   };
-  const start = findFree(startX, startY, input.start);
-  const end = findFree(endX, endY, input.end);
+  const start = findFree(startX, startY, input.start, input.end);
+  const end = findFree(endX, endY, input.end, input.start);
   if (!start || !end) return null;
 
   const directions = input.routingAngleMode === 'orthogonal'
