@@ -77,4 +77,59 @@ describe('SPICE FFT independent numerical references', () => {
     expect(result!.bins.every((bin) => Number.isFinite(bin.magnitude) && Number.isFinite(bin.phaseDeg))).toBe(true);
     expect(result!.bins.at(-1)!.freqHz).toBeCloseTo(result!.nyquistHz, 8);
   });
+
+  it('keeps frequency estimates stable across seconds, milliseconds, microseconds, and nanoseconds', () => {
+    const seconds = samples((t) => Math.sin(2 * Math.PI * 40 * t));
+    const units = [
+      ['s', 1],
+      ['ms', 1e3],
+      ['us', 1e6],
+      ['ns', 1e9],
+    ] as const;
+    for (const [unit, scale] of units) {
+      const result = computeSpiceTraceFft(seconds.time.map((t) => t * scale), unit, trace(seconds.values));
+      expect(result, unit).not.toBeNull();
+      expect(result!.fundamentalHz, unit).toBeCloseTo(40, 1);
+    }
+  });
+
+  it('resamples jittered adaptive timestamps and rejects duplicate or backward samples without NaN', () => {
+    const time: number[] = [];
+    const values: number[] = [];
+    for (let i = 0; i <= 512; i++) {
+      const jitter = i === 0 || i === 512 ? 0 : (i % 7 - 3) * 0.00001;
+      const t = i / 512 + jitter;
+      time.push(t);
+      values.push(Math.sin(2 * Math.PI * 32 * t));
+    }
+    time.splice(100, 0, time[100]);
+    values.splice(100, 0, values[100]);
+    time.splice(220, 0, time[219] - 0.0001);
+    values.splice(220, 0, values[219]);
+    const result = computeSpiceTraceFft(time, 's', trace(values));
+    expect(result).not.toBeNull();
+    expect(result!.fundamentalHz).toBeCloseTo(32, 1);
+    expect(result!.bins.every((bin) => Number.isFinite(bin.magnitude))).toBe(true);
+  });
+
+  it('documents near-Nyquist aliasing when maxSamples downsampling has no anti-alias filter', () => {
+    const { time, values } = samples((t) => Math.sin(2 * Math.PI * 240 * t), 4097);
+    const result = computeSpiceTraceFft(time, 's', trace(values), { maxSamples: 128, windowType: 'hamming' });
+    expect(result).not.toBeNull();
+    expect(result!.sampleCount).toBeLessThanOrEqual(128);
+    // The current resampler aliases this near-Nyquist tone after reducing to
+    // maxSamples. Keep the observation explicit until an anti-alias stage lands.
+    expect(result!.fundamentalHz).not.toBeCloseTo(240, 1);
+    expect(result!.nyquistHz).toBeGreaterThan(result!.fundamentalHz);
+  });
+
+  it('documents the strongest-bin fundamental risk when a third harmonic dominates', () => {
+    const { time, values } = samples((t) => Math.sin(2 * Math.PI * 50 * t) + 3 * Math.sin(2 * Math.PI * 150 * t));
+    const result = computeSpiceTraceFft(time, 's', trace(values), { windowType: 'hann' });
+    expect(result).not.toBeNull();
+    // The current API has no declared f1 input, so it identifies the strongest
+    // spectral component as fundamental. This test preserves that observed risk
+    // until a reference-fundamental option is designed and validated.
+    expect(result!.fundamentalHz).toBeCloseTo(150, 1);
+  });
 });
