@@ -1,5 +1,6 @@
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
 import { SYMBOL_MAP } from '../symbols/catalog';
+import { findPcbCopperClearanceWarnings } from '../core/ecad/pcbCopperDiagnostics';
 
 export type PcbCopperLayer = 'F.Cu' | 'B.Cu';
 export type PcbPackageStyle =
@@ -80,7 +81,7 @@ export interface PcbUnmappedPin {
 export interface PcbDrcViolation {
   id: string;
   severity: 'error' | 'warning';
-  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'UNMAPPED_PIN' | 'DRILL_OVERLAP';
+  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'UNMAPPED_PIN' | 'DRILL_OVERLAP' | 'COPPER_CLEARANCE';
   message: string;
   xMm: number;
   yMm: number;
@@ -1162,6 +1163,10 @@ export function runPcbDrc(
       }
     }
   }
+
+  // Copper-level spacing diagnostics are warnings while the heuristic router is not obstacle-aware.
+  // They expose likely fabrication risks without falsely claiming the router can resolve them yet.
+  violations.push(...findPcbCopperClearanceWarnings(layout));
 
   const totalNetCount = layout.nets.length;
   // Connectivity is expensive (it builds a DSU over copper geometry), so
