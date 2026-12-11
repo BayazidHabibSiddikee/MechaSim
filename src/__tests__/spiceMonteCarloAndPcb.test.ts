@@ -497,6 +497,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
         warningCount: 0,
         routedNetCount: 0,
         totalNetCount: 0,
+        routedCompletionPct: 100,
         totalTraceLengthMm: 2,
         viaCount: 0,
         violations: [],
