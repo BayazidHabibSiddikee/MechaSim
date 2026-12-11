@@ -1911,7 +1911,7 @@ export const WaveformProbeWindow: React.FC<WaveformProbeWindowProps> = ({
                       fontSize={10}
                       fontFamily="monospace"
                     >
-                      Frequency (Hz) · Window: {fftWindow.toUpperCase()} · N={fftSeries[0].fft.fftSize}
+                      Frequency (Hz) · Window: {fftWindow.toUpperCase()} · Record Δf={fftSeries[0].fft.recordResolutionHz.toFixed(1)} Hz · FFT bin={fftSeries[0].fft.fftBinSpacingHz.toFixed(1)} Hz
                     </text>
 
                     {fftSeries.map(({ trace, color, fft }) => {
