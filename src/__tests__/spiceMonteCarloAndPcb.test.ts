@@ -461,7 +461,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
         yMm: 15,
         widthMm: 12,
         heightMm: 5,
-        rotationDeg: 0,
+        rotationDeg: 90,
         pads: [
           {
             id: 'fixture:circle', pinNumber: 1, portLabel: '1', netName: 'N1',
@@ -513,12 +513,18 @@ describe('PCB Gerber dynamic trace apertures', () => {
     expect(topCopper.content).toContain('R,1.400X1.800*%');
     expect(topCopper.content).toContain('O,2.200X1.100*%');
     expect(topCopper.content).toContain('D03*');
+    expect(topCopper.content).toContain('%LR90*%');
+    expect(topCopper.content).toContain('X150000Y-200000D03*');
     expect(bottomCopper.content).toContain('C,1.250*%');
+    expect(bottomCopper.content).toContain('%LR90*%');
+    expect(bottomCopper.content).toContain('X150000Y-200000D03*');
     expect(bottomCopper.content).not.toContain('X200000Y150000D03*');
     expect(bottomCopper.content).not.toContain('X250000Y150000D03*');
     expect(topMask.content).toContain('C,1.450*%');
     expect(topMask.content).toContain('R,1.600X2.000*%');
     expect(topMask.content).toContain('O,2.400X1.300*%');
+    expect(topMask.content).toContain('%LR90*%');
+    expect(topMask.content).toContain('X150000Y-200000D03*');
   });
 
   it('declares and selects an aperture for every unique generated trace width', () => {
