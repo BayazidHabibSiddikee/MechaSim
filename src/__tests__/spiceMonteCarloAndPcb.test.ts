@@ -797,7 +797,7 @@ describe('PCB Gerber dynamic trace apertures', () => {
     for (const width of widths) {
       const dCode = apertureByWidth.get(width);
       expect(dCode, `missing aperture definition for ${width} mm`).toBeDefined();
-      const selection = \`D\${dCode}*\n\`;
+      const selection = 'D' + dCode + '*\n';
       expect(gerber.content).toContain(selection);
     }
     expect(gerber.content).toContain('D10*\nX50000Y50000D02*');
