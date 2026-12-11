@@ -1823,7 +1823,7 @@ function analyzeThreePhaseSourceFft(
     maxHarmonicOrder: number;
     windowFunction: FftWindowFunction;
   }
-): { analysis: ThreePhaseFftAnalysis; waveformPreview: PvWaveformPreviewPoint[]; harmonics: HarmonicSpectrumPoint[]; spectralPeaks: ClassifiedSpectralPeak[]; primaryMetrics: WaveformMeasurements; currentMetrics: WaveformMeasurements; fftSize: number; effectiveSampleRateHz: number } {
+): { analysis: ThreePhaseFftAnalysis; waveformPreview: PvWaveformPreviewPoint[]; harmonics: HarmonicSpectrumPoint[]; spectralPeaks: ClassifiedSpectralPeak[]; primaryMetrics: WaveformMeasurements; currentMetrics: WaveformMeasurements; thdPrimaryPct: number; thdSecondaryPct: number; thdCurrentPct: number; fftSize: number; effectiveSampleRateHz: number } {
   const frequencyHz = Math.max(1, Math.min(400, Number(source.properties.freq_hz ?? settings.f1Hz)));
   const lineToLineRatedRmsV = source.properties.running === false ? 0 : Math.max(0, Number(source.properties.voltage ?? 400));
   const windowDuration = settings.cycles / frequencyHz;
