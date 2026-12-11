@@ -39,6 +39,11 @@ export interface SpiceTraceFftResult {
   fftSize: number;
   sampleRateHz: number;
   nyquistHz: number;
+  /** Spacing between zero-padded FFT output bins (Hz). */
+  fftBinSpacingHz: number;
+  /** Record-limited DFT spacing before zero padding (Hz), sampleRateHz / sampleCount. */
+  recordResolutionHz: number;
+  /** @deprecated Use fftBinSpacingHz; retained for compatibility. */
   freqResolutionHz: number;
   dcSigned: number;
   dcMagnitude: number;
@@ -223,19 +228,60 @@ export function computeSpiceTraceFft(
   const nyquistHz = sampleRateHz / 2;
 
   const uniform = new Float64Array(M);
+  const downsampling = rawM > M;
+  const supportSec = 8 * dtUniform;
+  const cutoffHz = sampleRateHz * 0.45;
+  const sampleWeights = downsampling ? new Float64Array(timesSec.length) : null;
+  if (sampleWeights) {
+    sampleWeights[0] = (timesSec[1] - timesSec[0]) * 0.5;
+    for (let i = 1; i < timesSec.length - 1; i++) {
+      sampleWeights[i] = (timesSec[i + 1] - timesSec[i - 1]) * 0.5;
+    }
+    const last = timesSec.length - 1;
+    sampleWeights[last] = (timesSec[last] - timesSec[last - 1]) * 0.5;
+  }
+  const sinc = (x: number): number => {
+    if (Math.abs(x) < 1e-8) return 1;
+    const px = Math.PI * x;
+    return Math.sin(px) / px;
+  };
   let cursor = 0;
+  let filterCursor = 0;
   let sum = 0;
   for (let i = 0; i < M; i++) {
     const tTarget = tStart + i * dtUniform;
-    while (cursor < timesSec.length - 2 && timesSec[cursor + 1] < tTarget) {
-      cursor++;
+    let sample: number;
+    if (downsampling && sampleWeights) {
+      // Reconstruct the irregular SPICE record with a finite, Blackman-windowed
+      // sinc low-pass before reducing its sample rate. Linear interpolation alone
+      // aliases switching/ripple content above the new Nyquist frequency.
+      while (filterCursor < timesSec.length - 1 && timesSec[filterCursor] < tTarget - supportSec) {
+        filterCursor++;
+      }
+      let weightedSum = 0;
+      let weightSum = 0;
+      for (let j = filterCursor; j < timesSec.length && timesSec[j] <= tTarget + supportSec; j++) {
+        const delta = tTarget - timesSec[j];
+        const distance = Math.abs(delta) / supportSec;
+        if (distance >= 1) continue;
+        const window = 0.42 + 0.5 * Math.cos(Math.PI * distance) + 0.08 * Math.cos(2 * Math.PI * distance);
+        const kernel = 2 * cutoffHz * sinc(2 * cutoffHz * delta) * window;
+        const weight = kernel * sampleWeights[j];
+        weightedSum += vals[j] * weight;
+        weightSum += weight;
+      }
+      sample = Math.abs(weightSum) > 1e-12 ? weightedSum / weightSum : 0;
+    } else {
+      while (cursor < timesSec.length - 2 && timesSec[cursor + 1] < tTarget) {
+        cursor++;
+      }
+      const t0 = timesSec[cursor];
+      const t1 = timesSec[Math.min(timesSec.length - 1, cursor + 1)];
+      const v0 = vals[cursor];
+      const v1 = vals[Math.min(vals.length - 1, cursor + 1)];
+      const frac = t1 > t0 ? Math.max(0, Math.min(1, (tTarget - t0) / (t1 - t0))) : 0;
+      sample = v0 + (v1 - v0) * frac;
     }
-    const t0 = timesSec[cursor];
-    const t1 = timesSec[Math.min(timesSec.length - 1, cursor + 1)];
-    const v0 = vals[cursor];
-    const v1 = vals[Math.min(vals.length - 1, cursor + 1)];
-    const frac = t1 > t0 ? Math.max(0, Math.min(1, (tTarget - t0) / (t1 - t0))) : 0;
-    const sample = v0 + (v1 - v0) * frac;
     uniform[i] = sample;
     sum += sample;
   }
@@ -266,27 +312,52 @@ export function computeSpiceTraceFft(
   radix2FftInPlace(re, im);
 
   const halfBins = fftSize >> 1;
-  const freqResolutionHz = sampleRateHz / fftSize;
+  const fftBinSpacingHz = sampleRateHz / fftSize;
+  const recordResolutionHz = sampleRateHz / M;
+  // Keep the legacy field equal to the actual FFT bin spacing. The separate
+  // recordResolutionHz field makes the zero-padding distinction explicit.
   const rawMags = new Float64Array(halfBins + 1);
   rawMags[0] = dcMagnitude;
 
   let acPeakMax = 0;
-  let fundamentalBin = -1;
+  let dominantBin = -1;
   for (let k = 1; k <= halfBins; k++) {
     const mag = Math.hypot(re[k], im[k]) * normFactor * (k === halfBins ? 0.5 : 1);
     rawMags[k] = mag;
-    if (k >= 1 && mag > acPeakMax) {
+    if (mag > acPeakMax) {
       acPeakMax = mag;
-      fundamentalBin = k;
+      dominantBin = k;
     }
   }
 
-  // Refine fundamental frequency via Golden-Section maximization of |Z(f)| within +/- 1 DFT bin
+  // With no nominal-frequency input, prefer the lowest significant spectral
+  // peak as H1. A distorted waveform can have H3 (or another harmonic) larger
+  // than H1; choosing the global maximum silently relabels that harmonic as H1.
+  // The window-specific threshold rejects the expected sidelobes of a single tone.
+  let fundamentalBin = dominantBin;
+  if (dominantBin > 1 && acPeakMax > 1e-9) {
+    const peakThresholdRatio = windowType === 'rect' ? 0.25 : windowType === 'hann' ? 0.05 : windowType === 'hamming' ? 0.02 : 0.01;
+    const peakThreshold = Math.max(1e-9, acPeakMax * peakThresholdRatio);
+    for (let k = 1; k < dominantBin; k++) {
+      const harmonicRatio = dominantBin / k;
+      const nearestOrder = Math.round(harmonicRatio);
+      const ratioTolerance = Math.max(0.04, 0.75 / k);
+      const alignsWithHarmonicFamily =
+        nearestOrder >= 2 && nearestOrder <= 16 && Math.abs(harmonicRatio - nearestOrder) <= ratioTolerance;
+      const isLocalPeak = rawMags[k] >= rawMags[k - 1] && rawMags[k] >= rawMags[k + 1];
+      if (alignsWithHarmonicFamily && isLocalPeak && rawMags[k] >= peakThreshold) {
+        fundamentalBin = k;
+        break;
+      }
+    }
+  }
+
+  // Refine the selected H1 frequency via Golden-Section maximization of |Z(f)| within +/- 1 DFT bin.
   let fundamentalHz = 0;
   let fundamentalPeakMag = 0;
   if (fundamentalBin >= 1 && acPeakMax > 1e-9) {
-    let a = Math.max(freqResolutionHz * 0.25, (fundamentalBin - 1) * freqResolutionHz);
-    let b = Math.min(nyquistHz, (fundamentalBin + 1) * freqResolutionHz);
+    let a = Math.max(fftBinSpacingHz * 0.25, (fundamentalBin - 1) * fftBinSpacingHz);
+    let b = Math.min(nyquistHz, (fundamentalBin + 1) * fftBinSpacingHz);
     const phi = (Math.sqrt(5) - 1) / 2;
     let c = b - phi * (b - a);
     let d = a + phi * (b - a);
@@ -308,10 +379,8 @@ export function computeSpiceTraceFft(
       }
     }
     fundamentalHz = (a + b) * 0.5;
-    fundamentalPeakMag = Math.max(
-      acPeakMax,
-      evalWindowedDft(winZeroMean, tStart, dtUniform, fundamentalHz).mag * normFactor
-    );
+    const refinedMagnitude = evalWindowedDft(winZeroMean, tStart, dtUniform, fundamentalHz).mag * normFactor;
+    fundamentalPeakMag = refinedMagnitude * (fundamentalBin === halfBins ? 0.5 : 1);
   }
 
   const refPeak = Math.max(1e-9, acPeakMax > 1e-7 ? acPeakMax : dcMagnitude);
@@ -319,12 +388,12 @@ export function computeSpiceTraceFft(
   const harmonics: SpiceFftHarmonic[] = [];
 
   if (fundamentalHz > 1e-6 && fundamentalPeakMag > 1e-9) {
-    const searchRadiusBins = Math.max(1, Math.min(3, Math.ceil((fundamentalHz * 0.08) / freqResolutionHz)));
+    const searchRadiusBins = Math.max(1, Math.min(3, Math.ceil((fundamentalHz * 0.08) / fftBinSpacingHz)));
     let h1PhaseDeg = 0;
     for (let order = 1; order <= 16; order++) {
       const fTarget = order * fundamentalHz;
       if (fTarget > nyquistHz) break;
-      const centerK = Math.round(fTarget / freqResolutionHz);
+      const centerK = Math.round(fTarget / fftBinSpacingHz);
       if (centerK < 1 || centerK > halfBins) break;
 
       let bestK = centerK;
@@ -419,7 +488,7 @@ export function computeSpiceTraceFft(
           ? wrapPhaseDeg((Math.atan2(im[k], re[k]) * 180) / Math.PI)
           : 0;
     bins[k] = {
-      freqHz: k * freqResolutionHz,
+      freqHz: k * fftBinSpacingHz,
       magnitude: mag,
       magDb,
       dbv,
@@ -440,7 +509,9 @@ export function computeSpiceTraceFft(
     fftSize,
     sampleRateHz,
     nyquistHz,
-    freqResolutionHz,
+    fftBinSpacingHz,
+    recordResolutionHz,
+    freqResolutionHz: fftBinSpacingHz,
     dcSigned,
     dcMagnitude,
     dcDbv,

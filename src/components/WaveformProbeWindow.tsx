@@ -1911,7 +1911,7 @@ export const WaveformProbeWindow: React.FC<WaveformProbeWindowProps> = ({
                       fontSize={10}
                       fontFamily="monospace"
                     >
-                      Frequency (Hz) · Window: {fftWindow.toUpperCase()} · N={fftSeries[0].fft.fftSize}
+                      Frequency (Hz) · Window: {fftWindow.toUpperCase()} · Record Δf={fftSeries[0].fft.recordResolutionHz.toFixed(1)} Hz · FFT bin={fftSeries[0].fft.fftBinSpacingHz.toFixed(1)} Hz
                     </text>
 
                     {fftSeries.map(({ trace, color, fft }) => {
@@ -1941,7 +1941,7 @@ export const WaveformProbeWindow: React.FC<WaveformProbeWindowProps> = ({
                     {activeDetail &&
                       activeDetail.fft.harmonics.slice(0, 8).map((h) => {
                         if (h.freqHz > fftPlotMetrics.maxFreqHz + 1e-6) return null;
-                        const binIdx = Math.round(h.freqHz / activeDetail.fft.freqResolutionHz);
+                        const binIdx = Math.round(h.freqHz / activeDetail.fft.fftBinSpacingHz);
                         if (binIdx < 1 || binIdx >= binCount) return null;
                         const bin = activeDetail.fft.bins[binIdx];
                         if (!bin) return null;
@@ -2440,7 +2440,7 @@ export const WaveformProbeWindow: React.FC<WaveformProbeWindowProps> = ({
                           <div>
                             <div className="text-slate-500 text-[9.5px]">DC · Δf</div>
                             <div className="text-slate-200">
-                              {formatSiUnit(fft.dcSigned, trace.unit)} · {fft.freqResolutionHz.toFixed(1)}Hz
+                              {formatSiUnit(fft.dcSigned, trace.unit)} · Record Δf {fft.recordResolutionHz.toFixed(1)}Hz
                             </div>
                           </div>
                         </div>

@@ -112,24 +112,30 @@ describe('SPICE FFT independent numerical references', () => {
     expect(result!.bins.every((bin) => Number.isFinite(bin.magnitude))).toBe(true);
   });
 
-  it('documents near-Nyquist aliasing when maxSamples downsampling has no anti-alias filter', () => {
+  it('rejects out-of-band energy when maxSamples forces downsampling', () => {
     const { time, values } = samples((t) => Math.sin(2 * Math.PI * 240 * t), 4097);
     const result = computeSpiceTraceFft(time, 's', trace(values), { maxSamples: 128, windowType: 'hamming' });
     expect(result).not.toBeNull();
     expect(result!.sampleCount).toBeLessThanOrEqual(128);
-    // The current resampler aliases this near-Nyquist tone after reducing to
-    // maxSamples. Keep the observation explicit until an anti-alias stage lands.
-    expect(result!.fundamentalHz).not.toBeCloseTo(240, 1);
-    expect(result!.nyquistHz).toBeGreaterThan(result!.fundamentalHz);
+    const inBandPeak = Math.max(...result!.bins.filter((bin) => bin.freqHz > 0).map((bin) => bin.magnitude));
+    expect(inBandPeak).toBeLessThan(0.05);
   });
 
-  it('documents the strongest-bin fundamental risk when a third harmonic dominates', () => {
+
+  it('preserves a valid in-band tone during anti-aliased downsampling', () => {
+    const { time, values } = samples((t) => 1.25 * Math.sin(2 * Math.PI * 40 * t), 4097);
+    const result = computeSpiceTraceFft(time, 's', trace(values), { maxSamples: 128, windowType: 'hann' });
+    expect(result).not.toBeNull();
+    expect(result!.fundamentalHz).toBeCloseTo(40, 1);
+    expect(result!.fundamentalPeakMag).toBeCloseTo(1.25, 1);
+  });
+  it('keeps H1 as the fundamental when H3 has the largest amplitude', () => {
     const { time, values } = samples((t) => Math.sin(2 * Math.PI * 50 * t) + 3 * Math.sin(2 * Math.PI * 150 * t));
     const result = computeSpiceTraceFft(time, 's', trace(values), { windowType: 'hann' });
     expect(result).not.toBeNull();
-    // The current API has no declared f1 input, so it identifies the strongest
-    // spectral component as fundamental. This test preserves that observed risk
-    // until a reference-fundamental option is designed and validated.
-    expect(result!.fundamentalHz).toBeCloseTo(150, 1);
+    expect(result!.fundamentalHz).toBeCloseTo(50, 1);
+    expect(result!.fundamentalPeakMag).toBeCloseTo(1, 1);
+    expect(result!.harmonics.find((harmonic) => harmonic.order === 3)?.magnitude).toBeCloseTo(3, 1);
+    expect(result!.thdPct).toBeCloseTo(300, 0);
   });
 });
