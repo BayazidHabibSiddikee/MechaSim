@@ -266,6 +266,17 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const pcbFileInputRef = useRef<HTMLInputElement>(null);
   const schFileInputRef = useRef<HTMLInputElement>(null);
   const pcbSvgRef = useRef<SVGSVGElement>(null);
+  const footprintDragRef = useRef<{
+    compId: string; pointerId: number; startX: number; startY: number;
+    dxMm: number; dyMm: number; rotDeg: number;
+  } | null>(null);
+
+  const boardPointFromClient = (clientX: number, clientY: number) => {
+    const matrix = pcbSvgRef.current?.getScreenCTM();
+    if (!matrix) return null;
+    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
+    return { x: point.x, y: point.y };
+  };
 
   React.useEffect(() => {
     if (!externalKiCadPcb) return;
@@ -1616,7 +1627,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         y={fp.yMm - fp.heightMm / 2}
                         width={fp.widthMm}
                         height={fp.heightMm}
-                        fill={selectedFootprintId === fp.compId ? '#38bdf8' : 'none'}
+                        fill={selectedFootprintId === fp.compId ? '#38bdf8' : 'transparent'}
                         fillOpacity={0.18}
                         stroke={showSilkscreen ? '#fef08a' : 'transparent'}
                         strokeWidth={0.28}
