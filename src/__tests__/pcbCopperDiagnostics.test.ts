@@ -145,6 +145,20 @@ describe('PCB copper-clearance diagnostics', () => {
     expect(issues.some((item) => item.message.includes('J1:1'))).toBe(true);
   });
 
+  it('uses the board fabrication profile annular-ring threshold', () => {
+    const layout = makeLayout({
+      config: { ...createDefaultPcbBoardConfig('Annular_Profile_Test'), minAnnularRingMm: 0.25 },
+      vias: [
+        { id: 'profile-too-thin', netName: 'NET_A', xMm: 10, yMm: 10, outerDiaMm: 0.9, drillDiaMm: 0.5 },
+        { id: 'profile-compliant', netName: 'NET_B', xMm: 20, yMm: 20, outerDiaMm: 1.0, drillDiaMm: 0.5 },
+      ],
+    });
+    const issues = runPcbDrc(layout).violations.filter((item) => item.ruleCode === 'ANNULAR_RING');
+    expect(issues).toHaveLength(1);
+    expect(issues[0].message).toContain('profile-too-thin');
+    expect(issues[0].message).toContain('0.25 mm');
+  });
+
   it('checks mounting-hole drill edge clearance and plated drill-to-drill overlaps', () => {
     const edgeLayout = makeLayout({
       mountingHoles: [{ id: 'edge-hole', xMm: 1, yMm: 10, drillDiaMm: 3.2, annularDiaMm: 6 }],
