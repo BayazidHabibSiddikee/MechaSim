@@ -1,4 +1,4 @@
-import { padToPadCopperDistance, segmentToPadCopperDistance } from './pcbGeometry';
+import { padToPadCopperDistance, pointToPadCopperDistance, segmentToPadCopperDistance } from './pcbGeometry';
 import type { PcbDrcViolation, PcbLayoutResult, PcbTraceSegment } from '../../engine/ultiboardPcbEngine';
 
 type CopperLayout = Pick<PcbLayoutResult, 'config' | 'footprints' | 'traces' | 'vias'>;
@@ -135,6 +135,24 @@ export function findPcbCopperClearanceWarnings(layout: CopperLayout): PcbDrcViol
         `Pads ${a.footprint.designator}:${a.pad.portLabel} and ${b.footprint.designator}:${b.pad.portLabel} on different nets have ${distance.toFixed(2)} mm clearance; minimum is ${minClearance.toFixed(2)} mm.`,
         { xMm: (a.pad.xMm + b.pad.xMm) / 2, yMm: (a.pad.yMm + b.pad.yMm) / 2 }
       ));
+    }
+  }
+
+  // A through-via occupies both copper layers, so check its annulus against
+  // every foreign-net pad (SMD on F.Cu, through-hole on both layers).
+  for (const via of layout.vias) {
+    for (const footprint of layout.footprints) {
+      for (const pad of footprint.pads) {
+        if (!pad.netName || pad.netName === via.netName) continue;
+        const distance = pointToPadCopperDistance(via, pad);
+        const required = minClearance + via.outerDiaMm / 2;
+        if (distance + 1e-6 >= required) continue;
+        add(makeWarning(
+          `via_pad_${via.id}_${pad.id}`,
+          `Via ${via.id} and pad ${footprint.designator}:${pad.portLabel} on different nets have ${Math.max(0, distance - via.outerDiaMm / 2).toFixed(2)} mm copper clearance; minimum is ${minClearance.toFixed(2)} mm.`,
+          via
+        ));
+      }
     }
   }
 
