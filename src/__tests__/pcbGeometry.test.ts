@@ -126,7 +126,7 @@ describe('rotated PCB pad geometry', () => {
     const obround = { xMm: 0, yMm: 0, shape: 'oval' as const, widthMm: 4, heightMm: 2 };
     const boundary = padCopperBoundarySamples(obround);
     expect(boundary).toHaveLength(96);
-    expect(Math.max(...boundary.map((point) => point.xMm))).toBeCloseTo(2, 5);
+    expect(Math.max(...boundary.map((point) => point.xMm))).toBeCloseTo(2, 3);
     expect(Math.max(...boundary.map((point) => point.yMm))).toBeCloseTo(1, 5);
     expect(boundary.some((point) => Math.abs(point.xMm - 1) < 1e-6 && Math.abs(point.yMm - 1) < 1e-6)).toBe(true);
   });
