@@ -146,10 +146,11 @@ export function padToPadCopperDistance(a: PcbGeometryPad, b: PcbGeometryPad): nu
   };
   if (aCorners.length) measureRectEdges(aCorners, b);
   if (bCorners.length && best > 1e-9) measureRectEdges(bCorners, a);
-  // A round/obround pad fully contained by a rectangle has no boundary
-  // intersection, so explicitly test its center against the rectangle.
-  if (aCorners.length && !bCorners.length && pointToPadCopperDistance(b, a) <= 1e-9) return 0;
-  if (bCorners.length && !aCorners.length && pointToPadCopperDistance(a, b) <= 1e-9) return 0;
+  // Boundary-to-boundary distance alone misses containment: a smaller pad
+  // can sit completely inside a larger pad without their edges intersecting.
+  // Test centers in both directions for every shape pairing before returning
+  // the minimum edge distance.
+  if (pointToPadCopperDistance(a, b) <= 1e-9 || pointToPadCopperDistance(b, a) <= 1e-9) return 0;
   return best;
 }
 
