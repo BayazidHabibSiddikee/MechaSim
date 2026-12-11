@@ -1313,6 +1313,7 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   ac_source: buildDinModulePorts,
   three_phase_source: buildDinModulePorts,
   current_source: buildDinModulePorts,
+  pwr_flag: buildDinModulePorts,
   ground: buildDinModulePorts,
   rail_24v: buildDinModulePorts,
   rail_0v: buildDinModulePorts,

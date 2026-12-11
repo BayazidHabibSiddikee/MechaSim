@@ -7,6 +7,7 @@ import {
   buildPcbLayoutFromCircuit,
   exportGerberBundle,
 } from '../engine/ultiboardPcbEngine';
+import { extractUnifiedEcadGraph } from '../core/ecad/ecadNetlist';
 import type { CircuitComponent, CircuitConnection, CircuitData } from '../types/circuit';
 
 const comp = (id: string, type: string, name: string): CircuitComponent => ({
@@ -83,9 +84,27 @@ describe('KiCad ERC pin-type and driver semantics', () => {
       ],
       connections: [wire('w1', 'flg', 'pwr', 'gnd', 'gnd')],
     };
+    const flagGraph = extractUnifiedEcadGraph(drivenByFlag);
+    expect(flagGraph.electricalComponents.some((item) => item.id === 'flg' && item.type === 'pwr_flag')).toBe(true);
     const res2 = runKiCadErc(drivenByFlag);
     expect(res2.violations.some((v) => v.code === 'POWER_PIN_NOT_DRIVEN')).toBe(false);
     expect(res2.passed).toBe(true);
+  });
+
+  it('treats three-phase live conductors as supply drivers but not neutral', () => {
+    const drivenByPhase: CircuitData = {
+      name: 'Three Phase Live',
+      components: [comp('src', 'three_phase_source', '3PH'), comp('mcu', 'arduino_uno', 'U1')],
+      connections: [wire('w1', 'src', 'L1', 'mcu', '5V')],
+    };
+    expect(runKiCadErc(drivenByPhase).violations.some((v) => v.code === 'POWER_PIN_NOT_DRIVEN')).toBe(false);
+
+    const neutralOnly: CircuitData = {
+      name: 'Three Phase Neutral Only',
+      components: [comp('src', 'three_phase_source', '3PH'), comp('mcu', 'arduino_uno', 'U1')],
+      connections: [wire('w1', 'src', 'N', 'mcu', '5V')],
+    };
+    expect(runKiCadErc(neutralOnly).violations.some((v) => v.code === 'POWER_PIN_NOT_DRIVEN')).toBe(true);
   });
 });
 
