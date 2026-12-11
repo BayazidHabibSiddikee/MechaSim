@@ -18,6 +18,8 @@ type RouterInput = {
   traces: Trace[];
   vias: Via[];
   keepouts?: Array<Point & { radiusMm: number }>;
+  /** First/largest loop is the board perimeter; smaller loops are internal cut-outs. */
+  boardOutlineLoops?: Point[][];
 };
 type Cell = { x: number; y: number; g: number; f: number; parent: number; direction: number };
 
@@ -59,6 +61,46 @@ function pointSegmentDistance(p: Point, a: Point, b: Point): number {
   if (lengthSq < 1e-12) return Math.hypot(p.xMm - a.xMm, p.yMm - a.yMm);
   const t = Math.max(0, Math.min(1, ((p.xMm - a.xMm) * dx + (p.yMm - a.yMm) * dy) / lengthSq));
   return Math.hypot(p.xMm - (a.xMm + t * dx), p.yMm - (a.yMm + t * dy));
+}
+
+function polygonArea(loop: Point[]): number {
+  let area = 0;
+  for (let i = 0; i < loop.length; i++) {
+    const a = loop[i], b = loop[(i + 1) % loop.length];
+    area += a.xMm * b.yMm - b.xMm * a.yMm;
+  }
+  return Math.abs(area) / 2;
+}
+
+function pointInPolygon(point: Point, loop: Point[]): boolean {
+  let inside = false;
+  for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    const a = loop[i], b = loop[j];
+    if (pointSegmentDistance(point, a, b) <= 1e-9) return true;
+    const crosses = (a.yMm > point.yMm) !== (b.yMm > point.yMm);
+    if (crosses) {
+      const xAtY = ((b.xMm - a.xMm) * (point.yMm - a.yMm)) /
+        (b.yMm - a.yMm) + a.xMm;
+      if (point.xMm < xAtY) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function pointMeetsOutlineClearance(point: Point, loops: Point[][], clearance: number): boolean {
+  const valid = loops.filter((loop) => loop.length >= 3)
+    .sort((a, b) => polygonArea(b) - polygonArea(a));
+  if (!valid.length) return true;
+  if (!pointInPolygon(point, valid[0])) return false;
+  for (const hole of valid.slice(1)) {
+    if (pointInPolygon(point, hole)) return false;
+  }
+  for (const loop of valid) {
+    for (let i = 1; i <= loop.length; i++) {
+      if (pointSegmentDistance(point, loop[i - 1], loop[i % loop.length]) < clearance) return false;
+    }
+  }
+  return true;
 }
 
 function pointBlocked(p: Point, input: RouterInput, cellInflation: number): boolean {
@@ -132,7 +174,10 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
   const edgeKeepIn = input.clearanceMm + input.traceWidthMm / 2 + inflation;
   markBounds(0, 0, input.widthMm, input.heightMm, (point) =>
     point.xMm < edgeKeepIn || point.yMm < edgeKeepIn ||
-    point.xMm > input.widthMm - edgeKeepIn || point.yMm > input.heightMm - edgeKeepIn
+    point.xMm > input.widthMm - edgeKeepIn || point.yMm > input.heightMm - edgeKeepIn ||
+    (input.boardOutlineLoops?.length
+      ? !pointMeetsOutlineClearance(point, input.boardOutlineLoops, edgeKeepIn)
+      : false)
   );
   for (const pad of input.pads) {
     if ((pad.drillMm === 0 && input.layer !== 'F.Cu') ||
@@ -351,7 +396,9 @@ export function findObstacleAwarePcbRoute(input: RouterInput): Point[] | null {
             if (
               point.xMm < edgeKeepIn || point.yMm < edgeKeepIn ||
               point.xMm > input.widthMm - edgeKeepIn ||
-              point.yMm > input.heightMm - edgeKeepIn
+              point.yMm > input.heightMm - edgeKeepIn ||
+              (input.boardOutlineLoops?.length &&
+                !pointMeetsOutlineClearance(point, input.boardOutlineLoops, edgeKeepIn))
             ) return false;
 
             for (const pad of input.pads) {
