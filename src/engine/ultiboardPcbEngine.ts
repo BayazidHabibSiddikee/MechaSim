@@ -1018,6 +1018,74 @@ export function buildPcbLayoutFromCircuit(
         swapped = true;
         break;
       }
+      // Bounded two-track rip-up for a difficult endpoint pair. If a single
+      // blocker is not enough, temporarily remove two recent tracks, route the
+      // constrained net, then restore both blockers in both possible orders.
+      // This is a deterministic congestion recovery step, not full shove routing.
+      if (!swapped && allowRipUp) {
+        const recent = [...planned].reverse().slice(0, 6);
+        let pairTried = false;
+        for (let first = 0; first < recent.length && !pairTried; first++) {
+          for (let second = first + 1; second < recent.length && !pairTried; second++) {
+            const blockerA = recent[first], blockerB = recent[second];
+            if (
+              blockerA.request.net.netName === request.net.netName ||
+              blockerB.request.net.netName === request.net.netName ||
+              blockerA.request.net.netName === blockerB.request.net.netName
+            ) continue;
+            pairTried = true;
+            const removedIds = new Set([blockerA.trace.id, blockerB.trace.id]);
+            const withoutBlockers = planned.filter((item) => !removedIds.has(item.trace.id));
+            const replacementRoute = findBestRoute(request, withoutBlockers.map((item) => item.trace));
+            if (!replacementRoute) continue;
+            const replacementTrace: PcbTraceSegment = {
+              id: `trk_${traceId++}`,
+              netName: request.net.netName,
+              layer: replacementRoute.layer,
+              widthMm: request.traceW,
+              points: replacementRoute.points,
+            };
+            const initialPlan: PlannedPcbRoute[] = [
+              ...withoutBlockers,
+              { request, trace: replacementTrace },
+            ];
+            const restorationOrders = [
+              [blockerA, blockerB],
+              [blockerB, blockerA],
+            ];
+            let restoredPlan: PlannedPcbRoute[] | null = null;
+            for (const order of restorationOrders) {
+              const staged = [...initialPlan];
+              let valid = true;
+              for (const blocker of order) {
+                const routeAgain = findBestRoute(blocker.request, staged.map((item) => item.trace));
+                if (!routeAgain) {
+                  valid = false;
+                  break;
+                }
+                staged.push({
+                  request: blocker.request,
+                  trace: {
+                    ...blocker.trace,
+                    layer: routeAgain.layer,
+                    points: routeAgain.points,
+                  },
+                });
+              }
+              if (valid) {
+                restoredPlan = staged;
+                break;
+              }
+            }
+            if (restoredPlan) {
+              planned.splice(0, planned.length, ...restoredPlan);
+              swapped = true;
+            } else {
+              traceId--;
+            }
+          }
+        }
+      }
       if (!swapped) continue;
     }
     return planned.map((item) => item.trace);
