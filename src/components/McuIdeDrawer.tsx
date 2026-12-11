@@ -1271,6 +1271,8 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
                     setDirty(true);
                   }}
                   errors={compileResult.errors}
+                  boardType={boardType ?? undefined}
+                  mcuComponent={component}
                   onVerifyShortcut={handleVerify}
                   onFlashShortcut={handlePrimaryUploadClick}
                   onFormatShortcut={handleAutoFormat}

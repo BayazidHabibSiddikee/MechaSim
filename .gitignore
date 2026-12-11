@@ -44,3 +44,7 @@ htmlcov/
 
 # Generated icons / cached QImages
 *.qrc
+
+# Playwright artifacts
+playwright-report/
+test-results/

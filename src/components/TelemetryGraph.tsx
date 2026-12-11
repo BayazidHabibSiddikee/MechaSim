@@ -24,7 +24,7 @@ import {
   LIMIT_SWITCH_TYPES,
   METER_TYPES,
 } from '../symbols/catalog';
-import { buildTelemetryCsvFilename, formatTelemetryCsv } from '../utils/telemetryCsv';
+import { buildTelemetryCsvFilename, formatDisplacementStepCsv, formatTelemetryCsv } from '../utils/telemetryCsv';
 import {
   buildDisplacementStepSvg,
   buildTelemetryPressureFlowSvg,
@@ -321,6 +321,32 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
 
   const digitalYMax = Math.max(1.2, digitalTracks.length * 1.35);
 
+  const canExportCsv =
+    effectiveTab === 'displacement'
+      ? displacementSeries.length > 0
+      : Boolean(selectedComponent && series.length > 0);
+
+  const handleExportTelemetryCsv = () => {
+    if (effectiveTab === 'displacement') {
+      if (displacementSeries.length === 0) return;
+      const cols = [...cylTracks, ...digitalTracks];
+      const csv = formatDisplacementStepCsv(displacementSeries, cols);
+      downloadTextArtifact(csv, 'displacement-step-diagram.csv', 'text/csv;charset=utf-8');
+      return;
+    }
+
+    if (!selectedComponent || series.length === 0) return;
+    const csv = formatTelemetryCsv(selectedComponent.name, series, isDoubleCylinder, {
+      isElectricalOrMeter,
+      defaultUnit: primaryAxisMeta.primaryUnit,
+    });
+    downloadTextArtifact(
+      csv,
+      buildTelemetryCsvFilename(selectedComponent.name),
+      'text/csv;charset=utf-8'
+    );
+  };
+
   const effectiveTelemetryHistory = useMemo(() => {
     if (telemetryHistory && Object.keys(telemetryHistory).length > 0) {
       return telemetryHistory;
@@ -513,6 +539,30 @@ export const TelemetryGraph: React.FC<TelemetryGraphProps> = ({
             </div>
           )}
 
+          {effectiveTab !== 'comparison' && (
+            <button
+              type="button"
+              data-testid="telemetry-export-csv-btn"
+              aria-label="Export Telemetry to CSV"
+              disabled={!canExportCsv}
+              onClick={handleExportTelemetryCsv}
+              title={
+                canExportCsv
+                  ? `Export Telemetry to CSV (${
+                      activeTab === 'displacement' ? displacementSeries.length : series.length
+                    } samples)`
+                  : 'Run simulation to record telemetry data points before exporting CSV'
+              }
+              className={`flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium rounded border transition-colors whitespace-nowrap ${
+                canExportCsv
+                  ? 'border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:brightness-110 cursor-pointer'
+                  : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-4)] opacity-60 cursor-not-allowed'
+              }`}
+            >
+              <Download className="w-3 h-3 shrink-0" />
+              <span>Export Telemetry to CSV</span>
+            </button>
+          )}
           {open &&
             ((effectiveTab === 'pressure' && series.length > 0) ||
               (effectiveTab === 'displacement' && displacementSeries.length > 0) ||

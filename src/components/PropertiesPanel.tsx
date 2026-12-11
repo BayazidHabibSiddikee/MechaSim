@@ -13,9 +13,11 @@ import {
   FileCode2,
   Mic,
   Palette,
+  Plus,
   RotateCcw,
   RotateCw,
   Route,
+  Tag,
   Trash2,
   Upload,
   Usb,
@@ -40,8 +42,19 @@ import {
   getAvailableFaultsForComponent,
   getComponentFaultMode,
 } from '../engine/faultSimulation';
-import { parseComponentTags } from '../utils/componentTags';
-import { buildPartSnapshotSpecSummary } from '../utils/partSnapshots';
+import {
+  addComponentTag,
+  collectAllCustomTags,
+  getComponentCustomNotes,
+  parseComponentTags,
+  removeComponentTag,
+} from '../utils/componentTags';
+import {
+  buildPartSnapshotSpecSummary,
+  normalizeSnapshotThumbnailSvg,
+} from '../utils/partSnapshots';
+import { generateComponentThumbnailSvg } from '../utils/partSnapshotThumbnail';
+import { SymbolGraphic } from '../symbols/renderer';
 import {
   CadKinematicLink,
   CadMaterialFinish,
@@ -215,6 +228,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
   const [snapshotName, setSnapshotName] = useState('');
   const [snapshotNotes, setSnapshotNotes] = useState('');
   const [snapshotSavedLabel, setSnapshotSavedLabel] = useState<string | null>(null);
+  const [quickTagInput, setQuickTagInput] = useState('');
   const [compareSwapped, setCompareSwapped] = useState(false);
   const [compareTargetId, setCompareTargetId] = useState<string>('');
   const [micPermState, setMicPermState] = useState<{
@@ -234,6 +248,8 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
     setSnapshotSavedLabel(null);
     setSnapshotName('');
     setSnapshotNotes('');
+    setQuickTagInput('');
+    setCompareTargetId('');
     setCompareSwapped(false);
   }, [component?.id, selectedCompsKey]);
 
@@ -1822,20 +1838,143 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
             />
           </FieldRow>
           <FieldRow label="Custom Tags">
-            <input
-              type="text"
-              value={String(props.custom_tags ?? '')}
-              placeholder="e.g. safety, clamp, line-a"
-              aria-label="Custom Tags"
-              onChange={(e) => onUpdateProperty(component.id, 'custom_tags', e.target.value)}
-              className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
-            />
             {(() => {
               const customTagList = parseComponentTags(props.custom_tags);
-              if (customTagList.length === 0) return null;
+              const assignedLower = new Set(customTagList.map((t) => t.toLowerCase()));
+              const suggestedTags = collectAllCustomTags(allComponents)
+                .map((item) => item.tag)
+                .filter((tag) => !assignedLower.has(tag.toLowerCase()))
+                .slice(0, 6);
+
+              const handleAddQuickTag = () => {
+                if (!quickTagInput.trim()) return;
+                const next = addComponentTag(props.custom_tags, quickTagInput);
+                onUpdateProperty(component.id, 'custom_tags', next);
+                setQuickTagInput('');
+              };
+
               return (
-                <div className="text-[10.5px] font-mono text-[var(--fs-text-3)] truncate pt-0.5">
-                  {customTagList.join(' · ')}
+                <div className="space-y-1.5">
+                  <input
+                    type="text"
+                    data-testid="component-custom-tags-input"
+                    value={String(props.custom_tags ?? '')}
+                    placeholder="e.g. safety, clamp, line-a"
+                    aria-label="Custom Tags"
+                    onChange={(e) => onUpdateProperty(component.id, 'custom_tags', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      data-testid="component-add-tag-input"
+                      value={quickTagInput}
+                      placeholder="Add tag & press Enter"
+                      aria-label="Quick add custom tag"
+                      onChange={(e) => setQuickTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddQuickTag();
+                        }
+                      }}
+                      className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-0.5 text-[11px] text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+                    />
+                    <button
+                      type="button"
+                      data-testid="component-add-tag-btn"
+                      onClick={handleAddQuickTag}
+                      disabled={!quickTagInput.trim()}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] disabled:opacity-45 text-[10.5px] font-medium text-[var(--fs-text-1)] cursor-pointer disabled:cursor-default shrink-0"
+                    >
+                      <Plus className="w-2.5 h-2.5" />
+                      <span>Add</span>
+                    </button>
+                  </div>
+                  {customTagList.length > 0 && (
+                    <div
+                      data-testid="component-custom-tag-list"
+                      className="flex flex-wrap gap-1 pt-0.5"
+                    >
+                      {customTagList.map((tag) => (
+                        <span
+                          key={tag}
+                          data-testid="component-custom-tag-pill"
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] text-[10.5px] font-mono text-[var(--fs-accent-text)]"
+                        >
+                          <Tag className="w-2.5 h-2.5 shrink-0" />
+                          <span>{tag}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove tag ${tag}`}
+                            onClick={() =>
+                              onUpdateProperty(
+                                component.id,
+                                'custom_tags',
+                                removeComponentTag(props.custom_tags, tag)
+                              )
+                            }
+                            className="hover:text-[var(--fs-text-1)] cursor-pointer"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {suggestedTags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                      <span className="text-[10px] text-[var(--fs-text-4)] mr-0.5">Circuit tags:</span>
+                      {suggestedTags.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          data-testid="component-suggested-tag-btn"
+                          onClick={() =>
+                            onUpdateProperty(
+                              component.id,
+                              'custom_tags',
+                              addComponentTag(props.custom_tags, tag)
+                            )
+                          }
+                          className="px-1.5 py-0.5 rounded border border-[var(--fs-border)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[10px] font-mono text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                        >
+                          + {tag}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </FieldRow>
+          <FieldRow label="Notes">
+            {(() => {
+              const notesValue = getComponentCustomNotes(component);
+              return (
+                <div className="space-y-1">
+                  <textarea
+                    data-testid="component-notes-input"
+                    aria-label="Component Notes"
+                    rows={2}
+                    value={notesValue}
+                    placeholder="Add custom notes, wiring reminders, or design rationale..."
+                    onChange={(e) => onUpdateProperty(component.id, 'custom_notes', e.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)] resize-y min-h-[48px]"
+                  />
+                  {notesValue.length > 0 && !simRunning && (
+                    <div className="flex items-center justify-between text-[10px] text-[var(--fs-text-4)]">
+                      <span className="font-mono tabular-nums">{notesValue.length} chars</span>
+                      <button
+                        type="button"
+                        data-testid="component-notes-clear-btn"
+                        onClick={() => onUpdateProperty(component.id, 'custom_notes', '')}
+                        className="hover:text-[var(--fs-text-2)] cursor-pointer"
+                      >
+                        Clear note
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })()}

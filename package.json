@@ -15,7 +15,8 @@
     "tauri": "npx --yes @tauri-apps/cli@^2",
     "tauri:dev": "npm run tauri -- dev",
     "tauri:build": "npm run tauri -- build",
-    "package:linux": "npm run tauri -- build --bundles appimage,deb"
+    "package:linux": "npm run tauri -- build --bundles appimage,deb",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -31,6 +32,7 @@
     "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.0.9",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",

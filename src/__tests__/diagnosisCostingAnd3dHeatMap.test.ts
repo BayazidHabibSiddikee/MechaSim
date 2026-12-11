@@ -3,10 +3,18 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
+  buildBomDragPayload,
   buildComponentCostingSummary,
   formatUsd,
   resolveComponentUnitCostUsd,
 } from '../utils/componentCosting';
+import { SYMBOL_MAP } from '../symbols/catalog';
+import { CircuitCanvas } from '../components/CircuitCanvas';
+import {
+  SymbolDragGhostPreview,
+  evaluateDragGhostVisibility,
+} from '../components/SymbolDragGhostPreview';
+import { PartsListModal } from '../components/PartsListModal';
 import {
   compute3DThermalAppearance,
   evaluateComponentHeatStress,
@@ -96,6 +104,188 @@ describe('Circuit Diagnostics Component Costing Summary (By Name)', () => {
     const bigCost = resolveComponentUnitCostUsd(bigCyl);
     expect(bigCost.unitCostUsd).toBeGreaterThan(smallCost.unitCostUsd);
     expect(smallCost.source).toBe('catalog');
+  });
+
+  it('builds BOM drag payloads preserving primary symbol type, name, and associated properties for canvas placement', () => {
+    const components: CircuitComponent[] = [
+      makeComp('r_custom', 'resistor', 'Precision Shunt', {
+        resistance: 0.25,
+        power_rating_w: 5,
+        unit_cost: 4.75,
+      }),
+      makeComp('c_custom', 'cylinder_double', 'Clamp Cylinder', {
+        bore_diameter: 63,
+        stroke_length: 250,
+      }),
+    ];
+
+    const summary = buildComponentCostingSummary(components);
+    const shuntRow = summary.rows.find((r) => r.componentName === 'Precision Shunt');
+    const cylRow = summary.rows.find((r) => r.componentName === 'Clamp Cylinder');
+
+    expect(shuntRow?.primaryType).toBe('resistor');
+    expect(shuntRow?.primaryProperties).toEqual({
+      resistance: 0.25,
+      power_rating_w: 5,
+      unit_cost: 4.75,
+    });
+
+    const payload = buildBomDragPayload(shuntRow!);
+    expect(payload).toEqual({
+      symbolId: 'resistor',
+      label: 'Precision Shunt',
+      customName: 'Precision Shunt',
+      properties: {
+        resistance: 0.25,
+        power_rating_w: 5,
+        unit_cost: 4.75,
+      },
+    });
+
+    // Mutating the drag payload copy does not mutate the BOM row snapshot
+    payload.properties.resistance = 999;
+    expect(shuntRow?.primaryProperties.resistance).toBe(0.25);
+
+    const cylPayload = buildBomDragPayload(cylRow!);
+    const placedDefaults = {
+      ...(SYMBOL_MAP[cylPayload.symbolId]?.defaults ?? {}),
+      ...cylPayload.properties,
+    };
+    expect(placedDefaults.bore_diameter).toBe(63);
+    expect(placedDefaults.stroke_length).toBe(250);
+
+    // CircuitCanvas accepts the BOM drag payload directly for snapped ghost rendering
+    const svgRef = React.createRef<SVGSVGElement>();
+    const canvasHtml = renderToStaticMarkup(
+      React.createElement(CircuitCanvas, {
+        components,
+        connections: [],
+        selectedCompId: null,
+        selectedConnId: null,
+        activeTool: 'select',
+        activeSymbolId: cylPayload.symbolId,
+        simSnapshot: null,
+        simRunning: false,
+        zoom: 1,
+        pan: { x: 0, y: 0 },
+        svgRef,
+        onZoomChange: () => {},
+        onPanChange: () => {},
+        onCursorMove: () => {},
+        onSelectComp: () => {},
+        onSelectConn: () => {},
+        onPlaceSymbol: () => {},
+        onMoveCompLive: () => {},
+        onCommitMove: () => {},
+        onResizeCompLive: () => {},
+        onCommitResize: () => {},
+        onCreateWire: () => {},
+        onDeleteComp: () => {},
+        onDeleteConn: () => {},
+        onRotateComp: () => {},
+        onToggleActuation: () => {},
+        externalDragSymbol: {
+          symbolId: cylPayload.symbolId,
+          label: cylPayload.label,
+          properties: cylPayload.properties,
+          clientX: 220,
+          clientY: 180,
+          scenePoint: { x: 220, y: 180 },
+        },
+      })
+    );
+    expect(canvasHtml).toContain('data-testid="circuit-canvas"');
+    expect(canvasHtml).toContain('data-testid="canvas-drag-ghost"');
+    expect(canvasHtml).toContain('Clamp Cylinder');
+    expect(canvasHtml).toContain('Release to drop Clamp Cylinder onto the grid');
+  });
+
+  it('renders visual ghost preview icon for BOM drags using identical styling and visibility rules as library drags', () => {
+    const canvasBounds = { left: 260, right: 980, top: 80, bottom: 640 };
+    const bomDrag = {
+      symbolId: 'resistor',
+      clientX: 140,
+      clientY: 320,
+      label: 'Precision Shunt',
+      customName: 'Precision Shunt',
+      properties: { resistance: 0.25 },
+      source: 'bom' as const,
+      bomRowKey: 'diag-bom-r1',
+    };
+    const libDrag = {
+      symbolId: 'resistor',
+      clientX: 140,
+      clientY: 320,
+      source: 'library' as const,
+    };
+
+    // Outside 2D canvas -> both render identical floating ghost preview card & icon
+    const bomVisOutside = evaluateDragGhostVisibility(bomDrag, '2d', canvasBounds);
+    expect(bomVisOutside).toEqual({ visible: true, canDropOnCanvas: true, overCanvas: false });
+
+    const bomOutsideHtml = renderToStaticMarkup(
+      React.createElement(SymbolDragGhostPreview, {
+        draggingSymbol: bomDrag,
+        viewMode: '2d',
+        canvasBounds,
+      })
+    );
+    const libOutsideHtml = renderToStaticMarkup(
+      React.createElement(SymbolDragGhostPreview, {
+        draggingSymbol: libDrag,
+        viewMode: '2d',
+        canvasBounds,
+      })
+    );
+    expect(bomOutsideHtml).toContain('data-testid="symbol-drag-preview"');
+    expect(bomOutsideHtml).toContain('data-drag-source="bom"');
+    expect(bomOutsideHtml).toContain('Precision Shunt');
+    expect(bomOutsideHtml).toContain('Drop on canvas');
+    expect(bomOutsideHtml).toContain('w-12 h-9 bg-[#F8FAFC]');
+    expect(libOutsideHtml).toContain('Drop on canvas');
+    expect(libOutsideHtml).toContain('w-12 h-9 bg-[#F8FAFC]');
+
+    // Inside 2D canvas -> floating preview hides so CircuitCanvas SVG ghost takes over
+    const bomOverCanvas = { ...bomDrag, clientX: 500, clientY: 300 };
+    expect(evaluateDragGhostVisibility(bomOverCanvas, '2d', canvasBounds)).toEqual({
+      visible: false,
+      canDropOnCanvas: true,
+      overCanvas: true,
+    });
+    const bomOverCanvasHtml = renderToStaticMarkup(
+      React.createElement(SymbolDragGhostPreview, {
+        draggingSymbol: bomOverCanvas,
+        viewMode: '2d',
+        canvasBounds,
+      })
+    );
+    expect(bomOverCanvasHtml).toBe('');
+
+    // In 3D view -> floating preview stays visible with view-switch hint
+    const bom3dHtml = renderToStaticMarkup(
+      React.createElement(SymbolDragGhostPreview, {
+        draggingSymbol: bomOverCanvas,
+        viewMode: '3d',
+        canvasBounds,
+      })
+    );
+    expect(bom3dHtml).toContain('Switch to 2D or Split to drop');
+
+    // PartsListModal renders BOM row preview icons and active drag dimming
+    const partsHtml = renderToStaticMarkup(
+      React.createElement(PartsListModal, {
+        open: true,
+        onClose: () => {},
+        components: [makeComp('r1', 'resistor', 'Precision Shunt', { resistance: 0.25 })],
+        circuitName: 'Test Rig',
+        onSelectComp: () => {},
+        onStartBomDrag: () => {},
+        draggingBomRowKey: 'parts-item-r1',
+      })
+    );
+    expect(partsHtml).toContain('data-testid="parts-bom-row-r1"');
+    expect(partsHtml).toContain('bg-[#F8FAFC] rounded border');
+    expect(partsHtml).toContain('opacity-60');
   });
 });
 

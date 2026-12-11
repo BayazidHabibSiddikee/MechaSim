@@ -17,6 +17,7 @@ interface HelpModalProps {
   keybindings?: KeybindingMap;
   onUpdateKeybindings?: (next: KeybindingMap) => void;
   onResetKeybindings?: () => void;
+  onOpenVisualCheatSheet?: () => void;
 }
 
 const GROUPS: ShortcutGroupTitle[] = ['Quick Workflow', 'Modes & Simulation', 'Editing & View'];
@@ -27,6 +28,7 @@ export const HelpModal: React.FC<HelpModalProps> = ({
   keybindings,
   onUpdateKeybindings,
   onResetKeybindings,
+  onOpenVisualCheatSheet,
 }) => {
   const [localBindings, setLocalBindings] = useState<KeybindingMap>(() => ({
     ...DEFAULT_KEYBINDINGS,
@@ -180,14 +182,26 @@ export const HelpModal: React.FC<HelpModalProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close help"
-            className="text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] p-1 rounded cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenVisualCheatSheet && (
+              <button
+                type="button"
+                data-testid="help-open-visual-cheatsheet-btn"
+                onClick={onOpenVisualCheatSheet}
+                className="px-2.5 py-1 rounded border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[11px] font-semibold text-[var(--fs-accent-text)] hover:opacity-90 cursor-pointer whitespace-nowrap"
+              >
+                Visual Cheat Sheet &amp; settings.keybindings
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close help"
+              className="text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] p-1 rounded cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Search + Group Filter + Reset Bar */}

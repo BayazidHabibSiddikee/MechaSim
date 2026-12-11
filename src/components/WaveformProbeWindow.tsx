@@ -429,8 +429,6 @@ export const WaveformProbeWindow: React.FC<WaveformProbeWindowProps> = ({
     return rows;
   }, [result, allTraces]);
 
-  if (!open) return null;
-
   const isAcMode = result?.kind === 'ac';
   const isOpMode = result?.kind === 'op';
   const isTranMode = result?.kind === 'tran';
@@ -699,6 +697,8 @@ export const WaveformProbeWindow: React.FC<WaveformProbeWindowProps> = ({
     const dy = y1 !== null && y2 !== null ? y2 - y1 : null;
     return { x1, x2, dx, y1, y2, dy };
   }, [c1Valid, c2Valid, cursor1Idx, cursor2Idx, xValues, primaryCursorTrace, isAcMode]);
+
+  if (!open) return null;
 
   const containerStyle: React.CSSProperties =
     dockMode === 'float'
