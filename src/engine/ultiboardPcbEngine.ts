@@ -1420,7 +1420,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       }
     }
     maskLines.push('M02*');
-    const content = maskLines.join('\\n');
+    const content = maskLines.join('\n');
     return {
       filename: `${layout.config.boardName}_${side}SolderMask.${extension}`,
       layerLabel: `${side} Solder Mask (${layer})`,
