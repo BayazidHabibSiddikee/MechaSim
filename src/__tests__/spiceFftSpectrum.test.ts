@@ -132,6 +132,21 @@ describe('SPICE FFT Harmonic Spectrum Engine & Probe UI', () => {
     expect(fft!.harmonicRms).toBeLessThan(2.2);
   });
 
+  it('distinguishes zero-padded FFT bin spacing from record-limited frequency resolution', () => {
+    // 513 recorded samples are zero-padded to 1024 FFT points.
+    const { xValues, values } = makeTimeSeries(102.4, 0.2, (t) => Math.sin(2 * Math.PI * 50 * t));
+    const trace: SpiceSweepTraceSeries = {
+      id: 'node:resolution', label: 'V(resolution)', targetType: 'node_voltage', targetKey: 'resolution', unit: 'V', values,
+    };
+    const fft = computeSpiceTraceFft(xValues, 'ms', trace, { windowType: 'hann' });
+    expect(fft).not.toBeNull();
+    expect(fft!.sampleCount).toBe(513);
+    expect(fft!.fftSize).toBe(1024);
+    expect(fft!.fftBinSpacingHz).toBeCloseTo(fft!.sampleRateHz / fft!.fftSize, 10);
+    expect(fft!.recordResolutionHz).toBeCloseTo(fft!.sampleRateHz / fft!.sampleCount, 10);
+    expect(fft!.recordResolutionHz).toBeGreaterThan(fft!.fftBinSpacingHz);
+    expect(fft!.freqResolutionHz).toBe(fft!.fftBinSpacingHz);
+  });
   it('calibrates the 3-zone piecewise THD gauge arc fraction across clean, moderate, and distorted bands', () => {
     expect(mapThdToGaugeFraction(0)).toBe(0);
     expect(mapThdToGaugeFraction(-2)).toBe(0);
