@@ -1847,6 +1847,22 @@ const SymbolGraphicBody: React.FC<SymbolRendererProps> = ({
     );
   }
 
+  if (type === 'pwr_flag') {
+    return (
+      <g>
+        <line x1={cx} y1={0} x2={cx} y2={cy + 9} stroke={stroke} strokeWidth={sw} />
+        <path
+          d={\`M \${cx} \${cy - 11} L \${cx + 16} \${cy - 3} L \${cx} \${cy + 5} Z\`}
+          fill="#FEF3C7"
+          stroke="#B45309"
+          strokeWidth={1.8}
+          strokeLinejoin="round"
+        />
+        {!thumbnail && <text x={cx + 1} y={cy + 19} textAnchor="middle" fontSize={7.5} fontWeight={700} fill="#92400E">PWR</text>}
+      </g>
+    );
+  }
+
   if (
     type === 'switch_toggle' ||
     type === 'switch_push' ||
