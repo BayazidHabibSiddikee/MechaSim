@@ -1790,7 +1790,7 @@ export function exportGerberBundle(layout: PcbLayoutResult): GerberFileArtifact[
       `%LPD*%`,
     ];
     for (const [width, dCode] of traceApertureMap) {
-      lines.push(`%ADD${dCode}C,${width}*%`);
+      lines.push(`%ADD${dCode}C,${width.toFixed(3)}*%`);
     }
     for (const pad of uniquePadApertures) {
       const dCode = padApertureMap.get(pad.key)!;
