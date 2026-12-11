@@ -306,6 +306,8 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const [selectedTraceVertexIndex, setSelectedTraceVertexIndex] = useState<number>(1);
   const [pcbTraceEdits, setPcbTraceEdits] = useState<Record<string, Array<{ xMm: number; yMm: number }>>>({});
   const [pcbAddedTraces, setPcbAddedTraces] = useState<PcbTraceSegment[]>([]);
+  // Monotonic IDs prevent a deleted manual route from colliding with a later one.
+  const nextManualTraceIdRef = useRef(1);
   const [routingStartPadId, setRoutingStartPadId] = useState<string | null>(null);
   const [pcbRouteMessage, setPcbRouteMessage] = useState<string>('Click two pads on the same net to place a routed connection.');
   const [pcbRerouteNonce, setPcbRerouteNonce] = useState<number>(0);
@@ -651,7 +653,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
       setRoutingStartPadId(null);
       return;
     }
-    const id = `manual_trk_${pcbAddedTraces.length + 1}`;
+    const id = `manual_trk_${nextManualTraceIdRef.current++}`;
     setPcbAddedTraces((current) => [...current, { id, netName: target.netName!, layer: route.layer, widthMm, points: route.points }]);
     setSelectedTraceId(id);
     setSelectedTraceVertexIndex(Math.min(1, route.points.length - 2));
@@ -695,14 +697,12 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
       position: { xMm: number; yMm: number },
       candidates: typeof netPads,
       toleranceMm: number
-    ) => candidates
-      .map((pad) => ({ pad, distance: Math.hypot(pad.xMm - position.xMm, pad.yMm - position.yMm) }))
-      .sort((a, b) => a.distance - b.distance)[0]
-      ?.distance! <= toleranceMm
-      ? candidates
-          .map((pad) => ({ pad, distance: Math.hypot(pad.xMm - position.xMm, pad.yMm - position.yMm) }))
-          .sort((a, b) => a.distance - b.distance)[0].pad
-      : null;
+    ) => {
+      const nearest = candidates
+        .map((pad) => ({ pad, distance: Math.hypot(pad.xMm - position.xMm, pad.yMm - position.yMm) }))
+        .sort((a, b) => a.distance - b.distance)[0];
+      return nearest && nearest.distance <= toleranceMm ? nearest.pad : null;
+    };
     const endpoint = trace.points[vertexIndex];
     const attachedPad = nearestPad(endpoint, netPads, Math.max(0.8, pcbLayout.config.gridPitchMm * 0.4));
     const targetPad = nearestPad(point, netPads, Math.max(2.0, pcbLayout.config.gridPitchMm * 1.5));
