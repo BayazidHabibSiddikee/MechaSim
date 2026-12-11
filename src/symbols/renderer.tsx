@@ -1852,7 +1852,7 @@ const SymbolGraphicBody: React.FC<SymbolRendererProps> = ({
       <g>
         <line x1={cx} y1={0} x2={cx} y2={cy + 9} stroke={stroke} strokeWidth={sw} />
         <path
-          d={\`M \${cx} \${cy - 11} L \${cx + 16} \${cy - 3} L \${cx} \${cy + 5} Z\`}
+          d={`M ${cx} ${cy - 11} L ${cx + 16} ${cy - 3} L ${cx} ${cy + 5} Z`}
           fill="#FEF3C7"
           stroke="#B45309"
           strokeWidth={1.8}
