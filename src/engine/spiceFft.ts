@@ -39,6 +39,11 @@ export interface SpiceTraceFftResult {
   fftSize: number;
   sampleRateHz: number;
   nyquistHz: number;
+  /** Spacing between zero-padded FFT output bins (Hz). */
+  fftBinSpacingHz: number;
+  /** Record-limited DFT spacing before zero padding (Hz), sampleRateHz / sampleCount. */
+  recordResolutionHz: number;
+  /** @deprecated Use fftBinSpacingHz; retained for compatibility. */
   freqResolutionHz: number;
   dcSigned: number;
   dcMagnitude: number;
@@ -307,7 +312,10 @@ export function computeSpiceTraceFft(
   radix2FftInPlace(re, im);
 
   const halfBins = fftSize >> 1;
-  const freqResolutionHz = sampleRateHz / fftSize;
+  const fftBinSpacingHz = sampleRateHz / fftSize;
+  const recordResolutionHz = sampleRateHz / M;
+  // Keep the legacy field equal to the actual FFT bin spacing. The separate
+  // recordResolutionHz field makes the zero-padding distinction explicit.
   const rawMags = new Float64Array(halfBins + 1);
   rawMags[0] = dcMagnitude;
 
@@ -348,8 +356,8 @@ export function computeSpiceTraceFft(
   let fundamentalHz = 0;
   let fundamentalPeakMag = 0;
   if (fundamentalBin >= 1 && acPeakMax > 1e-9) {
-    let a = Math.max(freqResolutionHz * 0.25, (fundamentalBin - 1) * freqResolutionHz);
-    let b = Math.min(nyquistHz, (fundamentalBin + 1) * freqResolutionHz);
+    let a = Math.max(fftBinSpacingHz * 0.25, (fundamentalBin - 1) * fftBinSpacingHz);
+    let b = Math.min(nyquistHz, (fundamentalBin + 1) * fftBinSpacingHz);
     const phi = (Math.sqrt(5) - 1) / 2;
     let c = b - phi * (b - a);
     let d = a + phi * (b - a);
@@ -380,12 +388,12 @@ export function computeSpiceTraceFft(
   const harmonics: SpiceFftHarmonic[] = [];
 
   if (fundamentalHz > 1e-6 && fundamentalPeakMag > 1e-9) {
-    const searchRadiusBins = Math.max(1, Math.min(3, Math.ceil((fundamentalHz * 0.08) / freqResolutionHz)));
+    const searchRadiusBins = Math.max(1, Math.min(3, Math.ceil((fundamentalHz * 0.08) / fftBinSpacingHz)));
     let h1PhaseDeg = 0;
     for (let order = 1; order <= 16; order++) {
       const fTarget = order * fundamentalHz;
       if (fTarget > nyquistHz) break;
-      const centerK = Math.round(fTarget / freqResolutionHz);
+      const centerK = Math.round(fTarget / fftBinSpacingHz);
       if (centerK < 1 || centerK > halfBins) break;
 
       let bestK = centerK;
@@ -480,7 +488,7 @@ export function computeSpiceTraceFft(
           ? wrapPhaseDeg((Math.atan2(im[k], re[k]) * 180) / Math.PI)
           : 0;
     bins[k] = {
-      freqHz: k * freqResolutionHz,
+      freqHz: k * fftBinSpacingHz,
       magnitude: mag,
       magDb,
       dbv,
@@ -501,7 +509,9 @@ export function computeSpiceTraceFft(
     fftSize,
     sampleRateHz,
     nyquistHz,
-    freqResolutionHz,
+    fftBinSpacingHz,
+    recordResolutionHz,
+    freqResolutionHz: fftBinSpacingHz,
     dcSigned,
     dcMagnitude,
     dcDbv,
