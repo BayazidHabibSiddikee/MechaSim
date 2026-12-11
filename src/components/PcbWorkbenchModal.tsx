@@ -626,6 +626,41 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     });
   };
 
+  const setSelectedFootprintCoordinate = (axis: 'xMm' | 'yMm', raw: string) => {
+    if (!selectedFp || entryMode !== 'create') return;
+    const requested = Number(raw);
+    if (!Number.isFinite(requested)) return;
+    const max = axis === 'xMm' ? pcbConfig.widthMm - 4 : pcbConfig.heightMm - 4;
+    const target = Number(Math.max(4, Math.min(max, requested)).toFixed(2));
+    const delta = Number((target - selectedFp[axis]).toFixed(2));
+    setPlacementOverrides((prev) => {
+      const current = prev[selectedFp.compId] ?? { dxMm: 0, dyMm: 0, rotDeg: selectedFp.rotationDeg };
+      const offsetKey = axis === 'xMm' ? 'dxMm' : 'dyMm';
+      return {
+        ...prev,
+        [selectedFp.compId]: {
+          ...current,
+          [offsetKey]: Number((current[offsetKey] + delta).toFixed(2)),
+        },
+      };
+    });
+  };
+
+  const setSelectedFootprintRotation = (raw: string) => {
+    if (!selectedFp || entryMode !== 'create') return;
+    const requested = Number(raw);
+    if (!Number.isFinite(requested)) return;
+    const rotDeg = Number((((requested % 360) + 360) % 360).toFixed(2));
+    setPlacementOverrides((prev) => ({
+      ...prev,
+      [selectedFp.compId]: {
+        dxMm: prev[selectedFp.compId]?.dxMm ?? 0,
+        dyMm: prev[selectedFp.compId]?.dyMm ?? 0,
+        rotDeg,
+      },
+    }));
+  };
+
   const workbenchShell = (
     <div
       data-testid="pcb-workbench-modal"
@@ -979,6 +1014,36 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       Place {selectedFp.designator}: ({selectedFp.xMm.toFixed(1)},{' '}
                       {selectedFp.yMm.toFixed(1)} mm) · {selectedFp.rotationDeg}°
                     </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['xMm', 'yMm'] as const).map((axis) => (
+                        <label key={axis} className="text-[11px] text-[var(--fs-text-2)]">
+                          {axis === 'xMm' ? 'X (mm)' : 'Y (mm)'}
+                          <input
+                            key={`${selectedFp.compId}-${axis}-${selectedFp[axis]}`}
+                            type="number"
+                            step="0.01"
+                            min="4"
+                            max={axis === 'xMm' ? pcbConfig.widthMm - 4 : pcbConfig.heightMm - 4}
+                            defaultValue={selectedFp[axis]}
+                            onBlur={(event) => setSelectedFootprintCoordinate(axis, event.target.value)}
+                            aria-label={`Footprint ${axis === 'xMm' ? 'X' : 'Y'} position (mm)`}
+                            className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <label className="block text-[11px] text-[var(--fs-text-2)]">
+                      Rotation (°)
+                      <input
+                        key={`${selectedFp.compId}-rotation-${selectedFp.rotationDeg}`}
+                        type="number"
+                        step="1"
+                        defaultValue={selectedFp.rotationDeg}
+                        onBlur={(event) => setSelectedFootprintRotation(event.target.value)}
+                        aria-label="Footprint rotation (degrees)"
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono"
+                      />
+                    </label>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"

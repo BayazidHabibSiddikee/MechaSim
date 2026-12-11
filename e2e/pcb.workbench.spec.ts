@@ -45,3 +45,22 @@ test('moves a footprint and restores its position after closing PCB Studio', asy
   await expect(placement).toHaveText(dragged ?? '');
   await expect(page.getByTestId('header-open-pcb-btn')).toBeVisible();
 });
+
+test('sets an exact footprint coordinate and restores it on reopen', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-create-btn').click();
+  const x = page.getByRole('spinbutton', { name: 'Footprint X position (mm)' });
+  await expect(x).toBeVisible();
+  await x.fill('42.25');
+  await x.blur();
+  await expect(x).toHaveValue('42.25');
+  const rotation = page.getByRole('spinbutton', { name: 'Footprint rotation (degrees)' });
+  await rotation.fill('45');
+  await rotation.blur();
+  await expect(rotation).toHaveValue('45');
+  await page.getByRole('button', { name: /^2D$/ }).click();
+  await page.getByTestId('header-open-pcb-btn').click();
+  await expect(x).toHaveValue('42.25');
+  await expect(rotation).toHaveValue('45');
+});
