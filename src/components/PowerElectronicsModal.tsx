@@ -4520,12 +4520,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             bottom: 22,
                           }}
                           onClick={(state) => {
-                            const activePayload = Array.isArray(state?.activePayload) ? state.activePayload[0] : undefined;
-                            const activePoint = activePayload && typeof activePayload === 'object' && 'payload' in activePayload
-                              ? (activePayload as { payload?: { order?: number } }).payload
-                              : undefined;
                             const activeFrequencyHz = Number(state?.activeLabel);
-                            const ord = Number(activePoint?.order ?? Math.round(activeFrequencyHz / Math.max(1, report.fftSettings.f1Hz)));
+                            const ord = Math.round(activeFrequencyHz / Math.max(1, report.fftSettings.f1Hz));
                             if (Number.isFinite(ord) && ord >= 1) {
                               if (showFftHarmonicCursors) {
                                 const snapped = snapToNearestIntegerHarmonic(chartSpectrumData, {
