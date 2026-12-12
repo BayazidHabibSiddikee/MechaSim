@@ -16,8 +16,8 @@ import {
   ChevronRight,
   Tag,
   Heart,
-  Type,
   Bookmark,
+  FileText,
 } from 'lucide-react';
 import { CircuitComponent, DomainMode, ToolId } from '../types/circuit';
 import {
@@ -83,8 +83,7 @@ type MasterSubsystem =
   | 'sensors'
   | 'digital'
   | 'pneumatic'
-  | 'hydraulic'
-  | 'annotations';
+  | 'hydraulic';
 
 const TOOLS: Array<{
   id: ToolId;
@@ -96,9 +95,9 @@ const TOOLS: Array<{
   { id: 'select', label: 'Select', shortcut: 'V', tip: 'Select, move, or resize components', Icon: MousePointer2 },
   { id: 'wire', label: 'Wire', shortcut: 'W', tip: 'Click two ports to route a wire', Icon: GitBranch },
   { id: 'place', label: 'Place', shortcut: 'P', tip: 'Click canvas to place chosen symbol', Icon: PlusSquare },
-  { id: 'annotate', label: 'Text Box', shortcut: 'T', tip: 'Click canvas to insert and edit a text box', Icon: Type },
   { id: 'delete', label: 'Delete', shortcut: 'X', tip: 'Click any component or wire to remove', Icon: Trash2 },
   { id: 'toggle', label: 'Actuate', shortcut: 'A', tip: 'Click a valve, switch, or source to toggle', Icon: Zap },
+  { id: 'annotate', label: 'Text', shortcut: 'T', tip: 'Add text labels and notes onto canvas', Icon: FileText },
 ];
 
 const MASTER_SUBSYSTEM_TABS: Array<{ id: MasterSubsystem; label: string }> = [
@@ -109,7 +108,6 @@ const MASTER_SUBSYSTEM_TABS: Array<{ id: MasterSubsystem; label: string }> = [
   { id: 'digital', label: 'PLC / MCU' },
   { id: 'pneumatic', label: 'Pneu' },
   { id: 'hydraulic', label: 'Hydro' },
-  { id: 'annotations', label: 'Text' },
 ];
 
 const DOMAIN_TITLES: Record<DomainMode, string> = {
@@ -149,21 +147,12 @@ const MASTER_GROUPS: Array<{
   {
     id: 'pneumatic',
     title: 'Pneumatic System',
-    match: (s) =>
-      matchesSymbolDomain(s, 'pneumatic') &&
-      s.category !== 'Sensors' &&
-      s.category !== 'Annotations',
+    match: (s) => matchesSymbolDomain(s, 'pneumatic') && s.category !== 'Sensors',
   },
   {
     id: 'hydraulic',
     title: 'Hydraulic System',
-    match: (s) =>
-      s.domain === 'hydraulic' && s.category !== 'Sensors' && s.category !== 'Annotations',
-  },
-  {
-    id: 'annotations',
-    title: 'Annotations & Text Boxes',
-    match: (s) => s.category === 'Annotations',
+    match: (s) => s.domain === 'hydraulic' && s.category !== 'Sensors',
   },
 ];
 
@@ -201,7 +190,6 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
     digital: false,
     pneumatic: false,
     hydraulic: false,
-    annotations: true,
   });
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [localTemplates, setLocalTemplates] = useState<Record<string, SensorTemplateOverride>>({});
@@ -879,31 +867,27 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
             {TOOLS.find((t) => t.id === activeTool)?.shortcut}
           </span>
         </div>
-        <div className="grid grid-cols-3 gap-1">
+        <div className="grid grid-cols-5 gap-1">
           {TOOLS.map(({ id, label, shortcut, tip, Icon }) => {
             const active = activeTool === id;
             return (
               <button
                 key={id}
                 type="button"
-                data-testid={`tool-btn-${id}`}
                 title={`${tip} (${shortcut})`}
                 onClick={() => onSelectTool(id)}
-                className={`flex flex-col items-center justify-center py-1.5 px-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
+                className={`flex flex-col items-center justify-center py-2 px-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${
                   active
                     ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent)] text-[var(--fs-accent-text)]'
                     : 'bg-[var(--fs-elevated)] border-transparent text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated-hover)]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 mb-0.5 shrink-0" />
+                <Icon className="w-4 h-4 mb-1 shrink-0" />
                 <span className="leading-none whitespace-nowrap">{label}</span>
               </button>
             );
           })}
         </div>
-        <p className="mt-2 text-[11px] text-[var(--fs-text-4)] truncate">
-          {TOOLS.find((t) => t.id === activeTool)?.tip}
-        </p>
       </div>
 
       {/* Mode-Scoped Symbol Library Header + Search */}

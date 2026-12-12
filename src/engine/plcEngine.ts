@@ -67,66 +67,6 @@ export const PLC_16_OUTPUT_PORTS = [
   'Q1.7',
 ] as const;
 
-export const MTE3205_PLC_PROGRAM = [
-  '// MTE 3205 — 6-Cylinder Carton Packaging Machine (12-Step Sequential Controller)',
-  '// Sequence: A+ -> B+ -> B- -> C+ -> D+ -> D- -> C- -> E+ -> E- -> A- -> F+ -> F-',
-  '// Batch: CTU C1 = 12 cartons -> 6.0 s TON T1 pause -> auto-reset & resume',
-  'M1.7 = (I0.0 OR M1.7) AND I0.1 AND I0.2',
-  'RESET(M0.0, NOT M1.7)',
-  'RESET(M0.1, NOT M1.7)',
-  'RESET(M0.2, NOT M1.7)',
-  'RESET(M0.3, NOT M1.7)',
-  'RESET(M0.4, NOT M1.7)',
-  'RESET(M0.5, NOT M1.7)',
-  'RESET(M0.6, NOT M1.7)',
-  'RESET(M0.7, NOT M1.7)',
-  'RESET(M1.0, NOT M1.7)',
-  'RESET(M1.1, NOT M1.7)',
-  'RESET(M1.2, NOT M1.7)',
-  'RESET(M1.3, NOT M1.7)',
-  'TON(T1, C1.Q, 6.0)',
-  'CTU_RESET(C1, T1.Q OR NOT M1.7)',
-  'SET(M0.0, M1.7 AND NOT C1.Q AND I0.3 AND I0.5 AND I0.7 AND I1.1 AND I1.3 AND I1.5 AND NOT M0.1 AND NOT M0.2 AND NOT M0.3 AND NOT M0.4 AND NOT M0.5 AND NOT M0.6 AND NOT M0.7 AND NOT M1.0 AND NOT M1.1 AND NOT M1.2 AND NOT M1.3)',
-  'CTU(C1, M1.3 AND I1.5, 12, T1.Q)',
-  'RESET(M1.3, M1.3 AND I1.5)',
-  'SET(M1.3, M1.7 AND M1.2 AND I1.6)',
-  'RESET(M1.2, M1.3)',
-  'SET(M1.2, M1.7 AND M1.1 AND I0.3)',
-  'RESET(M1.1, M1.2)',
-  'SET(M1.1, M1.7 AND M1.0 AND I1.3)',
-  'RESET(M1.0, M1.1)',
-  'SET(M1.0, M1.7 AND M0.7 AND I1.4)',
-  'RESET(M0.7, M1.0)',
-  'SET(M0.7, M1.7 AND M0.6 AND I0.7)',
-  'RESET(M0.6, M0.7)',
-  'SET(M0.6, M1.7 AND M0.5 AND I1.1)',
-  'RESET(M0.5, M0.6)',
-  'SET(M0.5, M1.7 AND M0.4 AND I1.2)',
-  'RESET(M0.4, M0.5)',
-  'SET(M0.4, M1.7 AND M0.3 AND I1.0)',
-  'RESET(M0.3, M0.4)',
-  'SET(M0.3, M1.7 AND M0.2 AND I0.5)',
-  'RESET(M0.2, M0.3)',
-  'SET(M0.2, M1.7 AND M0.1 AND I0.6)',
-  'RESET(M0.1, M0.2)',
-  'SET(M0.1, M1.7 AND M0.0 AND I0.4)',
-  'RESET(M0.0, M0.1)',
-  'Q0.0 = M1.7 AND M0.0',
-  'Q0.1 = M1.7 AND M1.1',
-  'Q0.2 = M1.7 AND M0.1',
-  'Q0.3 = M1.7 AND M0.2',
-  'Q0.4 = M1.7 AND M0.3',
-  'Q0.5 = M1.7 AND M0.6',
-  'Q0.6 = M1.7 AND M0.4',
-  'Q0.7 = M1.7 AND M0.5',
-  'Q1.0 = M1.7 AND M0.7',
-  'Q1.1 = M1.7 AND M1.0',
-  'Q1.2 = M1.7 AND M1.2',
-  'Q1.3 = M1.7 AND M1.3',
-  'Q1.4 = M1.7 AND C1.Q',
-  'Q1.5 = M1.7',
-].join('\n');
-
 export interface PlcTimerState {
   acc: number;
   done: boolean;
@@ -146,6 +86,7 @@ export interface PlcScanMemory {
   markers: Record<string, boolean>;
   timers: Record<string, PlcTimerState>;
   counters: Record<string, PlcCounterState>;
+  edges?: Record<string, boolean>;
   scanCount: number;
 }
 
@@ -155,6 +96,75 @@ export interface PlcProgramPreset {
   description: string;
   code: string;
 }
+
+export const MTE3205_PLC_PROGRAM = [
+  '// MTE 3205 6-Cylinder Carton Packaging Machine (16 DI / 16 DO)',
+  '// Sequence: A+ -> B+ -> B- -> C+ -> D+ -> D- -> C- -> E+ -> E- -> A- -> F+ -> F-',
+  '// Inputs: I0.0=Start, I0.1=Stop(NC), I0.2=E-Stop(NC)',
+  '// Reeds:  I0.3=a0, I0.4=a1, I0.5=b0, I0.6=b1, I0.7=c0, I1.0=c1',
+  '//         I1.1=d0, I1.2=d1, I1.3=e0, I1.4=e1, I1.5=f0, I1.6=f1',
+  '// Run Latch M1.7 + Safe Reset when Stop or E-Stop opens',
+  'M1.7 = (I0.0 OR M1.7) AND I0.1 AND I0.2',
+  'M1.6 = NOT I0.1 OR NOT I0.2',
+  'RESET(M0.0, M1.6)',
+  'RESET(M0.1, M1.6)',
+  'RESET(M0.2, M1.6)',
+  'RESET(M0.3, M1.6)',
+  'RESET(M0.4, M1.6)',
+  'RESET(M0.5, M1.6)',
+  'RESET(M0.6, M1.6)',
+  'RESET(M0.7, M1.6)',
+  'RESET(M1.0, M1.6)',
+  'RESET(M1.1, M1.6)',
+  'RESET(M1.2, M1.6)',
+  'RESET(M1.3, M1.6)',
+  '// 12-Cycle Batch Counter & 6.0s Auto-Resume Pause Timer',
+  'CTU(C1, M1.3 AND I1.5, 12, T1.Q)',
+  'TON(T1, C1.Q AND M1.7, 6.0)',
+  'CTU_RESET(C1, T1.Q)',
+  '// Idle detection before launching Step 1',
+  'M1.5 = M0.0 OR M0.1 OR M0.2 OR M0.3 OR M0.4 OR M0.5 OR M0.6 OR M0.7 OR M1.0 OR M1.1 OR M1.2 OR M1.3',
+  '// Step 12..1 SET/RESET Sequential State Machine (bottom-up avoids single-scan cascade)',
+  'RESET(M1.3, M1.3 AND I1.5)',
+  'SET(M1.3, M1.2 AND I1.6)',
+  'RESET(M1.2, M1.2 AND I1.6)',
+  'SET(M1.2, M1.1 AND I0.3)',
+  'RESET(M1.1, M1.1 AND I0.3)',
+  'SET(M1.1, M1.0 AND I1.3)',
+  'RESET(M1.0, M1.0 AND I1.3)',
+  'SET(M1.0, M0.7 AND I1.4)',
+  'RESET(M0.7, M0.7 AND I1.4)',
+  'SET(M0.7, M0.6 AND I0.7)',
+  'RESET(M0.6, M0.6 AND I0.7)',
+  'SET(M0.6, M0.5 AND I1.1)',
+  'RESET(M0.5, M0.5 AND I1.1)',
+  'SET(M0.5, M0.4 AND I1.2)',
+  'RESET(M0.4, M0.4 AND I1.2)',
+  'SET(M0.4, M0.3 AND I1.0)',
+  'RESET(M0.3, M0.3 AND I1.0)',
+  'SET(M0.3, M0.2 AND I0.5)',
+  'RESET(M0.2, M0.2 AND I0.5)',
+  'SET(M0.2, M0.1 AND I0.6)',
+  'RESET(M0.1, M0.1 AND I0.6)',
+  'SET(M0.1, M0.0 AND I0.4)',
+  'RESET(M0.0, M0.0 AND I0.4)',
+  'SET(M0.0, M1.7 AND I1.5 AND NOT C1.Q AND NOT M1.5)',
+  '// Solenoid Outputs Y1..Y12 (5/2 Bistable Valves V1..V6)',
+  'Q0.0 = M0.0 AND M1.7',
+  'Q0.1 = M1.1 AND M1.7',
+  'Q0.2 = M0.1 AND M1.7',
+  'Q0.3 = M0.2 AND M1.7',
+  'Q0.4 = M0.3 AND M1.7',
+  'Q0.5 = M0.6 AND M1.7',
+  'Q0.6 = M0.4 AND M1.7',
+  'Q0.7 = M0.5 AND M1.7',
+  'Q1.0 = M0.7 AND M1.7',
+  'Q1.1 = M1.0 AND M1.7',
+  'Q1.2 = M1.2 AND M1.7',
+  'Q1.3 = M1.3 AND M1.7',
+  'Q1.4 = C1.Q',
+  'Q1.5 = M1.7',
+].join('\n');
 
 export const PLC_PROGRAM_PRESETS: PlcProgramPreset[] = [
   {
@@ -217,9 +227,9 @@ export const PLC_PROGRAM_PRESETS: PlcProgramPreset[] = [
   },
   {
     id: 'mte3205_carton_machine',
-    name: 'MTE 3205 Carton Packaging Machine (16I/16O)',
+    name: 'MTE 3205 6-Cyl Carton Machine (16I/16O)',
     description:
-      '12-step 6-cylinder carton packaging sequence with CTU C1=12 batch counter and 6.0s TON T1 dwell',
+      '12-step A+ B+ B- C+ D+ D- C- E+ E- A- F+ F- sequence with 12-cycle CTU C1 and 6.0s TON T1 pause',
     code: MTE3205_PLC_PROGRAM,
   },
 ];
@@ -236,17 +246,14 @@ export function createEmptyPlcMemory(
   for (const p of inputPorts) inputs[p] = false;
   for (const p of outputPorts) outputs[p] = false;
   for (let i = 0; i < 8; i++) markers[`M${i}`] = false;
-  for (let b = 0; b < 2; b++) {
-    for (let bit = 0; bit < 8; bit++) {
-      markers[`M${b}.${bit}`] = false;
-    }
-  }
+  for (let i = 0; i < 16; i++) markers[`M${Math.floor(i / 8)}.${i % 8}`] = false;
   return {
     inputs,
     outputs,
     markers,
     timers: {},
     counters: {},
+    edges: {},
     scanCount: 0,
   };
 }
@@ -263,20 +270,22 @@ export function samplePlcInputVoltage(voltage: number, prev: boolean): boolean {
   return prev;
 }
 
-/** Tokenize and recursively evaluate a boolean expression over I0.x..I1.x, Q0.x..Q1.x, M0..M7, M0.x..M1.x, T1..T8(.Q), C1..C8(.Q). */
+/** Tokenize and recursively evaluate a boolean expression over I0.x..I1.x, Q0.x..Q1.x, M0..M7 / M0.x..M1.x, T1(.Q), C1(.Q), R_TRIG(sym), F_TRIG(sym). */
 export function evaluatePlcBooleanExpr(
   expr: string,
-  lookup: (symbol: string) => boolean
+  lookup: (symbol: string) => boolean,
+  edgeEval?: (kind: 'R_TRIG' | 'F_TRIG', symbol: string, index: number) => boolean
 ): boolean {
   const tokens: string[] = [];
   const regex =
-    /\s*(\(|\)|AND|OR|XOR|NOT|[!&|^~]|[IQ][0-7]\.[0-7]|M\d+(?:\.\d+)?|[TC]\d+(?:\.Q)?|TRUE|FALSE|1|0)\s*/gi;
+    /\s*(\(|\)|,|R_TRIG|F_TRIG|AND|OR|XOR|NOT|[!&|^~]|[IQM][0-7]\.[0-7]|[MTC]\d+(?:\.Q)?|TRUE|FALSE|1|0)\s*/gi;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(expr)) !== null) {
     tokens.push(match[1].toUpperCase());
   }
 
   let pos = 0;
+  let edgeCallIndex = 0;
   const peek = () => tokens[pos];
   const consume = () => tokens[pos++];
 
@@ -315,6 +324,15 @@ export function evaluatePlcBooleanExpr(
       consume();
       return !parseUnary();
     }
+    if (peek() === 'R_TRIG' || peek() === 'F_TRIG') {
+      const kind = consume() as 'R_TRIG' | 'F_TRIG';
+      if (peek() === '(') consume();
+      const sym = consume() ?? 'FALSE';
+      if (peek() === ')') consume();
+      const idx = edgeCallIndex++;
+      if (edgeEval) return edgeEval(kind, sym, idx);
+      return lookup(sym);
+    }
     if (peek() === '(') {
       consume();
       const val = parseOr();
@@ -334,7 +352,7 @@ export function evaluatePlcBooleanExpr(
 /**
  * Execute one deterministic PLC scan cycle:
  *   Step 1: Sample input voltages (I0.0..I0.7 or I0.0..I1.7)
- *   Step 2: Execute program lines top-to-bottom (TON, TOF, CTU, CTU_RESET, SET, RESET, boolean assignments to M/Q)
+ *   Step 2: Execute program lines top-to-bottom (TON, TOF, CTU, CTU_RESET, SET, RESET, boolean assignments)
  *   Step 3: Return updated memory snapshot (outputs drive 24V onto Q0.0..Q1.7)
  */
 export function executePlcScanCycle(
@@ -358,6 +376,7 @@ export function executePlcScanCycle(
         counters: Object.fromEntries(
           Object.entries(prevMemory.counters).map(([k, v]) => [k, { ...v }])
         ),
+        edges: { ...(prevMemory.edges ?? {}) },
         scanCount: prevMemory.scanCount,
       }
     : createEmptyPlcMemory(inputPorts, outputPorts);
@@ -369,27 +388,45 @@ export function executePlcScanCycle(
     if (!(p in mem.outputs)) mem.outputs[p] = false;
   }
 
-  // If PLC 24V power is absent, all outputs drop safely to 0V
+  // A loss of the PLC's 24V supply is a cold power-down, not a paused scan.
+  // This engine has no retentive-memory configuration, so clear all volatile
+  // process state as well as the physical I/O image. Otherwise a latched marker,
+  // active timer, or completed counter could re-energize an output on power-up.
   if (!powered) {
-    for (const p of inputPorts) mem.inputs[p] = false;
-    for (const p of outputPorts) mem.outputs[p] = false;
-    return mem;
+    const safeMemory = createEmptyPlcMemory(inputPorts, outputPorts);
+    safeMemory.scanCount = mem.scanCount;
+    return safeMemory;
   }
 
-  // Step 1: Sample physical I0.x / I1.x ports (>15V = 1, <5V = 0)
+  // Reject invalid elapsed time and never allow timers to run backwards.
+  const elapsedSeconds = Number.isFinite(dt) ? Math.max(0, dt) : 0;
+
+  // Step 1: Sample physical input ports (>15V = 1, <5V = 0)
   for (const port of inputPorts) {
     const v = inputVoltages[port] ?? 0;
     mem.inputs[port] = samplePlcInputVoltage(v, Boolean(mem.inputs[port]));
   }
 
-  const lookup = (rawSym: string): boolean => {
-    const sym = rawSym.replace(/\.Q$/i, '');
-    if (sym.startsWith('I')) return Boolean(mem.inputs[sym]);
-    if (sym.startsWith('Q')) return Boolean(mem.outputs[sym]);
-    if (sym.startsWith('M')) return Boolean(mem.markers[sym]);
-    if (sym.startsWith('T')) return Boolean(mem.timers[sym]?.done);
-    if (sym.startsWith('C')) return Boolean(mem.counters[sym]?.done);
+  const lookup = (sym: string): boolean => {
+    const clean = sym.replace(/\.Q$/i, '');
+    if (clean.startsWith('I')) return Boolean(mem.inputs[clean]);
+    if (clean.startsWith('Q')) return Boolean(mem.outputs[clean]);
+    if (clean.startsWith('M')) return Boolean(mem.markers[clean]);
+    if (clean.startsWith('T')) return Boolean(mem.timers[clean]?.done);
+    if (clean.startsWith('C')) return Boolean(mem.counters[clean]?.done);
     return false;
+  };
+
+  let lineNo = 0;
+  const makeEdgeEval = (curLine: number) => (kind: 'R_TRIG' | 'F_TRIG', sym: string, idx: number) => {
+    const key = `${curLine}:${idx}:${kind}:${sym}`;
+    const prev = Boolean(mem.edges?.[key]);
+    const cur = sym === 'TRUE' || sym === '1' ? true : sym === 'FALSE' || sym === '0' ? false : lookup(sym);
+    if (advanceTimers) {
+      if (!mem.edges) mem.edges = {};
+      mem.edges[key] = cur;
+    }
+    return kind === 'R_TRIG' ? cur && !prev : !cur && prev;
   };
 
   // Step 2: Execute Structured Text / Ladder rungs strictly top-to-bottom
@@ -397,23 +434,23 @@ export function executePlcScanCycle(
   for (const rawLine of lines) {
     const line = rawLine.replace(/\/\/.*$/, '').replace(/#.*$/, '').trim();
     if (!line) continue;
+    lineNo += 1;
+    const edgeEval = makeEdgeEval(lineNo);
 
     // TON(T1, <cond>, <seconds>)
     const tonMatch = line.match(/^TON\s*\(\s*(T\d+)\s*,\s*(.+?)\s*,\s*([\d.]+)\s*\)$/i);
     if (tonMatch) {
       const id = tonMatch[1].toUpperCase();
-      const enable = evaluatePlcBooleanExpr(tonMatch[2], lookup);
+      const enable = evaluatePlcBooleanExpr(tonMatch[2], lookup, edgeEval);
       const preset = Math.max(0.05, Number(tonMatch[3]) || 1.0);
       const cur = mem.timers[id] ?? { acc: 0, done: false, preset };
       cur.preset = preset;
       if (advanceTimers) {
         if (enable) {
-          cur.acc = Math.min(preset, Number((cur.acc + dt).toFixed(4)));
+          cur.acc = Math.min(preset, Number((cur.acc + elapsedSeconds).toFixed(4)));
         } else {
           cur.acc = 0;
         }
-      } else if (!enable) {
-        cur.acc = 0;
       }
       cur.done = enable && cur.acc >= preset - 1e-4;
       mem.timers[id] = cur;
@@ -424,7 +461,7 @@ export function executePlcScanCycle(
     const tofMatch = line.match(/^TOF\s*\(\s*(T\d+)\s*,\s*(.+?)\s*,\s*([\d.]+)\s*\)$/i);
     if (tofMatch) {
       const id = tofMatch[1].toUpperCase();
-      const enable = evaluatePlcBooleanExpr(tofMatch[2], lookup);
+      const enable = evaluatePlcBooleanExpr(tofMatch[2], lookup, edgeEval);
       const preset = Math.max(0.05, Number(tofMatch[3]) || 1.0);
       const cur = mem.timers[id] ?? { acc: preset, done: false, preset };
       cur.preset = preset;
@@ -433,7 +470,7 @@ export function executePlcScanCycle(
         cur.done = true;
       } else {
         if (advanceTimers) {
-          cur.acc = Math.min(preset, Number((cur.acc + dt).toFixed(4)));
+          cur.acc = Math.min(preset, Number((cur.acc + elapsedSeconds).toFixed(4)));
         }
         cur.done = cur.acc < preset - 1e-4;
       }
@@ -441,27 +478,13 @@ export function executePlcScanCycle(
       continue;
     }
 
-    // CTU_RESET(C1, <resetExpr>)
-    const ctuResetMatch = line.match(/^CTU_RESET\s*\(\s*(C\d+)\s*,\s*(.+?)\s*\)$/i);
-    if (ctuResetMatch) {
-      const id = ctuResetMatch[1].toUpperCase();
-      const rst = evaluatePlcBooleanExpr(ctuResetMatch[2], lookup);
-      if (rst) {
-        const cur = mem.counters[id] ?? { acc: 0, done: false, preset: 1, prevClk: false };
-        cur.acc = 0;
-        cur.done = false;
-        mem.counters[id] = cur;
-      }
-      continue;
-    }
-
     // CTU(C1, <clockExpr>, <preset>, <resetExpr?>)
     const ctuMatch = line.match(/^CTU\s*\(\s*(C\d+)\s*,\s*(.+?)\s*,\s*(\d+)(?:\s*,\s*(.+?))?\s*\)$/i);
     if (ctuMatch) {
       const id = ctuMatch[1].toUpperCase();
-      const clk = evaluatePlcBooleanExpr(ctuMatch[2], lookup);
+      const clk = evaluatePlcBooleanExpr(ctuMatch[2], lookup, edgeEval);
       const preset = Math.max(1, parseInt(ctuMatch[3], 10) || 1);
-      const rst = ctuMatch[4] ? evaluatePlcBooleanExpr(ctuMatch[4], lookup) : false;
+      const rst = ctuMatch[4] ? evaluatePlcBooleanExpr(ctuMatch[4], lookup, edgeEval) : false;
       const cur = mem.counters[id] ?? { acc: 0, done: false, preset, prevClk: false };
       cur.preset = preset;
       if (rst) {
@@ -477,46 +500,41 @@ export function executePlcScanCycle(
       continue;
     }
 
-    // SET(target, <cond>) or SET target = <cond>
-    const setMatch =
-      line.match(/^SET\s*\(\s*([QM]\d+(?:\.\d+)?)\s*,\s*(.+?)\s*\)$/i) ??
-      line.match(/^SET\s+([QM]\d+(?:\.\d+)?)\s*(?::?=|,)\s*(.+)$/i);
-    if (setMatch) {
-      const target = setMatch[1].toUpperCase();
-      const cond = evaluatePlcBooleanExpr(setMatch[2], lookup);
-      if (cond) {
-        if (target.startsWith('Q')) mem.outputs[target] = true;
-        else if (target.startsWith('M')) mem.markers[target] = true;
+    // CTU_RESET(C1, <cond>)
+    const ctuResetMatch = line.match(/^CTU_RESET\s*\(\s*(C\d+)\s*,\s*(.+?)\s*\)$/i);
+    if (ctuResetMatch) {
+      const id = ctuResetMatch[1].toUpperCase();
+      const cond = evaluatePlcBooleanExpr(ctuResetMatch[2], lookup, edgeEval);
+      const cur = mem.counters[id] ?? { acc: 0, done: false, preset: 1, prevClk: false };
+      if (advanceTimers && cond) {
+        cur.acc = 0;
+        cur.done = false;
       }
+      mem.counters[id] = cur;
       continue;
     }
 
-    // RESET(target, <cond>) or RESET target = <cond>
-    const resetMatch =
-      line.match(/^RESET\s*\(\s*([QMTC]\d+(?:\.\d+)?)\s*,\s*(.+?)\s*\)$/i) ??
-      line.match(/^RESET\s+([QMTC]\d+(?:\.\d+)?)\s*(?::?=|,)\s*(.+)$/i);
-    if (resetMatch) {
-      const target = resetMatch[1].toUpperCase();
-      const cond = evaluatePlcBooleanExpr(resetMatch[2], lookup);
-      if (cond) {
-        if (target.startsWith('Q')) mem.outputs[target] = false;
-        else if (target.startsWith('M')) mem.markers[target] = false;
-        else if (target.startsWith('C') && mem.counters[target]) {
-          mem.counters[target].acc = 0;
-          mem.counters[target].done = false;
-        } else if (target.startsWith('T') && mem.timers[target]) {
-          mem.timers[target].acc = 0;
-          mem.timers[target].done = false;
+    // SET(<target>, <cond>) / RESET(<target>, <cond>)
+    const setResetMatch = line.match(/^(SET|RESET)\s*\(\s*([QM][0-7](?:\.[0-7])?)\s*,\s*(.+?)\s*\)$/i);
+    if (setResetMatch) {
+      const op = setResetMatch[1].toUpperCase();
+      const target = setResetMatch[2].toUpperCase();
+      const cond = evaluatePlcBooleanExpr(setResetMatch[3], lookup, edgeEval);
+      if (advanceTimers && cond) {
+        if (target.startsWith('Q')) {
+          mem.outputs[target] = op === 'SET';
+        } else if (target.startsWith('M')) {
+          mem.markers[target] = op === 'SET';
         }
       }
       continue;
     }
 
-    // Standard rung assignment: Q0.0 = <expr>, Q1.5 = <expr>, M0 = <expr>, M1.7 = <expr>
-    const assignMatch = line.match(/^([QM]\d+(?:\.\d+)?)\s*:?=\s*(.+)$/i);
+    // Standard rung assignment: Q0.0 = <expr>  or  M0 = <expr> or M0.0 = <expr>
+    const assignMatch = line.match(/^([QM][0-7](?:\.[0-7])?)\s*:?=\s*(.+)$/i);
     if (assignMatch) {
       const target = assignMatch[1].toUpperCase();
-      const val = evaluatePlcBooleanExpr(assignMatch[2], lookup);
+      const val = evaluatePlcBooleanExpr(assignMatch[2], lookup, edgeEval);
       if (target.startsWith('Q')) {
         mem.outputs[target] = val;
       } else if (target.startsWith('M')) {

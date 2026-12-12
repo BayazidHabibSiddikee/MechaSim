@@ -1,6 +1,7 @@
 export type DomainMode = 'all' | 'hydraulic' | 'pneumatic' | 'electrical' | 'digital';
 export type SimMode = 'hydraulic' | 'pneumatic' | 'electrical' | 'master';
-export type ToolId = 'select' | 'wire' | 'place' | 'delete' | 'toggle' | 'annotate';
+export type ToolId = 'select' | 'lasso' | 'wire' | 'place' | 'delete' | 'toggle' | 'annotate';
+export type SelectionShapeMode = 'box' | 'lasso';
 export type PortSide = 'top' | 'right' | 'bottom' | 'left';
 export type GridSizePx = 10 | 20 | 40;
 export type ComponentFaultMode =
@@ -31,28 +32,6 @@ export interface WorldPort {
   pos: Point;
 }
 
-export interface CircuitComponent {
-  id: string;
-  type: string;
-  name: string;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rotation: number; // 0 | 90 | 180 | 270
-  properties: Record<string, number | string | boolean>;
-  /** Optional user-defined category or domain tag */
-  tag?: string;
-  /** Optional component notes */
-  notes?: string;
-  /** Optional parent subcircuit ID when this component belongs to a collapsed/expanded block */
-  subcircuitId?: string;
-  /** Optional bound group ID when this component belongs to a canvas group */
-  groupId?: string;
-  /** Optional display name for the bound component group */
-  groupName?: string;
-}
-
 export interface ComponentGroupContainer {
   id: string;
   name: string;
@@ -67,6 +46,22 @@ export interface ComponentGroupContainer {
     maxX: number;
     maxY: number;
   };
+}
+
+export interface CircuitComponent {
+  notes?: string;
+  tag?: string;
+  groupId?: string;
+  groupName?: string;
+  id: string;
+  type: string;
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  rotation: number; // 0 | 90 | 180 | 270
+  properties: Record<string, number | string | boolean>;
 }
 
 export interface CircuitConnection {
@@ -172,6 +167,14 @@ export interface ComponentSimState {
   instantVoltage?: number;
   rmsVoltage?: number;
   freqHz?: number;
+  /** Resolved audio source driving an acoustic transducer ('tone' | 'mp3' | 'mic') */
+  audioMode?: 'tone' | 'mp3' | 'mic';
+  /** ID of the component supplying MP3 or Live Microphone audio to this transducer */
+  audioSourceCompId?: string;
+  /** Name of the uploaded MP3/audio track playing through this transducer */
+  audioTrackName?: string;
+  /** Analog sensor / acoustic level telemetry value (e.g. dB SPL or quantized ADC value) */
+  analogValue?: number;
   reactanceOhm?: number;
   impedanceOhm?: number;
   phaseVoltages?: { L1: number; L2: number; L3: number };
@@ -191,6 +194,7 @@ export interface ComponentSimState {
   plcMarkers?: Record<string, boolean>;
   plcTimers?: Record<string, { acc: number; done: boolean; preset: number }>;
   plcCounters?: Record<string, { acc: number; done: boolean; preset: number; prevClk: boolean }>;
+  plcEdges?: Record<string, boolean>;
   plcScanCount?: number;
   /** LED normalized luminous intensity percentage 0..100 */
   ledBrightnessPct?: number;
@@ -242,7 +246,7 @@ export interface ComponentSimState {
     patchMode?: 'reboot' | 'hot';
     resetActive?: boolean;
   };
-  /** Live single-phase PV SPWM inverter metrics when simulated as a full-bridge inverter */
+  /** Live SPWM Single-Phase PV Inverter steady-state metrics & harmonic breakdown */
   pvInverterMetrics?: PvInverterMetrics;
 }
 
@@ -338,6 +342,8 @@ export interface SimulationSnapshot {
       pressureDropBar?: number;
       /** Exact per-branch electrical current in Amperes */
       currentA?: number;
+      /** Conventional current direction along the connection: +1 from its from-port to its to-port, -1 in reverse. */
+      currentDirection?: 1 | -1;
       /** Exact solved nodal potential on electrical/digital wires in Volts */
       voltage?: number;
       /** Active RMS voltage when carrying >10 Hz AC */
@@ -350,7 +356,7 @@ export interface SimulationSnapshot {
       phaseDeg?: number;
       /** Non-empty diagnostic fault when connection crosses incompatible domains or media */
       fault?: string;
-      faultType?: 'cross_domain' | 'medium_mismatch' | 'solver_divergence';
+      faultType?: 'cross_domain' | 'medium_mismatch';
       energized: boolean;
       flowing: boolean;
       domain: 'fluid' | 'electrical' | 'digital';
@@ -376,9 +382,30 @@ export interface ScopeProbeMarker {
 
 export type ValidationLevel = 'error' | 'warning' | 'info';
 
+export type SmartFixKind =
+  | 'connect_unconnected_port'
+  | 'reroute_compatible_port'
+  | 'convert_medium_component'
+  | 'remove_invalid_connection'
+  | 'repair_invalid_port'
+  | 'clear_component_fault'
+  | 'supply_sensor_rails'
+  | 'insert_load_path';
+
+export interface SmartFixSuggestion {
+  id: string;
+  kind: SmartFixKind;
+  label: string;
+  description: string;
+  compId?: string;
+  connId?: string;
+}
+
 export interface ValidationResult {
   level: ValidationLevel;
   message: string;
   compId?: string;
   connId?: string;
+  smartFix?: SmartFixSuggestion;
 }
+

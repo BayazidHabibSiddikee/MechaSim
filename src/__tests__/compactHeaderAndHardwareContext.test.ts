@@ -2,6 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
+import { TelemetryGraph } from '../components/TelemetryGraph';
 import {
   WorkspaceContextState,
   captureWorkspaceContext,
@@ -40,15 +41,15 @@ describe('Compact Header Toolbar & Hardware Mode Workspace Context Restoration',
     expect(html).toContain('role="toolbar"');
     expect(html).toContain('aria-label="Primary Workspace Controls"');
 
-    // Inside the single compact toolbar: File, Examples, 2D/3D/PLC/Hardware, Fit, Run, and '...'
+    // Inside the single compact toolbar: File, Examples, 2D/3D/PLC/Hardware, Run, and '...'
     const toolbarMatch = html.match(/data-testid="header-compact-toolbar"[\s\S]*?<\/header>/);
     expect(toolbarMatch).not.toBeNull();
     const toolbarHtml = toolbarMatch?.[0] ?? '';
     expect(toolbarHtml).toContain('File');
     expect(toolbarHtml).toContain('Examples');
     expect(toolbarHtml).toContain('aria-label="Workspace Views"');
-    expect(toolbarHtml).not.toContain('>Split<');
-    expect(toolbarHtml).toContain('data-testid="header-fit-view-btn"');
+    expect(toolbarHtml).not.toContain('<span>Split</span>');
+    expect(toolbarHtml).not.toContain('data-testid="header-fit-view-btn"');
     expect(toolbarHtml).toContain('aria-label="Simulation mode"');
     expect(toolbarHtml).toContain('data-testid="header-more-menu-btn"');
   });
@@ -145,5 +146,34 @@ describe('Compact Header Toolbar & Hardware Mode Workspace Context Restoration',
       logsOpen: true,
       scopeOpen: false,
     });
+  });
+
+  it('shows Pressure & Flow tab only in hydraulic, pneumatic, or master modes and hides it in electronics mode', () => {
+    const baseProps = {
+      open: false,
+      onToggleOpen: () => {},
+      selectedComponent: null,
+      components: [],
+      onSelectComponent: () => {},
+      series: [],
+      simRunning: false,
+      onClearSeries: () => {},
+    };
+
+    for (const mode of ['hydraulic', 'pneumatic', 'master'] as const) {
+      const html = renderToStaticMarkup(
+        React.createElement(TelemetryGraph, { ...baseProps, simMode: mode })
+      );
+      expect(html).toContain('data-testid="telemetry-tab-pressure"');
+      expect(html).toContain('Pressure &amp; Flow');
+    }
+
+    const electronicsHtml = renderToStaticMarkup(
+      React.createElement(TelemetryGraph, { ...baseProps, simMode: 'electrical' })
+    );
+    expect(electronicsHtml).not.toContain('data-testid="telemetry-tab-pressure"');
+    expect(electronicsHtml).not.toContain('Pressure &amp; Flow');
+    expect(electronicsHtml).toContain('Displacement-Step');
+    expect(electronicsHtml).toContain('Domain Comparison');
   });
 });

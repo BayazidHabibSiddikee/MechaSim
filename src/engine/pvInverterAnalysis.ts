@@ -1179,11 +1179,9 @@ export function extractPvInverterConfigFromCircuit(
   // 1. Resolve DC link voltage from a properly connected dc_supply / battery across L1 (DC+) & N (DC-)
   const l1Root = findRoot(`${vsiComp.id}::L1`);
   const nRoot = findRoot(`${vsiComp.id}::N`);
-  const l1Wired = l1Root !== `${vsiComp.id}::L1`;
-  const nWired = nRoot !== `${vsiComp.id}::N`;
   let vdc = 0;
   let foundSupply = false;
-  if (l1Wired && nWired && l1Root !== nRoot) {
+  if (l1Root !== nRoot) {
     for (const c of allElecComps) {
       if (c.type !== 'dc_supply' && c.type !== 'battery') continue;
       const pRoot = findRoot(`${c.id}::+`);
@@ -1194,13 +1192,29 @@ export function extractPvInverterConfigFromCircuit(
         break;
       }
     }
-  } else if (!l1Wired && !nWired && props.auto_power !== false) {
-    // Standalone VSI without wired DC pins falls back to configured DC bus parameter
-    vdc = Number(props.dc_bus_v ?? 400);
-    foundSupply = true;
   }
   if (!foundSupply) {
-    vdc = 0;
+    // Check if L1 or N is connected to any other electrical component port in the circuit
+    let l1Connected = l1Root !== `${vsiComp.id}::L1`;
+    let nConnected = nRoot !== `${vsiComp.id}::N`;
+    if (!l1Connected || !nConnected) {
+      for (const c of allElecComps) {
+        if (c.id === vsiComp.id) continue;
+        for (const p of ['+', '-', '1', '2', 'G', 'A', 'K', 'IN', 'OUT', 'IN+', 'OUT+', 'GND', 'L1', 'N']) {
+          const r = findRoot(`${c.id}::${p}`);
+          if (r === l1Root) l1Connected = true;
+          if (r === nRoot) nConnected = true;
+        }
+        if (l1Connected && nConnected) break;
+      }
+    }
+    if (!l1Connected && !nConnected && props.auto_power !== false) {
+      // Standalone VSI without wired DC pins falls back to configured DC bus parameter
+      vdc = Number(props.dc_bus_v ?? 400);
+      foundSupply = true;
+    } else {
+      vdc = 0;
+    }
   }
 
   // 2. Discover filter components (filter inductor, filter capacitor) & bypass state
@@ -1408,6 +1422,96 @@ export interface PowerFftSettings {
   windowFunction?: FftWindowFunction;
   averagingMode?: FftSignalAveragingMode;
   averagingCount?: number;
+  /** Optional carrier frequency for classifying switching groups and sidebands. */
+  switchingFrequencyHz?: number;
+}
+
+export type ClassifiedHarmonicType =
+  | 'fundamental'
+  | 'harmonic'
+  | 'switching'
+  | 'sideband'
+  | 'interharmonic';
+
+export interface ClassifiedSpectralPeak {
+  frequencyHz: number;
+  magnitudeRms: number;
+  magnitudePct: number;
+  phaseRad: number;
+  harmonicType: ClassifiedHarmonicType;
+  harmonicOrder: number | null;
+  carrierOrder?: number;
+  sidebandOrder?: number;
+  offsetHz?: number;
+}
+
+export interface WaveformMeasurements {
+  sampleCount: number;
+  mean: number;
+  rms: number;
+  acRms: number;
+  positivePeak: number;
+  negativePeak: number;
+  peakToPeak: number;
+  rectifiedMean: number;
+  formFactor: number;
+  crestFactor: number;
+}
+
+export interface ThreePhaseWaveformPreviewPoint {
+  tMs: number;
+  L1: number;
+  L2: number;
+  L3: number;
+  V12: number;
+  V23: number;
+  V31: number;
+  I1: number;
+  I2: number;
+  I3: number;
+}
+
+export interface ThreePhaseFftPhaseReport {
+  phaseAngleDeg: number;
+  voltage: WaveformMeasurements;
+  current: WaveformMeasurements;
+  harmonics: HarmonicSpectrumPoint[];
+}
+
+export interface ThreePhaseFftAnalysis {
+  lineToLineRatedRmsV: number;
+  phaseToNeutralRatedRmsV: number;
+  frequencyHz: number;
+  phaseSequence: 'L1-L2-L3';
+  loadModel: 'ideal-source-only' | 'star-resistive' | 'shorted';
+  loadDescription: string;
+  phases: Record<'L1' | 'L2' | 'L3', ThreePhaseFftPhaseReport>;
+  lineVoltages: Record<'L1-L2' | 'L2-L3' | 'L3-L1', WaveformMeasurements>;
+  neutralCurrent: WaveformMeasurements;
+  totalActivePowerW: number;
+  totalApparentPowerVA: number;
+  powerFactor: number;
+  phasePeakV: number;
+  linePeakV: number;
+  waveformPreview: ThreePhaseWaveformPreviewPoint[];
+}
+
+export interface ReferenceSignalValidationReport {
+  sampleCount: number;
+  measuredRms: number;
+  referenceRms: number;
+  rmse: number;
+  mae: number;
+  nrmsePct: number;
+  rmsErrorPct: number;
+  correlation: number;
+  tolerancePct: number;
+  passed: boolean;
+}
+
+export interface SignalSpectralPeakSet {
+  signalLabel: string;
+  peaks: ClassifiedSpectralPeak[];
 }
 
 export interface HarmonicSpectrumPhasorPoint {
@@ -1443,7 +1547,7 @@ export interface SignalAveragedSpectrumResult {
 
 export interface CircuitPowerHarmonicReport {
   hasPowerStage: boolean;
-  topologyKind: 'pv_inverter' | 'diode_rectifier' | 'ac_converter' | 'none';
+  topologyKind: 'pv_inverter' | 'diode_rectifier' | 'ac_converter' | 'three_phase' | 'none';
   topologyLabel: string;
   extractedPvConfig?: PvInverterConfig;
   metrics?: PvInverterMetrics;
@@ -1452,6 +1556,13 @@ export interface CircuitPowerHarmonicReport {
   waveformPreview: PvWaveformPreviewPoint[];
   gatePulsePreview?: PvGatePulsePoint[];
   stftTimeSeries?: SpectrogramTimeSeriesBuffer;
+  threePhaseAnalysis?: ThreePhaseFftAnalysis;
+  waveformMeasurements?: {
+    primary: WaveformMeasurements;
+    secondary: WaveformMeasurements;
+    current: WaveformMeasurements;
+  };
+  spectralPeaks?: SignalSpectralPeakSet[];
   fftSettings: PowerFftSettings & {
     windowFunction: FftWindowFunction;
     averagingMode: FftSignalAveragingMode;
@@ -1482,6 +1593,411 @@ export interface CircuitPowerHarmonicReport {
   note?: string;
 }
 
+
+/** Time-domain measurements with explicit DC and AC RMS separation. */
+export function measureWaveform(samples: ArrayLike<number>): WaveformMeasurements {
+  let validCount = 0;
+  let sum = 0, sumSq = 0, sumAbs = 0;
+  let positivePeak = Number.NEGATIVE_INFINITY;
+  let negativePeak = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < samples.length; i++) {
+    const value = Number(samples[i]);
+    if (!Number.isFinite(value)) continue;
+    validCount++;
+    sum += value;
+    sumSq += value * value;
+    sumAbs += Math.abs(value);
+    positivePeak = Math.max(positivePeak, value);
+    negativePeak = Math.min(negativePeak, value);
+  }
+  if (validCount === 0) {
+    return {
+      sampleCount: 0, mean: 0, rms: 0, acRms: 0,
+      positivePeak: 0, negativePeak: 0, peakToPeak: 0,
+      rectifiedMean: 0, formFactor: 0, crestFactor: 0,
+    };
+  }
+  const mean = sum / validCount;
+  const rms = Math.sqrt(sumSq / validCount);
+  const rectifiedMean = sumAbs / validCount;
+  const peak = Math.max(Math.abs(positivePeak), Math.abs(negativePeak));
+  return {
+    sampleCount: validCount,
+    mean: Number(mean.toFixed(6)),
+    rms: Number(rms.toFixed(6)),
+    acRms: Number(Math.sqrt(Math.max(0, rms * rms - mean * mean)).toFixed(6)),
+    positivePeak: Number(positivePeak.toFixed(6)),
+    negativePeak: Number(negativePeak.toFixed(6)),
+    peakToPeak: Number((positivePeak - negativePeak).toFixed(6)),
+    rectifiedMean: Number(rectifiedMean.toFixed(6)),
+    formFactor: Number((rectifiedMean > 1e-12 ? rms / rectifiedMean : 0).toFixed(6)),
+    crestFactor: Number((rms > 1e-12 ? peak / rms : 0).toFixed(6)),
+  };
+}
+
+/** Compare two sampled signals by time, resampling the reference linearly. */
+export function validateReferenceSignal(
+  measured: ArrayLike<number>,
+  measuredSampleRateHz: number,
+  reference: ArrayLike<number>,
+  referenceSampleRateHz: number,
+  tolerancePct = 2
+): ReferenceSignalValidationReport {
+  const measuredFs = Math.max(1e-9, Number(measuredSampleRateHz) || 0);
+  const referenceFs = Math.max(1e-9, Number(referenceSampleRateHz) || 0);
+  const count = Math.min(measured.length, Math.max(0, Math.floor(((reference.length - 1) / referenceFs) * measuredFs) + 1));
+  if (count < 2 || reference.length < 2) {
+    return {
+      sampleCount: count, measuredRms: 0, referenceRms: 0, rmse: 0, mae: 0,
+      nrmsePct: 0, rmsErrorPct: 0, correlation: 0, tolerancePct,
+      passed: false,
+    };
+  }
+  let sumMeasured = 0, sumReference = 0, sumMeasuredSq = 0, sumReferenceSq = 0;
+  let sumErrorSq = 0, sumAbsError = 0;
+  const measuredValues = new Float64Array(count);
+  const referenceValues = new Float64Array(count);
+  for (let i = 0; i < count; i++) {
+    const t = i / measuredFs;
+    const refPosition = t * referenceFs;
+    const lower = Math.min(reference.length - 1, Math.floor(refPosition));
+    const upper = Math.min(reference.length - 1, lower + 1);
+    const fraction = Math.max(0, Math.min(1, refPosition - lower));
+    const expected = Number(reference[lower]) * (1 - fraction) + Number(reference[upper]) * fraction;
+    const actual = Number(measured[i]);
+    measuredValues[i] = actual;
+    referenceValues[i] = expected;
+    sumMeasured += actual;
+    sumReference += expected;
+    sumMeasuredSq += actual * actual;
+    sumReferenceSq += expected * expected;
+    const error = actual - expected;
+    sumErrorSq += error * error;
+    sumAbsError += Math.abs(error);
+  }
+  const meanMeasured = sumMeasured / count;
+  const meanReference = sumReference / count;
+  let covariance = 0, varianceMeasured = 0, varianceReference = 0;
+  for (let i = 0; i < count; i++) {
+    const dm = measuredValues[i] - meanMeasured;
+    const dr = referenceValues[i] - meanReference;
+    covariance += dm * dr;
+    varianceMeasured += dm * dm;
+    varianceReference += dr * dr;
+  }
+  const measuredRms = Math.sqrt(sumMeasuredSq / count);
+  const referenceRms = Math.sqrt(sumReferenceSq / count);
+  const rmse = Math.sqrt(sumErrorSq / count);
+  const rmsErrorPct = referenceRms > 1e-12 ? (rmse / referenceRms) * 100 : (rmse <= 1e-12 ? 0 : 100);
+  const nrmsePct = referenceRms > 1e-12 ? (rmse / referenceRms) * 100 : rmsErrorPct;
+  const correlationDenominator = Math.sqrt(varianceMeasured * varianceReference);
+  const correlation = correlationDenominator > 1e-18 ? covariance / correlationDenominator : 0;
+  return {
+    sampleCount: count,
+    measuredRms: Number(measuredRms.toFixed(6)),
+    referenceRms: Number(referenceRms.toFixed(6)),
+    rmse: Number(rmse.toFixed(6)),
+    mae: Number((sumAbsError / count).toFixed(6)),
+    nrmsePct: Number(nrmsePct.toFixed(4)),
+    rmsErrorPct: Number(rmsErrorPct.toFixed(4)),
+    correlation: Number(correlation.toFixed(6)),
+    tolerancePct,
+    passed: Number.isFinite(nrmsePct) && nrmsePct <= Math.max(0, tolerancePct),
+  };
+}
+
+export function analyzeSignalSpectrum(
+  samples: Float64Array,
+  sampleRateHz: number,
+  fundamentalHz: number,
+  windowFunction: FftWindowFunction,
+  maxHarmonicOrder: number,
+  switchingFrequencyHz?: number
+): { harmonics: HarmonicSpectrumPoint[]; peaks: ClassifiedSpectralPeak[] } {
+  const n = samples.length;
+  if (n < 4 || !(sampleRateHz > 0) || !(fundamentalHz > 0)) return { harmonics: [], peaks: [] };
+  // Harmonic analysis is an AC measurement. Remove the record mean before
+  // applying the window; otherwise the window's own spectrum leaks DC into
+  // low-frequency bins and inflates H1/THD on offset waveforms.
+  let dcMean = 0;
+  for (let i = 0; i < n; i++) dcMean += samples[i];
+  dcMean /= n;
+  const acSamples = new Float64Array(n);
+  for (let i = 0; i < n; i++) acSamples[i] = samples[i] - dcMean;
+  const windowed = applyFftWindow(acSamples, windowFunction);
+  const dft = exactDftReal(windowed.windowed);
+  const nyquistBin = Math.floor(n / 2);
+  const binHz = sampleRateHz / n;
+  const amplitudeScale = 1 / (n * windowed.coherentGain);
+  const magnitudes = new Float64Array(nyquistBin + 1);
+  const phases = new Float64Array(nyquistBin + 1);
+  for (let bin = 1; bin <= nyquistBin; bin++) {
+    // Interior positive-frequency bins represent a conjugate pair and need √2
+    // for RMS recovery. The even-length Nyquist bin is self-conjugate and does not.
+    const oneSidedRmsScale = n % 2 === 0 && bin === nyquistBin
+      ? amplitudeScale
+      : Math.SQRT2 * amplitudeScale;
+    magnitudes[bin] = Math.hypot(dft.re[bin] ?? 0, dft.im[bin] ?? 0) * oneSidedRmsScale;
+    phases[bin] = Math.atan2(dft.im[bin] ?? 0, dft.re[bin] ?? 0);
+  }
+  const fundamentalBin = Math.round(fundamentalHz / binHz);
+  const referenceMagnitude = magnitudes[Math.max(1, Math.min(nyquistBin, fundamentalBin))] ?? 0;
+  const harmonics: HarmonicSpectrumPoint[] = [];
+  const maxOrder = Math.min(maxHarmonicOrder, Math.floor(nyquistBin / Math.max(1, fundamentalBin)));
+  for (let order = 1; order <= maxOrder; order++) {
+    const bin = Math.round((order * fundamentalHz) / binHz);
+    const magnitude = magnitudes[bin] ?? 0;
+    const pct = referenceMagnitude > 1e-12 ? (magnitude / referenceMagnitude) * 100 : 0;
+    harmonics.push({
+      order,
+      freqHz: Number((bin * binHz).toFixed(3)),
+      vInvRms: Number(magnitude.toFixed(6)),
+      vInvPct: Number(pct.toFixed(5)),
+      vOutRms: Number(magnitude.toFixed(6)),
+      vOutPct: Number(pct.toFixed(5)),
+      iLoadRms: Number(magnitude.toFixed(6)),
+      iLoadPct: Number(pct.toFixed(5)),
+    });
+  }
+
+  const absoluteFloor = Math.max(1e-8, referenceMagnitude * 0.001);
+  const peaks: ClassifiedSpectralPeak[] = [];
+  const classificationTolerance = Math.max(binHz * 0.8, fundamentalHz * 0.0005);
+  for (let bin = 1; bin < nyquistBin; bin++) {
+    const magnitude = magnitudes[bin];
+    if (magnitude < absoluteFloor || magnitude < magnitudes[bin - 1] || magnitude < magnitudes[bin + 1]) continue;
+    const frequencyHz = bin * binHz;
+    const harmonicOrder = Math.round(frequencyHz / fundamentalHz);
+    const harmonicFrequency = harmonicOrder * fundamentalHz;
+    let harmonicType: ClassifiedHarmonicType = 'interharmonic';
+    let carrierOrder: number | undefined;
+    let sidebandOrder: number | undefined;
+    let offsetHz: number | undefined;
+    if (harmonicOrder >= 1 && Math.abs(frequencyHz - harmonicFrequency) <= classificationTolerance) {
+      harmonicType = harmonicOrder === 1 ? 'fundamental' : 'harmonic';
+    } else if (switchingFrequencyHz && switchingFrequencyHz > fundamentalHz) {
+      const carrier = Math.max(1, Math.round(frequencyHz / switchingFrequencyHz));
+      const carrierFrequency = carrier * switchingFrequencyHz;
+      if (Math.abs(frequencyHz - carrierFrequency) <= classificationTolerance) {
+        harmonicType = 'switching';
+        carrierOrder = carrier;
+      } else {
+        const offset = frequencyHz - carrierFrequency;
+        const sideOrder = Math.max(1, Math.round(Math.abs(offset) / fundamentalHz));
+        if (
+          carrierFrequency > fundamentalHz &&
+          Math.abs(Math.abs(offset) - sideOrder * fundamentalHz) <= classificationTolerance
+        ) {
+          harmonicType = 'sideband';
+          carrierOrder = carrier;
+          sidebandOrder = sideOrder;
+          offsetHz = Number(offset.toFixed(3));
+        }
+      }
+    }
+    peaks.push({
+      frequencyHz: Number(frequencyHz.toFixed(3)),
+      magnitudeRms: Number(magnitude.toFixed(6)),
+      magnitudePct: Number((referenceMagnitude > 1e-12 ? magnitude / referenceMagnitude * 100 : 0).toFixed(4)),
+      phaseRad: Number(phases[bin].toFixed(6)),
+      harmonicType,
+      harmonicOrder: harmonicType === 'fundamental' || harmonicType === 'harmonic' ? harmonicOrder : null,
+      ...(carrierOrder !== undefined ? { carrierOrder } : {}),
+      ...(sidebandOrder !== undefined ? { sidebandOrder } : {}),
+      ...(offsetHz !== undefined ? { offsetHz } : {}),
+    });
+  }
+  peaks.sort((a, b) => b.magnitudeRms - a.magnitudeRms);
+  return { harmonics, peaks: peaks.slice(0, 80) };
+}
+
+function buildEmptyThreePhaseAnalysis(
+  lineToLineRatedRmsV: number,
+  frequencyHz: number,
+  waveformPreview: ThreePhaseWaveformPreviewPoint[] = []
+): ThreePhaseFftAnalysis {
+  const zero = measureWaveform([]);
+  return {
+    lineToLineRatedRmsV,
+    phaseToNeutralRatedRmsV: lineToLineRatedRmsV / Math.sqrt(3),
+    frequencyHz,
+    phaseSequence: 'L1-L2-L3',
+    loadModel: 'ideal-source-only',
+    loadDescription: 'No explicit star-connected resistive phase load was detected; source waveforms are analysed without inventing load current.',
+    phases: {
+      L1: { phaseAngleDeg: 0, voltage: zero, current: zero, harmonics: [] },
+      L2: { phaseAngleDeg: -120, voltage: zero, current: zero, harmonics: [] },
+      L3: { phaseAngleDeg: -240, voltage: zero, current: zero, harmonics: [] },
+    },
+    lineVoltages: { 'L1-L2': zero, 'L2-L3': zero, 'L3-L1': zero },
+    neutralCurrent: zero,
+    totalActivePowerW: 0,
+    totalApparentPowerVA: 0,
+    powerFactor: 0,
+    phasePeakV: 0,
+    linePeakV: 0,
+    waveformPreview,
+  };
+}
+
+function analyzeThreePhaseSourceFft(
+  source: CircuitComponent,
+  components: CircuitComponent[],
+  connections: CircuitConnection[],
+  settings: {
+    f1Hz: number;
+    cycles: number;
+    sampleRateHz: number;
+    maxHarmonicOrder: number;
+    windowFunction: FftWindowFunction;
+  }
+): { analysis: ThreePhaseFftAnalysis; waveformPreview: PvWaveformPreviewPoint[]; harmonics: HarmonicSpectrumPoint[]; spectralPeaks: ClassifiedSpectralPeak[]; primaryMetrics: WaveformMeasurements; currentMetrics: WaveformMeasurements; thdPrimaryPct: number; thdSecondaryPct: number; thdCurrentPct: number; fftSize: number; effectiveSampleRateHz: number } {
+  const frequencyHz = Math.max(1, Math.min(400, Number(source.properties.freq_hz ?? settings.f1Hz)));
+  const lineToLineRatedRmsV = source.properties.running === false ? 0 : Math.max(0, Number(source.properties.voltage ?? 400));
+  const windowDuration = settings.cycles / frequencyHz;
+  const fftSize = Math.max(64, Math.min(16384, Math.round(settings.sampleRateHz * windowDuration)));
+  const effectiveSampleRateHz = fftSize / windowDuration;
+  const phaseVoltagePeak = lineToLineRatedRmsV / Math.sqrt(3) * Math.SQRT2;
+  const roots = buildQuickElectricalFindRoot(components, connections);
+  const phaseNames = ['L1', 'L2', 'L3'] as const;
+  const neutralRoot = roots(`${source.id}::N`);
+  const phaseRoots = {
+    L1: roots(`${source.id}::L1`),
+    L2: roots(`${source.id}::L2`),
+    L3: roots(`${source.id}::L3`),
+  };
+  const loads: Record<'L1' | 'L2' | 'L3', number[]> = { L1: [], L2: [], L3: [] };
+  for (const component of components) {
+    if (component.type !== 'resistor') continue;
+    const r = Math.max(1e-6, Number(component.properties.resistance ?? 100));
+    const a = roots(`${component.id}::1`);
+    const b = roots(`${component.id}::2`);
+    for (const phase of phaseNames) {
+      if (a === phaseRoots[phase] && b === neutralRoot) loads[phase].push(r);
+      else if (b === phaseRoots[phase] && a === neutralRoot) loads[phase].push(r);
+    }
+  }
+  const equivalentResistance = (values: number[]) =>
+    values.length ? 1 / values.reduce((sum, resistance) => sum + 1 / resistance, 0) : Number.POSITIVE_INFINITY;
+  const phaseResistance = {
+    L1: equivalentResistance(loads.L1),
+    L2: equivalentResistance(loads.L2),
+    L3: equivalentResistance(loads.L3),
+  };
+  const hasStarLoad = phaseNames.some((phase) => Number.isFinite(phaseResistance[phase]));
+  const samples = {
+    L1: new Float64Array(fftSize), L2: new Float64Array(fftSize), L3: new Float64Array(fftSize),
+    I1: new Float64Array(fftSize), I2: new Float64Array(fftSize), I3: new Float64Array(fftSize),
+  };
+  const phaseOffsets = { L1: 0, L2: -2 * Math.PI / 3, L3: -4 * Math.PI / 3 };
+  const neutralSamples = new Float64Array(fftSize);
+  const lineSamples = {
+    'L1-L2': new Float64Array(fftSize),
+    'L2-L3': new Float64Array(fftSize),
+    'L3-L1': new Float64Array(fftSize),
+  };
+  for (let i = 0; i < fftSize; i++) {
+    const angle = 2 * Math.PI * frequencyHz * i / effectiveSampleRateHz;
+    const l1 = phaseVoltagePeak * Math.sin(angle + phaseOffsets.L1);
+    const l2 = phaseVoltagePeak * Math.sin(angle + phaseOffsets.L2);
+    const l3 = phaseVoltagePeak * Math.sin(angle + phaseOffsets.L3);
+    samples.L1[i] = l1; samples.L2[i] = l2; samples.L3[i] = l3;
+    samples.I1[i] = Number.isFinite(phaseResistance.L1) ? l1 / phaseResistance.L1 : 0;
+    samples.I2[i] = Number.isFinite(phaseResistance.L2) ? l2 / phaseResistance.L2 : 0;
+    samples.I3[i] = Number.isFinite(phaseResistance.L3) ? l3 / phaseResistance.L3 : 0;
+    neutralSamples[i] = samples.I1[i] + samples.I2[i] + samples.I3[i];
+    lineSamples['L1-L2'][i] = l1 - l2;
+    lineSamples['L2-L3'][i] = l2 - l3;
+    lineSamples['L3-L1'][i] = l3 - l1;
+  }
+  const analysisFor = (voltage: Float64Array, current: Float64Array, phaseAngleDeg: number): ThreePhaseFftPhaseReport => ({
+    phaseAngleDeg,
+    voltage: measureWaveform(voltage),
+    current: measureWaveform(current),
+    harmonics: analyzeSignalSpectrum(voltage, effectiveSampleRateHz, frequencyHz, settings.windowFunction, settings.maxHarmonicOrder).harmonics,
+  });
+  const phases = {
+    L1: analysisFor(samples.L1, samples.I1, 0),
+    L2: analysisFor(samples.L2, samples.I2, -120),
+    L3: analysisFor(samples.L3, samples.I3, -240),
+  };
+  const lineVoltages = {
+    'L1-L2': measureWaveform(lineSamples['L1-L2']),
+    'L2-L3': measureWaveform(lineSamples['L2-L3']),
+    'L3-L1': measureWaveform(lineSamples['L3-L1']),
+  };
+  const neutralCurrent = measureWaveform(neutralSamples);
+  const totalActivePowerW = phaseNames.reduce((sum, phase) => {
+    const resistance = phaseResistance[phase];
+    return sum + (Number.isFinite(resistance) ? phases[phase].voltage.rms ** 2 / resistance : 0);
+  }, 0);
+  const totalApparentPowerVA = phaseNames.reduce((sum, phase) =>
+    sum + phases[phase].voltage.rms * phases[phase].current.rms, 0);
+  const sampleStride = Math.max(1, Math.floor(fftSize / 300));
+  const waveformPreview: ThreePhaseWaveformPreviewPoint[] = [];
+  for (let i = 0; i < fftSize; i += sampleStride) {
+    waveformPreview.push({
+      tMs: Number((i / effectiveSampleRateHz * 1000).toFixed(4)),
+      L1: Number(samples.L1[i].toFixed(4)),
+      L2: Number(samples.L2[i].toFixed(4)),
+      L3: Number(samples.L3[i].toFixed(4)),
+      V12: Number(lineSamples['L1-L2'][i].toFixed(4)),
+      V23: Number(lineSamples['L2-L3'][i].toFixed(4)),
+      V31: Number(lineSamples['L3-L1'][i].toFixed(4)),
+      I1: Number(samples.I1[i].toFixed(6)),
+      I2: Number(samples.I2[i].toFixed(6)),
+      I3: Number(samples.I3[i].toFixed(6)),
+    });
+  }
+  const phaseFundamental = analyzeSignalSpectrum(samples.L1, effectiveSampleRateHz, frequencyHz, settings.windowFunction, settings.maxHarmonicOrder);
+  const phaseCurrentSpectrum = analyzeSignalSpectrum(samples.I1, effectiveSampleRateHz, frequencyHz, settings.windowFunction, settings.maxHarmonicOrder);
+  const lineVoltageSpectrum = analyzeSignalSpectrum(lineSamples['L1-L2'], effectiveSampleRateHz, frequencyHz, settings.windowFunction, settings.maxHarmonicOrder);
+  const thdFromSpectrum = (spectrum: HarmonicSpectrumPoint[]) => {
+    const fundamental = spectrum.find((point) => point.order === 1)?.vInvRms ?? 0;
+    const harmonicSq = spectrum.filter((point) => point.order > 1)
+      .reduce((sum, point) => sum + point.vInvRms * point.vInvRms, 0);
+    return fundamental > 1e-12 ? Math.sqrt(harmonicSq) / fundamental * 100 : 0;
+  };
+  const denominator = totalApparentPowerVA;
+  const analysis: ThreePhaseFftAnalysis = {
+    lineToLineRatedRmsV,
+    phaseToNeutralRatedRmsV: lineToLineRatedRmsV / Math.sqrt(3),
+    frequencyHz,
+    phaseSequence: 'L1-L2-L3',
+    loadModel: hasStarLoad ? 'star-resistive' : 'ideal-source-only',
+    loadDescription: hasStarLoad
+      ? `Explicit star-connected resistive loads: R1=${Number.isFinite(phaseResistance.L1) ? phaseResistance.L1.toFixed(2) + ' Ω' : 'open'}, R2=${Number.isFinite(phaseResistance.L2) ? phaseResistance.L2.toFixed(2) + ' Ω' : 'open'}, R3=${Number.isFinite(phaseResistance.L3) ? phaseResistance.L3.toFixed(2) + ' Ω' : 'open'}.`
+      : 'No explicit star-connected phase resistors found; currents and load power are zero rather than assumed.',
+    phases,
+    lineVoltages,
+    neutralCurrent,
+    totalActivePowerW: Number(totalActivePowerW.toFixed(4)),
+    totalApparentPowerVA: Number(totalApparentPowerVA.toFixed(4)),
+    powerFactor: denominator > 1e-12 ? Number((totalActivePowerW / denominator).toFixed(6)) : 0,
+    phasePeakV: phaseVoltagePeak,
+    linePeakV: lineToLineRatedRmsV * Math.sqrt(2),
+    waveformPreview,
+  };
+  const commonPeaks = phaseFundamental.peaks;
+  return {
+    analysis,
+    waveformPreview: waveformPreview.map((point) => ({
+      tMs: point.tMs, vInv: point.L1, vOut: point.V12, iLoad: point.I1,
+    })),
+    harmonics: phaseFundamental.harmonics.map((point, index) => ({
+      ...point, iLoadRms: phaseCurrentSpectrum.harmonics[index]?.vInvRms ?? 0,
+      iLoadPct: phaseCurrentSpectrum.harmonics[index]?.vInvPct ?? 0,
+    })),
+    spectralPeaks: commonPeaks,
+    primaryMetrics: phases.L1.voltage,
+    currentMetrics: phases.L1.current,
+    thdPrimaryPct: thdFromSpectrum(phaseFundamental.harmonics),
+    thdSecondaryPct: thdFromSpectrum(lineVoltageSpectrum.harmonics),
+    thdCurrentPct: thdFromSpectrum(phaseCurrentSpectrum.harmonics),
+    fftSize,
+    effectiveSampleRateHz,
+  };
+}
 function buildQuickElectricalFindRoot(
   components: CircuitComponent[],
   connections: CircuitConnection[]
@@ -1560,6 +2076,74 @@ export function analyzeCircuitPowerHarmonics(
 
   const findRoot = buildQuickElectricalFindRoot(components, connections);
 
+  // Dedicated balanced three-phase analysis. Source voltage is line-to-line RMS,
+  // matching the 400 V property in the electrical source model.
+  const threePhaseSource = components.find((component) => component.type === 'three_phase_source');
+  if (threePhaseSource) {
+    const result = analyzeThreePhaseSourceFft(threePhaseSource, components, connections, {
+      f1Hz: f1Req,
+      cycles: cyclesReq,
+      sampleRateHz: fsFftReq,
+      maxHarmonicOrder: maxOrderReq,
+      windowFunction: windowFnReq,
+    });
+    const vLineRms = result.analysis.lineVoltages['L1-L2'].rms;
+    return {
+      hasPowerStage: true,
+      topologyKind: 'three_phase',
+      topologyLabel: `3-Φ Balanced Supply · ${result.analysis.frequencyHz} Hz`,
+      harmonicSpectrum: result.harmonics,
+      waveformPreview: result.waveformPreview,
+      threePhaseAnalysis: result.analysis,
+      waveformMeasurements: {
+        primary: result.primaryMetrics,
+        secondary: result.analysis.lineVoltages['L1-L2'],
+        current: result.currentMetrics,
+      },
+      spectralPeaks: [
+        { signalLabel: 'L1 phase voltage', peaks: result.spectralPeaks },
+      ],
+      fftSettings: {
+        f1Hz: result.analysis.frequencyHz,
+        fftWindowCycles: cyclesReq,
+        fftSampleRateHz: Number(result.effectiveSampleRateHz.toFixed(3)),
+        maxHarmonicOrder: maxOrderReq,
+        tSimSec: Number((cyclesReq / result.analysis.frequencyHz).toFixed(6)),
+        windowFunction: windowFnReq,
+        averagingMode: avgModeReq,
+        averagingCount: avgCountReq,
+        fftSize: result.fftSize,
+        effectiveSampleRateHz: Number(result.effectiveSampleRateHz.toFixed(3)),
+        freqResolutionHz: Number((result.effectiveSampleRateHz / result.fftSize).toFixed(6)),
+        solverStepUs: Number((1e6 / result.effectiveSampleRateHz).toFixed(4)),
+        tWinStartSec: 0,
+        tWinEndSec: Number((cyclesReq / result.analysis.frequencyHz).toFixed(6)),
+        maxOrderEvaluated: result.harmonics.length,
+      },
+      summary: {
+        sourceLabel: `${result.analysis.lineToLineRatedRmsV.toFixed(1)} V line-line RMS`,
+        loadLabel: result.analysis.loadDescription,
+        vPrimaryRms: result.analysis.phaseToNeutralRatedRmsV,
+        vSecondaryRms: vLineRms,
+        vFundRms: vLineRms,
+        iLoadRms: result.analysis.phases.L1.current.rms,
+        iLoadPk: Math.max(
+          Math.abs(result.analysis.phases.L1.current.positivePeak),
+          Math.abs(result.analysis.phases.L1.current.negativePeak)
+        ),
+        pLoadW: result.analysis.totalActivePowerW,
+        thdPrimaryPct: Number(result.thdPrimaryPct.toFixed(4)),
+        thdSecondaryPct: Number(result.thdSecondaryPct.toFixed(4)),
+        thdCurrentPct: Number(result.thdCurrentPct.toFixed(4)),
+        h3Pct: result.harmonics[2]?.vInvPct ?? 0,
+        h5Pct: result.harmonics[4]?.vInvPct ?? 0,
+      },
+      note: result.analysis.loadModel === 'ideal-source-only'
+        ? 'Three-phase FFT is a balanced ideal-source waveform analysis. No load current or power is assumed; add explicit L1/L2/L3-to-neutral resistors for the supported star-resistive load model. Motors, inductive networks and delta loads are not transient-solved by this analyzer.'
+        : 'Three-phase FFT uses the ideal balanced source plus explicit star-connected resistive branches. This is a source/load analytical model, not a full network transient solve.',
+    };
+  }
+
   // 1. Check for SPWM Full-Bridge PV Inverter
   const spwmVsi = components.find(
     (c) => c.type === 'vfd_drive' && String(c.properties.inverter_mode ?? '') === 'spwm_full_bridge'
@@ -1586,6 +2170,12 @@ export function analyzeCircuitPowerHarmonics(
       f1Hz: m.f1Hz,
     });
     const finalSpectrum = avgModeReq === 'off' ? res.harmonicSpectrum : avgResult.spectrum;
+    const invMeasurements = measureWaveform(res.vInvSamples);
+    const outMeasurements = measureWaveform(res.vOutSamples);
+    const currentMeasurements = measureWaveform(res.iLoadSamples);
+    const invSpectra = analyzeSignalSpectrum(res.vInvSamples, m.fftSampleRateHz, m.f1Hz, windowFnReq, maxOrderReq, m.fsHz);
+    const outSpectra = analyzeSignalSpectrum(res.vOutSamples, m.fftSampleRateHz, m.f1Hz, windowFnReq, maxOrderReq, m.fsHz);
+    const currentSpectra = analyzeSignalSpectrum(res.iLoadSamples, m.fftSampleRateHz, m.f1Hz, windowFnReq, maxOrderReq, m.fsHz);
     return {
       hasPowerStage: true,
       topologyKind: 'pv_inverter',
@@ -1595,6 +2185,16 @@ export function analyzeCircuitPowerHarmonics(
       harmonicSpectrum: finalSpectrum,
       signalAveraging: avgResult,
       waveformPreview: res.waveformPreview,
+      waveformMeasurements: {
+        primary: invMeasurements,
+        secondary: outMeasurements,
+        current: currentMeasurements,
+      },
+      spectralPeaks: [
+        { signalLabel: 'Pre-filter bridge voltage', peaks: invSpectra.peaks },
+        { signalLabel: 'Post-filter output voltage', peaks: outSpectra.peaks },
+        { signalLabel: 'Load current', peaks: currentSpectra.peaks },
+      ],
       gatePulsePreview: res.gatePulsePreview,
       stftTimeSeries: res.stftTimeSeries,
       fftSettings: {
@@ -1683,15 +2283,47 @@ export function analyzeCircuitPowerHarmonics(
       const t = s * dt;
       const vAc = vAcPk * Math.sin(2 * Math.PI * f1 * t);
       const absV = Math.abs(vAc);
-      const iDiode = absV > vCap + vf ? (absV - vf - vCap) / rSrc : 0;
-      const iLoadOut = vCap / rLoad;
-      const dv = (iDiode - iLoadOut) / C;
-      vCap = Math.max(0, vCap + dv * dt);
+      const sourceAfterDrop = absV - vf;
+      const vCapAtStart = vCap;
+      let vCapAverage = vCapAtStart;
+      let vCapSquaredAverage = vCapAtStart * vCapAtStart;
+      let iDiode = 0;
+
+      // Exact first-order RC integration avoids Euler instability when R·C is
+      // smaller than the fixed electrical time step.
+      if (sourceAfterDrop > vCapAtStart) {
+        const parallelR = (rSrc * rLoad) / (rSrc + rLoad);
+        const tau = Math.max(Number.EPSILON, C * parallelR);
+        const stepRatio = dt / tau;
+        const decay = Math.exp(-stepRatio);
+        const averageGain = -Math.expm1(-stepRatio) / stepRatio;
+        const averageSquaredGain = -Math.expm1(-2 * stepRatio) / (2 * stepRatio);
+        const equilibriumV = (sourceAfterDrop * rLoad) / (rSrc + rLoad);
+        const deltaV = vCapAtStart - equilibriumV;
+        vCap = equilibriumV + deltaV * decay;
+        vCapAverage = equilibriumV + deltaV * averageGain;
+        vCapSquaredAverage =
+          equilibriumV * equilibriumV +
+          2 * equilibriumV * deltaV * averageGain +
+          deltaV * deltaV * averageSquaredGain;
+        iDiode = Math.max(0, (sourceAfterDrop - vCapAverage) / rSrc);
+      } else {
+        const tau = Math.max(Number.EPSILON, C * rLoad);
+        const stepRatio = dt / tau;
+        const decay = Math.exp(-stepRatio);
+        const averageGain = -Math.expm1(-stepRatio) / stepRatio;
+        const averageSquaredGain = -Math.expm1(-2 * stepRatio) / (2 * stepRatio);
+        vCap = vCapAtStart * decay;
+        vCapAverage = vCapAtStart * averageGain;
+        vCapSquaredAverage = vCapAtStart * vCapAtStart * averageSquaredGain;
+      }
+
+      const iLoadOut = vCapAverage / rLoad;
       const iAc = vAc >= 0 ? iDiode : -iDiode;
 
       while (nextStftIdx < stftTotalSamples && s >= nextStftStep) {
         stftVInv[nextStftIdx] = vAc;
-        stftVOut[nextStftIdx] = vCap;
+        stftVOut[nextStftIdx] = vCapAverage;
         stftILoad[nextStftIdx] = iAc;
         nextStftIdx++;
         nextStftStep = Math.round(
@@ -1702,15 +2334,15 @@ export function analyzeCircuitPowerHarmonics(
       if (t >= tWinStart - 1e-12) {
         winCount++;
         sumVAcSq += vAc * vAc;
-        sumVDcSq += vCap * vCap;
+        sumVDcSq += vCapSquaredAverage;
         sumIAcSq += iAc * iAc;
-        sumPower += vCap * iLoadOut;
+        sumPower += vCapSquaredAverage / rLoad;
         if (Math.abs(iAc) > maxIPk) maxIPk = Math.abs(iAc);
         while (nextIdx < fftSize) {
           const tTarget = tWinStart + (nextIdx / fftSize) * tWinSpan;
           if (t + 0.5 * dt >= tTarget) {
             vAcSamples[nextIdx] = vAc;
-            vDcSamples[nextIdx] = vCap;
+            vDcSamples[nextIdx] = vCapAverage;
             iAcSamples[nextIdx] = iAc;
             nextIdx++;
           } else {
@@ -1797,6 +2429,9 @@ export function analyzeCircuitPowerHarmonics(
     const finalSpectrum = avgModeReq === 'off' ? harmonicSpectrum : avgResult.spectrum;
     const h3Pt = finalSpectrum[2];
     const h5Pt = finalSpectrum[4];
+    const acSpectra = analyzeSignalSpectrum(vAcSamples, effectiveFs, f1, windowFnReq, maxOrderReq);
+    const dcSpectra = analyzeSignalSpectrum(vDcSamples, effectiveFs, f1, windowFnReq, maxOrderReq);
+    const currentSpectra = analyzeSignalSpectrum(iAcSamples, effectiveFs, f1, windowFnReq, maxOrderReq);
 
     return {
       hasPowerStage: true,
@@ -1805,6 +2440,16 @@ export function analyzeCircuitPowerHarmonics(
       harmonicSpectrum: finalSpectrum,
       signalAveraging: avgResult,
       waveformPreview,
+      waveformMeasurements: {
+        primary: measureWaveform(vAcSamples),
+        secondary: measureWaveform(vDcSamples),
+        current: measureWaveform(iAcSamples),
+      },
+      spectralPeaks: [
+        { signalLabel: 'AC source voltage', peaks: acSpectra.peaks },
+        { signalLabel: 'Rectified output voltage', peaks: dcSpectra.peaks },
+        { signalLabel: 'AC input current', peaks: currentSpectra.peaks },
+      ],
       stftTimeSeries: stftBuf,
       fftSettings: {
         f1Hz: f1,
@@ -1838,7 +2483,7 @@ export function analyzeCircuitPowerHarmonics(
         h3Pct: h3Pt?.iLoadPct ?? 0,
         h5Pct: h5Pt?.iLoadPct ?? 0,
       },
-      note: 'Bridge rectifier AC line current exhibits high odd harmonic distortion (H3, H5, H7...) due to pulsed capacitor charging near the AC peak; DC output shows 2·f1 (100 Hz) ripple.',
+      note: 'Bridge rectifier is represented by a reduced RC charge/discharge model; use a full SPICE transient solver for diode commutation, transformer impedance and detailed switching behaviour. AC input current exhibits pulse-charging harmonics and the DC output has 2·f1 ripple.',
     };
   }
 
@@ -1852,11 +2497,26 @@ export function analyzeCircuitPowerHarmonics(
   if (genSrc) {
     const f1 = Math.max(1, Math.min(400, Number(fftInput.f1Hz ?? genSrc.properties.freq_hz ?? 50)));
     const waveform = String(genSrc.properties.waveform ?? (genSrc.type === 'vfd_drive' ? 'sine' : 'sine')).toLowerCase();
+    // Function Generator amplitude_v is a peak-amplitude setting (XFG), while
+    // AC source voltage is specified as RMS. Convert each waveform consistently.
     const vRms =
       genSrc.type === 'function_generator'
-        ? Math.max(0.1, Number(genSrc.properties.amplitude_v ?? 5) / Math.SQRT2)
+        ? Math.max(0.1, Number(genSrc.properties.amplitude_v ?? 5)) /
+          (waveform === 'square'
+            ? 1
+            : waveform === 'triangle' || waveform === 'sawtooth'
+              ? Math.sqrt(3)
+              : Math.SQRT2)
         : Math.max(0.1, Number(genSrc.properties.voltage ?? 24));
-    const vPk = waveform === 'square' ? vRms : vRms * Math.SQRT2;
+    const vPk =
+      waveform === 'square'
+        ? vRms
+        : waveform === 'triangle' || waveform === 'sawtooth'
+          ? vRms * Math.sqrt(3)
+          : vRms * Math.SQRT2;
+    const vOffset = genSrc.type === 'function_generator'
+      ? Number(genSrc.properties.offset_v ?? 0)
+      : 0;
     const rComp = components.find((c) => c.type === 'resistor');
     const rVal = rComp ? Math.max(1, Number(rComp.properties.resistance ?? 100)) : 100;
 
@@ -1881,6 +2541,7 @@ export function analyzeCircuitPowerHarmonics(
       } else {
         val = vPk * Math.sin(2 * Math.PI * phase);
       }
+      val += vOffset;
       const cur = val / rVal;
       vSamples[n] = val;
       iSamples[n] = cur;
@@ -1897,10 +2558,13 @@ export function analyzeCircuitPowerHarmonics(
     const scale = Math.SQRT2 / (fftSize * vWin.coherentGain);
     const vFundRms = Math.hypot(vDft.re[cyclesReq] ?? 0, vDft.im[cyclesReq] ?? 0) * scale;
     const iFundRms = Math.hypot(iDft.re[cyclesReq] ?? 0, iDft.im[cyclesReq] ?? 0) * scale;
-    const vTrueRms = Math.sqrt(sumVSq / fftSize);
-    const iTrueRms = Math.sqrt(sumISq / fftSize);
-    const thdV = vFundRms > 1e-6 ? (Math.sqrt(Math.max(0, vTrueRms * vTrueRms - vFundRms * vFundRms)) / vFundRms) * 100 : 0;
-    const thdI = iFundRms > 1e-6 ? (Math.sqrt(Math.max(0, iTrueRms * iTrueRms - iFundRms * iFundRms)) / iFundRms) * 100 : 0;
+    const vMeasurements = measureWaveform(vSamples);
+    const iMeasurements = measureWaveform(iSamples);
+    const vTrueRms = vMeasurements.rms;
+    const iTrueRms = iMeasurements.rms;
+    // THD-F excludes DC offset; do not count the signal's mean as distortion.
+    const thdV = vFundRms > 1e-6 ? (Math.sqrt(Math.max(0, vMeasurements.acRms ** 2 - vFundRms * vFundRms)) / vFundRms) * 100 : 0;
+    const thdI = iFundRms > 1e-6 ? (Math.sqrt(Math.max(0, iMeasurements.acRms ** 2 - iFundRms * iFundRms)) / iFundRms) * 100 : 0;
 
     const maxOrderEff = Math.min(maxOrderReq, Math.floor(half / cyclesReq));
     const harmonicSpectrum: HarmonicSpectrumPoint[] = [];
@@ -1940,14 +2604,32 @@ export function analyzeCircuitPowerHarmonics(
       f1Hz: f1,
     });
     const finalSpectrum = avgModeReq === 'off' ? harmonicSpectrum : avgResult.spectrum;
+    const switchingHzRaw = Number(
+      fftInput.switchingFrequencyHz ??
+      genSrc.properties.switching_freq_hz ??
+      genSrc.properties.fs_hz ??
+      0
+    );
+    const switchingHz = Number.isFinite(switchingHzRaw) && switchingHzRaw > f1 ? switchingHzRaw : undefined;
+    const voltageSpectra = analyzeSignalSpectrum(vSamples, effectiveFs, f1, windowFnReq, maxOrderReq, switchingHz);
+    const currentSpectra = analyzeSignalSpectrum(iSamples, effectiveFs, f1, windowFnReq, maxOrderReq, switchingHz);
 
     return {
       hasPowerStage: true,
       topologyKind: 'ac_converter',
-      topologyLabel: `${genSrc.name} (${waveform.toUpperCase()} @ ${f1} Hz)`,
+      topologyLabel: `${genSrc.name} (${waveform.toUpperCase()} @ ${f1} Hz) · ideal source-to-resistor model`,
       harmonicSpectrum: finalSpectrum,
       signalAveraging: avgResult,
       waveformPreview,
+      waveformMeasurements: {
+        primary: measureWaveform(vSamples),
+        secondary: measureWaveform(vSamples),
+        current: measureWaveform(iSamples),
+      },
+      spectralPeaks: [
+        { signalLabel: 'Source voltage', peaks: voltageSpectra.peaks },
+        { signalLabel: 'Resistive-load current', peaks: currentSpectra.peaks },
+      ],
       fftSettings: {
         f1Hz: f1,
         fftWindowCycles: cyclesReq,
@@ -2681,9 +3363,11 @@ export function computeSpectrumThdSummary(
           ? 'DC Output Voltage (Vdc)'
           : topologyKind === 'ac_converter'
             ? 'Output Voltage (Vo)'
-            : 'Post-Filter Output (Vo)',
+            : topologyKind === 'three_phase'
+              ? 'Line-to-Line Voltage (VLL)'
+              : 'Post-Filter Output (Vo)',
       unit: 'V',
-      isComplianceTarget: topologyKind !== 'diode_rectifier',
+      isComplianceTarget: topologyKind === 'pv_inverter',
       getRms: (pt) => pt.vOutRms,
     },
     {
@@ -2693,7 +3377,9 @@ export function computeSpectrumThdSummary(
           ? 'AC Input Voltage (Vin)'
           : topologyKind === 'ac_converter'
             ? 'Source Voltage (Vs)'
-            : 'Pre-Filter Bridge (Vinv)',
+            : topologyKind === 'three_phase'
+              ? 'Phase-to-Neutral Voltage (VLN)'
+              : 'Pre-Filter Bridge (Vinv)',
       unit: 'V',
       isComplianceTarget: false,
       getRms: (pt) => pt.vInvRms,
@@ -2703,7 +3389,9 @@ export function computeSpectrumThdSummary(
       label:
         topologyKind === 'diode_rectifier'
           ? 'AC Line Current (Iac)'
-          : 'Load Current (Iload)',
+          : topologyKind === 'three_phase'
+            ? 'Phase Current (Iphase)'
+            : 'Load Current (Iload)',
       unit: 'A',
       isComplianceTarget: topologyKind === 'diode_rectifier',
       getRms: (pt) => pt.iLoadRms,

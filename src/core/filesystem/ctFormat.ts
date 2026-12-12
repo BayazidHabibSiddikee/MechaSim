@@ -1,28 +1,256 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { CircuitComponent, CircuitConnection, CircuitData, SimMode } from '../../types/circuit';
+import { PLCProgram } from '../../plc/types';
 import { validateCircuitData } from '../validation/circuitSchema';
 import { SYMBOL_MAP, findPortOnComponent, routeOrthogonalWire } from '../../symbols/catalog';
 import { FluidSimProject, FsNode } from './types';
 
+export interface PlcFileEnvelope {
+  fluidsim_format: 'FluidSIM-PLC-v1';
+  savedAt: string;
+  program: PLCProgram;
+}
+
+export function serializePlcFile(program: PLCProgram): string {
+  const payload: PlcFileEnvelope = {
+    fluidsim_format: 'FluidSIM-PLC-v1',
+    savedAt: new Date().toISOString(),
+    program,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+export function parsePlcFile(
+  rawText: string,
+  fileName: string
+): { ok: true; program: PLCProgram } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(rawText.trim()) as Partial<PlcFileEnvelope> & Partial<PLCProgram>;
+    const candidate = parsed?.fluidsim_format === 'FluidSIM-PLC-v1' && parsed.program
+      ? parsed.program
+      : parsed;
+    if (!candidate || typeof candidate !== 'object' || !Array.isArray(candidate.rungs)) {
+      return { ok: false, error: 'Expected a valid FluidSIM PLC ladder program JSON.' };
+    }
+    return {
+      ok: true,
+      program: {
+        name:
+          typeof candidate.name === 'string' && candidate.name.trim()
+            ? candidate.name.trim()
+            : fileName.replace(/\.(plc|ld\.json|json)$/i, ''),
+        symbolTable:
+          candidate.symbolTable && typeof candidate.symbolTable === 'object'
+            ? candidate.symbolTable
+            : {},
+        rungs: candidate.rungs,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Invalid JSON in .plc file' };
+  }
+}
+
+export interface CtSnippetMeta {
+  componentCount: number;
+  connectionCount: number;
+  skippedDanglingConnections?: number;
+  sourceCircuit?: string;
+  normalizedOrigin?: { x: number; y: number };
+}
+
 export interface CtFileEnvelope {
   fluidsim_format: 'FluidSIM-CT-v1';
+  fluidsim_kind?: 'circuit' | 'snippet';
   savedAt: string;
   name: string;
   mode: SimMode;
   components: CircuitComponent[];
   connections: CircuitConnection[];
+  snippet_meta?: CtSnippetMeta;
 }
 
-export function serializeCtFile(circuit: CircuitData): string {
+export function serializeCtFile(
+  circuit: CircuitData,
+  options?: { kind?: 'circuit' | 'snippet'; snippetMeta?: CtSnippetMeta }
+): string {
   const payload: CtFileEnvelope = {
     fluidsim_format: 'FluidSIM-CT-v1',
+    ...(options?.kind ? { fluidsim_kind: options.kind } : {}),
     savedAt: new Date().toISOString(),
     name: circuit.name || 'Untitled Circuit',
     mode: circuit.mode || 'hydraulic',
     components: circuit.components,
     connections: circuit.connections,
+    ...(options?.snippetMeta ? { snippet_meta: options.snippetMeta } : {}),
   };
   return JSON.stringify(payload, null, 2);
+}
+
+export interface BuildCtSnippetOptions {
+  name?: string;
+  sourceCircuit?: string;
+  fallbackMode?: SimMode;
+  normalizeOrigin?: boolean;
+  gridSize?: number;
+}
+
+export interface BuildCtSnippetResult {
+  circuit: CircuitData;
+  ctText: string;
+  suggestedFileName: string;
+  componentCount: number;
+  connectionCount: number;
+  skippedDanglingConnections: number;
+}
+
+function inferSnippetMode(components: CircuitComponent[], fallbackMode: SimMode): SimMode {
+  const domains = new Set<SimMode>();
+  for (const comp of components) {
+    const domain = SYMBOL_MAP[comp.type]?.domain;
+    if (domain === 'hydraulic' || domain === 'pneumatic' || domain === 'electrical') {
+      domains.add(domain);
+    }
+  }
+  if (domains.size === 1) {
+    return Array.from(domains)[0];
+  }
+  if (domains.size > 1) {
+    return 'master';
+  }
+  return fallbackMode;
+}
+
+export function buildCtSnippetSlug(rawName: string): string {
+  const slug = rawName
+    .trim()
+    .toLowerCase()
+    .replace(/\.(snippet\.ct|ct|json|fct)$/i, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return slug || 'circuit_snippet';
+}
+
+/**
+ * Extracts a user-defined selection of components and wires into a self-contained,
+ * schema-validated `.ct` snippet file ready for reuse across projects.
+ */
+export function buildCtSnippetFromSelection(
+  allComponents: CircuitComponent[],
+  allConnections: CircuitConnection[],
+  selectedCompIds: string[],
+  selectedConnIds: string[],
+  options: BuildCtSnippetOptions = {}
+): BuildCtSnippetResult {
+  const compIdSet = new Set(selectedCompIds);
+  const selectedComps = allComponents.filter((c) => compIdSet.has(c.id));
+
+  if (selectedComps.length === 0) {
+    throw new Error('Select at least one component to export a .ct snippet.');
+  }
+
+  const connIdSet = new Set(selectedConnIds);
+  const includedConns: CircuitConnection[] = [];
+  let skippedDanglingConnections = 0;
+
+  if (connIdSet.size > 0) {
+    for (const conn of allConnections) {
+      if (!connIdSet.has(conn.id)) continue;
+      if (compIdSet.has(conn.from_component) && compIdSet.has(conn.to_component)) {
+        includedConns.push(conn);
+      } else {
+        skippedDanglingConnections += 1;
+      }
+    }
+  } else {
+    for (const conn of allConnections) {
+      if (compIdSet.has(conn.from_component) && compIdSet.has(conn.to_component)) {
+        includedConns.push(conn);
+      }
+    }
+  }
+
+  const gridSize = Math.max(10, options.gridSize ?? 20);
+  const normalizeOrigin = options.normalizeOrigin ?? true;
+
+  let dx = 0;
+  let dy = 0;
+  if (normalizeOrigin) {
+    let minX = Infinity;
+    let minY = Infinity;
+    for (const c of selectedComps) {
+      minX = Math.min(minX, c.x);
+      minY = Math.min(minY, c.y);
+    }
+    for (const conn of includedConns) {
+      for (const pt of conn.points) {
+        minX = Math.min(minX, pt.x);
+        minY = Math.min(minY, pt.y);
+      }
+    }
+    if (Number.isFinite(minX) && Number.isFinite(minY)) {
+      const targetOrigin = 80;
+      dx = Math.round((targetOrigin - minX) / gridSize) * gridSize;
+      dy = Math.round((targetOrigin - minY) / gridSize) * gridSize;
+    }
+  }
+
+  const clonedComponents: CircuitComponent[] = selectedComps.map((c) => ({
+    ...c,
+    x: c.x + dx,
+    y: c.y + dy,
+    properties: { ...(c.properties ?? {}) },
+  }));
+
+  const shiftPt = (pt: { x: number; y: number }) => ({
+    x: pt.x + dx,
+    y: pt.y + dy,
+  });
+
+  const clonedConnections: CircuitConnection[] = includedConns.map((conn) => ({
+    ...conn,
+    points: conn.points.map(shiftPt),
+    ...(conn.waypoints ? { waypoints: conn.waypoints.map(shiftPt) } : {}),
+    ...(conn.from_junction ? { from_junction: shiftPt(conn.from_junction) } : {}),
+    ...(conn.to_junction ? { to_junction: shiftPt(conn.to_junction) } : {}),
+  }));
+
+  const snippetName =
+    options.name?.trim() ||
+    (options.sourceCircuit?.trim() ? `${options.sourceCircuit.trim()} Snippet` : 'Circuit Snippet');
+  const inferredMode = inferSnippetMode(clonedComponents, options.fallbackMode ?? 'hydraulic');
+
+  const rawCircuit: CircuitData = {
+    name: snippetName,
+    mode: inferredMode,
+    components: clonedComponents,
+    connections: clonedConnections,
+  };
+
+  const validated = validateCircuitData(rawCircuit);
+  const circuit = validated.valid && validated.data ? validated.data : rawCircuit;
+
+  const snippetMeta: CtSnippetMeta = {
+    componentCount: circuit.components.length,
+    connectionCount: circuit.connections.length,
+    ...(skippedDanglingConnections > 0 ? { skippedDanglingConnections } : {}),
+    ...(options.sourceCircuit?.trim() ? { sourceCircuit: options.sourceCircuit.trim() } : {}),
+    ...(normalizeOrigin ? { normalizedOrigin: { x: 80, y: 80 } } : {}),
+  };
+
+  const ctText = serializeCtFile(circuit, {
+    kind: 'snippet',
+    snippetMeta,
+  });
+
+  return {
+    circuit,
+    ctText,
+    suggestedFileName: `${buildCtSnippetSlug(snippetName)}.snippet.ct`,
+    componentCount: circuit.components.length,
+    connectionCount: circuit.connections.length,
+    skippedDanglingConnections,
+  };
 }
 
 /**
@@ -99,9 +327,11 @@ export function parseCtFile(
   rawText: string,
   fileName: string,
   options?: { allowLegacyFesto?: boolean }
-): { ok: true; data: CircuitData; formatNote?: string } | { ok: false; error: string } {
+):
+  | { ok: true; data: CircuitData; formatNote?: string; isSnippet?: boolean }
+  | { ok: false; error: string } {
   const trimmed = rawText.trim();
-  const baseName = fileName.replace(/\.(ct|json|fct)$/i, '');
+  const baseName = fileName.replace(/\.(snippet\.ct|ct|json|fct)$/i, '');
 
   // 1. Modern JSON / FluidSIM-CT-v1 format
   if (trimmed.startsWith('{')) {
@@ -111,9 +341,13 @@ export function parseCtFile(
       if (!res.valid || !res.data) {
         return { ok: false, error: res.errors.slice(0, 2).join('; ') };
       }
+      const rawObj = parsed as { fluidsim_kind?: unknown };
+      const isSnippet =
+        rawObj.fluidsim_kind === 'snippet' || /\.snippet\.ct$/i.test(fileName.trim());
       return {
         ok: true,
         data: { ...res.data, name: res.data.name || baseName },
+        ...(isSnippet ? { isSnippet: true } : {}),
       };
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Invalid JSON in .ct file' };
@@ -267,6 +501,8 @@ export function exportPrjArchive(project: FluidSimProject): Uint8Array {
     updatedAt: new Date().toISOString(),
     openTabIds: project.openTabIds,
     activeTabId: project.activeTabId,
+    openPlcTabIds: project.openPlcTabIds ?? [],
+    activePlcTabId: project.activePlcTabId ?? null,
     nodes: Object.values(project.nodes).map((n) => ({
       id: n.id,
       parentId: n.parentId,
@@ -276,6 +512,7 @@ export function exportPrjArchive(project: FluidSimProject): Uint8Array {
       updatedAt: n.updatedAt,
       sizeBytes: n.sizeBytes,
       simMode: n.simMode,
+      ...(n.kind === 'plc' && n.plcSaved !== undefined ? { plcSaved: n.plcSaved } : {}),
     })),
   };
 
@@ -295,15 +532,9 @@ export function exportPrjArchive(project: FluidSimProject): Uint8Array {
     if (node.kind === 'circuit' && node.circuitData) {
       const path = getPath(node);
       files[path] = strToU8(serializeCtFile(node.circuitData));
-      if (node.thumbnailDataUrl && node.thumbnailDataUrl.startsWith('data:image/png;base64,')) {
-        try {
-          const b64 = node.thumbnailDataUrl.split(',')[1];
-          const raw = atob(b64);
-          const arr = new Uint8Array(raw.length);
-          for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
-          files[`.thumbnails/${node.id}.png`] = arr;
-        } catch {}
-      }
+    } else if (node.kind === 'plc' && node.plcProgram) {
+      const path = getPath(node);
+      files[path] = strToU8(serializePlcFile(node.plcProgram));
     } else if (node.kind === 'cad' && node.cadModel) {
       const path = `${getPath(node)}.cad.json`;
       files[path] = strToU8(JSON.stringify(node.cadModel));
@@ -338,6 +569,8 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
       updatedAt?: string;
       openTabIds?: string[];
       activeTabId?: string | null;
+      openPlcTabIds?: string[];
+      activePlcTabId?: string | null;
       nodes?: FsNode[];
     };
 
@@ -363,6 +596,12 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
           const parsed = parseCtFile(strFromU8(entry), node.name);
           if (parsed.ok) node.circuitData = parsed.data;
         }
+      } else if (node.kind === 'plc') {
+        const entry = unzipped[getPath(node)];
+        if (entry) {
+          const parsed = parsePlcFile(strFromU8(entry), node.name);
+          if (parsed.ok) node.plcProgram = parsed.program;
+        }
       } else if (node.kind === 'cad') {
         const entry = unzipped[`${getPath(node)}.cad.json`];
         if (entry) {
@@ -372,19 +611,6 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
         const entry = unzipped[getPath(node)];
         if (entry) {
           node.textContent = strFromU8(entry);
-        }
-      }
-    }
-
-    for (const [filepath, contentBytes] of Object.entries(unzipped)) {
-      if (filepath.startsWith('.thumbnails/') && filepath.endsWith('.png')) {
-        const id = filepath.slice(12, -4);
-        if (nodes[id]) {
-          try {
-            let bin = '';
-            for (let i = 0; i < contentBytes.length; i++) bin += String.fromCharCode(contentBytes[i]);
-            nodes[id].thumbnailDataUrl = `data:image/png;base64,${btoa(bin)}`;
-          } catch {}
         }
       }
     }
@@ -399,6 +625,8 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
       nodes,
       openTabIds: manifest.openTabIds ?? [],
       activeTabId: manifest.activeTabId ?? null,
+      openPlcTabIds: manifest.openPlcTabIds ?? [],
+      activePlcTabId: manifest.activePlcTabId ?? null,
     };
   }
 

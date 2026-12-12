@@ -629,3 +629,244 @@ export function createTwinMaterialLibrary(
     },
   };
 }
+
+export type BreadboardMaterialId =
+  | 'classic_ivory'
+  | 'translucent_acrylic'
+  | 'matte_esd_black'
+  | 'fr4_green_pcb'
+  | 'cobalt_blue_pcb';
+
+export interface BreadboardMaterialOption {
+  id: BreadboardMaterialId;
+  label: string;
+  swatchClass: string;
+  finishNote: string;
+}
+
+export const BREADBOARD_MATERIAL_OPTIONS: ReadonlyArray<BreadboardMaterialOption> = [
+  {
+    id: 'classic_ivory',
+    label: 'Classic ABS Ivory',
+    swatchClass: 'bg-[#f1f5f9]',
+    finishNote: 'Satin white ABS · crisp contrast',
+  },
+  {
+    id: 'translucent_acrylic',
+    label: 'Frosted Acrylic',
+    swatchClass: 'bg-[#cbd5e1]',
+    finishNote: 'Semi-translucent polycarbonate',
+  },
+  {
+    id: 'matte_esd_black',
+    label: 'ESD Matte Black',
+    swatchClass: 'bg-[#1e2430]',
+    finishNote: 'Static-dissipative carbon ABS',
+  },
+  {
+    id: 'fr4_green_pcb',
+    label: 'Solder-Mask Green',
+    swatchClass: 'bg-[#14532d]',
+    finishNote: 'FR-4 gloss epoxy soldermask',
+  },
+  {
+    id: 'cobalt_blue_pcb',
+    label: 'Cobalt Lab Blue',
+    swatchClass: 'bg-[#1e3a8a]',
+    finishNote: 'Anodized lab prototype carrier',
+  },
+];
+
+export type WorkbenchMaterialId =
+  | 'anodized_tslot'
+  | 'brushed_steel'
+  | 'esd_bench_mat'
+  | 'oak_workshop';
+
+export interface WorkbenchMaterialOption {
+  id: WorkbenchMaterialId;
+  label: string;
+  swatchClass: string;
+  finishNote: string;
+}
+
+export const WORKBENCH_MATERIAL_OPTIONS: ReadonlyArray<WorkbenchMaterialOption> = [
+  {
+    id: 'anodized_tslot',
+    label: 'Anodized T-Slot',
+    swatchClass: 'bg-[#1b2029]',
+    finishNote: 'Dark extruded aluminum trainer bed',
+  },
+  {
+    id: 'brushed_steel',
+    label: 'Brushed Stainless',
+    swatchClass: 'bg-[#94a3b8]',
+    finishNote: 'Machined steel optical plate',
+  },
+  {
+    id: 'esd_bench_mat',
+    label: 'ESD Bench Mat',
+    swatchClass: 'bg-[#0f4c5c]',
+    finishNote: 'Anti-static rubberized lab mat',
+  },
+  {
+    id: 'oak_workshop',
+    label: 'Butcher-Block Oak',
+    swatchClass: 'bg-[#8b5e34]',
+    finishNote: 'Varnished hardwood workbench',
+  },
+];
+
+export type LeadFinishId = 'tinned_silver' | 'gold_plated' | 'bare_copper';
+
+export interface LeadFinishOption {
+  id: LeadFinishId;
+  label: string;
+  swatchClass: string;
+  finishNote: string;
+}
+
+export const LEAD_FINISH_OPTIONS: ReadonlyArray<LeadFinishOption> = [
+  {
+    id: 'tinned_silver',
+    label: 'Tinned Silver',
+    swatchClass: 'bg-[#cbd5e1]',
+    finishNote: 'Standard Sn/Ag solder-plated leads',
+  },
+  {
+    id: 'gold_plated',
+    label: 'ENIG Gold Pins',
+    swatchClass: 'bg-[#eab308]',
+    finishNote: '24k flash-gold low-resistance headers',
+  },
+  {
+    id: 'bare_copper',
+    label: 'Drawn Copper',
+    swatchClass: 'bg-[#c87543]',
+    finishNote: 'Uncoated high-conductivity copper',
+  },
+];
+
+export function applyBreadboardSurfaceMaterial(
+  slabMat: THREE.MeshStandardMaterial,
+  holeMat: THREE.MeshStandardMaterial,
+  railRedMat: THREE.MeshStandardMaterial,
+  railBlueMat: THREE.MeshStandardMaterial,
+  id: BreadboardMaterialId
+): void {
+  switch (id) {
+    case 'translucent_acrylic':
+      slabMat.color.setHex(0xdbeafe);
+      slabMat.roughness = 0.22;
+      slabMat.metalness = 0.08;
+      slabMat.transparent = true;
+      slabMat.opacity = 0.82;
+      holeMat.color.setHex(0x334155);
+      railRedMat.color.setHex(0xef4444);
+      railBlueMat.color.setHex(0x3b82f6);
+      break;
+    case 'matte_esd_black':
+      slabMat.color.setHex(0x1f2530);
+      slabMat.roughness = 0.72;
+      slabMat.metalness = 0.14;
+      slabMat.transparent = false;
+      slabMat.opacity = 1;
+      holeMat.color.setHex(0x0b0e14);
+      railRedMat.color.setHex(0xf87171);
+      railBlueMat.color.setHex(0x60a5fa);
+      break;
+    case 'fr4_green_pcb':
+      slabMat.color.setHex(0x14532d);
+      slabMat.roughness = 0.34;
+      slabMat.metalness = 0.12;
+      slabMat.transparent = false;
+      slabMat.opacity = 1;
+      holeMat.color.setHex(0xd4a64a);
+      railRedMat.color.setHex(0xfbbf24);
+      railBlueMat.color.setHex(0x94a3b8);
+      break;
+    case 'cobalt_blue_pcb':
+      slabMat.color.setHex(0x1e3a8a);
+      slabMat.roughness = 0.3;
+      slabMat.metalness = 0.18;
+      slabMat.transparent = false;
+      slabMat.opacity = 1;
+      holeMat.color.setHex(0xe2e8f0);
+      railRedMat.color.setHex(0xf87171);
+      railBlueMat.color.setHex(0x38bdf8);
+      break;
+    case 'classic_ivory':
+    default:
+      slabMat.color.setHex(0xf8fafc);
+      slabMat.roughness = 0.45;
+      slabMat.metalness = 0.05;
+      slabMat.transparent = false;
+      slabMat.opacity = 1;
+      holeMat.color.setHex(0x1e293b);
+      railRedMat.color.setHex(0xdc2626);
+      railBlueMat.color.setHex(0x1e60ad);
+      break;
+  }
+  slabMat.needsUpdate = true;
+  holeMat.needsUpdate = true;
+  railRedMat.needsUpdate = true;
+  railBlueMat.needsUpdate = true;
+}
+
+export function applyWorkbenchSurfaceMaterial(
+  workbenchTopMat: THREE.MeshStandardMaterial,
+  baseWorkbenchTex: THREE.CanvasTexture,
+  id: WorkbenchMaterialId
+): void {
+  workbenchTopMat.map = baseWorkbenchTex;
+  switch (id) {
+    case 'brushed_steel':
+      workbenchTopMat.color.setHex(0xd1dae6);
+      workbenchTopMat.metalness = 0.85;
+      workbenchTopMat.roughness = 0.28;
+      break;
+    case 'esd_bench_mat':
+      workbenchTopMat.color.setHex(0x4cb5ab);
+      workbenchTopMat.metalness = 0.08;
+      workbenchTopMat.roughness = 0.84;
+      break;
+    case 'oak_workshop':
+      workbenchTopMat.color.setHex(0xc88d55);
+      workbenchTopMat.metalness = 0.04;
+      workbenchTopMat.roughness = 0.62;
+      break;
+    case 'anodized_tslot':
+    default:
+      workbenchTopMat.color.setHex(0xffffff);
+      workbenchTopMat.metalness = 0.42;
+      workbenchTopMat.roughness = 0.64;
+      break;
+  }
+  workbenchTopMat.needsUpdate = true;
+}
+
+export function applyLeadFinishMaterial(
+  leadMat: THREE.MeshStandardMaterial,
+  id: LeadFinishId
+): void {
+  switch (id) {
+    case 'gold_plated':
+      leadMat.color.setHex(0xfacc15);
+      leadMat.metalness = 0.96;
+      leadMat.roughness = 0.14;
+      break;
+    case 'bare_copper':
+      leadMat.color.setHex(0xd97745);
+      leadMat.metalness = 0.92;
+      leadMat.roughness = 0.22;
+      break;
+    case 'tinned_silver':
+    default:
+      leadMat.color.setHex(0xdce3ec);
+      leadMat.metalness = 0.94;
+      leadMat.roughness = 0.18;
+      break;
+  }
+  leadMat.needsUpdate = true;
+}
+

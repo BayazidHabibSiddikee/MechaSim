@@ -6,9 +6,10 @@ import {
   exportPrjArchive,
   importPrjArchive,
   parseCtFile,
+  parsePlcFile,
   serializeCtFile,
+  serializePlcFile,
 } from '../core/filesystem/ctFormat';
-import { triggerBinaryDownload, triggerTextDownload } from '../utils/download';
 import {
   DEFAULT_FOLDER_IDS,
   addCadAssetNode,
@@ -17,18 +18,22 @@ import {
   createCircuitNode,
   createDefaultFluidSimProject,
   createFolderNode,
+  createPlcNode,
   deleteFsNode,
   duplicateFsNode,
   getAllCadModels,
   loadPersistedProject,
+  normalizePlcFileName,
   openPresetsInProject,
   recordRecentCircuit,
   renameFsNode,
   savePersistedProject,
+  savePlcNode,
   syncStarterPresetsIntoProject,
   updateCadAssetInProject,
 } from '../core/filesystem/projectStore';
 import { FluidSimProject, FsNode } from '../core/filesystem/types';
+import { PLCProgram } from '../plc/types';
 import { PNEUMATIC_CONTROL_PRESET_IDS } from '../presets/circuits';
 
 const PNEU_LABS_AUTO_OPEN_KEY = 'fluidsim_opened_pneu_control_labs_v2';
@@ -39,14 +44,10 @@ import {
   createDefaultEnabledAddons,
   resolveFileSupportStatus,
 } from '../core/workspace/workspaceSettings';
-import { importKiCadPcb, importKiCadSchematic } from '../core/ecad/kicadBridge';
-import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
-import { importEdifToCircuit } from '../core/ecad/edifExporter';
-import type { PcbLayoutResult } from '../engine/ultiboardPcbEngine';
 
 export interface UseProjectFilesystemOptions {
   onOpenCircuit: (data: CircuitData, mode: SimMode, nodeId: string) => void;
-  onOpenKiCadPcb?: (pcbLayout: PcbLayoutResult, boardTitle: string) => void;
+  onOpenPlc?: (program: PLCProgram, nodeId: string) => void;
   onStatus: (msg: string) => void;
   fileSettings?: Partial<FileSettings>;
   enabledAddons?: Record<FileSystemAddonId, boolean>;
@@ -54,7 +55,7 @@ export interface UseProjectFilesystemOptions {
 
 export function useProjectFilesystem({
   onOpenCircuit,
-  onOpenKiCadPcb,
+  onOpenPlc,
   onStatus,
   fileSettings,
   enabledAddons,
@@ -63,6 +64,7 @@ export function useProjectFilesystem({
   const [hydrated, setHydrated] = useState(false);
   const [isAutoSaving, setIsAutoSaving] = useState(false);
   const [dirtyTabIds, setDirtyTabIds] = useState<Set<string>>(() => new Set());
+  const [dirtyPlcTabIds, setDirtyPlcTabIds] = useState<Set<string>>(() => new Set());
   const [selectedCadId, setSelectedCadId] = useState<string | null>(null);
 
   const projectRef = useRef(project);
@@ -72,8 +74,8 @@ export function useProjectFilesystem({
   const autoSaveHideTimerRef = useRef<number | null>(null);
   const autoSaveTokenRef = useRef(0);
 
-  const callbacksRef = useRef({ onOpenCircuit, onOpenKiCadPcb, onStatus });
-  callbacksRef.current = { onOpenCircuit, onOpenKiCadPcb, onStatus };
+  const callbacksRef = useRef({ onOpenCircuit, onOpenPlc, onStatus });
+  callbacksRef.current = { onOpenCircuit, onOpenPlc, onStatus };
 
   const activeAddons = enabledAddons ?? createDefaultEnabledAddons();
   const storageBackend = fileSettings?.storageBackend ?? 'indexeddb';
@@ -128,6 +130,12 @@ export function useProjectFilesystem({
               'Opened all 8 Pneumatic Control labs including Preset Counter, Pulse Oscillator & Off-Delay TOF'
             );
           }
+        }
+        const activePlcNode = nextProject.activePlcTabId
+          ? nextProject.nodes[nextProject.activePlcTabId]
+          : Object.values(nextProject.nodes).find((n) => n.kind === 'plc');
+        if (activePlcNode?.kind === 'plc' && activePlcNode.plcProgram) {
+          callbacksRef.current.onOpenPlc?.(activePlcNode.plcProgram, activePlcNode.id);
         }
       } else {
         try {
@@ -339,6 +347,189 @@ export function useProjectFilesystem({
     [defaultCircuitFormat]
   );
 
+  const openPlcTab = useCallback((nodeId: string) => {
+    const node = projectRef.current.nodes[nodeId];
+    if (!node || node.kind !== 'plc' || !node.plcProgram) return;
+
+    setProject((prev) => {
+      const existingTabs = prev.openPlcTabIds ?? [];
+      return {
+        ...prev,
+        openPlcTabIds: existingTabs.includes(nodeId) ? existingTabs : [...existingTabs, nodeId],
+        activePlcTabId: nodeId,
+      };
+    });
+
+    callbacksRef.current.onOpenPlc?.(node.plcProgram, nodeId);
+    callbacksRef.current.onStatus(
+      node.plcSaved ? `Opened PLC program ${node.name}` : `Opened ${node.name} (Blank PLC document)`
+    );
+  }, []);
+
+  const closePlcTab = useCallback((nodeId: string) => {
+    const prev = projectRef.current;
+    const prevTabs = prev.openPlcTabIds ?? [];
+    const nextTabs = prevTabs.filter((id) => id !== nodeId);
+    const nextActiveId =
+      prev.activePlcTabId === nodeId ? (nextTabs[nextTabs.length - 1] ?? null) : prev.activePlcTabId;
+    const nextActive = nextActiveId && nextActiveId !== prev.activePlcTabId ? prev.nodes[nextActiveId] : undefined;
+
+    setProject((current) => {
+      const curTabs = (current.openPlcTabIds ?? []).filter((id) => id !== nodeId);
+      const curActiveId =
+        current.activePlcTabId === nodeId
+          ? (curTabs[curTabs.length - 1] ?? null)
+          : current.activePlcTabId;
+      return {
+        ...current,
+        openPlcTabIds: curTabs,
+        activePlcTabId: curActiveId,
+      };
+    });
+
+    setDirtyPlcTabIds((d) => {
+      if (!d.has(nodeId)) return d;
+      const next = new Set(d);
+      next.delete(nodeId);
+      return next;
+    });
+
+    if (nextActive?.kind === 'plc' && nextActive.plcProgram) {
+      callbacksRef.current.onOpenPlc?.(nextActive.plcProgram, nextActive.id);
+    }
+  }, []);
+
+  const syncActivePlc = useCallback((program: PLCProgram, markDirty = true) => {
+    const activeId = projectRef.current.activePlcTabId;
+    if (!activeId) return;
+    const existing = projectRef.current.nodes[activeId];
+    if (!existing || existing.kind !== 'plc') return;
+
+    const cloned: PLCProgram = JSON.parse(JSON.stringify(program)) as PLCProgram;
+    setProject((prev) => {
+      const cur = prev.nodes[activeId];
+      if (!cur || cur.kind !== 'plc') return prev;
+      return {
+        ...prev,
+        updatedAt: new Date().toISOString(),
+        nodes: {
+          ...prev.nodes,
+          [activeId]: {
+            ...cur,
+            updatedAt: new Date().toISOString(),
+            sizeBytes: JSON.stringify(cloned).length,
+            plcProgram: cloned,
+          },
+        },
+      };
+    });
+
+    if (markDirty) {
+      setDirtyPlcTabIds((prev) => {
+        if (prev.has(activeId)) return prev;
+        const next = new Set(prev);
+        next.add(activeId);
+        return next;
+      });
+    }
+  }, []);
+
+  const createNewPlcFile = useCallback(
+    (
+      fileName = 'Blank PLC',
+      program?: PLCProgram,
+      parentId: string | null = DEFAULT_FOLDER_IDS.plc,
+      options?: { plcSaved?: boolean }
+    ) => {
+      const res = createPlcNode(projectRef.current, fileName, program, parentId, {
+        plcSaved: options?.plcSaved ?? false,
+      });
+      setProject(res.project);
+      projectRef.current = res.project;
+      const created = res.project.nodes[res.nodeId];
+      if (created?.plcProgram) {
+        callbacksRef.current.onOpenPlc?.(created.plcProgram, res.nodeId);
+      }
+      callbacksRef.current.onStatus(
+        created?.plcSaved
+          ? `Created PLC program ${created.name}`
+          : `New blank PLC document: ${created?.name ?? 'Blank PLC'}`
+      );
+      return res.nodeId;
+    },
+    []
+  );
+
+  const saveActivePlc = useCallback(
+    (savedName?: string, programOverride?: PLCProgram) => {
+      const curProject = projectRef.current;
+      const activeId = curProject.activePlcTabId;
+      if (!activeId) {
+        const nameToUse = normalizePlcFileName(savedName?.trim() || 'plc_program.plc');
+        const createdId = createNewPlcFile(nameToUse, programOverride, DEFAULT_FOLDER_IDS.plc, {
+          plcSaved: true,
+        });
+        return createdId;
+      }
+      const existing = curProject.nodes[activeId];
+      if (!existing || existing.kind !== 'plc') return null;
+
+      const progToSave = programOverride ?? existing.plcProgram;
+      if (!progToSave) return null;
+
+      const resolvedName = savedName?.trim()
+        ? normalizePlcFileName(savedName)
+        : existing.plcSaved
+          ? existing.name
+          : normalizePlcFileName(
+              existing.name === 'Blank PLC' ? `${progToSave.name || 'plc_program'}.plc` : existing.name
+            );
+
+      const nextProject = savePlcNode(curProject, activeId, progToSave, resolvedName);
+      setProject(nextProject);
+      projectRef.current = nextProject;
+      void savePersistedProject(nextProject);
+      setDirtyPlcTabIds((prev) => {
+        if (!prev.has(activeId)) return prev;
+        const next = new Set(prev);
+        next.delete(activeId);
+        return next;
+      });
+      const savedNode = nextProject.nodes[activeId];
+      if (savedNode?.plcProgram) {
+        callbacksRef.current.onOpenPlc?.(savedNode.plcProgram, activeId);
+      }
+      callbacksRef.current.onStatus(`Saved PLC design as ${savedNode?.name ?? resolvedName}`);
+      return activeId;
+    },
+    [createNewPlcFile]
+  );
+
+  const downloadActivePlcFile = useCallback((program: PLCProgram) => {
+    const activeId = projectRef.current.activePlcTabId;
+    const activeNode = activeId ? projectRef.current.nodes[activeId] : undefined;
+    const rawName =
+      activeNode?.kind === 'plc' && activeNode.plcSaved
+        ? activeNode.name
+        : normalizePlcFileName(program.name || 'plc_program');
+    const plcText = serializePlcFile(program);
+    const blob = new Blob([plcText], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = rawName;
+    a.click();
+    URL.revokeObjectURL(url);
+    if (activeId) {
+      setDirtyPlcTabIds((prev) => {
+        const next = new Set(prev);
+        next.delete(activeId);
+        return next;
+      });
+    }
+    callbacksRef.current.onStatus(`Exported PLC program ${rawName}`);
+  }, []);
+
   const createNewFolder = useCallback((name: string, parentId: string | null = null) => {
     const res = createFolderNode(projectRef.current, name, parentId);
     setProject(res.project);
@@ -353,12 +544,14 @@ export function useProjectFilesystem({
 
   const deleteNode = useCallback(
     (nodeId: string) => {
-      const target = projectRef.current.nodes[nodeId];
+      const prevProj = projectRef.current;
+      const target = prevProj.nodes[nodeId];
       if (!target) return;
-      const next = deleteFsNode(projectRef.current, nodeId);
+      const next = deleteFsNode(prevProj, nodeId);
       setProject(next);
+      projectRef.current = next;
       if (selectedCadId === nodeId) setSelectedCadId(null);
-      if (next.activeTabId && next.activeTabId !== projectRef.current.activeTabId) {
+      if (next.activeTabId && next.activeTabId !== prevProj.activeTabId) {
         const active = next.nodes[next.activeTabId];
         if (active?.kind === 'circuit' && active.circuitData) {
           callbacksRef.current.onOpenCircuit(
@@ -366,6 +559,12 @@ export function useProjectFilesystem({
             active.simMode ?? active.circuitData.mode ?? 'hydraulic',
             active.id
           );
+        }
+      }
+      if (next.activePlcTabId && next.activePlcTabId !== prevProj.activePlcTabId) {
+        const activePlc = next.nodes[next.activePlcTabId];
+        if (activePlc?.kind === 'plc' && activePlc.plcProgram) {
+          callbacksRef.current.onOpenPlc?.(activePlc.plcProgram, activePlc.id);
         }
       }
       callbacksRef.current.onStatus(`Deleted ${target.name}`);
@@ -410,6 +609,28 @@ export function useProjectFilesystem({
     callbacksRef.current.onStatus(`Saved ${fileName} to Exports & Data/`);
   }, []);
 
+  const saveSnippetToProject = useCallback(
+    (snippetCircuit: CircuitData, fileName: string, targetFolderId?: string | null) => {
+      const prev = projectRef.current;
+      const res = createCircuitNode(
+        prev,
+        fileName,
+        snippetCircuit,
+        targetFolderId ?? DEFAULT_FOLDER_IDS.circuits
+      );
+      const nextProject: FluidSimProject = {
+        ...res.project,
+        openTabIds: prev.openTabIds,
+        activeTabId: prev.activeTabId,
+      };
+      setProject(nextProject);
+      projectRef.current = nextProject;
+      callbacksRef.current.onStatus(`Saved snippet ${fileName} to Project Files`);
+      return res.nodeId;
+    },
+    []
+  );
+
   /** Exports the active circuit file to disk using File Settings default format. */
   const downloadActiveCtFile = useCallback(
     (circuit: CircuitData) => {
@@ -423,7 +644,13 @@ export function useProjectFilesystem({
         ? rawName
         : `${rawName}${ext}`;
       const ctText = serializeCtFile(circuit);
-      triggerTextDownload(ctText, downloadName, 'application/octet-stream');
+      const blob = new Blob([ctText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = downloadName;
+      a.click();
+      URL.revokeObjectURL(url);
       if (projectRef.current.activeTabId) {
         setDirtyTabIds((prev) => {
           const next = new Set(prev);
@@ -431,39 +658,7 @@ export function useProjectFilesystem({
           return next;
         });
       }
-      callbacksRef.current.onStatus(`Downloaded circuit file ${downloadName}`);
-    },
-    [defaultCircuitFormat]
-  );
-
-  /** Downloads a specific circuit node (.ct / .json / .fct) from the Project Explorer. */
-  const downloadCircuitNode = useCallback(
-    (nodeId: string, activeOverride?: CircuitData): boolean => {
-      const node = projectRef.current.nodes[nodeId];
-      if (!node || node.kind !== 'circuit') return false;
-      const circuit =
-        nodeId === projectRef.current.activeTabId && activeOverride
-          ? activeOverride
-          : node.circuitData;
-      if (!circuit) return false;
-      const ext = defaultCircuitFormat;
-      const downloadName = /\.(ct|json|fct)$/i.test(node.name) ? node.name : `${node.name}${ext}`;
-      const ok = triggerTextDownload(
-        serializeCtFile(circuit),
-        downloadName,
-        'application/octet-stream'
-      );
-      if (ok) {
-        if (nodeId === projectRef.current.activeTabId) {
-          setDirtyTabIds((prev) => {
-            const next = new Set(prev);
-            next.delete(nodeId);
-            return next;
-          });
-        }
-        callbacksRef.current.onStatus(`Downloaded circuit file ${downloadName}`);
-      }
-      return ok;
+      callbacksRef.current.onStatus(`Saved FluidSIM circuit ${downloadName}`);
     },
     [defaultCircuitFormat]
   );
@@ -530,15 +725,22 @@ export function useProjectFilesystem({
     [activeAddons.disk_fs_bridge, defaultCircuitFormat, downloadActiveCtFile]
   );
 
-  /** Exports the entire MechaSim project workspace as a real .prj ZIP archive. */
+  /** Exports the entire FluidSIM project workspace as a real .prj ZIP archive. */
   const downloadProjectPrj = useCallback(() => {
     const bytes = exportPrjArchive(projectRef.current);
-    const prjFilename = projectRef.current.fileName.endsWith('.prj')
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy.buffer], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = projectRef.current.fileName.endsWith('.prj')
       ? projectRef.current.fileName
       : `${projectRef.current.name}.prj`;
-    triggerBinaryDownload(bytes, prjFilename, 'application/octet-stream');
+    a.click();
+    URL.revokeObjectURL(url);
     setDirtyTabIds(new Set());
-    callbacksRef.current.onStatus(`Exported MechaSim project archive ${prjFilename}`);
+    callbacksRef.current.onStatus(`Exported FluidSIM project archive ${a.download}`);
   }, []);
 
   /** Imports one or more files from disk (.ct, .json, .prj, or any add-on-permitted CAD/telemetry file). */
@@ -582,6 +784,24 @@ export function useProjectFilesystem({
               );
             }
             callbacksRef.current.onStatus(`Opened FluidSIM project ${loadedProject.fileName}`);
+          } else if (lower.endsWith('.plc')) {
+            const text = await file.text();
+            const parsedPlc = parsePlcFile(text, file.name);
+            if (!parsedPlc.ok) {
+              callbacksRef.current.onStatus(`Failed to import ${file.name}: ${parsedPlc.error}`);
+              continue;
+            }
+            const res = createPlcNode(
+              projectRef.current,
+              file.name,
+              parsedPlc.program,
+              targetFolderId ?? DEFAULT_FOLDER_IDS.plc,
+              { plcSaved: true }
+            );
+            setProject(res.project);
+            projectRef.current = res.project;
+            callbacksRef.current.onOpenPlc?.(parsedPlc.program, res.nodeId);
+            callbacksRef.current.onStatus(`Imported PLC program ${file.name}`);
           } else if (lower.endsWith('.ct') || lower.endsWith('.json') || lower.endsWith('.fct')) {
             const text = await file.text();
             const parsed = parseCtFile(text, file.name, {
@@ -625,52 +845,6 @@ export function useProjectFilesystem({
             callbacksRef.current.onStatus(
               `Imported CAD ${file.name} (${adjustedModel.metadata.software})`
             );
-          } else if (lower.endsWith('.kicad_pcb')) {
-            const text = await file.text();
-            const fallbackTitle = file.name.replace(/\.[^.]+$/, '') || 'Imported KiCad PCB';
-            const impPcb = importKiCadPcb(text, fallbackTitle);
-            callbacksRef.current.onOpenKiCadPcb?.(impPcb.layout, impPcb.boardTitle);
-            callbacksRef.current.onStatus(
-              `Opened KiCad PCB "${impPcb.boardTitle}" (${impPcb.footprintCount} footprints, ${impPcb.traceCount} traces)`
-            );
-          } else if (
-            lower.endsWith('.kicad_sch') ||
-            lower.endsWith('.edf') ||
-            lower.endsWith('.edif') ||
-            lower.endsWith('.cir') ||
-            lower.endsWith('.sp') ||
-            lower.endsWith('.net') ||
-            lower.endsWith('.spice')
-          ) {
-            const text = await file.text();
-            const baseTitle = file.name.replace(/\.[^.]+$/, '') || 'Imported ECAD';
-            const imported = lower.endsWith('.kicad_sch')
-              ? importKiCadSchematic(text)
-              : lower.endsWith('.edf') || lower.endsWith('.edif')
-                ? importEdifToCircuit(text)
-                : importSpiceNetlistToCircuit(text, baseTitle);
-            const circuit: CircuitData = {
-              ...imported.circuit,
-              name: imported.circuit.name || baseTitle,
-              mode: imported.circuit.mode ?? 'electrical',
-            };
-            const res = createCircuitNode(
-              projectRef.current,
-              file.name,
-              circuit,
-              targetFolderId ?? DEFAULT_FOLDER_IDS.circuits
-            );
-            setProject(res.project);
-            projectRef.current = res.project;
-            importedCircuitIds.push(res.nodeId);
-            callbacksRef.current.onOpenCircuit(
-              circuit,
-              circuit.mode ?? 'electrical',
-              res.nodeId
-            );
-            callbacksRef.current.onStatus(
-              `Imported ${file.name} (${imported.componentCount} parts, ${imported.connectionCount} wires)`
-            );
           } else if (lower.endsWith('.csv') || lower.endsWith('.txt') || lower.endsWith('.svg')) {
             const text = await file.text();
             const res = addTelemetryNode(
@@ -696,6 +870,11 @@ export function useProjectFilesystem({
   );
 
   const replaceProject = useCallback((nextProject: FluidSimProject, statusNote?: string) => {
+    setProject(nextProject);
+    projectRef.current = nextProject;
+    setSelectedCadId(null);
+    setDirtyTabIds(new Set());
+    setDirtyPlcTabIds(new Set());
     const active = nextProject.activeTabId
       ? nextProject.nodes[nextProject.activeTabId]
       : Object.values(nextProject.nodes).find((n) => n.kind === 'circuit');
@@ -713,6 +892,12 @@ export function useProjectFilesystem({
         active.simMode ?? active.circuitData.mode ?? 'hydraulic',
         active.id
       );
+    }
+    const activePlc = nextProject.activePlcTabId
+      ? nextProject.nodes[nextProject.activePlcTabId]
+      : Object.values(nextProject.nodes).find((n) => n.kind === 'plc');
+    if (activePlc?.kind === 'plc' && activePlc.plcProgram) {
+      callbacksRef.current.onOpenPlc?.(activePlc.plcProgram, activePlc.id);
     }
     if (statusNote) {
       callbacksRef.current.onStatus(statusNote);
@@ -744,6 +929,7 @@ export function useProjectFilesystem({
     project,
     cadModels,
     dirtyTabIds,
+    dirtyPlcTabIds,
     isAutoSaving,
     selectedCadId,
     setSelectedCadId,
@@ -752,6 +938,12 @@ export function useProjectFilesystem({
     closeCircuitTab,
     syncActiveCircuit,
     createNewCircuitFile,
+    openPlcTab,
+    closePlcTab,
+    syncActivePlc,
+    createNewPlcFile,
+    saveActivePlc,
+    downloadActivePlcFile,
     createNewFolder,
     renameNode,
     deleteNode,
@@ -760,7 +952,6 @@ export function useProjectFilesystem({
     updateCadModel,
     saveTelemetryCsv,
     downloadActiveCtFile,
-    downloadCircuitNode,
     saveActiveToDiskHandle,
     downloadProjectPrj,
     importFilesFromDisk,

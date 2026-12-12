@@ -9,6 +9,14 @@ import {
 } from '../engine/plcEngine';
 import { MCU_BOARD_SPECS } from '../engine/mcuEngine';
 import { routeOrthogonalWireAvoidObstacles } from '../utils/wireRouter';
+import {
+  EXPANDED_HYDRAULIC_IDS,
+  EXPANDED_HYDRAULIC_SYMBOLS,
+  EXPANDED_MODERN_SMD_SYMBOLS,
+  EXPANDED_PNEUMATIC_IDS,
+  EXPANDED_PNEUMATIC_SYMBOLS,
+  EXPANDED_SMD_IDS,
+} from './expandedCatalog';
 
 export interface SymbolElectricalMeta {
   spec: string;
@@ -1562,8 +1570,8 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'capacitor',
-    name: 'Electrolytic Filter Capacitor',
-    shortName: 'Capacitor',
+    name: 'Non-Polarized Film Capacitor',
+    shortName: 'Film Cap',
     domain: 'electrical',
     category: 'Passives',
     ports: [
@@ -1572,7 +1580,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     ],
     defaults: { capacitance_uf: 1000, rated_v: 50, esr_ohm: 0.2, frequency: 0, efficiency: 98 },
     defaultSize: [80, 52],
-    meta: { spec: 'Xc = 1/(2πfC) · I = C·dV/dt', wiring: '+ Anode -> - Return', sensing: 'DC Storage & AC Reactance' },
+    meta: { spec: 'Xc = 1/(2πfC) · Non-Polarized AC/DC', wiring: 'Terminal 1 <-> Terminal 2', sensing: 'LC Filter & AC Reactance' },
   },
   {
     id: 'inductor',
@@ -1818,6 +1826,34 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaultSize: [108, 72],
     meta: { spec: '3–32V DC Control · 24–480V AC Load', wiring: 'IN+/IN- DC Gate · L1/T1 AC Switch', sensing: 'Opto-TRIAC · Zero-Cross' },
   },
+  {
+    id: 'lighting_controller',
+    name: 'LightingController (On/Off & Dimmer Control)',
+    shortName: 'LightingController',
+    domain: 'electrical',
+    category: 'Automation L5',
+    ports: [
+      { side: 'left', label: 'VCC', offset: 0.22 },
+      { side: 'left', label: 'GND', offset: 0.50 },
+      { side: 'left', label: 'CTRL', offset: 0.78 },
+      { side: 'right', label: 'COM', offset: 0.30 },
+      { side: 'right', label: 'OUT', offset: 0.70 },
+    ],
+    defaults: {
+      actuated: false,
+      brightness_pct: 100,
+      supply_v: 24,
+      r_on: 0.15,
+      auto_power: true,
+      reset_on_stop: true,
+    },
+    defaultSize: [112, 76],
+    meta: {
+      spec: 'Switched & Dimmed Lighting Controller · Master Reset on Stop',
+      wiring: 'VCC/GND + CTRL (opt) · COM -> OUT (Lighting Loads)',
+      sensing: 'Toggle ON/OFF · Auto-Off on Sim Stop',
+    },
+  },
   // Proteus Interactive Logic, Semiconductors, Actuators & Displays
   {
     id: 'logic_state',
@@ -1996,7 +2032,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       { side: 'bottom', label: 'D6', offset: 0.86 },
       { side: 'bottom', label: 'D7', offset: 0.94 },
     ],
-    defaults: { line1: 'MechaSim', line2: 'Ready 5.0V', backlight_color: 'green', auto_power: true },
+    defaults: { line1: 'RoboSim', line2: 'Ready 5.0V', backlight_color: 'green', auto_power: true },
     defaultSize: [176, 96],
     meta: {
       spec: 'HD44780 4-Bit Bus · 16×2 Backlit',
@@ -2156,7 +2192,7 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'plc_16i16o',
-    name: 'Industrial PLC (16 DI / 16 DO · Dual-Byte)',
+    name: 'Industrial PLC (16 DI / 16 DO)',
     shortName: 'PLC 16I/16O',
     domain: 'digital',
     category: 'Controllers',
@@ -2166,16 +2202,21 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       ...PLC_16_INPUT_PORTS.map((lbl, idx) => ({
         side: 'top' as PortSide,
         label: lbl,
-        offset: Number((0.05 + idx * (0.9 / 15)).toFixed(4)),
+        offset: 0.06 + idx * (0.88 / 15),
       })),
       ...PLC_16_OUTPUT_PORTS.map((lbl, idx) => ({
         side: 'bottom' as PortSide,
         label: lbl,
-        offset: Number((0.05 + idx * (0.9 / 15)).toFixed(4)),
+        offset: 0.06 + idx * (0.88 / 15),
       })),
     ],
     defaults: { program: MTE3205_PLC_PROGRAM, auto_power: true },
-    defaultSize: [520, 110],
+    defaultSize: [440, 112],
+    meta: {
+      spec: '16 DI (I0.0–I1.7) · 16 DO (Q0.0–Q1.7) · SET/RESET/TON/CTU',
+      wiring: 'Top: 24V DI · Bottom: 24V DO · Left: 24V/0V',
+      sensing: 'IEC 61131-3 Multi-Cylinder PLC',
+    },
   },
   {
     id: 'esp32_devkit',
@@ -3441,6 +3482,62 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
     defaultSize: [82, 70],
     meta: { spec: '8Ω · 2W Dynamic Transducer', wiring: '+ / - Audio / PWM Drive', sensing: 'Tone / Alarm Sounder' },
   },
+  {
+    id: 'microphone_input',
+    name: 'MicrophoneInput (Live PCM / MCU Audio Bus)',
+    shortName: 'MicrophoneInput',
+    domain: 'electrical',
+    category: 'Audio & Media',
+    ports: [
+      { side: 'left', label: 'VCC', offset: 0.25 },
+      { side: 'left', label: 'GND', offset: 0.75 },
+      { side: 'right', label: 'OUT', offset: 0.32 },
+      { side: 'right', label: 'BUS', offset: 0.68 },
+    ],
+    defaults: {
+      sample_rate_hz: 16000,
+      gain_db: 0,
+      bias_v: 2.5,
+      sound_db: 40,
+      mic_live: false,
+      auto_power: true,
+      bus_channel: 'MIC_IN_0',
+    },
+    defaultSize: [104, 74],
+    meta: {
+      spec: '16–48 kHz Live PC Mic -> C++ Audio Bus',
+      wiring: 'VCC/GND · OUT (Analog ADC) · BUS (MCU PCM)',
+      sensing: 'Real Hardware Mic Stream -> MCU',
+    },
+  },
+  {
+    id: 'speaker_output',
+    name: 'SpeakerOutput (Live PCM / MP3 / MCU Audio Bus)',
+    shortName: 'SpeakerOutput',
+    domain: 'electrical',
+    category: 'Audio & Media',
+    ports: [
+      { side: 'left', label: 'IN+', offset: 0.24 },
+      { side: 'left', label: 'IN-', offset: 0.54 },
+      { side: 'left', label: 'BUS', offset: 0.84 },
+    ],
+    defaults: {
+      resistance: 8,
+      rated_w: 3,
+      sample_rate_hz: 16000,
+      volume_pct: 85,
+      tone_hz: 440,
+      waveform: 'triangle',
+      sound_pattern: 'steady',
+      bus_channel: 'SPK_OUT_0',
+    },
+    defaultSize: [100, 78],
+    meta: {
+      spec: '8Ω 3W · C++ Audio Bus / Live Mic / MP3',
+      wiring: 'IN+ / IN- (Audio) · BUS (MCU PCM Stream)',
+      sensing: 'Web Audio PCM & MP3 Output Stage',
+    },
+  },
 
   // ==================== EXPANDED DIGITAL LOGIC ICs (8) ====================
   {
@@ -3712,22 +3809,20 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
   },
   {
     id: 'text_label',
-    name: 'Text Box / Canvas Label',
-    shortName: 'Text Box',
+    name: 'Free-Text Canvas Label',
+    shortName: 'Text Label',
     domain: 'all',
     category: 'Annotations',
     ports: [],
     defaults: {
-      text: 'Text Box',
+      text: 'Circuit Section Title',
       font_size: 14,
       text_color: '#E2E8F0',
-      bg_style: 'dark',
-      text_align: 'left',
     },
-    defaultSize: [160, 44],
+    defaultSize: [150, 40],
     meta: {
-      spec: 'Free-Text Box & Section Heading',
-      wiring: 'Free-position editable text box',
+      spec: 'Free-Text Heading',
+      wiring: 'Free-position text heading',
       sensing: 'Documentation',
     },
   },
@@ -4377,6 +4472,9 @@ export const SYMBOL_LIST: SymbolDefinition[] = [
       sensing: 'Sequential Logic',
     },
   },
+  ...EXPANDED_HYDRAULIC_SYMBOLS,
+  ...EXPANDED_PNEUMATIC_SYMBOLS,
+  ...EXPANDED_MODERN_SMD_SYMBOLS,
 ];
 
 export const SYMBOL_MAP: Record<string, SymbolDefinition> = Object.fromEntries(
@@ -4825,6 +4923,7 @@ export const AUTOMATION_MODULE_TYPES = new Set([
   'vfd_drive',
   'buck_converter',
   'ssr_module',
+  'lighting_controller',
   'relay_module',
 ]);
 
@@ -4866,6 +4965,8 @@ export const ELECTRICAL_TYPES = new Set([
   'rgb_led',
   'buzzer',
   'speaker_8ohm',
+  'microphone_input',
+  'speaker_output',
   'solenoid',
   'relay',
   'relay_module',
@@ -4900,6 +5001,7 @@ export const ELECTRICAL_TYPES = new Set([
   ...CONTROLLED_SOURCE_TYPES,
   'crystal_osc',
   'ssr_module',
+  'lighting_controller',
   'logic_state',
   'logic_probe',
   'clock_generator',
@@ -4985,6 +5087,7 @@ export const DIGITAL_TYPES = new Set([
   'plc_8i8o',
   'plc_16i16o',
   ...MCU_TYPES,
+  ...EXPANDED_SMD_IDS,
 ]);
 
 export const PNEUMATIC_ONLY_TYPES = new Set([
@@ -5018,6 +5121,7 @@ export const PNEUMATIC_ONLY_TYPES = new Set([
   'pneu_pressure_regulator',
   'pneu_manifold',
   'pneu_indicator',
+  ...EXPANDED_PNEUMATIC_IDS,
 ]);
 
 export const HYDRAULIC_ONLY_TYPES = new Set([
@@ -5045,6 +5149,7 @@ export const HYDRAULIC_ONLY_TYPES = new Set([
   'hyd_temp_gauge',
   'hyd_timer',
   'hyd_counter',
+  ...EXPANDED_HYDRAULIC_IDS,
 ]);
 
 export const SHARED_PNEUMATIC_FLUID_TYPES = new Set([
@@ -5075,7 +5180,7 @@ export const SHARED_PNEUMATIC_FLUID_TYPES = new Set([
  * - `'digital'`: shows Logic gates, Timers, SR Latch, PLCs, and Microcontrollers.
  */
 export function matchesSymbolDomain(sym: SymbolDefinition, activeDomain: DomainMode): boolean {
-  if (activeDomain === 'all' || sym.domain === 'all') return true;
+  if (activeDomain === 'all') return true;
   if (activeDomain === 'electrical') {
     return sym.domain === 'electrical' || sym.domain === 'digital';
   }
@@ -5132,6 +5237,7 @@ export function isActuatable(type: string): boolean {
     INTERACTIVE_SWITCH_TYPES.has(type) ||
     INDUSTRIAL_SENSOR_TYPES.has(type) ||
     type === 'ssr_module' ||
+    type === 'lighting_controller' ||
     type === 'circuit_breaker' ||
     type === 'ac_source' ||
     type === 'three_phase_source' ||
@@ -5142,16 +5248,6 @@ export function isActuatable(type: string): boolean {
     type === 'logic_state' ||
     type === 'clock_generator'
   );
-}
-
-const PORT_SIDE_ORDER: readonly PortSide[] = ['top', 'right', 'bottom', 'left'];
-
-/** Rotates a local port side clockwise by a component's rotation angle (0/90/180/270 deg). */
-export function getWorldPortSide(side: PortSide, rotationDeg = 0): PortSide {
-  const baseIdx = PORT_SIDE_ORDER.indexOf(side);
-  if (baseIdx < 0) return side;
-  const steps = ((Math.round((rotationDeg || 0) / 90) % 4) + 4) % 4;
-  return PORT_SIDE_ORDER[(baseIdx + steps) % 4];
 }
 
 /**
@@ -5168,8 +5264,7 @@ export function getComponentPorts(comp: CircuitComponent): WorldPort[] {
   const { x, y, width: w, height: h } = comp;
   const cx = x + w / 2;
   const cy = y + h / 2;
-  const rotDeg = comp.rotation || 0;
-  const rad = (rotDeg * Math.PI) / 180;
+  const rad = ((comp.rotation || 0) * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
 
@@ -5201,11 +5296,10 @@ export function getComponentPorts(comp: CircuitComponent): WorldPort[] {
     const dy = ly - cy;
     const wx = cx + dx * cos - dy * sin;
     const wy = cy + dx * sin + dy * cos;
-    const worldSide = getWorldPortSide(pd.side, rotDeg);
 
     return {
       compId: comp.id,
-      side: worldSide,
+      side: pd.side,
       label: pd.label,
       key: `${pd.side}:${pd.label}`,
       pos: { x: Math.round(wx * 100) / 100, y: Math.round(wy * 100) / 100 },
@@ -5223,6 +5317,27 @@ export function findPortOnComponent(comp: CircuitComponent, portRef: string): Wo
   if (!ports.length) return null;
   const byLabel = ports.find((p) => p.label === portRef);
   if (byLabel) return byLabel;
+  if (comp.type === 'vfd_drive') {
+    const aliasMap: Record<string, string> = {
+      '+Vdc': 'L1',
+      '-Vdc': 'N',
+      'DC+': 'L1',
+      'DC-': 'N',
+      EN: 'IN',
+    };
+    const mapped = aliasMap[portRef];
+    if (mapped) {
+      const hit = ports.find((p) => p.label === mapped);
+      if (hit) return hit;
+    }
+  } else if (comp.type === 'capacitor') {
+    const aliasMap: Record<string, string> = { '1': '+', '2': '-' };
+    const mapped = aliasMap[portRef];
+    if (mapped) {
+      const hit = ports.find((p) => p.label === mapped);
+      if (hit) return hit;
+    }
+  }
   const byKey = ports.find((p) => p.key === portRef);
   if (byKey) return byKey;
   const bySide = ports.filter((p) => p.side === portRef);

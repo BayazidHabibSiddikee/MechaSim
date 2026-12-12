@@ -111,6 +111,7 @@ export interface PowerElectronicsModalProps {
   onApplyPvOverrides?: (patch: PvCircuitApplyPatch) => void;
   onStatus?: (msg: string) => void;
   defaultShowHarmonicMarkers?: boolean;
+  defaultShowPeakMarkers?: boolean;
   defaultHighlightMultiplesMode?: HarmonicMultipleHighlightMode;
   defaultCustomMultiplesSpec?: string;
   defaultAveragingMode?: FftSignalAveragingMode;
@@ -225,15 +226,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   onApplyPvOverrides,
   onStatus,
   defaultShowHarmonicMarkers = false,
-  defaultHighlightMultiplesMode = 'odd',
+  defaultShowPeakMarkers = false,
+  defaultHighlightMultiplesMode = 'off',
   defaultCustomMultiplesSpec = '3, 5, 7, 9, 11',
   defaultAveragingMode = 'off',
   defaultAveragingCount = 8,
-  defaultShowFftHarmonicCursors = true,
+  defaultShowFftHarmonicCursors = false,
   defaultFftCursor1Order = 1,
   defaultFftCursor2Order = 3,
   defaultFftCursorSnapFilter = 'all',
-  defaultShowPeakHold = true,
+  defaultShowPeakHold = false,
   defaultChartView = 'spectrum',
   defaultSpectrogramMode = 'heatmap',
   embedded = false,
@@ -275,10 +277,12 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
     windowFunction: 'rectangular',
     averagingMode: defaultAveragingMode,
     averagingCount: clampSignalAveragingCount(defaultAveragingCount, 8),
+    switchingFrequencyHz: undefined,
   });
 
   const [pvOverride, setPvOverride] = useState<Partial<PvInverterConfig>>({});
   const [chartView, setChartView] = useState<ChartViewMode>(defaultChartView);
+  const [showAdvancedAnalysis, setShowAdvancedAnalysis] = useState<boolean>(false);
   const [spectrogramMode, setSpectrogramMode] =
     useState<SpectrogramDisplayMode>(defaultSpectrogramMode);
   const [transientProfile, setTransientProfile] =
@@ -292,7 +296,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   const [spectrumUnit, setSpectrumUnit] = useState<SpectrumUnit>('pct');
   const [bandFilter, setBandFilter] = useState<HarmonicBandFilter>('low50');
   const [excludeFundamental, setExcludeFundamental] = useState<boolean>(false);
-  const [showPeakMarkers, setShowPeakMarkers] = useState<boolean>(true);
+  const [showPeakMarkers, setShowPeakMarkers] = useState<boolean>(defaultShowPeakMarkers);
   const [showFundamentalHarmonics, setShowFundamentalHarmonics] = useState<boolean>(
     defaultShowHarmonicMarkers
   );
@@ -394,7 +398,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   }, [report.extractedPvConfig, pvOverride, fftSettings]);
 
   const nyquistOrderLimit = Math.floor(
-    fftSettings.fftSampleRateHz / (2 * Math.max(1, fftSettings.f1Hz))
+    report.fftSettings.effectiveSampleRateHz /
+      (2 * Math.max(1, report.fftSettings.f1Hz))
   );
 
   // Continuously latch maximum bin magnitudes into Peak Hold across parameter updates during the active run
@@ -1009,14 +1014,36 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
   if (!open) return null;
 
   const isPv = report.topologyKind === 'pv_inverter';
+  const isThreePhase = report.topologyKind === 'three_phase';
+  const threePhaseAnalysis = report.threePhaseAnalysis;
   const m = report.metrics;
-  const thdValuePct =
-    report.topologyKind === 'diode_rectifier'
+  const thdValuePct = isThreePhase
+    ? report.summary.thdPrimaryPct
+    : report.topologyKind === 'diode_rectifier'
       ? report.summary.thdCurrentPct
       : report.summary.thdSecondaryPct;
-  const thdExceedsTarget = thdValuePct > 5;
-  const v3ExceedsTarget = report.summary.h3Pct > 1;
-  const specLimitFailed = thdExceedsTarget || v3ExceedsTarget;
+  const phaseWaveformPath = (phase: 'L1' | 'L2' | 'L3') => {
+    const points = threePhaseAnalysis?.waveformPreview ?? [];
+    const maxAbs = Math.max(1, ...points.flatMap((point) => [Math.abs(point.L1), Math.abs(point.L2), Math.abs(point.L3)]));
+    return points.map((point, index) => {
+      const x = 12 + (index / Math.max(1, points.length - 1)) * 596;
+      const y = 88 - (point[phase] / maxAbs) * 72;
+      return `${index === 0 ? 'M' : 'L'}${x.toFixed(2)},${y.toFixed(2)}`;
+    }).join(' ');
+  };
+  // The 5% THD and 1% V3/V1 limits are assignment targets for the PV inverter lab only.
+  const thdExceedsTarget = isPv && thdValuePct > 5;
+  const v3ExceedsTarget = isPv && report.summary.h3Pct > 1;
+  const specLimitFailed = isPv && (thdExceedsTarget || v3ExceedsTarget);
+  const complianceTitle = !isPv ? 'Measured results:' : specLimitFailed ? 'Spec Limit Exceeded:' : 'Assignment Spec Targets Met:';
+  const complianceSummary = !isPv
+    ? report.topologyLabel + ' · THD ' + thdValuePct.toFixed(2) + '% · V3/V1 ' + report.summary.h3Pct.toFixed(2) + '%'
+    : specLimitFailed
+      ? [
+          thdExceedsTarget ? (report.topologyKind === 'diode_rectifier' ? 'THDi' : 'THDv') + ' ' + thdValuePct.toFixed(2) + '% > 5%' : null,
+          v3ExceedsTarget ? 'V3/V1 ' + report.summary.h3Pct.toFixed(2) + '% > 1%' : null,
+        ].filter(Boolean).join(' · ')
+      : 'THD ' + thdValuePct.toFixed(2) + '% ≤ 5% · V3/V1 ' + report.summary.h3Pct.toFixed(2) + '% ≤ 1%';
   const lcCutoffHz = computeLcCutoffHz(effectivePv.filterL_mH, effectivePv.filterC_uF);
   const activeWindowMeta = getFftWindowMetadata(report.fftSettings.windowFunction);
   const activeAveragingMode = report.fftSettings.averagingMode ?? 'off';
@@ -1071,8 +1098,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       `MechaSim Power FFT Summary — ${targetCircuit.label}`,
       `Topology: ${report.topologyLabel}`,
       `Output Vo,rms: ${report.summary.vSecondaryRms.toFixed(2)} V (V1 = ${report.summary.vFundRms.toFixed(2)} V)`,
-      `${report.topologyKind === 'diode_rectifier' ? 'AC Line THDi' : 'Output THDv'}: ${thdValuePct.toFixed(2)}% (${thdExceedsTarget ? 'FAIL >5%' : 'PASS ≤5%'})`,
-      `Low-Order Harmonics: V3/V1 = ${report.summary.h3Pct.toFixed(2)}% (${v3ExceedsTarget ? 'FAIL >1%' : 'OK ≤1%'}), V5/V1 = ${report.summary.h5Pct.toFixed(2)}%`,
+      `${report.topologyKind === 'diode_rectifier' ? 'AC Line THDi' : 'Output THDv'}: ${thdValuePct.toFixed(2)}%${isPv ? (thdExceedsTarget ? ' (FAIL >5%)' : ' (PASS ≤5%)') : ' (measured; no universal limit applied)'}`,
+      `Low-Order Harmonics: V3/V1 = ${report.summary.h3Pct.toFixed(2)}%${isPv ? (v3ExceedsTarget ? ' (FAIL >1%)' : ' (OK ≤1%)') : ''}, V5/V1 = ${report.summary.h5Pct.toFixed(2)}%`,
       `Load Current: ${report.summary.iLoadRms.toFixed(2)} Arms (Peak ${report.summary.iLoadPk.toFixed(2)} A, P = ${report.summary.pLoadW.toFixed(0)} W)`,
       `FFT Window: ${activeWindowMeta.label}, f1=${report.fftSettings.f1Hz} Hz, ${report.fftSettings.fftWindowCycles} cycles, fs=${report.fftSettings.effectiveSampleRateHz} Hz, N=${report.fftSettings.fftSize}, df=${report.fftSettings.freqResolutionHz} Hz`,
     ];
@@ -1115,7 +1142,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
       }
       role={embedded ? 'region' : 'dialog'}
       aria-modal={embedded ? undefined : 'true'}
-      aria-label="Power Electronics Analysis and Harmonic Spectrum"
+      aria-label="Power FFT Workbench and Harmonic Spectrum"
       data-testid="power-electronics-modal"
       data-embedded={embedded ? 'true' : 'false'}
       onClick={(e) => {
@@ -1126,7 +1153,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
         className={
           embedded
             ? 'w-full h-full flex-1 min-h-0 flex flex-col bg-[var(--fs-surface)] overflow-hidden text-[var(--fs-text-1)]'
-            : 'w-full max-w-[1440px] h-[94vh] max-h-[940px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]'
+            : 'w-full max-w-[1680px] h-[96vh] max-h-[1080px] flex flex-col rounded-xl bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] shadow-2xl overflow-hidden text-[var(--fs-text-1)]'
         }
       >
         {/* Top Instrument Header Bar */}
@@ -1137,13 +1164,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <BarChart3 className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
             <h2 className="text-sm font-semibold tracking-tight whitespace-nowrap shrink-0">
-              Power Electronics Analysis
+              Power FFT Workbench
             </h2>
             <span className="hidden xl:inline text-xs text-[var(--fs-text-3)] truncate">
               <span aria-hidden="true">· </span>
               {report.topologyLabel}
               <span aria-hidden="true"> · </span>
-              Coherent {fftSettings.fftWindowCycles}-Cycle FFT
+              Frequency spectrum · harmonic analysis · {fftSettings.fftWindowCycles}-cycle window
             </span>
           </div>
 
@@ -1263,7 +1290,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 type="button"
                 data-testid="power-modal-close-btn"
                 onClick={onClose}
-                aria-label="Close Power Electronics Analysis"
+                aria-label="Close Power FFT Workbench"
                 title="Close (Esc)"
                 className="p-1.5 rounded-md text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors shrink-0"
               >
@@ -1548,6 +1575,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       windowFunction: 'rectangular',
                       averagingMode: 'off',
                       averagingCount: 8,
+                      switchingFrequencyHz: undefined,
                     })
                   }
                   className="text-[11px] font-medium text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer whitespace-nowrap"
@@ -1591,7 +1619,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
               </div>
 
               {/* FFT Signal Averaging (RMS / Vector / EMA / Peak-Hold) & Adjustable Sample Count N */}
-              <div className="space-y-1.5 pt-1.5 border-t border-[var(--fs-border)]">
+              <div className={showAdvancedAnalysis ? 'space-y-1.5 pt-1.5 border-t border-[var(--fs-border)]' : 'hidden'} data-testid="fft-advanced-averaging">
                 <div className="flex items-center justify-between gap-1">
                   <label htmlFor="fft-averaging-mode-field" className="text-[11px] text-[var(--fs-text-3)]">
                     Signal Averaging
@@ -1793,7 +1821,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1">
+              <div className={showAdvancedAnalysis ? 'space-y-1' : 'hidden'} data-testid="fft-advanced-sampling">
                 <div className="flex items-center justify-between gap-1">
                   <label htmlFor="fft-fs-field" className="text-[11px] text-[var(--fs-text-3)]">
                     Sampling fs_fft (Hz)
@@ -1839,7 +1867,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className={showAdvancedAnalysis ? 'grid grid-cols-2 gap-2.5' : 'hidden'} data-testid="fft-advanced-range">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-1">
                     <label htmlFor="fft-hmax-field" className="text-[11px] text-[var(--fs-text-3)]">
@@ -1900,11 +1928,30 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                   />
                 </label>
+                <label className="block space-y-1">
+                  <span className="text-[11px] text-[var(--fs-text-3)]">Switching frequency (Hz, optional)</span>
+                  <input
+                    type="number"
+                    data-testid="fft-switching-frequency-input"
+                    aria-label="Switching frequency hertz"
+                    min={0}
+                    max={100000}
+                    step={100}
+                    value={fftSettings.switchingFrequencyHz ?? ''}
+                    onChange={(e) => {
+                      const value = e.target.value.trim() === '' ? undefined : Number(e.target.value);
+                      if (value === undefined || (Number.isFinite(value) && value >= 0 && value <= 100000)) {
+                        setFftSettings((settings) => ({ ...settings, switchingFrequencyHz: value }));
+                      }
+                    }}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                </label>
               </div>
 
               {fftSettings.maxHarmonicOrder > nyquistOrderLimit && (
                 <div className="rounded-md border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] px-2.5 py-2 text-[11px] text-[var(--fs-warn-text)] leading-snug">
-                  Nyquist cap at {fftSettings.fftSampleRateHz.toLocaleString()} Hz limits resolvable harmonics to H{nyquistOrderLimit}. Raise fs_fft to inspect higher orders.
+                  Effective sample rate {report.fftSettings.effectiveSampleRateHz.toLocaleString()} Hz limits resolvable harmonics to H{nyquistOrderLimit}. Raise the effective sample rate to inspect higher orders.
                 </div>
               )}
 
@@ -1948,43 +1995,42 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     data-testid="power-spec-compliance-indicator"
                     role="status"
                     className={`px-3.5 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-xs ${
-                      specLimitFailed
-                        ? 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)]'
-                        : 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
+                      !isPv
+                        ? 'border-[var(--fs-border)] bg-[var(--fs-surface-alt)] text-[var(--fs-text-2)]'
+                        : specLimitFailed
+                          ? 'border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] text-[var(--fs-err-text)]'
+                          : 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
                     }`}
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      {specLimitFailed ? (
+                      {!isPv ? (
+                        <Activity className="w-4 h-4 shrink-0" />
+                      ) : specLimitFailed ? (
                         <AlertCircle className="w-4 h-4 shrink-0" />
                       ) : (
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
                       )}
                       <span className="font-semibold whitespace-nowrap">
-                        {specLimitFailed
-                          ? 'Spec Limit Exceeded:'
-                          : 'Assignment Spec Targets Met:'}
+                        {complianceTitle}
                       </span>
                       <span className="font-mono tabular-nums text-[11px] text-[var(--fs-text-1)] truncate">
-                        {specLimitFailed
-                          ? [
-                              thdExceedsTarget
-                                ? `${report.topologyKind === 'diode_rectifier' ? 'THDi' : 'THDv'} ${thdValuePct.toFixed(2)}% > 5%`
-                                : null,
-                              v3ExceedsTarget ? `V3/V1 ${report.summary.h3Pct.toFixed(2)}% > 1%` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')
-                          : `THD ${thdValuePct.toFixed(2)}% ≤ 5% · V3/V1 ${report.summary.h3Pct.toFixed(2)}% ≤ 1%`}
+                        {complianceSummary}
                       </span>
                     </div>
                     <div className="flex items-center gap-2.5 font-mono tabular-nums text-[11px] shrink-0">
-                      <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
-                        THD {thdExceedsTarget ? 'FAIL (>5%)' : 'OK (≤5%)'}
-                      </span>
-                      <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
-                      <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
-                        V3/V1 {v3ExceedsTarget ? 'FAIL (>1%)' : 'OK (≤1%)'}
-                      </span>
+                      {isPv ? (
+                        <>
+                          <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
+                            THD {thdExceedsTarget ? 'FAIL (>5%)' : 'OK (≤5%)'}
+                          </span>
+                          <span className="text-[var(--fs-text-4)]" aria-hidden="true">·</span>
+                          <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-medium'}>
+                            V3/V1 {v3ExceedsTarget ? 'FAIL (>1%)' : 'OK (≤1%)'}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-[var(--fs-text-3)]">Measurement only · no assignment limits</span>
+                      )}
                     </div>
                   </div>
 
@@ -1992,7 +2038,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   <div className={`grid grid-cols-2 sm:grid-cols-3 ${m ? 'xl:grid-cols-5' : 'xl:grid-cols-4'} divide-y sm:divide-y-0 sm:divide-x divide-[var(--fs-border)]`}>
                     <div className="px-3.5 py-2.5">
                       <div className="text-[11px] text-[var(--fs-text-3)] truncate">
-                        {isPv ? 'Output Voltage Vo,rms' : 'Secondary RMS'}
+                        {isPv ? 'Output Voltage Vo,rms' : isThreePhase ? 'Line-to-line RMS' : 'Secondary RMS'}
                       </div>
                       <div className="mt-0.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
                         <span className="text-lg font-bold text-[var(--fs-text-1)]">
@@ -2021,7 +2067,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       }`}
                     >
                       <div className={`text-[11px] truncate ${thdExceedsTarget ? 'text-[var(--fs-err-text)] font-medium' : 'text-[var(--fs-text-3)]'}`}>
-                        {report.topologyKind === 'diode_rectifier' ? 'AC Line Current THDi' : 'Output Voltage THDv'}
+                        {report.topologyKind === 'diode_rectifier' ? 'AC Line Current THDi' : isThreePhase ? 'Phase Voltage THDv' : 'Output Voltage THDv'}
                       </div>
                       <div className="mt-0.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
                         <span className={`text-lg font-bold ${thdExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-accent-text)]'}`}>
@@ -2034,7 +2080,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             thdExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-ok-text)]'
                           }`}
                         >
-                          {thdExceedsTarget ? '> 5% FAIL' : '≤ 5% PASS'}
+                          {isPv ? (thdExceedsTarget ? '> 5% FAIL' : '≤ 5% PASS') : 'Measured'}
                         </span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
@@ -2051,7 +2097,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                       }`}
                     >
                       <div className={`text-[11px] truncate ${v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-medium' : 'text-[var(--fs-text-3)]'}`}>
-                        Low-Order (V3 / V5)
+                        {isThreePhase ? 'Low-Order Phase Harmonics (H3 / H5)' : 'Low-Order (V3 / V5)'}
                       </div>
                       <div className="mt-0.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
                         <span className={`text-lg font-bold ${v3ExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-text-1)]'}`}>
@@ -2065,7 +2111,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             v3ExceedsTarget ? 'text-[var(--fs-err-text)]' : 'text-[var(--fs-ok-text)]'
                           }`}
                         >
-                          {v3ExceedsTarget ? 'V3 > 1% FAIL' : 'V3 ≤ 1% OK'}
+                          {isPv ? (v3ExceedsTarget ? 'V3 > 1% FAIL' : 'V3 ≤ 1% OK') : 'Measured'}
                         </span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
@@ -2087,7 +2133,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         </span>
                       </div>
                       <div className="mt-0.5 text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] truncate">
-                        P = {report.summary.pLoadW.toFixed(0)} W · {report.summary.loadLabel}
+                        P = {report.summary.pLoadW.toFixed(1)} W · {report.summary.loadLabel}
                       </div>
                     </div>
 
@@ -2113,6 +2159,137 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     )}
                   </div>
                 </section>
+
+                {isThreePhase && threePhaseAnalysis && (
+                  <section
+                    data-testid="fft-three-phase-analysis"
+                    className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3.5 space-y-3 shrink-0"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-[var(--fs-text-1)]">Three-phase balanced analysis</h3>
+                        <p className="text-[11px] text-[var(--fs-text-3)]">
+                          {threePhaseAnalysis.phaseSequence} sequence · {threePhaseAnalysis.frequencyHz} Hz · ideal source / supported star-load model
+                        </p>
+                      </div>
+                      <div className="text-right font-mono tabular-nums">
+                        <div className="text-lg font-bold text-[var(--fs-text-1)]">{threePhaseAnalysis.lineToLineRatedRmsV.toFixed(1)} V</div>
+                        <div className="text-[10px] text-[var(--fs-text-3)]">rated line-to-line RMS</div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="rounded-md bg-[var(--fs-surface-alt)] p-2">
+                        <div className="text-[10px] text-[var(--fs-text-3)]">Phase RMS (L-N)</div>
+                        <div className="font-mono text-sm font-semibold">{threePhaseAnalysis.phaseToNeutralRatedRmsV.toFixed(2)} V</div>
+                      </div>
+                      <div className="rounded-md bg-[var(--fs-surface-alt)] p-2">
+                        <div className="text-[10px] text-[var(--fs-text-3)]">Line RMS (L-L)</div>
+                        <div className="font-mono text-sm font-semibold">{threePhaseAnalysis.lineVoltages['L1-L2'].rms.toFixed(2)} V</div>
+                      </div>
+                      <div className="rounded-md bg-[var(--fs-surface-alt)] p-2">
+                        <div className="text-[10px] text-[var(--fs-text-3)]">Active power</div>
+                        <div className="font-mono text-sm font-semibold">{threePhaseAnalysis.totalActivePowerW.toFixed(2)} W</div>
+                      </div>
+                      <div className="rounded-md bg-[var(--fs-surface-alt)] p-2">
+                        <div className="text-[10px] text-[var(--fs-text-3)]">Power factor</div>
+                        <div className="font-mono text-sm font-semibold">{threePhaseAnalysis.powerFactor.toFixed(3)}</div>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.5fr)_minmax(280px,1fr)] gap-3">
+                      <div className="rounded-md border border-[var(--fs-border)] bg-[var(--fs-bg)] p-2">
+                        <div className="flex items-center justify-between text-[10px] text-[var(--fs-text-3)] mb-1">
+                          <span>Phase-to-neutral waveforms</span>
+                          <span>V · {threePhaseAnalysis.frequencyHz} Hz</span>
+                        </div>
+                        <svg viewBox="0 0 620 104" className="w-full h-[116px]" role="img" aria-label="Balanced three-phase voltage waveforms with 120 degree separation">
+                          {[16, 52, 88].map((y) => <line key={y} x1="12" y1={y} x2="608" y2={y} stroke="currentColor" opacity="0.12" strokeDasharray="3 4" />)}
+                          <path d={phaseWaveformPath('L1')} fill="none" stroke="#38bdf8" strokeWidth="1.8" />
+                          <path d={phaseWaveformPath('L2')} fill="none" stroke="#f59e0b" strokeWidth="1.8" />
+                          <path d={phaseWaveformPath('L3')} fill="none" stroke="#34d399" strokeWidth="1.8" />
+                        </svg>
+                        <div className="flex flex-wrap gap-3 text-[10px] text-[var(--fs-text-3)]">
+                          <span className="text-sky-400">● L1 · 0°</span>
+                          <span className="text-amber-400">● L2 · −120°</span>
+                          <span className="text-emerald-400">● L3 · −240°</span>
+                        </div>
+                      </div>
+                      <div className="rounded-md border border-[var(--fs-border)] overflow-hidden">
+                        <div className="grid grid-cols-4 gap-1 px-2 py-1.5 bg-[var(--fs-surface-alt)] text-[10px] text-[var(--fs-text-3)]">
+                          <span>Phase</span><span className="text-right">V RMS</span><span className="text-right">I RMS</span><span className="text-right">Angle</span>
+                        </div>
+                        {(['L1', 'L2', 'L3'] as const).map((phase) => {
+                          const metrics = threePhaseAnalysis.phases[phase];
+                          return (
+                            <div key={phase} className="grid grid-cols-4 gap-1 px-2 py-2 border-t border-[var(--fs-border)] text-[11px] font-mono tabular-nums">
+                              <span className="font-semibold">{phase}</span>
+                              <span className="text-right">{metrics.voltage.rms.toFixed(2)}</span>
+                              <span className="text-right">{metrics.current.rms.toFixed(3)}</span>
+                              <span className="text-right">{metrics.phaseAngleDeg}°</span>
+                            </div>
+                          );
+                        })}
+                        <div className="px-2 py-2 border-t border-[var(--fs-border)] text-[10px] text-[var(--fs-text-3)]">
+                          V12 {threePhaseAnalysis.lineVoltages['L1-L2'].rms.toFixed(1)} V ·
+                          V23 {threePhaseAnalysis.lineVoltages['L2-L3'].rms.toFixed(1)} V ·
+                          V31 {threePhaseAnalysis.lineVoltages['L3-L1'].rms.toFixed(1)} V
+                        </div>
+                        <div className="px-2 py-1.5 border-t border-[var(--fs-border)] text-[10px] text-[var(--fs-text-3)]">
+                          Neutral current {threePhaseAnalysis.neutralCurrent.rms.toFixed(4)} A ·
+                          Apparent power {threePhaseAnalysis.totalApparentPowerVA.toFixed(2)} VA
+                        </div>
+                      </div>
+                    </div>
+                    <p className="text-[10px] leading-relaxed text-[var(--fs-text-3)]">
+                      Model: {threePhaseAnalysis.loadDescription} This three-phase instrument currently analyses an ideal balanced source and explicit star-connected resistors; it does not claim a full motor, delta-load or transient network solve.
+                    </p>
+                  </section>
+                )}
+
+                {report.spectralPeaks && report.spectralPeaks.some((set) => set.peaks.length > 0) && (
+                  <section data-testid="fft-classified-spectral-peaks" className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3.5 space-y-2 shrink-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-[var(--fs-text-1)]">Classified spectral peaks</h3>
+                      <span className="text-[10px] text-[var(--fs-text-3)]">Harmonics · switching · sidebands · interharmonics</span>
+                    </div>
+                    <div className="grid grid-cols-1 xl:grid-cols-3 gap-2">
+                      {report.spectralPeaks.map((set) => (
+                        <div key={set.signalLabel} className="min-w-0 rounded-md border border-[var(--fs-border)] overflow-hidden">
+                          <div className="px-2.5 py-1.5 bg-[var(--fs-surface-alt)] text-[10px] font-medium truncate">{set.signalLabel}</div>
+                          {set.peaks.slice(0, 8).map((peak, index) => (
+                            <div key={`${peak.frequencyHz}_${index}`} className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 px-2.5 py-1.5 border-t border-[var(--fs-border)] text-[10px] font-mono tabular-nums">
+                              <span>{peak.frequencyHz.toFixed(1)} Hz</span>
+                              <span className="text-[var(--fs-text-3)]">{peak.harmonicType}</span>
+                              <span className="text-right">{peak.magnitudePct.toFixed(2)}%</span>
+                            </div>
+                          ))}
+                          {set.peaks.length === 0 && <div className="px-2.5 py-2 text-[10px] text-[var(--fs-text-3)]">No peaks above the detection floor.</div>}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {report.waveformMeasurements && showAdvancedAnalysis && (
+                  <section data-testid="fft-waveform-metrology" className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3.5 space-y-2 shrink-0">
+                    <h3 className="text-xs font-semibold text-[var(--fs-text-1)]">Waveform metrology</h3>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                      {([
+                        ['Primary', report.waveformMeasurements.primary],
+                        ['Secondary', report.waveformMeasurements.secondary],
+                        ['Current', report.waveformMeasurements.current],
+                      ] as const).map(([label, measurement]) => (
+                        <div key={label} className="rounded-md bg-[var(--fs-surface-alt)] p-2.5 text-[10px] space-y-1">
+                          <div className="font-semibold text-[var(--fs-text-1)]">{label}</div>
+                          <div className="flex justify-between"><span>Mean</span><span className="font-mono">{measurement.mean.toFixed(4)}</span></div>
+                          <div className="flex justify-between"><span>True RMS</span><span className="font-mono">{measurement.rms.toFixed(4)}</span></div>
+                          <div className="flex justify-between"><span>AC RMS</span><span className="font-mono">{measurement.acRms.toFixed(4)}</span></div>
+                          <div className="flex justify-between"><span>Peak-to-peak</span><span className="font-mono">{measurement.peakToPeak.toFixed(4)}</span></div>
+                          <div className="flex justify-between"><span>Form / crest</span><span className="font-mono">{measurement.formFactor.toFixed(3)} / {measurement.crestFactor.toFixed(3)}</span></div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
                 {/* Tier 2: Dominant Primary Spectrum / Waveform / Gate Stage */}
                 <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
@@ -2175,6 +2352,18 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           </button>
                         )}
                       </div>
+                      <button
+                        type="button"
+                        data-testid="power-fft-advanced-toggle"
+                        aria-expanded={showAdvancedAnalysis}
+                        onClick={() => setShowAdvancedAnalysis((value) => !value)}
+                        className={showAdvancedAnalysis
+                          ? 'inline-flex items-center gap-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] px-2.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors'
+                          : 'inline-flex items-center gap-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] text-[var(--fs-text-3)] px-2.5 py-1 text-xs font-medium whitespace-nowrap cursor-pointer transition-colors hover:text-[var(--fs-text-1)]'}
+                      >
+                        <Sliders className="w-3.5 h-3.5" />
+                        {showAdvancedAnalysis ? 'Hide advanced' : 'Advanced'}
+                      </button>
 
                       {chartView !== 'gates' ? (
                         <select
@@ -2239,6 +2428,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           {isPv && <option value="carrier">Carrier Sidebands</option>}
                         </select>
 
+                        <div data-testid="power-fft-advanced-window-toolbar" className={showAdvancedAnalysis ? 'block' : 'hidden'}>
                         <select
                           data-testid="power-spectrum-window-select"
                           aria-label="Spectrum window function"
@@ -2258,7 +2448,9 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             </option>
                           ))}
                         </select>
+                        </div>
 
+                        <div data-testid="power-fft-advanced-spectrum-controls" className={showAdvancedAnalysis ? 'contents' : 'hidden'}>
                         <div className="inline-flex items-center gap-1">
                           <select
                             data-testid="power-spectrum-averaging-mode-select"
@@ -2438,6 +2630,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             className="w-32 bg-[var(--fs-input)] border border-[#EC4899]/60 rounded-md px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[#EC4899]"
                           />
                         )}
+                        </div>
 
                         <button
                           type="button"
@@ -3438,7 +3631,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     )}
 
                   {/* Real-Time Identified Frequency Peaks & Peak-Based THD Display */}
-                  {chartView === 'spectrum' && detectedPeaks.length > 0 && (
+                  {chartView === 'spectrum' && showPeakMarkers && detectedPeaks.length > 0 && (
                     <div
                       data-testid="power-primary-secondary-peaks"
                       className="px-3.5 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
@@ -4327,7 +4520,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             bottom: 22,
                           }}
                           onClick={(state) => {
-                            const ord = Number(state?.activeLabel);
+                            const activeFrequencyHz = Number(state?.activeLabel);
+                            const ord = Math.round(activeFrequencyHz / Math.max(1, report.fftSettings.f1Hz));
                             if (Number.isFinite(ord) && ord >= 1) {
                               if (showFftHarmonicCursors) {
                                 const snapped = snapToNearestIntegerHarmonic(chartSpectrumData, {
@@ -4349,13 +4543,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         >
                           <CartesianGrid stroke="var(--fs-grid-stroke)" strokeDasharray="3 3" vertical={false} />
                           <XAxis
-                            dataKey="order"
-                            tickFormatter={(h: number) => `H${h}`}
+                            type="number"
+                            dataKey="freqHz"
+                            domain={[0, 'dataMax']}
+                            tickFormatter={(frequencyHz: number) => formatFrequencyCompact(frequencyHz)}
                             stroke="#64748B"
                             tick={{ fontSize: 10, fontFamily: 'IBM Plex Mono, monospace', fill: 'var(--fs-text-3)' }}
-                            minTickGap={18}
+                            tickCount={8}
+                            minTickGap={30}
                             label={{
-                              value: `Harmonic Order (f1 = ${report.fftSettings.f1Hz} Hz)`,
+                              value: 'Frequency (Hz)',
                               position: 'insideBottom',
                               offset: -14,
                               style: { fill: 'var(--fs-text-3)', fontSize: 10.5, fontFamily: 'IBM Plex Mono, monospace' },
@@ -4403,8 +4600,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               fontFamily: 'IBM Plex Mono, monospace',
                               color: 'var(--fs-text-1)',
                             }}
-                            labelFormatter={(ord) => {
-                              const h = Number(ord);
+                            labelFormatter={(frequency, payload) => {
+                              const firstPayload = Array.isArray(payload) ? payload[0] : undefined;
+                              const point = firstPayload && typeof firstPayload === 'object' && 'payload' in firstPayload
+                                ? (firstPayload as { payload?: { order?: number; freqHz?: number } }).payload
+                                : undefined;
+                              const frequencyHz = Number(point?.freqHz ?? frequency ?? 0);
+                              const h = Number(point?.order ?? Math.round(frequencyHz / Math.max(1, report.fftSettings.f1Hz)));
                               const peakTag =
                                 primaryPeak?.order === h
                                   ? ' · 1° PRIMARY PEAK'
@@ -4426,7 +4628,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                           : `${phBin.maxRms.toFixed(2)} ${peakHoldSummary.unit}`
                                     } (+${phBin.deltaDb.toFixed(1)} dB @ ${phBin.peakTimeMs.toFixed(1)} ms)`
                                   : '';
-                              return `Harmonic H${h} (${(h * report.fftSettings.f1Hz).toFixed(0)} Hz)${peakTag}${multipleTag}${phTag}`;
+                              return `Harmonic H${h} · ${formatFrequencyCompact(frequencyHz)}${peakTag}${multipleTag}${phTag}`;
                             }}
                             formatter={(value: unknown, name: unknown) => {
                               const num = Number(value ?? 0);
@@ -4443,7 +4645,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               return [`${num.toFixed(2)} Vrms`, chLabel];
                             }}
                           />
-                          {spectrumUnit === 'pct' && excludeFundamental && (
+                          {isPv && spectrumUnit === 'pct' && excludeFundamental && (
                             <>
                               <ReferenceLine
                                 y={5}
@@ -4587,14 +4789,14 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`mult-${hm.order}`}>
                                     <ReferenceLine
-                                      x={hm.order}
+                                      x={hm.freqHz}
                                       stroke={multipleColor}
                                       strokeWidth={isSelected ? 1.75 : 1.15}
                                       strokeOpacity={isSelected ? 0.92 : 0.48}
                                       strokeDasharray="3 3"
                                     />
                                     <ReferenceDot
-                                      x={hm.order}
+                                      x={hm.freqHz}
                                       y={hm.chartY}
                                       r={isSelected ? 5.25 : 3.75}
                                       fill={multipleColor}
@@ -4645,7 +4847,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`peak-${peak.order}`}>
                                     <ReferenceLine
-                                      x={peak.order}
+                                      x={peak.freqHz}
                                       stroke={markerColor}
                                       strokeWidth={isPrimary || isSecondary ? 1.5 : 1}
                                       strokeOpacity={
@@ -4654,7 +4856,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                       strokeDasharray={isPrimary ? '4 2' : '2 3'}
                                     />
                                     <ReferenceDot
-                                      x={peak.order}
+                                      x={peak.freqHz}
                                       y={peak.chartY}
                                       r={
                                         isSelected
@@ -4707,13 +4909,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <React.Fragment key={`harm-${hm.order}`}>
                                     <ReferenceLine
-                                      x={hm.order}
+                                      x={hm.freqHz}
                                       stroke={harmonicColor}
                                       strokeOpacity={isSelected ? 0.9 : 0.55}
                                       strokeDasharray="3 2"
                                     />
                                     <ReferenceDot
-                                      x={hm.order}
+                                      x={hm.freqHz}
                                       y={hm.chartY}
                                       r={isSelected ? 5.5 : isPrimary || isSecondary ? 4.75 : 4.25}
                                       fill={harmonicColor}
@@ -4759,7 +4961,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                                 return (
                                   <ReferenceDot
                                     key={`unavg-ref-${pt.order}`}
-                                    x={pt.order}
+                                    x={pt.freqHz}
                                     y={unavgY}
                                     r={2.4}
                                     fill="none"
@@ -4801,7 +5003,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                               return (
                                 <ReferenceDot
                                   key={`peak-hold-dot-${pt.order}`}
-                                  x={pt.order}
+                                  x={pt.freqHz}
                                   y={peakY}
                                   r={isDominantTransient ? 3.8 : 2.8}
                                   fill={isDominantTransient ? '#F59E0B' : '#FBBF24'}
@@ -4814,13 +5016,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           {showFftHarmonicCursors && fftCursorMeasurement.cursor1 && (
                             <React.Fragment key="fft-cursor-c1">
                               <ReferenceLine
-                                x={fftCursorMeasurement.cursor1.order}
+                                x={fftCursorMeasurement.cursor1.freqHz}
                                 stroke="#38BDF8"
                                 strokeWidth={2}
                                 strokeDasharray="5 2"
                               />
                               <ReferenceDot
-                                x={fftCursorMeasurement.cursor1.order}
+                                x={fftCursorMeasurement.cursor1.freqHz}
                                 y={getCursorChartY(fftCursorMeasurement.cursor1)}
                                 r={5.75}
                                 fill="#0284C7"
@@ -4845,13 +5047,13 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                             fftCursorMeasurement.delta && (
                               <React.Fragment key="fft-cursor-c2">
                                 <ReferenceLine
-                                  x={fftCursorMeasurement.cursor2.order}
+                                  x={fftCursorMeasurement.cursor2.freqHz}
                                   stroke="#C084FC"
                                   strokeWidth={2}
                                   strokeDasharray="5 2"
                                 />
                                 <ReferenceDot
-                                  x={fftCursorMeasurement.cursor2.order}
+                                  x={fftCursorMeasurement.cursor2.freqHz}
                                   y={getCursorChartY(fftCursorMeasurement.cursor2)}
                                   r={5.75}
                                   fill="#9333EA"
@@ -5061,7 +5263,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   {chartView === 'spectrum' && activeAveragingMode !== 'off' && (
                     <div
                       data-testid="power-signal-averaging-bar"
-                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                      className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums' : 'hidden'}
                     >
                       <div className="flex flex-wrap items-center gap-2">
                         <span
@@ -5165,7 +5367,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   {chartView === 'spectrum' && showPeakHold && peakHoldSummary.bins.length > 0 && (
                     <div
                       data-testid="power-fft-peak-hold-bar"
-                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5 text-[11px] font-mono tabular-nums"
+                      className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-1.5 text-[11px] font-mono tabular-nums' : 'hidden'}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -5324,7 +5526,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     highlightedMultiplesOnChart.length > 0 && (
                       <div
                         data-testid="power-highlighted-multiples-bar"
-                        className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums"
+                        className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums' : 'hidden'}
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[10.5px] font-sans font-semibold text-[#EC4899] mr-1 whitespace-nowrap flex items-center gap-1">
@@ -5404,7 +5606,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     fundamentalHarmonicMarkers.length > 0 && (
                       <div
                         data-testid="power-fundamental-harmonics-bar"
-                        className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums"
+                        className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums' : 'hidden'}
                       >
                         <span className="text-[10.5px] font-sans font-semibold text-[var(--fs-text-3)] mr-1 whitespace-nowrap flex items-center gap-1">
                           <Layers className="w-3 h-3 text-[#7C3AED] shrink-0" />
@@ -5452,7 +5654,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   {chartView === 'spectrum' && showPeakMarkers && detectedPeaks.length > 0 && (
                     <div
                       data-testid="power-peak-markers-bar"
-                      className="px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums"
+                      className={showAdvancedAnalysis ? 'px-3.5 py-2 border-t border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center gap-1.5 text-[11px] font-mono tabular-nums' : 'hidden'}
                     >
                       <span className="text-[10.5px] font-sans font-semibold text-[var(--fs-text-3)] mr-1 whitespace-nowrap flex items-center gap-1">
                         <Crosshair className="w-3 h-3 text-[#EF4444] shrink-0" />
@@ -5538,7 +5740,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 {thdSummary.rows.length > 0 && (
                   <section
                     data-testid="power-thd-summary-section"
-                    className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0"
+                    className={showAdvancedAnalysis ? 'rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0' : 'hidden'}
                   >
                     <div className="px-3.5 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold tracking-tight text-[var(--fs-text-1)]">
@@ -5660,7 +5862,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 )}
 
                 {/* Tier 3: Tabbed Harmonic Breakdown & Diagnostics Tray */}
-                <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                <section className={showAdvancedAnalysis ? 'rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0' : 'hidden'}>
                   <div className="px-3.5 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1">
                       <button
@@ -5814,18 +6016,18 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                   ) : (
                     <div className="p-3.5 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                       <div className="space-y-2">
-                        <div className="font-semibold text-[var(--fs-text-2)]">Compliance Verification</div>
+                        <div className="font-semibold text-[var(--fs-text-2)]">{isPv ? 'Compliance Verification' : 'FFT Measurements'}</div>
                         <div className="space-y-1.5 font-mono tabular-nums text-[11px]">
                           <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
-                            <span className="text-[var(--fs-text-3)]">Total Harmonic Distortion (≤ 5%)</span>
-                            <span className={thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
-                              {thdValuePct.toFixed(2)}% · {thdExceedsTarget ? 'FAIL' : 'PASS'}
+                            <span className="text-[var(--fs-text-3)]">{isPv ? 'Total Harmonic Distortion (≤ 5%)' : 'Total Harmonic Distortion (measured)'}</span>
+                            <span className={!isPv ? 'text-[var(--fs-text-3)] font-semibold' : thdExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
+                              {thdValuePct.toFixed(2)}% · {isPv ? (thdExceedsTarget ? 'FAIL' : 'PASS') : 'MEASURED'}
                             </span>
                           </div>
                           <div className="flex items-center justify-between py-1 border-b border-[var(--fs-border)]">
-                            <span className="text-[var(--fs-text-3)]">3rd Harmonic Ratio V3/V1 (≤ 1%)</span>
-                            <span className={v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
-                              {report.summary.h3Pct.toFixed(2)}% · {v3ExceedsTarget ? 'FAIL' : 'PASS'}
+                            <span className="text-[var(--fs-text-3)]">{isPv ? '3rd Harmonic Ratio V3/V1 (≤ 1%)' : '3rd Harmonic Ratio V3/V1 (measured)'}</span>
+                            <span className={!isPv ? 'text-[var(--fs-text-3)] font-semibold' : v3ExceedsTarget ? 'text-[var(--fs-err-text)] font-semibold' : 'text-[var(--fs-ok-text)] font-semibold'}>
+                              {report.summary.h3Pct.toFixed(2)}% · {isPv ? (v3ExceedsTarget ? 'FAIL' : 'PASS') : 'MEASURED'}
                             </span>
                           </div>
                           {m && (

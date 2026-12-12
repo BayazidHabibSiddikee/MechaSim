@@ -35,6 +35,124 @@ import {
   createDefaultHardwareRealismConfig,
 } from './efficiencySystem';
 
+export const LIGHTING_COMPONENT_TYPES = new Set([
+  'lighting_controller',
+  'led_indicator',
+  'lamp',
+  'rgb_led',
+  'pneu_indicator',
+  'seven_seg',
+  'lcd_16x2',
+  'oled_ssd1306',
+]);
+
+function createOffLightingSimState(
+  comp: CircuitComponent,
+  prev?: ComponentSimState
+): ComponentSimState {
+  const zeroPorts = prev?.portVoltages
+    ? Object.fromEntries(Object.keys(prev.portVoltages).map((k) => [k, 0]))
+    : undefined;
+  const next: ComponentSimState = {
+    ...(prev ?? { portPressures: {} }),
+    portPressures: prev?.portPressures ? { ...prev.portPressures } : {},
+    portVoltages: zeroPorts,
+    energized: false,
+    actuated: false,
+    open: false,
+    logicOut: false,
+    ledBrightnessPct: 0,
+    voltage: 0,
+    rmsVoltage: 0,
+    currentA: 0,
+    powerW: 0,
+    outputPowerW: 0,
+  };
+  if (comp.type === 'oled_ssd1306') {
+    next.displayLines = ['OLED OFF'];
+  } else if (comp.type === 'lcd_16x2') {
+    next.displayLines = ['LCD OFF', ''];
+  }
+  return next;
+}
+
+/**
+ * Pure Master Reset helper for circuit components: sets all LightingController
+ * components in the active circuit to OFF (`actuated = false`).
+ */
+export function applyMasterLightingResetToComponents(components: CircuitComponent[]): {
+  components: CircuitComponent[];
+  changed: boolean;
+  resetCount: number;
+} {
+  let changed = false;
+  let resetCount = 0;
+  const next = components.map((c) => {
+    if (c.type !== 'lighting_controller') return c;
+    resetCount += 1;
+    if (Boolean(c.properties.actuated)) {
+      changed = true;
+      return {
+        ...c,
+        properties: {
+          ...c.properties,
+          actuated: false,
+        },
+      };
+    }
+    return c;
+  });
+  return { components: changed ? next : components, changed, resetCount };
+}
+
+/**
+ * Pure Master Reset helper for SimulationSnapshot: forces all lighting controllers,
+ * lamps, LEDs, RGB LEDs, and illuminated indicators/displays in the snapshot to the 'off' state.
+ */
+export function applyMasterLightingResetToSnapshot(
+  snapshot: SimulationSnapshot | null,
+  components: CircuitComponent[],
+  connections?: CircuitConnection[]
+): SimulationSnapshot | null {
+  if (!snapshot) return null;
+  const lightingCompMap = new Map<string, CircuitComponent>();
+  for (const c of components) {
+    if (LIGHTING_COMPONENT_TYPES.has(c.type)) {
+      lightingCompMap.set(c.id, c);
+    }
+  }
+  if (lightingCompMap.size === 0) return snapshot;
+
+  const nextCompStates: Record<string, ComponentSimState> = { ...snapshot.componentStates };
+  for (const [id, comp] of lightingCompMap.entries()) {
+    nextCompStates[id] = createOffLightingSimState(comp, snapshot.componentStates[id]);
+  }
+
+  const nextConnStates = { ...snapshot.connectionStates };
+  if (connections && connections.length > 0) {
+    for (const conn of connections) {
+      if (lightingCompMap.has(conn.from_component) || lightingCompMap.has(conn.to_component)) {
+        const prevConn = nextConnStates[conn.id];
+        if (prevConn) {
+          nextConnStates[conn.id] = {
+            ...prevConn,
+            energized: false,
+            flowing: false,
+            voltage: 0,
+            currentA: 0,
+          };
+        }
+      }
+    }
+  }
+
+  return {
+    ...snapshot,
+    componentStates: nextCompStates,
+    connectionStates: nextConnStates,
+  };
+}
+
 /**
  * Evaluate which Magnetic Reed / Limit Switches are currently tripped by their coupled cylinder's stroke.
  * Matches via `cylinder_tag` (against cylinder `properties.tag`, `name`, or first cylinder when omitted).
@@ -54,11 +172,8 @@ export function evaluateCylinderLimitSwitches(
     const targetTag = normalize(sw.properties.cylinder_tag);
     const matchedCyl =
       (targetTag
-        ? cylinders.find(
-            (cyl) =>
-              normalize(cyl.properties.tag) === targetTag ||
-              normalize(cyl.name).includes(targetTag)
-          )
+        ? cylinders.find((cyl) => normalize(cyl.properties.tag) === targetTag) ??
+          cylinders.find((cyl) => normalize(cyl.name).includes(targetTag))
         : undefined) ?? cylinders[0];
 
     if (!matchedCyl) continue;
@@ -91,11 +206,8 @@ export function evaluateValveRollerSignal(
   const targetTag = normalize(valve.properties.cylinder_tag);
   const matchedCyl =
     (targetTag
-      ? cylinders.find(
-          (cyl) =>
-            normalize(cyl.properties.tag) === targetTag ||
-            normalize(cyl.name).includes(targetTag)
-        )
+      ? cylinders.find((cyl) => normalize(cyl.properties.tag) === targetTag) ??
+        cylinders.find((cyl) => normalize(cyl.name).includes(targetTag))
       : undefined) ?? cylinders[0];
 
   if (!matchedCyl) return { leftCam: false, rightCam: false };
@@ -289,6 +401,11 @@ export class FluidSimEngine {
       const next = !Boolean(comp.properties.actuated);
       nextProps.actuated = next;
       return { nextProps, label: next ? 'SSR GATE TEST ON' : 'SSR AUTO (DC CTRL)' };
+    }
+    if (comp.type === 'lighting_controller') {
+      const next = !Boolean(comp.properties.actuated);
+      nextProps.actuated = next;
+      return { nextProps, label: next ? 'LIGHTING ON' : 'LIGHTING OFF' };
     }
     if (FLUID_COUNTER_TYPES.has(comp.type)) {
       const nextTok = Number(comp.properties.pulse_token ?? 0) + 1;
@@ -927,6 +1044,17 @@ export class FluidSimEngine {
     );
 
     return this.buildSnapshot(connStates);
+  }
+
+  /**
+   * Immediately forces all lighting components and LightingControllers in the engine
+   * to the 'off' state (called upon simulation stop or explicit Master Reset).
+   */
+  masterResetLights(components: CircuitComponent[]): void {
+    for (const comp of components) {
+      if (!LIGHTING_COMPONENT_TYPES.has(comp.type)) continue;
+      this.states[comp.id] = createOffLightingSimState(comp, this.states[comp.id]);
+    }
   }
 
   clearMcuSerial(mcuId: string): void {

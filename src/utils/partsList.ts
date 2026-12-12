@@ -163,5 +163,5 @@ export function exportPartsListCsv(components: CircuitComponent[], circuitName: 
       .map(escapeCsvCell)
       .join(',')
   );
-  return [`# MechaSim Parts List — ${circuitName || 'Untitled Circuit'}`, header, ...rows].join('\n');
+  return [`# FluidSim Studio Parts List — ${circuitName || 'Untitled Circuit'}`, header, ...rows].join('\n');
 }

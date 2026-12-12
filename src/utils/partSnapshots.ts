@@ -1,10 +1,16 @@
-import { SYMBOL_MAP } from '../symbols/catalog';
-import { CircuitComponent } from '../types/circuit';
+import { SYMBOL_MAP, findPortOnComponent, routeOrthogonalWire } from '../symbols/catalog';
+import { CircuitComponent, CircuitConnection, Point } from '../types/circuit';
+import { serializeBrowserStorageValue } from './browserStoragePolicy';
 
 export const PART_SNAPSHOT_STORAGE_KEY = 'robosim.partSnapshots.v1';
 export const PART_SNAPSHOT_ID_PREFIX = 'snapshot:';
 
 export type SnapshotPropertyMap = Record<string, number | string | boolean>;
+
+export interface SnapshotSubcircuitPayload {
+  components: CircuitComponent[];
+  connections: CircuitConnection[];
+}
 
 export interface PartSnapshotTemplate {
   id: string;
@@ -15,6 +21,7 @@ export interface PartSnapshotTemplate {
   specSummary: string;
   notes?: string;
   thumbnailSvg?: string;
+  subcircuit?: SnapshotSubcircuitPayload;
   createdAt: string;
 }
 
@@ -255,6 +262,26 @@ export function parsePartSnapshotsJson(raw: unknown): PartSnapshotTemplate[] {
       typeof rec.specSummary === 'string' && rec.specSummary.trim()
         ? rec.specSummary.trim()
         : buildPartSnapshotSpecSummary(baseType, props);
+    const subRaw = rec.subcircuit as Record<string, unknown> | undefined;
+    const subcircuit: SnapshotSubcircuitPayload | undefined =
+      subRaw &&
+      typeof subRaw === 'object' &&
+      Array.isArray(subRaw.components) &&
+      subRaw.components.length > 0 &&
+      Array.isArray(subRaw.connections)
+        ? {
+            components: (subRaw.components as CircuitComponent[]).map((c) => ({
+              ...c,
+              properties: { ...(c.properties ?? {}) },
+            })),
+            connections: (subRaw.connections as CircuitConnection[]).map((conn) => ({
+              ...conn,
+              points: Array.isArray(conn.points)
+                ? conn.points.map((p) => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 }))
+                : [],
+            })),
+          }
+        : undefined;
     out.push({
       id,
       name,
@@ -264,6 +291,7 @@ export function parsePartSnapshotsJson(raw: unknown): PartSnapshotTemplate[] {
       specSummary,
       ...(notes ? { notes } : {}),
       ...(thumbnailSvg ? { thumbnailSvg } : {}),
+      ...(subcircuit ? { subcircuit } : {}),
       createdAt:
         typeof rec.createdAt === 'string' && rec.createdAt.trim()
           ? rec.createdAt
@@ -291,7 +319,10 @@ export function savePartSnapshotsToStorage(snapshots: PartSnapshotTemplate[]): v
     return;
   }
   try {
-    window.localStorage.setItem(PART_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshots));
+    window.localStorage.setItem(
+      PART_SNAPSHOT_STORAGE_KEY,
+      serializeBrowserStorageValue(snapshots)
+    );
   } catch {
     // Ignore quota / privacy mode errors cleanly
   }
@@ -327,4 +358,141 @@ export function buildPlacedNameForSnapshot(
     idx++;
   }
   return `${base} ${idx}`;
+}
+
+/**
+ * Instantiates an imported or saved subcircuit (components + connections) at `targetPt`
+ * without colliding with existing component IDs, names, or coordinates.
+ */
+export function instantiateSubcircuitAtPoint(
+  subcircuit: SnapshotSubcircuitPayload,
+  targetPt: Point,
+  existingComponents: CircuitComponent[],
+  existingConnections: CircuitConnection[],
+  gridSize = 20,
+  snapToGrid = true
+): {
+  components: CircuitComponent[];
+  connections: CircuitConnection[];
+  addedCompIds: string[];
+  addedConnIds: string[];
+} {
+  if (subcircuit.components.length === 0) {
+    return {
+      components: existingComponents,
+      connections: existingConnections,
+      addedCompIds: [],
+      addedConnIds: [],
+    };
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of subcircuit.components) {
+    minX = Math.min(minX, c.x);
+    minY = Math.min(minY, c.y);
+    maxX = Math.max(maxX, c.x + (c.width || 80));
+    maxY = Math.max(maxY, c.y + (c.height || 60));
+  }
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  const rawDx = targetPt.x - centerX;
+  const rawDy = targetPt.y - centerY;
+  const dx = snapToGrid ? Math.round(rawDx / gridSize) * gridSize : Math.round(rawDx);
+  const dy = snapToGrid ? Math.round(rawDy / gridSize) * gridSize : Math.round(rawDy);
+
+  const usedCompIds = new Set(existingComponents.map((c) => c.id));
+  const usedNames = new Set(existingComponents.map((c) => c.name));
+  const idMap = new Map<string, string>();
+  const addedComponents: CircuitComponent[] = [];
+  const addedCompIds: string[] = [];
+
+  for (const src of subcircuit.components) {
+    let suffix = 1;
+    let nextId = `${src.id}_sub_${suffix}`;
+    while (usedCompIds.has(nextId)) {
+      suffix += 1;
+      nextId = `${src.id}_sub_${suffix}`;
+    }
+    usedCompIds.add(nextId);
+    idMap.set(src.id, nextId);
+
+    const baseName = (src.name || src.type).trim();
+    let finalName = baseName;
+    let nameIdx = 2;
+    while (usedNames.has(finalName)) {
+      finalName = `${baseName}_${nameIdx}`;
+      nameIdx += 1;
+    }
+    usedNames.add(finalName);
+
+    const placedComp: CircuitComponent = {
+      ...src,
+      id: nextId,
+      name: finalName,
+      x: snapToGrid
+        ? Math.round((src.x + dx) / gridSize) * gridSize
+        : Math.round(src.x + dx),
+      y: snapToGrid
+        ? Math.round((src.y + dy) / gridSize) * gridSize
+        : Math.round(src.y + dy),
+      properties: { ...(src.properties ?? {}) },
+    };
+    addedComponents.push(placedComp);
+    addedCompIds.push(nextId);
+  }
+
+  const allComponents = [...existingComponents, ...addedComponents];
+  const compById = new Map(allComponents.map((c) => [c.id, c]));
+  const usedConnIds = new Set(existingConnections.map((c) => c.id));
+  const addedConnections: CircuitConnection[] = [];
+  const addedConnIds: string[] = [];
+
+  for (const conn of subcircuit.connections) {
+    const newFrom = idMap.get(conn.from_component);
+    const newTo = idMap.get(conn.to_component);
+    if (!newFrom || !newTo) continue;
+    const fc = compById.get(newFrom);
+    const tc = compById.get(newTo);
+    if (!fc || !tc) continue;
+    const fp = findPortOnComponent(fc, conn.from_port);
+    const tp = findPortOnComponent(tc, conn.to_port);
+    if (!fp || !tp) continue;
+
+    let cSuffix = 1;
+    let nextConnId = `${conn.id}_sub_${cSuffix}`;
+    while (usedConnIds.has(nextConnId)) {
+      cSuffix += 1;
+      nextConnId = `${conn.id}_sub_${cSuffix}`;
+    }
+    usedConnIds.add(nextConnId);
+
+    const points = routeOrthogonalWire(
+      fp.pos,
+      tp.pos,
+      fp.side,
+      tp.side,
+      allComponents,
+      gridSize
+    );
+
+    addedConnections.push({
+      id: nextConnId,
+      from_component: newFrom,
+      from_port: fp.label,
+      to_component: newTo,
+      to_port: tp.label,
+      points,
+    });
+    addedConnIds.push(nextConnId);
+  }
+
+  return {
+    components: allComponents,
+    connections: [...existingConnections, ...addedConnections],
+    addedCompIds,
+    addedConnIds,
+  };
 }

@@ -29,7 +29,7 @@ export function usePlcController({
 }: UsePlcControllerOptions) {
   const engineRef = useRef<PLCEngine | null>(null);
   if (!engineRef.current) {
-    engineRef.current = new PLCEngine(8, 8);
+    engineRef.current = new PLCEngine(16, 16);
   }
 
   const [program, setProgram] = useState<PLCProgram>(() => PLC_TEMPLATES[0].program);
@@ -132,28 +132,44 @@ export function usePlcController({
     return () => window.clearInterval(id);
   }, [plcRunning, executeScan]);
 
-  const togglePlcRun = useCallback(() => {
+  const startPlc = useCallback(() => {
+    const engine = engineRef.current!;
+    if (!engine.running) {
+      engine.start();
+    }
+    setPlcRunning(true);
+    executeScan(10);
+    refs.current.onStatus?.('PLC switched to RUN — Ladder Logic scanning live');
+  }, [executeScan]);
+
+  const stopPlc = useCallback(() => {
     const engine = engineRef.current!;
     if (engine.running) {
       engine.stop();
       setPlcRunning(false);
       executeScan(10, true);
       refs.current.onStatus?.('PLC switched to STOP (all outputs fail-safe 0V)');
-    } else {
-      engine.start();
-      setPlcRunning(true);
-      executeScan(10);
-      refs.current.onStatus?.('PLC switched to RUN — Ladder Logic scanning live');
     }
   }, [executeScan]);
+
+  const togglePlcRun = useCallback(() => {
+    const engine = engineRef.current!;
+    if (engine.running) {
+      stopPlc();
+    } else {
+      startPlc();
+    }
+  }, [startPlc, stopPlc]);
 
   const singleScan = useCallback(() => {
     const engine = engineRef.current!;
     const wasRunning = engine.running;
     if (!wasRunning) engine.start();
-    executeScan(50);
+    executeScan(50, true);
     if (!wasRunning) {
-      // Keep outputs latched visually for inspection during single-scan stepping
+      // Keep outputs latched visually for inspection while returning engine to paused state
+      engine.running = false;
+      engine.lastTelemetry = { ...engine.lastTelemetry, running: false };
       setPlcRunning(false);
     }
     refs.current.onStatus?.(`Executed 1 PLC scan cycle (50ms) — Scan #${engine.lastTelemetry.scanCount}`);
@@ -176,14 +192,35 @@ export function usePlcController({
 
   const setForce = useCallback(
     (address: string, mode: ForceValue) => {
-      engineRef.current!.setForce(address, mode);
+      const engine = engineRef.current!;
+      engine.setForce(address, mode);
       setForces((prev) => {
         const next = { ...prev };
         if (mode === 'AUTO') delete next[address];
         else next[address] = mode;
         return next;
       });
-      if (engineRef.current!.running) executeScan(10);
+      if (engine.running) {
+        executeScan(10);
+      } else {
+        // Immediately reflect forced I/Q/M state in memory preview even when PLC is in STOP
+        if (address.startsWith('I')) {
+          if (mode === 'FORCE_1') engine.memory.I[address] = true;
+          else if (mode === 'FORCE_0') engine.memory.I[address] = false;
+          else {
+            const analogInputsV = resolveEffectivePlcInputs(
+              refs.current.components,
+              refs.current.simSnapshot
+            );
+            engine.memory.I[address] = (analogInputsV[address] ?? 0) >= 15;
+          }
+        } else if (address.startsWith('Q')) {
+          engine.memory.Q[address] = mode === 'FORCE_1';
+        } else if (address.startsWith('M')) {
+          engine.memory.M[address] = mode === 'FORCE_1';
+        }
+        setMemory(engine.snapshotMemory());
+      }
     },
     [executeScan]
   );
@@ -212,6 +249,8 @@ export function usePlcController({
     timingRecording,
     setTimingRecording,
     clearTimingHistory,
+    startPlc,
+    stopPlc,
     togglePlcRun,
     singleScan,
     resetPlc,

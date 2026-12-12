@@ -26,6 +26,11 @@ import {
   toEdifName,
 } from '../core/ecad/edifExporter';
 import { EcadInteropModal } from '../components/EcadInteropModal';
+import {
+  detectEcadFormat,
+  isEcadFileName,
+  parseEcadFileContent,
+} from '../core/ecad/ecadFileImport';
 
 const ELECTRO_PNEUMATIC_PLC_CIRCUIT: CircuitData = {
   name: 'Electro-Pneumatic PLC Solenoid Bench',
@@ -241,7 +246,7 @@ describe('ECAD Interoperability Bridges (KiCad 8/9, Multisim SPICE, Proteus EDIF
     expect(exp.content).toContain('R_Y1');
     expect(exp.content).toContain('L_Y1');
     expect(exp.content).toContain('100m');
-    expect(exp.content).toContain('MECHASIM_PLC_8I8O');
+    expect(exp.content).toContain('ROBOSIM_PLC_8I8O');
     expect(exp.content).toContain('.END');
 
     const parsed = parseSpiceNetlist(`
@@ -318,8 +323,29 @@ D1 0 N001 D1N4148
     expect(htmlExport).toContain('data-testid="ecad-interop-modal"');
     expect(htmlExport).toContain('data-testid="ecad-panel-export"');
     expect(htmlExport).toContain('KiCad 8 / 9 Schematic');
+    expect(htmlExport).toContain('KiCad 8 / 9 2-Layer PCB');
     expect(htmlExport).toContain('Multisim / SPICE Netlist');
     expect(htmlExport).toContain('Proteus EDIF 2.0.0');
+    expect(htmlExport).toContain('data-testid="ecad-download-export-btn"');
+    expect(htmlExport).toContain('data-testid="ecad-toggle-export-preview-btn"');
+    expect(htmlExport).not.toContain('data-testid="ecad-export-preview"');
+
+    const htmlImport = renderToStaticMarkup(
+      React.createElement(EcadInteropModal, {
+        open: true,
+        initialTab: 'import',
+        circuitName: 'Test',
+        components: [],
+        connections: [],
+        onClose: () => {},
+        onImportCircuit: () => {},
+      })
+    );
+    expect(htmlImport).toContain('data-testid="ecad-panel-import"');
+    expect(htmlImport).toContain('data-testid="ecad-dropzone"');
+    expect(htmlImport).toContain('data-testid="ecad-upload-file-btn"');
+    expect(htmlImport).toContain('data-testid="ecad-toggle-raw-import-btn"');
+    expect(htmlImport).not.toContain('data-testid="ecad-import-textarea"');
 
     const htmlMatrix = renderToStaticMarkup(
       React.createElement(EcadInteropModal, {
@@ -465,5 +491,37 @@ D1 0 N001 D1N4148
     expect(r1Fp?.pads.length).toBe(2);
     expect(r1Fp?.pads[0].drillMm).toBe(0);
     expect(Math.abs((r1Fp?.pads[0].yMm ?? 0) - (r1Fp?.pads[1].yMm ?? 0))).toBeCloseTo(2.0, 1);
+  });
+
+  it('detects and parses direct ECAD files across .kicad_sch, .kicad_pcb, .cir, and .edf formats', () => {
+    expect(isEcadFileName('controller.kicad_sch')).toBe(true);
+    expect(isEcadFileName('board.kicad_pcb')).toBe(true);
+    expect(isEcadFileName('amp.cir')).toBe(true);
+    expect(isEcadFileName('proteus.edf')).toBe(true);
+    expect(isEcadFileName('circuit.ct')).toBe(false);
+
+    expect(detectEcadFormat('', 'demo.kicad_pcb')).toBe('kicad_pcb');
+    expect(detectEcadFormat('', 'demo.kicad_sch')).toBe('kicad_sch');
+    expect(detectEcadFormat('', 'demo.cir')).toBe('spice');
+    expect(detectEcadFormat('', 'demo.edf')).toBe('edif');
+
+    const kicadExp = exportCircuitToKiCadSch(ELECTRO_PNEUMATIC_PLC_CIRCUIT);
+    const parsedSch = parseEcadFileContent(kicadExp.content, kicadExp.filename);
+    expect(parsedSch.kind).toBe('schematic');
+    if (parsedSch.kind === 'schematic') {
+      expect(parsedSch.componentCount).toBe(6);
+    }
+
+    const pcbLayout = buildPcbLayoutFromCircuit(
+      ELECTRO_PNEUMATIC_PLC_CIRCUIT.components,
+      ELECTRO_PNEUMATIC_PLC_CIRCUIT.connections,
+      createDefaultPcbBoardConfig('Direct_PCB_Test')
+    );
+    const kicadPcb = exportPcbLayoutToKiCadPcb(pcbLayout);
+    const parsedPcb = parseEcadFileContent(kicadPcb.content, kicadPcb.filename);
+    expect(parsedPcb.kind).toBe('pcb');
+    if (parsedPcb.kind === 'pcb') {
+      expect(parsedPcb.footprintCount).toBeGreaterThan(0);
+    }
   });
 });

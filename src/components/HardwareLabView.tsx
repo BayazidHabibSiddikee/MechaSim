@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
-  ArrowLeft,
   ArrowRight,
   Binary,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -13,18 +12,16 @@ import {
   Copy,
   Cpu,
   Download,
-  ExternalLink,
   FileCode2,
   FolderOpen,
-  Gauge,
   HardDrive,
-  Network,
   Play,
   Plug,
+  Plus,
   Radio,
   RefreshCw,
   RotateCcw,
-  SlidersHorizontal,
+  Search,
   Terminal,
   Trash2,
   Unplug,
@@ -33,7 +30,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { triggerBinaryDownload, triggerTextDownload } from '../utils/download';
 import {
   CircuitComponent,
   CircuitConnection,
@@ -73,16 +69,7 @@ import {
   pulseBoardReset,
   requestPhysicalSerialPort,
 } from '../core/mcu/webSerialFlasher';
-import {
-  EFFICIENCY_BIAS_MAX_PCT,
-  EFFICIENCY_BIAS_MIN_PCT,
-  EFFICIENCY_TOLERANCE_MAX_PCT,
-  HardwareRealismConfig,
-  REALISM_PRESETS,
-  adjustEfficiencyBias,
-  buildRealismConfigFromPreset,
-  resolveComponentEfficiency,
-} from '../engine/efficiencySystem';
+import { HardwareRealismConfig } from '../engine/efficiencySystem';
 import { McuCodeEditor } from './McuCodeEditor';
 import { FirmwareUploadProgress } from './FirmwareUploadProgress';
 import {
@@ -90,21 +77,15 @@ import {
   SerialLogCategory,
   SerialTerminalEntry,
 } from './HardwareSerialTerminal';
-import { HardwareSerialMonitorOverlay } from './HardwareSerialMonitorOverlay';
 import { HardwarePinMappingTable } from './HardwarePinMappingTable';
-import { BusProtocolMonitor } from './BusProtocolMonitor';
 import {
-  BusDecoderState,
-  BusPacket,
-  BusProtocolType,
-  createBusDecoderState,
-  decodeWaveformBurst,
-  discoverMcuBusTopology,
-  generateI2cWaveformSamples,
-  generateSpiWaveformSamples,
-  sampleBusLinesFromSnapshot,
-  stepBusLogicSample,
-} from '../engine/busProtocolDecoder';
+  MCU_LIBRARIES_CATALOG,
+  MCU_LIBRARY_CATEGORIES,
+  McuLibraryCategory,
+  McuLibraryEntry,
+  isLibraryCompatibleWithBoard,
+  resolveBoardLibraryArch,
+} from '../data/mcuLibrariesCatalog';
 
 interface HardwareLabViewProps {
   components: CircuitComponent[];
@@ -132,10 +113,10 @@ interface HardwareLabViewProps {
   onOpenFullIde?: (compId: string) => void;
   onOpenSpicePcb?: (tab?: 'spice' | 'montecarlo' | 'pcb' | 'inverter') => void;
   onStatus?: (msg: string) => void;
-  initialSerialOverlayOpen?: boolean;
 }
 
 const MCU_CIRCUIT_PROJECT_EXAMPLES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'esp32_cam_oled_live_view', label: 'Project: ESP32-CAM Live Camera View + SSD1306 OLED' },
   { id: 'mcu_hydraulic_lcd_press', label: 'Project: Hydraulic Press + 16×2 LCD (Arduino)' },
   { id: 'mcu_pneumatic_oled_sorter', label: 'Project: Pneumatic Sorter + OLED (ESP32)' },
   { id: 'mcu_electro_fluid_fault_monitor', label: 'Project: Electro-Fluid Fault Alarm + LCD' },
@@ -144,15 +125,9 @@ const MCU_CIRCUIT_PROJECT_EXAMPLES: ReadonlyArray<{ id: string; label: string }>
 ];
 
 type FirmwareSourceTab = 'sketch' | 'binary';
-type SerialViewTab = 'terminal' | 'sim' | 'plotter' | 'pins' | 'bus' | 'realism';
+type SerialViewTab = 'terminal' | 'sim' | 'pins';
 
 const ALL_MCU_BOARD_TYPES = Object.keys(MCU_BOARD_SPECS) as McuBoardType[];
-const PLOT_COLORS = ['#38bdf8', '#34d399', '#fbbf24', '#f472b6'];
-
-interface PlotSample {
-  seq: number;
-  values: number[];
-}
 
 export function extractPlotValues(line: string): number[] {
   const matches = line.match(/-?\d+(?:\.\d+)?/g);
@@ -165,11 +140,16 @@ export function extractPlotValues(line: string): number[] {
 }
 
 function downloadBlob(data: Uint8Array | string, filename: string, mime = 'application/octet-stream') {
-  if (typeof data === 'string') {
-    triggerTextDownload(data, filename, mime);
-  } else {
-    triggerBinaryDownload(data, filename, mime);
-  }
+  const part: BlobPart = typeof data === 'string' ? data : new Uint8Array(data).buffer;
+  const blob = new Blob([part], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 function buildPinsHeaderText(boardType: McuBoardType): string {
@@ -200,24 +180,15 @@ function resolveNonEmptyMcuFirmware(comp: CircuitComponent | null, boardType: Mc
 
 export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   components,
-  connections = [],
   simSnapshot,
   simRunning,
   selectedMcuId,
-  hardwareRealism,
   onSelectMcuId,
-  onUpdateComponentProperties,
   onUploadMcuFirmware,
   onClearMcuSerial,
   onHardResetMcu,
-  onUpdateHardwareRealism,
-  onOpenSimCanvas,
-  onToggleSimRunning,
   onLoadCircuitPreset,
-  onOpenFullIde,
-  onOpenSpicePcb,
   onStatus,
-  initialSerialOverlayOpen = false,
 }) => {
   const mcuComponents = useMemo(
     () => components.filter((c) => isMcuBoardType(c.type)),
@@ -270,14 +241,12 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     ? simSnapshot?.componentStates[linkedMcu.id]
     : undefined;
 
-  // Connected displays (16x2 LCD / SSD1306 OLED) in the current circuit for live IDE telemetry preview
-  const circuitDisplays = useMemo(
-    () => components.filter((c) => c.type === 'lcd_1602' || c.type === 'oled_display'),
-    [components]
-  );
-
   const [firmwareTab, setFirmwareTab] = useState<FirmwareSourceTab>('sketch');
+  const [librariesSidebarOpen, setLibrariesSidebarOpen] = useState(true);
   const [showPinsHeader, setShowPinsHeader] = useState(false);
+  const [libSearch, setLibSearch] = useState('');
+  const [libCategory, setLibCategory] = useState<'all' | McuLibraryCategory>('all');
+  const [libOnlyCompatible, setLibOnlyCompatible] = useState(false);
   const [draftCode, setDraftCode] = useState<string>(() =>
     resolveNonEmptyMcuFirmware(linkedMcu, boardType)
   );
@@ -285,6 +254,55 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     const rawName = String(linkedMcu?.properties.firmware_filename ?? '').trim();
     return rawName.length > 0 ? rawName : (presets[0]?.filename ?? 'sketch.ino');
   });
+
+  const activeBoardArch = resolveBoardLibraryArch(boardType);
+  const filteredLibraries = useMemo(() => {
+    const q = libSearch.trim().toLowerCase();
+    return MCU_LIBRARIES_CATALOG.filter((lib) => {
+      if (libCategory !== 'all' && lib.category !== libCategory) return false;
+      if (libOnlyCompatible && !isLibraryCompatibleWithBoard(lib, boardType)) return false;
+      if (!q) return true;
+      return (
+        lib.name.toLowerCase().includes(q) ||
+        lib.header.toLowerCase().includes(q) ||
+        lib.author.toLowerCase().includes(q) ||
+        lib.description.toLowerCase().includes(q) ||
+        lib.architectures.some((a) => a.toLowerCase().includes(q))
+      );
+    });
+  }, [libSearch, libCategory, libOnlyCompatible, boardType]);
+
+  const handleIncludeLibrary = useCallback(
+    (lib: McuLibraryEntry, useFullSnippet: boolean) => {
+      const includeDirective = `#include <${lib.header}>`;
+      setDraftCode((prev) => {
+        if (useFullSnippet) {
+          const snippetLines = lib.snippet
+            .split('\n')
+            .filter((ln) => {
+              const trimmed = ln.trim();
+              if (!trimmed) return false;
+              if (trimmed.startsWith('#include') && prev.includes(trimmed)) return false;
+              return true;
+            });
+          if (snippetLines.length === 0) return prev;
+          return `${snippetLines.join('\n')}\n${prev}`;
+        }
+        if (prev.includes(includeDirective)) return prev;
+        return `${includeDirective}\n${prev}`;
+      });
+      if (useFullSnippet) {
+        setFirmwareTab('sketch');
+        setShowPinsHeader(false);
+      }
+      onStatus?.(
+        useFullSnippet
+          ? `Inserted ${lib.name} (${includeDirective}) snippet into ${draftFilename || 'sketch.ino'}`
+          : `Included ${includeDirective} in ${draftFilename || 'sketch.ino'}`
+      );
+    },
+    [draftFilename, onStatus]
+  );
 
   // Sync draft code/filename when switching linked MCU or board
   const linkedRev = Number(linkedMcu?.properties.firmware_revision ?? 0);
@@ -384,15 +402,12 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   serialHandleRef.current = serialHandle;
 
   const [serialViewTab, setSerialViewTab] = useState<SerialViewTab>('terminal');
-  const [bottomDrawerOpen, setBottomDrawerOpen] = useState<boolean>(true);
-  const [serialOverlayOpen, setSerialOverlayOpen] = useState<boolean>(initialSerialOverlayOpen);
+  const [bottomDrawerOpen, setBottomDrawerOpen] = useState<boolean>(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
   const moreMenuRef = useRef<HTMLDivElement>(null);
-  const [dismissedSerialHint, setDismissedSerialHint] = useState<boolean>(false);
+  const [dismissedSerialHint, setDismissedSerialHint] = useState<boolean>(true);
   const [txInput, setTxInput] = useState('');
   const [hardResetting, setHardResetting] = useState(false);
-  const [plotSamples, setPlotSamples] = useState<PlotSample[]>([]);
-  const plotSeqRef = useRef(0);
   const [copiedCli, setCopiedCli] = useState(false);
 
   // Sync default baud rate when switching MCU boards while USB Serial Monitor is disconnected
@@ -428,8 +443,6 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   const seededMcuKeysRef = useRef<Set<string>>(new Set());
   const simCursorByMcuRef = useRef<Record<string, number>>({});
   const lastBrownoutByMcuRef = useRef<Record<string, boolean>>({});
-  const busDecoderByMcuRef = useRef<Record<string, BusDecoderState>>({});
-  const [busPacketsByMcu, setBusPacketsByMcu] = useState<Record<string, BusPacket[]>>({});
 
   const sketchFileRef = useRef<HTMLInputElement>(null);
   const binaryFileRef = useRef<HTMLInputElement>(null);
@@ -504,12 +517,6 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   const ingestSerialLine = useCallback(
     (line: string) => {
       appendTerminalLog('runtime', 'UART_RX', line);
-      const vals = extractPlotValues(line);
-      if (vals.length > 0) {
-        plotSeqRef.current += 1;
-        const seq = plotSeqRef.current;
-        setPlotSamples((prev) => [...prev.slice(-99), { seq, values: vals }]);
-      }
     },
     [appendTerminalLog]
   );
@@ -868,11 +875,6 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             ? `[SIM UART RX] Queued command "${text}" to ${linkedMcu.name} (${baudRate} baud)`
             : `[SIM UART] Buffered "${text}" — start simulation to execute firmware loop`
         );
-        const vals = extractPlotValues(text);
-        if (vals.length > 0) {
-          plotSeqRef.current += 1;
-          setPlotSamples((prev) => [...prev.slice(-119), { seq: plotSeqRef.current, values: vals }]);
-        }
         if (!overrideText) setTxInput('');
         return;
       }
@@ -1009,42 +1011,6 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     e.target.value = '';
   };
 
-  // Real-life efficiency telemetry for the selected/previewed MCU
-  const previewMcuComp = useMemo<CircuitComponent>(() => {
-    if (linkedMcu) return linkedMcu;
-    return {
-      id: `hw_preview_${boardType}`,
-      type: boardType,
-      name: spec.modelName,
-      x: 0,
-      y: 0,
-      width: spec.defaultSize[0],
-      height: spec.defaultSize[1],
-      rotation: 0,
-      properties: {
-        efficiency: 90,
-        efficiency_tolerance: hardwareRealism.globalTolerancePct,
-        efficiency_bias: hardwareRealism.globalBiasPct,
-      },
-    };
-  }, [linkedMcu, boardType, spec.modelName, spec.defaultSize, hardwareRealism.globalTolerancePct, hardwareRealism.globalBiasPct]);
-
-  const resolvedMcuEff = useMemo(
-    () =>
-      resolveComponentEfficiency(
-        previewMcuComp,
-        90,
-        hardwareRealism,
-        simSnapshot?.time ?? 0,
-        simRunning ? 0.35 : 0
-      ),
-    [previewMcuComp, hardwareRealism, simSnapshot?.time, simRunning]
-  );
-
-  const effectiveCoreVolt = spec.logicVoltage * resolvedMcuEff.voltageFactor;
-  const predictedBrownout =
-    Boolean(simState?.brownout) || effectiveCoreVolt < spec.logicVoltage * 0.72;
-
   const simSerialLines = useMemo(
     () => simState?.mcuConsole ?? simState?.mcuMemory?.consoleLines ?? [],
     [simState]
@@ -1062,7 +1028,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     );
   }, [selectedMcuKey, linkedMcu, spec.modelName, meta.mcuChip, baudRate, appendTerminalLog]);
 
-  // Stream simulated runtime debug prints incrementally into the Serial Terminal AND Serial Plotter for the active MCU
+  // Stream simulated runtime debug prints incrementally into the Serial Terminal for the active MCU
   useEffect(() => {
     if (!linkedMcu) return;
     const prevCursor = simCursorByMcuRef.current[selectedMcuKey] ?? 0;
@@ -1070,21 +1036,11 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     if (simSerialLines.length > startIdx) {
       const newLines = simSerialLines.slice(startIdx);
       simCursorByMcuRef.current[selectedMcuKey] = simSerialLines.length;
-      const incomingPlotSamples: PlotSample[] = [];
       for (const line of newLines) {
         appendTerminalLog('runtime', linkedMcu.name, line, selectedMcuKey);
-        const vals = extractPlotValues(line);
-        if (vals.length > 0) {
-          plotSeqRef.current += 1;
-          incomingPlotSamples.push({ seq: plotSeqRef.current, values: vals });
-        }
-      }
-      if (incomingPlotSamples.length > 0) {
-        setPlotSamples((prev) => [...prev, ...incomingPlotSamples].slice(-120));
       }
     } else if (simSerialLines.length < prevCursor) {
       simCursorByMcuRef.current[selectedMcuKey] = simSerialLines.length;
-      setPlotSamples([]);
     }
   }, [linkedMcu, selectedMcuKey, simSerialLines, appendTerminalLog]);
 
@@ -1104,72 +1060,6 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
   }, [simState?.brownout, selectedMcuKey, linkedMcu, spec.modelName, appendTerminalLog]);
 
   const activeTerminalLogs = terminalLogsByMcu[selectedMcuKey] ?? [];
-
-  const busTopology = useMemo(
-    () => discoverMcuBusTopology(linkedMcu, spec, components, connections),
-    [linkedMcu, spec, components, connections]
-  );
-
-  const liveBusLevels = useMemo(
-    () => sampleBusLinesFromSnapshot(busTopology, spec, simSnapshot, simState),
-    [busTopology, spec, simSnapshot, simState]
-  );
-
-  // Continuously decode I2C & SPI packets from live digital connections on simulation updates
-  useEffect(() => {
-    if (!simSnapshot) return;
-    if (!busDecoderByMcuRef.current[selectedMcuKey]) {
-      busDecoderByMcuRef.current[selectedMcuKey] = createBusDecoderState();
-    }
-    const decoder = busDecoderByMcuRef.current[selectedMcuKey];
-    const emitted = stepBusLogicSample(
-      decoder,
-      liveBusLevels,
-      busTopology,
-      simSnapshot.time,
-      false
-    );
-    if (emitted.length > 0) {
-      setBusPacketsByMcu((prev) => ({
-        ...prev,
-        [selectedMcuKey]: [...(prev[selectedMcuKey] ?? []).slice(-199 + emitted.length), ...emitted],
-      }));
-    }
-  }, [selectedMcuKey, simSnapshot, liveBusLevels, busTopology]);
-
-  const activeBusPackets = busPacketsByMcu[selectedMcuKey] ?? [];
-
-  const handleInjectSampleBusPacket = useCallback(
-    (protocol: BusProtocolType) => {
-      if (!busDecoderByMcuRef.current[selectedMcuKey]) {
-        busDecoderByMcuRef.current[selectedMcuKey] = createBusDecoderState();
-      }
-      const decoder = busDecoderByMcuRef.current[selectedMcuKey];
-      const tSec = simSnapshot?.time ?? 0;
-      const samples =
-        protocol === 'I2C'
-          ? generateI2cWaveformSamples(0x3c, false, [0x00, 0xae, 0x4f], true)
-          : generateSpiWaveformSamples([0x9f, 0x05, 0xaa], [0xef, 0x40, 0x18]);
-      const decoded = decodeWaveformBurst(decoder, samples, busTopology, tSec, true);
-      if (decoded.length > 0) {
-        setBusPacketsByMcu((prev) => ({
-          ...prev,
-          [selectedMcuKey]: [
-            ...(prev[selectedMcuKey] ?? []).slice(-199 + decoded.length),
-            ...decoded,
-          ],
-        }));
-        const pkt = decoded[decoded.length - 1];
-        appendTerminalLog(
-          'runtime',
-          pkt.protocol,
-          `Decoded ${pkt.protocol} packet (${pkt.addressHex} ${pkt.direction} ${pkt.ackStatus}): ${pkt.hexSummary}`,
-          selectedMcuKey
-        );
-      }
-    },
-    [selectedMcuKey, simSnapshot?.time, busTopology, appendTerminalLog]
-  );
 
   const selectedPort = authorizedPorts[selectedPortIdx] ?? null;
   const selectedPortDesc = selectedPort
@@ -1230,34 +1120,13 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
     }
   };
 
-  const handleClearSerialConsole = useCallback(() => {
-    setTerminalLogsByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
-    if (linkedMcu) {
-      simCursorByMcuRef.current[selectedMcuKey] = 0;
-      onClearMcuSerial(linkedMcu.id);
-    }
-  }, [selectedMcuKey, linkedMcu, onClearMcuSerial]);
-
-  useEffect(() => {
-    const onOverlayShortcut = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
-        e.preventDefault();
-        setSerialOverlayOpen((v) => !v);
-      } else if (e.key === 'Escape' && serialOverlayOpen) {
-        setSerialOverlayOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onOverlayShortcut);
-    return () => window.removeEventListener('keydown', onOverlayShortcut);
-  }, [serialOverlayOpen]);
-
   const showUploadProgress =
     flashState.active || flashState.stage !== 'IDLE' || Boolean(flashState.error);
 
   return (
     <div
       data-testid="hardware-lab-view"
-      className="relative flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden"
+      className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden"
     >
       <input
         ref={sketchFileRef}
@@ -1446,20 +1315,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             )}
           </select>
 
-          {onOpenSpicePcb && (
-            <button
-              type="button"
-              data-testid="hardware-open-pcb-btn"
-              onClick={() => onOpenSpicePcb('pcb')}
-              title="Open 2-Layer PCB Layout, Gerber Export & SPICE Workbench for this board"
-              className="hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] hover:opacity-90 text-xs font-semibold text-[var(--fs-accent-text)] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Cpu className="w-3.5 h-3.5 shrink-0" />
-              <span>PCB / SPICE</span>
-            </button>
-          )}
-
-          {/* Tools & Export Dropdown (keeps advanced actions 1 click away) */}
+          {/* Tools & Export Dropdown (keeps firmware/USB actions 1 click away) */}
           <div ref={moreMenuRef} className="relative">
             <button
               type="button"
@@ -1632,14 +1488,33 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             )}
           </div>
 
+          <button
+            type="button"
+            data-testid="hardware-libraries-tab"
+            onClick={() => setLibrariesSidebarOpen((open) => !open)}
+            aria-pressed={librariesSidebarOpen}
+            title={`Toggle left Libraries sidebar (${MCU_LIBRARIES_CATALOG.length} built-in Arduino, ESP32, STM32 & RP2040 libraries)`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              librariesSidebarOpen
+                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
+                : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+            <span>Libraries</span>
+            <span className="px-1.5 py-0.2 rounded bg-[var(--fs-input)] text-[10px] font-mono tabular-nums text-[var(--fs-text-2)]">
+              {MCU_LIBRARIES_CATALOG.length}
+            </span>
+          </button>
+
           <div className="h-5 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
 
-          {/* Arduino-IDE Top-Right Serial Monitor, Overlay & Plotter Quick Toggles */}
+          {/* Top-Right Serial Monitor Toggle */}
           <button
             type="button"
             onClick={() => openDrawerTab('terminal')}
             aria-pressed={bottomDrawerOpen && serialViewTab === 'terminal'}
-            title="Toggle Serial Monitor Drawer"
+            title="Toggle Serial Monitor"
             className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
               bottomDrawerOpen && serialViewTab === 'terminal'
                 ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
@@ -1649,56 +1524,13 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             <Terminal className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden lg:inline">Serial Monitor</span>
           </button>
-
-          <button
-            type="button"
-            data-testid="toggle-serial-overlay-btn"
-            onClick={() => setSerialOverlayOpen((v) => !v)}
-            aria-pressed={serialOverlayOpen}
-            aria-label="Toggle Serial Monitor Overlay"
-            title="Open floating Serial Monitor Overlay (Ctrl+Shift+M)"
-            className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-              serialOverlayOpen
-                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)] font-semibold'
-                : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
-            }`}
-          >
-            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden xl:inline">Overlay</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openDrawerTab('plotter')}
-            aria-pressed={bottomDrawerOpen && serialViewTab === 'plotter'}
-            title="Toggle Serial Plotter"
-            className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
-              bottomDrawerOpen && serialViewTab === 'plotter'
-                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
-                : 'border-[var(--fs-border)] bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5" />
-          </button>
-
-          {onOpenSimCanvas && (
-            <button
-              type="button"
-              onClick={onOpenSimCanvas}
-              title="Return to 2D Circuit Schematic"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] whitespace-nowrap cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">2D Circuit</span>
-            </button>
-          )}
         </div>
       </div>
 
       {/* Row 2: Flat Arduino-Style Sketch Tabs & Quiet Build Summary */}
       <div className="h-9 px-3 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-1 h-full min-w-0">
-          <div role="button" tabIndex={0}
+          <div
             onClick={() => {
               setFirmwareTab('sketch');
               setShowPinsHeader(false);
@@ -1756,7 +1588,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
           </button>
         </div>
 
-        {/* Unboxed Quiet Metadata (MCU chip + compile status) */}
+        {/* Unboxed Quiet Metadata */}
         <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums text-[var(--fs-text-3)] shrink-0">
           <span className="hidden sm:inline">{meta.mcuChip}</span>
           <span className="hidden sm:inline text-[var(--fs-text-4)]" aria-hidden="true">·</span>
@@ -1784,88 +1616,23 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
         </div>
       </div>
 
-      {/* Row 3: Live Circuit MCU & Connected LCD/OLED Telemetry Bar */}
+      {/* Row 3: Minimal Linked Circuit MCU Strip */}
       {linkedMcu && (
         <div
           data-testid="hardware-linked-circuit-bar"
-          className="px-3 py-1.5 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
+          className="h-7 px-3 bg-[var(--fs-bg)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 text-[11px] shrink-0"
         >
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-mono text-[11px] font-semibold">
-              <Cpu className="w-3 h-3 shrink-0" />
-              <span>
-                Linked Circuit MCU: {linkedMcu.name} ({spec.modelName})
-              </span>
+          <span className="inline-flex items-center gap-1.5 font-mono text-[var(--fs-text-2)] whitespace-nowrap truncate">
+            <Cpu className="w-3 h-3 text-[var(--fs-accent-text)] shrink-0" />
+            <span>
+              Linked Circuit MCU: <strong className="text-[var(--fs-text-1)]">{linkedMcu.name}</strong> ({spec.modelName})
             </span>
-
-            {circuitDisplays.map((disp) => {
-              const dispState = simSnapshot?.componentStates[disp.id];
-              const liveLines = dispState?.displayLines;
-              const line1 =
-                liveLines && liveLines.length > 0
-                  ? liveLines[0]
-                  : String(disp.properties.text_line1 ?? 'Ready');
-              const line2 =
-                liveLines && liveLines.length > 1
-                  ? liveLines[1]
-                  : String(disp.properties.text_line2 ?? '');
-              const isOled = disp.type === 'oled_display';
-              return (
-                <div
-                  key={disp.id}
-                  data-testid={`hardware-live-display-${disp.id}`}
-                  className={`inline-flex items-center gap-2 px-2.5 py-0.5 rounded border font-mono text-[11px] ${
-                    isOled
-                      ? 'bg-[#06131f] border-cyan-500/50 text-cyan-300'
-                      : 'bg-[#1a2e10] border-lime-500/50 text-lime-300'
-                  }`}
-                  title={`Live ${disp.name} screen output from circuit simulation`}
-                >
-                  <span className="text-[9px] uppercase tracking-wider opacity-75 font-bold">
-                    {disp.name}:
-                  </span>
-                  <span className="truncate max-w-[260px]">
-                    {line1}
-                    {line2 ? ` | ${line2}` : ''}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {onToggleSimRunning && (
-              <button
-                type="button"
-                onClick={onToggleSimRunning}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-semibold transition-colors cursor-pointer ${
-                  simRunning
-                    ? 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
-                    : 'border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)]'
-                }`}
-                title={simRunning ? 'Pause circuit simulation' : 'Start live circuit simulation'}
-              >
-                <Play className="w-3 h-3 shrink-0" />
-                <span>{simRunning ? 'Sim Running' : 'Start Sim'}</span>
-              </button>
-            )}
-            {onOpenFullIde && (
-              <button
-                type="button"
-                onClick={() => onOpenFullIde(linkedMcu.id)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[11px] font-medium text-[var(--fs-text-1)] transition-colors cursor-pointer"
-                title="Open step-by-step debugger, breakpoints, and full pinout modal"
-              >
-                <Cpu className="w-3 h-3 text-[var(--fs-accent-text)] shrink-0" />
-                <span>Debugger &amp; Pinout</span>
-              </button>
-            )}
-          </div>
+          </span>
         </div>
       )}
 
-      {/* Main Full-Width Editor Workspace */}
-      <div className="flex-1 min-h-[240px] flex flex-col overflow-hidden">
+      {/* Main Firmware Editor & Pin Reference Area */}
+      <div className="relative flex-1 min-h-[240px] flex flex-col overflow-hidden">
         {/* Optional Subtle Web Serial Notice (only if unavailable & not dismissed) */}
         {!webSerialAvailable && !dismissedSerialHint && (
           <div className="px-3 py-1.5 bg-[var(--fs-surface-muted)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 text-[11px] text-[var(--fs-text-2)] shrink-0">
@@ -1926,43 +1693,206 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
           </div>
         )}
 
-        {/* Editor or Binary Flasher Body */}
-        {firmwareTab === 'sketch' ? (
-          <div className="flex-1 min-h-[240px] flex flex-col p-3 gap-2 overflow-hidden">
-            <div className="flex-1 min-h-[220px] flex flex-col overflow-hidden">
-              {showPinsHeader ? (
-                <pre className="flex-1 overflow-auto rounded-md border border-[var(--fs-border-strong)] bg-[#080d16] p-4 font-mono text-xs leading-6 text-cyan-200">
-                  {buildPinsHeaderText(boardType)}
-                </pre>
-              ) : (
-                <McuCodeEditor
-                  value={draftCode}
-                  onChange={setDraftCode}
-                  errors={compileResult.errors}
-                  languageLabel={`${spec.modelName} C++`}
-                  boardType={boardType}
-                  mcuComponent={linkedMcu}
-                  components={components}
-                  connections={connections}
-                  onVerifyShortcut={handleVerifySketch}
-                  onFlashShortcut={() =>
-                    linkedMcu ? handleFlashToSim('reboot') : void handleFlashHardware()
-                  }
-                />
+        {/* Split Body: Left Libraries Sidebar + Right Sketch / Binary Editor */}
+        <div className="flex-1 min-h-[240px] flex overflow-hidden">
+          {librariesSidebarOpen && (
+            <aside
+              data-testid="hardware-libraries-panel"
+              aria-label="MCU Firmware Libraries"
+              className="w-64 lg:w-72 shrink-0 border-r border-[var(--fs-border)] bg-[var(--fs-surface)] flex flex-col min-h-0 overflow-hidden"
+            >
+              <div className="px-3 py-2 border-b border-[var(--fs-border)] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <BookOpen className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+                  <span className="text-xs font-semibold text-[var(--fs-text-1)] truncate">
+                    Libraries
+                  </span>
+                  <span className="text-[10.5px] font-mono tabular-nums text-[var(--fs-text-4)] shrink-0">
+                    {filteredLibraries.length}/{MCU_LIBRARIES_CATALOG.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLibrariesSidebarOpen(false)}
+                  aria-label="Collapse libraries sidebar"
+                  className="p-1 rounded text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="p-2.5 border-b border-[var(--fs-border)] space-y-2 shrink-0">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    aria-label="Search MCU libraries"
+                    value={libSearch}
+                    onChange={(e) => setLibSearch(e.target.value)}
+                    placeholder="Search libraries, headers..."
+                    className="w-full pl-8 pr-7 py-1.5 rounded-md bg-[var(--fs-input)] border border-[var(--fs-border-strong)] text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+                  />
+                  {libSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setLibSearch('')}
+                      aria-label="Clear library search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <select
+                    aria-label="Filter library category"
+                    value={libCategory}
+                    onChange={(e) => setLibCategory(e.target.value as 'all' | McuLibraryCategory)}
+                    className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-1 text-[11px] text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+                  >
+                    {MCU_LIBRARY_CATEGORIES.map((cat) => {
+                      const count =
+                        cat.id === 'all'
+                          ? MCU_LIBRARIES_CATALOG.length
+                          : MCU_LIBRARIES_CATALOG.filter((l) => l.category === cat.id).length;
+                      return (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.label} ({count})
+                        </option>
+                      );
+                    })}
+                  </select>
+
+                  <label className="inline-flex items-center gap-1 text-[11px] text-[var(--fs-text-2)] cursor-pointer select-none whitespace-nowrap shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={libOnlyCompatible}
+                      onChange={(e) => setLibOnlyCompatible(e.target.checked)}
+                      className="accent-sky-500"
+                    />
+                    <span>{activeBoardArch}</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1.5">
+                {filteredLibraries.length === 0 ? (
+                  <div className="py-8 px-2 text-center text-xs text-[var(--fs-text-3)] space-y-1.5">
+                    <div>No libraries match &ldquo;{libSearch}&rdquo;.</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLibSearch('');
+                        setLibCategory('all');
+                        setLibOnlyCompatible(false);
+                      }}
+                      className="text-[var(--fs-accent-text)] hover:underline cursor-pointer"
+                    >
+                      Reset filters
+                    </button>
+                  </div>
+                ) : (
+                  filteredLibraries.map((lib) => {
+                    const isIncluded = draftCode.includes(`#include <${lib.header}>`);
+                    const boardOk = isLibraryCompatibleWithBoard(lib, boardType);
+                    return (
+                      <div
+                        key={lib.id}
+                        className="rounded-md border border-[var(--fs-border)] bg-[var(--fs-bg)] p-2.5 space-y-1.5 hover:border-[var(--fs-border-strong)] transition-colors"
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-[var(--fs-text-1)] truncate">
+                              {lib.name}
+                            </div>
+                            <div className="text-[10.5px] font-mono text-[var(--fs-accent-text)] truncate">
+                              &lt;{lib.header}&gt;
+                            </div>
+                          </div>
+                          <span className="shrink-0 font-mono text-[10px] text-[var(--fs-text-4)]">
+                            v{lib.version}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[var(--fs-text-3)] leading-snug line-clamp-2">
+                          {lib.description}
+                        </p>
+                        <div className="pt-1 flex items-center justify-between gap-1.5">
+                          <span
+                            className={`text-[10px] font-mono truncate ${
+                              boardOk ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-4)]'
+                            }`}
+                          >
+                            {lib.architectures.join('/')}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => handleIncludeLibrary(lib, false)}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10.5px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                                isIncluded
+                                  ? 'border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)]'
+                                  : 'border-[var(--fs-border-strong)] bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-1)]'
+                              }`}
+                            >
+                              {isIncluded ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <Plus className="w-3 h-3" />
+                              )}
+                              <span>{isIncluded ? 'Included' : 'Include'}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleIncludeLibrary(lib, true)}
+                              title={`Insert ${lib.name} starter code into sketch`}
+                              className="px-1.5 py-0.5 rounded border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] hover:opacity-90 text-[10.5px] font-medium text-[var(--fs-accent-text)] transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              Use
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
+          )}
+
+          {/* Right Editor or Binary Flasher Body */}
+          {firmwareTab === 'sketch' ? (
+            <div className="flex-1 min-w-0 min-h-[240px] flex flex-col p-3 gap-2 overflow-hidden">
+              <div className="flex-1 min-h-[220px] flex flex-col overflow-hidden">
+                {showPinsHeader ? (
+                  <pre className="flex-1 overflow-auto rounded-md border border-[var(--fs-border-strong)] bg-[#080d16] p-4 font-mono text-xs leading-6 text-cyan-200">
+                    {buildPinsHeaderText(boardType)}
+                  </pre>
+                ) : (
+                  <McuCodeEditor
+                    value={draftCode}
+                    onChange={setDraftCode}
+                    errors={compileResult.errors}
+                    languageLabel={`${spec.modelName} C++`}
+                    onVerifyShortcut={handleVerifySketch}
+                    onFlashShortcut={() =>
+                      linkedMcu ? handleFlashToSim('reboot') : void handleFlashHardware()
+                    }
+                  />
+                )}
+              </div>
+
+              {!compileResult.ok && compileResult.errors.length > 0 && (
+                <div className="max-h-24 overflow-y-auto rounded-md border border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] px-3 py-2 text-xs font-mono text-[var(--fs-err-text)] space-y-0.5 shrink-0">
+                  {compileResult.errors.map((err, i) => (
+                    <div key={i}>
+                      Line {err.line}: {err.message}
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
-
-            {!compileResult.ok && compileResult.errors.length > 0 && (
-              <div className="max-h-24 overflow-y-auto rounded-md border border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] px-3 py-2 text-xs font-mono text-[var(--fs-err-text)] space-y-0.5 shrink-0">
-                {compileResult.errors.map((err, i) => (
-                  <div key={i}>
-                    Line {err.line}: {err.message}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
+          ) : (
           /* Clean External Binary Flasher Tab (.bin / .hex / .uf2 / .elf) */
           <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 overflow-y-auto">
             <div className="rounded-lg border border-dashed border-[var(--fs-border-strong)] bg-[var(--fs-surface)] p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
@@ -2064,6 +1994,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
             )}
           </div>
         )}
+        </div>
 
         {/* Contextual Upload Progress / Bootloader Probe Strip (only shown when active or after an action) */}
         {(showUploadProgress || probeResult) && (
@@ -2085,36 +2016,33 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               </div>
             )}
             {showUploadProgress && (
-              <div className="relative">
-                <FirmwareUploadProgress
-                  targetName={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
-                  targetChip={meta.mcuChip}
-                  stage={flashState.stage}
-                  progressPct={flashState.progressPct}
-                  active={flashState.active}
-                  error={flashState.error}
-                  logs={flashState.logs}
-                  artifactLabel={
-                    firmwareTab === 'binary' && externalFw
-                      ? `${externalFw.fileName} · ${externalFw.sizeBytes} B`
-                      : artifacts
-                        ? `${draftFilename || 'sketch.ino'} · ${artifacts.flashImage.length} B`
-                        : undefined
-                  }
-                />
-                {!flashState.active && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFlashState((prev) => ({ ...prev, stage: 'IDLE', progressPct: 0, error: null }))
-                    }
-                    aria-label="Dismiss upload status"
-                    className="absolute right-2 top-2 p-1 rounded text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
+              <FirmwareUploadProgress
+                targetName={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
+                targetChip={meta.mcuChip}
+                stage={flashState.stage}
+                progressPct={flashState.progressPct}
+                active={flashState.active}
+                error={flashState.error}
+                logs={flashState.logs}
+                artifactLabel={
+                  firmwareTab === 'binary' && externalFw
+                    ? `${externalFw.fileName} · ${externalFw.sizeBytes} B`
+                    : artifacts
+                      ? `${draftFilename || 'sketch.ino'} · ${artifacts.flashImage.length} B`
+                      : undefined
+                }
+                onDismiss={
+                  !flashState.active
+                    ? () =>
+                        setFlashState((prev) => ({
+                          ...prev,
+                          stage: 'IDLE',
+                          progressPct: 0,
+                          error: null,
+                        }))
+                    : undefined
+                }
+              />
             )}
           </div>
         )}
@@ -2140,21 +2068,7 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                       : 'Serial Monitor',
                   icon: Terminal,
                 },
-                { id: 'plotter', label: 'Plotter', icon: Activity },
                 { id: 'pins', label: 'Pins', icon: Zap },
-                {
-                  id: 'bus',
-                  label:
-                    activeBusPackets.length > 0
-                      ? `I2C / SPI (${activeBusPackets.length})`
-                      : 'I2C / SPI',
-                  icon: Network,
-                },
-                {
-                  id: 'realism',
-                  label: hardwareRealism.enabled ? 'Realism (ON)' : 'Realism',
-                  icon: Gauge,
-                },
                 ...(linkedMcu
                   ? [{ id: 'sim' as const, label: 'Sim Output', icon: Cpu }]
                   : []),
@@ -2214,12 +2128,11 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               <span className="hidden sm:inline">{serialHandle ? 'Disconnect' : 'Connect'}</span>
             </button>
 
-            {(serialViewTab === 'sim' || serialViewTab === 'plotter') && bottomDrawerOpen && (
+            {serialViewTab === 'sim' && bottomDrawerOpen && (
               <button
                 type="button"
                 onClick={() => {
-                  if (serialViewTab === 'plotter') setPlotSamples([]);
-                  else if (linkedMcu) onClearMcuSerial(linkedMcu.id);
+                  if (linkedMcu) onClearMcuSerial(linkedMcu.id);
                 }}
                 title="Clear output"
                 className="p-1 rounded text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
@@ -2261,9 +2174,13 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 onSendTx={(override) => void handleSendSerialTx(override)}
                 onHardReset={() => void handleTerminalHardReset()}
                 resetting={hardResetting}
-                onClearLogs={handleClearSerialConsole}
-                onOpenOverlay={() => setSerialOverlayOpen((v) => !v)}
-                overlayOpen={serialOverlayOpen}
+                onClearLogs={() => {
+                  setTerminalLogsByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
+                  if (linkedMcu) {
+                    simCursorByMcuRef.current[selectedMcuKey] = 0;
+                    onClearMcuSerial(linkedMcu.id);
+                  }
+                }}
               />
             )}
 
@@ -2283,29 +2200,6 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
               </div>
             )}
 
-            {serialViewTab === 'plotter' && (
-              <div className="flex-1 flex flex-col p-3 bg-[#080d16] gap-2 overflow-hidden">
-                <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
-                  <span>Serial Plotter ({plotSamples.length} samples)</span>
-                  <div className="flex items-center gap-3">
-                    {PLOT_COLORS.map((col, idx) => (
-                      <span key={idx} className="inline-flex items-center gap-1.5">
-                        <span className="w-2.5 h-0.5 rounded-full" style={{ backgroundColor: col }} />
-                        CH{idx + 1}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-                {plotSamples.length < 2 ? (
-                  <div className="flex-1 flex items-center justify-center text-xs font-mono text-slate-500">
-                    Print comma-separated numbers over Serial (e.g. &quot;12.4, 3.28&quot;) to plot live graphs.
-                  </div>
-                ) : (
-                  <SerialPlotterSvg samples={plotSamples} />
-                )}
-              </div>
-            )}
-
             {serialViewTab === 'pins' && (
               <HardwarePinMappingTable
                 targetLabel={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
@@ -2314,286 +2208,9 @@ export const HardwareLabView: React.FC<HardwareLabViewProps> = ({
                 simLinked={Boolean(linkedMcu)}
               />
             )}
-
-            {serialViewTab === 'bus' && (
-              <BusProtocolMonitor
-                targetLabel={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
-                topology={busTopology}
-                liveLevels={liveBusLevels}
-                packets={activeBusPackets}
-                onInjectSamplePacket={handleInjectSampleBusPacket}
-                onClearPackets={() => {
-                  busDecoderByMcuRef.current[selectedMcuKey] = createBusDecoderState();
-                  setBusPacketsByMcu((prev) => ({ ...prev, [selectedMcuKey]: [] }));
-                }}
-              />
-            )}
-
-            {serialViewTab === 'realism' && (
-              <div className="flex-1 overflow-y-auto p-4 bg-[var(--fs-surface)]">
-                <div className="max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {/* Left: Variance Presets & Sliders */}
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-[var(--fs-text-1)]">
-                        Real-World Hardware Tolerance
-                      </span>
-                      <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={hardwareRealism.enabled}
-                          onChange={(e) =>
-                            onUpdateHardwareRealism({
-                              ...hardwareRealism,
-                              enabled: e.target.checked,
-                              preset: e.target.checked
-                                ? hardwareRealism.preset === 'ideal'
-                                  ? 'custom'
-                                  : hardwareRealism.preset
-                                : 'ideal',
-                            })
-                          }
-                          className="accent-amber-500"
-                        />
-                        <span className="text-[var(--fs-text-2)]">Enable ± Variance</span>
-                      </label>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                      {REALISM_PRESETS.map((p) => {
-                        const active = hardwareRealism.preset === p.id;
-                        return (
-                          <button
-                            key={p.id}
-                            type="button"
-                            title={p.description}
-                            onClick={() =>
-                              onUpdateHardwareRealism(
-                                buildRealismConfigFromPreset(p.id, hardwareRealism.seed)
-                              )
-                            }
-                            className={`px-2 py-1.5 rounded border text-xs font-medium transition-colors cursor-pointer ${
-                              active
-                                ? 'border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] text-[var(--fs-warn-text)] font-semibold'
-                                : 'border-[var(--fs-border)] bg-[var(--fs-input)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
-                            }`}
-                          >
-                            {p.shortLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4 pt-1">
-                      <label className="space-y-1">
-                        <div className="flex justify-between font-mono text-[11px] text-[var(--fs-text-3)] tabular-nums">
-                          <span>Tolerance</span>
-                          <span className="text-[var(--fs-text-1)] font-semibold">
-                            ±{hardwareRealism.globalTolerancePct.toFixed(1)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={EFFICIENCY_TOLERANCE_MAX_PCT}
-                          step={0.5}
-                          value={hardwareRealism.globalTolerancePct}
-                          onChange={(e) =>
-                            onUpdateHardwareRealism({
-                              ...hardwareRealism,
-                              enabled: true,
-                              preset: 'custom',
-                              globalTolerancePct: Number(e.target.value),
-                            })
-                          }
-                          className="w-full accent-amber-500"
-                        />
-                      </label>
-
-                      <label className="space-y-1">
-                        <div className="flex justify-between font-mono text-[11px] text-[var(--fs-text-3)] tabular-nums">
-                          <span>Bias Trim</span>
-                          <span className="text-[var(--fs-text-1)] font-semibold">
-                            {hardwareRealism.globalBiasPct >= 0 ? '+' : ''}
-                            {hardwareRealism.globalBiasPct.toFixed(1)}%
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={EFFICIENCY_BIAS_MIN_PCT}
-                          max={EFFICIENCY_BIAS_MAX_PCT}
-                          step={0.5}
-                          value={hardwareRealism.globalBiasPct}
-                          onChange={(e) =>
-                            onUpdateHardwareRealism({
-                              ...hardwareRealism,
-                              enabled: true,
-                              preset: 'custom',
-                              globalBiasPct: Number(e.target.value),
-                            })
-                          }
-                          className="w-full accent-amber-500"
-                        />
-                      </label>
-                    </div>
-                  </div>
-
-                  {/* Right: Live Board Rail & Quick Trim */}
-                  <div className="space-y-2.5 text-xs font-mono tabular-nums border-t md:border-t-0 md:border-l border-[var(--fs-border)] pt-3 md:pt-0 md:pl-6">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[var(--fs-text-3)]">Effective Efficiency</span>
-                      <span className="text-[var(--fs-warn-text)] font-semibold">
-                        {resolvedMcuEff.effectivePct.toFixed(1)}% (
-                        {resolvedMcuEff.deltaPct >= 0 ? '+' : ''}
-                        {resolvedMcuEff.deltaPct.toFixed(1)}%)
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-[var(--fs-text-3)]">Logic Rail &amp; ADC Noise</span>
-                      <span
-                        className={
-                          predictedBrownout
-                            ? 'text-[var(--fs-err-text)] font-semibold'
-                            : 'text-[var(--fs-ok-text)] font-semibold'
-                        }
-                      >
-                        {effectiveCoreVolt.toFixed(2)}V / {spec.logicVoltage.toFixed(1)}V · ±
-                        {(resolvedMcuEff.noiseAmplitude * 100).toFixed(1)}%
-                      </span>
-                    </div>
-
-                    {predictedBrownout && (
-                      <div className="rounded border border-[var(--fs-err-border)] bg-[var(--fs-err-soft)] px-2.5 py-1.5 text-[11px] text-[var(--fs-err-text)] flex items-center gap-2 font-sans">
-                        <AlertTriangle className="w-3.5 h-3.5 text-[var(--fs-err-text)] shrink-0" />
-                        <span>Brownout risk: supply rail dropped below 72% of {spec.logicVoltage}V.</span>
-                      </div>
-                    )}
-
-                    {linkedMcu && (
-                      <div className="pt-2 border-t border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] text-[var(--fs-text-3)] inline-flex items-center gap-1.5 font-sans">
-                          <SlidersHorizontal className="w-3.5 h-3.5" />
-                          <span>{linkedMcu.name} Trim</span>
-                        </span>
-                        <div className="flex items-center gap-1">
-                          {[-5, -1, 0, 1, 5].map((step) => (
-                            <button
-                              key={step}
-                              type="button"
-                              onClick={() => {
-                                const nextBias =
-                                  step === 0
-                                    ? 0
-                                    : adjustEfficiencyBias(
-                                        Number(linkedMcu.properties.efficiency_bias ?? 0),
-                                        step
-                                      );
-                                onUpdateComponentProperties(linkedMcu.id, {
-                                  efficiency_bias: nextBias,
-                                });
-                              }}
-                              className="px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-input)] hover:bg-[var(--fs-elevated)] text-[11px] cursor-pointer"
-                            >
-                              {step === 0 ? '0%' : step > 0 ? `+${step}%` : `${step}%`}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         )}
       </div>
-
-      {/* Floating Draggable Serial Monitor Overlay for Selected MCU */}
-      <HardwareSerialMonitorOverlay
-        open={serialOverlayOpen}
-        onClose={() => setSerialOverlayOpen(false)}
-        targetLabel={linkedMcu ? `${linkedMcu.name} (${spec.modelName})` : spec.modelName}
-        usbConnected={Boolean(serialHandle)}
-        usbPortLabel={selectedPortDesc?.chipName ?? null}
-        baudRate={baudRate}
-        onChangeBaudRate={setBaudRate}
-        simLinked={Boolean(linkedMcu)}
-        simRunning={simRunning}
-        entries={activeTerminalLogs}
-        txInput={txInput}
-        onTxInputChange={setTxInput}
-        onSendTx={(override) => void handleSendSerialTx(override)}
-        onClearConsole={handleClearSerialConsole}
-        onHardReset={() => void handleTerminalHardReset()}
-        resetting={hardResetting}
-      />
     </div>
-  );
-};
-
-const SerialPlotterSvg: React.FC<{ samples: PlotSample[] }> = ({ samples }) => {
-  const width = 460;
-  const height = 160;
-  const pad = 12;
-
-  let minV = Infinity;
-  let maxV = -Infinity;
-  let maxCh = 1;
-  for (const s of samples) {
-    maxCh = Math.max(maxCh, s.values.length);
-    for (const v of s.values) {
-      if (v < minV) minV = v;
-      if (v > maxV) maxV = v;
-    }
-  }
-  if (!Number.isFinite(minV) || !Number.isFinite(maxV)) {
-    minV = 0;
-    maxV = 1;
-  }
-  if (Math.abs(maxV - minV) < 1e-6) {
-    minV -= 1;
-    maxV += 1;
-  }
-
-  const polylines = Array.from({ length: maxCh }, (_, ch) => {
-    const pts: string[] = [];
-    samples.forEach((s, idx) => {
-      const v = s.values[ch];
-      if (v === undefined) return;
-      const x = pad + (idx / Math.max(1, samples.length - 1)) * (width - pad * 2);
-      const y = height - pad - ((v - minV) / (maxV - minV)) * (height - pad * 2);
-      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-    });
-    return { ch, points: pts.join(' '), color: PLOT_COLORS[ch % PLOT_COLORS.length] };
-  });
-
-  return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full flex-1 min-h-[120px] rounded border border-slate-800 bg-[#05080f]"
-      preserveAspectRatio="none"
-    >
-      <line x1={pad} y1={pad} x2={width - pad} y2={pad} stroke="#1e293b" strokeDasharray="3 3" />
-      <line x1={pad} y1={height / 2} x2={width - pad} y2={height / 2} stroke="#1e293b" strokeDasharray="3 3" />
-      <line x1={pad} y1={height - pad} x2={width - pad} y2={height - pad} stroke="#1e293b" strokeDasharray="3 3" />
-      {polylines.map(
-        (pl) =>
-          pl.points && (
-            <polyline
-              key={pl.ch}
-              fill="none"
-              stroke={pl.color}
-              strokeWidth={1.8}
-              points={pl.points}
-            />
-          )
-      )}
-      <text x={pad} y={pad + 9} fill="#94a3b8" fontSize="9" fontFamily="monospace">
-        {maxV.toFixed(2)}
-      </text>
-      <text x={pad} y={height - pad - 2} fill="#94a3b8" fontSize="9" fontFamily="monospace">
-        {minV.toFixed(2)}
-      </text>
-    </svg>
   );
 };

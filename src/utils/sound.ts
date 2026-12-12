@@ -5,6 +5,13 @@ import {
   MCU_TYPES,
   PRESSURE_SOURCE_TYPES,
 } from '../symbols/catalog';
+import {
+  mediaInterface,
+  MediaTriggerBusEvent,
+  simulationEventBus,
+  SimulationEventBus,
+} from '../engine/mediaInterface';
+import { audioStreamBus } from '../engine/audioStreamBus';
 
 // Pentatonic C-major / A-minor industrial ambient scale (Hz)
 const WORKING_SCALE_HZ = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
@@ -13,11 +20,14 @@ export type SounderPattern = 'steady' | 'pulse' | 'chirp' | 'siren';
 
 export interface ActiveSounderDescriptor {
   id: string;
-  type: 'buzzer' | 'speaker_8ohm';
+  type: 'buzzer' | 'speaker_8ohm' | 'speaker_output';
   freqHz: number;
   waveform: OscillatorType;
   pattern: SounderPattern;
   gain: number;
+  audioMode?: 'tone' | 'mp3' | 'mic';
+  audioSourceCompId?: string;
+  audioTrackName?: string;
 }
 
 export type ElectricalFailureKind =
@@ -35,10 +45,22 @@ export interface ElectricalFailureEvent {
   message: string;
 }
 
+export interface ComponentAudioTrackMeta {
+  compId: string;
+  trackName: string;
+  durationSec: number;
+  buffer: AudioBuffer | null;
+}
+
 interface SounderAudioNode {
   osc: OscillatorNode;
+  oscGain: GainNode;
   filter: BiquadFilterNode;
   gain: GainNode;
+  bufferSource?: AudioBufferSourceNode | null;
+  bufferCompId?: string;
+  micConnected?: boolean;
+  pcmFrameSeq?: number;
 }
 
 /**
@@ -55,7 +77,7 @@ export function extractActiveSounders(
   const active: ActiveSounderDescriptor[] = [];
 
   for (const c of components) {
-    if (c.type !== 'buzzer' && c.type !== 'speaker_8ohm') continue;
+    if (c.type !== 'buzzer' && c.type !== 'speaker_8ohm' && c.type !== 'speaker_output') continue;
     const st = snapshot.componentStates[c.id];
     if (!st?.energized || st.shortCircuit || st.faultMode === 'open_circuit') continue;
 
@@ -98,8 +120,25 @@ export function extractActiveSounders(
 
     const vMag = Math.abs(st.voltage ?? (isBuzzer ? 12 : 5));
     const normLevel = Math.max(0.25, Math.min(1, vMag / (isBuzzer ? 24 : 8)));
-    const maxGain = isBuzzer ? 0.042 : 0.052;
-    const gain = gate > 0 ? Number((maxGain * normLevel * gate).toFixed(4)) : 0.0001;
+    const volScale = Math.max(0, Math.min(1.5, Number(c.properties.volume_pct ?? 100) / 100));
+    const audioMode: 'tone' | 'mp3' | 'mic' =
+      st.audioMode === 'mp3' || st.audioMode === 'mic'
+        ? st.audioMode
+        : Boolean(c.properties.mic_passthrough)
+          ? 'mic'
+          : Boolean(c.properties.audio_track_name) && c.properties.audio_playing !== false
+            ? 'mp3'
+            : 'tone';
+    const maxGain =
+      audioMode === 'mp3' || audioMode === 'mic'
+        ? 0.28
+        : isBuzzer
+          ? 0.042
+          : 0.052;
+    const gain =
+      gate > 0 && volScale > 0
+        ? Number((maxGain * normLevel * volScale * gate).toFixed(4))
+        : 0.0001;
 
     active.push({
       id: c.id,
@@ -108,6 +147,11 @@ export function extractActiveSounders(
       waveform,
       pattern,
       gain,
+      audioMode,
+      audioSourceCompId: st.audioSourceCompId ?? (audioMode !== 'tone' ? c.id : undefined),
+      audioTrackName:
+        st.audioTrackName ??
+        (c.properties.audio_track_name ? String(c.properties.audio_track_name) : undefined),
     });
   }
 
@@ -199,7 +243,7 @@ export function detectElectricalFailureEvents(
 }
 
 /**
- * Procedural Web Audio synthesizer for MechaSim:
+ * Procedural Web Audio synthesizer for RoboSim:
  * - Zero external audio files (100% synthesized, zero 404s)
  * - Domain-aware musical cues for component placement, hose/wire connection, actuation, and 3D collisions
  * - Live continuous working soundscape (pump hum, fluid flow/cylinder stroke, relief hiss, relay clicks)
@@ -211,7 +255,8 @@ export function detectElectricalFailureEvents(
 class SoundFX {
   private ctx: AudioContext | null = null;
   private _enabled = true;
-  private _musicEnabled = true;
+  // Disabled by default so ambient chimes never play over microphone capture or speaker circuits
+  private _musicEnabled = false;
 
   // Continuous working audio bus (created lazily on first active simulation frame)
   private masterGain: GainNode | null = null;
@@ -227,6 +272,165 @@ class SoundFX {
 
   // Dedicated polyphonic buzzer / speaker transducer nodes keyed by component ID
   private sounderNodes = new Map<string, SounderAudioNode>();
+
+  // Uploaded MP3 / WAV audio buffers keyed by component ID (Arduino / MCU / Speaker)
+  private componentAudioTracks = new Map<string, ComponentAudioTrackMeta>();
+  private previewBufferSource: AudioBufferSourceNode | null = null;
+  private eventBusBufferSources = new Map<string, { source: AudioBufferSourceNode; gain: GainNode }>();
+  private lastMediaTriggerEvent: MediaTriggerBusEvent | null = null;
+  private busUnsubscribers: Array<() => void> = [];
+
+  constructor() {
+    this.bindMediaEventBus(simulationEventBus);
+  }
+
+  /**
+   * Connects the Web Audio API synthesizer and buffer engine to a `SimulationEventBus`
+   * so `media:trigger`, `media:unload`, and `sim:lifecycle` events immediately control
+   * Web Audio `AudioBufferSourceNode` playback.
+   */
+  bindMediaEventBus(bus: SimulationEventBus): void {
+    for (const unsub of this.busUnsubscribers) {
+      unsub();
+    }
+    this.busUnsubscribers = [
+      bus.on('media:trigger', (evt) => {
+        this.handleMediaTriggerEvent(evt);
+      }),
+      bus.on('media:unload', (evt) => {
+        this.stopEventBusBuffer(evt.compId);
+      }),
+      bus.on('sim:lifecycle', (evt) => {
+        if (evt.state === 'paused' || evt.state === 'reset') {
+          this.stopAllEventBusBuffers();
+        }
+      }),
+    ];
+  }
+
+  getLastMediaTriggerEvent(): MediaTriggerBusEvent | null {
+    return this.lastMediaTriggerEvent;
+  }
+
+  private handleMediaTriggerEvent(evt: MediaTriggerBusEvent): void {
+    this.lastMediaTriggerEvent = evt;
+    if (evt.action === 'stop' || evt.action === 'pause') {
+      this.stopEventBusBuffer(evt.compId);
+      this.stopEventBusBuffer(evt.targetCompId);
+      // Also silence any active transducer buffer source matching this component
+      for (const [id, node] of this.sounderNodes.entries()) {
+        if (id === evt.targetCompId || node.bufferCompId === evt.compId) {
+          if (node.bufferSource) {
+            try {
+              node.bufferSource.stop();
+              node.bufferSource.disconnect();
+            } catch {
+              // ignore
+            }
+            node.bufferSource = null;
+            node.bufferCompId = undefined;
+          }
+        }
+      }
+      return;
+    }
+
+    // For 'play' or 'resume': check for rule-specific or component-level AudioBuffer first
+    const ruleKey = evt.ruleId ? `${evt.compId}::${evt.ruleId}` : null;
+    const meta =
+      (ruleKey ? this.componentAudioTracks.get(ruleKey) : undefined) ??
+      this.componentAudioTracks.get(evt.compId) ??
+      this.componentAudioTracks.get(evt.targetCompId);
+
+    if (
+      this.sounderNodes.has(evt.targetCompId) &&
+      evt.reason !== 'register_match' &&
+      evt.reason !== 'sim_event' &&
+      evt.reason !== 'manual'
+    ) {
+      return;
+    }
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (meta?.buffer) {
+      this.stopEventBusBuffer(ruleKey ?? evt.compId);
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = meta.buffer;
+        src.loop = evt.loop;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(Math.max(0.02, Math.min(0.45, evt.gain * 0.32)), ctx.currentTime);
+        src.connect(g);
+        g.connect(ctx.destination);
+        src.start();
+        this.eventBusBufferSources.set(ruleKey ?? evt.compId, { source: src, gain: g });
+      } catch {
+        // ignore Web Audio state error
+      }
+    } else if (
+      evt.reason === 'manual' ||
+      evt.reason === 'rising_edge' ||
+      evt.reason === 'serial_cmd' ||
+      evt.reason === 'register_match' ||
+      evt.reason === 'sim_event'
+    ) {
+      this.playMusicalTrackCue(evt.trackName, evt.gain);
+    }
+  }
+
+  /** Synthesizes a multi-note musical motif via Web Audio API based on the track name when no binary MP3 file buffer is present */
+  playMusicalTrackCue(trackName: string, volume = 0.85): void {
+    const lower = trackName.toLowerCase();
+    const baseGain = Math.max(0.02, Math.min(0.09, volume * 0.075));
+    if (lower.includes('fanfare') || lower.includes('victory')) {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((f, i) => this.playTone(f, 0.14, 'square', baseGain, undefined, i * 0.11));
+    } else if (lower.includes('bass') || lower.includes('groove') || lower.includes('drum')) {
+      const notes = [110.0, 146.83, 164.81, 130.81];
+      notes.forEach((f, i) => this.playTone(f, 0.16, 'sawtooth', baseGain * 1.1, f * 0.5, i * 0.12));
+    } else if (lower.includes('alarm') || lower.includes('siren')) {
+      this.playTone(880, 0.14, 'sawtooth', baseGain, 1320, 0);
+      this.playTone(1320, 0.14, 'sawtooth', baseGain, 880, 0.15);
+    } else {
+      // Cyberpunk / Chiptune Synth Arpeggio (A minor -> C major)
+      const notes = [440.0, 523.25, 659.25, 880.0, 783.99, 659.25];
+      notes.forEach((f, i) => this.playTone(f, 0.12, 'triangle', baseGain, undefined, i * 0.09));
+    }
+  }
+
+  private stopEventBusBuffer(compId: string): void {
+    const entry = this.eventBusBufferSources.get(compId);
+    if (!entry) return;
+    try {
+      entry.source.stop();
+      entry.source.disconnect();
+      entry.gain.disconnect();
+    } catch {
+      // ignore
+    }
+    this.eventBusBufferSources.delete(compId);
+  }
+
+  private stopAllEventBusBuffers(): void {
+    for (const compId of Array.from(this.eventBusBufferSources.keys())) {
+      this.stopEventBusBuffer(compId);
+    }
+  }
+
+  // Live Microphone Web Audio capture state (microphone_input / sound_mic_sensor / MCU / Speaker passthrough)
+  private micStream: MediaStream | null = null;
+  private micSourceNode: MediaStreamAudioSourceNode | null = null;
+  private micAnalyser: AnalyserNode | null = null;
+  private micMonitorTimer: number | null = null;
+  private micActiveComponents = new Set<string>();
+  private micCallbacks = new Map<string, (db: number) => void>();
+  private micCaptureConfigs = new Map<
+    string,
+    { sampleRateHz?: number; biasV?: number; gainDb?: number; busChannel?: string }
+  >();
+  private liveMicLevelDb = 45;
+  private micSyntheticFallback = false;
 
   // Generative working music sequencer state
   private musicTimer: number | null = null;
@@ -597,7 +801,372 @@ class SoundFX {
     this.reliefGain = reliefGain;
   }
 
-  /** Synchronizes continuous Web Audio oscillator nodes for all active buzzers and speakers */
+  /**
+   * Decodes an uploaded MP3 / WAV / OGG File into a Web Audio AudioBuffer and attaches it to
+   * an Arduino/MCU or Speaker component ID so it plays through any wired speaker when energized.
+   */
+  async loadComponentAudioFile(
+    compId: string,
+    file: File
+  ): Promise<{ trackName: string; durationSec: number }> {
+    const trackName = file.name || 'uploaded_audio.mp3';
+    const ctx = this.ensureContext();
+    let decoded: AudioBuffer | null = null;
+    let durationSec = 0;
+    let sampleRateHz = 44100;
+    let channels = 2;
+    if (ctx && typeof file.arrayBuffer === 'function') {
+      try {
+        const ab = await file.arrayBuffer();
+        decoded = await ctx.decodeAudioData(ab.slice(0));
+        durationSec = Number(decoded.duration.toFixed(1));
+        sampleRateHz = decoded.sampleRate || 44100;
+        channels = decoded.numberOfChannels || 2;
+      } catch {
+        decoded = null;
+      }
+    }
+    this.componentAudioTracks.set(compId, {
+      compId,
+      trackName,
+      durationSec,
+      buffer: decoded,
+    });
+    mediaInterface.registerAudioTrack({
+      compId,
+      trackName,
+      durationSec,
+      mimeType: file.type || 'audio/mpeg',
+      sampleRateHz,
+      channels,
+    });
+    // Force any running sounder node using this component's buffer to refresh
+    for (const [, node] of this.sounderNodes.entries()) {
+      if (node.bufferCompId === compId && node.bufferSource) {
+        try {
+          node.bufferSource.stop();
+          node.bufferSource.disconnect();
+        } catch {
+          // ignore
+        }
+        node.bufferSource = null;
+        node.bufferCompId = undefined;
+      }
+    }
+    return { trackName, durationSec };
+  }
+
+  /** Directly registers a pre-decoded or synthesized AudioBuffer for a component (useful for demos & unit tests) */
+  setComponentAudioBuffer(
+    compId: string,
+    trackName: string,
+    buffer: AudioBuffer | null,
+    durationSec = buffer?.duration ?? 4.0
+  ) {
+    this.componentAudioTracks.set(compId, {
+      compId,
+      trackName,
+      durationSec,
+      buffer,
+    });
+    mediaInterface.registerAudioTrack({
+      compId,
+      trackName,
+      durationSec,
+      sampleRateHz: buffer?.sampleRate ?? 44100,
+      channels: buffer?.numberOfChannels ?? 2,
+    });
+  }
+
+  clearComponentAudioFile(compId: string) {
+    this.componentAudioTracks.delete(compId);
+    this.stopEventBusBuffer(compId);
+    mediaInterface.unregisterAudioTrack(compId);
+    for (const [, node] of this.sounderNodes.entries()) {
+      if (node.bufferCompId === compId && node.bufferSource) {
+        try {
+          node.bufferSource.stop();
+          node.bufferSource.disconnect();
+        } catch {
+          // ignore
+        }
+        node.bufferSource = null;
+        node.bufferCompId = undefined;
+      }
+    }
+  }
+
+  getComponentAudioMeta(compId: string): ComponentAudioTrackMeta | null {
+    return this.componentAudioTracks.get(compId) ?? null;
+  }
+
+  /** Plays a short 3-second preview of an uploaded MP3 track (or Arduino PCM melody fallback) */
+  playComponentAudioPreview(compId: string) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    if (this.previewBufferSource) {
+      try {
+        this.previewBufferSource.stop();
+        this.previewBufferSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.previewBufferSource = null;
+    }
+    const meta = this.componentAudioTracks.get(compId);
+    if (meta?.buffer) {
+      try {
+        const src = ctx.createBufferSource();
+        src.buffer = meta.buffer;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.24, ctx.currentTime);
+        src.connect(g);
+        g.connect(ctx.destination);
+        src.start();
+        src.stop(ctx.currentTime + Math.min(4.0, meta.buffer.duration));
+        this.previewBufferSource = src;
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    // Synthesized Arduino PCM / Chiptune preview melody when no raw MP3 buffer is decoded
+    const notes = [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5];
+    notes.forEach((n, idx) => {
+      this.playTone(n, 0.13, 'triangle', 0.065, undefined, idx * 0.14);
+    });
+  }
+
+  /**
+   * Requests real browser microphone permission (`navigator.mediaDevices.getUserMedia`),
+   * opens the hardware audio stream, and pushes live PCM frames onto `audioStreamBus`
+   * for `MicrophoneInput`, `sound_mic_sensor`, MCU C++ firmware, and `SpeakerOutput`/`speaker_8ohm`.
+   *
+   * Never pretends hardware mic is active if browser permission is denied or unavailable.
+   */
+  async startLiveMicrophone(
+    compId: string,
+    onLevelDb?: (db: number) => void,
+    options?: {
+      sampleRateHz?: number;
+      biasV?: number;
+      gainDb?: number;
+      busChannel?: string;
+      allowSyntheticFallback?: boolean;
+    }
+  ): Promise<{
+    active: boolean;
+    mode: 'hardware_mic' | 'synth_mic' | 'denied' | 'unavailable';
+    error?: string;
+  }> {
+    if (onLevelDb) {
+      this.micCallbacks.set(compId, onLevelDb);
+    }
+    this.micCaptureConfigs.set(compId, {
+      sampleRateHz: options?.sampleRateHz,
+      biasV: options?.biasV,
+      gainDb: options?.gainDb,
+      busChannel: options?.busChannel,
+    });
+
+    // Stop any ambient music loop immediately when starting live microphone capture
+    this.stopMusicLoop();
+
+    const hasBrowserMedia =
+      typeof window !== 'undefined' &&
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices) &&
+      typeof navigator.mediaDevices.getUserMedia === 'function';
+
+    if (!hasBrowserMedia) {
+      const msg =
+        'Microphone API (navigator.mediaDevices.getUserMedia) is unavailable in this environment.';
+      audioStreamBus.setMicPermissionStatus('unavailable', msg);
+      if (options?.allowSyntheticFallback) {
+        this.micActiveComponents.add(compId);
+        this.micSyntheticFallback = true;
+        return { active: true, mode: 'synth_mic', error: msg };
+      }
+      this.micActiveComponents.delete(compId);
+      audioStreamBus.stopMicStream(compId);
+      this.micSyntheticFallback = false;
+      return { active: false, mode: 'unavailable', error: msg };
+    }
+
+    const hasLiveTrack = Boolean(
+      this.micStream &&
+        this.micStream.getAudioTracks().some((t) => t.readyState === 'live')
+    );
+
+    if (!hasLiveTrack) {
+      audioStreamBus.setMicPermissionStatus('requesting', null);
+      try {
+        // Call getUserMedia immediately inside user click gesture so browser prompts reliably
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        this.micStream = stream;
+        const ctx = this.ensureContext();
+        if (ctx) {
+          if (this.micSourceNode) {
+            try {
+              this.micSourceNode.disconnect();
+            } catch {
+              // ignore
+            }
+          }
+          this.micSourceNode = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          this.micSourceNode.connect(analyser);
+          this.micAnalyser = analyser;
+        }
+        this.micSyntheticFallback = false;
+        audioStreamBus.setMicPermissionStatus('granted', null);
+      } catch (err) {
+        const rawMsg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Microphone permission was denied or blocked by browser settings.';
+        audioStreamBus.setMicPermissionStatus('denied', rawMsg);
+        this.micCallbacks.delete(compId);
+        this.micCaptureConfigs.delete(compId);
+        this.micActiveComponents.delete(compId);
+        audioStreamBus.stopMicStream(compId);
+        if (options?.allowSyntheticFallback) {
+          this.micActiveComponents.add(compId);
+          this.micSyntheticFallback = true;
+          return { active: true, mode: 'synth_mic', error: rawMsg };
+        }
+        this.micSyntheticFallback = false;
+        return { active: false, mode: 'denied', error: rawMsg };
+      }
+    } else {
+      audioStreamBus.setMicPermissionStatus('granted', null);
+      const ctx = this.ensureContext();
+      if (ctx && this.micStream && !this.micSourceNode) {
+        this.micSourceNode = ctx.createMediaStreamSource(this.micStream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        this.micSourceNode.connect(analyser);
+        this.micAnalyser = analyser;
+      }
+      this.micSyntheticFallback = false;
+    }
+
+    this.micActiveComponents.add(compId);
+
+    // Seed an active stream frame immediately so the solver sees hardwareActive = true
+    audioStreamBus.pushMicFrame(compId, new Float32Array(128), {
+      sampleRateHz: options?.sampleRateHz ?? this.ctx?.sampleRate ?? 16000,
+      biasV: options?.biasV ?? 2.5,
+      gainDb: options?.gainDb ?? 0,
+      busChannel: options?.busChannel ?? 'MIC_IN_0',
+      hardwareActive: true,
+    });
+
+    if (this.micMonitorTimer === null && typeof window !== 'undefined') {
+      const floatBuf = new Float32Array(256);
+      const byteBuf = new Uint8Array(256);
+      this.micMonitorTimer = window.setInterval(() => {
+        if (this.micActiveComponents.size === 0) return;
+        if (this.micAnalyser && !this.micSyntheticFallback) {
+          if (typeof this.micAnalyser.getFloatTimeDomainData === 'function') {
+            this.micAnalyser.getFloatTimeDomainData(floatBuf);
+          } else {
+            this.micAnalyser.getByteTimeDomainData(byteBuf);
+            for (let i = 0; i < byteBuf.length; i++) {
+              floatBuf[i] = (byteBuf[i] - 128) / 128;
+            }
+          }
+
+          let lastDb = 42;
+          for (const activeId of this.micActiveComponents) {
+            const cfg = this.micCaptureConfigs.get(activeId);
+            const streamState = audioStreamBus.pushMicFrame(activeId, floatBuf, {
+              sampleRateHz: cfg?.sampleRateHz ?? this.ctx?.sampleRate ?? 16000,
+              biasV: cfg?.biasV ?? 2.5,
+              gainDb: cfg?.gainDb ?? 0,
+              busChannel: cfg?.busChannel ?? 'MIC_IN_0',
+              hardwareActive: true,
+            });
+            lastDb = streamState.levelDb;
+            this.micCallbacks.get(activeId)?.(streamState.levelDb);
+          }
+          this.liveMicLevelDb = lastDb;
+        }
+      }, 33);
+    }
+
+    return {
+      active: true,
+      mode: 'hardware_mic',
+    };
+  }
+
+  stopLiveMicrophone(compId?: string) {
+    if (compId) {
+      this.micActiveComponents.delete(compId);
+      this.micCallbacks.delete(compId);
+      this.micCaptureConfigs.delete(compId);
+      audioStreamBus.stopMicStream(compId);
+    } else {
+      for (const id of Array.from(this.micActiveComponents)) {
+        audioStreamBus.stopMicStream(id);
+      }
+      this.micActiveComponents.clear();
+      this.micCallbacks.clear();
+      this.micCaptureConfigs.clear();
+    }
+    if (this.micActiveComponents.size > 0) return;
+
+    if (this.micMonitorTimer !== null && typeof window !== 'undefined') {
+      window.clearInterval(this.micMonitorTimer);
+      this.micMonitorTimer = null;
+    }
+    for (const [, node] of this.sounderNodes.entries()) {
+      if (node.micConnected && this.micSourceNode) {
+        try {
+          this.micSourceNode.disconnect(node.filter);
+        } catch {
+          // ignore
+        }
+        node.micConnected = false;
+      }
+    }
+    if (this.micSourceNode) {
+      try {
+        this.micSourceNode.disconnect();
+      } catch {
+        // ignore
+      }
+      this.micSourceNode = null;
+    }
+    if (this.micStream) {
+      for (const track of this.micStream.getTracks()) {
+        track.stop();
+      }
+      this.micStream = null;
+    }
+    this.micAnalyser = null;
+    this.micSyntheticFallback = false;
+    this.liveMicLevelDb = 45;
+  }
+
+  isLiveMicrophoneActive(compId?: string): boolean {
+    if (compId) return this.micActiveComponents.has(compId);
+    return this.micActiveComponents.size > 0;
+  }
+
+  getLiveMicrophoneLevelDb(): number {
+    return this.liveMicLevelDb;
+  }
+
+  /** Synchronizes continuous Web Audio oscillator, MP3 buffer, and live microphone nodes for all active buzzers and speakers */
   private syncTransducerSounders(
     ctx: AudioContext,
     snapshot: SimulationSnapshot,
@@ -617,28 +1186,30 @@ class SoundFX {
           osc.type = s.waveform;
           osc.frequency.setValueAtTime(s.freqHz, now);
 
+          const oscGain = ctx.createGain();
+          oscGain.gain.setValueAtTime(1.0, now);
+
           const filter = ctx.createBiquadFilter();
           if (s.type === 'buzzer') {
-            // Resonant piezo cavity bandpass
             filter.type = 'bandpass';
             filter.frequency.setValueAtTime(Math.min(6000, Math.max(400, s.freqHz)), now);
             filter.Q.setValueAtTime(2.2, now);
           } else {
-            // Dynamic 8-ohm speaker warm cone response
             filter.type = 'lowpass';
-            filter.frequency.setValueAtTime(3400, now);
-            filter.Q.setValueAtTime(0.9, now);
+            filter.frequency.setValueAtTime(3800, now);
+            filter.Q.setValueAtTime(0.85, now);
           }
 
           const gain = ctx.createGain();
           gain.gain.setValueAtTime(0.0001, now);
 
-          osc.connect(filter);
+          osc.connect(oscGain);
+          oscGain.connect(filter);
           filter.connect(gain);
           gain.connect(this.masterGain);
           osc.start(now);
 
-          node = { osc, filter, gain };
+          node = { osc, oscGain, filter, gain, bufferSource: null, micConnected: false };
           this.sounderNodes.set(s.id, node);
         } catch {
           continue;
@@ -646,14 +1217,128 @@ class SoundFX {
       }
 
       try {
-        if (node.osc.type !== s.waveform) {
-          node.osc.type = s.waveform;
+        const srcCompId = s.audioSourceCompId ?? s.id;
+        const trackMeta =
+          this.componentAudioTracks.get(srcCompId) ?? this.componentAudioTracks.get(s.id);
+
+        if (s.audioMode === 'mp3' && trackMeta?.buffer) {
+          // Route decoded MP3 AudioBuffer through the speaker cone filter & voltage-controlled gain
+          if (!node.bufferSource || node.bufferCompId !== trackMeta.compId) {
+            if (node.bufferSource) {
+              try {
+                node.bufferSource.stop();
+                node.bufferSource.disconnect();
+              } catch {
+                // ignore
+              }
+            }
+            const bufSrc = ctx.createBufferSource();
+            bufSrc.buffer = trackMeta.buffer;
+            bufSrc.loop = true;
+            bufSrc.connect(node.filter);
+            bufSrc.start(now);
+            node.bufferSource = bufSrc;
+            node.bufferCompId = trackMeta.compId;
+          }
+          // Mute raw carrier oscillator while real MP3 buffer streams
+          node.oscGain.gain.setTargetAtTime(0.0001, now, 0.015);
+          node.gain.gain.setTargetAtTime(Math.min(0.45, s.gain * 1.4), now, 0.02);
+        } else if (s.audioMode === 'mic' && this.micSourceNode && !this.micSyntheticFallback) {
+          // Route live hardware Microphone stream directly into the speaker cone filter!
+          if (node.bufferSource) {
+            try {
+              node.bufferSource.stop();
+              node.bufferSource.disconnect();
+            } catch {
+              // ignore
+            }
+            node.bufferSource = null;
+            node.bufferCompId = undefined;
+          }
+          if (!node.micConnected) {
+            this.micSourceNode.connect(node.filter);
+            node.micConnected = true;
+          }
+          node.oscGain.gain.setTargetAtTime(0.0001, now, 0.015);
+          node.gain.gain.setTargetAtTime(Math.min(0.55, s.gain * 1.6), now, 0.02);
+        } else {
+          // Tear down MP3 buffer or hardware mic tap if switched back to tone or bus PCM
+          if (node.bufferSource) {
+            try {
+              node.bufferSource.stop();
+              node.bufferSource.disconnect();
+            } catch {
+              // ignore
+            }
+            node.bufferSource = null;
+            node.bufferCompId = undefined;
+          }
+          if (node.micConnected && this.micSourceNode) {
+            try {
+              this.micSourceNode.disconnect(node.filter);
+            } catch {
+              // ignore
+            }
+            node.micConnected = false;
+          }
+
+          const spkBusStream = audioStreamBus.getSpeakerStream(s.id);
+          if (s.audioMode === 'mic') {
+            // Never play a fake 190Hz carrier hum when hardware mic is off!
+            // Only play if C++ simulation bus itself pushed real PCM audio samples (> 0.002 RMS).
+            if (
+              spkBusStream &&
+              spkBusStream.active &&
+              spkBusStream.rms > 0.002 &&
+              spkBusStream.sampleRing.length >= 8 &&
+              spkBusStream.frameSeq !== node.pcmFrameSeq
+            ) {
+              node.pcmFrameSeq = spkBusStream.frameSeq;
+              const ringLen = spkBusStream.sampleRing.length;
+              const pcmAudioBuf = ctx.createBuffer(
+                1,
+                ringLen,
+                Math.max(8000, Math.min(48000, spkBusStream.sampleRateHz || ctx.sampleRate))
+              );
+              const chData = pcmAudioBuf.getChannelData(0);
+              for (let i = 0; i < ringLen; i++) {
+                chData[i] = spkBusStream.sampleRing[i];
+              }
+              const pcmSrc = ctx.createBufferSource();
+              pcmSrc.buffer = pcmAudioBuf;
+              pcmSrc.connect(node.filter);
+              pcmSrc.start(now);
+              node.bufferSource = pcmSrc;
+              node.oscGain.gain.setTargetAtTime(0.0001, now, 0.015);
+              node.gain.gain.setTargetAtTime(Math.min(0.45, s.gain * 1.4), now, 0.02);
+            } else {
+              node.oscGain.gain.setTargetAtTime(0.0001, now, 0.015);
+              node.gain.gain.setTargetAtTime(0.0001, now, 0.02);
+            }
+          } else {
+            node.oscGain.gain.setTargetAtTime(1.0, now, 0.015);
+            let targetFreq = s.freqHz;
+            if (s.audioMode === 'mp3') {
+              // Melodic Arduino PCM synth fallback when an MP3 track name is set without a raw binary buffer
+              const melody = [523.25, 659.25, 783.99, 1046.5, 880.0, 783.99, 659.25, 587.33];
+              const step = Math.floor((snapshot.time * 4.5) % melody.length);
+              targetFreq = melody[step] ?? s.freqHz;
+            }
+
+            if (node.osc.type !== s.waveform) {
+              node.osc.type = s.waveform;
+            }
+            node.osc.frequency.setTargetAtTime(targetFreq, now, 0.025);
+            if (s.type === 'buzzer') {
+              node.filter.frequency.setTargetAtTime(
+                Math.min(6000, Math.max(400, targetFreq)),
+                now,
+                0.025
+              );
+            }
+            node.gain.gain.setTargetAtTime(s.gain, now, 0.02);
+          }
         }
-        node.osc.frequency.setTargetAtTime(s.freqHz, now, 0.025);
-        if (s.type === 'buzzer') {
-          node.filter.frequency.setTargetAtTime(Math.min(6000, Math.max(400, s.freqHz)), now, 0.025);
-        }
-        node.gain.gain.setTargetAtTime(s.gain, now, 0.02);
       } catch {
         // Ignore audio scheduling errors
       }
@@ -665,9 +1350,17 @@ class SoundFX {
         try {
           node.gain.gain.setTargetAtTime(0.0001, now, 0.02);
           node.osc.stop(now + 0.06);
+          if (node.bufferSource) {
+            node.bufferSource.stop(now + 0.05);
+          }
+          if (node.micConnected && this.micSourceNode) {
+            this.micSourceNode.disconnect(node.filter);
+          }
           setTimeout(() => {
             try {
               node.osc.disconnect();
+              node.oscGain.disconnect();
+              if (node.bufferSource) node.bufferSource.disconnect();
               node.filter.disconnect();
               node.gain.disconnect();
             } catch {
@@ -687,6 +1380,14 @@ class SoundFX {
       try {
         node.osc.stop();
         node.osc.disconnect();
+        node.oscGain.disconnect();
+        if (node.bufferSource) {
+          node.bufferSource.stop();
+          node.bufferSource.disconnect();
+        }
+        if (node.micConnected && this.micSourceNode) {
+          this.micSourceNode.disconnect(node.filter);
+        }
         node.filter.disconnect();
         node.gain.disconnect();
       } catch {
@@ -753,7 +1454,19 @@ class SoundFX {
     this.ensureWorkingBus(ctx);
     this.workingRunning = true;
 
-    if (this._musicEnabled) {
+    const hasActiveAudioCircuit =
+      this.micActiveComponents.size > 0 ||
+      components.some(
+        (c) =>
+          (c.type === 'microphone_input' ||
+            c.type === 'sound_mic_sensor' ||
+            c.type === 'speaker_output' ||
+            c.type === 'speaker_8ohm' ||
+            c.type === 'buzzer') &&
+          Boolean(snapshot.componentStates[c.id]?.energized)
+      );
+
+    if (this._musicEnabled && !hasActiveAudioCircuit) {
       this.startMusicLoop();
     } else {
       this.stopMusicLoop();
@@ -797,6 +1510,9 @@ class SoundFX {
       }
       this.prevComponentActive.set(c.id, isActive);
     }
+
+    // Evaluate MediaInterface pin/serial/energization triggers on the SimulationEventBus
+    mediaInterface.evaluateSimulationStep(snapshot, components);
 
     // Update live polyphonic buzzer & speaker transducers
     this.syncTransducerSounders(ctx, snapshot, components);
@@ -851,6 +1567,7 @@ class SoundFX {
     this.activeEnergy = 0;
     this.stopMusicLoop();
     this.clearTransducerSounders();
+    this.stopAllEventBusBuffers();
     this.prevComponentActive.clear();
     this.activeFailureKeys.clear();
     if (this.ctx && this.masterGain) {

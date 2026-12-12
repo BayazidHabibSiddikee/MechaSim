@@ -205,6 +205,329 @@ export function mergeMarqueeSelection(
   return { compIds, connIds, wireSegments };
 }
 
+export interface NormalizedMixedSelection {
+  compIds: string[];
+  primaryCompId: string | null;
+  connIds: string[];
+  primaryConnId: string | null;
+  wireSegments: WireSegmentRef[];
+}
+
+/**
+ * Deduplicates and normalizes mixed component + wire + wire-segment selections
+ * for deterministic `selectMixedItems` React state updates.
+ */
+export function normalizeMixedSelection(selection: {
+  compIds: ReadonlyArray<string>;
+  connIds: ReadonlyArray<string>;
+  wireSegments?: ReadonlyArray<WireSegmentRef>;
+}): NormalizedMixedSelection {
+  const compIds: string[] = [];
+  const compSeen = new Set<string>();
+  for (const id of selection.compIds) {
+    if (id && !compSeen.has(id)) {
+      compSeen.add(id);
+      compIds.push(id);
+    }
+  }
+
+  const connIds: string[] = [];
+  const connSeen = new Set<string>();
+  for (const id of selection.connIds) {
+    if (id && !connSeen.has(id)) {
+      connSeen.add(id);
+      connIds.push(id);
+    }
+  }
+
+  const wireSegments: WireSegmentRef[] = [];
+  const segSeen = new Set<string>();
+  for (const seg of selection.wireSegments ?? []) {
+    if (!seg.connId) continue;
+    const key = `${seg.connId}:${seg.segmentIndex}`;
+    if (!segSeen.has(key)) {
+      segSeen.add(key);
+      wireSegments.push({ connId: seg.connId, segmentIndex: seg.segmentIndex });
+    }
+    if (!connSeen.has(seg.connId)) {
+      connSeen.add(seg.connId);
+      connIds.push(seg.connId);
+    }
+  }
+
+  return {
+    compIds,
+    primaryCompId: compIds.length > 0 ? compIds[compIds.length - 1] : null,
+    connIds,
+    primaryConnId: connIds.length > 0 ? connIds[connIds.length - 1] : null,
+    wireSegments,
+  };
+}
+
+/**
+ * Returns the 4 world-space corner points of a component after rotation around its center.
+ */
+export function getComponentWorldCorners(
+  comp: CircuitComponent
+): [Point, Point, Point, Point] {
+  const cx = comp.x + comp.width / 2;
+  const cy = comp.y + comp.height / 2;
+  const rad = (((comp.rotation || 0) % 360) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const hw = comp.width / 2;
+  const hh = comp.height / 2;
+  const local: [Point, Point, Point, Point] = [
+    { x: -hw, y: -hh },
+    { x: hw, y: -hh },
+    { x: hw, y: hh },
+    { x: -hw, y: hh },
+  ];
+  return local.map((p) => ({
+    x: cx + p.x * cos - p.y * sin,
+    y: cy + p.x * sin + p.y * cos,
+  })) as [Point, Point, Point, Point];
+}
+
+/**
+ * Tests whether a world-space point lies inside or on the boundary of a rotated component.
+ */
+export function isPointInComponent(pt: Point, comp: CircuitComponent): boolean {
+  const cx = comp.x + comp.width / 2;
+  const cy = comp.y + comp.height / 2;
+  const rad = (((comp.rotation || 0) % 360) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = pt.x - cx;
+  const dy = pt.y - cy;
+  const lx = dx * cos + dy * sin;
+  const ly = -dx * sin + dy * cos;
+  return Math.abs(lx) <= comp.width / 2 + 1e-6 && Math.abs(ly) <= comp.height / 2 + 1e-6;
+}
+
+function isPointOnSegment(pt: Point, a: Point, b: Point, eps = 1e-6): boolean {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const len = Math.hypot(abx, aby);
+  if (len <= eps) {
+    return Math.hypot(pt.x - a.x, pt.y - a.y) <= eps;
+  }
+  const cross = Math.abs(abx * (pt.y - a.y) - aby * (pt.x - a.x));
+  if (cross > eps * len) return false;
+  return (
+    pt.x >= Math.min(a.x, b.x) - eps &&
+    pt.x <= Math.max(a.x, b.x) + eps &&
+    pt.y >= Math.min(a.y, b.y) - eps &&
+    pt.y <= Math.max(a.y, b.y) + eps
+  );
+}
+
+/**
+ * Exact even-odd ray-casting point-in-polygon test (inclusive of polygon edges).
+ */
+export function isPointInPolygon(pt: Point, polygon: ReadonlyArray<Point>): boolean {
+  if (polygon.length < 3) return false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    if (isPointOnSegment(pt, polygon[j], polygon[i])) {
+      return true;
+    }
+  }
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersects =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi) + xi;
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Exact 2D closed line-segment vs line-segment intersection test (handles crossings, T-junctions, and collinear overlaps).
+ */
+export function segmentsIntersect(a1: Point, a2: Point, b1: Point, b2: Point): boolean {
+  if (
+    Math.max(a1.x, a2.x) < Math.min(b1.x, b2.x) - 1e-9 ||
+    Math.min(a1.x, a2.x) > Math.max(b1.x, b2.x) + 1e-9 ||
+    Math.max(a1.y, a2.y) < Math.min(b1.y, b2.y) - 1e-9 ||
+    Math.min(a1.y, a2.y) > Math.max(b1.y, b2.y) + 1e-9
+  ) {
+    return false;
+  }
+
+  const orient = (p: Point, q: Point, r: Point) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+
+  const o1 = orient(a1, a2, b1);
+  const o2 = orient(a1, a2, b2);
+  const o3 = orient(b1, b2, a1);
+  const o4 = orient(b1, b2, a2);
+  const eps = 1e-9;
+
+  if (
+    ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+    ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
+  ) {
+    return true;
+  }
+
+  if (Math.abs(o1) <= eps && isPointOnSegment(b1, a1, a2, 1e-6)) return true;
+  if (Math.abs(o2) <= eps && isPointOnSegment(b2, a1, a2, 1e-6)) return true;
+  if (Math.abs(o3) <= eps && isPointOnSegment(a1, b1, b2, 1e-6)) return true;
+  if (Math.abs(o4) <= eps && isPointOnSegment(a2, b1, b2, 1e-6)) return true;
+
+  return false;
+}
+
+/**
+ * Computes the axis-aligned bounding box of a polygon, or null if empty.
+ */
+export function computePolygonBounds(polygon: ReadonlyArray<Point>): MarqueeBounds | null {
+  if (polygon.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of polygon) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/**
+ * Returns true if any portion of segment `[a, b]` lies inside or crosses the closed polygon `polygon`.
+ */
+export function segmentIntersectsPolygon(
+  a: Point,
+  b: Point,
+  polygon: ReadonlyArray<Point>,
+  polyBounds?: MarqueeBounds
+): boolean {
+  if (polygon.length < 3) return false;
+  const bounds = polyBounds ?? computePolygonBounds(polygon);
+  if (!bounds) return false;
+  if (
+    Math.max(a.x, b.x) < bounds.minX ||
+    Math.min(a.x, b.x) > bounds.maxX ||
+    Math.max(a.y, b.y) < bounds.minY ||
+    Math.min(a.y, b.y) > bounds.maxY
+  ) {
+    return false;
+  }
+  if (isPointInPolygon(a, polygon) || isPointInPolygon(b, polygon)) {
+    return true;
+  }
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    if (segmentsIntersect(a, b, polygon[j], polygon[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true if the rotated component box intersects or overlaps the closed lasso polygon.
+ */
+export function componentIntersectsPolygon(
+  comp: CircuitComponent,
+  polygon: ReadonlyArray<Point>,
+  polyBounds?: MarqueeBounds
+): boolean {
+  if (polygon.length < 3) return false;
+  const bounds = polyBounds ?? computePolygonBounds(polygon);
+  if (!bounds || !boxesOverlap(getComponentWorldBounds(comp), bounds)) {
+    return false;
+  }
+  const corners = getComponentWorldCorners(comp);
+  for (const c of corners) {
+    if (isPointInPolygon(c, polygon)) return true;
+  }
+  for (const v of polygon) {
+    if (isPointInComponent(v, comp)) return true;
+  }
+  for (let cIdx = 0; cIdx < 4; cIdx++) {
+    const ca = corners[cIdx];
+    const cb = corners[(cIdx + 1) % 4];
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      if (segmentsIntersect(ca, cb, polygon[j], polygon[i])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Decimates a raw freehand lasso path while preserving start, inflection spacing, and endpoint.
+ */
+export function simplifyLassoPath(points: ReadonlyArray<Point>, minDistance = 3): Point[] {
+  if (points.length <= 2) return points.map((p) => ({ x: p.x, y: p.y }));
+  const result: Point[] = [{ x: points[0].x, y: points[0].y }];
+  for (let i = 1; i < points.length - 1; i++) {
+    const prev = result[result.length - 1];
+    const cur = points[i];
+    if (Math.hypot(cur.x - prev.x, cur.y - prev.y) >= minDistance) {
+      result.push({ x: cur.x, y: cur.y });
+    }
+  }
+  const last = points[points.length - 1];
+  const tail = result[result.length - 1];
+  if (last.x !== tail.x || last.y !== tail.y) {
+    result.push({ x: last.x, y: last.y });
+  }
+  return result;
+}
+
+/**
+ * Computes all components and wire segments enclosed by or intersecting a closed lasso polygon.
+ */
+export function computeLassoSelection(
+  polygon: ReadonlyArray<Point>,
+  components: CircuitComponent[],
+  connections: CircuitConnection[]
+): MarqueeSelectionResult {
+  if (polygon.length < 3) {
+    return { compIds: [], connIds: [], wireSegments: [] };
+  }
+  const polyBounds = computePolygonBounds(polygon);
+  if (!polyBounds) {
+    return { compIds: [], connIds: [], wireSegments: [] };
+  }
+
+  const compIds: string[] = [];
+  for (const comp of components) {
+    if (componentIntersectsPolygon(comp, polygon, polyBounds)) {
+      compIds.push(comp.id);
+    }
+  }
+
+  const connIds: string[] = [];
+  const seenConns = new Set<string>();
+  const wireSegments: WireSegmentRef[] = [];
+
+  for (const conn of connections) {
+    if (conn.points.length < 2) continue;
+    for (let i = 0; i < conn.points.length - 1; i++) {
+      if (segmentIntersectsPolygon(conn.points[i], conn.points[i + 1], polygon, polyBounds)) {
+        wireSegments.push({ connId: conn.id, segmentIndex: i });
+        if (!seenConns.has(conn.id)) {
+          seenConns.add(conn.id);
+          connIds.push(conn.id);
+        }
+      }
+    }
+  }
+
+  return { compIds, connIds, wireSegments };
+}
+
 export type GroupHandleDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 
 export interface ComponentGeometry {
@@ -421,3 +744,112 @@ export function transformCustomWirePoints(
     };
   });
 }
+
+export type ComponentAlignment = 'left' | 'right' | 'center' | 'top' | 'bottom';
+
+export interface AlignGroupResult {
+  origTransforms: Record<string, ComponentGeometry>;
+  nextTransforms: Record<string, ComponentGeometry>;
+  origPositions: Record<string, Point>;
+  nextPositions: Record<string, Point>;
+  movedCount: number;
+  bounds: MarqueeBounds | null;
+}
+
+/**
+ * Computes aligned coordinates for a multi-component selection (>= 2 components)
+ * using exact rotated world-space bounding boxes (`getComponentWorldBounds`).
+ */
+export function alignComponentGroup(
+  selectedComps: ReadonlyArray<CircuitComponent>,
+  alignment: ComponentAlignment
+): AlignGroupResult {
+  const origTransforms: Record<string, ComponentGeometry> = {};
+  const nextTransforms: Record<string, ComponentGeometry> = {};
+  const origPositions: Record<string, Point> = {};
+  const nextPositions: Record<string, Point> = {};
+
+  if (selectedComps.length < 2) {
+    return {
+      origTransforms,
+      nextTransforms,
+      origPositions,
+      nextPositions,
+      movedCount: 0,
+      bounds: selectedComps.length === 1 ? getComponentWorldBounds(selectedComps[0]) : null,
+    };
+  }
+
+  const groupBounds = computeGroupWorldBounds([...selectedComps]);
+  if (!groupBounds) {
+    return {
+      origTransforms,
+      nextTransforms,
+      origPositions,
+      nextPositions,
+      movedCount: 0,
+      bounds: null,
+    };
+  }
+
+  const targetCenterX = (groupBounds.minX + groupBounds.maxX) / 2;
+  let movedCount = 0;
+
+  for (const comp of selectedComps) {
+    const b = getComponentWorldBounds(comp);
+    let dx = 0;
+    let dy = 0;
+    switch (alignment) {
+      case 'left':
+        dx = groupBounds.minX - b.minX;
+        break;
+      case 'right':
+        dx = groupBounds.maxX - b.maxX;
+        break;
+      case 'center':
+        dx = targetCenterX - (b.minX + b.maxX) / 2;
+        break;
+      case 'top':
+        dy = groupBounds.minY - b.minY;
+        break;
+      case 'bottom':
+        dy = groupBounds.maxY - b.maxY;
+        break;
+    }
+
+    const nextX = Math.round(comp.x + dx);
+    const nextY = Math.round(comp.y + dy);
+    const rot = comp.rotation || 0;
+
+    origTransforms[comp.id] = {
+      x: comp.x,
+      y: comp.y,
+      width: comp.width,
+      height: comp.height,
+      rotation: rot,
+    };
+    nextTransforms[comp.id] = {
+      x: nextX,
+      y: nextY,
+      width: comp.width,
+      height: comp.height,
+      rotation: rot,
+    };
+    origPositions[comp.id] = { x: comp.x, y: comp.y };
+    nextPositions[comp.id] = { x: nextX, y: nextY };
+
+    if (nextX !== comp.x || nextY !== comp.y) {
+      movedCount += 1;
+    }
+  }
+
+  return {
+    origTransforms,
+    nextTransforms,
+    origPositions,
+    nextPositions,
+    movedCount,
+    bounds: groupBounds,
+  };
+}
+

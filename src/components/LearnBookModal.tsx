@@ -66,14 +66,13 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
   const hasNext = activeIndex < LEARN_BOOK_CHAPTERS.length - 1;
 
   return (
-    <div role="button" tabIndex={0}
+    <div
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
       onClick={onClose}
     >
       <div
         role="dialog"
-        aria-modal="true"
-        aria-label="MechaSim Handbook"
+        aria-label="RoboSim Handbook"
         className="w-full max-w-5xl h-[88vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -85,7 +84,7 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-[var(--fs-text-1)] truncate">
-                MechaSim Handbook — From Simulation To Creation
+                RoboSim Handbook — From Simulation to Creation
               </h2>
               <p className="text-[11px] text-[var(--fs-text-3)] truncate">
                 A structured manual covering every solver, instrument, controller, and workflow inside the platform
@@ -93,24 +92,14 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <a
-              href="/docs/MechaSim_Complete_Manual.pdf"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="px-2.5 py-1 rounded text-[11px] font-medium bg-[var(--fs-accent)] text-white hover:opacity-90 transition-opacity"
-            >
-              153-Page Manual (PDF)
-            </a>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close handbook"
-              className="text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] p-1.5 rounded cursor-pointer shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close handbook"
+            className="text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] p-1.5 rounded cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </header>
 
         {/* Book Body: Left TOC + Right Reading Page */}
@@ -120,7 +109,7 @@ export const LearnBookModal: React.FC<LearnBookModalProps> = ({
             <div className="p-3 border-b border-[var(--fs-border)]">
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input aria-label="Input"
+                <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}

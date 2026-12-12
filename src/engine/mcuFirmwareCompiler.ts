@@ -35,7 +35,6 @@ export interface CompiledMcuProgram {
   boardType: McuBoardType;
   setupInstrs: IrInstr[];
   loopInstrs: IrInstr[];
-  functions?: Record<string, CompiledUserFunction>;
   defines: Record<string, number | boolean | string>;
   programBytes: number;
   sramBytes: number;
@@ -811,6 +810,39 @@ void loop() {
 }`,
     },
     {
+      id: 'mp3_register_sequencer',
+      label: 'MP3 & Register Music Sequencer',
+      description: 'Cycles SRAM beatStep (0..3), pulses D8/D9 speaker outputs, and triggers Web Audio MP3 mappings',
+      filename: 'arduino_music_sequencer.ino',
+      code: `// Arduino Uno — 4-Step Synth & MP3 Register Sequencer
+int beatStep = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D12, OUTPUT);
+  pinMode(D13, OUTPUT);
+  Serial.println("AUDIO:PLAY");
+}
+
+void loop() {
+  digitalWrite(D8, HIGH);
+  digitalWrite(D9, beatStep % 2 == 0);
+  digitalWrite(D12, beatStep == 0 || beatStep == 2);
+  digitalWrite(D13, beatStep == 1 || beatStep == 3);
+  Serial.print("Beat Step = ");
+  Serial.println(beatStep);
+  delay(240);
+
+  beatStep = beatStep + 1;
+  if (beatStep >= 4) {
+    beatStep = 0;
+    Serial.println("AUDIO:PLAY");
+  }
+}`,
+    },
+    {
       id: 'button_latch',
       label: 'Start/Stop Button Latch',
       description: 'D2 starts & latches D8 + D13; D3 resets; D4 mirrors to D9',
@@ -870,6 +902,171 @@ void loop() {
     step = -step;
   }
   delay(100);
+}`,
+    },
+    {
+      id: 'uno_pneu_sequencer',
+      label: 'Arduino Pneumatic A+ B+ A- B- Sequencer',
+      description: '4-step electro-pneumatic cylinder cascade sequence on D6..D9',
+      filename: 'arduino_pneu_sequence.ino',
+      code: `// Arduino Uno — Electro-Pneumatic A+ B+ A- B- Sequencer
+int stepIdx = 0;
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(D2, INPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D7, OUTPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+  Serial.println("Pneumatic A+ B+ A- B- Ready");
+}
+
+void loop() {
+  if (digitalRead(D2) == HIGH) {
+    digitalWrite(D13, HIGH);
+    digitalWrite(D6, stepIdx == 0 || stepIdx == 1);
+    digitalWrite(D7, stepIdx == 1 || stepIdx == 2);
+    digitalWrite(D8, stepIdx == 2);
+    digitalWrite(D9, stepIdx == 3);
+    Serial.print("Step=");
+    Serial.println(stepIdx);
+    stepIdx = (stepIdx + 1) % 4;
+    delay(450);
+  } else {
+    digitalWrite(D6, LOW);
+    digitalWrite(D7, LOW);
+    digitalWrite(D8, LOW);
+    digitalWrite(D9, LOW);
+    digitalWrite(D13, LOW);
+    delay(150);
+  }
+}`,
+    },
+    {
+      id: 'uno_pid_heater',
+      label: 'Arduino Proportional PID Heater PWM',
+      description: 'Reads A0 thermistor/sensor and regulates D9 heater PWM to setpoint',
+      filename: 'arduino_pid_heater.ino',
+      code: `// Arduino Uno — Closed-Loop Proportional Thermal Controller
+int setpoint = 560;
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(A0, INPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+  Serial.println("PID Thermal Loop Started");
+}
+
+void loop() {
+  int pv = analogRead(A0);
+  int err = setpoint - pv;
+  int pwm = err * 2;
+  if (pwm < 0) {
+    pwm = 0;
+  }
+  if (pwm > 255) {
+    pwm = 255;
+  }
+  analogWrite(D9, pwm);
+  digitalWrite(D13, pwm > 20);
+  Serial.print("PV=");
+  Serial.print(pv);
+  Serial.print(" PWM=");
+  Serial.println(pwm);
+  delay(200);
+}`,
+    },
+    {
+      id: 'uno_lcd_voltmeter',
+      label: 'Arduino 16x2 LCD Digital Voltmeter',
+      description: 'Samples A0 (0-5V) and prints live voltage & bar status to 16x2 LCD',
+      filename: 'arduino_lcd_voltmeter.ino',
+      code: `// Arduino Uno — Live 16x2 LCD Digital Voltmeter
+#include <LiquidCrystal.h>
+LiquidCrystal lcd(12, 11, 5, 4, 3, 2);
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(A0, INPUT);
+  pinMode(D13, OUTPUT);
+  lcd.begin(16, 2);
+}
+
+void loop() {
+  int adc = analogRead(A0);
+  int mv = map(adc, 0, 1023, 0, 5000);
+  digitalWrite(D13, mv > 3300);
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("VOLTMETER CH0");
+  lcd.setCursor(0, 1);
+  lcd.print("V=" + String(mv) + " mV");
+  Serial.print("CH0_mV=");
+  Serial.println(mv);
+  delay(200);
+}`,
+    },
+    {
+      id: 'uno_traffic_fsm',
+      label: 'Arduino Traffic Light & Crosswalk FSM',
+      description: 'Deterministic Green/Amber/Red state machine on D6/D7/D8',
+      filename: 'arduino_traffic_fsm.ino',
+      code: `// Arduino Uno — Traffic Signal FSM (D6=Red, D7=Amber, D8=Green)
+void setup() {
+  Serial.begin(9600);
+  pinMode(D6, OUTPUT);
+  pinMode(D7, OUTPUT);
+  pinMode(D8, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(D8, HIGH);
+  digitalWrite(D7, LOW);
+  digitalWrite(D6, LOW);
+  Serial.println("SIGNAL: GREEN");
+  delay(800);
+
+  digitalWrite(D8, LOW);
+  digitalWrite(D7, HIGH);
+  Serial.println("SIGNAL: AMBER");
+  delay(350);
+
+  digitalWrite(D7, LOW);
+  digitalWrite(D6, HIGH);
+  digitalWrite(D13, HIGH);
+  Serial.println("SIGNAL: RED");
+  delay(800);
+  digitalWrite(D13, LOW);
+}`,
+    },
+    {
+      id: 'uno_hbridge_motor',
+      label: 'Arduino H-Bridge Soft-Start Motor Drive',
+      description: 'Direction select on D2/D3 with analog speed ramp on D9',
+      filename: 'arduino_hbridge_drive.ino',
+      code: `// Arduino Uno — H-Bridge DC Motor Speed & Direction
+void setup() {
+  Serial.begin(9600);
+  pinMode(D2, INPUT);
+  pinMode(D3, INPUT);
+  pinMode(A0, INPUT);
+  pinMode(D6, OUTPUT);
+  pinMode(D7, OUTPUT);
+  pinMode(D9, OUTPUT);
+}
+
+void loop() {
+  int fwd = digitalRead(D2);
+  int rev = digitalRead(D3);
+  int spd = map(analogRead(A0), 0, 1023, 0, 255);
+  digitalWrite(D6, fwd && !rev);
+  digitalWrite(D7, rev && !fwd);
+  analogWrite(D9, (fwd || rev) ? spd : 0);
+  delay(120);
 }`,
     },
   ],
@@ -958,6 +1155,144 @@ void loop() {
   }
 }`,
     },
+    {
+      id: 'esp_oled_telemetry',
+      label: 'ESP32 I2C OLED Sensor Telemetry HUD',
+      description: 'Reads GPIO34 analog pressure/level and streams live HUD to SSD1306 OLED',
+      filename: 'esp32_oled_hud.ino',
+      code: `// ESP32 — Live I2C SSD1306 OLED Telemetry Dashboard
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO34, INPUT);
+  pinMode(GPIO2, OUTPUT);
+  pinMode(GPIO12, OUTPUT);
+  Wire.begin();
+  display.begin(2, 60);
+}
+
+void loop() {
+  int raw = analogRead(GPIO34);
+  int bar = map(raw, 0, 4095, 0, 250);
+  digitalWrite(GPIO12, bar > 180);
+  digitalWrite(GPIO2, bar > 50);
+
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.println("ESP32 HYD MONITOR");
+  display.setCursor(0, 16);
+  display.println("PRESS: " + String(bar) + " BAR");
+  display.setCursor(0, 32);
+  display.println(bar > 180 ? "ALARM: OVERPRESS" : "STATE: NOMINAL");
+  display.setCursor(0, 48);
+  display.println("WIFI: CONNECTED");
+  display.display();
+  delay(150);
+}`,
+    },
+    {
+      id: 'esp_wifi_mqtt_node',
+      label: 'ESP32 Wi-Fi MQTT Telemetry & Relay Node',
+      description: 'Publishes sensor metrics over UART/Wi-Fi bridge and toggles GPIO12/18 relays',
+      filename: 'esp32_wifi_mqtt.ino',
+      code: `// ESP32 — Wi-Fi / MQTT Industrial Telemetry Node
+int seq = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO4, INPUT);
+  pinMode(GPIO5, INPUT);
+  pinMode(GPIO12, OUTPUT);
+  pinMode(GPIO18, OUTPUT);
+  pinMode(GPIO2, OUTPUT);
+  Serial.println("WIFI: Connected 192.168.1.42 · MQTT Ready");
+}
+
+void loop() {
+  seq = seq + 1;
+  int cmdA = digitalRead(GPIO4);
+  int cmdB = digitalRead(GPIO5);
+  digitalWrite(GPIO12, cmdA);
+  digitalWrite(GPIO18, cmdB);
+  digitalWrite(GPIO2, seq % 2 == 0);
+  Serial.print("MQTT PUB #");
+  Serial.print(seq);
+  Serial.print(" R1=");
+  Serial.print(cmdA);
+  Serial.print(" R2=");
+  Serial.println(cmdB);
+  delay(400);
+}`,
+    },
+    {
+      id: 'esp_pwm_servo_sweep',
+      label: 'ESP32 PWM Actuator & Servo Sweep',
+      description: 'Generates smooth 0..255 PWM ramp on GPIO25/GPIO26 with status heartbeat',
+      filename: 'esp32_pwm_sweep.ino',
+      code: `// ESP32 — Smooth Dual-Channel PWM Actuator Ramp
+int duty = 0;
+int dir = 15;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO25, OUTPUT);
+  pinMode(GPIO26, OUTPUT);
+  pinMode(GPIO2, OUTPUT);
+}
+
+void loop() {
+  duty = duty + dir;
+  if (duty >= 255) {
+    duty = 255;
+    dir = -15;
+  } else if (duty <= 0) {
+    duty = 0;
+    dir = 15;
+  }
+  analogWrite(GPIO25, duty);
+  analogWrite(GPIO26, 255 - duty);
+  digitalWrite(GPIO2, duty > 128);
+  Serial.print("PWM_A=");
+  Serial.println(duty);
+  delay(100);
+}`,
+    },
+    {
+      id: 'esp_tank_pump_ctrl',
+      label: 'ESP32 Ultrasonic Tank Level Auto-Fill',
+      description: 'Hysteresis pump control on GPIO12 using GPIO34 level sensor',
+      filename: 'esp32_tank_autofill.ino',
+      code: `// ESP32 — Hysteresis Hydraulic/Water Tank Auto-Fill
+int pumpOn = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO34, INPUT);
+  pinMode(GPIO12, OUTPUT);
+  pinMode(GPIO18, OUTPUT);
+  pinMode(GPIO2, OUTPUT);
+}
+
+void loop() {
+  int lvl = map(analogRead(GPIO34), 0, 4095, 0, 100);
+  if (lvl < 25) {
+    pumpOn = 1;
+  } else if (lvl > 85) {
+    pumpOn = 0;
+  }
+  digitalWrite(GPIO12, pumpOn);
+  digitalWrite(GPIO18, lvl < 15);
+  digitalWrite(GPIO2, pumpOn);
+  Serial.print("TANK_PCT=");
+  Serial.print(lvl);
+  Serial.print(" PUMP=");
+  Serial.println(pumpOn);
+  delay(250);
+}`,
+    },
   ],
   stm32_nucleo: [
     {
@@ -1015,6 +1350,104 @@ void loop() {
   Serial.print(" -> PWM=");
   Serial.println(pwm);
   delay(200);
+}`,
+    },
+    {
+      id: 'stm32_servo_valve_pid',
+      label: 'STM32 Closed-Loop Servo Valve PID',
+      description: '12-bit pressure/position feedback on PA0/PA1 driving proportional PWM on PB0/PB1',
+      filename: 'stm32_servo_pid.cpp',
+      code: `// STM32F4 Nucleo — Proportional Servo Valve PID Loop
+int targetPos = 2048;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PC13, OUTPUT);
+  Serial.println("STM32 Servo Valve PID Online");
+}
+
+void loop() {
+  int fb = analogRead(PA0);
+  int err = targetPos - fb;
+  int cmd = map(abs(err), 0, 2048, 0, 255);
+  if (err > 40) {
+    analogWrite(PB0, cmd);
+    analogWrite(PB1, 0);
+  } else if (err < -40) {
+    analogWrite(PB0, 0);
+    analogWrite(PB1, cmd);
+  } else {
+    analogWrite(PB0, 0);
+    analogWrite(PB1, 0);
+  }
+  digitalWrite(PC13, abs(err) < 60);
+  delay(100);
+}`,
+    },
+    {
+      id: 'stm32_oled_scope',
+      label: 'STM32 I2C OLED Telemetry & Fault Monitor',
+      description: 'Displays real-time PA0 ADC pressure and PB0 valve status on SSD1306 OLED',
+      filename: 'stm32_oled_monitor.cpp',
+      code: `// STM32F4 Nucleo — SSD1306 OLED Telemetry Monitor
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PC13, OUTPUT);
+  Wire.begin();
+  display.begin(2, 60);
+}
+
+void loop() {
+  int adc = analogRead(PA0);
+  int fault = digitalRead(PA1);
+  digitalWrite(PB0, fault == LOW);
+  digitalWrite(PC13, fault == HIGH);
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.println("STM32F4 NUCLEO");
+  display.setCursor(0, 16);
+  display.println("ADC0: " + String(adc));
+  display.setCursor(0, 32);
+  display.println(fault == HIGH ? "FAULT: TRIPPED" : "DRIVE: ENABLED");
+  display.display();
+  delay(150);
+}`,
+    },
+    {
+      id: 'stm32_watchdog_safety',
+      label: 'STM32 Industrial Safety Interlock & Watchdog',
+      description: 'Dual-channel safety input check (PA0 & PA1) with heartbeat toggle on PC13',
+      filename: 'stm32_safety_wdg.cpp',
+      code: `// STM32F4 — Dual-Channel Safety Interlock + Watchdog Heartbeat
+int hb = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PC13, OUTPUT);
+}
+
+void loop() {
+  int safeOk = digitalRead(PA0) && digitalRead(PA1);
+  hb = !hb;
+  digitalWrite(PB0, safeOk);
+  digitalWrite(PB1, !safeOk);
+  digitalWrite(PC13, hb);
+  Serial.println(safeOk ? "SAFETY: OK" : "SAFETY: E-STOP ACTIVE");
+  delay(250);
 }`,
     },
   ],
@@ -1429,6 +1862,62 @@ void loop() {
   delay(150);
 }`,
     },
+    {
+      id: 'bluepill_stepper_indexer',
+      label: 'Blue Pill Step/Dir Motion Pulse Indexer',
+      description: 'Generates clean step pulses on PB0 with direction control from PA0',
+      filename: 'bluepill_stepper.cpp',
+      code: `// STM32F103C8T6 Blue Pill — Stepper Motion Pulse Generator
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PA1, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB1, OUTPUT);
+  pinMode(PC13, OUTPUT);
+}
+
+void loop() {
+  int enable = digitalRead(PA0);
+  int dir = digitalRead(PA1);
+  digitalWrite(PB1, dir);
+  if (enable == HIGH) {
+    digitalWrite(PB0, HIGH);
+    digitalWrite(PC13, HIGH);
+    delay(60);
+    digitalWrite(PB0, LOW);
+    digitalWrite(PC13, LOW);
+    delay(60);
+  } else {
+    digitalWrite(PB0, LOW);
+    delay(120);
+  }
+}`,
+    },
+    {
+      id: 'bluepill_can_valve_node',
+      label: 'Blue Pill Hydraulic Valve Telemetry Node',
+      description: 'Reads PA0 pressure sensor and sequences PB0/PB10 valve solenoids',
+      filename: 'bluepill_hyd_node.cpp',
+      code: `// STM32F103 Blue Pill — Hydraulic Manifold Controller Node
+void setup() {
+  Serial.begin(115200);
+  pinMode(PA0, INPUT);
+  pinMode(PB0, OUTPUT);
+  pinMode(PB10, OUTPUT);
+  pinMode(PC13, OUTPUT);
+}
+
+void loop() {
+  int pressBar = map(analogRead(PA0), 0, 4095, 0, 300);
+  digitalWrite(PB0, pressBar < 210);
+  digitalWrite(PB10, pressBar >= 210);
+  digitalWrite(PC13, pressBar >= 210);
+  Serial.print("STM32_HYD_BAR=");
+  Serial.println(pressBar);
+  delay(200);
+}`,
+    },
   ],
   esp32_c3: [
     {
@@ -1507,6 +1996,62 @@ void loop() {
   ],
   esp32_cam: [
     {
+      id: 'esp32cam_oled_live',
+      label: 'ESP32-CAM Live Camera View on SSD1306 OLED',
+      description: 'Streams live OV2640 viewfinder frames onto I2C SSD1306 OLED with GPIO4 Flash trigger',
+      filename: 'esp32_cam_oled_live.ino',
+      code: `// ESP32-CAM AI-Thinker (OV2640) -> I2C SSD1306 128x64 Live Camera View
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+int frameCount = 1;
+int targetMode = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO12, INPUT);
+  pinMode(GPIO2, OUTPUT);
+  pinMode(GPIO4, OUTPUT);
+  Wire.begin();
+  display.begin(2, 60);
+  Serial.println("ESP32-CAM OV2640 + SSD1306 OLED Ready @ 240MHz");
+}
+
+void loop() {
+  int flashReq = digitalRead(GPIO12);
+  digitalWrite(GPIO4, flashReq);
+  digitalWrite(GPIO2, HIGH);
+
+  frameCount = frameCount + 1;
+  targetMode = (frameCount / 6) % 3;
+
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.println("CAM:LIVE F" + String(frameCount));
+  display.setCursor(0, 16);
+  display.println("OV2640 24FPS SVGA");
+  display.setCursor(0, 32);
+  if (flashReq == HIGH) {
+    display.println("FLASH:ON  SNAP!");
+  } else if (targetMode == 0) {
+    display.println("OBJ:CYL ROD 98%");
+  } else if (targetMode == 1) {
+    display.println("OBJ:GRIPPER 99%");
+  } else {
+    display.println("OBJ:QR LOT26 97%");
+  }
+  display.setCursor(0, 48);
+  display.println("IP:192.168.1.184");
+  display.display();
+
+  Serial.print("OV2640 Frame #");
+  Serial.print(frameCount);
+  Serial.println(flashReq == HIGH ? " [FLASH ON]" : " [STREAM OK]");
+  delay(120);
+}`,
+    },
+    {
       id: 'esp32cam_flash',
       label: 'ESP32-CAM Trigger & Flash LED',
       description: 'Triggers GPIO4 high-power flash LED from GPIO12/GPIO13',
@@ -1525,6 +2070,83 @@ void loop() {
   digitalWrite(GPIO4, cap);
   digitalWrite(GPIO2, digitalRead(GPIO13));
   delay(150);
+}`,
+    },
+    {
+      id: 'esp32cam_motion_alert',
+      label: 'ESP32-CAM Motion Detection & Flash Strobe',
+      description: 'Detects PIR/motion input on GPIO13, strobes GPIO4 Flash LED & logs capture',
+      filename: 'esp32_cam_motion.ino',
+      code: `// ESP32-CAM — PIR Motion Triggered Capture & Flash Strobe
+int captures = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO13, INPUT);
+  pinMode(GPIO4, OUTPUT);
+  pinMode(GPIO2, OUTPUT);
+  Serial.println("ESP32-CAM Motion Sentinel Armed");
+}
+
+void loop() {
+  if (digitalRead(GPIO13) == HIGH) {
+    captures = captures + 1;
+    digitalWrite(GPIO4, HIGH);
+    digitalWrite(GPIO2, HIGH);
+    Serial.print("MOTION DETECTED -> Saved IMG_");
+    Serial.println(captures);
+    delay(250);
+    digitalWrite(GPIO4, LOW);
+    delay(250);
+  } else {
+    digitalWrite(GPIO4, LOW);
+    digitalWrite(GPIO2, LOW);
+    delay(150);
+  }
+}`,
+    },
+    {
+      id: 'esp32cam_qr_sorter',
+      label: 'ESP32-CAM QR Vision Conveyor Reject',
+      description: 'Checks GPIO12/GPIO14 pass/fail vision inputs and actuates GPIO16 reject diverter',
+      filename: 'esp32_cam_vision_sorter.ino',
+      code: `// ESP32-CAM — Vision Quality Inspection & Reject Diverter
+int passed = 0;
+int rejected = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO12, INPUT);
+  pinMode(GPIO14, INPUT);
+  pinMode(GPIO16, OUTPUT);
+  pinMode(GPIO4, OUTPUT);
+  pinMode(GPIO2, OUTPUT);
+}
+
+void loop() {
+  int partPresent = digitalRead(GPIO12);
+  int defectFlag = digitalRead(GPIO14);
+  if (partPresent == HIGH) {
+    digitalWrite(GPIO4, HIGH);
+    if (defectFlag == HIGH) {
+      rejected = rejected + 1;
+      digitalWrite(GPIO16, HIGH);
+      digitalWrite(GPIO2, LOW);
+      Serial.print("VISION REJECT #");
+      Serial.println(rejected);
+    } else {
+      passed = passed + 1;
+      digitalWrite(GPIO16, LOW);
+      digitalWrite(GPIO2, HIGH);
+      Serial.print("VISION PASS #");
+      Serial.println(passed);
+    }
+    delay(300);
+    digitalWrite(GPIO4, LOW);
+  } else {
+    digitalWrite(GPIO16, LOW);
+    delay(120);
+  }
 }`,
     },
   ],
@@ -1803,14 +2425,6 @@ interface Token {
   line: number;
 }
 
-export interface CompiledUserFunction {
-  name: string;
-  params: string[];
-  instrs: IrInstr[];
-}
-
-const THREE_CHAR_OPS = new Set(['<<=', '>>=']);
-
 const TWO_CHAR_OPS = new Set([
   '==',
   '!=',
@@ -1824,10 +2438,6 @@ const TWO_CHAR_OPS = new Set([
   '-=',
   '*=',
   '/=',
-  '%=',
-  '&=',
-  '|=',
-  '^=',
   '<<',
   '>>',
 ]);
@@ -1896,10 +2506,6 @@ function preprocessAndTokenize(
         const v = valRaw.trim();
         if (/^-?\d+(\.\d+)?$/.test(v)) {
           defines[name] = Number(v);
-        } else if (/^0[xX][0-9a-fA-F]+$/.test(v)) {
-          defines[name] = Number.parseInt(v, 16);
-        } else if (/^0[bB][01]+$/.test(v)) {
-          defines[name] = Number.parseInt(v.slice(2), 2);
         } else if (v === 'true' || v === 'HIGH') {
           defines[name] = name === 'HIGH' ? 1 : true;
         } else if (v === 'false' || v === 'LOW') {
@@ -1909,7 +2515,7 @@ function preprocessAndTokenize(
         } else {
           defines[name] = v;
         }
-      } else if (!/^#(include|pragma|ifdef|ifndef|endif|else|elif|undef)/.test(trimmed)) {
+      } else if (!/^#(include|pragma|ifdef|ifndef|endif)/.test(trimmed)) {
         errors.push({ line: ln, message: `Unsupported preprocessor directive "${trimmed}"` });
       }
       bodyLines.push('');
@@ -1956,13 +2562,7 @@ function preprocessAndTokenize(
       idx++;
       let c = '';
       while (idx < code.length && code[idx] !== "'" && code[idx] !== '\n') {
-        if (code[idx] === '\\' && idx + 1 < code.length) {
-          const esc = code[idx + 1];
-          c += esc === 'n' ? '\n' : esc === 't' ? '\t' : esc === '0' ? '\0' : esc;
-          idx += 2;
-        } else {
-          c += code[idx++];
-        }
+        c += code[idx++];
       }
       if (code[idx] === "'") idx++;
       tokens.push({ kind: 'number', value: String(c.charCodeAt(0) || 0), line: startLine });
@@ -1973,23 +2573,12 @@ function preprocessAndTokenize(
       if (ch === '0' && (code[idx + 1] === 'x' || code[idx + 1] === 'X')) {
         idx += 2;
         while (idx < code.length && /[0-9a-fA-F]/.test(code[idx])) idx++;
-        while (idx < code.length && /[uUlL]/.test(code[idx])) idx++;
-        tokens.push({ kind: 'number', value: String(Number.parseInt(code.slice(start, idx), 16) || 0), line });
-        continue;
-      }
-      if (ch === '0' && (code[idx + 1] === 'b' || code[idx + 1] === 'B')) {
-        idx += 2;
-        const binStart = idx;
-        while (idx < code.length && /[01]/.test(code[idx])) idx++;
-        const binStr = code.slice(binStart, idx);
-        while (idx < code.length && /[uUlL]/.test(code[idx])) idx++;
-        tokens.push({ kind: 'number', value: String(Number.parseInt(binStr || '0', 2) || 0), line });
+        tokens.push({ kind: 'number', value: String(Number.parseInt(code.slice(start, idx), 16)), line });
         continue;
       }
       while (idx < code.length && /[0-9.]/.test(code[idx])) idx++;
-      const numStr = code.slice(start, idx);
-      while (idx < code.length && /[uUlLfF]/.test(code[idx])) idx++;
-      tokens.push({ kind: 'number', value: numStr, line });
+      if (code[idx] === 'UL' || code[idx] === 'L' || code[idx] === 'f') idx++;
+      tokens.push({ kind: 'number', value: code.slice(start, idx), line });
       continue;
     }
     if (/[A-Za-z_]/.test(ch)) {
@@ -2008,12 +2597,6 @@ function preprocessAndTokenize(
       } else {
         tokens.push({ kind: 'ident', value: ident, line });
       }
-      continue;
-    }
-    const three = code.slice(idx, idx + 3);
-    if (THREE_CHAR_OPS.has(three)) {
-      tokens.push({ kind: 'op', value: three, line });
-      idx += 3;
       continue;
     }
     const two = code.slice(idx, idx + 2);
@@ -2045,13 +2628,11 @@ export type ExprNode =
   | { kind: 'lit'; value: number | boolean | string }
   | { kind: 'var'; name: string }
   | { kind: 'unary'; op: string; expr: ExprNode }
-  | { kind: 'update'; op: '++' | '--'; name: string; prefix: boolean; indexExpr?: ExprNode }
+  | { kind: 'update'; op: '++' | '--'; name: string; prefix: boolean }
   | { kind: 'binary'; op: string; left: ExprNode; right: ExprNode }
   | { kind: 'ternary'; cond: ExprNode; whenTrue: ExprNode; whenFalse: ExprNode }
   | { kind: 'call'; callee: string; args: ExprNode[]; line: number }
-  | { kind: 'assign'; name: string; op: string; expr: ExprNode; indexExpr?: ExprNode }
-  | { kind: 'index'; array: string; index: ExprNode }
-  | { kind: 'seq'; exprs: ExprNode[] };
+  | { kind: 'assign'; name: string; op: string; expr: ExprNode };
 
 export type IrInstr =
   | { op: 'EXPR'; expr: ExprNode }
@@ -2070,24 +2651,16 @@ const C_TYPE_KEYWORDS = new Set([
   'boolean',
   'byte',
   'char',
-  'word',
-  'size_t',
   'uint8_t',
   'uint16_t',
   'uint32_t',
-  'uint64_t',
   'int8_t',
   'int16_t',
   'int32_t',
-  'int64_t',
   'unsigned',
   'signed',
   'const',
   'static',
-  'volatile',
-  'constexpr',
-  'inline',
-  'PROGMEM',
   'String',
   'Servo',
   'LiquidCrystal',
@@ -2102,30 +2675,10 @@ const OBJECT_CTOR_TYPES = new Set([
   'Adafruit_SSD1306',
 ]);
 
-const ASSIGN_OPS = new Set([
-  '=',
-  '+=',
-  '-=',
-  '*=',
-  '/=',
-  '%=',
-  '&=',
-  '|=',
-  '^=',
-  '<<=',
-  '>>=',
-]);
-
-interface LoopPatchContext {
-  breaks: number[];
-  continues: number[];
-}
-
 class FirmwareParser {
   private pos = 0;
   public errors: McuFirmwareDiagnostic[] = [];
   public warnings: string[] = [];
-  public userFunctions: Record<string, CompiledUserFunction> = {};
 
   constructor(private tokens: Token[]) {}
 
@@ -2159,8 +2712,8 @@ class FirmwareParser {
     return undefined;
   }
 
-  private isTypeStart(offset = 0): boolean {
-    const t = this.peek(offset);
+  private isTypeStart(): boolean {
+    const t = this.peek();
     return Boolean(t && t.kind === 'ident' && C_TYPE_KEYWORDS.has(t.value));
   }
 
@@ -2168,29 +2721,14 @@ class FirmwareParser {
     let last = '';
     while (this.isTypeStart()) {
       last = this.next()!.value;
-      while (this.peek()?.value === '*' || this.peek()?.value === '&') {
-        this.next();
-      }
     }
     return last;
-  }
-
-  private isCastLookahead(): boolean {
-    if (this.peek()?.value !== '(') return false;
-    let look = 1;
-    if (!this.isTypeStart(look)) return false;
-    while (this.isTypeStart(look)) {
-      look++;
-      while (this.peek(look)?.value === '*' || this.peek(look)?.value === '&') look++;
-    }
-    return this.peek(look)?.value === ')';
   }
 
   parseProgram(): {
     globalDecls: ExprNode[];
     setupInstrs: IrInstr[];
     loopInstrs: IrInstr[];
-    functions: Record<string, CompiledUserFunction>;
   } {
     const globalDecls: ExprNode[] = [];
     const setupInstrs: IrInstr[] = [];
@@ -2200,10 +2738,6 @@ class FirmwareParser {
 
     while (this.pos < this.tokens.length) {
       const startPos = this.pos;
-      if (this.peek()?.value === ';') {
-        this.next();
-        continue;
-      }
       if (this.isTypeStart()) {
         const typeSaved = this.pos;
         const typeTok = this.skipTypeSpecifiers();
@@ -2243,25 +2777,8 @@ class FirmwareParser {
         if (this.peek(1)?.value === '(') {
           this.next(); // consume fn name
           this.expect('(');
-          const paramNames: string[] = [];
           while (this.pos < this.tokens.length && this.peek()?.value !== ')') {
-            if (this.isTypeStart()) {
-              this.skipTypeSpecifiers();
-              const pTok = this.peek();
-              if (pTok && pTok.kind === 'ident') {
-                paramNames.push(this.next()!.value);
-              }
-              if (this.match('[')) {
-                while (this.pos < this.tokens.length && this.peek()?.value !== ']') this.next();
-                this.match(']');
-              }
-              if (this.match('=')) {
-                this.parseExpression();
-              }
-            } else {
-              this.next();
-            }
-            if (!this.match(',')) break;
+            this.next();
           }
           this.expect(')', 'Unclosed parameter list "("');
           if (this.peek()?.value === ';') {
@@ -2276,19 +2793,15 @@ class FirmwareParser {
             foundLoop = true;
             loopInstrs.push(...body);
           } else {
-            this.userFunctions[nameTok.value] = {
-              name: nameTok.value,
-              params: paramNames,
-              instrs: body,
-            };
+            this.warnings.push(`Helper function "${nameTok.value}()" parsed (inline setup/loop recommended).`);
           }
           continue;
         }
 
-        // Global variable declaration (supports comma-separated declarations and 1D arrays)
+        // Global variable declaration
         this.pos = typeSaved;
-        const decls = this.parseVarDeclList();
-        globalDecls.push(...decls);
+        const decl = this.parseVarDecl();
+        if (decl) globalDecls.push(decl);
         this.expect(';', 'Missing ";" after variable declaration');
         continue;
       }
@@ -2312,165 +2825,54 @@ class FirmwareParser {
       this.warnings.push('No void loop() defined — firmware will run setup() once.');
     }
 
-    return { globalDecls, setupInstrs, loopInstrs, functions: this.userFunctions };
+    return { globalDecls, setupInstrs, loopInstrs };
   }
 
-  private parseVarDeclList(): ExprNode[] {
+  private parseVarDecl(): ExprNode | null {
     const typeName = this.skipTypeSpecifiers();
-    const out: ExprNode[] = [];
+    const idTok = this.peek();
+    if (!idTok || idTok.kind !== 'ident') {
+      this.errors.push({
+        line: idTok?.line ?? 1,
+        message: `Expected variable name after "${typeName}"`,
+      });
+      return null;
+    }
+    this.next();
+    // Optional array size suffix e.g. int pins[4]
+    if (this.match('[')) {
+      while (this.pos < this.tokens.length && this.peek()?.value !== ']') this.next();
+      this.match(']');
+    }
+    if (this.match('=')) {
+      const initExpr = this.parseExpression();
+      return { kind: 'assign', name: idTok.value, op: '=', expr: initExpr };
+    }
     const defaultVal: number | boolean | string =
       typeName === 'bool' || typeName === 'boolean'
         ? false
         : typeName === 'String'
           ? ''
           : 0;
-
-    while (this.pos < this.tokens.length) {
-      while (this.peek()?.value === '*' || this.peek()?.value === '&') {
-        this.next();
-      }
-      const idTok = this.peek();
-      if (!idTok || idTok.kind !== 'ident') {
-        this.errors.push({
-          line: idTok?.line ?? 1,
-          message: `Expected variable name after "${typeName}"`,
-        });
-        break;
-      }
-      this.next();
-
-      // Check for array declaration e.g. int pins[4] = {1, 2, 3, 4};
-      if (this.match('[')) {
-        let fixedLen = 0;
-        if (this.peek()?.value !== ']') {
-          const lenExpr = this.parseExpression();
-          if (lenExpr.kind === 'lit' && typeof lenExpr.value === 'number') {
-            fixedLen = Math.max(0, Math.min(256, Math.floor(lenExpr.value)));
-          }
-        }
-        this.expect(']', 'Expected "]" in array declaration');
-
-        const items: ExprNode[] = [];
-        if (this.match('=')) {
-          if (this.match('{')) {
-            if (this.peek()?.value !== '}') {
-              items.push(this.parseExpression());
-              while (this.match(',')) {
-                if (this.peek()?.value === '}') break;
-                items.push(this.parseExpression());
-              }
-            }
-            this.expect('}', 'Expected "}" after array initializer');
-          } else if (this.peek()?.kind === 'string') {
-            const strTok = this.next()!;
-            for (let c = 0; c < strTok.value.length; c++) {
-              items.push({ kind: 'lit', value: strTok.value.charCodeAt(c) });
-            }
-            items.push({ kind: 'lit', value: 0 });
-          } else {
-            items.push(this.parseExpression());
-          }
-        }
-
-        const totalLen = Math.max(fixedLen, items.length);
-        out.push({
-          kind: 'assign',
-          name: `__arr_len_${idTok.value}`,
-          op: '=',
-          expr: { kind: 'lit', value: totalLen },
-        });
-        for (let i = 0; i < totalLen; i++) {
-          out.push({
-            kind: 'assign',
-            name: idTok.value,
-            indexExpr: { kind: 'lit', value: i },
-            op: '=',
-            expr: items[i] ?? { kind: 'lit', value: defaultVal },
-          });
-        }
-      } else if (this.match('=')) {
-        const initExpr = this.parseExpression();
-        out.push({ kind: 'assign', name: idTok.value, op: '=', expr: initExpr });
-      } else if (OBJECT_CTOR_TYPES.has(typeName) && this.match('(')) {
-        const args: ExprNode[] = [];
-        if (this.peek()?.value !== ')') {
-          args.push(this.parseExpression());
-          while (this.match(',')) {
-            args.push(this.parseExpression());
-          }
-        }
-        this.expect(')', 'Unclosed constructor "("');
-        out.push({
-          kind: 'call',
-          callee: `__ctor.${typeName}.${idTok.value}`,
-          args,
-          line: idTok.line,
-        });
-      } else if (OBJECT_CTOR_TYPES.has(typeName)) {
-        out.push({
-          kind: 'call',
-          callee: `__ctor.${typeName}.${idTok.value}`,
-          args: [],
-          line: idTok.line,
-        });
-      } else {
-        out.push({ kind: 'assign', name: idTok.value, op: '=', expr: { kind: 'lit', value: defaultVal } });
-      }
-
-      if (!this.match(',')) break;
-    }
-
-    return out;
+    return { kind: 'assign', name: idTok.value, op: '=', expr: { kind: 'lit', value: defaultVal } };
   }
 
-  private parseVarDeclExpr(): ExprNode | null {
-    const list = this.parseVarDeclList();
-    if (list.length === 0) return null;
-    if (list.length === 1) return list[0];
-    return { kind: 'seq', exprs: list };
-  }
-
-  private parseBlock(loopCtx?: LoopPatchContext): IrInstr[] {
+  private parseBlock(): IrInstr[] {
     if (!this.expect('{', 'Expected "{" to open block')) {
       return [];
     }
     const instrs: IrInstr[] = [];
     while (this.pos < this.tokens.length && this.peek()?.value !== '}') {
       const before = this.pos;
-      const subCtx: LoopPatchContext | undefined = loopCtx
-        ? { breaks: [], continues: [] }
-        : undefined;
-      const stmtInstrs = this.parseStatement(subCtx);
-      const baseOffset = instrs.length;
-      if (loopCtx && subCtx) {
-        for (const bIdx of subCtx.breaks) loopCtx.breaks.push(bIdx + baseOffset);
-        for (const cIdx of subCtx.continues) loopCtx.continues.push(cIdx + baseOffset);
-      }
-      instrs.push(...offsetIrJumps(stmtInstrs, baseOffset));
+      const stmtInstrs = this.parseStatement();
+      instrs.push(...offsetIrJumps(stmtInstrs, instrs.length));
       if (this.pos === before) this.pos++;
     }
     this.expect('}', 'Expected "}" to close block');
     return instrs;
   }
 
-  private parseSubStmt(loopCtx?: LoopPatchContext): IrInstr[] {
-    return this.peek()?.value === '{' ? this.parseBlock(loopCtx) : this.parseStatement(loopCtx);
-  }
-
-  private patchLoopControls(instrs: IrInstr[], loopCtx: LoopPatchContext, breakTarget: number, continueTarget: number) {
-    for (const bIdx of loopCtx.breaks) {
-      if (instrs[bIdx]?.op === 'JUMP') {
-        instrs[bIdx] = { op: 'JUMP', target: breakTarget };
-      }
-    }
-    for (const cIdx of loopCtx.continues) {
-      if (instrs[cIdx]?.op === 'JUMP') {
-        instrs[cIdx] = { op: 'JUMP', target: continueTarget };
-      }
-    }
-  }
-
-  private parseStatement(loopCtx?: LoopPatchContext): IrInstr[] {
+  private parseStatement(breakPatches?: number[], continuePatches?: number[]): IrInstr[] {
     const t = this.peek();
     if (!t) return [];
 
@@ -2479,52 +2881,36 @@ class FirmwareParser {
       return [];
     }
     if (t.value === '{') {
-      return this.parseBlock(loopCtx);
+      return this.parseBlock();
     }
     if (t.kind === 'ident' && t.value === 'if') {
       this.next();
       this.expect('(');
       const cond = this.parseExpression();
       this.expect(')');
-
-      const thenCtx: LoopPatchContext | undefined = loopCtx ? { breaks: [], continues: [] } : undefined;
-      const thenBranch = this.parseSubStmt(thenCtx);
-
-      const elseCtx: LoopPatchContext | undefined = loopCtx ? { breaks: [], continues: [] } : undefined;
+      const thenBranch = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement(breakPatches, continuePatches);
       const elseBranch =
         this.peek()?.value === 'else'
-          ? (this.next(), this.parseSubStmt(elseCtx))
+          ? (this.next(),
+            this.peek()?.value === '{'
+              ? this.parseBlock()
+              : this.parseStatement(breakPatches, continuePatches))
           : [];
 
       const out: IrInstr[] = [];
       if (elseBranch.length === 0) {
         const jFalseIdx = out.length;
         out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
-        const thenStart = out.length;
-        out.push(...offsetIrJumps(thenBranch, thenStart));
-        if (loopCtx && thenCtx) {
-          for (const b of thenCtx.breaks) loopCtx.breaks.push(b + thenStart);
-          for (const c of thenCtx.continues) loopCtx.continues.push(c + thenStart);
-        }
+        out.push(...offsetIrJumps(thenBranch, out.length));
         out[jFalseIdx] = { op: 'JUMP_IF_FALSE', cond, target: out.length };
       } else {
         const jFalseIdx = out.length;
         out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
-        const thenStart = out.length;
-        out.push(...offsetIrJumps(thenBranch, thenStart));
-        if (loopCtx && thenCtx) {
-          for (const b of thenCtx.breaks) loopCtx.breaks.push(b + thenStart);
-          for (const c of thenCtx.continues) loopCtx.continues.push(c + thenStart);
-        }
+        out.push(...offsetIrJumps(thenBranch, out.length));
         const jEndIdx = out.length;
         out.push({ op: 'JUMP', target: 0 });
         out[jFalseIdx] = { op: 'JUMP_IF_FALSE', cond, target: out.length };
-        const elseStart = out.length;
-        out.push(...offsetIrJumps(elseBranch, elseStart));
-        if (loopCtx && elseCtx) {
-          for (const b of elseCtx.breaks) loopCtx.breaks.push(b + elseStart);
-          for (const c of elseCtx.continues) loopCtx.continues.push(c + elseStart);
-        }
+        out.push(...offsetIrJumps(elseBranch, out.length));
         out[jEndIdx] = { op: 'JUMP', target: out.length };
       }
       return out;
@@ -2535,38 +2921,13 @@ class FirmwareParser {
       this.expect('(');
       const cond = this.parseExpression();
       this.expect(')');
-      const localCtx: LoopPatchContext = { breaks: [], continues: [] };
-      const body = this.parseSubStmt(localCtx);
+      const localBreaks: number[] = [];
+      const localContinues: number[] = [];
+      const body = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement(localBreaks, localContinues);
       const out: IrInstr[] = [];
-      const exitTarget = 1 + body.length + 1;
-      out.push({ op: 'JUMP_IF_FALSE', cond, target: exitTarget });
-      const bodyStart = out.length;
-      out.push(...offsetIrJumps(body, bodyStart));
+      out.push({ op: 'JUMP_IF_FALSE', cond, target: 1 + body.length + 1 });
+      out.push(...offsetIrJumps(body, out.length));
       out.push({ op: 'JUMP', target: 0 });
-      const shiftedCtx: LoopPatchContext = {
-        breaks: localCtx.breaks.map((i) => i + bodyStart),
-        continues: localCtx.continues.map((i) => i + bodyStart),
-      };
-      this.patchLoopControls(out, shiftedCtx, exitTarget, 0);
-      return out;
-    }
-
-    if (t.kind === 'ident' && t.value === 'do') {
-      this.next();
-      const localCtx: LoopPatchContext = { breaks: [], continues: [] };
-      const body = this.parseSubStmt(localCtx);
-      this.expect('while', 'Expected "while" after do-block');
-      this.expect('(');
-      const cond = this.parseExpression();
-      this.expect(')');
-      this.expect(';');
-
-      const out: IrInstr[] = [...body];
-      const condCheckIdx = out.length;
-      const exitTarget = condCheckIdx + 2;
-      out.push({ op: 'JUMP_IF_FALSE', cond, target: exitTarget });
-      out.push({ op: 'JUMP', target: 0 });
-      this.patchLoopControls(out, localCtx, exitTarget, condCheckIdx);
       return out;
     }
 
@@ -2576,13 +2937,10 @@ class FirmwareParser {
       const initInstrs: IrInstr[] = [];
       if (this.peek()?.value !== ';') {
         if (this.isTypeStart()) {
-          const decls = this.parseVarDeclList();
-          for (const d of decls) initInstrs.push({ op: 'EXPR', expr: d });
+          const decl = this.parseVarDecl();
+          if (decl) initInstrs.push({ op: 'EXPR', expr: decl });
         } else {
           initInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
-          while (this.match(',')) {
-            initInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
-          }
         }
       }
       this.expect(';');
@@ -2592,174 +2950,33 @@ class FirmwareParser {
       const stepInstrs: IrInstr[] = [];
       if (this.peek()?.value !== ')') {
         stepInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
-        while (this.match(',')) {
-          stepInstrs.push({ op: 'EXPR', expr: this.parseExpression() });
-        }
       }
       this.expect(')');
-      const localCtx: LoopPatchContext = { breaks: [], continues: [] };
-      const body = this.parseSubStmt(localCtx);
+      const body = this.peek()?.value === '{' ? this.parseBlock() : this.parseStatement();
 
       const out: IrInstr[] = [...initInstrs];
       const condIdx = out.length;
-      const stepIdx = condIdx + 1 + body.length;
-      const exitTarget = stepIdx + stepInstrs.length + 1;
+      const exitTarget = condIdx + 1 + body.length + stepInstrs.length + 1;
       out.push({ op: 'JUMP_IF_FALSE', cond, target: exitTarget });
-      const bodyStart = out.length;
-      out.push(...offsetIrJumps(body, bodyStart));
+      out.push(...offsetIrJumps(body, out.length));
       out.push(...offsetIrJumps(stepInstrs, out.length));
       out.push({ op: 'JUMP', target: condIdx });
-
-      const shiftedCtx: LoopPatchContext = {
-        breaks: localCtx.breaks.map((i) => i + bodyStart),
-        continues: localCtx.continues.map((i) => i + bodyStart),
-      };
-      this.patchLoopControls(out, shiftedCtx, exitTarget, stepIdx);
       return out;
-    }
-
-    if (t.kind === 'ident' && t.value === 'switch') {
-      this.next();
-      this.expect('(');
-      const discExpr = this.parseExpression();
-      this.expect(')');
-      this.expect('{', 'Expected "{" to open switch block');
-
-      const switchVar = `__sw_${this.pos}`;
-      const out: IrInstr[] = [
-        { op: 'EXPR', expr: { kind: 'assign', name: switchVar, op: '=', expr: discExpr } },
-      ];
-
-      interface SwitchCaseArm {
-        values: ExprNode[]; // empty for default
-        body: IrInstr[];
-        breaks: number[];
-      }
-      const arms: SwitchCaseArm[] = [];
-
-      while (this.pos < this.tokens.length && this.peek()?.value !== '}') {
-        const values: ExprNode[] = [];
-        let hasDefault = false;
-        while (
-          this.peek()?.kind === 'ident' &&
-          (this.peek()?.value === 'case' || this.peek()?.value === 'default')
-        ) {
-          const kw = this.next()!.value;
-          if (kw === 'case') {
-            values.push(this.parseExpression());
-            this.expect(':', 'Expected ":" after case value');
-          } else {
-            hasDefault = true;
-            this.expect(':', 'Expected ":" after default');
-          }
-        }
-        if (values.length === 0 && !hasDefault) {
-          this.next();
-          continue;
-        }
-        const armInstrs: IrInstr[] = [];
-        const armBreaks: number[] = [];
-        while (
-          this.pos < this.tokens.length &&
-          this.peek()?.value !== '}' &&
-          !(this.peek()?.kind === 'ident' && (this.peek()?.value === 'case' || this.peek()?.value === 'default'))
-        ) {
-          const subCtx: LoopPatchContext = { breaks: [], continues: [] };
-          const st = this.parseStatement(subCtx);
-          const base = armInstrs.length;
-          for (const b of subCtx.breaks) armBreaks.push(b + base);
-          if (loopCtx) {
-            for (const c of subCtx.continues) loopCtx.continues.push(c + base);
-          }
-          armInstrs.push(...offsetIrJumps(st, base));
-        }
-        arms.push({ values: hasDefault ? [] : values, body: armInstrs, breaks: armBreaks });
-      }
-      this.expect('}', 'Expected "}" to close switch block');
-
-      const allBreaks: number[] = [];
-      let pendingJumpIdx: number | null = null;
-      for (const arm of arms) {
-        if (pendingJumpIdx !== null) {
-          out[pendingJumpIdx] = { op: 'JUMP_IF_FALSE', cond: (out[pendingJumpIdx] as { cond: ExprNode }).cond, target: out.length };
-          pendingJumpIdx = null;
-        }
-        if (arm.values.length > 0) {
-          let cond: ExprNode = {
-            kind: 'binary',
-            op: '==',
-            left: { kind: 'var', name: switchVar },
-            right: arm.values[0],
-          };
-          for (let k = 1; k < arm.values.length; k++) {
-            cond = {
-              kind: 'binary',
-              op: '||',
-              left: cond,
-              right: {
-                kind: 'binary',
-                op: '==',
-                left: { kind: 'var', name: switchVar },
-                right: arm.values[k],
-              },
-            };
-          }
-          pendingJumpIdx = out.length;
-          out.push({ op: 'JUMP_IF_FALSE', cond, target: 0 });
-        }
-        const armBase = out.length;
-        for (const b of arm.breaks) allBreaks.push(b + armBase);
-        out.push(...offsetIrJumps(arm.body, armBase));
-      }
-      const endTarget = out.length;
-      if (pendingJumpIdx !== null) {
-        out[pendingJumpIdx] = { op: 'JUMP_IF_FALSE', cond: (out[pendingJumpIdx] as { cond: ExprNode }).cond, target: endTarget };
-      }
-      for (const bIdx of allBreaks) {
-        if (out[bIdx]?.op === 'JUMP') {
-          out[bIdx] = { op: 'JUMP', target: endTarget };
-        }
-      }
-      return out;
-    }
-
-    if (t.kind === 'ident' && t.value === 'break') {
-      this.next();
-      this.expect(';');
-      if (loopCtx) {
-        loopCtx.breaks.push(0);
-      }
-      return [{ op: 'JUMP', target: 999999 }];
-    }
-
-    if (t.kind === 'ident' && t.value === 'continue') {
-      this.next();
-      this.expect(';');
-      if (loopCtx) {
-        loopCtx.continues.push(0);
-      }
-      return [{ op: 'JUMP', target: 0 }];
     }
 
     if (t.kind === 'ident' && t.value === 'return') {
       this.next();
-      const out: IrInstr[] = [];
       if (this.peek()?.value !== ';') {
-        const retVal = this.parseExpression();
-        out.push({
-          op: 'EXPR',
-          expr: { kind: 'assign', name: '__retVal', op: '=', expr: retVal },
-        });
+        this.parseExpression();
       }
       this.expect(';');
-      out.push({ op: 'JUMP', target: 999999 });
-      return out;
+      return [{ op: 'JUMP', target: 999999 }];
     }
 
     if (this.isTypeStart()) {
-      const decls = this.parseVarDeclList();
+      const decl = this.parseVarDecl();
       this.expect(';', 'Missing ";" after declaration');
-      return decls.map((expr): IrInstr => ({ op: 'EXPR', expr }));
+      return decl ? [{ op: 'EXPR', expr: decl }] : [];
     }
 
     const expr = this.parseExpression();
@@ -2791,17 +3008,18 @@ class FirmwareParser {
   private parseAssign(): ExprNode {
     const left = this.parseTernary();
     const t = this.peek();
-    if (t && t.kind === 'op' && ASSIGN_OPS.has(t.value)) {
-      if (left.kind !== 'var' && left.kind !== 'index') {
+    if (
+      t &&
+      t.kind === 'op' &&
+      (t.value === '=' || t.value === '+=' || t.value === '-=' || t.value === '*=' || t.value === '/=')
+    ) {
+      if (left.kind !== 'var') {
         this.errors.push({ line: t.line, message: 'Invalid left-hand side of assignment' });
         this.next();
         return left;
       }
       const op = this.next()!.value;
       const right = this.parseAssign();
-      if (left.kind === 'index') {
-        return { kind: 'assign', name: left.array, indexExpr: left.index, op, expr: right };
-      }
       return { kind: 'assign', name: left.name, op, expr: right };
     }
     return left;
@@ -2829,38 +3047,8 @@ class FirmwareParser {
   }
 
   private parseLogicalAnd(): ExprNode {
-    let left = this.parseBitwiseOr();
-    while (this.peek()?.value === '&&') {
-      const op = this.next()!.value;
-      const right = this.parseBitwiseOr();
-      left = { kind: 'binary', op, left, right };
-    }
-    return left;
-  }
-
-  private parseBitwiseOr(): ExprNode {
-    let left = this.parseBitwiseXor();
-    while (this.peek()?.value === '|') {
-      const op = this.next()!.value;
-      const right = this.parseBitwiseXor();
-      left = { kind: 'binary', op, left, right };
-    }
-    return left;
-  }
-
-  private parseBitwiseXor(): ExprNode {
-    let left = this.parseBitwiseAnd();
-    while (this.peek()?.value === '^') {
-      const op = this.next()!.value;
-      const right = this.parseBitwiseAnd();
-      left = { kind: 'binary', op, left, right };
-    }
-    return left;
-  }
-
-  private parseBitwiseAnd(): ExprNode {
     let left = this.parseEquality();
-    while (this.peek()?.value === '&') {
+    while (this.peek()?.value === '&&') {
       const op = this.next()!.value;
       const right = this.parseEquality();
       left = { kind: 'binary', op, left, right };
@@ -2879,23 +3067,13 @@ class FirmwareParser {
   }
 
   private parseRelational(): ExprNode {
-    let left = this.parseShift();
+    let left = this.parseAdditive();
     while (
       this.peek()?.value === '<' ||
       this.peek()?.value === '<=' ||
       this.peek()?.value === '>' ||
       this.peek()?.value === '>='
     ) {
-      const op = this.next()!.value;
-      const right = this.parseShift();
-      left = { kind: 'binary', op, left, right };
-    }
-    return left;
-  }
-
-  private parseShift(): ExprNode {
-    let left = this.parseAdditive();
-    while (this.peek()?.value === '<<' || this.peek()?.value === '>>') {
       const op = this.next()!.value;
       const right = this.parseAdditive();
       left = { kind: 'binary', op, left, right };
@@ -2928,28 +3106,8 @@ class FirmwareParser {
   }
 
   private parseUnary(): ExprNode {
-    if (this.isCastLookahead()) {
-      this.expect('(');
-      const castType = this.skipTypeSpecifiers();
-      this.expect(')');
-      const inner = this.parseUnary();
-      const isIntCast =
-        castType === 'int' ||
-        castType === 'long' ||
-        castType === 'short' ||
-        castType === 'byte' ||
-        castType === 'char' ||
-        castType === 'uint8_t' ||
-        castType === 'uint16_t' ||
-        castType === 'uint32_t' ||
-        castType === 'int8_t' ||
-        castType === 'int16_t' ||
-        castType === 'int32_t';
-      return isIntCast ? { kind: 'unary', op: '(int)', expr: inner } : inner;
-    }
-
     const t = this.peek();
-    if (t && (t.value === '!' || t.value === '-' || t.value === '+' || t.value === '~')) {
+    if (t && (t.value === '!' || t.value === '-' || t.value === '+')) {
       this.next();
       return { kind: 'unary', op: t.value, expr: this.parseUnary() };
     }
@@ -2960,37 +3118,21 @@ class FirmwareParser {
     }
     if (t && (t.value === '++' || t.value === '--')) {
       this.next();
-      const target = this.parsePostfix();
-      if (target.kind === 'var') {
-        return { kind: 'update', op: t.value, name: target.name, prefix: true };
+      const target = this.peek();
+      if (target && target.kind === 'ident') {
+        this.next();
+        return { kind: 'update', op: t.value, name: target.value, prefix: true };
       }
-      if (target.kind === 'index') {
-        return { kind: 'update', op: t.value, name: target.array, indexExpr: target.index, prefix: true };
-      }
-      return target;
     }
     return this.parsePostfix();
   }
 
   private parsePostfix(): ExprNode {
-    let expr = this.parsePrimary();
-    while (this.match('[')) {
-      const idxExpr = this.parseExpression();
-      this.expect(']', 'Expected "]" after array index');
-      if (expr.kind === 'var') {
-        expr = { kind: 'index', array: expr.name, index: idxExpr };
-      }
-    }
+    const expr = this.parsePrimary();
     const t = this.peek();
-    if (t && (t.value === '++' || t.value === '--')) {
-      if (expr.kind === 'var') {
-        this.next();
-        return { kind: 'update', op: t.value, name: expr.name, prefix: false };
-      }
-      if (expr.kind === 'index') {
-        this.next();
-        return { kind: 'update', op: t.value, name: expr.array, indexExpr: expr.index, prefix: false };
-      }
+    if (t && (t.value === '++' || t.value === '--') && expr.kind === 'var') {
+      this.next();
+      return { kind: 'update', op: t.value, name: expr.name, prefix: false };
     }
     return expr;
   }
@@ -3017,21 +3159,6 @@ class FirmwareParser {
       return inner;
     }
     if (t.kind === 'ident') {
-      if (t.value === 'sizeof' && this.peek(1)?.value === '(') {
-        this.next();
-        this.expect('(');
-        if (this.isTypeStart()) {
-          this.skipTypeSpecifiers();
-          this.expect(')');
-          return { kind: 'lit', value: 4 };
-        }
-        const arg = this.parseExpression();
-        this.expect(')');
-        if (arg.kind === 'var') {
-          return { kind: 'call', callee: '__sizeof', args: [{ kind: 'lit', value: arg.name }], line: t.line };
-        }
-        return { kind: 'lit', value: 4 };
-      }
       this.next();
       let calleeName = t.value;
       while (this.peek()?.value === '.' && this.peek(1)?.kind === 'ident') {
@@ -3051,14 +3178,6 @@ class FirmwareParser {
       }
       if (calleeName === 'HIGH' || calleeName === 'true') return { kind: 'lit', value: 1 };
       if (calleeName === 'LOW' || calleeName === 'false') return { kind: 'lit', value: 0 };
-      if (calleeName === 'HEX' || calleeName === 'BIN' || calleeName === 'OCT' || calleeName === 'DEC') {
-        return { kind: 'lit', value: calleeName };
-      }
-      if (calleeName === 'PI') return { kind: 'lit', value: Math.PI };
-      if (calleeName === 'HALF_PI') return { kind: 'lit', value: Math.PI / 2 };
-      if (calleeName === 'TWO_PI') return { kind: 'lit', value: Math.PI * 2 };
-      if (calleeName === 'DEG_TO_RAD') return { kind: 'lit', value: Math.PI / 180 };
-      if (calleeName === 'RAD_TO_DEG') return { kind: 'lit', value: 180 / Math.PI };
       if (calleeName === 'INPUT' || calleeName === 'INPUT_PULLUP' || calleeName === 'OUTPUT') {
         return { kind: 'lit', value: calleeName };
       }
@@ -3071,11 +3190,10 @@ class FirmwareParser {
   }
 }
 
-/** Relocates jump targets in an IR array by an index offset (leaving 999999 RET sentinels intact). */
+/** Relocates jump targets in an IR array by an index offset. */
 function offsetIrJumps(instrs: IrInstr[], offset: number): IrInstr[] {
   return instrs.map((ins) => {
     if (ins.op === 'JUMP' || ins.op === 'JUMP_IF_FALSE') {
-      if (ins.target >= 999999) return ins;
       return { ...ins, target: ins.target + offset };
     }
     return ins;
@@ -3095,8 +3213,7 @@ export function compileMcuFirmware(source: string, boardType: McuBoardType): Mcu
   ];
 
   const ok = errors.length === 0;
-  const fnInstrCount = Object.values(parsed.functions).reduce((s, fn) => s + fn.instrs.length, 0);
-  const instrCount = setupInstrs.length + parsed.loopInstrs.length + fnInstrCount;
+  const instrCount = setupInstrs.length + parsed.loopInstrs.length;
   const programBytes = ok ? profile.baseRuntimeBytes + instrCount * 28 : 0;
   const sramBytes = ok ? profile.baseSramBytes + parsed.globalDecls.length * 4 : 0;
 
@@ -3113,7 +3230,6 @@ export function compileMcuFirmware(source: string, boardType: McuBoardType): Mcu
           boardType,
           setupInstrs,
           loopInstrs: parsed.loopInstrs,
-          functions: parsed.functions,
           defines,
           programBytes,
           sramBytes,
@@ -3124,11 +3240,20 @@ export function compileMcuFirmware(source: string, boardType: McuBoardType): Mcu
 
 // ---------------- NON-BLOCKING DETERMINISTIC VM ----------------
 
+export interface McuAudioBusPinSample {
+  micCompId: string;
+  sample: number;
+  rms: number;
+  levelDb: number;
+  active: boolean;
+}
+
 export interface FirmwareStepInput {
   program: CompiledMcuProgram;
   boardType: McuBoardType;
   revision: number;
   inputVoltages: Record<string, number>;
+  audioBusInputs?: Record<string, McuAudioBusPinSample>;
   simTimeSec: number;
   powered: boolean;
   advanceState: boolean;
@@ -3146,148 +3271,6 @@ function toBool(v: number | boolean | string): boolean {
   if (typeof v === 'boolean') return v;
   if (typeof v === 'number') return v !== 0;
   return v.length > 0 && v !== '0' && v.toLowerCase() !== 'false' && v.toUpperCase() !== 'LOW';
-}
-
-export function formatSerialArgument(
-  val: number | boolean | string,
-  fmt?: number | boolean | string
-): string {
-  if (fmt === undefined) return String(val);
-  const num = Math.trunc(toNum(val));
-  if (fmt === 'HEX' || fmt === 16) return (num >>> 0).toString(16).toUpperCase();
-  if (fmt === 'BIN' || fmt === 2) return (num >>> 0).toString(2);
-  if (fmt === 'OCT' || fmt === 8) return (num >>> 0).toString(8);
-  if (fmt === 'DEC' || fmt === 10) return String(num);
-  if (typeof val === 'number' && typeof fmt === 'number') {
-    const dec = Math.max(0, Math.min(8, Math.floor(fmt)));
-    return val.toFixed(dec);
-  }
-  return String(val);
-}
-
-export function applyCompoundAssignOp(
-  op: string,
-  cur: number,
-  rNum: number
-): number {
-  switch (op) {
-    case '+=':
-      return cur + rNum;
-    case '-=':
-      return cur - rNum;
-    case '*=':
-      return cur * rNum;
-    case '/=':
-      return rNum !== 0 ? cur / rNum : cur;
-    case '%=':
-      return rNum !== 0 ? cur % rNum : cur;
-    case '&=':
-      return Math.trunc(cur) & Math.trunc(rNum);
-    case '|=':
-      return Math.trunc(cur) | Math.trunc(rNum);
-    case '^=':
-      return Math.trunc(cur) ^ Math.trunc(rNum);
-    case '<<=':
-      return Math.trunc(cur) << (Math.trunc(rNum) & 31);
-    case '>>=':
-      return Math.trunc(cur) >> (Math.trunc(rNum) & 31);
-    default:
-      return rNum;
-  }
-}
-
-export function evalBuiltinMathOrBitCall(
-  fn: string,
-  evalArgs: () => Array<number | boolean | string>,
-  vars: Record<string, number | boolean | string>
-): { handled: boolean; result: number | boolean | string } {
-  switch (fn) {
-    case '__sizeof': {
-      const a = evalArgs();
-      const arrName = String(a[0] ?? '');
-      const len = toNum(vars[`__arr_len_${arrName}`] ?? 1);
-      return { handled: true, result: Math.max(1, len) };
-    }
-    case 'sin':
-      return { handled: true, result: Math.sin(toNum(evalArgs()[0] ?? 0)) };
-    case 'cos':
-      return { handled: true, result: Math.cos(toNum(evalArgs()[0] ?? 0)) };
-    case 'tan':
-      return { handled: true, result: Math.tan(toNum(evalArgs()[0] ?? 0)) };
-    case 'sqrt':
-      return { handled: true, result: Math.sqrt(Math.max(0, toNum(evalArgs()[0] ?? 0))) };
-    case 'pow': {
-      const a = evalArgs();
-      return { handled: true, result: Math.pow(toNum(a[0] ?? 0), toNum(a[1] ?? 1)) };
-    }
-    case 'sq': {
-      const x = toNum(evalArgs()[0] ?? 0);
-      return { handled: true, result: x * x };
-    }
-    case 'floor':
-      return { handled: true, result: Math.floor(toNum(evalArgs()[0] ?? 0)) };
-    case 'ceil':
-      return { handled: true, result: Math.ceil(toNum(evalArgs()[0] ?? 0)) };
-    case 'round':
-      return { handled: true, result: Math.round(toNum(evalArgs()[0] ?? 0)) };
-    case 'atan2': {
-      const a = evalArgs();
-      return { handled: true, result: Math.atan2(toNum(a[0] ?? 0), toNum(a[1] ?? 1)) };
-    }
-    case 'randomSeed': {
-      const a = evalArgs();
-      vars.__rngSeed = Math.trunc(toNum(a[0] ?? 1)) || 1;
-      return { handled: true, result: 0 };
-    }
-    case 'random': {
-      const a = evalArgs();
-      const seed = (Math.trunc(toNum(vars.__rngSeed ?? 12345)) * 1664525 + 1013904223) >>> 0;
-      vars.__rngSeed = seed;
-      const lo = a.length >= 2 ? Math.trunc(toNum(a[0])) : 0;
-      const hi = a.length >= 2 ? Math.trunc(toNum(a[1])) : Math.max(1, Math.trunc(toNum(a[0] ?? 100)));
-      const span = Math.max(1, hi - lo);
-      return { handled: true, result: lo + (seed % span) };
-    }
-    case 'bit': {
-      const n = Math.trunc(toNum(evalArgs()[0] ?? 0)) & 31;
-      return { handled: true, result: 1 << n };
-    }
-    case 'bitRead': {
-      const a = evalArgs();
-      const x = Math.trunc(toNum(a[0] ?? 0));
-      const n = Math.trunc(toNum(a[1] ?? 0)) & 31;
-      return { handled: true, result: (x >> n) & 1 };
-    }
-    case 'bitSet': {
-      const a = evalArgs();
-      const x = Math.trunc(toNum(a[0] ?? 0));
-      const n = Math.trunc(toNum(a[1] ?? 0)) & 31;
-      return { handled: true, result: x | (1 << n) };
-    }
-    case 'bitClear': {
-      const a = evalArgs();
-      const x = Math.trunc(toNum(a[0] ?? 0));
-      const n = Math.trunc(toNum(a[1] ?? 0)) & 31;
-      return { handled: true, result: x & ~(1 << n) };
-    }
-    case 'bitWrite': {
-      const a = evalArgs();
-      const x = Math.trunc(toNum(a[0] ?? 0));
-      const n = Math.trunc(toNum(a[1] ?? 0)) & 31;
-      const b = toBool(a[2] ?? 0);
-      return { handled: true, result: b ? x | (1 << n) : x & ~(1 << n) };
-    }
-    case 'lowByte': {
-      const x = Math.trunc(toNum(evalArgs()[0] ?? 0));
-      return { handled: true, result: x & 0xff };
-    }
-    case 'highByte': {
-      const x = Math.trunc(toNum(evalArgs()[0] ?? 0));
-      return { handled: true, result: (x >> 8) & 0xff };
-    }
-    default:
-      return { handled: false, result: 0 };
-  }
 }
 
 export function createInitialVmState(revision: number): McuVmState {
@@ -3376,37 +3359,20 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
     if (!node) return null;
     if (node.kind === 'var') {
       const direct = resolveMcuPinAlias(node.name, params.boardType);
-      if (direct && state.vars[node.name] === undefined) return direct;
+      if (direct) return direct;
       if (state.vars[node.name] !== undefined) {
         return resolveMcuPinAlias(String(state.vars[node.name]), params.boardType);
       }
-      return direct;
+      return null;
     }
     const v = evalExpr(node);
     return resolveMcuPinAlias(String(v), params.boardType);
-  };
-
-  let callDepth = 0;
-
-  const resolveVarKey = (name: string, indexExpr?: ExprNode): string => {
-    if (!indexExpr) return name;
-    const idx = Math.max(0, Math.floor(toNum(evalExpr(indexExpr))));
-    return `__arr_${name}_${idx}`;
   };
 
   const evalExpr = (node: ExprNode): number | boolean | string => {
     switch (node.kind) {
       case 'lit':
         return node.value;
-      case 'seq': {
-        let last: number | boolean | string = 0;
-        for (const e of node.exprs) last = evalExpr(e);
-        return last;
-      }
-      case 'index': {
-        const idx = Math.max(0, Math.floor(toNum(evalExpr(node.index))));
-        return state.vars[`__arr_${node.array}_${idx}`] ?? 0;
-      }
       case 'var': {
         const alias = resolveMcuPinAlias(node.name, params.boardType);
         if (alias && state.vars[node.name] === undefined) return alias;
@@ -3416,28 +3382,33 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         const v = evalExpr(node.expr);
         if (node.op === '!') return !toBool(v);
         if (node.op === '-') return -toNum(v);
-        if (node.op === '~') return ~Math.trunc(toNum(v));
-        if (node.op === '(int)') return Math.trunc(toNum(v));
         return +toNum(v);
       }
       case 'update': {
-        const key = resolveVarKey(node.name, node.indexExpr);
-        const cur = toNum(state.vars[key] ?? 0);
+        const cur = toNum(state.vars[node.name] ?? 0);
         const next = node.op === '++' ? cur + 1 : cur - 1;
-        state.vars[key] = next;
+        state.vars[node.name] = next;
         return node.prefix ? next : cur;
       }
       case 'assign': {
-        const key = resolveVarKey(node.name, node.indexExpr);
         const rhs = evalExpr(node.expr);
         if (node.op === '=') {
-          state.vars[key] = rhs;
+          state.vars[node.name] = rhs;
           return rhs;
         }
-        const cur = toNum(state.vars[key] ?? 0);
+        const cur = toNum(state.vars[node.name] ?? 0);
         const rNum = toNum(rhs);
-        const updated = applyCompoundAssignOp(node.op, cur, rNum);
-        state.vars[key] = updated;
+        const updated =
+          node.op === '+='
+            ? cur + rNum
+            : node.op === '-='
+              ? cur - rNum
+              : node.op === '*='
+                ? cur * rNum
+                : rNum !== 0
+                  ? cur / rNum
+                  : cur;
+        state.vars[node.name] = updated;
         return updated;
       }
       case 'ternary':
@@ -3463,16 +3434,6 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
             return rn !== 0 ? ln / rn : 0;
           case '%':
             return rn !== 0 ? ln % rn : 0;
-          case '&':
-            return Math.trunc(ln) & Math.trunc(rn);
-          case '|':
-            return Math.trunc(ln) | Math.trunc(rn);
-          case '^':
-            return Math.trunc(ln) ^ Math.trunc(rn);
-          case '<<':
-            return Math.trunc(ln) << (Math.trunc(rn) & 31);
-          case '>>':
-            return Math.trunc(ln) >> (Math.trunc(rn) & 31);
           case '==':
             return typeof l === 'string' && typeof r === 'string' ? l === r : ln === rn;
           case '!=':
@@ -3547,8 +3508,7 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
         }
         if (fn === 'Serial.print' || fn === 'Serial.println') {
           const val = node.args[0] ? evalExpr(node.args[0]) : '';
-          const fmt = node.args[1] ? evalExpr(node.args[1]) : undefined;
-          appendSerial(formatSerialArgument(val, fmt), fn === 'Serial.println');
+          appendSerial(String(val), fn === 'Serial.println');
           return 0;
         }
         if (fn === 'map' && node.args.length >= 5) {
@@ -3639,47 +3599,57 @@ export function executeMcuFirmwareStep(params: FirmwareStepInput): McuVmState {
           }
           return 0;
         }
-        const builtinRes = evalBuiltinMathOrBitCall(fn, () => node.args.map((a) => evalExpr(a)), state.vars);
-        if (builtinRes.handled) {
-          return builtinRes.result;
-        }
-        const userFn = params.program.functions?.[fn];
-        if (userFn && callDepth < 8) {
-          const argValues = node.args.map((a) => evalExpr(a));
-          const savedVars: Record<string, number | boolean | string | undefined> = {};
-          const savedRet = state.vars.__retVal;
-          userFn.params.forEach((pName, pIdx) => {
-            savedVars[pName] = state.vars[pName];
-            state.vars[pName] = argValues[pIdx] ?? 0;
-          });
-          state.vars.__retVal = 0;
-          callDepth++;
-          let fnPc = 0;
-          let fnBudget = 200;
-          while (fnPc < userFn.instrs.length && fnBudget-- > 0) {
-            const fIns = userFn.instrs[fnPc];
-            if (fIns.op === 'EXPR') {
-              evalExpr(fIns.expr);
-              fnPc++;
-            } else if (fIns.op === 'JUMP') {
-              fnPc = fIns.target;
-            } else if (fIns.op === 'JUMP_IF_FALSE') {
-              fnPc = toBool(evalExpr(fIns.cond)) ? fnPc + 1 : fIns.target;
-            } else if (fIns.op === 'DELAY') {
-              const ms = Math.max(0, toNum(evalExpr(fIns.msExpr)));
-              if (ms > 0) state.waitUntilMs = Math.max(state.waitUntilMs, simTimeMs + ms);
-              fnPc++;
-            }
+        if ((fn === 'audioRead' || fn === 'micRead') && node.args.length >= 1) {
+          const pin = evalPinArg(node.args[0]);
+          if (!pin) return 0;
+          const busIn = params.audioBusInputs?.[pin];
+          if (busIn && busIn.active) {
+            return Math.max(-512, Math.min(511, Math.round(busIn.sample * 511)));
           }
-          callDepth--;
-          const retResult = state.vars.__retVal ?? 0;
-          if (savedRet === undefined) delete state.vars.__retVal;
-          else state.vars.__retVal = savedRet;
-          userFn.params.forEach((pName) => {
-            if (savedVars[pName] === undefined) delete state.vars[pName];
-            else state.vars[pName] = savedVars[pName]!;
-          });
-          return retResult;
+          const rawV = params.inputVoltages[pin];
+          if (rawV === undefined) return 0;
+          const norm = ((rawV / profile.logicVoltage) - 0.5) * 2;
+          return Math.max(-512, Math.min(511, Math.round(norm * 511)));
+        }
+        if (fn === 'audioLevel' && node.args.length >= 1) {
+          const pin = evalPinArg(node.args[0]);
+          if (!pin) return 32;
+          const busIn = params.audioBusInputs?.[pin];
+          if (busIn && busIn.active) return Math.round(busIn.levelDb);
+          const rawV = Math.max(0, Math.min(profile.logicVoltage, params.inputVoltages[pin] ?? 0));
+          return Math.round(32 + (rawV / profile.logicVoltage) * 70);
+        }
+        if ((fn === 'audioWrite' || fn === 'dacWrite') && node.args.length >= 2) {
+          const pin = evalPinArg(node.args[0]);
+          const rawSample = toNum(evalExpr(node.args[1]));
+          if (pin) {
+            let norm = rawSample;
+            if (fn === 'dacWrite' || rawSample > 1.5) {
+              norm = Math.max(-1, Math.min(1, (rawSample / 255) * 2 - 1));
+            } else if (Math.abs(rawSample) > 1.5) {
+              norm = Math.max(-1, Math.min(1, rawSample / 512));
+            } else {
+              norm = Math.max(-1, Math.min(1, rawSample));
+            }
+            state.pinModes[pin] = 'OUTPUT';
+            state.outputs[pin] = true;
+            state.analogOutputs[pin] = Number((((norm * 0.5 + 0.5) * profile.logicVoltage)).toFixed(3));
+            state.vars[`__audioOut_${pin}`] = Number(norm.toFixed(4));
+          }
+          return 0;
+        }
+        if (fn === 'audioPassthrough' && node.args.length >= 2) {
+          const inPin = evalPinArg(node.args[0]);
+          const outPin = evalPinArg(node.args[1]);
+          const gain = node.args[2] ? Math.max(0, Math.min(2, toNum(evalExpr(node.args[2])))) : 1.0;
+          if (inPin && outPin) {
+            state.pinModes[outPin] = 'OUTPUT';
+            state.outputs[outPin] = true;
+            state.analogOutputs[outPin] = Number((profile.logicVoltage * 0.5).toFixed(3));
+            state.vars[`__audioPassPin_${outPin}`] = inPin;
+            state.vars[`__audioPassGain_${outPin}`] = gain;
+          }
+          return 0;
         }
         const evaluatedArgs = node.args.map((a) => evalExpr(a));
         const peripheralRes = handleMcuPeripheralCall(fn, evaluatedArgs, state.vars);

@@ -1,6 +1,12 @@
 import { CircuitComponent, CircuitConnection, CircuitData } from '../../types/circuit';
 import { SYMBOL_MAP } from '../../symbols/catalog';
 import {
+  PartSnapshotTemplate,
+  cloneSnapshotProperties,
+  createPartSnapshotFromComponent,
+  normalizeSnapshotThumbnailSvg,
+} from '../../utils/partSnapshots';
+import {
   PcbCopperLayer,
   PcbFootprint,
   PcbLayoutResult,
@@ -609,7 +615,7 @@ export function exportCircuitToKiCadSch(
   let uuidSeq = 1;
   const nextUuid = (salt: string) => makeDeterministicUuid(uuidSeq++, salt);
   const rootUuid = nextUuid(`root:${graph.title}`);
-  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Project';
+  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Project';
 
   const originOffsetX = 50.8;
   const originOffsetY = 38.1;
@@ -785,7 +791,7 @@ ${pinUuidLines.join('\n')}
 
   const content = `(kicad_sch
   (version 20231120)
-  (generator "mechasim")
+  (generator "robosim_fluidsim_studio")
   (generator_version "1.0")
   (uuid "${rootUuid}")
   (paper "A4")
@@ -1733,8 +1739,6 @@ export function importKiCadPcb(
       }
     });
 
-    const padCenterX = pads.length > 0 ? Number((xMm + (minPadX + maxPadX) / 2).toFixed(2)) : xMm;
-    const padCenterY = pads.length > 0 ? Number((yMm + (minPadY + maxPadY) / 2).toFixed(2)) : yMm;
     const bodyW = Number(Math.max(5.0, maxPadX - minPadX + 3.5).toFixed(1));
     const bodyH = Number(Math.max(4.0, maxPadY - minPadY + 3.5).toFixed(1));
     footprints.push({
@@ -1743,30 +1747,14 @@ export function importKiCadPcb(
       compName: value || ref,
       compType: fpLibName,
       packageStyle: mapKiCadFootprintToStyle(fpLibName, pads.length, hasSmdOnly),
-      xMm: padCenterX,
-      yMm: padCenterY,
+      xMm,
+      yMm,
       widthMm: bodyW,
       heightMm: bodyH,
       rotationDeg: rotDeg,
       pads,
     });
   });
-
-  if (mountingHoles.length === 0 && boardW >= 50 && boardH >= 35) {
-    const holeInset = 5.0;
-    mountingHoles.push(
-      { id: 'mh_1', xMm: holeInset, yMm: holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
-      { id: 'mh_2', xMm: Number((boardW - holeInset).toFixed(2)), yMm: holeInset, drillDiaMm: 3.2, annularDiaMm: 6.0 },
-      { id: 'mh_3', xMm: holeInset, yMm: Number((boardH - holeInset).toFixed(2)), drillDiaMm: 3.2, annularDiaMm: 6.0 },
-      {
-        id: 'mh_4',
-        xMm: Number((boardW - holeInset).toFixed(2)),
-        yMm: Number((boardH - holeInset).toFixed(2)),
-        drillDiaMm: 3.2,
-        annularDiaMm: 6.0,
-      }
-    );
-  }
 
   // 4. Parse copper trace segments (F.Cu / B.Cu)
   const traces: PcbTraceSegment[] = [];
@@ -1880,7 +1868,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   const lines: string[] = [
     `(kicad_pcb`,
     `  (version 20240108)`,
-    `  (generator "mechasim")`,
+    `  (generator "robosim_fluidsim_studio")`,
     `  (generator_version "1.0")`,
     `  (general (thickness 1.6))`,
     `  (paper "A4")`,
@@ -1909,7 +1897,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   // Footprints + Pads
   for (const fp of layout.footprints) {
     lines.push(
-      `  (footprint "MechaSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
+      `  (footprint "RoboSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
       `    (property "Reference" "${esc(fp.designator)}" (at 0 ${(-fp.heightMm / 2 - 1.5).toFixed(2)} 0) (layer "F.SilkS"))`,
       `    (property "Value" "${esc(fp.compName)}" (at 0 ${(fp.heightMm / 2 + 1.5).toFixed(2)} 0) (layer "F.Fab"))`
     );
@@ -1955,4 +1943,176 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
     content: lines.join('\n'),
   };
 }
+
+/**
+ * Generates a pure, self-contained SVG schematic thumbnail (`viewBox="0 0 120 72"`)
+ * representing an imported KiCad schematic/subcircuit so it renders crisply inside
+ * the Symbol Library's Saved Part Presets cards.
+ */
+export function buildKiCadImportThumbnailSvg(
+  circuit: CircuitData,
+  title = 'KiCad Module'
+): string {
+  const comps = circuit.components;
+  const conns = circuit.connections;
+  if (comps.length === 0) {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 72" width="120" height="72"><rect x="4" y="4" width="112" height="64" rx="6" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5"/><text x="60" y="40" text-anchor="middle" font-family="monospace" font-size="10" fill="#e2e8f0">KiCad</text></svg>`;
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const c of comps) {
+    minX = Math.min(minX, c.x);
+    minY = Math.min(minY, c.y);
+    maxX = Math.max(maxX, c.x + (c.width || 80));
+    maxY = Math.max(maxY, c.y + (c.height || 60));
+  }
+  for (const conn of conns) {
+    for (const pt of conn.points) {
+      minX = Math.min(minX, pt.x);
+      minY = Math.min(minY, pt.y);
+      maxX = Math.max(maxX, pt.x);
+      maxY = Math.max(maxY, pt.y);
+    }
+  }
+
+  const spanX = Math.max(80, maxX - minX);
+  const spanY = Math.max(60, maxY - minY);
+  const padX = 12;
+  const padY = 12;
+  const availW = 120 - padX * 2;
+  const availH = 72 - padY * 2;
+  const scale = Math.min(availW / spanX, availH / spanY);
+  const offsetX = padX + (availW - spanX * scale) / 2;
+  const offsetY = padY + (availH - spanY * scale) / 2;
+
+  const mapX = (x: number) => Number((offsetX + (x - minX) * scale).toFixed(1));
+  const mapY = (y: number) => Number((offsetY + (y - minY) * scale).toFixed(1));
+
+  const wireElements = conns
+    .filter((conn) => conn.points.length >= 2)
+    .map((conn) => {
+      const pts = conn.points.map((pt) => `${mapX(pt.x)},${mapY(pt.y)}`).join(' ');
+      return `<polyline points="${pts}" fill="none" stroke="#0284c7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+    })
+    .join('');
+
+  const compElements = comps
+    .map((c) => {
+      const x = mapX(c.x);
+      const y = mapY(c.y);
+      const w = Math.max(10, Number(((c.width || 80) * scale).toFixed(1)));
+      const h = Math.max(8, Number(((c.height || 60) * scale).toFixed(1)));
+      const label = esc((c.name || c.type).slice(0, 6));
+      return (
+        `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="#ffffff" stroke="#1e293b" stroke-width="1.2"/>` +
+        `<text x="${Number((x + w / 2).toFixed(1))}" y="${Number((y + h / 2 + 2.5).toFixed(1))}" text-anchor="middle" font-family="monospace" font-size="6.5" font-weight="bold" fill="#0f172a">${label}</text>`
+      );
+    })
+    .join('');
+
+  const badgeLabel = esc(title.slice(0, 18));
+  const rawSvg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 72" width="120" height="72">` +
+    `<rect x="1" y="1" width="118" height="70" rx="5" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>` +
+    wireElements +
+    compElements +
+    `<rect x="4" y="4" width="34" height="11" rx="2" fill="#0284c7"/>` +
+    `<text x="21" y="11.5" text-anchor="middle" font-family="monospace" font-size="6.5" font-weight="bold" fill="#ffffff">KiCad</text>` +
+    `<title>${badgeLabel}</title>` +
+    `</svg>`;
+
+  return normalizeSnapshotThumbnailSvg(rawSvg) ?? rawSvg;
+}
+
+/**
+ * Converts an imported KiCad schematic (`KiCadImportSummary`) into reusable Symbol Library
+ * `PartSnapshotTemplate` presets:
+ * - Creates a composite KiCad Subcircuit Module preset (`subcircuit` payload + schematic SVG thumbnail)
+ *   so the entire imported KiCad design can be dragged onto any schematic as a reusable block.
+ * - Also creates individual part presets for each imported KiCad symbol with its KiCad metadata.
+ */
+export function createLibraryPresetsFromKiCadImport(
+  importSummary: KiCadImportSummary,
+  existingSnapshotIds: Iterable<string> = [],
+  renderComponentThumbnail?: (comp: CircuitComponent) => string | undefined
+): PartSnapshotTemplate[] {
+  const comps = importSummary.circuit.components;
+  const conns = importSummary.circuit.connections;
+  if (comps.length === 0) return [];
+
+  const takenIds = new Set<string>(existingSnapshotIds);
+  const presets: PartSnapshotTemplate[] = [];
+  const primaryComp = comps[0];
+  const primaryDef = SYMBOL_MAP[primaryComp.type];
+
+  // 1. Always create a reusable KiCad Subcircuit / Design preset
+  let subIdIdx = 1;
+  let subId = `kicad_mod_${subIdIdx}`;
+  while (takenIds.has(subId)) {
+    subIdIdx += 1;
+    subId = `kicad_mod_${subIdIdx}`;
+  }
+  takenIds.add(subId);
+
+  const moduleTitle = (importSummary.circuit.name || 'KiCad Design').trim();
+  const moduleThumb =
+    comps.length === 1 && renderComponentThumbnail
+      ? renderComponentThumbnail(primaryComp) ?? buildKiCadImportThumbnailSvg(importSummary.circuit, moduleTitle)
+      : buildKiCadImportThumbnailSvg(importSummary.circuit, moduleTitle);
+
+  presets.push({
+    id: subId,
+    name: comps.length > 1 ? `${moduleTitle} (KiCad Module)` : `${moduleTitle} (${primaryComp.name})`,
+    baseType: primaryDef ? primaryComp.type : 'resistor',
+    category: 'KiCad Imports',
+    properties: cloneSnapshotProperties(primaryComp.properties),
+    specSummary:
+      comps.length > 1
+        ? `${comps.length} parts · ${conns.length} nets`
+        : String(primaryComp.properties.kicadLibId || primaryComp.properties.kicad_lib_id || primaryComp.type),
+    notes: `Imported from KiCad (${importSummary.fidelitySummary.exactCount} exact, ${importSummary.fidelitySummary.behavioralCount} behavioral)`,
+    thumbnailSvg: moduleThumb,
+    subcircuit: {
+      components: comps.map((c) => ({ ...c, properties: { ...c.properties } })),
+      connections: conns.map((conn) => ({
+        ...conn,
+        points: conn.points.map((pt) => ({ ...pt })),
+      })),
+    },
+    createdAt: new Date().toISOString(),
+  });
+
+  // 2. When the schematic has multiple symbols, also register distinct symbols as individual part presets
+  if (comps.length > 1) {
+    const seenSignature = new Set<string>();
+    for (const comp of comps) {
+      if (!SYMBOL_MAP[comp.type]) continue;
+      const libId = String(comp.properties.kicadLibId ?? comp.properties.kicad_lib_id ?? comp.type);
+      const val = String(comp.properties.value ?? comp.name ?? '');
+      const sig = `${comp.type}::${libId}::${val}`;
+      if (seenSignature.has(sig)) continue;
+      seenSignature.add(sig);
+
+      const thumb = renderComponentThumbnail ? renderComponentThumbnail(comp) : undefined;
+      const partSnap = createPartSnapshotFromComponent(
+        comp,
+        `${comp.name} (${libId.split(':').pop() ?? comp.type})`,
+        `KiCad ${libId}${comp.properties.footprint ? ` · ${comp.properties.footprint}` : ''}`,
+        takenIds,
+        thumb
+      );
+      takenIds.add(partSnap.id);
+      presets.push({
+        ...partSnap,
+        category: 'KiCad Imports',
+      });
+    }
+  }
+
+  return presets;
+}
+
 

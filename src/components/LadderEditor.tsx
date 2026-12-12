@@ -3,15 +3,18 @@ import {
   Activity,
   AlertTriangle,
   ArrowDown,
+  ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Cable,
   Cpu,
+  FileText,
   GitBranch,
-  Play,
+  GripVertical,
+  Hammer,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
-  RotateCcw,
-  Square,
-  StepForward,
   Trash2,
 } from 'lucide-react';
 import { CircuitComponent, SimulationSnapshot } from '../types/circuit';
@@ -24,21 +27,32 @@ import {
 } from '../plc/types';
 import {
   LintWarning,
-  PLC_TEMPLATES,
   addParallelBranch,
   createEmptyRung,
   findNodeInTree,
   insertAfterNode,
   insertBeforeNode,
   isOutputNodeKind,
+  moveNodeInTree,
+  moveNodeToAdjacentRung,
   moveRung,
+  relocateNodeInProgram,
   removeNodeFromTree,
+  reorderRung,
   updateNodeInTree,
 } from '../plc/editorUtils';
+import { insertPlcMacroIntoProgram } from '../plc/macros';
+import type { BuildPlcDeploymentOptions } from '../plc/buildPlc';
 import { detectIoAddressConflicts, extractPhysicalIoDevices } from '../plc/ioMapping';
 import { PlcTimingSample, analyzeTimingSequence } from '../plc/timingDiagram';
+import { PlcBuildModal } from './PlcBuildModal';
 import { PlcIoMappingDashboard } from './PlcIoMappingDashboard';
+import { PlcReportModal } from './PlcReportModal';
 import { PlcTimingDiagramView } from './PlcTimingDiagramView';
+import { PlcWatchConsole } from './PlcWatchConsole';
+import type { PlcLibraryElementKind } from './PlcLibraryPanel';
+
+export type PlcSubTab = 'ladder' | 'io_mapping' | 'timing';
 
 export interface LadderEditorProps {
   program: PLCProgram;
@@ -51,10 +65,16 @@ export interface LadderEditorProps {
   simSnapshot?: SimulationSnapshot | null;
   timingHistory?: PlcTimingSample[];
   timingRecording?: boolean;
+  activeTab?: PlcSubTab;
+  onActiveTabChange?: (tab: PlcSubTab) => void;
+  selectedNodeId?: string | null;
+  onSelectedNodeIdChange?: (nodeId: string | null) => void;
+  watchConsoleOpen?: boolean;
+  onToggleWatchConsole?: () => void;
   onChangeProgram: (next: PLCProgram) => void;
-  onTogglePlcRun: () => void;
-  onSingleScan: () => void;
-  onResetPlc: () => void;
+  onTogglePlcRun?: () => void;
+  onSingleScan?: () => void;
+  onResetPlc?: () => void;
   onSetForce: (address: string, mode: ForceValue) => void;
   onLoadTemplate: (templateId: string) => void;
   onSetTimingRecording?: (recording: boolean) => void;
@@ -64,10 +84,12 @@ export interface LadderEditorProps {
     patch: Record<string, number | string | boolean>
   ) => void;
   onSelectCircuitComponent?: (compId: string) => void;
+  onBuildDeployTo2D?: (
+    options: Omit<BuildPlcDeploymentOptions, 'existingComponents' | 'existingConnections'>
+  ) => void;
 }
 
 type LeafNode = Exclude<LadderNode, { kind: 'SERIES' | 'PARALLEL' }>;
-type InsertableKind = LeafNode['kind'];
 
 const CONTACT_SWAP_KINDS: LeafNode['kind'][] = ['NO', 'NC', 'R_TRIG', 'F_TRIG'];
 const COIL_SWAP_KINDS: LeafNode['kind'][] = ['COIL', 'SET', 'RESET', 'CTU_RESET'];
@@ -77,16 +99,179 @@ const TIMER_SWAP_KINDS: LeafNode['kind'][] = ['TON', 'TOF'];
  * Unified vertical wire geometry across EVERY node in a rung so horizontal bus lines,
  * SVG leads, parallel drop rails, and function block IN/Q pins align to the exact pixel:
  * - Header label zone (alias + address): 30px
- * - Horizontal wire datum inside symbol band: y = 20px  (=> 50px from top of node)
+ * - Horizontal wire datum inside symbol band: y = 20px (=> 50px from top of node)
  */
-const WIRE_DATUM_TOP = 49; // 2px wire spans y=[49..51], exact centerline = 50px
+const WIRE_DATUM_TOP = 49;
 
-const wireColor = (active?: boolean) => (active ? '#22c55e' : '#475569');
+const wireColor = (active?: boolean) => (active ? '#16a34a' : 'var(--fs-border-strong)');
+
+export function findFirstLeafNodeId(node: LadderNode): string | null {
+  if (node.kind === 'SERIES') {
+    for (const child of node.children) {
+      const hit = findFirstLeafNodeId(child);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (node.kind === 'PARALLEL') {
+    for (const branch of node.branches) {
+      const hit = findFirstLeafNodeId(branch);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  return node.id;
+}
+
+export function findLastLeafNodeId(node: LadderNode): string | null {
+  if (node.kind === 'SERIES') {
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const hit = findLastLeafNodeId(node.children[i]);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (node.kind === 'PARALLEL') {
+    for (let i = node.branches.length - 1; i >= 0; i--) {
+      const hit = findLastLeafNodeId(node.branches[i]);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  return node.id;
+}
+
+function findFirstNodeIdByAddress(node: LadderNode, targetAddr: string): string | null {
+  if (node.kind === 'SERIES') {
+    for (const child of node.children) {
+      const hit = findFirstNodeIdByAddress(child, targetAddr);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (node.kind === 'PARALLEL') {
+    for (const branch of node.branches) {
+      const hit = findFirstNodeIdByAddress(branch, targetAddr);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if ('address' in node && node.address.trim().toUpperCase().replace(/\.Q$/i, '') === targetAddr) {
+    return node.id;
+  }
+  return null;
+}
+
+/**
+ * Pure helper used by both Left PLC Library clicks and drag-and-drop onto any rung.
+ * Inserts a new IEC 61131-3 element into `program` cleanly and returns the updated program + new node ID.
+ */
+export function insertPlcElementIntoProgram(
+  program: PLCProgram,
+  kind: PlcLibraryElementKind,
+  selectedNodeId: string | null,
+  options?: { targetRungId?: string; targetNodeId?: string; insertPos?: 'auto' | 'before' | 'after' }
+): { nextProgram: PLCProgram; insertedNodeId: string } {
+  const id = `${kind === 'OR_BRANCH' ? 'b' : 'n'}_${Math.random().toString(36).slice(2, 8)}`;
+
+  // Ensure at least one rung exists
+  let rungs = program.rungs;
+  if (rungs.length === 0) {
+    rungs = [createEmptyRung(0)];
+  }
+
+  // Locate target rung + anchor node
+  let targetRung = options?.targetRungId
+    ? rungs.find((r) => r.id === options.targetRungId) ?? null
+    : null;
+  let anchorNode: LadderNode | null = null;
+
+  const lookupId = options?.targetNodeId ?? selectedNodeId;
+  if (lookupId) {
+    for (const rung of rungs) {
+      const hit = findNodeInTree(rung.root, lookupId);
+      if (hit) {
+        if (!targetRung || rung.id === targetRung.id) {
+          targetRung = rung;
+          anchorNode = hit;
+          break;
+        }
+      }
+    }
+  }
+
+  if (!targetRung) {
+    targetRung = rungs[rungs.length - 1];
+  }
+
+  if (!anchorNode) {
+    // Pick last leaf on target rung (or first contact before outputs)
+    const fallbackId = findLastLeafNodeId(targetRung.root);
+    if (fallbackId) {
+      anchorNode = findNodeInTree(targetRung.root, fallbackId);
+    }
+  }
+
+  if (kind === 'OR_BRANCH') {
+    const branchTargetId =
+      anchorNode && !isOutputNodeKind(anchorNode.kind)
+        ? anchorNode.id
+        : findFirstLeafNodeId(targetRung.root) ?? targetRung.root.id;
+    const nextRungs = rungs.map((r) =>
+      r.id === targetRung!.id
+        ? {
+            ...r,
+            root: addParallelBranch(r.root, branchTargetId, {
+              id,
+              kind: 'NO',
+              address: 'M0.0',
+            }),
+          }
+        : r
+    );
+    return { nextProgram: { ...program, rungs: nextRungs }, insertedNodeId: id };
+  }
+
+  const newNode: LadderNode =
+    kind === 'TON' || kind === 'TOF'
+      ? { id, kind, address: kind === 'TON' ? 'T1' : 'T2', presetMs: 1500 }
+      : kind === 'CTU'
+        ? { id, kind: 'CTU', address: 'C1', preset: 3 }
+        : kind === 'CTU_RESET'
+          ? { id, kind: 'CTU_RESET', address: 'C1' }
+          : kind === 'COIL'
+            ? { id, kind: 'COIL', address: 'Q0.0' }
+            : kind === 'SET' || kind === 'RESET'
+              ? { id, kind, address: 'M0.0' }
+              : kind === 'NC'
+                ? { id, kind: 'NC', address: 'I0.1' }
+                : { id, kind, address: 'I0.0' };
+
+  const insertPos = options?.insertPos ?? 'auto';
+  const anchorId = anchorNode?.id ?? targetRung.root.id;
+  const useBefore =
+    insertPos === 'before' ||
+    (insertPos === 'auto' &&
+      Boolean(anchorNode && isOutputNodeKind(anchorNode.kind)) &&
+      !isOutputNodeKind(kind));
+
+  const nextRungs = rungs.map((r) =>
+    r.id === targetRung!.id
+      ? {
+          ...r,
+          root: useBefore
+            ? insertBeforeNode(r.root, anchorId, newNode)
+            : insertAfterNode(r.root, anchorId, newNode),
+        }
+      : r
+  );
+
+  return { nextProgram: { ...program, rungs: nextRungs }, insertedNodeId: id };
+}
 
 /**
  * Splits a top-level SERIES rung into left-hand input logic and right-aligned output coils,
- * preserving linear rendering whenever an out-of-order contact follows a coil (so lint warnings
- * remain spatially accurate).
+ * preserving linear rendering whenever an out-of-order contact follows a coil.
  */
 function splitTrailingOutputs(node: LadderNode): {
   leftNode: LadderNode | null;
@@ -111,7 +296,6 @@ function splitTrailingOutputs(node: LadderNode): {
   const leftChildren = node.children.slice(0, splitIdx);
   const rightOutputs = node.children.slice(splitIdx);
 
-  // If any earlier child in leftChildren is an output (misordered rung), keep inline
   if (leftChildren.some((c) => isOutputNodeKind(c.kind))) {
     return { leftNode: node, rightOutputs: [] };
   }
@@ -130,6 +314,7 @@ function splitTrailingOutputs(node: LadderNode): {
 
 const LadderLeafSymbol: React.FC<{
   node: LeafNode;
+  rungId: string;
   powerIn: boolean;
   powerOut: boolean;
   memory: PLCMemory;
@@ -137,9 +322,21 @@ const LadderLeafSymbol: React.FC<{
   forces?: Record<string, ForceValue>;
   hasWarning: boolean;
   selected: boolean;
+  dropHintSide?: 'before' | 'after' | null;
   onClick: () => void;
+  onDragStartNode?: (nodeId: string) => void;
+  onDragEndNode?: () => void;
+  onDragHoverNode?: (rungId: string, nodeId: string, side: 'before' | 'after') => void;
+  onDragLeaveNode?: (nodeId: string) => void;
+  onDropOnNode?: (
+    rungId: string,
+    targetNodeId: string,
+    side: 'before' | 'after',
+    e: React.DragEvent<HTMLElement>
+  ) => void;
 }> = ({
   node,
+  rungId,
   powerIn,
   powerOut,
   memory,
@@ -147,21 +344,31 @@ const LadderLeafSymbol: React.FC<{
   forces,
   hasWarning,
   selected,
+  dropHintSide,
   onClick,
+  onDragStartNode,
+  onDragEndNode,
+  onDragHoverNode,
+  onDragLeaveNode,
+  onDropOnNode,
 }) => {
   const addr = 'address' in node ? node.address : '';
   const alias = addr && symbolTable?.[addr];
   const isForced = Boolean(addr && forces?.[addr] && forces[addr] !== 'AUTO');
   const inStroke = wireColor(powerIn);
   const outStroke = wireColor(powerOut);
-  const bodyStroke = powerOut ? '#22c55e' : powerIn ? '#94a3b8' : '#475569';
+  const bodyStroke = powerOut
+    ? '#16a34a'
+    : powerIn
+      ? 'var(--fs-text-1)'
+      : 'var(--fs-text-3)';
   const isBlock = node.kind === 'TON' || node.kind === 'TOF' || node.kind === 'CTU';
 
   const renderLabelBand = (widthClass: string) => (
     <div className={`h-[30px] ${widthClass} flex flex-col items-center justify-end pb-1 px-0.5`}>
       <span
         className={`text-[9.5px] leading-none font-mono truncate max-w-full ${
-          alias ? 'text-sky-300/90' : 'text-transparent'
+          alias ? 'text-[var(--fs-accent-text)]' : 'text-transparent'
         }`}
       >
         {alias || '.'}
@@ -169,14 +376,14 @@ const LadderLeafSymbol: React.FC<{
       <span
         className={`text-[11px] leading-tight font-mono font-semibold flex items-center gap-1 ${
           powerOut
-            ? 'text-emerald-400'
+            ? 'text-[var(--fs-ok-text)]'
             : hasWarning
-              ? 'text-amber-300'
-              : 'text-slate-200'
+              ? 'text-[var(--fs-warn-text)]'
+              : 'text-[var(--fs-text-1)]'
         }`}
       >
         <span>{addr || node.kind}</span>
-        {isForced && <span className="text-[9px] text-amber-400 font-bold">F</span>}
+        {isForced && <span className="text-[9px] text-[var(--fs-warn-text)] font-bold">F</span>}
       </span>
     </div>
   );
@@ -195,13 +402,10 @@ const LadderLeafSymbol: React.FC<{
             viewBox="0 0 72 40"
             className="block overflow-visible"
           >
-            {/* Left incoming wire (y=20 -> 50px datum) */}
             <line x1="0" y1="20" x2="24" y2="20" stroke={inStroke} strokeWidth="2" />
-            {/* Energized internal continuity highlight when conducting */}
             {powerOut && (
-              <rect x="24" y="10" width="24" height="20" fill="rgba(34, 197, 94, 0.14)" rx="1" />
+              <rect x="24" y="10" width="24" height="20" fill="rgba(22, 163, 74, 0.16)" rx="1" />
             )}
-            {/* IEC contact plates */}
             <line x1="24" y1="9" x2="24" y2="31" stroke={bodyStroke} strokeWidth="2.25" />
             <line x1="48" y1="9" x2="48" y2="31" stroke={bodyStroke} strokeWidth="2.25" />
             {node.kind === 'NC' && (
@@ -212,7 +416,7 @@ const LadderLeafSymbol: React.FC<{
                 x="36"
                 y="24"
                 textAnchor="middle"
-                fill={powerOut ? '#22c55e' : '#38bdf8'}
+                fill={powerOut ? '#16a34a' : 'var(--fs-accent-text)'}
                 fontSize="12"
                 fontWeight="700"
                 fontFamily="IBM Plex Mono, monospace"
@@ -220,7 +424,6 @@ const LadderLeafSymbol: React.FC<{
                 {edgeLabel}
               </text>
             )}
-            {/* Right outgoing wire (y=20 -> 50px datum) */}
             <line x1="48" y1="20" x2="72" y2="20" stroke={outStroke} strokeWidth="2" />
           </svg>
         );
@@ -245,12 +448,10 @@ const LadderLeafSymbol: React.FC<{
             viewBox="0 0 72 40"
             className="block overflow-visible"
           >
-            {/* Left incoming wire */}
             <line x1="0" y1="20" x2="19" y2="20" stroke={inStroke} strokeWidth="2" />
             {powerOut && (
-              <ellipse cx="36" cy="20" rx="14" ry="11" fill="rgba(34, 197, 94, 0.15)" />
+              <ellipse cx="36" cy="20" rx="14" ry="11" fill="rgba(22, 163, 74, 0.16)" />
             )}
-            {/* IEC coil arcs */}
             <path d="M25 8 C17 14 17 26 25 32" fill="none" stroke={outStroke} strokeWidth="2.25" />
             <path d="M47 8 C55 14 55 26 47 32" fill="none" stroke={outStroke} strokeWidth="2.25" />
             {badge && (
@@ -258,7 +459,7 @@ const LadderLeafSymbol: React.FC<{
                 x="36"
                 y="24"
                 textAnchor="middle"
-                fill={powerOut ? '#22c55e' : '#cbd5e1'}
+                fill={powerOut ? '#16a34a' : 'var(--fs-text-2)'}
                 fontSize={badge.length > 1 ? '10.5' : '12.5'}
                 fontWeight="700"
                 fontFamily="IBM Plex Mono, monospace"
@@ -266,7 +467,6 @@ const LadderLeafSymbol: React.FC<{
                 {badge}
               </text>
             )}
-            {/* Right return wire */}
             <line x1="53" y1="20" x2="72" y2="20" stroke={outStroke} strokeWidth="2" />
           </svg>
         );
@@ -280,57 +480,52 @@ const LadderLeafSymbol: React.FC<{
         const running = Boolean(powerIn && !t?.q && elapsed > 0);
         return (
           <div className="flex items-start w-[148px]">
-            {/* Left IN wire aligned precisely to y=20 inside symbol band */}
             <div
               className="w-3.5 h-[2px] mt-[19px] shrink-0"
               style={{ backgroundColor: inStroke }}
             />
             <div
-              className={`w-[120px] rounded border bg-[#11151C] overflow-hidden ${
+              className={`w-[120px] rounded border bg-[var(--fs-surface)] overflow-hidden ${
                 t?.q
                   ? 'border-emerald-500/80'
                   : running
-                    ? 'border-sky-500/70'
-                    : 'border-[#333D4D]'
+                    ? 'border-[var(--fs-accent)]'
+                    : 'border-[var(--fs-border-strong)]'
               }`}
             >
-              {/* Top header strip (14px): matches IN/Q row below so wire hits y=20 inside 14..26px */}
-              <div className="h-[14px] px-1.5 flex items-center justify-between bg-[#191F29] border-b border-[#252D3B] text-[9px] font-mono">
-                <span className="font-bold text-slate-200">{node.kind}</span>
+              <div className="h-[14px] px-1.5 flex items-center justify-between bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] text-[9px] font-mono">
+                <span className="font-bold text-[var(--fs-text-1)]">{node.kind}</span>
                 <span
                   className={
                     t?.q
-                      ? 'text-emerald-400 font-semibold'
+                      ? 'text-[var(--fs-ok-text)] font-semibold'
                       : running
-                        ? 'text-sky-300 font-semibold'
-                        : 'text-slate-500'
+                        ? 'text-[var(--fs-accent-text)] font-semibold'
+                        : 'text-[var(--fs-text-4)]'
                   }
                 >
                   {t?.q ? 'DONE' : running ? 'TIMING' : 'IDLE'}
                 </span>
               </div>
-              {/* IN / Q pin row (14px -> centered around y=21px matching the 20px wire datum) */}
               <div className="h-[14px] px-1.5 flex items-center justify-between text-[9px] font-mono font-semibold">
-                <span className={powerIn ? 'text-emerald-400' : 'text-slate-400'}>IN</span>
-                <span className={powerOut ? 'text-emerald-400' : 'text-slate-400'}>Q</span>
+                <span className={powerIn ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-3)]'}>IN</span>
+                <span className={powerOut ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-3)]'}>Q</span>
               </div>
-              {/* Preset / Elapsed timing telemetry */}
-              <div className="px-1.5 pb-1 pt-0.5 flex items-center justify-between text-[9.5px] font-mono tabular-nums border-t border-[#1E2430]">
-                <span className="text-slate-400">PT {node.presetMs}</span>
-                <span className={t?.q ? 'text-emerald-300 font-semibold' : 'text-slate-200'}>
+              <div className="px-1.5 pb-1 pt-0.5 flex items-center justify-between text-[9.5px] font-mono tabular-nums border-t border-[var(--fs-border)]">
+                <span className="text-[var(--fs-text-3)]">PT {node.presetMs}</span>
+                <span className={t?.q ? 'text-[var(--fs-ok-text)] font-semibold' : 'text-[var(--fs-text-1)]'}>
                   {elapsed}ms
                 </span>
               </div>
-              <div className="h-[3px] w-full bg-[#1C222C]">
+              <div className="h-[3px] w-full bg-[var(--fs-elevated)]">
                 <div
                   className={`h-full transition-none ${
-                    t?.q ? 'bg-emerald-400' : node.kind === 'TOF' ? 'bg-sky-400' : 'bg-amber-400'
+                    t?.q ? 'bg-emerald-500' : node.kind === 'TOF' ? 'bg-[var(--fs-accent)]' : 'bg-amber-500'
                   }`}
                   style={{ width: `${pct}%` }}
                 />
               </div>
             </div>
-            {/* Right Q wire aligned precisely to y=20 */}
             <div
               className="w-3.5 h-[2px] mt-[19px] shrink-0"
               style={{ backgroundColor: outStroke }}
@@ -350,29 +545,29 @@ const LadderLeafSymbol: React.FC<{
               style={{ backgroundColor: inStroke }}
             />
             <div
-              className={`w-[120px] rounded border bg-[#11151C] overflow-hidden ${
-                c?.q ? 'border-emerald-500/80' : 'border-[#333D4D]'
+              className={`w-[120px] rounded border bg-[var(--fs-surface)] overflow-hidden ${
+                c?.q ? 'border-emerald-500/80' : 'border-[var(--fs-border-strong)]'
               }`}
             >
-              <div className="h-[14px] px-1.5 flex items-center justify-between bg-[#191F29] border-b border-[#252D3B] text-[9px] font-mono">
-                <span className="font-bold text-slate-200">CTU</span>
-                <span className={c?.q ? 'text-emerald-400 font-semibold' : 'text-slate-500'}>
+              <div className="h-[14px] px-1.5 flex items-center justify-between bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] text-[9px] font-mono">
+                <span className="font-bold text-[var(--fs-text-1)]">CTU</span>
+                <span className={c?.q ? 'text-[var(--fs-ok-text)] font-semibold' : 'text-[var(--fs-text-4)]'}>
                   {c?.q ? 'REACHED' : 'COUNT'}
                 </span>
               </div>
               <div className="h-[14px] px-1.5 flex items-center justify-between text-[9px] font-mono font-semibold">
-                <span className={powerIn ? 'text-emerald-400' : 'text-slate-400'}>CU</span>
-                <span className={powerOut ? 'text-emerald-400' : 'text-slate-400'}>Q</span>
+                <span className={powerIn ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-3)]'}>CU</span>
+                <span className={powerOut ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-3)]'}>Q</span>
               </div>
-              <div className="px-1.5 pb-1 pt-0.5 flex items-center justify-between text-[9.5px] font-mono tabular-nums border-t border-[#1E2430]">
-                <span className="text-slate-400">PV {node.preset}</span>
-                <span className={c?.q ? 'text-emerald-300 font-semibold' : 'text-slate-200'}>
+              <div className="px-1.5 pb-1 pt-0.5 flex items-center justify-between text-[9.5px] font-mono tabular-nums border-t border-[var(--fs-border)]">
+                <span className="text-[var(--fs-text-3)]">PV {node.preset}</span>
+                <span className={c?.q ? 'text-[var(--fs-ok-text)] font-semibold' : 'text-[var(--fs-text-1)]'}>
                   CV {cv}
                 </span>
               </div>
-              <div className="h-[3px] w-full bg-[#1C222C]">
+              <div className="h-[3px] w-full bg-[var(--fs-elevated)]">
                 <div
-                  className={`h-full transition-none ${c?.q ? 'bg-emerald-400' : 'bg-sky-400'}`}
+                  className={`h-full transition-none ${c?.q ? 'bg-emerald-500' : 'bg-[var(--fs-accent)]'}`}
                   style={{ width: `${pct}%` }}
                 />
               </div>
@@ -391,47 +586,129 @@ const LadderLeafSymbol: React.FC<{
   };
 
   return (
-    <button
-      type="button"
+    <div
+      draggable
+      data-ladder-node={node.id}
+      onDragStart={(e) => {
+        e.stopPropagation();
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('application/x-plc-move-node', node.id);
+        e.dataTransfer.setData('text/plain', node.id);
+        onDragStartNode?.(node.id);
+      }}
+      onDragEnd={() => onDragEndNode?.()}
+      onDragOver={(e) => {
+        const types = Array.from(e.dataTransfer.types);
+        if (
+          types.includes('application/x-plc-move-node') ||
+          types.includes('application/x-plc-kind')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const side: 'before' | 'after' =
+            e.clientX - rect.left < rect.width / 2 ? 'before' : 'after';
+          onDragHoverNode?.(rungId, node.id, side);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          onDragLeaveNode?.(node.id);
+        }
+      }}
+      onDrop={(e) => {
+        const types = Array.from(e.dataTransfer.types);
+        if (
+          types.includes('application/x-plc-move-node') ||
+          types.includes('application/x-plc-kind')
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const side: 'before' | 'after' =
+            e.clientX - rect.left < rect.width / 2 ? 'before' : 'after';
+          onDropOnNode?.(rungId, node.id, side, e);
+        }
+      }}
       onClick={onClick}
-      className={`group relative flex flex-col items-center rounded transition-colors cursor-pointer ${
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onClick();
+        }
+      }}
+      title={`Click to select ${node.kind} (${addr || node.kind}) · Drag onto any slot or rung to move`}
+      className={`group relative flex flex-col items-center rounded transition-colors cursor-grab active:cursor-grabbing ${
         selected
-          ? 'ring-1 ring-sky-400 bg-sky-500/12'
-          : 'hover:bg-slate-800/45'
+          ? 'ring-2 ring-[var(--fs-accent)] bg-[var(--fs-accent-soft)]'
+          : 'hover:bg-[var(--fs-elevated)]'
       }`}
     >
+      {dropHintSide === 'before' && (
+        <span
+          aria-hidden="true"
+          className="absolute -left-1 top-2 bottom-2 w-1 rounded-full bg-[var(--fs-accent)] pointer-events-none z-20"
+        />
+      )}
+      {dropHintSide === 'after' && (
+        <span
+          aria-hidden="true"
+          className="absolute -right-1 top-2 bottom-2 w-1 rounded-full bg-[var(--fs-accent)] pointer-events-none z-20"
+        />
+      )}
       {renderLabelBand(isBlock ? 'w-[148px]' : 'w-[72px]')}
       {renderGlyph()}
       {hasWarning && (
         <span
           title="PLC linter diagnostic on this node"
-          className="absolute top-0.5 right-0.5 px-1 rounded bg-amber-500/90 text-[9px] font-mono font-bold text-slate-950 leading-tight"
+          className="absolute top-0.5 right-0.5 px-1 rounded bg-amber-500 text-[9px] font-mono font-bold text-white leading-tight"
         >
           !
         </span>
       )}
-    </button>
+    </div>
   );
 };
 
 const LadderNodeView: React.FC<{
   node: LadderNode;
+  rungId: string;
   memory: PLCMemory;
   telemetry: ScanTelemetry;
   warningNodeIds: Set<string>;
   symbolTable?: Record<string, string>;
   forces?: Record<string, ForceValue>;
   selectedNodeId: string | null;
+  dropNodeHint?: { nodeId: string; side: 'before' | 'after' } | null;
   onSelectNode: (id: string) => void;
+  onDragStartNode?: (nodeId: string) => void;
+  onDragEndNode?: () => void;
+  onDragHoverNode?: (rungId: string, nodeId: string, side: 'before' | 'after') => void;
+  onDragLeaveNode?: (nodeId: string) => void;
+  onDropOnNode?: (
+    rungId: string,
+    targetNodeId: string,
+    side: 'before' | 'after',
+    e: React.DragEvent<HTMLElement>
+  ) => void;
 }> = ({
   node,
+  rungId,
   memory,
   telemetry,
   warningNodeIds,
   symbolTable,
   forces,
   selectedNodeId,
+  dropNodeHint,
   onSelectNode,
+  onDragStartNode,
+  onDragEndNode,
+  onDragHoverNode,
+  onDragLeaveNode,
+  onDropOnNode,
 }) => {
   const power = telemetry.nodePower[node.id] ?? { in: false, out: false };
 
@@ -453,13 +730,20 @@ const LadderNodeView: React.FC<{
               )}
               <LadderNodeView
                 node={child}
+                rungId={rungId}
                 memory={memory}
                 telemetry={telemetry}
                 warningNodeIds={warningNodeIds}
                 symbolTable={symbolTable}
                 forces={forces}
                 selectedNodeId={selectedNodeId}
+                dropNodeHint={dropNodeHint}
                 onSelectNode={onSelectNode}
+                onDragStartNode={onDragStartNode}
+                onDragEndNode={onDragEndNode}
+                onDragHoverNode={onDragHoverNode}
+                onDragLeaveNode={onDragLeaveNode}
+                onDropOnNode={onDropOnNode}
               />
             </React.Fragment>
           );
@@ -481,7 +765,6 @@ const LadderNodeView: React.FC<{
 
           return (
             <div key={branch.id} className="flex items-stretch">
-              {/* Left Branch Split Junction — anchored strictly to y=50px wire datum */}
               <div className="relative w-3.5 shrink-0">
                 {!isFirst && !isLast && (
                   <div
@@ -501,24 +784,29 @@ const LadderNodeView: React.FC<{
                     style={{ height: WIRE_DATUM_TOP + 2, backgroundColor: branchRailInColor }}
                   />
                 )}
-                {/* Horizontal tap into branch */}
                 <div
                   className="absolute left-0 right-0 h-[2px]"
                   style={{ top: WIRE_DATUM_TOP, backgroundColor: wireColor(bPower.in) }}
                 />
               </div>
 
-              {/* Branch Schematic Elements (pt-0 guarantees internal wire axis stays at exact y=50px) */}
               <div className={`flex items-start flex-1 ${isLast ? 'pb-0' : 'pb-2'}`}>
                 <LadderNodeView
                   node={branch}
+                  rungId={rungId}
                   memory={memory}
                   telemetry={telemetry}
                   warningNodeIds={warningNodeIds}
                   symbolTable={symbolTable}
                   forces={forces}
                   selectedNodeId={selectedNodeId}
+                  dropNodeHint={dropNodeHint}
                   onSelectNode={onSelectNode}
+                  onDragStartNode={onDragStartNode}
+                  onDragEndNode={onDragEndNode}
+                  onDragHoverNode={onDragHoverNode}
+                  onDragLeaveNode={onDragLeaveNode}
+                  onDropOnNode={onDropOnNode}
                 />
                 <div
                   className="h-[2px] flex-1 min-w-[12px]"
@@ -529,7 +817,6 @@ const LadderNodeView: React.FC<{
                 />
               </div>
 
-              {/* Right Branch Merge Junction — anchored strictly to y=50px wire datum */}
               <div className="relative w-3.5 shrink-0">
                 {!isFirst && !isLast && (
                   <div
@@ -564,6 +851,7 @@ const LadderNodeView: React.FC<{
   return (
     <LadderLeafSymbol
       node={node}
+      rungId={rungId}
       powerIn={power.in}
       powerOut={power.out}
       memory={memory}
@@ -571,7 +859,13 @@ const LadderNodeView: React.FC<{
       forces={forces}
       hasWarning={warningNodeIds.has(node.id)}
       selected={selectedNodeId === node.id}
+      dropHintSide={dropNodeHint?.nodeId === node.id ? dropNodeHint.side : null}
       onClick={() => onSelectNode(node.id)}
+      onDragStartNode={onDragStartNode}
+      onDragEndNode={onDragEndNode}
+      onDragHoverNode={onDragHoverNode}
+      onDragLeaveNode={onDragLeaveNode}
+      onDropOnNode={onDropOnNode}
     />
   );
 };
@@ -587,21 +881,64 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
   simSnapshot = null,
   timingHistory = [],
   timingRecording = true,
+  activeTab: controlledTab,
+  onActiveTabChange,
+  selectedNodeId: controlledSelectedNodeId,
+  onSelectedNodeIdChange,
+  watchConsoleOpen: controlledWatchConsoleOpen,
+  onToggleWatchConsole,
   onChangeProgram,
   onTogglePlcRun,
   onSingleScan,
-  onResetPlc,
   onSetForce,
-  onLoadTemplate,
   onSetTimingRecording,
   onClearTimingHistory,
   onUpdateComponentProperties,
   onSelectCircuitComponent,
+  onBuildDeployTo2D,
 }) => {
-  const [activeTab, setActiveTab] = useState<'ladder' | 'io_mapping' | 'timing'>('ladder');
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-  const [insertPos, setInsertPos] = useState<'auto' | 'before' | 'after'>('auto');
+  const [internalTab, setInternalTab] = useState<PlcSubTab>('ladder');
+  const [internalSelectedNodeId, setInternalSelectedNodeId] = useState<string | null>(null);
   const [watchGroup, setWatchGroup] = useState<'all' | 'inputs' | 'outputs' | 'timers'>('all');
+  const [watchOpen, setWatchOpen] = useState(false);
+  const [internalWatchConsoleOpen, setInternalWatchConsoleOpen] = useState(true);
+  const [dragHoverRungId, setDragHoverRungId] = useState<string | null>(null);
+  const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
+  const [draggingRungId, setDraggingRungId] = useState<string | null>(null);
+  const [dropRungHint, setDropRungHint] = useState<{
+    rungId: string;
+    position: 'before' | 'after';
+  } | null>(null);
+  const [dropNodeHint, setDropNodeHint] = useState<{
+    nodeId: string;
+    side: 'before' | 'after';
+  } | null>(null);
+  const [macroDropCanvasActive, setMacroDropCanvasActive] = useState(false);
+  const [buildModalOpen, setBuildModalOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (next: PlcSubTab) => {
+    if (onActiveTabChange) onActiveTabChange(next);
+    else setInternalTab(next);
+  };
+
+  const selectedNodeId =
+    controlledSelectedNodeId !== undefined ? controlledSelectedNodeId : internalSelectedNodeId;
+  const setSelectedNodeId = (next: string | null) => {
+    if (onSelectedNodeIdChange) onSelectedNodeIdChange(next);
+    else setInternalSelectedNodeId(next);
+  };
+
+  const watchConsoleOpen =
+    controlledWatchConsoleOpen !== undefined
+      ? controlledWatchConsoleOpen
+      : internalWatchConsoleOpen;
+  const toggleWatchConsole = () => {
+    if (onToggleWatchConsole) onToggleWatchConsole();
+    else setInternalWatchConsoleOpen((v) => !v);
+  };
+
   const warningNodeIds = useMemo(() => new Set(warnings.map((w) => w.nodeId)), [warnings]);
 
   const ioSummary = useMemo(() => {
@@ -625,24 +962,6 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
     return map;
   }, [warnings]);
 
-  const findFirstLeafNodeId = (node: LadderNode): string | null => {
-    if (node.kind === 'SERIES') {
-      for (const child of node.children) {
-        const hit = findFirstLeafNodeId(child);
-        if (hit) return hit;
-      }
-      return null;
-    }
-    if (node.kind === 'PARALLEL') {
-      for (const branch of node.branches) {
-        const hit = findFirstLeafNodeId(branch);
-        if (hit) return hit;
-      }
-      return null;
-    }
-    return node.id;
-  };
-
   const selectedContext = useMemo(() => {
     if (!selectedNodeId) return null;
     for (const rung of program.rungs) {
@@ -662,34 +981,6 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
       })
       .filter((r): r is NonNullable<typeof r> => r !== null);
     onChangeProgram({ ...program, rungs: nextRungs });
-  };
-
-  const insertSeriesElement = (kind: InsertableKind) => {
-    if (!selectedContext) return;
-    const id = `n_${Math.random().toString(36).slice(2, 8)}`;
-    const newNode: LadderNode =
-      kind === 'TON' || kind === 'TOF'
-        ? { id, kind, address: 'T1', presetMs: 1500 }
-        : kind === 'CTU'
-          ? { id, kind: 'CTU', address: 'C1', preset: 3 }
-          : kind === 'CTU_RESET'
-            ? { id, kind: 'CTU_RESET', address: 'C1' }
-            : kind === 'COIL' || kind === 'SET' || kind === 'RESET'
-              ? { id, kind, address: 'Q0.0' }
-              : { id, kind, address: 'I0.0' };
-
-    const useBefore =
-      insertPos === 'before' ||
-      (insertPos === 'auto' &&
-        isOutputNodeKind(selectedContext.node.kind) &&
-        !isOutputNodeKind(kind));
-
-    mutateSelectedRung((root) =>
-      useBefore
-        ? insertBeforeNode(root, selectedContext.node.id, newNode)
-        : insertAfterNode(root, selectedContext.node.id, newNode)
-    );
-    setSelectedNodeId(id);
   };
 
   const swapSelectedKind = (nextKind: LeafNode['kind']) => {
@@ -713,11 +1004,62 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
 
   const insertOrBranch = () => {
     if (!selectedContext) return;
-    const id = `b_${Math.random().toString(36).slice(2, 8)}`;
-    mutateSelectedRung((root) =>
-      addParallelBranch(root, selectedContext.node.id, { id, kind: 'NO', address: 'M0.0' })
+    const { nextProgram, insertedNodeId } = insertPlcElementIntoProgram(
+      program,
+      'OR_BRANCH',
+      selectedContext.node.id
     );
-    setSelectedNodeId(id);
+    onChangeProgram(nextProgram);
+    setSelectedNodeId(insertedNodeId);
+  };
+
+  const handleMoveSelectedLeftRight = (direction: 'left' | 'right') => {
+    if (!selectedContext) return;
+    const res = moveNodeInTree(selectedContext.rung.root, selectedContext.node.id, direction);
+    if (!res.moved) return;
+    onChangeProgram({
+      ...program,
+      rungs: program.rungs.map((r) =>
+        r.id === selectedContext.rung.id ? { ...r, root: res.nextRoot } : r
+      ),
+    });
+  };
+
+  const handleMoveSelectedRung = (direction: 'up' | 'down') => {
+    if (!selectedContext) return;
+    const nextProg = moveNodeToAdjacentRung(program, selectedContext.node.id, direction);
+    if (nextProg !== program) {
+      onChangeProgram(nextProg);
+    }
+  };
+
+  const handleDropOnNode = (
+    targetRungId: string,
+    targetNodeId: string,
+    side: 'before' | 'after',
+    e: React.DragEvent<HTMLElement>
+  ) => {
+    setDragHoverRungId(null);
+    setDropNodeHint(null);
+    const movedNodeId = e.dataTransfer.getData('application/x-plc-move-node') || draggingNodeId;
+    setDraggingNodeId(null);
+    if (movedNodeId) {
+      if (movedNodeId === targetNodeId) return;
+      onChangeProgram(
+        relocateNodeInProgram(program, movedNodeId, targetRungId, targetNodeId, side)
+      );
+      setSelectedNodeId(movedNodeId);
+      return;
+    }
+    const kind = e.dataTransfer.getData('application/x-plc-kind') as PlcLibraryElementKind;
+    if (!kind) return;
+    const { nextProgram, insertedNodeId } = insertPlcElementIntoProgram(program, kind, null, {
+      targetRungId,
+      targetNodeId,
+      insertPos: side,
+    });
+    onChangeProgram(nextProgram);
+    setSelectedNodeId(insertedNodeId);
   };
 
   const updateSymbolAlias = (address: string, alias: string) => {
@@ -781,19 +1123,19 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
   }, [selectedLeaf]);
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#14171D] overflow-hidden select-none">
-      {/* Row 1: PLC View Switcher & CPU Execution Controls (single-row non-wrapping layout) */}
-      <div className="h-11 px-4 bg-[#1B1F26] border-b border-[#2B313C] flex items-center justify-between gap-3 shrink-0">
-        {/* Left: Sub-View Mode Tabs */}
-        <div className="flex items-center p-0.5 bg-[#12151B] border border-[#2E3542] rounded-md shrink-0">
+    <div className="flex-1 flex flex-col min-h-0 bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden select-none">
+      {/* Unified Single-Row PLC Header: Sub-View Switcher + Context Actions (uses top bar Run/Reset) */}
+      <div className="h-11 px-3.5 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 shrink-0">
+        {/* Left: Clean Segmented PLC Mode Tabs */}
+        <div className="flex items-center p-0.5 bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded-md shrink-0">
           <button
             type="button"
             onClick={() => setActiveTab('ladder')}
             aria-pressed={activeTab === 'ladder'}
             className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'ladder'
-                ? 'bg-sky-600/25 text-sky-300 border border-sky-500/50'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                ? 'bg-[var(--fs-accent)] text-white shadow-xs'
+                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
             }`}
           >
             <Cpu className="w-3.5 h-3.5 shrink-0" />
@@ -805,8 +1147,8 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
             aria-pressed={activeTab === 'io_mapping'}
             className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'io_mapping'
-                ? 'bg-emerald-600/25 text-emerald-300 border border-emerald-500/50'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                ? 'bg-[var(--fs-accent)] text-white shadow-xs'
+                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
             }`}
           >
             <Cable className="w-3.5 h-3.5 shrink-0" />
@@ -814,7 +1156,11 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
             {ioSummary.total > 0 && (
               <span
                 className={`font-mono tabular-nums text-[10px] ${
-                  ioSummary.conflictCount > 0 ? 'text-rose-400 font-semibold' : 'text-slate-400'
+                  activeTab === 'io_mapping'
+                    ? 'text-white/90'
+                    : ioSummary.conflictCount > 0
+                      ? 'text-[var(--fs-err-text)] font-semibold'
+                      : 'text-[var(--fs-text-4)]'
                 }`}
               >
                 {ioSummary.mappedCount}/{ioSummary.total}
@@ -827,115 +1173,84 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
             aria-pressed={activeTab === 'timing'}
             className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'timing'
-                ? 'bg-amber-600/25 text-amber-300 border border-amber-500/50'
-                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                ? 'bg-[var(--fs-accent)] text-white shadow-xs'
+                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
             }`}
           >
             <Activity className="w-3.5 h-3.5 shrink-0" />
             <span>Timing Diagram</span>
             {timingFaultCount > 0 && (
-              <span className="font-mono tabular-nums text-[10px] text-rose-400 font-semibold">
+              <span
+                className={`font-mono tabular-nums text-[10px] font-semibold ${
+                  activeTab === 'timing' ? 'text-white' : 'text-[var(--fs-err-text)]'
+                }`}
+              >
                 {timingFaultCount}
               </span>
             )}
           </button>
         </div>
 
-        {/* Right: CPU Status + Execution Actions */}
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
-            <span className={plcRunning ? 'text-emerald-400 font-semibold' : 'text-slate-400'}>
-              {plcRunning ? 'RUN' : 'STOP'}
-            </span>
-            {' · '}Scan #{telemetry.scanCount}
-          </span>
-
+        {/* Right: Build to 2D & Ladder Canvas Controls */}
+        <div className="flex items-center gap-2 min-w-0">
+          {activeTab === 'ladder' && (
+            <>
+              <span className="hidden md:inline text-[11px] font-mono tabular-nums text-[var(--fs-text-4)] whitespace-nowrap">
+                {program.rungs.length} {program.rungs.length === 1 ? 'rung' : 'rungs'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextRung = createEmptyRung(program.rungs.length);
+                  onChangeProgram({
+                    ...program,
+                    rungs: [...program.rungs, nextRung],
+                  });
+                  setSelectedNodeId(findFirstLeafNodeId(nextRung.root));
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[var(--fs-accent-text)] bg-[var(--fs-accent-soft)] hover:bg-[var(--fs-elevated)] border border-[var(--fs-accent-border)] rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5 shrink-0" />
+                <span>Add Rung</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWatchOpen((v) => !v)}
+                title={watchOpen ? 'Hide I/O Force side drawer' : 'Show I/O Force side drawer'}
+                className="flex items-center gap-1 px-2 py-1 text-xs text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] border border-[var(--fs-border)] rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                {watchOpen ? (
+                  <PanelRightClose className="w-3.5 h-3.5" />
+                ) : (
+                  <PanelRightOpen className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden lg:inline">I/O Force</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
-            onClick={onTogglePlcRun}
-            className={`flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              plcRunning
-                ? 'bg-rose-600/90 hover:bg-rose-500 text-white'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-            }`}
+            data-testid="plc-export-report-btn"
+            onClick={() => setReportModalOpen(true)}
+            title="Export complete PLC program state, tag cross-reference list, and variable memory table as PDF or CSV"
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] border border-[var(--fs-border)] rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            {plcRunning ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-            <span>{plcRunning ? 'PLC STOP' : 'PLC RUN'}</span>
+            <FileText className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Export Report</span>
           </button>
           <button
             type="button"
-            onClick={onSingleScan}
-            title="Execute exactly 1 PLC scan cycle (10ms)"
-            className="flex items-center gap-1 px-2.5 py-1 text-xs text-slate-200 bg-[#232933] hover:bg-[#2F3746] rounded border border-[#313948] whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => setBuildModalOpen(true)}
+            title="Compile ladder logic and build PLC onto the 2D pneumatic or hydraulic canvas"
+            className="flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] rounded shadow-xs whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <StepForward className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span>Step 1 Scan</span>
-          </button>
-          <button
-            type="button"
-            onClick={onResetPlc}
-            title="Reset PLC memory (I/Q/M/T/C)"
-            className="p-1.5 text-slate-300 hover:text-white bg-[#232933] hover:bg-[#2F3746] rounded border border-[#313948] shrink-0 cursor-pointer"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <Hammer className="w-3.5 h-3.5 shrink-0" />
+            <span>Build</span>
           </button>
         </div>
       </div>
 
-      {/* Row 2 (Ladder view only): Program Title, Template Selector, Add Rung */}
-      {activeTab === 'ladder' && (
-        <div className="h-9 px-4 bg-[#171B22] border-b border-[#252B36] flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Cpu className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <input
-              type="text"
-              aria-label="PLC program name"
-              value={program.name ?? 'IEC 61131-3 Ladder PLC'}
-              onChange={(e) => onChangeProgram({ ...program, name: e.target.value })}
-              className="bg-transparent border border-transparent hover:border-[#2E3542] focus:border-sky-500 focus:bg-[#12151B] rounded px-1.5 py-0.5 text-xs font-semibold text-white focus:outline-none w-52 truncate"
-            />
-            <span className="text-[11px] font-mono tabular-nums text-slate-500 whitespace-nowrap">
-              {program.rungs.length} {program.rungs.length === 1 ? 'network' : 'networks'}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <select
-              aria-label="PLC template"
-              value=""
-              onChange={(e) => {
-                if (e.target.value) {
-                  onLoadTemplate(e.target.value);
-                  setSelectedNodeId(null);
-                }
-              }}
-              className="bg-[#12151B] border border-[#2E3542] text-slate-200 text-xs rounded px-2 py-1 focus:outline-none focus:border-sky-500 cursor-pointer"
-            >
-              <option value="" disabled>
-                Load PLC Template...
-              </option>
-              {PLC_TEMPLATES.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.title}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              onClick={() =>
-                onChangeProgram({
-                  ...program,
-                  rungs: [...program.rungs, createEmptyRung(program.rungs.length)],
-                })
-              }
-              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-sky-200 bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 rounded whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>Add Rung</span>
-            </button>
-          </div>
-        </div>
-      )}
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
 
       {activeTab === 'io_mapping' ? (
         <PlcIoMappingDashboard
@@ -948,6 +1263,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
           onSetForce={onSetForce}
           onUpdateComponentProperties={onUpdateComponentProperties}
           onSelectCircuitComponent={onSelectCircuitComponent}
+          onOpenBuildModal={() => setBuildModalOpen(true)}
           onJumpToLadderNode={(nodeId) => {
             setActiveTab('ladder');
             setSelectedNodeId(nodeId);
@@ -963,8 +1279,8 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
           timingRecording={timingRecording}
           onSetTimingRecording={(rec) => onSetTimingRecording?.(rec)}
           onClearTimingHistory={() => onClearTimingHistory?.()}
-          onTogglePlcRun={onTogglePlcRun}
-          onSingleScan={onSingleScan}
+          onTogglePlcRun={() => onTogglePlcRun?.()}
+          onSingleScan={() => onSingleScan?.()}
           onJumpToLadderRung={(rungId) => {
             const rung = program.rungs.find((r) => r.id === rungId);
             setActiveTab('ladder');
@@ -972,108 +1288,190 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
           }}
         />
       ) : (
-        /* Main Split: Ladder Diagram Canvas + Right I/O Force & Watch Table */
+        /* Main Split: Ladder Diagram Canvas + Optional Right I/O Watch & Force Drawer */
         <div className="flex-1 flex min-h-0 overflow-hidden">
-          {/* Ladder Diagram Scroll Area */}
-          <div className="flex-1 overflow-auto p-4 space-y-3">
-            {/* Contextual Instruction Editor & Quick Insert Bar */}
+          <div
+            data-testid="ladder-canvas-dropzone"
+            onDragOver={(e) => {
+              const types = Array.from(e.dataTransfer.types);
+              if (types.includes('application/x-plc-macro')) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                if (!macroDropCanvasActive) setMacroDropCanvasActive(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setMacroDropCanvasActive(false);
+              }
+            }}
+            onDrop={(e) => {
+              const macroId = e.dataTransfer.getData('application/x-plc-macro');
+              if (!macroId) return;
+              e.preventDefault();
+              setMacroDropCanvasActive(false);
+              setDropRungHint(null);
+              const { nextProgram, firstInsertedNodeId } = insertPlcMacroIntoProgram(
+                program,
+                macroId
+              );
+              onChangeProgram(nextProgram);
+              if (firstInsertedNodeId) setSelectedNodeId(firstInsertedNodeId);
+            }}
+            className="flex-1 overflow-auto p-4 space-y-3"
+          >
+            {/* Contextual Selected Element Inspector */}
             {selectedLeaf && selectedContext ? (
-              <div className="rounded-md bg-[#181C24] border border-[#2B313C] px-3 py-2 space-y-2 text-xs">
-                {/* Line 1: Selected Node Parameters */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[11px] text-slate-400">
-                    Node <strong className="text-sky-300">{selectedLeaf.kind}</strong>
-                  </span>
+              <div className="rounded-md bg-[var(--fs-surface)] border border-[var(--fs-accent-border)] px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-mono text-[11px] text-[var(--fs-text-3)]">
+                  Selected <strong className="text-[var(--fs-accent-text)]">{selectedLeaf.kind}</strong>
+                </span>
 
-                  {swapOptions && (
-                    <select
-                      aria-label="Swap instruction type"
-                      value={selectedLeaf.kind}
-                      onChange={(e) => swapSelectedKind(e.target.value as LeafNode['kind'])}
-                      className="bg-[#11141A] border border-[#2E3542] rounded px-1.5 py-0.5 font-mono text-[11px] text-sky-200 focus:outline-none focus:border-sky-500 cursor-pointer"
-                    >
-                      {swapOptions.map((k) => (
-                        <option key={k} value={k}>
-                          {k}
+                {swapOptions && (
+                  <select
+                    aria-label="Swap instruction type"
+                    value={selectedLeaf.kind}
+                    onChange={(e) => swapSelectedKind(e.target.value as LeafNode['kind'])}
+                    className="bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-1.5 py-1 font-mono text-[11px] text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer"
+                  >
+                    {swapOptions.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {'address' in selectedLeaf && (
+                  <>
+                    <input
+                      type="text"
+                      list="ladder-addr-suggestions"
+                      value={selectedLeaf.address}
+                      onChange={(e) => {
+                        const val = e.target.value.toUpperCase();
+                        mutateSelectedRung((root) =>
+                          updateNodeInTree(root, selectedLeaf.id, (n) =>
+                            'address' in n ? { ...n, address: val } : n
+                          )
+                        );
+                      }}
+                      aria-label="PLC node address"
+                      className="w-20 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-1 font-mono text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                    />
+                    <datalist id="ladder-addr-suggestions">
+                      {quickAddressChoices.map((addr) => (
+                        <option key={addr} value={addr}>
+                          {program.symbolTable?.[addr] ?? addr}
                         </option>
                       ))}
-                    </select>
-                  )}
+                    </datalist>
+                    <input
+                      type="text"
+                      placeholder="Tag name (e.g. START_PB)..."
+                      aria-label="Symbol table alias"
+                      value={program.symbolTable?.[selectedLeaf.address] ?? ''}
+                      onChange={(e) => updateSymbolAlias(selectedLeaf.address, e.target.value)}
+                      className="w-40 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-1 font-mono text-[11px] text-[var(--fs-accent-text)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
+                    />
+                  </>
+                )}
 
-                  {'address' in selectedLeaf && (
-                    <>
-                      <input
-                        type="text"
-                        list="ladder-addr-suggestions"
-                        value={selectedLeaf.address}
-                        onChange={(e) => {
-                          const val = e.target.value.toUpperCase();
-                          mutateSelectedRung((root) =>
-                            updateNodeInTree(root, selectedLeaf.id, (n) =>
-                              'address' in n ? { ...n, address: val } : n
-                            )
-                          );
-                        }}
-                        aria-label="PLC node address"
-                        className="w-20 bg-[#11141A] border border-[#2E3542] rounded px-2 py-0.5 font-mono text-xs text-white focus:outline-none focus:border-sky-500"
-                      />
-                      <datalist id="ladder-addr-suggestions">
-                        {quickAddressChoices.map((addr) => (
-                          <option key={addr} value={addr}>
-                            {program.symbolTable?.[addr] ?? addr}
-                          </option>
-                        ))}
-                      </datalist>
-                      <input
-                        type="text"
-                        placeholder="Symbol alias..."
-                        aria-label="Symbol table alias"
-                        value={program.symbolTable?.[selectedLeaf.address] ?? ''}
-                        onChange={(e) => updateSymbolAlias(selectedLeaf.address, e.target.value)}
-                        className="w-32 bg-[#11141A] border border-[#2E3542] rounded px-2 py-0.5 font-mono text-[11px] text-sky-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
-                      />
-                    </>
-                  )}
+                {(selectedLeaf.kind === 'TON' || selectedLeaf.kind === 'TOF') && (
+                  <label className="flex items-center gap-1 text-[11px] text-[var(--fs-text-3)]">
+                    <span>PT (ms):</span>
+                    <input
+                      type="number"
+                      step={100}
+                      min={10}
+                      value={selectedLeaf.presetMs}
+                      onChange={(e) => {
+                        const ms = Math.max(10, Number(e.target.value) || 100);
+                        mutateSelectedRung((root) =>
+                          updateNodeInTree(root, selectedLeaf.id, (n) =>
+                            n.kind === 'TON' || n.kind === 'TOF' ? { ...n, presetMs: ms } : n
+                          )
+                        );
+                      }}
+                      className="w-20 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-1.5 py-1 font-mono text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                    />
+                  </label>
+                )}
 
-                  {(selectedLeaf.kind === 'TON' || selectedLeaf.kind === 'TOF') && (
-                    <label className="flex items-center gap-1 text-[11px] text-slate-400">
-                      <span>PT (ms):</span>
-                      <input
-                        type="number"
-                        step={100}
-                        min={10}
-                        value={selectedLeaf.presetMs}
-                        onChange={(e) => {
-                          const ms = Math.max(10, Number(e.target.value) || 100);
-                          mutateSelectedRung((root) =>
-                            updateNodeInTree(root, selectedLeaf.id, (n) =>
-                              n.kind === 'TON' || n.kind === 'TOF' ? { ...n, presetMs: ms } : n
-                            )
-                          );
-                        }}
-                        className="w-20 bg-[#11141A] border border-[#2E3542] rounded px-1.5 py-0.5 font-mono text-xs text-white"
-                      />
-                    </label>
-                  )}
+                {selectedLeaf.kind === 'CTU' && (
+                  <label className="flex items-center gap-1 text-[11px] text-[var(--fs-text-3)]">
+                    <span>Preset (PV):</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={selectedLeaf.preset}
+                      onChange={(e) => {
+                        const pv = Math.max(1, Number(e.target.value) || 1);
+                        mutateSelectedRung((root) =>
+                          updateNodeInTree(root, selectedLeaf.id, (n) =>
+                            n.kind === 'CTU' ? { ...n, preset: pv } : n
+                          )
+                        );
+                      }}
+                      className="w-16 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-1.5 py-1 font-mono text-xs text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
+                    />
+                  </label>
+                )}
 
-                  {selectedLeaf.kind === 'CTU' && (
-                    <label className="flex items-center gap-1 text-[11px] text-slate-400">
-                      <span>PV:</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={selectedLeaf.preset}
-                        onChange={(e) => {
-                          const pv = Math.max(1, Number(e.target.value) || 1);
-                          mutateSelectedRung((root) =>
-                            updateNodeInTree(root, selectedLeaf.id, (n) =>
-                              n.kind === 'CTU' ? { ...n, preset: pv } : n
-                            )
-                          );
-                        }}
-                        className="w-16 bg-[#11141A] border border-[#2E3542] rounded px-1.5 py-0.5 font-mono text-xs text-white"
-                      />
-                    </label>
+                <div className="ml-auto flex items-center gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-0.5 bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] rounded p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleMoveSelectedLeftRight('left')}
+                      title="Move selected element left within rung"
+                      aria-label="Move element left"
+                      className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMoveSelectedLeftRight('right')}
+                      title="Move selected element right within rung"
+                      aria-label="Move element right"
+                      className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors"
+                    >
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    {program.rungs.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveSelectedRung('up')}
+                          title="Move selected element to rung above"
+                          aria-label="Move element to rung above"
+                          className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleMoveSelectedRung('down')}
+                          title="Move selected element to rung below"
+                          aria-label="Move element to rung below"
+                          className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer transition-colors"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {!isOutputNodeKind(selectedLeaf.kind) && (
+                    <button
+                      type="button"
+                      onClick={insertOrBranch}
+                      title="Wrap selected contact in a parallel OR branch"
+                      className="flex items-center gap-1 px-2 py-1 rounded bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] border border-[var(--fs-border)] text-[var(--fs-accent-text)] font-medium text-[11px] cursor-pointer transition-colors"
+                    >
+                      <GitBranch className="w-3 h-3" />
+                      <span>Add OR Branch</span>
+                    </button>
                   )}
 
                   <button
@@ -1083,95 +1481,23 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                       setSelectedNodeId(null);
                     }}
                     title="Delete selected ladder element"
-                    className="ml-auto flex items-center gap-1 px-2 py-0.5 rounded text-rose-400 hover:bg-rose-500/15 border border-transparent hover:border-rose-500/30 text-[11px] cursor-pointer"
+                    className="flex items-center gap-1 px-2 py-1 rounded text-[var(--fs-err-text)] hover:bg-rose-500/12 border border-transparent hover:border-rose-500/35 text-[11px] cursor-pointer transition-colors"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>Delete</span>
                   </button>
                 </div>
-
-                {/* Line 2: Instruction Insert Palette */}
-                <div className="pt-1.5 border-t border-[#242A35] flex flex-wrap items-center gap-1">
-                  <div className="flex items-center bg-[#11141A] border border-[#2B313C] rounded p-0.5 text-[10px] font-mono mr-1">
-                    {(['auto', 'before', 'after'] as const).map((pos) => (
-                      <button
-                        key={pos}
-                        type="button"
-                        onClick={() => setInsertPos(pos)}
-                        title={
-                          pos === 'auto'
-                            ? 'Auto: insert contacts before coils, otherwise after selected element'
-                            : `Insert new element ${pos} selected element`
-                        }
-                        className={`px-1.5 py-0.5 rounded uppercase cursor-pointer ${
-                          insertPos === pos
-                            ? 'bg-sky-600 text-white'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {pos}
-                      </button>
-                    ))}
-                  </div>
-
-                  {(
-                    [
-                      ['NO', '+ NO', 'text-slate-200'],
-                      ['NC', '+ NC', 'text-slate-200'],
-                      ['R_TRIG', '+ |P|', 'text-sky-300'],
-                      ['F_TRIG', '+ |N|', 'text-sky-300'],
-                    ] as const
-                  ).map(([kind, label, colorCls]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => insertSeriesElement(kind)}
-                      className={`px-2 py-0.5 rounded bg-[#222833] hover:bg-[#2C3442] font-mono text-[11px] whitespace-nowrap cursor-pointer ${colorCls}`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-
-                  <button
-                    type="button"
-                    onClick={insertOrBranch}
-                    className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#222833] hover:bg-[#2C3442] text-sky-300 font-mono text-[11px] whitespace-nowrap cursor-pointer"
-                  >
-                    <GitBranch className="w-3 h-3" />
-                    OR
-                  </button>
-
-                  {(
-                    [
-                      ['TON', '+ TON'],
-                      ['TOF', '+ TOF'],
-                      ['CTU', '+ CTU'],
-                      ['CTU_RESET', '+ CR'],
-                      ['COIL', '+ COIL'],
-                      ['SET', '+ SET'],
-                      ['RESET', '+ RST'],
-                    ] as const
-                  ).map(([kind, label]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => insertSeriesElement(kind)}
-                      className="px-2 py-0.5 rounded bg-[#222833] hover:bg-[#2C3442] text-slate-200 font-mono text-[11px] whitespace-nowrap cursor-pointer"
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
               </div>
             ) : (
-              <div className="px-3 py-1.5 rounded-md bg-[#181C23] border border-[#262C37] text-[11px] text-slate-400">
-                Select any contact, edge trigger (|P|/|N|), timer (TON/TOF), counter (CTU), or coil
-                below to edit its address, assign a symbol tag, or insert elements.
+              <div className="px-3 py-2 rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] text-xs text-[var(--fs-text-3)] flex items-center justify-between gap-2">
+                <span>
+                  Click or drag instructions &amp; <strong className="text-[var(--fs-text-1)] font-medium">Ladder Macros</strong> from the left <strong className="text-[var(--fs-text-1)] font-medium">PLC Library</strong> onto any rung, drag a rung&apos;s grip handle to reorder, or press <strong className="text-[var(--fs-text-1)] font-medium">Build</strong> to generate 2D components.
+                </span>
               </div>
             )}
 
             {/* IEC 61131-3 Ladder Network Canvas */}
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               {program.rungs.map((rung, idx) => {
                 const rootPower = telemetry.nodePower[rung.root.id] ?? { in: true, out: false };
                 const rungWarnings = warningsByRung[rung.id] ?? [];
@@ -1179,23 +1505,217 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                 const lastLeftPower = leftNode
                   ? (telemetry.nodePower[leftNode.id]?.out ?? false)
                   : true;
+                const isDropTarget = dragHoverRungId === rung.id;
+                const isDraggingThisRung = draggingRungId === rung.id;
+                const rungDropPos =
+                  dropRungHint?.rungId === rung.id && draggingRungId !== rung.id
+                    ? dropRungHint.position
+                    : null;
 
                 return (
                   <div
                     key={rung.id}
-                    className="rounded-md bg-[#0E1116] border border-[#2B313C] overflow-hidden"
+                    data-ladder-rung={rung.id}
+                    onDragOver={(e) => {
+                      const types = Array.from(e.dataTransfer.types);
+                      if (
+                        types.includes('application/x-plc-move-rung') ||
+                        draggingRungId
+                      ) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = 'move';
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+                        if (dragHoverRungId) setDragHoverRungId(null);
+                        if (
+                          dropRungHint?.rungId !== rung.id ||
+                          dropRungHint?.position !== position
+                        ) {
+                          setDropRungHint({ rungId: rung.id, position });
+                        }
+                        return;
+                      }
+                      if (types.includes('application/x-plc-macro')) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        e.dataTransfer.dropEffect = 'copy';
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+                        if (dragHoverRungId) setDragHoverRungId(null);
+                        if (
+                          dropRungHint?.rungId !== rung.id ||
+                          dropRungHint?.position !== position
+                        ) {
+                          setDropRungHint({ rungId: rung.id, position });
+                        }
+                        if (!macroDropCanvasActive) setMacroDropCanvasActive(true);
+                        return;
+                      }
+                      if (
+                        types.includes('application/x-plc-kind') ||
+                        types.includes('application/x-plc-move-node')
+                      ) {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = types.includes('application/x-plc-move-node')
+                          ? 'move'
+                          : 'copy';
+                        if (dragHoverRungId !== rung.id) setDragHoverRungId(rung.id);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        if (dragHoverRungId === rung.id) setDragHoverRungId(null);
+                        if (dropRungHint?.rungId === rung.id) setDropRungHint(null);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const macroId = e.dataTransfer.getData('application/x-plc-macro');
+                      if (macroId) {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const fallbackPos: 'before' | 'after' =
+                          e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+                        const pos =
+                          dropRungHint?.rungId === rung.id ? dropRungHint.position : fallbackPos;
+                        setMacroDropCanvasActive(false);
+                        setDropRungHint(null);
+                        setDragHoverRungId(null);
+                        const { nextProgram, firstInsertedNodeId } = insertPlcMacroIntoProgram(
+                          program,
+                          macroId,
+                          { targetRungId: rung.id, position: pos }
+                        );
+                        onChangeProgram(nextProgram);
+                        if (firstInsertedNodeId) setSelectedNodeId(firstInsertedNodeId);
+                        return;
+                      }
+
+                      const movedRungId =
+                        e.dataTransfer.getData('application/x-plc-move-rung') || draggingRungId;
+                      if (movedRungId) {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const fallbackPos: 'before' | 'after' =
+                          e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+                        const pos =
+                          dropRungHint?.rungId === rung.id ? dropRungHint.position : fallbackPos;
+                        setDraggingRungId(null);
+                        setDropRungHint(null);
+                        setDragHoverRungId(null);
+                        const nextRungs = reorderRung(program.rungs, movedRungId, rung.id, pos);
+                        if (nextRungs !== program.rungs) {
+                          onChangeProgram({ ...program, rungs: nextRungs });
+                        }
+                        return;
+                      }
+
+                      setDragHoverRungId(null);
+                      setDropNodeHint(null);
+                      const movedId =
+                        e.dataTransfer.getData('application/x-plc-move-node') || draggingNodeId;
+                      setDraggingNodeId(null);
+                      if (movedId) {
+                        onChangeProgram(relocateNodeInProgram(program, movedId, rung.id));
+                        setSelectedNodeId(movedId);
+                        return;
+                      }
+                      const kind = e.dataTransfer.getData('application/x-plc-kind') as PlcLibraryElementKind;
+                      if (!kind) return;
+                      const { nextProgram, insertedNodeId } = insertPlcElementIntoProgram(
+                        program,
+                        kind,
+                        null,
+                        { targetRungId: rung.id }
+                      );
+                      onChangeProgram(nextProgram);
+                      setSelectedNodeId(insertedNodeId);
+                    }}
+                    className={`relative rounded-md bg-[var(--fs-surface)] border transition-colors ${
+                      isDraggingThisRung
+                        ? 'opacity-55 border-dashed border-[var(--fs-accent)]'
+                        : isDropTarget
+                          ? 'border-[var(--fs-accent)] ring-2 ring-[var(--fs-accent-soft)]'
+                          : rungDropPos
+                            ? 'border-[var(--fs-accent-border)]'
+                            : 'border-[var(--fs-border)]'
+                    }`}
                   >
+                    {rungDropPos === 'before' && (
+                      <div
+                        data-rung-drop-indicator="before"
+                        aria-hidden="true"
+                        className="absolute -top-2 left-1 right-1 h-1 rounded-full bg-[var(--fs-accent)] shadow-sm pointer-events-none z-20"
+                      />
+                    )}
+                    {rungDropPos === 'after' && (
+                      <div
+                        data-rung-drop-indicator="after"
+                        aria-hidden="true"
+                        className="absolute -bottom-2 left-1 right-1 h-1 rounded-full bg-[var(--fs-accent)] shadow-sm pointer-events-none z-20"
+                      />
+                    )}
                     {/* Network Header Band */}
-                    <div className="px-3 py-1.5 bg-[#171B22] border-b border-[#242A35] flex items-center justify-between gap-2">
+                    <div className="px-3 py-1.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] rounded-t-md flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 flex-1 min-w-0">
-                        <span className="font-mono tabular-nums text-[11px] font-semibold text-slate-300 bg-[#232933] px-1.5 py-0.5 rounded shrink-0">
-                          NW {String(idx + 1).padStart(2, '0')}
-                        </span>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          draggable={program.rungs.length > 1}
+                          data-rung-drag-handle={rung.id}
+                          aria-label={`Drag to reorder Network ${idx + 1}`}
+                          title={
+                            program.rungs.length > 1
+                              ? `Drag to reorder NW ${String(idx + 1).padStart(2, '0')} (or press ↑ / ↓)`
+                              : 'Network 01'
+                          }
+                          onDragStart={(e) => {
+                            if (program.rungs.length <= 1) return;
+                            e.stopPropagation();
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('application/x-plc-move-rung', rung.id);
+                            e.dataTransfer.setData('text/plain', rung.id);
+                            setDraggingRungId(rung.id);
+                            setDragHoverRungId(null);
+                            setDropNodeHint(null);
+                          }}
+                          onDragEnd={() => {
+                            setDraggingRungId(null);
+                            setDropRungHint(null);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'ArrowUp' && idx > 0) {
+                              e.preventDefault();
+                              onChangeProgram({
+                                ...program,
+                                rungs: moveRung(program.rungs, rung.id, 'up'),
+                              });
+                            } else if (e.key === 'ArrowDown' && idx < program.rungs.length - 1) {
+                              e.preventDefault();
+                              onChangeProgram({
+                                ...program,
+                                rungs: moveRung(program.rungs, rung.id, 'down'),
+                              });
+                            }
+                          }}
+                          className={`flex items-center gap-1 font-mono tabular-nums text-[11px] font-semibold text-[var(--fs-text-2)] bg-[var(--fs-elevated)] border border-[var(--fs-border)] px-1.5 py-0.5 rounded shrink-0 transition-colors ${
+                            program.rungs.length > 1
+                              ? 'cursor-grab active:cursor-grabbing hover:border-[var(--fs-accent)] hover:text-[var(--fs-text-1)]'
+                              : ''
+                          }`}
+                        >
+                          {program.rungs.length > 1 && (
+                            <GripVertical className="w-3 h-3 text-[var(--fs-text-4)] shrink-0" />
+                          )}
+                          <span>NW {String(idx + 1).padStart(2, '0')}</span>
+                        </div>
                         <input
                           type="text"
                           aria-label={`Network ${idx + 1} comment`}
                           value={rung.comment ?? ''}
-                          placeholder="Add rung comment..."
+                          placeholder="Describe what this rung does..."
                           onChange={(e) =>
                             onChangeProgram({
                               ...program,
@@ -1204,20 +1724,20 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                               ),
                             })
                           }
-                          className="text-xs font-medium text-slate-200 bg-transparent border border-transparent hover:border-[#2E3542] focus:border-sky-500 focus:bg-[#11141A] rounded px-1.5 py-0.5 focus:outline-none flex-1 min-w-[120px]"
+                          className="text-xs font-medium text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] bg-transparent border border-transparent hover:border-[var(--fs-border)] focus:border-[var(--fs-accent)] focus:bg-[var(--fs-input)] rounded px-1.5 py-0.5 focus:outline-none flex-1 min-w-[120px]"
                         />
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
                         {rungWarnings.length > 0 && (
-                          <span className="text-[10.5px] font-mono text-amber-300 flex items-center gap-1">
+                          <span className="text-[10.5px] font-mono text-[var(--fs-warn-text)] flex items-center gap-1">
                             <AlertTriangle className="w-3 h-3" />
                             <span>{rungWarnings.length}</span>
                           </span>
                         )}
                         <span
                           className={`text-[10px] font-mono tabular-nums font-semibold ${
-                            rootPower.out ? 'text-emerald-400' : 'text-slate-500'
+                            rootPower.out ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-4)]'
                           }`}
                         >
                           {rootPower.out ? 'ENERGIZED' : 'IDLE'}
@@ -1233,7 +1753,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                               })
                             }
                             title="Move rung up"
-                            className="p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30 cursor-pointer"
+                            className="p-1 text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] disabled:opacity-30 cursor-pointer"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
                           </button>
@@ -1247,7 +1767,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                               })
                             }
                             title="Move rung down"
-                            className="p-1 text-slate-500 hover:text-slate-200 disabled:opacity-30 cursor-pointer"
+                            className="p-1 text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] disabled:opacity-30 cursor-pointer"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
                           </button>
@@ -1261,7 +1781,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                                 })
                               }
                               title="Delete rung"
-                              className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
+                              className="p-1 text-[var(--fs-text-3)] hover:text-[var(--fs-err-text)] cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -1271,7 +1791,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                     </div>
 
                     {/* Schematic Rung Body with +24V & 0V Power Busbars */}
-                    <div className="px-3 py-2.5 overflow-x-auto bg-[#0C0F14]">
+                    <div className="px-3.5 py-3 overflow-x-auto bg-[var(--fs-bg)] rounded-b-md">
                       <div className="flex items-stretch min-w-max w-full">
                         {/* Left Power Bus (+24V) */}
                         <div className="flex flex-col items-center shrink-0">
@@ -1280,27 +1800,40 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
 
                         {/* Horizontal Bus Wire & Schematic Row */}
                         <div className="flex items-start flex-1 min-w-0">
-                          {/* +24V Rail Tap */}
                           <div
                             className="h-[2px] w-3.5 bg-emerald-500 shrink-0"
                             style={{ marginTop: WIRE_DATUM_TOP }}
                           />
 
-                          {/* Left Input Contacts / Branches / Function Blocks */}
                           {leftNode && (
                             <LadderNodeView
                               node={leftNode}
+                              rungId={rung.id}
                               memory={memory}
                               telemetry={telemetry}
                               warningNodeIds={warningNodeIds}
                               symbolTable={program.symbolTable}
                               forces={forces}
                               selectedNodeId={selectedNodeId}
+                              dropNodeHint={dropNodeHint}
                               onSelectNode={setSelectedNodeId}
+                              onDragStartNode={setDraggingNodeId}
+                              onDragEndNode={() => {
+                                setDraggingNodeId(null);
+                                setDropNodeHint(null);
+                                setDragHoverRungId(null);
+                              }}
+                              onDragHoverNode={(rId, nId, side) => {
+                                setDragHoverRungId(rId);
+                                setDropNodeHint({ nodeId: nId, side });
+                              }}
+                              onDragLeaveNode={(nId) => {
+                                setDropNodeHint((cur) => (cur?.nodeId === nId ? null : cur));
+                              }}
+                              onDropOnNode={handleDropOnNode}
                             />
                           )}
 
-                          {/* Stretched Horizontal Logic Wire to Right-Aligned Output Coils */}
                           <div
                             className="h-[2px] flex-1 min-w-[28px]"
                             style={{
@@ -1309,7 +1842,6 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                             }}
                           />
 
-                          {/* Right-Aligned Output Coils (COIL / SET / RESET / CTU_RESET) */}
                           {rightOutputs.length > 0 && (
                             <div className="flex items-start shrink-0">
                               {rightOutputs.map((outNode, outIdx) => {
@@ -1330,13 +1862,31 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                                     )}
                                     <LadderNodeView
                                       node={outNode}
+                                      rungId={rung.id}
                                       memory={memory}
                                       telemetry={telemetry}
                                       warningNodeIds={warningNodeIds}
                                       symbolTable={program.symbolTable}
                                       forces={forces}
                                       selectedNodeId={selectedNodeId}
-                                      onSelectNode={onSelectNodeProxy(setSelectedNodeId)}
+                                      dropNodeHint={dropNodeHint}
+                                      onSelectNode={setSelectedNodeId}
+                                      onDragStartNode={setDraggingNodeId}
+                                      onDragEndNode={() => {
+                                        setDraggingNodeId(null);
+                                        setDropNodeHint(null);
+                                        setDragHoverRungId(null);
+                                      }}
+                                      onDragHoverNode={(rId, nId, side) => {
+                                        setDragHoverRungId(rId);
+                                        setDropNodeHint({ nodeId: nId, side });
+                                      }}
+                                      onDragLeaveNode={(nId) => {
+                                        setDropNodeHint((cur) =>
+                                          cur?.nodeId === nId ? null : cur
+                                        );
+                                      }}
+                                      onDropOnNode={handleDropOnNode}
                                     />
                                   </React.Fragment>
                                 );
@@ -1354,7 +1904,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
 
                         {/* Right Return Bus (0V) */}
                         <div className="flex flex-col items-center shrink-0">
-                          <div className="w-[3px] flex-1 bg-slate-600 rounded-xs" />
+                          <div className="w-[3px] flex-1 bg-[var(--fs-border-strong)] rounded-xs" />
                         </div>
                       </div>
                     </div>
@@ -1363,10 +1913,22 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
               })}
             </div>
 
-            {/* Double-Coil, Timing, & Address Linter Diagnostics */}
+            {/* Dedicated Drop Target at Bottom of Ladder Canvas for Ladder Macros & New Networks */}
+            <div
+              data-testid="ladder-macro-dropzone"
+              className={`rounded-md border border-dashed px-4 py-2.5 text-center text-[11px] transition-colors ${
+                macroDropCanvasActive
+                  ? 'border-[var(--fs-accent)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-medium'
+                  : 'border-[var(--fs-border)] bg-[var(--fs-surface)]/60 text-[var(--fs-text-4)]'
+              }`}
+            >
+              Drop a <strong className="text-[var(--fs-text-2)] font-medium">Ladder Macro</strong> here (or onto any rung) to append pre-built control rungs
+            </div>
+
+            {/* Linter Diagnostics */}
             {warnings.length > 0 && (
-              <div className="rounded-md bg-amber-500/10 border border-amber-500/40 p-3 space-y-1">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
+              <div className="rounded-md bg-amber-500/10 border border-amber-500/35 p-3 space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--fs-warn-text)]">
                   <AlertTriangle className="w-3.5 h-3.5" />
                   <span>PLC Linter Diagnostics ({warnings.length})</span>
                 </div>
@@ -1375,7 +1937,7 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
                     key={i}
                     type="button"
                     onClick={() => setSelectedNodeId(w.nodeId)}
-                    className="block w-full text-left text-[11px] text-amber-200/90 hover:text-white cursor-pointer"
+                    className="block w-full text-left text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
                   >
                     • {w.severity === 'error' ? '[ERR] ' : ''}
                     {w.message}
@@ -1385,160 +1947,239 @@ export const LadderEditor: React.FC<LadderEditorProps> = ({
             )}
           </div>
 
-          {/* Right Docked I/O Force Table & Timer/Counter Watch Panel */}
-          <div className="w-[236px] shrink-0 bg-[#181C23] border-l border-[#2B313C] flex flex-col overflow-hidden">
-            <div className="p-2.5 border-b border-[#2B313C] space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-200">I/O Watch &amp; Force</span>
-                <span className="text-[10px] font-mono text-slate-500">A / 1 / 0</span>
+          {/* Right Docked I/O Watch & Force Table */}
+          {watchOpen && (
+            <div className="w-[244px] shrink-0 bg-[var(--fs-surface)] border-l border-[var(--fs-border)] flex flex-col overflow-hidden">
+              <div className="p-2.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-[var(--fs-text-1)]">
+                    I/O Watch &amp; Force
+                  </span>
+                  <span className="text-[10px] font-mono text-[var(--fs-text-4)]">
+                    A / 1 / 0
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-0.5 bg-[var(--fs-input)] p-0.5 rounded border border-[var(--fs-border)] text-[10px] font-medium">
+                  {(
+                    [
+                      ['all', 'Key'],
+                      ['inputs', 'DI'],
+                      ['outputs', 'M / DO'],
+                      ['timers', 'T / C'],
+                    ] as const
+                  ).map(([id, lbl]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setWatchGroup(id)}
+                      className={`py-1 rounded cursor-pointer transition-colors whitespace-nowrap ${
+                        watchGroup === id
+                          ? 'bg-[var(--fs-accent)] text-white'
+                          : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-4 gap-0.5 bg-[#12151B] p-0.5 rounded border border-[#2B313C] text-[10px] font-medium">
-                {(
-                  [
-                    ['all', 'Key'],
-                    ['inputs', 'DI'],
-                    ['outputs', 'M / DO'],
-                    ['timers', 'T / C'],
-                  ] as const
-                ).map(([id, lbl]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => setWatchGroup(id)}
-                    className={`py-1 rounded cursor-pointer transition-colors whitespace-nowrap ${
-                      watchGroup === id
-                        ? 'bg-sky-600 text-white'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
-            </div>
 
-            <div className="flex-1 overflow-y-auto divide-y divide-[#232934]">
-              {visibleForceChannels.map((addr) => {
-                const force = forces[addr] ?? 'AUTO';
-                const val = addr.startsWith('I')
-                  ? memory.I[addr]
-                  : addr.startsWith('Q')
-                    ? memory.Q[addr]
-                    : memory.M[addr];
-                const alias = program.symbolTable?.[addr];
+              <div className="flex-1 overflow-y-auto divide-y divide-[var(--fs-border)]">
+                {visibleForceChannels.map((addr) => {
+                  const force = forces[addr] ?? 'AUTO';
+                  const val = addr.startsWith('I')
+                    ? memory.I[addr]
+                    : addr.startsWith('Q')
+                      ? memory.Q[addr]
+                      : memory.M[addr];
+                  const alias = program.symbolTable?.[addr];
 
-                return (
-                  <div
-                    key={addr}
-                    className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 hover:bg-[#1D222B] text-[11px]"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 font-mono tabular-nums">
-                        <span
-                          className={`inline-block w-1.5 h-1.5 rounded-[2px] shrink-0 ${
-                            val ? 'bg-emerald-400' : 'bg-slate-600'
-                          }`}
-                        />
-                        <span className={val ? 'text-emerald-400 font-semibold' : 'text-slate-200'}>
-                          {addr}
-                        </span>
-                        <span
-                          className={`text-[9.5px] ${
-                            val ? 'text-emerald-300/80' : 'text-slate-500'
-                          }`}
-                        >
-                          {val ? 'ON' : 'OFF'}
-                        </span>
-                        {force !== 'AUTO' && (
-                          <span className="text-amber-400 text-[9.5px] font-bold">F</span>
+                  return (
+                    <div
+                      key={addr}
+                      className="px-2.5 py-1.5 flex items-center justify-between gap-1.5 hover:bg-[var(--fs-surface-alt)] text-[11px]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 font-mono tabular-nums">
+                          <span
+                            className={`inline-block w-1.5 h-1.5 rounded-[2px] shrink-0 ${
+                              val ? 'bg-emerald-500' : 'bg-[var(--fs-border-strong)]'
+                            }`}
+                          />
+                          <span
+                            className={
+                              val
+                                ? 'text-[var(--fs-ok-text)] font-semibold'
+                                : 'text-[var(--fs-text-1)]'
+                            }
+                          >
+                            {addr}
+                          </span>
+                          <span
+                            className={`text-[9.5px] ${
+                              val ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-4)]'
+                            }`}
+                          >
+                            {val ? 'ON' : 'OFF'}
+                          </span>
+                          {force !== 'AUTO' && (
+                            <span className="text-[var(--fs-warn-text)] text-[9.5px] font-bold">
+                              F
+                            </span>
+                          )}
+                        </div>
+                        {alias && (
+                          <div className="text-[10px] font-mono text-[var(--fs-text-3)] truncate pl-3">
+                            {alias}
+                          </div>
                         )}
                       </div>
-                      {alias && (
-                        <div className="text-[10px] font-mono text-slate-500 truncate pl-3">
-                          {alias}
-                        </div>
-                      )}
-                    </div>
 
-                    <div className="flex items-center gap-0.5 shrink-0 font-mono text-[10px]">
-                      {(['AUTO', 'FORCE_1', 'FORCE_0'] as ForceValue[]).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => onSetForce(addr, m)}
-                          className={`px-1.5 py-0.5 rounded cursor-pointer transition-colors ${
-                            force === m
-                              ? m === 'AUTO'
-                                ? 'bg-sky-600/30 text-sky-300'
-                                : 'bg-amber-600 text-white font-semibold'
-                              : 'text-slate-500 hover:text-slate-200 hover:bg-[#232933]'
-                          }`}
-                        >
-                          {m === 'AUTO' ? 'A' : m === 'FORCE_1' ? '1' : '0'}
-                        </button>
-                      ))}
+                      <div className="flex items-center gap-0.5 shrink-0 font-mono text-[10px] bg-[var(--fs-input)] p-0.5 rounded border border-[var(--fs-border)]">
+                        {(['AUTO', 'FORCE_1', 'FORCE_0'] as ForceValue[]).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => onSetForce(addr, m)}
+                            title={
+                              m === 'AUTO'
+                                ? `Auto (${addr})`
+                                : m === 'FORCE_1'
+                                  ? `Force ${addr} ON`
+                                  : `Force ${addr} OFF`
+                            }
+                            className={`px-1.5 py-0.5 rounded cursor-pointer transition-colors ${
+                              force === m
+                                ? m === 'AUTO'
+                                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
+                                  : 'bg-amber-600 text-white font-semibold'
+                                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                            }`}
+                          >
+                            {m === 'AUTO' ? 'A' : m === 'FORCE_1' ? '1' : '0'}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
 
-              {(watchGroup === 'all' || watchGroup === 'timers') && (
-                <div>
-                  {timerEntries.length > 0 && (
-                    <div className="px-2.5 py-1.5 bg-[#151820] text-[10px] font-semibold text-slate-400">
-                      Timers (TON / TOF)
-                    </div>
-                  )}
-                  {timerEntries.map(([addr, t]) => (
-                    <div
-                      key={addr}
-                      className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums"
-                    >
-                      <span className={t.q ? 'text-emerald-400 font-semibold' : 'text-slate-300'}>
-                        {addr}.Q={t.q ? '1' : '0'}
-                      </span>
-                      <span className="text-slate-400">
-                        {Math.round(t.elapsedMs)}/{t.presetMs}ms
-                      </span>
-                    </div>
-                  ))}
-
-                  {counterEntries.length > 0 && (
-                    <div className="px-2.5 py-1.5 bg-[#151820] text-[10px] font-semibold text-slate-400">
-                      Counters (CTU)
-                    </div>
-                  )}
-                  {counterEntries.map(([addr, c]) => (
-                    <div
-                      key={addr}
-                      className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums"
-                    >
-                      <span className={c.q ? 'text-emerald-400 font-semibold' : 'text-slate-300'}>
-                        {addr}.Q={c.q ? '1' : '0'}
-                      </span>
-                      <span className="text-slate-400">
-                        CV {c.count}/{c.preset}
-                      </span>
-                    </div>
-                  ))}
-
-                  {watchGroup === 'timers' &&
-                    timerEntries.length === 0 &&
-                    counterEntries.length === 0 && (
-                      <div className="text-[11px] text-slate-500 py-6 px-3 text-center">
-                        No active timers or counters scanned yet. Run PLC or Step 1 Scan.
+                {(watchGroup === 'all' || watchGroup === 'timers') && (
+                  <div>
+                    {timerEntries.length > 0 && (
+                      <div className="px-2.5 py-1.5 bg-[var(--fs-surface-alt)] text-[10px] font-semibold text-[var(--fs-text-3)]">
+                        Timers (TON / TOF)
                       </div>
                     )}
-                </div>
-              )}
+                    {timerEntries.map(([addr, t]) => (
+                      <div
+                        key={addr}
+                        className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums"
+                      >
+                        <span
+                          className={
+                            t.q
+                              ? 'text-[var(--fs-ok-text)] font-semibold'
+                              : 'text-[var(--fs-text-2)]'
+                          }
+                        >
+                          {addr}.Q={t.q ? '1' : '0'}
+                        </span>
+                        <span className="text-[var(--fs-text-3)]">
+                          {Math.round(t.elapsedMs)}/{t.presetMs}ms
+                        </span>
+                      </div>
+                    ))}
+
+                    {counterEntries.length > 0 && (
+                      <div className="px-2.5 py-1.5 bg-[var(--fs-surface-alt)] text-[10px] font-semibold text-[var(--fs-text-3)]">
+                        Counters (CTU)
+                      </div>
+                    )}
+                    {counterEntries.map(([addr, c]) => (
+                      <div
+                        key={addr}
+                        className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-mono tabular-nums"
+                      >
+                        <span
+                          className={
+                            c.q
+                              ? 'text-[var(--fs-ok-text)] font-semibold'
+                              : 'text-[var(--fs-text-2)]'
+                          }
+                        >
+                          {addr}.Q={c.q ? '1' : '0'}
+                        </span>
+                        <span className="text-[var(--fs-text-3)]">
+                          CV {c.count}/{c.preset}
+                        </span>
+                      </div>
+                    ))}
+
+                    {watchGroup === 'timers' &&
+                      timerEntries.length === 0 &&
+                      counterEntries.length === 0 && (
+                        <div className="text-[11px] text-[var(--fs-text-4)] py-6 px-3 text-center">
+                          Press Run in the top bar to watch live timer &amp; counter progress.
+                        </div>
+                      )}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
+      </div>
+
+      <PlcWatchConsole
+        open={watchConsoleOpen}
+        onToggleOpen={toggleWatchConsole}
+        program={program}
+        memory={memory}
+        telemetry={telemetry}
+        forces={forces}
+        plcRunning={plcRunning}
+        components={components}
+        simSnapshot={simSnapshot}
+        onSetForce={onSetForce}
+        onJumpToAddress={(address) => {
+          const clean = address.trim().toUpperCase().replace(/\.Q$/i, '');
+          for (const rung of program.rungs) {
+            const hit = findFirstNodeIdByAddress(rung.root, clean);
+            if (hit) {
+              setActiveTab('ladder');
+              setSelectedNodeId(hit);
+              break;
+            }
+          }
+        }}
+      />
+
+      <PlcBuildModal
+        open={buildModalOpen}
+        program={program}
+        warnings={warnings}
+        components={components}
+        onChangeProgramName={(name) => onChangeProgram({ ...program, name })}
+        onClose={() => setBuildModalOpen(false)}
+        onDeploy={(opts) => {
+          onBuildDeployTo2D?.(opts);
+        }}
+      />
+
+      <PlcReportModal
+        open={reportModalOpen}
+        program={program}
+        memory={memory}
+        telemetry={telemetry}
+        warnings={warnings}
+        forces={forces}
+        plcRunning={plcRunning}
+        components={components}
+        simSnapshot={simSnapshot}
+        onClose={() => setReportModalOpen(false)}
+      />
     </div>
   );
 };
-
-function onSelectNodeProxy(setSelectedNodeId: (id: string) => void) {
-  return (id: string) => setSelectedNodeId(id);
-}

@@ -1,0 +1,6 @@
+* 24 V / 48 ohm / 48 ohm operating point
+V1 in 0 DC 24
+R1 in out 48
+R2 out 0 48
+.op
+.end

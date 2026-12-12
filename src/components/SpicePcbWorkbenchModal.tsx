@@ -2,9 +2,11 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  ArrowRight,
   BarChart3,
   CheckCircle2,
-  ClipboardPaste,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   Download,
   Eye,
@@ -16,13 +18,13 @@ import {
   RotateCcw,
   ShieldCheck,
   Sliders,
+  Upload,
   X,
   Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { CircuitComponent, CircuitConnection, CircuitData } from '../types/circuit';
-import { triggerBlobDownload, triggerDataUrlDownload, triggerTextDownload } from '../utils/download';
 import {
   MonteCarloConfig,
   MonteCarloResult,
@@ -75,17 +77,15 @@ export type PcbViewportSubMode = 'artwork' | 'inspector' | 'gerber';
 
 export interface SpicePcbWorkbenchModalProps {
   open: boolean;
+  embedded?: boolean;
   initialTab?: WorkbenchTabId;
   circuitName: string;
   components: CircuitComponent[];
   connections: CircuitConnection[];
-  externalKiCadPcb?: { layout: PcbLayoutResult; title: string; token: number } | null;
+  externalKiCadPcb?: { name: string; layout: PcbLayoutResult; seq: number } | null;
   onClose: () => void;
   onStatus?: (msg: string) => void;
   onImportCircuit?: (circuit: CircuitData, summaryMessage: string) => void;
-  embedded?: boolean;
-  onSwitchToPowerFft?: () => void;
-  onSwitchToSchematic?: () => void;
 }
 
 const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
@@ -180,7 +180,7 @@ const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
   (via (at 76.54 41.0) (size 0.9) (drill 0.45) (layers "F.Cu" "B.Cu") (net 3))
 )`;
 
-const SAMPLE_SPICE_RF_AMP_DECK = `* MechaSim SPICE3f5 Common-Emitter RF / Analog Amplifier Deck
+const SAMPLE_SPICE_RF_AMP_DECK = `* RoboSim SPICE3f5 Common-Emitter RF / Analog Amplifier Deck
 V1 VCC 0 DC 12V
 R1 VCC N_COL 2.2k
 R2 VCC N_BASE 15k
@@ -199,7 +199,15 @@ function formatFreq(hz: number): string {
 }
 
 function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
-  triggerTextDownload(content, filename, mime);
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 function exportDomSvgElement(svgEl: SVGSVGElement, filename: string, format: 'svg' | 'png') {
@@ -233,28 +241,25 @@ function exportDomSvgElement(svgEl: SVGSVGElement, filename: string, format: 'sv
       ctx.fillStyle = '#070c15';
       ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      if (typeof canvas.toBlob === 'function') {
-        canvas.toBlob((pngBlob) => {
-          if (pngBlob) {
-            triggerBlobDownload(pngBlob, filename);
-          } else {
-            triggerDataUrlDownload(canvas.toDataURL('image/png'), filename);
-          }
-        }, 'image/png');
-      } else {
-        triggerDataUrlDownload(canvas.toDataURL('image/png'), filename);
-      }
+      const pngUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = pngUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
     }
-    window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+    URL.revokeObjectURL(url);
   };
   img.onerror = () => {
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    URL.revokeObjectURL(url);
   };
   img.src = url;
 }
 
 export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   open,
+  embedded = false,
   initialTab = 'spice',
   circuitName,
   components: propComponents,
@@ -263,9 +268,6 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   onClose,
   onStatus,
   onImportCircuit,
-  embedded = false,
-  onSwitchToPowerFft,
-  onSwitchToSchematic,
 }) => {
   const [activeTab, setActiveTab] = useState<WorkbenchTabId>(initialTab);
   const [spiceConfig, setSpiceConfig] = useState<SpiceSweepConfig>(() =>
@@ -280,7 +282,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   );
 
   const cleanInitialBoardName =
-    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_PCB';
+    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB';
 
   const [pcbConfig, setPcbConfig] = useState<PcbBoardConfig>(() => ({
     ...createDefaultPcbBoardConfig(cleanInitialBoardName),
@@ -310,8 +312,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     message: string;
   } | null>(null);
 
-  // Quick Load / Paste KiCad & SPICE drawer
+  // Quick Load / File Import drawer
   const [showQuickLoadDrawer, setShowQuickLoadDrawer] = useState<boolean>(false);
+  const [showRawPasteInDrawer, setShowRawPasteInDrawer] = useState<boolean>(false);
+  const [drawerDragActive, setDrawerDragActive] = useState<boolean>(false);
   const [pasteText, setPasteText] = useState<string>('');
   const ecadFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -349,21 +353,10 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
     setPcbSubMode('artwork');
     setEcadImportBanner({
       kind: 'ok',
-      message: `Loaded KiCad PCB "${externalKiCadPcb.title}" (${externalKiCadPcb.layout.footprints.length} footprints)`,
+      message: `Imported KiCad PCB "${externalKiCadPcb.name}" (${externalKiCadPcb.layout.footprints.length} footprints, ${externalKiCadPcb.layout.traces.length} copper tracks, ${externalKiCadPcb.layout.vias.length} vias)`,
     });
+    setShowQuickLoadDrawer(false);
   }, [externalKiCadPcb]);
-
-  React.useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
 
   // Active schematic components & connections (local override or props)
   const components = localCircuitOverride ? localCircuitOverride.components : propComponents;
@@ -371,7 +364,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const activeCircuitTitle = localCircuitOverride?.name || circuitName || 'Untitled Schematic';
 
   const cleanBoardName = useMemo(
-    () => activeCircuitTitle.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_PCB',
+    () => activeCircuitTitle.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB',
     [activeCircuitTitle]
   );
 
@@ -551,233 +544,223 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const selectedFootprint: PcbFootprint | null =
     pcbLayout.footprints.find((f) => f.compId === selectedFootprintId) ?? null;
 
-  return (
+  const nextWorkflowStep: { id: WorkbenchTabId; label: string } | null =
+    activeTab === 'validation'
+      ? { id: 'spice', label: 'Next: Simulate SPICE' }
+      : activeTab === 'spice'
+        ? { id: 'montecarlo', label: 'Next: Check Yield' }
+        : activeTab === 'montecarlo'
+          ? { id: 'pcb', label: 'Next: 2-Layer PCB' }
+          : null;
+
+  const stepGuideText =
+    activeTab === 'validation'
+      ? 'Step 1 · Verify electrical connections (ERC) & component model coverage before simulating.'
+      : activeTab === 'spice'
+        ? 'Step 2 · Run AC/RF or DC parameter sweeps and inspect gain, phase, or bias curves.'
+        : activeTab === 'montecarlo'
+          ? 'Step 3 · Verify tolerance margin & manufacturing yield across component variations.'
+          : activeTab === 'pcb'
+            ? 'Step 4 · Review 2-layer copper routing, confirm DRC pass, and export Gerber or KiCad files.'
+            : 'Power Lab · Simulate SPWM H-Bridge switching, dead-time shoot-through & THD.';
+
+  const workbenchShell = (
     <div
-      data-testid="spice-pcb-workbench-modal"
-      data-embedded={embedded ? 'true' : 'false'}
+      data-testid={embedded ? 'spice-pcb-workbench-modal' : undefined}
       className={
         embedded
-          ? 'w-full h-full flex-1 min-h-0 flex flex-col bg-[var(--fs-surface)] overflow-hidden'
-          : 'fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4'
+          ? 'flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden'
+          : 'w-full max-w-[1440px] h-[93vh] rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden'
       }
-      onClick={(e) => {
-        if (!embedded && e.target === e.currentTarget) onClose();
-      }}
+      onClick={embedded ? undefined : (e) => e.stopPropagation()}
     >
-      <div
-        role={embedded ? 'region' : 'dialog'}
-        aria-modal={embedded ? undefined : 'true'}
-        aria-label="SPICE and Ultiboard PCB Workbench"
-        className={
-          embedded
-            ? 'w-full h-full flex-1 min-h-0 bg-[var(--fs-surface)] text-[var(--fs-text-1)] flex flex-col overflow-hidden'
-            : 'w-full max-w-[1440px] h-[93vh] rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] text-[var(--fs-text-1)] shadow-2xl flex flex-col overflow-hidden'
-        }
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Hidden File Input for Direct KiCad (.kicad_sch / .kicad_pcb), SPICE (.cir), and EDIF (.edf) Import */}
-        <input
-          ref={ecadFileInputRef}
-          type="file"
-          accept=".kicad_sch,.kicad_pcb,.cir,.sp,.net,.spice,.edf,.edif,.txt"
-          onChange={handleEcadFileImport}
-          className="hidden"
-          data-testid="workbench-ecad-file-input"
-        />
+      {/* Hidden File Input for Direct KiCad (.kicad_sch / .kicad_pcb), SPICE (.cir), and EDIF (.edf) Import */}
+      <input
+        ref={ecadFileInputRef}
+        type="file"
+        accept=".kicad_sch,.kicad_pcb,.cir,.sp,.net,.spice,.edf,.edif,.txt"
+        onChange={handleEcadFileImport}
+        className="hidden"
+        data-testid="workbench-ecad-file-input"
+      />
 
-        {/* ===================================================================== */}
-        {/* TIER 1: SCIENTIFIC INSTRUMENT HEADER & TELEMETRY BAR                  */}
-        {/* ===================================================================== */}
-        <div className="px-4 py-2.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] flex items-center justify-center text-[var(--fs-accent-text)] shrink-0">
-              <Cpu className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm font-bold tracking-tight text-[var(--fs-text-1)] truncate">
-                SPICE3f5 Analog/RF, Monte Carlo &amp; Ultiboard 2-Layer PCB Workbench
-              </div>
-              <div className="text-[11px] text-[var(--fs-text-2)] font-mono tabular-nums truncate">
-                <span className="font-semibold text-[var(--fs-text-1)]">{activeCircuitTitle}</span>
-                {' · '}
-                <span>{components.length} Parts</span>
-                {' · '}
-                <span>{connections.length} Nets</span>
-                {' · '}
-                <span>{spiceResult.extracted.stageTopologySummary}</span>
-                {importedKiCadPcbLayout && (
-                  <span className="text-[var(--fs-ok-text)] font-semibold">
-                    {' · '}Native KiCad PCB Loaded ({importedKiCadPcbLayout.config.boardName})
-                  </span>
-                )}
-              </div>
-            </div>
+      {/* ===================================================================== */}
+      {/* TIER 1: CLEAN HEADER & ESSENTIAL IMPORT ACTIONS                       */}
+      {/* ===================================================================== */}
+      <div className="px-4 py-2 border-b border-[var(--fs-border)] bg-[var(--fs-surface)] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-7 h-7 rounded-md bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] flex items-center justify-center text-[var(--fs-accent-text)] shrink-0">
+            <Cpu className="w-4 h-4" />
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onSwitchToPowerFft && (
-              <button
-                type="button"
-                data-testid="workbench-switch-to-power-fft-btn"
-                onClick={onSwitchToPowerFft}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
-                title="Switch to Power Electronics Harmonic Spectrum & Spectrogram FFT Analyzer"
-              >
-                <BarChart3 className="w-3.5 h-3.5 shrink-0" />
-                <span>Open Power FFT Analyzer</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-testid="workbench-quick-load-toggle-btn"
-              onClick={() => setShowQuickLoadDrawer((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                showQuickLoadDrawer
-                  ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)]'
-                  : 'bg-[var(--fs-surface)] text-[var(--fs-text-1)] border-[var(--fs-border-strong)] hover:bg-[var(--fs-elevated)]'
-              }`}
-              title="Load sample KiCad PCB, ESP32 schematic, SPICE deck, or paste raw code"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
-              <span>Quick Presets / Paste KiCad</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="workbench-import-kicad-btn"
-              onClick={() => ecadFileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)] hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
-              title="Import KiCad 8/9 Schematic (.kicad_sch), KiCad PCB (.kicad_pcb), SPICE Netlist (.cir), or EDIF (.edf)"
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              <span>Import KiCad / SPICE</span>
-            </button>
-
-            {embedded && onSwitchToSchematic ? (
-              <button
-                type="button"
-                data-testid="workbench-Close-btn"
-                onClick={onSwitchToSchematic}
-                className="px-2.5 py-1.5 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-xs font-medium text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer whitespace-nowrap"
-                title="Switch to 2D Schematic Canvas"
-              >
-                <span>2D Canvas</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="workbench-Close-btn"
-                onClick={onClose}
-                className="p-1.5 rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
-                title="Close SPICE & PCB Workbench"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
+          <div className="min-w-0">
+            <div className="text-sm font-semibold tracking-tight text-[var(--fs-text-1)] truncate">
+              SPICE &amp; PCB Studio
+            </div>
+            <div className="text-[11px] text-[var(--fs-text-3)] font-mono tabular-nums truncate">
+              <span className="font-medium text-[var(--fs-text-2)]">{activeCircuitTitle}</span>
+              {' · '}
+              <span>{components.length} Parts</span>
+              {' · '}
+              <span>{connections.length} Nets</span>
+              {importedKiCadPcbLayout && (
+                <span className="text-[var(--fs-ok-text)] font-semibold">
+                  {' · '}KiCad PCB ({importedKiCadPcbLayout.config.boardName})
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* ===================================================================== */}
-        {/* TIER 2: SINGLE-LINE SEGMENTED MODULE NAVIGATION BAR                   */}
-        {/* ===================================================================== */}
-        <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface)] flex items-center justify-between gap-2 overflow-x-auto shrink-0">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="workbench-tab-spice"
-              onClick={() => setActiveTab('spice')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'spice'
-                  ? 'bg-sky-600 text-white shadow-xs'
-                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-              }`}
-            >
-              <Activity className="w-3.5 h-3.5" />
-              <span>1. Analog / RF SPICE Sweeps</span>
-            </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="workbench-quick-load-toggle-btn"
+            onClick={() => setShowQuickLoadDrawer((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
+              showQuickLoadDrawer
+                ? 'bg-[var(--fs-accent)] text-white border-[var(--fs-accent)]'
+                : 'bg-[var(--fs-elevated)] text-[var(--fs-text-1)] border-[var(--fs-border-strong)] hover:bg-[var(--fs-elevated-hover)]'
+            }`}
+            title="Open file dropzone or load sample KiCad PCB, ESP32 schematic, or SPICE deck"
+          >
+            <Upload className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+            <span>Examples &amp; Dropzone</span>
+          </button>
 
-            <button
-              type="button"
-              data-testid="workbench-tab-montecarlo"
-              onClick={() => setActiveTab('montecarlo')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'montecarlo'
-                  ? 'bg-amber-600 text-white shadow-xs'
-                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-              }`}
-            >
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>2. Monte Carlo Yield &amp; Tolerance</span>
-            </button>
+          <button
+            type="button"
+            data-testid="workbench-import-kicad-btn"
+            onClick={() => ecadFileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium border border-[var(--fs-ok-border)] bg-[var(--fs-ok-soft)] text-[var(--fs-ok-text)] hover:opacity-90 transition-opacity cursor-pointer whitespace-nowrap"
+            title="Import KiCad 8/9 Schematic (.kicad_sch), KiCad PCB (.kicad_pcb), SPICE Netlist (.cir), or EDIF (.edf)"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Import File</span>
+          </button>
 
+          {!embedded && (
             <button
               type="button"
-              data-testid="workbench-tab-pcb"
-              onClick={() => setActiveTab('pcb')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'pcb'
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-              }`}
+              data-testid="workbench-Close-btn"
+              onClick={onClose}
+              className="p-1.5 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer"
+              title="Close SPICE & PCB Studio"
             >
-              <Layers className="w-3.5 h-3.5" />
-              <span>3. Ultiboard 2-Layer PCB &amp; Gerber</span>
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ===================================================================== */}
+      {/* TIER 2: GUIDED STEP-BY-STEP PIPELINE BAR                              */}
+      {/* ===================================================================== */}
+      <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1 overflow-x-auto">
+          <button
+            type="button"
+            data-testid="workbench-tab-validation"
+            onClick={() => setActiveTab('validation')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'validation'
+                ? 'bg-[var(--fs-accent)] text-white font-semibold'
+                : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Step 1 · Check &amp; ERC</span>
+            {ercReport && (
               <span
-                className={`ml-1 text-[10px] font-mono px-1.5 py-0.2 rounded ${
-                  activeTab === 'pcb'
-                    ? 'bg-white/20 text-white'
-                    : pcbLayout.drc.passed
+                className={`ml-0.5 text-[10px] font-mono ${
+                  activeTab === 'validation'
+                    ? 'text-white/90'
+                    : ercReport.passed
                       ? 'text-[var(--fs-ok-text)]'
-                      : 'text-[var(--fs-warn-text)]'
+                      : 'text-[var(--fs-err-text)]'
                 }`}
               >
-                {pcbLayout.drc.passed ? '● DRC OK' : `▲ ${pcbLayout.drc.errorCount} ERR`}
+                {ercReport.passed ? 'OK' : `${ercReport.errorCount}E`}
               </span>
-            </button>
+            )}
+          </button>
 
-            <button
-              type="button"
-              data-testid="workbench-tab-inverter"
-              onClick={() => setActiveTab('inverter')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'inverter'
-                  ? 'bg-violet-600 text-white shadow-xs'
-                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+          <ChevronRight className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0" />
+
+          <button
+            type="button"
+            data-testid="workbench-tab-spice"
+            onClick={() => setActiveTab('spice')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'spice'
+                ? 'bg-[var(--fs-accent)] text-white font-semibold'
+                : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Step 2 · SPICE Sweep</span>
+          </button>
+
+          <ChevronRight className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0" />
+
+          <button
+            type="button"
+            data-testid="workbench-tab-montecarlo"
+            onClick={() => setActiveTab('montecarlo')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'montecarlo'
+                ? 'bg-[var(--fs-accent)] text-white font-semibold'
+                : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Step 3 · Yield</span>
+          </button>
+
+          <ChevronRight className="w-3.5 h-3.5 text-[var(--fs-text-4)] shrink-0" />
+
+          <button
+            type="button"
+            data-testid="workbench-tab-pcb"
+            onClick={() => setActiveTab('pcb')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'pcb'
+                ? 'bg-emerald-600 text-white font-semibold'
+                : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Step 4 · 2-Layer PCB</span>
+            <span
+              className={`ml-0.5 text-[10px] font-mono ${
+                activeTab === 'pcb'
+                  ? 'text-white/90'
+                  : pcbLayout.drc.passed
+                    ? 'text-[var(--fs-ok-text)]'
+                    : 'text-[var(--fs-warn-text)]'
               }`}
             >
-              <Zap className="w-3.5 h-3.5" />
-              <span>4. SPWM Inverter &amp; Dead-Time Lab</span>
-            </button>
+              {pcbLayout.drc.passed ? 'DRC OK' : `${pcbLayout.drc.errorCount}E`}
+            </span>
+          </button>
 
-            <button
-              type="button"
-              data-testid="workbench-tab-validation"
-              onClick={() => setActiveTab('validation')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                activeTab === 'validation'
-                  ? 'bg-teal-600 text-white shadow-xs'
-                  : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>5. Validation &amp; ERC Lab</span>
-              {ercReport && (
-                <span
-                  className={`ml-1 text-[10px] font-mono px-1.5 py-0.2 rounded ${
-                    activeTab === 'validation'
-                      ? 'bg-white/20 text-white'
-                      : ercReport.passed
-                        ? 'text-[var(--fs-ok-text)]'
-                        : 'text-[var(--fs-err-text)]'
-                  }`}
-                >
-                  {ercReport.passed ? '● PASS' : `▲ ${ercReport.errorCount} ERR`}
-                </span>
-              )}
-            </button>
-          </div>
+          <div className="h-4 w-px bg-[var(--fs-border)] mx-1 shrink-0" />
 
+          <button
+            type="button"
+            data-testid="workbench-tab-inverter"
+            onClick={() => setActiveTab('inverter')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              activeTab === 'inverter'
+                ? 'bg-violet-600 text-white font-semibold'
+                : 'text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]'
+            }`}
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>Power Inverter Lab</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
           {localCircuitOverride && (
             <button
               type="button"
@@ -786,14 +769,34 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 setImportedKiCadPcbLayout(null);
                 setEcadImportBanner(null);
               }}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] text-[11px] text-[var(--fs-text-2)] cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] text-[var(--fs-text-2)] cursor-pointer whitespace-nowrap shrink-0"
               title="Revert workbench back to main canvas circuit"
             >
               <RotateCcw className="w-3 h-3" />
               <span>Reset to Canvas</span>
             </button>
           )}
+          {nextWorkflowStep && (
+            <button
+              type="button"
+              data-testid="workbench-next-step-btn"
+              onClick={() => setActiveTab(nextWorkflowStep.id)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--fs-elevated)] hover:bg-[var(--fs-elevated-hover)] border border-[var(--fs-border-strong)] text-xs font-medium text-[var(--fs-text-1)] cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <span>{nextWorkflowStep.label}</span>
+              <ArrowRight className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+            </button>
+          )}
         </div>
+      </div>
+
+      {/* Step Clarification Strip */}
+      <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-bg)] text-[11.5px] text-[var(--fs-text-2)] flex items-center justify-between gap-2 shrink-0">
+        <span className="truncate">{stepGuideText}</span>
+        <span className="hidden md:inline font-mono text-[10.5px] text-[var(--fs-text-4)] shrink-0">
+          {spiceResult.extracted.stageTopologySummary}
+        </span>
+      </div>
 
         {/* ===================================================================== */}
         {/* FLUID-ONLY CANVAS NOTICE & 1-CLICK ELECTRICAL/PCB PRESET STRIP        */}
@@ -844,81 +847,144 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
           )}
 
         {/* ===================================================================== */}
-        {/* QUICK LOAD & PASTE KICAD / SPICE DRAWER                               */}
+        {/* FILE-FIRST IMPORT & QUICK PRESETS DRAWER                              */}
         {/* ===================================================================== */}
         {showQuickLoadDrawer && (
           <div
             data-testid="workbench-quick-load-drawer"
-            className="px-4 py-3 border-b border-[var(--fs-border-strong)] bg-[var(--fs-surface-alt)] space-y-2.5 shrink-0"
+            className="px-4 py-3 border-b border-[var(--fs-border-strong)] bg-[var(--fs-surface-alt)] space-y-3 shrink-0"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-bold text-[var(--fs-text-1)]">
-                Quick-Load Engineering Test Benches or Paste Raw KiCad (`.kicad_sch` / `.kicad_pcb`) &amp; SPICE (`.cir`)
+            {/* Drag & Drop File Zone + Quick Presets */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDrawerDragActive(true);
+                }}
+                onDragLeave={() => setDrawerDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDrawerDragActive(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (!file) return;
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const text = typeof reader.result === 'string' ? reader.result : '';
+                    processImportedEcadContent(text, file.name);
+                  };
+                  reader.readAsText(file);
+                }}
+                onClick={() => ecadFileInputRef.current?.click()}
+                className={`lg:col-span-5 rounded-lg border border-dashed p-3 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                  drawerDragActive
+                    ? 'border-[var(--fs-accent)] bg-[var(--fs-accent-soft)]'
+                    : 'border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:border-[var(--fs-accent)]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Upload className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[var(--fs-text-1)] truncate">
+                      Drop KiCad, SPICE, or EDIF file here
+                    </div>
+                    <div className="text-[11px] font-mono text-[var(--fs-text-3)] truncate">
+                      .kicad_sch · .kicad_pcb · .cir · .edf
+                    </div>
+                  </div>
+                </div>
+                <span className="px-2.5 py-1 rounded bg-[var(--fs-accent)] text-white text-[11px] font-semibold whitespace-nowrap shrink-0">
+                  Browse File
+                </span>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleLoadQuickPreset('esp32_cosim')}
-                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
-                >
-                  1. ESP32 PWM + MOSFET Motor Schematic
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLoadQuickPreset('kicad_pcb')}
-                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
-                >
-                  2. Native KiCad 9 2-Layer PCB (.kicad_pcb)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLoadQuickPreset('kicad_sch')}
-                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
-                >
-                  3. Native KiCad 9 Schematic (.kicad_sch)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleLoadQuickPreset('spice_rf')}
-                  className="px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
-                >
-                  4. SPICE3f5 BJT RF Amplifier (.cir)
-                </button>
+
+              <div className="lg:col-span-7 flex flex-col justify-center gap-1.5">
+                <div className="text-[11px] font-semibold text-[var(--fs-text-2)]">
+                  Built-in Engineering Test Benches
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleLoadQuickPreset('esp32_cosim')}
+                    className="px-2.5 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    1. ESP32 PWM + MOSFET Motor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadQuickPreset('kicad_pcb')}
+                    className="px-2.5 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    2. KiCad 9 2-Layer PCB (.kicad_pcb)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadQuickPreset('kicad_sch')}
+                    className="px-2.5 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    3. KiCad 9 Schematic (.kicad_sch)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleLoadQuickPreset('spice_rf')}
+                    className="px-2.5 py-1.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    4. SPICE3f5 RF Amp (.cir)
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2">
-              <textarea
-                value={pasteText}
-                onChange={(e) => setPasteText(e.target.value)}
-                rows={4}
-                placeholder="Paste KiCad 8/9 S-expression (.kicad_sch or .kicad_pcb), Berkeley SPICE3f5 netlist (.cir), or EDIF 2.0.0 (.edf) content here..."
-                className="flex-1 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-input)] p-2 font-mono text-[11px] text-[var(--fs-text-1)] focus-visible:outline-2 focus-visible:outline-blue-500"
-              />
-              <div className="flex sm:flex-col justify-end gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setPasteText(SAMPLE_KICAD_PCB_S_EXPR)}
-                  className="px-2.5 py-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
-                >
-                  Fill Sample .kicad_pcb
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPasteText(SAMPLE_SPICE_RF_AMP_DECK)}
-                  className="px-2.5 py-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
-                >
-                  Fill Sample .cir
-                </button>
-                <button
-                  type="button"
-                  data-testid="workbench-parse-paste-btn"
-                  onClick={() => processImportedEcadContent(pasteText, 'pasted_ecad_source')}
-                  className="px-3 py-1.5 rounded bg-[var(--fs-accent)] text-white text-xs font-semibold hover:opacity-95 cursor-pointer"
-                >
-                  Parse &amp; Apply
-                </button>
-              </div>
+            {/* Collapsed Optional Raw Paste Disclosure */}
+            <div className="pt-1 border-t border-[var(--fs-border)]">
+              <button
+                type="button"
+                aria-expanded={showRawPasteInDrawer}
+                onClick={() => setShowRawPasteInDrawer((prev) => !prev)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
+              >
+                {showRawPasteInDrawer ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+                <span>Advanced: Paste Raw KiCad / SPICE Source Text</span>
+              </button>
+
+              {showRawPasteInDrawer && (
+                <div className="mt-2 flex flex-col sm:flex-row gap-2">
+                  <textarea
+                    value={pasteText}
+                    onChange={(e) => setPasteText(e.target.value)}
+                    rows={4}
+                    placeholder="Optional: paste KiCad 8/9 (.kicad_sch or .kicad_pcb), SPICE netlist (.cir), or EDIF 2.0.0 (.edf) source..."
+                    className="flex-1 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-input)] p-2 font-mono text-[11px] text-[var(--fs-text-1)] focus:outline-none"
+                  />
+                  <div className="flex sm:flex-col justify-end gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPasteText(SAMPLE_KICAD_PCB_S_EXPR)}
+                      className="px-2.5 py-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Fill Sample .kicad_pcb
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPasteText(SAMPLE_SPICE_RF_AMP_DECK)}
+                      className="px-2.5 py-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Fill Sample .cir
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="workbench-parse-paste-btn"
+                      onClick={() => processImportedEcadContent(pasteText, 'pasted_ecad_source')}
+                      className="px-3 py-1.5 rounded bg-[var(--fs-accent)] text-white text-xs font-semibold hover:opacity-95 cursor-pointer"
+                    >
+                      Parse &amp; Apply
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1027,43 +1093,6 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </select>
                 </label>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-2)]">Family Steps</span>
-                    <select
-                      data-testid="spice-step-count-select"
-                      value={spiceConfig.sweepStepCount}
-                      onChange={(e) => {
-                        const count = Number(e.target.value);
-                        setSpiceConfig((prev) => ({ ...prev, sweepStepCount: count }));
-                        setSelectedSpiceTraceIdx(0);
-                      }}
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                    >
-                      <option value={3}>3 Traces</option>
-                      <option value={4}>4 Traces</option>
-                      <option value={5}>5 Traces</option>
-                      <option value={6}>6 Traces</option>
-                    </select>
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="text-[11px] text-[var(--fs-text-2)]">Temp Tj (°C)</span>
-                    <input
-                      data-testid="spice-temp-input"
-                      type="number"
-                      value={spiceConfig.ambientTempC}
-                      onChange={(e) =>
-                        setSpiceConfig((prev) => ({
-                          ...prev,
-                          ambientTempC: Math.max(-55, Math.min(175, Number(e.target.value) || 27)),
-                        }))
-                      }
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                    />
-                  </label>
-                </div>
-
                 {spiceConfig.mode === 'ac_rf' ? (
                   <>
                     <div className="grid grid-cols-2 gap-2">
@@ -1110,7 +1139,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
                     <div className="space-y-1 pt-1">
                       <span className="text-[11px] font-semibold text-[var(--fs-text-2)]">
-                        Secondary RF / Bode Overlay
+                        Overlay Plot
                       </span>
                       <div className="grid grid-cols-3 gap-1">
                         {(['phase', 's11', 'vswr'] as const).map((mode) => (
@@ -1170,34 +1199,75 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 )}
               </div>
 
-              {/* Extracted Stage Parameters Card */}
-              <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--fs-text-3)]">
-                  Extracted Stage Baseline
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
-                  <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
-                    <div className="text-[10px] text-[var(--fs-text-3)]">Supply Vcc</div>
-                    <div className="font-semibold tabular-nums">{spiceResult.extracted.supplyVoltageV} V</div>
+              <details className="pt-2 border-t border-[var(--fs-border)] group">
+                <summary className="text-[11px] font-semibold text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer select-none flex items-center justify-between">
+                  <span>Advanced Sweep &amp; Stage Baseline</span>
+                  <span className="text-[10px] font-mono text-[var(--fs-text-4)]">
+                    {spiceConfig.sweepStepCount} traces · {spiceConfig.ambientTempC}°C
+                  </span>
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--fs-text-2)]">Family Steps</span>
+                      <select
+                        data-testid="spice-step-count-select"
+                        value={spiceConfig.sweepStepCount}
+                        onChange={(e) => {
+                          const count = Number(e.target.value);
+                          setSpiceConfig((prev) => ({ ...prev, sweepStepCount: count }));
+                          setSelectedSpiceTraceIdx(0);
+                        }}
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                      >
+                        <option value={3}>3 Traces</option>
+                        <option value={4}>4 Traces</option>
+                        <option value={5}>5 Traces</option>
+                        <option value={6}>6 Traces</option>
+                      </select>
+                    </label>
+
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--fs-text-2)]">Temp Tj (°C)</span>
+                      <input
+                        data-testid="spice-temp-input"
+                        type="number"
+                        value={spiceConfig.ambientTempC}
+                        onChange={(e) =>
+                          setSpiceConfig((prev) => ({
+                            ...prev,
+                            ambientTempC: Math.max(-55, Math.min(175, Number(e.target.value) || 27)),
+                          }))
+                        }
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                      />
+                    </label>
                   </div>
-                  <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
-                    <div className="text-[10px] text-[var(--fs-text-3)]">Stage R / C</div>
-                    <div className="font-semibold tabular-nums">
-                      {spiceResult.extracted.baseResistanceOhm}Ω · {spiceResult.extracted.baseCapacitanceUf}µF
+
+                  <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                    <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
+                      <div className="text-[10px] text-[var(--fs-text-3)]">Supply Vcc</div>
+                      <div className="font-semibold tabular-nums">{spiceResult.extracted.supplyVoltageV} V</div>
+                    </div>
+                    <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
+                      <div className="text-[10px] text-[var(--fs-text-3)]">Stage R / C</div>
+                      <div className="font-semibold tabular-nums">
+                        {spiceResult.extracted.baseResistanceOhm}Ω · {spiceResult.extracted.baseCapacitanceUf}µF
+                      </div>
+                    </div>
+                    <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
+                      <div className="text-[10px] text-[var(--fs-text-3)]">RF Inductor L</div>
+                      <div className="font-semibold tabular-nums">{spiceResult.extracted.baseInductanceMh} mH</div>
+                    </div>
+                    <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
+                      <div className="text-[10px] text-[var(--fs-text-3)]">BJT β / Vth</div>
+                      <div className="font-semibold tabular-nums">
+                        β={spiceResult.extracted.bjtBeta} · {spiceResult.extracted.mosfetVthV}V
+                      </div>
                     </div>
                   </div>
-                  <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
-                    <div className="text-[10px] text-[var(--fs-text-3)]">RF Inductor L</div>
-                    <div className="font-semibold tabular-nums">{spiceResult.extracted.baseInductanceMh} mH</div>
-                  </div>
-                  <div className="bg-[var(--fs-surface)] border border-[var(--fs-border)] rounded px-2 py-1">
-                    <div className="text-[10px] text-[var(--fs-text-3)]">BJT β / Vth</div>
-                    <div className="font-semibold tabular-nums">
-                      β={spiceResult.extracted.bjtBeta} · {spiceResult.extracted.mosfetVthV}V
-                    </div>
-                  </div>
                 </div>
-              </div>
+              </details>
 
               {/* Trace Family Selector */}
               <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
@@ -1395,7 +1465,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               )}
 
               {/* Primary Vector SVG Graph */}
-              <div className="flex-1 min-h-[340px] rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
+              <div className="flex-1 min-h-[340px] rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
                 <SpiceSweepSvgGraph
                   svgRef={spiceSvgRef}
                   result={spiceResult}
@@ -1406,7 +1476,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Optional SPICE3f5 Netlist Drawer */}
               {showNetlistDrawer && (
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 font-mono text-[11px] text-[var(--fs-ok-text)] max-h-48 overflow-y-auto shrink-0">
+                <div className="rounded-lg border border-[var(--fs-border-strong)] bg-[#080d17] p-3 font-mono text-[11px] text-emerald-300 max-h-48 overflow-y-auto shrink-0">
                   <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1.5 mb-1.5 border-b border-slate-800">
                     <span>BERKELEY SPICE3F5 / RF NETLIST DECK ({cleanBoardName}.cir)</span>
                     <span>Z0 = {spiceConfig.z0Ohm} Ω · Tj = {spiceConfig.ambientTempC} °C</span>
@@ -1698,7 +1768,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
               </div>
 
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 flex-1 min-h-[340px]">
-                <div className="rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
+                <div className="rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
                   <div className="flex items-center justify-between gap-2 pb-1.5">
                     <span className="text-[11px] font-bold text-slate-300 font-mono">
                       Monte Carlo Min/Max &amp; ±1σ Dispersion Fan
@@ -1742,7 +1812,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </div>
                   <MonteCarloEnvelopeSvg svgRef={mcEnvelopeSvgRef} result={mcResult} />
                 </div>
-                <div className="rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3 flex flex-col">
+                <div className="rounded-xl border border-[var(--fs-border-strong)] bg-[#070c15] p-3 flex flex-col">
                   <div className="flex items-center justify-between gap-2 pb-1.5">
                     <span className="text-[11px] font-bold text-slate-300 font-mono">
                       Statistical Yield Histogram &amp; LSL/USL Spec Limits
@@ -1809,123 +1879,8 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 <span className="font-mono text-[10px] text-[var(--fs-text-2)]">IPC-2221</span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-2)]">Board Width (mm)</span>
-                  <input
-                    data-testid="pcb-board-width-input"
-                    type="number"
-                    min={60}
-                    max={250}
-                    value={pcbConfig.widthMm}
-                    onChange={(e) => {
-                      setImportedKiCadPcbLayout(null);
-                      setPcbConfig((prev) => ({
-                        ...prev,
-                        widthMm: Math.max(60, Math.min(250, Number(e.target.value) || 120)),
-                      }));
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-2)]">Board Height (mm)</span>
-                  <input
-                    data-testid="pcb-board-height-input"
-                    type="number"
-                    min={45}
-                    max={200}
-                    value={pcbConfig.heightMm}
-                    onChange={(e) => {
-                      setImportedKiCadPcbLayout(null);
-                      setPcbConfig((prev) => ({
-                        ...prev,
-                        heightMm: Math.max(45, Math.min(200, Number(e.target.value) || 85)),
-                      }));
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-2)]">Signal Trace (mm)</span>
-                  <input
-                    data-testid="pcb-signal-width-input"
-                    type="number"
-                    step={0.05}
-                    min={0.15}
-                    max={1.5}
-                    value={pcbConfig.signalTraceWidthMm}
-                    onChange={(e) => {
-                      setImportedKiCadPcbLayout(null);
-                      setPcbConfig((prev) => ({
-                        ...prev,
-                        signalTraceWidthMm: Math.max(0.15, Number(e.target.value) || 0.35),
-                      }));
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                  />
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-2)]">Power Trace (mm)</span>
-                  <input
-                    data-testid="pcb-power-width-input"
-                    type="number"
-                    step={0.05}
-                    min={0.25}
-                    max={2.5}
-                    value={pcbConfig.powerTraceWidthMm}
-                    onChange={(e) => {
-                      setImportedKiCadPcbLayout(null);
-                      setPcbConfig((prev) => ({
-                        ...prev,
-                        powerTraceWidthMm: Math.max(0.25, Number(e.target.value) || 0.65),
-                      }));
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                  />
-                </label>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-2)]">Auto-Router Knee</span>
-                  <select
-                    data-testid="pcb-routing-mode-select"
-                    value={pcbConfig.routingAngleMode}
-                    onChange={(e) => {
-                      setImportedKiCadPcbLayout(null);
-                      setPcbConfig((prev) => ({
-                        ...prev,
-                        routingAngleMode: e.target.value as '45deg' | 'orthogonal',
-                      }));
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
-                  >
-                    <option value="45deg">45° Chamfered</option>
-                    <option value="orthogonal">90° Manhattan</option>
-                  </select>
-                </label>
-                <label className="block space-y-1">
-                  <span className="text-[11px] text-[var(--fs-text-2)]">Passive Footprints</span>
-                  <button
-                    type="button"
-                    data-testid="pcb-smd-toggle"
-                    onClick={() => {
-                      setImportedKiCadPcbLayout(null);
-                      setPcbConfig((prev) => ({
-                        ...prev,
-                        preferSmdPassives: !prev.preferSmdPassives,
-                      }));
-                    }}
-                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-semibold text-xs cursor-pointer"
-                  >
-                    {pcbConfig.preferSmdPassives ? 'SMD-0805 / SOIC' : 'THT Axial / DIP'}
-                  </button>
-                </label>
-              </div>
-
               {/* Filter non-electrical hydraulic/pneumatic cylinders & valves from PCB */}
-              <div className="pt-1">
+              <div>
                 <label className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] cursor-pointer">
                   <span className="text-[11px] font-medium text-[var(--fs-text-2)]">
                     Exclude Fluid Cylinders/Valves
@@ -1950,6 +1905,131 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </div>
                 ) : null}
               </div>
+
+              <details className="pt-2 border-t border-[var(--fs-border)]">
+                <summary className="text-[11px] font-semibold text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] cursor-pointer select-none flex items-center justify-between">
+                  <span>Board Size &amp; Trace Rules</span>
+                  <span className="text-[10px] font-mono text-[var(--fs-text-4)]">
+                    {pcbConfig.widthMm}×{pcbConfig.heightMm}mm
+                  </span>
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--fs-text-2)]">Board Width (mm)</span>
+                      <input
+                        data-testid="pcb-board-width-input"
+                        type="number"
+                        min={60}
+                        max={250}
+                        value={pcbConfig.widthMm}
+                        onChange={(e) => {
+                          setImportedKiCadPcbLayout(null);
+                          setPcbConfig((prev) => ({
+                            ...prev,
+                            widthMm: Math.max(60, Math.min(250, Number(e.target.value) || 120)),
+                          }));
+                        }}
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--fs-text-2)]">Board Height (mm)</span>
+                      <input
+                        data-testid="pcb-board-height-input"
+                        type="number"
+                        min={45}
+                        max={200}
+                        value={pcbConfig.heightMm}
+                        onChange={(e) => {
+                          setImportedKiCadPcbLayout(null);
+                          setPcbConfig((prev) => ({
+                            ...prev,
+                            heightMm: Math.max(45, Math.min(200, Number(e.target.value) || 85)),
+                          }));
+                        }}
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--fs-text-2)]">Signal Trace (mm)</span>
+                      <input
+                        data-testid="pcb-signal-width-input"
+                        type="number"
+                        step={0.05}
+                        min={0.15}
+                        max={1.5}
+                        value={pcbConfig.signalTraceWidthMm}
+                        onChange={(e) => {
+                          setImportedKiCadPcbLayout(null);
+                          setPcbConfig((prev) => ({
+                            ...prev,
+                            signalTraceWidthMm: Math.max(0.15, Number(e.target.value) || 0.35),
+                          }));
+                        }}
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                      />
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--fs-text-2)]">Power Trace (mm)</span>
+                      <input
+                        data-testid="pcb-power-width-input"
+                        type="number"
+                        step={0.05}
+                        min={0.25}
+                        max={2.5}
+                        value={pcbConfig.powerTraceWidthMm}
+                        onChange={(e) => {
+                          setImportedKiCadPcbLayout(null);
+                          setPcbConfig((prev) => ({
+                            ...prev,
+                            powerTraceWidthMm: Math.max(0.25, Number(e.target.value) || 0.65),
+                          }));
+                        }}
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--fs-text-2)]">Auto-Router Knee</span>
+                      <select
+                        data-testid="pcb-routing-mode-select"
+                        value={pcbConfig.routingAngleMode}
+                        onChange={(e) => {
+                          setImportedKiCadPcbLayout(null);
+                          setPcbConfig((prev) => ({
+                            ...prev,
+                            routingAngleMode: e.target.value as '45deg' | 'orthogonal',
+                          }));
+                        }}
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs"
+                      >
+                        <option value="45deg">45° Chamfered</option>
+                        <option value="orthogonal">90° Manhattan</option>
+                      </select>
+                    </label>
+                    <label className="block space-y-1">
+                      <span className="text-[11px] text-[var(--fs-text-2)]">Passive Footprints</span>
+                      <button
+                        type="button"
+                        data-testid="pcb-smd-toggle"
+                        onClick={() => {
+                          setImportedKiCadPcbLayout(null);
+                          setPcbConfig((prev) => ({
+                            ...prev,
+                            preferSmdPassives: !prev.preferSmdPassives,
+                          }));
+                        }}
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-semibold text-xs cursor-pointer"
+                      >
+                        {pcbConfig.preferSmdPassives ? 'SMD-0805 / SOIC' : 'THT Axial / DIP'}
+                      </button>
+                    </label>
+                  </div>
+                </div>
+              </details>
 
               {/* Layer Visibility Stackup */}
               <div className="pt-2 border-t border-[var(--fs-border)] space-y-1.5">
@@ -2166,7 +2246,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
                 <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
                   {gerberFiles.map((g, idx) => (
-                    <div role="button" tabIndex={0}
+                    <div
                       key={g.filename}
                       onClick={() => {
                         setSelectedGerberIdx(idx);
@@ -2358,7 +2438,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Primary 2-Layer PCB SVG Viewport (Always rendered so pcbSvgRef & data-testid="ultiboard-pcb-svg-canvas" are present) */}
               <div
-                className={`flex-1 min-h-[360px] rounded-xl border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 flex flex-col overflow-auto ${
+                className={`flex-1 min-h-[360px] rounded-xl border border-[var(--fs-border-strong)] bg-[#050d09] p-3 flex flex-col overflow-auto ${
                   pcbSubMode !== 'artwork' ? 'max-h-[260px]' : ''
                 }`}
               >
@@ -2399,7 +2479,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
                       {selectedFootprint.pads.map((pad) => (
-                        <span role="button" tabIndex={0}
+                        <span
                           key={pad.id}
                           onClick={() => pad.netName && setSelectedNetName(pad.netName)}
                           className="px-2 py-0.5 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] font-mono text-[10.5px] text-[var(--fs-text-1)] cursor-pointer"
@@ -2479,7 +2559,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       {pcbLayout.nets.map((net) => {
                         const netTraces = pcbLayout.traces.filter((t) => t.netName === net.netName);
                         return (
-                          <div role="button" tabIndex={0}
+                          <div
                             key={net.netName}
                             onClick={() =>
                               setSelectedNetName((prev) =>
@@ -2515,7 +2595,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
 
               {/* Bottom Selected Gerber File Inspector */}
               {(pcbSubMode === 'gerber' || pcbSubMode === 'artwork') && activeGerber && (
-                <div className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface-muted)] p-3 font-mono text-[11px] text-[var(--fs-ok-text)] max-h-40 overflow-y-auto shrink-0">
+                <div className="rounded-lg border border-[var(--fs-border-strong)] bg-[#080d17] p-3 font-mono text-[11px] text-emerald-300 max-h-40 overflow-y-auto shrink-0">
                   <div className="flex items-center justify-between text-[10px] text-slate-400 pb-1.5 mb-1.5 border-b border-slate-800">
                     <span>
                       LIVE CAM PREVIEW: {activeGerber.filename} ({activeGerber.layerLabel} ·{' '}
@@ -3243,7 +3323,18 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
             </div>
           </div>
         )}
-      </div>
+    </div>
+  );
+
+  if (embedded) return workbenchShell;
+
+  return (
+    <div
+      data-testid="spice-pcb-workbench-modal"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-2 sm:p-4"
+      onClick={onClose}
+    >
+      {workbenchShell}
     </div>
   );
 };
