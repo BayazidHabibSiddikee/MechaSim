@@ -97,6 +97,7 @@ jobs:
           test -s "${deb[0]}"
           test -s "${appimage[0]}"
           file "${deb[0]}" "${appimage[0]}"
+          sha256sum "${deb[0]}" "${appimage[0]}" > src-tauri/target/release/bundle/SHA256SUMS.txt
 
       - name: Verify Windows installer formats
         if: runner.os == 'Windows'
@@ -108,6 +109,8 @@ jobs:
           if ($nsis.Count -eq 0 -or $nsis[0].Length -eq 0) { throw "No Windows NSIS installer was produced" }
           $msi | Select-Object FullName,Length
           $nsis | Select-Object FullName,Length
+          $files = @($msi[0], $nsis[0])
+          Get-FileHash -Algorithm SHA256 $files | ForEach-Object { "$($_.Hash)  $($_.Path)" } | Set-Content -Encoding ascii "src-tauri/target/release/bundle/SHA256SUMS.txt"
 
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@v4
