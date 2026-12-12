@@ -82,7 +82,7 @@ jobs:
         run: npm ci
 
       - name: Validate desktop identity and security policy
-        run: node --input-type=module -e "import fs from 'node:fs'; const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); if(c.productName!=='MechaSim') throw new Error('Unexpected product name'); if(c.identifier!=='io.github.bayazidhabibsiddikee.mechasim') throw new Error('Unexpected Tauri identifier'); if(c.app?.windows?.[0]?.title!=='MechaSim - Simulation to Creation') throw new Error('Unexpected window title'); if(!c.app?.security?.csp || c.app.security.csp==='null') throw new Error('Desktop CSP must be explicitly configured'); if(c.app.security.csp.includes('default-src *')) throw new Error('Wildcard CSP is forbidden');"
+        run: node --input-type=module -e "import fs from 'node:fs'; const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); const p=JSON.parse(fs.readFileSync('package.json','utf8')); const m=JSON.parse(fs.readFileSync('metadata.json','utf8')); if(c.productName!=='MechaSim'||p.name!=='mechasim'||m.name!=='MechaSim') throw new Error('MechaSim identity mismatch'); if(c.identifier!=='io.github.bayazidhabibsiddikee.mechasim') throw new Error('Unexpected Tauri identifier'); if(c.app?.windows?.[0]?.title!=='MechaSim - Simulation to Creation') throw new Error('Unexpected window title'); if(!c.app?.security?.csp || c.app.security.csp==='null') throw new Error('Desktop CSP must be explicitly configured'); if(c.app.security.csp.includes('default-src *')) throw new Error('Wildcard CSP is forbidden');"
 
       - name: Build desktop bundle
         run: npx --yes @tauri-apps/cli@2.13.0 build --ci
