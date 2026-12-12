@@ -18,6 +18,19 @@ export interface PartsListBomDragPayload {
   bomRowKey: string;
 }
 
+export function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      '&': '&amp;',
+      '<': '&lt;',
+      '>': '&gt;',
+      '"': '&quot;',
+      "'": '&#39;',
+    };
+    return entities[character];
+  });
+}
+
 interface PartsListModalProps {
   open: boolean;
   onClose: () => void;
@@ -96,13 +109,15 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
 
   const handleExportPdf = () => {
     const generatedDate = new Date().toLocaleString();
-    const safeTitle = circuitName || 'Untitled Circuit';
+    const safeTitle = escapeHtml(circuitName || 'Untitled Circuit');
 
     const win = window.open('', '_blank');
     if (!win) {
       alert('Please allow popups to export the PDF report.');
       return;
     }
+    win.opener = null;
+    const escape = (value: unknown): string => escapeHtml(String(value ?? ''));
 
     win.document.write(`
       <!DOCTYPE html>
@@ -143,8 +158,8 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
             <div class="subtitle">Circuit: <strong>${safeTitle}</strong></div>
           </div>
           <div class="meta">
-            <div>Generated: ${generatedDate}</div>
-            <div>Total Components: ${bom.totalComponents}</div>
+            <div>Generated: ${escape(generatedDate)}</div>
+            <div>Total Components: ${escape(bom.totalComponents)}</div>
           </div>
         </div>
 
@@ -218,13 +233,13 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
               .map(
                 (r) => `
               <tr>
-                <td><strong>×${r.quantity}</strong></td>
-                <td>${r.componentName}</td>
-                <td style="text-transform: capitalize;">${r.domain}</td>
-                <td>${r.catalogNames.join(', ')}</td>
-                <td class="right">${formatUsd(r.unitCostUsd)}</td>
-                <td class="right"><strong>${formatUsd(r.subtotalUsd)}</strong></td>
-                <td><small>${r.compIds.join(', ')}</small></td>
+                <td><strong>×${escape(r.quantity)}</strong></td>
+                <td>${escape(r.componentName)}</td>
+                <td style="text-transform: capitalize;">${escape(r.domain)}</td>
+                <td>${escape(r.catalogNames.join(', '))}</td>
+                <td class="right">${escape(formatUsd(r.unitCostUsd))}</td>
+                <td class="right"><strong>${escape(formatUsd(r.subtotalUsd))}</strong></td>
+                <td><small>${escape(r.compIds.join(', '))}</small></td>
               </tr>
             `
               )
@@ -249,14 +264,14 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
               .map(
                 (item) => `
               <tr>
-                <td>${item.itemNumber}</td>
-                <td><strong>${item.name}</strong></td>
-                <td>${item.symbolName}</td>
-                <td style="text-transform: capitalize;">${item.domain}</td>
-                <td>${item.specSummary}</td>
+                <td>${escape(item.itemNumber)}</td>
+                <td><strong>${escape(item.name)}</strong></td>
+                <td>${escape(item.symbolName)}</td>
+                <td style="text-transform: capitalize;">${escape(item.domain)}</td>
+                <td>${escape(item.specSummary)}</td>
                 <td>
                   <span class="badge ${item.faultMode !== 'none' ? 'badge-fault' : 'badge-nominal'}">
-                    ${item.faultMode !== 'none' ? getFaultLabel(item.faultMode) : 'Nominal'}
+                    ${escape(item.faultMode !== 'none' ? getFaultLabel(item.faultMode) : 'Nominal')}
                   </span>
                 </td>
               </tr>

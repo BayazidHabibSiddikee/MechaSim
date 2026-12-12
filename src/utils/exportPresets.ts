@@ -1,5 +1,6 @@
 import { CircuitComponent } from '../types/circuit';
 import { buildPartsList } from './partsList';
+import { serializeBrowserStorageValue } from './browserStoragePolicy';
 
 export type ExportPrimaryFormatId =
   | 'kicad'
@@ -243,7 +244,10 @@ export function persistCustomExportPresets(presets: NamedExportPreset[]): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {
     const customOnly = presets.filter((p) => !p.builtIn);
-    window.localStorage.setItem(EXPORT_PRESETS_STORAGE_KEY, JSON.stringify(customOnly));
+    window.localStorage.setItem(
+      EXPORT_PRESETS_STORAGE_KEY,
+      serializeBrowserStorageValue(customOnly)
+    );
   } catch {
     // Ignore storage quota errors
   }

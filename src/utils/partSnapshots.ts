@@ -1,5 +1,6 @@
 import { SYMBOL_MAP, findPortOnComponent, routeOrthogonalWire } from '../symbols/catalog';
 import { CircuitComponent, CircuitConnection, Point } from '../types/circuit';
+import { serializeBrowserStorageValue } from './browserStoragePolicy';
 
 export const PART_SNAPSHOT_STORAGE_KEY = 'robosim.partSnapshots.v1';
 export const PART_SNAPSHOT_ID_PREFIX = 'snapshot:';
@@ -318,7 +319,10 @@ export function savePartSnapshotsToStorage(snapshots: PartSnapshotTemplate[]): v
     return;
   }
   try {
-    window.localStorage.setItem(PART_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshots));
+    window.localStorage.setItem(
+      PART_SNAPSHOT_STORAGE_KEY,
+      serializeBrowserStorageValue(snapshots)
+    );
   } catch {
     // Ignore quota / privacy mode errors cleanly
   }
