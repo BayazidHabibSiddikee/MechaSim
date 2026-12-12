@@ -10,6 +10,7 @@ candidates, not signed public installers.
 - Linux `.deb` and `.AppImage` output with non-empty files.
 - Windows `.msi` and NSIS `.exe` output with non-empty files.
 - macOS `.app` and `.dmg` output with non-empty files.
+- Linux `.deb` install and headless first-launch smoke test on the CI runner.
 - Branded product identity: `MechaSim - Simulation to Creation`.
 - Explicit restrictive CSP and a `core:default` capability policy.
 
