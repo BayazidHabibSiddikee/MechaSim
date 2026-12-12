@@ -1733,6 +1733,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     }
 
     if (activeTool === 'toggle') {
+      // Actuation is a single-pointer action. Prevent the browser's native
+      // double-click gesture from turning two clicks into a second toggle.
+      e.preventDefault();
       if (isActuatable(comp.type)) {
         onToggleActuation(comp.id);
       }
@@ -1841,8 +1844,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       onOpenInstrumentGraph
     ) {
       onOpenInstrumentGraph(comp.id);
-    } else if (isActuatable(comp.type)) {
-      onToggleActuation(comp.id);
     }
   };
 
