@@ -4564,10 +4564,10 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
         {!simRunning && INTERACTIVE_SWITCH_TYPES.has(component.type) && (
           <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
             {component.type === 'estop_nc'
-              ? 'Normally-closed latching emergency stop. Use the button above or double-click on the canvas to press or twist-reset.'
+              ? 'Normally-closed latching emergency stop. Use the button above or select Actuate (A) and click it once to press or twist-reset.'
               : component.type === 'switch_push_nc'
                 ? 'Normally-closed pushbutton contact. Opens the circuit while actuated.'
-                : 'Manual electrical contact. Click the toggle button above or double-click on the canvas to change state.'}
+                : 'Manual electrical contact. Use the toggle button above or select Actuate (A) and click it once to change state.'}
           </p>
         )}
 
