@@ -48,6 +48,10 @@ async function main() {
     const page = await context.newPage();
     await page.goto(url);
     await page.getByTestId('circuit-canvas').waitFor();
+    await page.getByRole('combobox', { name: 'Simulation mode' }).selectOption('electrical');
+    await page.getByRole('button', { name: 'File', exact: true }).click();
+    await page.getByRole('button', { name: 'New Circuit (.ct)' }).click();
+    await page.getByTestId('circuit-canvas').waitFor();
     await page.evaluate(() => {
       const panel = document.createElement('div');
       panel.id = 'mcp-demo-overlay';
