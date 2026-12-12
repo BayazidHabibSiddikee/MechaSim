@@ -73,7 +73,8 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     expect(html).toContain('Windows Ready');
     expect(html).toContain('Linux Ready');
     expect(html).toContain('Apple Ready (macOS &amp; iOS)');
-    expect(html).toContain('Can MechaSim Surpass NI Multisim?');
+    expect(html).toContain('MechaSim scope and interoperability');
+    expect(html).not.toContain('Can MechaSim Surpass NI Multisim?');
   });
 
   it('renders Support User section at the very bottom even when another Settings tab is selected', () => {

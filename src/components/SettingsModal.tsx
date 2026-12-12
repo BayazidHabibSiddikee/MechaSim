@@ -68,9 +68,9 @@ import { getHeatSensitivityGain, resolveHeatMapConfig } from '../utils/heatMap';
 export type SettingsModalTab = 'ui' | 'files' | 'autosave' | 'panels' | 'support';
 
 export const AUTHOR_GITHUB_PROFILE_URL = 'https://github.com/BayazidHabibSiddikee';
-export const AUTHOR_GITHUB_REPO_URL = 'https://github.com/BayazidHabibSiddikee/Fluidsim-Linux';
+export const AUTHOR_GITHUB_REPO_URL = 'https://github.com/BayazidHabibSiddikee/MechaSim';
 export const AUTHOR_GITHUB_ISSUES_URL =
-  'https://github.com/BayazidHabibSiddikee/Fluidsim-Linux/issues';
+  'https://github.com/BayazidHabibSiddikee/MechaSim/issues';
 export const AUTHOR_EMAIL = '2208053.mte.ruet@gmail.com';
 export const AUTHOR_SOLANA_USDT_ADDRESS = 'jHRpszxs95FefFNc8VUkhMM7ztecRMMZdwQ5DW7PKdo';
 export const AUTHOR_REDOTPAY_URL = 'https://p.redotpay.com/m/UhDlffwtmO';
@@ -1632,7 +1632,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <p className="text-[11px] text-[var(--fs-text-3)] mt-0.5 leading-relaxed">
                       If you encounter any bug, solver mismatch, UI glitch, or missing component, please contact me at{' '}
                       <span className="font-mono text-[var(--fs-text-1)]">{AUTHOR_EMAIL}</span> or open a GitHub issue at{' '}
-                      <span className="font-mono text-[var(--fs-text-1)]">BayazidHabibSiddikee/Fluidsim-Linux</span>.
+                      <span className="font-mono text-[var(--fs-text-1)]">BayazidHabibSiddikee/MechaSim</span>.
                     </p>
                   </div>
                 </div>
@@ -1738,21 +1738,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </div>
 
-            {/* Can MechaSim Surpass NI Multisim? Comparison Summary */}
+            {/* MechaSim scope and interoperability summary */}
             <div
               data-testid="support-multisim-comparison-card"
               className="p-3.5 rounded-lg bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-2"
             >
               <div className="flex items-center gap-2 font-semibold text-[var(--fs-text-1)]">
                 <Sparkles className="w-4 h-4 text-[var(--fs-accent-text)] shrink-0" />
-                <span>Can MechaSim Surpass NI Multisim?</span>
+                <span>MechaSim scope and interoperability</span>
               </div>
-              <p className="text-[11px] text-[var(--fs-text-2)] leading-relaxed">
-                <strong>Where MechaSim already surpasses NI Multisim:</strong> Multisim is restricted to electronic circuits on Windows, whereas MechaSim unifies <strong>4 coupled engineering domains in real time</strong> — ISO 1219 Hydraulics &amp; Pneumatics, Electronics &amp; Digital Logic, an interactive 3D Digital Twin with live thermal/stress heat-maps, IEC 61131-3 PLC Ladder, and live C++ Arduino/ESP32 MCU execution driving LCD/OLED screens and physical USB hardware via Web Serial across Windows, Linux, and Apple.
-              </p>
-              <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
-                <strong>Analog/RF SPICE, Monte Carlo &amp; Ultiboard PCB Now Included:</strong> MechaSim now also includes pure transistor-level analog/RF SPICE parameter sweeps (Bode magnitude/phase, S11/S21, VSWR, Ebers-Moll/Shichman-Hodges IV curve tracer &amp; SPICE3f5 <code className="font-mono">.cir</code> netlists), Monte Carlo statistical tolerance &amp; Cpk yield analysis, and Ultiboard 2-layer PCB auto-routing with RS-274X Gerber (<code className="font-mono">.GTL</code>/<code className="font-mono">.GBL</code>/<code className="font-mono">.DRL</code>) export.
-              </p>
+                <p className="text-[11px] text-[var(--fs-text-2)] leading-relaxed">
+                  MechaSim brings supported hydraulic, pneumatic, electrical, PLC, MCU, PCB, SPICE, FFT, and 3D workflows into one workspace. Each workflow is labeled by its supported solver and export format.
+                </p>
+                <p className="text-[11px] text-[var(--fs-text-3)] leading-relaxed">
+                  Projects can be exchanged through documented JSON, CT, PRJ, KiCad, Gerber, Excellon, and SPICE formats where the corresponding importer or exporter is enabled.
+                </p>
             </div>
           </div>
         </div>
