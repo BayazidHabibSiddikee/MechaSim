@@ -84,6 +84,28 @@ jobs:
       - name: Build desktop bundle
         run: npx --yes @tauri-apps/cli@2.13.0 build --ci
 
+      - name: Verify Linux installer formats
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=(src-tauri/target/release/bundle/deb/*.deb)
+          appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          test -s "${deb[0]}"
+          test -s "${appimage[0]}"
+          file "${deb[0]}" "${appimage[0]}"
+
+      - name: Verify Windows installer formats
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter *.msi)
+          $nsis = @(Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter *.exe)
+          if ($msi.Count -eq 0 -or $msi[0].Length -eq 0) { throw "No Windows MSI installer was produced" }
+          if ($nsis.Count -eq 0 -or $nsis[0].Length -eq 0) { throw "No Windows NSIS installer was produced" }
+          $msi | Select-Object FullName,Length
+          $nsis | Select-Object FullName,Length
+
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@v4
         with:
