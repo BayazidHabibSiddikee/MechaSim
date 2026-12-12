@@ -1605,7 +1605,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       renderer.compile(scene, camera);
     }
 
-    // Raycasting for 3D selection (circuit components + imported CAD), direct bench-plane drag & double-click actuation
+    // Raycasting for 3D selection (circuit components + imported CAD), direct bench-plane drag and single-click actuation
     const raycaster = new THREE.Raycaster();
     raycaster.params.Line.threshold = 0.04;
     const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
