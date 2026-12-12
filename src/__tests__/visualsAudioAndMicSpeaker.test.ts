@@ -654,7 +654,7 @@ void loop() {
     expect(runningHtml).toContain('sensor-beacon-pulse');
     expect(runningHtml).toContain('wire-intensity-pulse');
     expect(runningHtml).toContain('wire-flow-chevron');
-    expect(runningHtml).toContain('wire-electron-dot-w_led');
+    expect(runningHtml).toContain('wire-current-dot-w_led');
     expect(runningHtml).toContain('data-current-direction="reverse"');
     expect(runningHtml).toContain('fill="#FDE047"'); // lit lamp
     expect(runningHtml).toContain('data-energized="true"');
@@ -669,7 +669,7 @@ void loop() {
     expect(stoppedHtml).not.toContain('TARGET ·');
     expect(stoppedHtml).not.toContain('wire-intensity-pulse');
     expect(stoppedHtml).not.toContain('wire-flow-chevron');
-    expect(stoppedHtml).not.toContain('wire-electron-dot-');
+    expect(stoppedHtml).not.toContain('wire-current-dot-');
     expect(stoppedHtml).not.toContain('fill="#FDE047"'); // lamp off
     expect(stoppedHtml).not.toContain('LIVE MIC'); // mic live indicator off
     expect(stoppedHtml).not.toContain('fill="#34D399"'); // live mic bars / sensor beacon off

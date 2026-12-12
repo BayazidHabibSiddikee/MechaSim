@@ -290,7 +290,7 @@ describe('Simulation Running Explanation Suppression', () => {
     expect(runningHtml).not.toContain('Drag onto canvas to place');
   }, 15000);
 
-  it('renders one moving electron dot per active electrical wire while simulation is running', () => {
+  it('renders one moving conventional-current dot per active electrical wire while simulation is running', () => {
     const preset = CIRCUIT_PRESETS.find((item) => item.id === 'ac_rectifier_scope_lab');
     expect(preset).toBeTruthy();
     const svgRef = React.createRef<SVGSVGElement>();
@@ -346,7 +346,7 @@ describe('Simulation Running Explanation Suppression', () => {
     const electricalConnections = preset!.data.connections;
     expect(electricalConnections.length).toBeGreaterThan(0);
     for (const connection of electricalConnections) {
-      expect(html).toContain(`data-testid="wire-electron-dot-${connection.id}"`);
+      expect(html).toContain(`data-testid="wire-current-dot-${connection.id}"`);
     }
     expect(html).toContain('<animateMotion');
     expect(html).toContain('keyPoints="0;1"');

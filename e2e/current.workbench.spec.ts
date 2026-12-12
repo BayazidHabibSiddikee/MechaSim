@@ -33,11 +33,11 @@ test('a grounded series loop shows the same current on every wire', async ({ pag
 
   for (const id of ['positive', 'load_return', 'source_return']) {
     await expect(page.getByTestId(`wire-current-flow-badge-${id}`).locator('text')).toHaveText('0.50 A');
-    await expect(page.getByTestId(`wire-electron-dot-${id}`)).toBeVisible();
+    await expect(page.getByTestId(`wire-current-dot-${id}`)).toBeVisible();
   }
 
-  const returnDot = page.getByTestId('wire-electron-dot-source_return');
-  await expect(page.getByTestId('wire-electron-dot-positive')).toHaveAttribute('data-current-direction', 'forward');
+  const returnDot = page.getByTestId('wire-current-dot-source_return');
+  await expect(page.getByTestId('wire-current-dot-positive')).toHaveAttribute('data-current-direction', 'forward');
   await expect(returnDot).toHaveAttribute('data-current-direction', 'reverse');
   const travel = await returnDot.evaluate(element => {
     const dot = element as SVGGraphicsElement;
@@ -55,5 +55,5 @@ test('a grounded series loop shows the same current on every wire', async ({ pag
   expect(travel.firstX - travel.lastX).toBeGreaterThan(20);
 
   await page.getByRole('button', { name: /^Pause$/ }).click();
-  await expect(page.locator('[data-testid^="wire-electron-dot-"]')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="wire-current-dot-"]')).toHaveCount(0);
 });

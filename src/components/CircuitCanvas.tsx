@@ -2970,7 +2970,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 )}
                 {simRunning && visual.shouldAnimateFlow && isElectricalFlow && currentDirection && (
                   <g
-                    data-testid={`wire-electron-dot-${conn.id}`}
+                    data-testid={`wire-current-dot-${conn.id}`}
                     data-current-direction={currentDirection === 1 ? 'forward' : 'reverse'}
                     pointerEvents="none"
                   >
