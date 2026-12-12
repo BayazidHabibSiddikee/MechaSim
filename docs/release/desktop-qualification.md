@@ -11,20 +11,20 @@ against the final artifact hashes.
 
 | Field | Value |
 | --- | --- |
-| Git commit and version | `2efaa5af7bb3acd04b9033cb0e01ad2e33bd34e3`, application `1.0.0` |
-| Desktop validation | [Run 49038192411](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49038192411) — all six Rust and package jobs passed on Ubuntu, Windows, and macOS. Linux `.deb` install/launch/uninstall and AppImage launch passed; Windows MSI install/launch/uninstall passed; macOS app/DMG verification passed. |
-| Main CI | [Run 49038192476](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49038192476) — Node 22/24, Vitest, production builds, dependency audit, Chromium workbench tests, and pinned ngspice validation passed. |
-| Windows bundle | 9,167,786 bytes; GitHub artifact archive SHA-256 `59d46eefc796b0b68081f4779b00977f857cf1f25b3fd40ac3f494ea050f093e`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16643759474/zip). |
-| Linux bundle | 281,862,987 bytes; GitHub artifact archive SHA-256 `d6cc1f5452851a80dffba3aee97fe9b950b2eb92589c2abd6840e20cd3db8e41`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16644351499/zip). |
-| macOS bundle | 19,652,117 bytes; GitHub artifact archive SHA-256 `4fe09aca7cd885e79dd11fbf838c896314978d9339e92f9af6c7d20ac275992d`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16643802294/zip). |
+| Git commit and version | `3465940278115fbbd10b3d62592ce19a8ec0374a`, application `1.0.0` |
+| Desktop validation | [Run 49039452131](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49039452131) — all six Rust and package jobs passed on Ubuntu, Windows, and macOS. Linux `.deb` install/launch/uninstall and AppImage launch passed; Windows MSI install/launch/uninstall passed; macOS app/DMG verification passed. |
+| Main CI | [Run 49039452117](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49039452117) — Node 22/24, Vitest, production builds, dependency audit, Chromium workbench tests, and pinned ngspice validation passed. |
+| Windows bundle | 9,167,820 bytes; GitHub artifact archive SHA-256 `443533964824512f38451000b42a68095811b13a56bfa4de11635212bfe1322e`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16643999853/zip). |
+| Linux bundle | 281,863,109 bytes; GitHub artifact archive SHA-256 `0d55ae6632294c91945aa7f33a2140c7a8424ecf0fb4157697d9934366a6bba5`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16644946010/zip). |
+| macOS bundle | 19,652,101 bytes; GitHub artifact archive SHA-256 `35456f633ecb1a3a09f22c38963db1f2101a47910c1f818003b8fe47079076d9`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16644344615/zip). |
 | Installer-file hashes | Each OS workflow generated and validated `SHA256SUMS.txt` before artifact upload. These per-installer hashes must be checked after downloading/extracting the artifacts; archive digests above are not installer hashes. |
 | Signing identity and verification evidence | Not configured; no organization signing secrets are present. This candidate is unsigned and must not be distributed as a final public release. |
 | Clean-machine OS, architecture, snapshot ID; tester and date | Not run. CI runner smoke checks do not qualify clean-machine installation, manual upgrade, or project/settings preservation. |
 
 The workflow artifacts are temporary CI evidence, not public release files. They
 expire March 12, 2027. The desktop workflow's 90-minute job limit and verbose
-build output also prevented another indefinite no-output build; this run
-completed within the limit.
+build output prevent indefinite no-output builds; this run completed within
+the limit.
 
 | Field | Value |
 | --- | --- |
@@ -41,7 +41,7 @@ completed within the limit.
 
 The current candidate's workflow and artifact digests are recorded above. The
 older candidate records below are retained as historical evidence; their
-hashes do not describe the current `2efaa5a` artifacts.
+hashes do not describe the current `3465940` artifacts.
 
 ## Combined release-candidate verification
 
