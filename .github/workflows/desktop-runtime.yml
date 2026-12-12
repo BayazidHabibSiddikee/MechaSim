@@ -11,6 +11,7 @@ jobs:
   rust-check:
     name: Tauri Rust check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +47,7 @@ jobs:
     name: Build desktop bundle (${{ matrix.os }})
     needs: rust-check
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -87,7 +89,10 @@ jobs:
         run: node --input-type=module -e "import fs from 'node:fs'; const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); const p=JSON.parse(fs.readFileSync('package.json','utf8')); const m=JSON.parse(fs.readFileSync('metadata.json','utf8')); if(c.productName!=='MechaSim'||p.name!=='mechasim'||m.name!=='MechaSim') throw new Error('MechaSim identity mismatch'); if(c.version!==p.version) throw new Error('Tauri and npm versions differ'); if(c.identifier!=='io.github.bayazidhabibsiddikee.mechasim') throw new Error('Unexpected Tauri identifier'); if(c.app?.windows?.[0]?.title!=='MechaSim - Simulation to Creation') throw new Error('Unexpected window title'); if(!c.app?.security?.csp || c.app.security.csp==='null') throw new Error('Desktop CSP must be explicitly configured'); if(c.app.security.csp.includes('default-src *')) throw new Error('Wildcard CSP is forbidden');"
 
       - name: Build desktop bundle
-        run: npx --yes @tauri-apps/cli@2.13.0 build --ci
+        env:
+          CARGO_TERM_COLOR: always
+          RUST_BACKTRACE: "1"
+        run: npx --yes @tauri-apps/cli@2.13.0 build --ci --verbose
 
       - name: Verify Linux installer formats
         if: runner.os == 'Linux'
