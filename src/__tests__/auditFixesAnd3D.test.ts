@@ -423,6 +423,9 @@ describe('Audit Fixes — Per-Network & Per-Branch Electrical Current Isolation'
     for (const id of ['positive', 'load_return', 'source_return']) {
       expect(snap.connectionStates[id].currentA, id).toBeCloseTo(0.5, 2);
     }
+    expect(snap.connectionStates.positive.currentDirection).toBe(1);
+    expect(snap.connectionStates.load_return.currentDirection).toBe(1);
+    expect(snap.connectionStates.source_return.currentDirection).toBe(-1);
   });
 
   it('uses a ground marker as the return when the source has no return terminal', () => {
