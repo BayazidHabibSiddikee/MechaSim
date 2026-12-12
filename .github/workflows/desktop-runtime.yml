@@ -154,7 +154,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get purge -y mechasim
+          deb=(src-tauri/target/release/bundle/deb/*.deb)
+          package_name=$(dpkg-deb -f "${deb[0]}" Package)
+          test -n "$package_name"
+          sudo apt-get purge -y "$package_name"
           if command -v mechasim; then
             echo 'MechaSim executable remains on PATH after package removal'
             exit 1
