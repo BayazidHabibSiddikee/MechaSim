@@ -388,7 +388,7 @@ export function useSimulationLifecycle({
         timeSec: snap.time,
       });
       setSimRunning(true);
-      onStatus('Simulation running — select Actuate (A), then click a valve or switch once');
+      onStatus('Simulation running — choose Actuate (A), then click a valve or switch once');
     }
   }, [onStatus, recordTelemetrySample, pushScopeSnapshot, notifyScopeSubscribers, mcuParallel]);
 
