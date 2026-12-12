@@ -1,14 +1,15 @@
 # MechaSim desktop release checklist
 
 The desktop validation workflow proves that the Tauri application compiles and produces
-the expected Linux and Windows installer formats. Those CI artifacts are release
+the expected Linux, Windows, and macOS installer formats. Those CI artifacts are release
 candidates, not signed public installers.
 
 ## Verified in CI
 
-- Tauri Rust checks on Ubuntu and Windows.
+- Tauri Rust checks on Ubuntu, Windows, and macOS.
 - Linux `.deb` and `.AppImage` output with non-empty files.
 - Windows `.msi` and NSIS `.exe` output with non-empty files.
+- macOS `.app` and `.dmg` output with non-empty files.
 - Branded product identity: `MechaSim - Simulation to Creation`.
 - Explicit restrictive CSP and a `core:default` capability policy.
 
@@ -19,14 +20,16 @@ candidates, not signed public installers.
 2. Sign Linux packages according to the chosen distribution channel (for example,
    repository signing for `.deb` or a trusted release-signature workflow for
    AppImage) and verify installation on a clean Linux machine.
-3. Record SHA-256 checksums for every published installer.
-4. On clean Windows and Linux machines, test installation and first launch.
-5. Manually install a newer signed version over an existing installation on each
+3. Sign and notarize the macOS application and disk image with the organization's
+   Apple Developer identity, then verify Gatekeeper acceptance on a clean Mac.
+4. Record SHA-256 checksums for every published installer.
+5. On clean Windows, Linux, and macOS machines, test installation and first launch.
+6. Manually install a newer signed version over an existing installation on each
    platform and verify that projects, settings, and expected configuration data
    are preserved. This is a manual upgrade test, not an in-app updater test.
-6. Uninstall on each platform and verify expected application cleanup without
+7. Uninstall on each platform and verify expected application cleanup without
    deleting user data that the product promises to preserve.
-7. Automatic updates are explicitly deferred from the v1 desktop release. Do not
+8. Automatic updates are explicitly deferred from the v1 desktop release. Do not
    add updater metadata or publish updater artifacts until a separately reviewed
    updater-signing workflow exists.
 

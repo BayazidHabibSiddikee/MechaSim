@@ -2,7 +2,8 @@
 
 The desktop target is a Tauri 2 application. The Rust crate in `src-tauri/`
 loads the existing Vite build through `tauri.conf.json` and is the entry point
-for Linux (`.deb`/AppImage) and Windows installer packaging.
+for Linux (`.deb`/AppImage), Windows (`.msi`/NSIS), and macOS (`.app`/`.dmg`)
+packaging.
 
 Local packaging requires a Rust toolchain and the platform's WebView/build
 dependencies. CI should run `cargo check --manifest-path src-tauri/Cargo.toml`

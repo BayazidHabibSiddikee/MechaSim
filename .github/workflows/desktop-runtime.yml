@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - name: Checkout repository
@@ -48,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - name: Checkout repository
@@ -113,6 +113,20 @@ jobs:
           $files = @($msi[0], $nsis[0])
           Get-FileHash -Algorithm SHA256 $files | ForEach-Object { "$($_.Hash)  $($_.Path)" } | Set-Content -Encoding ascii "src-tauri/target/release/bundle/SHA256SUMS.txt"
           if (!(Test-Path "src-tauri/target/release/bundle/SHA256SUMS.txt") -or (Get-Item "src-tauri/target/release/bundle/SHA256SUMS.txt").Length -eq 0) { throw "Checksum manifest was not produced" }
+
+      - name: Verify macOS application and disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apps=(src-tauri/target/release/bundle/macos/*.app)
+          dmgs=(src-tauri/target/release/bundle/dmg/*.dmg)
+          test -d "${apps[0]}"
+          test -s "${apps[0]}/Contents/MacOS/mechasim"
+          test -s "${dmgs[0]}"
+          file "${apps[0]}/Contents/MacOS/mechasim" "${dmgs[0]}"
+          shasum -a 256 "${dmgs[0]}" > src-tauri/target/release/bundle/SHA256SUMS.txt
+          test -s src-tauri/target/release/bundle/SHA256SUMS.txt
 
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@v4
