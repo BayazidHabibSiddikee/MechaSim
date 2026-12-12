@@ -20,3 +20,13 @@ For a demonstration, start an electrical draft, place `dc_supply`, `lamp`, and
 `ground` components, connect `+ → A`, `K → G`, and `- → G`, then export and open
 the `.ct` file. Validate the visible schematic and simulation before describing
 the result as a working engineering circuit.
+
+## Reproducible demo recording
+
+Run `npx tsx scripts/record-mcp-demo.ts /absolute/path/to/demo.mp4` after
+installing dependencies and Playwright Chromium. The script makes real MCP
+stdio calls, imports the exported circuit into the Chromium workbench, starts
+the visual simulation, and produces a 1600×900 MP4 with FFmpeg. Its floating
+tool-call panel is explicitly marked as a demo overlay; it is not part of the
+MechaSim interface. This is browser workbench footage, not a recording of a
+signed desktop installer or a claim of independent circuit accuracy.

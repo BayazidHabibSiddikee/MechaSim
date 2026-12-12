@@ -1,0 +1,112 @@
+/** Records real MCP tool calls and a Chromium workbench import for a factual demo. */
+import { spawn, execFile } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { join, resolve, dirname } from 'node:path';
+import { promisify } from 'node:util';
+import { chromium } from '@playwright/test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+const run = promisify(execFile);
+const output = resolve(process.argv[2] ?? '../mechasim-mcp-demo.mp4');
+const temporaryDirectory = resolve(process.cwd(), 'test-results/mcp-demo-recording');
+const url = 'http://127.0.0.1:4180';
+
+async function waitForServer() {
+  const deadline = Date.now() + 45_000;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+    } catch { /* Vite is still starting. */ }
+    await new Promise(r => setTimeout(r, 250));
+  }
+  throw new Error('The Vite preview did not start on port 4180');
+}
+
+async function main() {
+  await mkdir(temporaryDirectory, { recursive: true });
+  await mkdir(dirname(output), { recursive: true });
+  const vite = spawn('node_modules/.bin/vite', ['--host', '127.0.0.1', '--port', '4180', '--strictPort'], {
+    cwd: process.cwd(), stdio: 'ignore',
+  });
+  const client = new Client({ name: 'mechasim-demo-recorder', version: '1.0.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ['--import', 'tsx', 'src/mcp/server.ts'],
+    cwd: process.cwd(),
+    stderr: 'pipe',
+  });
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+  try {
+    await waitForServer();
+    browser = await chromium.launch({ headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl'] });
+    const context = await browser.newContext({
+      viewport: { width: 1600, height: 900 },
+      recordVideo: { dir: temporaryDirectory, size: { width: 1600, height: 900 } },
+    });
+    const page = await context.newPage();
+    await page.goto(url);
+    await page.getByTestId('circuit-canvas').waitFor();
+    await page.evaluate(() => {
+      const panel = document.createElement('div');
+      panel.id = 'mcp-demo-overlay';
+      panel.setAttribute('aria-label', 'Demo overlay showing real MCP tool calls');
+      panel.style.cssText = 'position:fixed;z-index:2147483647;right:24px;top:65px;width:390px;padding:22px;border:1px solid #55c4dd;border-radius:12px;background:rgba(9,18,34,.96);color:#eaf8ff;font:19px/1.4 system-ui;box-shadow:0 18px 60px #0009;pointer-events:none';
+      panel.innerHTML = '<div style="color:#6ee7ff;font-size:14px;letter-spacing:.1em">DEMO OVERLAY · ACTUAL MCP CALLS</div><div id="mcp-demo-step" style="margin-top:14px;font-weight:700">AI-assisted circuit creation</div><div id="mcp-demo-detail" style="margin-top:10px;color:#b8cad9;font-size:16px">MechaSim workbench</div>';
+      document.body.append(panel);
+    });
+    const caption = async (step: string, detail: string, holdMs = 650) => {
+      await page.evaluate(({ step, detail }) => {
+        const title = document.getElementById('mcp-demo-step');
+        const sub = document.getElementById('mcp-demo-detail');
+        if (title) title.textContent = step;
+        if (sub) sub.textContent = detail;
+      }, { step, detail });
+      await page.waitForTimeout(holdMs);
+    };
+    const call = async (name: string, args: Record<string, unknown>, detail: string) => {
+      const result = await client.callTool({ name, arguments: args });
+      if (result.isError) throw new Error(`${name} failed: ${JSON.stringify(result.content)}`);
+      await caption(name, detail);
+      return result;
+    };
+
+    await client.connect(transport);
+    await caption('MCP connected', 'Building a 24 V lamp circuit', 900);
+    await call('start_circuit', { name: 'AI Lamp Demo', mode: 'electrical' }, 'New electrical schematic');
+    await call('add_component', { type: 'dc_supply', id: 'source', x: 80, y: 160, properties: { voltage: 24 } }, '24 V DC supply');
+    await call('add_component', { type: 'lamp', id: 'lamp', x: 280, y: 160 }, 'Lamp');
+    await call('add_component', { type: 'ground', id: 'ground', x: 480, y: 160 }, 'Ground');
+    await call('connect_components', { fromComponent: 'source', fromPort: '+', toComponent: 'lamp', toPort: 'A' }, 'Supply + → lamp A');
+    await call('connect_components', { fromComponent: 'lamp', fromPort: 'K', toComponent: 'ground', toPort: 'G' }, 'Lamp K → ground');
+    await call('connect_components', { fromComponent: 'source', fromPort: '-', toComponent: 'ground', toPort: 'G' }, 'Supply − → ground');
+    const exported = await call('export_circuit', {}, 'Validated .ct file');
+    const text = exported.content.find(item => item.type === 'text');
+    if (text?.type !== 'text') throw new Error('MCP returned no circuit file');
+    const file = JSON.parse(text.text) as { fileName: string; contents: string };
+    await page.locator('input[type="file"][multiple]').first().setInputFiles({
+      name: file.fileName, mimeType: 'application/json', buffer: Buffer.from(file.contents),
+    });
+    await page.getByTestId('canvas-port-source-+').waitFor();
+    await page.getByTestId('canvas-port-lamp-A').waitFor();
+    await caption('Imported into MechaSim', '3 components · 3 wires · editable schematic', 1500);
+    await page.evaluate(() => document.getElementById('mcp-demo-overlay')?.remove());
+    await page.getByRole('button', { name: /^Run$/ }).click();
+    await page.waitForTimeout(3500);
+    const video = page.video();
+    await context.close();
+    if (!video) throw new Error('Playwright video recording was not created');
+    const webm = join(temporaryDirectory, 'mcp-demo.webm');
+    await video.saveAs(webm);
+    // Playwright records page initialization before Vite paints the first app frame.
+    await run('ffmpeg', ['-y', '-ss', '4', '-i', webm, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'medium', '-movflags', '+faststart', output]);
+    console.log(output);
+  } finally {
+    await client.close();
+    await browser?.close();
+    vite.kill('SIGTERM');
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
