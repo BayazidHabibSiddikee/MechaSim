@@ -112,7 +112,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
           'Press V (Select) to drag components, box-select groups, or edit wire connections.',
           'Press R to rotate the selected component in 90-degree increments around its center.',
           'Use Ctrl+D to duplicate a component with its tuned parameters, or Del/Backspace to remove it.',
-          'Double-click any directional valve, push button, or breaker in Select mode—or single-click in Actuate mode (A)—to toggle its state live.',
+          'Choose Actuate mode (A), then click any directional valve, push button, or breaker once to toggle its state live.',
         ],
       },
       {
