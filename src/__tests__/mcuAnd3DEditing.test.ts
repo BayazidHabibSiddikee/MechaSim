@@ -34,6 +34,7 @@ import { TwinMaterialLibrary } from '../components/digitalTwin/materials';
 import {
   computeAssemblyStructureKey,
   computeCadStructureKey,
+  resolveDigitalTwinClickAction,
 } from '../components/digitalTwin/DigitalTwinView';
 import { ImportedCadModel } from '../core/cad/types';
 import { MCU_TYPES, SYMBOL_MAP } from '../symbols/catalog';
@@ -75,6 +76,26 @@ function makeConn(
     points: [],
   };
 }
+
+describe('single-click actuation', () => {
+  it('actuates a mechanical control in 3D select mode', () => {
+    const button = makeComp('push-1', 'switch_push');
+    expect(resolveDigitalTwinClickAction({
+      activeTool: 'select',
+      picked: { compId: button.id, cadId: null },
+      components: [button],
+    })).toEqual({ actuateCompId: button.id, selectCompId: button.id, selectCadId: null });
+  });
+
+  it('does not actuate ordinary components in select mode', () => {
+    const motor = makeComp('motor-1', 'motor');
+    expect(resolveDigitalTwinClickAction({
+      activeTool: 'select',
+      picked: { compId: motor.id, cadId: null },
+      components: [motor],
+    }).actuateCompId).toBeNull();
+  });
+});
 
 describe('Microcontroller Engine (ESP32, STM32, Arduino)', () => {
   it('supports Direct Follow, SR Latch, Toggle, On-Delay Timer, Blink, and Custom Pin Rules', () => {

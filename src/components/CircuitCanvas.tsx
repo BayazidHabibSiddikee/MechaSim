@@ -3269,6 +3269,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 <g
                   transform={`rotate(${rot}, ${cx}, ${cy}) translate(${comp.x}, ${comp.y})`}
                   onPointerDown={(e) => handleComponentPointerDown(e, comp)}
+                  onClick={(e) => {
+                    if (activeTool !== 'select') return;
+                    if (isActuatable(comp.type)) {
+                      e.stopPropagation();
+                      onToggleActuation(comp.id);
+                    }
+                  }}
                   onDoubleClick={(e) => handleComponentDoubleClick(e, comp)}
                   className={
                     activeTool === 'delete'
