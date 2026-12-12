@@ -18,6 +18,17 @@ against the final artifact hashes.
 | Test machine OS, architecture and clean snapshot ID | |
 | Tester and date | |
 
+## CI artifact evidence
+
+The checksum-corrected packaging workflow passed all six Rust and bundle jobs
+at commit `9241a8e` in run [49020315641](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49020315641).
+The workflow creates and checks artifact-relative manifests on Linux, Windows,
+and macOS before upload. A downloaded Windows bundle from run
+[49020103599](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49020103599)
+was independently checked after extraction: both the MSI and NSIS entries in
+`SHA256SUMS.txt` returned `OK`. This is CI artifact evidence only; it does not
+fill the signed-artifact or clean-machine fields above.
+
 ## Clean-machine procedure
 
 Run each platform test from a fresh OS snapshot with no previous MechaSim
