@@ -20,6 +20,20 @@ against the final artifact hashes.
 
 ## CI artifact evidence
 
+## Combined release-candidate verification
+
+The combined candidate at commit `2d2981a926fe211f49edbf08339aa2af1330652f`
+passed both required workflows. [CI — Lint, Test & Build
+49034623918](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49034623918)
+passed Node 22/24 type checking, Vitest, production builds, dependency audit,
+Chromium workbench tests, and pinned ngspice validation. [Desktop Runtime
+Validation 49034623912](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49034623912)
+passed Tauri checks on Ubuntu, Windows, and macOS; Linux package install,
+launch, AppImage launch, and uninstall; Windows MSI install, launch, and
+uninstall; and macOS application/DMG verification. The workflow's uploaded
+artifact manifests are the authoritative hashes for this candidate. Signing
+and clean-machine fields below remain intentionally unfilled.
+
 The checksum-corrected packaging workflow passed all six Rust and bundle jobs
 at commit `9241a8e` in run [49020315641](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49020315641).
 The workflow creates and checks artifact-relative manifests on Linux, Windows,
