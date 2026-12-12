@@ -133,6 +133,22 @@ jobs:
             exit 1
           fi
 
+      - name: Launch Linux AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          chmod +x "${appimage[0]}"
+          set +e
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 40s xvfb-run -a "${appimage[0]}"
+          launch_status=$?
+          set -e
+          if [ "$launch_status" -ne 124 ]; then
+            echo "AppImage did not remain running after first launch (exit $launch_status)"
+            exit 1
+          fi
+
       - name: Install, launch, and uninstall Windows MSI
         if: runner.os == 'Windows'
         shell: pwsh
