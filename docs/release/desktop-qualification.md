@@ -9,12 +9,12 @@ against the final artifact hashes.
 
 | Field | Value |
 | --- | --- |
-| Git commit and version | |
-| Windows MSI/NSIS SHA-256 | |
-| Linux DEB/AppImage SHA-256 | |
-| macOS DMG SHA-256, if shipped | |
-| CI workflow run and conclusion | |
-| Signing identity and verification evidence | |
+| Git commit and version | `5fa8f3a74ced1e11e66d96b2b9cdde667edcfef6`, application `1.0.0` |
+| Windows MSI/NSIS SHA-256 | CI-generated `SHA256SUMS.txt` in desktop run `49024588340`; external artifact download not completed in this environment |
+| Linux DEB/AppImage SHA-256 | CI-generated `SHA256SUMS.txt` in desktop run `49024588340`; external artifact download not completed in this environment |
+| macOS DMG SHA-256, if shipped | CI-generated `SHA256SUMS.txt` in desktop run `49024588340`; external artifact download not completed in this environment |
+| CI workflow run and conclusion | [Desktop Runtime Validation 49024588340](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49024588340) — success; Linux 281,868,686 bytes, Windows 9,168,860 bytes, macOS 19,654,536 bytes |
+| Signing identity and verification evidence | Not configured; no signing secrets are present. Release signing remains an external gate. |
 | Test machine OS, architecture and clean snapshot ID | |
 | Tester and date | |
 
