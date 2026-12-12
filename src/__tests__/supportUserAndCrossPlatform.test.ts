@@ -117,7 +117,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
   it('renders custom RoboSimLogoIcon SVG with mechatronic gear, PCB traces, actuator & waveform and PWAInstallButton cleanly', () => {
     const svgHtml = renderToStaticMarkup(React.createElement(RoboSimLogoIcon, { size: 32 }));
     expect(svgHtml).toContain('data-testid="robosim-app-icon"');
-    expect(svgHtml).toContain('RoboSim Application Icon');
+    expect(svgHtml).toContain('MechaSim Application Icon');
     expect(svgHtml).toContain('viewBox="0 0 512 512"');
     expect(svgHtml).toContain('rx="112"');
 

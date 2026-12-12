@@ -187,10 +187,10 @@ describe('PLC Program, Tag Cross-Reference & Variable Memory PDF/CSV Report Expo
     expect(compactCsv).not.toContain('I0.7,I,FALSE,0,AUTO');
 
     expect(buildPlcReportFilename('Press, Line "1"', 'csv')).toBe(
-      'fluidsim-plc-report-press-line-1.csv'
+      'mechasim-plc-report-press-line-1.csv'
     );
     expect(buildPlcReportFilename('Press, Line "1"', 'pdf')).toBe(
-      'fluidsim-plc-report-press-line-1.pdf'
+      'mechasim-plc-report-press-line-1.pdf'
     );
   });
 
