@@ -3858,6 +3858,7 @@ export function solveElectricalAndDigital(
   // Count active non-shorted supplies per driven net & return sinks per negative/ground net
   const activeSuppliesPerPosNet = new Map<string, string[]>();
   const returnSinksPerNet = new Map<string, string[]>();
+  const groundReferenceKeys = new Set<string>();
 
   for (const c of elecComps) {
     if (c.type === 'dc_supply' || c.type === 'battery') {
@@ -3967,6 +3968,7 @@ export function solveElectricalAndDigital(
       const gRoot = finalUf.find(gKey);
       if (!returnSinksPerNet.has(gRoot)) returnSinksPerNet.set(gRoot, []);
       returnSinksPerNet.get(gRoot)!.push(gKey);
+      groundReferenceKeys.add(gKey);
     }
   }
 
@@ -4053,14 +4055,20 @@ export function solveElectricalAndDigital(
 
   for (const [negRoot, sinkKeys] of returnSinksPerNet.entries()) {
     const returnI = Math.max(0, -(netOutflowA.get(negRoot) ?? 0));
-    const share = returnI / Math.max(1, sinkKeys.length);
-    for (const sk of sinkKeys) {
+    // Ground is a reference marker. Use it as a return only when the net has
+    // no explicit supply/rail return; otherwise splitting current with the
+    // marker makes one physical series wire show half the actual current.
+    const explicitSinks = sinkKeys.filter(key => !groundReferenceKeys.has(key));
+    const effectiveSinks = explicitSinks.length > 0 ? explicitSinks : sinkKeys;
+    const share = returnI / Math.max(1, effectiveSinks.length);
+    for (const sk of effectiveSinks) {
       addMap(portInjectionA, sk, -share);
     }
   }
 
   // Solve exact per-wire and internal series meter/breaker branch current via spanning-tree DFS
   interface WireGraphEdge {
+    from: string;
     to: string;
     edgeId: string;
     connId?: string;
@@ -4070,8 +4078,8 @@ export function solveElectricalAndDigital(
   const addGraphEdge = (u: string, v: string, edgeId: string, connId?: string, internalTag?: string) => {
     if (!wireAdj.has(u)) wireAdj.set(u, []);
     if (!wireAdj.has(v)) wireAdj.set(v, []);
-    wireAdj.get(u)!.push({ to: v, edgeId, connId, internalTag });
-    wireAdj.get(v)!.push({ to: u, edgeId, connId, internalTag });
+    wireAdj.get(u)!.push({ from: u, to: v, edgeId, connId, internalTag });
+    wireAdj.get(v)!.push({ from: v, to: u, edgeId, connId, internalTag });
   };
 
   for (const ec of elecConns) {
@@ -4082,6 +4090,8 @@ export function solveElectricalAndDigital(
   });
 
   const connCurrentA = new Map<string, number>();
+  const connCurrentDirection = new Map<string, 1 | -1>();
+  const connEndpoints = new Map(elecConns.map(ec => [ec.conn.id, { u: ec.u, v: ec.v }]));
   const internalCurrentA = new Map<string, number>();
   const visitedNodes = new Set<string>();
   const visitedEdges = new Set<string>();
@@ -4099,6 +4109,13 @@ export function solveElectricalAndDigital(
     }
     if (parentEdge?.connId) {
       connCurrentA.set(parentEdge.connId, Math.abs(subtreeSum));
+      if (Math.abs(subtreeSum) > 1e-9) {
+        const endpoints = connEndpoints.get(parentEdge.connId);
+        if (endpoints) {
+          const currentFrom = subtreeSum > 0 ? parentEdge.to : parentEdge.from;
+          connCurrentDirection.set(parentEdge.connId, currentFrom === endpoints.u ? 1 : -1);
+        }
+      }
     }
     if (parentEdge?.internalTag) {
       internalCurrentA.set(parentEdge.internalTag, Math.abs(subtreeSum));
@@ -6110,6 +6127,7 @@ export function solveElectricalAndDigital(
     connStates[ec.conn.id] = {
       pressureBar: 0,
       currentA: Number(branchI.toFixed(4)),
+      currentDirection: connCurrentDirection.get(ec.conn.id),
       voltage: Number(wireV.toFixed(3)),
       ...(carrier
         ? {
