@@ -659,7 +659,7 @@ export function buildPlcReportFilename(
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '') || 'plc-program';
-  return `fluidsim-plc-report-${slug}.${ext}`;
+  return `mechasim-plc-report-${slug}.${ext}`;
 }
 
 // ============================================================================
@@ -955,7 +955,7 @@ class PdfDocWriter {
       cmds.push(
         `0.6 w 0.840 0.870 0.920 RG ${PDF_MARGIN_X} 32 m ${PDF_MARGIN_X + PDF_CONTENT_W} 32 l S`,
         `BT /F1 7.5 Tf 0.450 0.500 0.580 rg 1 0 0 1 ${PDF_MARGIN_X} 20 Tm (${pdfEscapeText(
-          `FluidSim Studio PLC Report - ${truncateToChars(footerTitle, 46)}`
+          `MechaSim PLC Report - ${truncateToChars(footerTitle, 46)}`
         )}) Tj ET`,
         `BT /F3 7.5 Tf 0.450 0.500 0.580 rg 1 0 0 1 ${PDF_MARGIN_X + PDF_CONTENT_W - 68} 20 Tm (${pdfEscapeText(
           `Page ${i + 1} of ${totalPages}`
@@ -1047,7 +1047,7 @@ export function generatePlcReportPdf(
 
   pdf.addTitleBanner(
     ps.programName,
-    `FluidSim Studio - IEC 61131-3 PLC Program, Cross-Reference & Memory Report`,
+    `MechaSim - IEC 61131-3 PLC Program, Cross-Reference & Memory Report`,
     ps.generatedAtIso.replace('T', ' ').slice(0, 19) + ' UTC'
   );
 

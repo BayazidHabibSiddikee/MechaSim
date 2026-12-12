@@ -1,0 +1,197 @@
+name: Desktop Runtime Validation
+
+on:
+  pull_request:
+    paths:
+      - "src-tauri/**"
+      - ".github/workflows/desktop-runtime.yml"
+  workflow_dispatch:
+
+jobs:
+  rust-check:
+    name: Tauri Rust check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux WebView dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            xvfb
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check Tauri crate
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+
+  package:
+    name: Build desktop bundle (${{ matrix.os }})
+    needs: rust-check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux WebView dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            xvfb
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Validate desktop identity and security policy
+        run: node --input-type=module -e "import fs from 'node:fs'; const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); const p=JSON.parse(fs.readFileSync('package.json','utf8')); const m=JSON.parse(fs.readFileSync('metadata.json','utf8')); if(c.productName!=='MechaSim'||p.name!=='mechasim'||m.name!=='MechaSim') throw new Error('MechaSim identity mismatch'); if(c.identifier!=='io.github.bayazidhabibsiddikee.mechasim') throw new Error('Unexpected Tauri identifier'); if(c.app?.windows?.[0]?.title!=='MechaSim - Simulation to Creation') throw new Error('Unexpected window title'); if(!c.app?.security?.csp || c.app.security.csp==='null') throw new Error('Desktop CSP must be explicitly configured'); if(c.app.security.csp.includes('default-src *')) throw new Error('Wildcard CSP is forbidden');"
+
+      - name: Build desktop bundle
+        run: npx --yes @tauri-apps/cli@2.13.0 build --ci
+
+      - name: Verify Linux installer formats
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=(src-tauri/target/release/bundle/deb/*.deb)
+          appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          test -s "${deb[0]}"
+          test -s "${appimage[0]}"
+          file "${deb[0]}" "${appimage[0]}"
+          sha256sum "${deb[0]}" "${appimage[0]}" > src-tauri/target/release/bundle/SHA256SUMS.txt
+          test -s src-tauri/target/release/bundle/SHA256SUMS.txt
+
+      - name: Verify Windows installer formats
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = @(Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter *.msi)
+          $nsis = @(Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter *.exe)
+          if ($msi.Count -eq 0 -or $msi[0].Length -eq 0) { throw "No Windows MSI installer was produced" }
+          if ($nsis.Count -eq 0 -or $nsis[0].Length -eq 0) { throw "No Windows NSIS installer was produced" }
+          $msi | Select-Object FullName,Length
+          $nsis | Select-Object FullName,Length
+          $files = @($msi[0], $nsis[0])
+          Get-FileHash -Algorithm SHA256 $files | ForEach-Object { "$($_.Hash)  $($_.Path)" } | Set-Content -Encoding ascii "src-tauri/target/release/bundle/SHA256SUMS.txt"
+          if (!(Test-Path "src-tauri/target/release/bundle/SHA256SUMS.txt") -or (Get-Item "src-tauri/target/release/bundle/SHA256SUMS.txt").Length -eq 0) { throw "Checksum manifest was not produced" }
+
+      - name: Install and launch Linux package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=(src-tauri/target/release/bundle/deb/*.deb)
+          sudo apt-get install -y "./${deb[0]}"
+          command -v mechasim
+          set +e
+          timeout 20s xvfb-run -a mechasim
+          launch_status=$?
+          set -e
+          if [ "$launch_status" -ne 124 ]; then
+            echo "MechaSim did not remain running after first launch (exit $launch_status)"
+            exit 1
+          fi
+
+      - name: Launch Linux AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          chmod +x "${appimage[0]}"
+          set +e
+          APPIMAGE_EXTRACT_AND_RUN=1 timeout 40s xvfb-run -a "${appimage[0]}"
+          launch_status=$?
+          set -e
+          if [ "$launch_status" -ne 124 ]; then
+            echo "AppImage did not remain running after first launch (exit $launch_status)"
+            exit 1
+          fi
+
+      - name: Install, launch, and uninstall Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = @(Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter *.msi)[0]
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $database = $installer.OpenDatabase($msi.FullName, 0)
+          $view = $database.OpenView("SELECT Value FROM Property WHERE Property = 'ProductCode'")
+          $view.Execute()
+          $productCode = $view.Fetch().StringData(1)
+          if (!$productCode) { throw "MSI ProductCode is missing" }
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "MSI installation failed: $($install.ExitCode)" }
+          try {
+            $exe = Join-Path $env:ProgramFiles "MechaSim/mechasim.exe"
+            if (!(Test-Path $exe)) { throw "Installed executable not found: $exe" }
+            $app = Start-Process $exe -PassThru
+            Start-Sleep -Seconds 8
+            if ($app.HasExited) { throw "Installed MechaSim exited during first launch: $($app.ExitCode)" }
+            Stop-Process -Id $app.Id -Force
+          } finally {
+            $uninstall = Start-Process msiexec.exe -ArgumentList "/x $productCode /qn /norestart" -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "MSI uninstall failed: $($uninstall.ExitCode)" }
+          }
+
+      - name: Verify macOS application and disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apps=(src-tauri/target/release/bundle/macos/*.app)
+          dmgs=(src-tauri/target/release/bundle/dmg/*.dmg)
+          test -d "${apps[0]}"
+          test -s "${apps[0]}/Contents/MacOS/mechasim"
+          test -s "${dmgs[0]}"
+          file "${apps[0]}/Contents/MacOS/mechasim" "${dmgs[0]}"
+          shasum -a 256 "${dmgs[0]}" > src-tauri/target/release/bundle/SHA256SUMS.txt
+          test -s src-tauri/target/release/bundle/SHA256SUMS.txt
+
+      - name: Upload desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mechasim-${{ runner.os }}-bundle
+          path: src-tauri/target/release/bundle/**
+          if-no-files-found: error

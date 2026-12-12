@@ -154,7 +154,7 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
       <body>
         <div class="header">
           <div>
-            <div class="brand">FluidSim Studio — Professional BOM Report</div>
+            <div class="brand">MechaSim — Professional BOM Report</div>
             <div class="subtitle">Circuit: <strong>${safeTitle}</strong></div>
           </div>
           <div class="meta">
@@ -282,7 +282,7 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
         </table>
 
         <div class="footer">
-          <span>FluidSim Studio Mechatronics Digital Twin</span>
+          <span>MechaSim Mechatronics Digital Twin</span>
           <span>Page 1 of 1 — Confidential Bill of Materials Report</span>
         </div>
 
