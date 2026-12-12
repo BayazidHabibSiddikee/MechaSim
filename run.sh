@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# FluidSim Studio — Linux Local Launcher (Vite Web Studio)
+# MechaSim — Linux local launcher (Vite web studio)
 # Defaults to strict loopback binding (127.0.0.1:3000) for local desktop security.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -17,13 +17,13 @@ if [ ! -d node_modules ]; then
 fi
 
 if [ "$MODE" = "dev" ]; then
-  echo "==> Starting FluidSim Studio (dev server) at http://${HOST}:${PORT}"
+  echo "==> Starting MechaSim (dev server) at http://${HOST}:${PORT}"
   exec npx vite --host "$HOST" --port "$PORT"
 else
   if [ ! -d dist ]; then
     echo "==> Building production bundle..."
     npm run build
   fi
-  echo "==> Starting FluidSim Studio at http://${HOST}:${PORT}"
+  echo "==> Starting MechaSim at http://${HOST}:${PORT}"
   exec npx vite preview --host "$HOST" --port "$PORT"
 fi

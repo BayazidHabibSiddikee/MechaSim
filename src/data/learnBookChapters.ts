@@ -37,12 +37,12 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
     subtitle: 'Understanding the four-zone CAD workspace, domain selector, and visual themes',
     readingTime: '3 min',
     summary:
-      'RoboSim (From Simulation to Creation) is a multi-domain mechatronics engineering environment uniting Hydraulic, Pneumatic, Electrical, Digital Logic, PLC Ladder, Microcontroller Firmware, and 3D Digital Twin views inside a single synchronized workspace.',
+      'MechaSim (Simulation to Creation) is a multi-domain mechatronics engineering environment uniting Hydraulic, Pneumatic, Electrical, Digital Logic, PLC Ladder, Microcontroller Firmware, and 3D Digital Twin views inside a single synchronized workspace.',
     sections: [
       {
-        heading: '1.1 What Is Inside RoboSim',
+        heading: '1.1 What Is Inside MechaSim',
         paragraphs: [
-          'Every project in RoboSim runs on real-time coupled physics solvers. Fluid lines calculate nodal pressure (bar) and volumetric flow (L/min); mechanical actuators integrate Newton’s second law (F = P · A − F_load − F_friction) at deterministic frame steps; electrical networks solve AC/DC voltages, branch currents, impedance, and breaker trips; and programmable PLC or microcontroller cores execute real scan cycles.',
+          'Every project in MechaSim runs on real-time coupled physics solvers. Fluid lines calculate nodal pressure (bar) and volumetric flow (L/min); mechanical actuators integrate Newton’s second law (F = P · A − F_load − F_friction) at deterministic frame steps; electrical networks solve AC/DC voltages, branch currents, impedance, and breaker trips; and programmable PLC or microcontroller cores execute real scan cycles.',
           'Rather than separating hydraulic design from electronics or software, you can inspect a single domain cleanly or switch to Master mode to wire 24 V relays, Arduino/ESP32 microcontrollers, PLC outputs, and hydraulic solenoids on the exact same drawing.',
         ],
       },
@@ -119,7 +119,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
         heading: '2.2 Routing Wires, Hoses & T-Junctions',
         paragraphs: [
           'You do not need to switch out of Select mode to wire: hover over any port dot until it glows green, then drag directly to a target port or onto an existing line to create an electrical or fluid T-junction.',
-          'RoboSim draws solid junction dots strictly at true branch tees and renders semicircular bridge hop-overs wherever unrelated lines cross without connecting.',
+          'MechaSim draws solid junction dots strictly at true branch tees and renders semicircular bridge hop-overs wherever unrelated lines cross without connecting.',
         ],
         table: {
           columns: ['Wiring Action', 'How It Works'],
@@ -263,7 +263,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
       {
         heading: '4.3 Industrial & Proteus-Grade Embedded Sensors',
         paragraphs: [
-          'RoboSim includes mechanical cylinder Limit/Reed Switches plus non-contact Proteus-style sensors whose detection thresholds react in real time when you adjust Target Distance (mm) or Ambient Values in the Properties Panel:',
+          'MechaSim includes mechanical cylinder Limit/Reed Switches plus non-contact sensors whose detection thresholds react in real time when you adjust Target Distance (mm) or Ambient Values in the Properties Panel:',
         ],
         table: {
           columns: ['Sensor Family', 'Physical Stimulus & Output Behavior'],
@@ -415,7 +415,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
       {
         heading: '7.2 Oscilloscope Analysis Tools',
         paragraphs: [
-          'RoboSim’s Simulation Scope provides lab-grade inspection features comparable to benchtop digital storage oscilloscopes:',
+          'MechaSim’s Simulation Scope provides detailed inspection features for comparing waveforms and measurements:',
         ],
         table: {
           columns: ['Scope Feature', 'Usage & Engineering Benefit'],
@@ -486,7 +486,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
       {
         heading: '8.3 Saving, Snapshots & Keyboard Reference',
         paragraphs: [
-          'RoboSim saves circuits cleanly as standard .json/.ct schematic packages or unified .prj multi-sheet projects, with optional Local Folder Auto-Save and project Restore Snapshots inside Add-ons.',
+          'MechaSim saves circuits cleanly as standard .json/.ct schematic packages or unified .prj multi-sheet projects, with optional Local Folder Auto-Save and project Restore Snapshots inside Add-ons.',
         ],
         table: {
           columns: ['Shortcut', 'Action'],

@@ -13,23 +13,23 @@ test('reports an invalid SPICE circuit and reopens the waveform window', async (
   expect(errors).toEqual([]);
 });
 
-test('runs electro-hydraulic SPICE modes and switches to PCB', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', error => errors.push(error.message));
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Examples' }).click();
-  await page.getByText('Electro-Hydraulic Solenoid Control', { exact: true }).click();
-  const mode = page.getByTestId('spice-analysis-mode-select');
-  for (const analysis of ['op', 'ac', 'tran']) {
+for (const analysis of ['op', 'ac', 'tran']) {
+  test(`runs electro-hydraulic SPICE ${analysis} and switches to PCB`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Examples' }).click();
+    await page.getByText('Electro-Hydraulic Solenoid Control', { exact: true }).click();
+    const mode = page.getByTestId('spice-analysis-mode-select');
     await mode.selectOption(analysis);
     await page.getByTestId('toolbar-run-spice-btn').click();
     await expect(page.getByTestId('waveform-probe-window')).toBeVisible({ timeout: 30000 });
     await page.getByTestId('close-waveform-window-btn').click();
     await expect(page.getByTestId('toolbar-run-spice-btn')).toBeVisible();
-  }
-  await page.getByTestId('header-open-pcb-btn').click();
-  await expect(page.getByTestId('pcb-workbench-modal')).toBeVisible();
-  await page.getByRole('button', { name: /^2D$/ }).click();
-  await expect(mode).toBeVisible();
-  expect(errors).toEqual([]);
-});
+    await page.getByTestId('header-open-pcb-btn').click();
+    await expect(page.getByTestId('pcb-workbench-modal')).toBeVisible();
+    await page.getByRole('button', { name: /^2D$/ }).click();
+    await expect(mode).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}

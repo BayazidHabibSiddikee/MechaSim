@@ -56,7 +56,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
           className="p-3 rounded-lg bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] text-xs space-y-2"
         >
           <div className="font-semibold text-[var(--fs-text-1)]">
-            Install MechaSim on Windows, Linux, or Apple (macOS &amp; iOS):
+            Install MechaSim on Windows or Linux, or use the browser PWA on Apple devices:
           </div>
           {isInIframe && (
             <div className="text-[11px] text-[var(--fs-warn-text)]">
@@ -70,7 +70,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 <span>Windows 10 / 11</span>
               </div>
               <p className="text-[var(--fs-text-3)]">
-                Click the <strong>Install MechaSim</strong> icon in the Chrome/Edge address bar, or run <code className="font-mono">run-windows.bat</code> with <code className="font-mono">icons/robosim.ico</code>.
+                Click the <strong>Install MechaSim</strong> icon in the Chrome/Edge address bar, or launch the signed MechaSim Windows installer.
               </p>
             </div>
             <div className="p-2 rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1">
@@ -79,7 +79,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
                 <span>Linux Desktop</span>
               </div>
               <p className="text-[var(--fs-text-3)]">
-                Install via Chromium/Brave address bar, or run <code className="font-mono">./install.sh &amp;&amp; ./run.sh</code> with <code className="font-mono">robosim.desktop</code> &amp; <code className="font-mono">icons/robosim.png</code>.
+                Install via Chromium/Brave address bar, or launch the MechaSim <code className="font-mono">.deb</code> or <code className="font-mono">.AppImage</code> package.
               </p>
             </div>
             <div className="p-2 rounded bg-[var(--fs-surface-alt)] border border-[var(--fs-border)] space-y-1">
@@ -90,7 +90,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
               <p className="text-[var(--fs-text-3)]">
                 {isIOS
                   ? 'Tap Share in Safari and choose "Add to Home Screen".'
-                  : 'In macOS Safari choose File → Add to Dock, or run ./run-macos.command with icons/robosim.icns.'}
+                  : 'In macOS Safari choose File → Add to Dock, or use the MechaSim macOS package when it is published.'}
               </p>
             </div>
           </div>

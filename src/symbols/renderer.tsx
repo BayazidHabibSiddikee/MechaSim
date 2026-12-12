@@ -4014,7 +4014,7 @@ const SymbolGraphicBody: React.FC<SymbolRendererProps> = ({
   if (type === 'lcd_16x2') {
     const on = Boolean(simState?.energized);
     const blueBacklight = String(properties?.backlight_color ?? 'green') === 'blue';
-    const line1 = String(simState?.displayLines?.[0] ?? properties?.line1 ?? 'RoboSim').slice(0, 16);
+    const line1 = String(simState?.displayLines?.[0] ?? properties?.line1 ?? 'MechaSim').slice(0, 16);
     const line2 = String(simState?.displayLines?.[1] ?? properties?.line2 ?? 'Ready 5.0V').slice(0, 16);
     const bx = 4;
     const bw = w - 8;

@@ -31,6 +31,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Audit production dependency tree
+        run: npm audit --omit=dev --audit-level=high
+
       - name: TypeScript type check (tsc --noEmit)
         run: npm run lint
 
@@ -59,6 +62,7 @@ jobs:
           node-version: 22.x
           cache: npm
       - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
