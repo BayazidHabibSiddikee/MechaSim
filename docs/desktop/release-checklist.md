@@ -11,6 +11,7 @@ candidates, not signed public installers.
 - Windows `.msi` and NSIS `.exe` output with non-empty files.
 - macOS `.app` and `.dmg` output with non-empty files.
 - Linux `.deb` install and headless first-launch smoke test on the CI runner.
+- Windows `.msi` install, first-launch, and uninstall smoke test on the CI runner.
 - Branded product identity: `MechaSim - Simulation to Creation`.
 - Explicit restrictive CSP and a `core:default` capability policy.
 

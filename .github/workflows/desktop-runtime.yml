@@ -133,6 +133,32 @@ jobs:
             exit 1
           fi
 
+      - name: Install, launch, and uninstall Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $msi = @(Get-ChildItem -Path "src-tauri/target/release/bundle/msi" -Filter *.msi)[0]
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $database = $installer.OpenDatabase($msi.FullName, 0)
+          $view = $database.OpenView("SELECT Value FROM Property WHERE Property = 'ProductCode'")
+          $view.Execute()
+          $productCode = $view.Fetch().StringData(1)
+          if (!$productCode) { throw "MSI ProductCode is missing" }
+          $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "MSI installation failed: $($install.ExitCode)" }
+          try {
+            $exe = Join-Path $env:ProgramFiles "MechaSim/mechasim.exe"
+            if (!(Test-Path $exe)) { throw "Installed executable not found: $exe" }
+            $app = Start-Process $exe -PassThru
+            Start-Sleep -Seconds 8
+            if ($app.HasExited) { throw "Installed MechaSim exited during first launch: $($app.ExitCode)" }
+            Stop-Process -Id $app.Id -Force
+          } finally {
+            $uninstall = Start-Process msiexec.exe -ArgumentList "/x $productCode /qn /norestart" -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "MSI uninstall failed: $($uninstall.ExitCode)" }
+          }
+
       - name: Verify macOS application and disk image
         if: runner.os == 'macOS'
         shell: bash
