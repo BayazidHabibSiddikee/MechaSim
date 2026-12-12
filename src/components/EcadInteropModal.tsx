@@ -164,7 +164,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
 
   const circuitData = useMemo<CircuitData>(
     () => ({
-      name: circuitName || 'RoboSim_Circuit',
+      name: circuitName || 'MechaSim_Circuit',
       mode: 'electrical',
       components,
       connections,
@@ -179,7 +179,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
 
   const pcbExport = useMemo(() => {
     const cleanBoardName =
-      (circuitName || 'RoboSim_Circuit').replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_PCB';
+      (circuitName || 'MechaSim_Circuit').replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_PCB';
     const layout = buildPcbLayoutFromCircuit(components, connections, {
       ...createDefaultPcbBoardConfig(),
       boardName: cleanBoardName,
@@ -1044,8 +1044,8 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   <tr>
                     <th className="py-2 px-3">EDA Tool</th>
                     <th className="py-2 px-3">Native File</th>
-                    <th className="py-2 px-3">Import Into RoboSim</th>
-                    <th className="py-2 px-3">Export From RoboSim</th>
+                    <th className="py-2 px-3">Import Into MechaSim</th>
+                    <th className="py-2 px-3">Export From MechaSim</th>
                     <th className="py-2 px-3">Practical Workflow</th>
                   </tr>
                 </thead>

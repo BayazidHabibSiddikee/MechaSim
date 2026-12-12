@@ -130,7 +130,7 @@ describe('Transistor-Level Analog/RF SPICE Parameter Sweeps', () => {
       SAMPLE_ANALOG_CONNECTIONS,
       cfg
     );
-    expect(netlist).toContain('* RoboSim SPICE3f5 / RF Analog Deck');
+    expect(netlist).toContain('* MechaSim SPICE3f5 / RF Analog Deck');
     expect(netlist).toContain('.MODEL QMOD_NPN NPN(');
     expect(netlist).toContain('BF=180');
     expect(netlist).toContain('.AC DEC 20');

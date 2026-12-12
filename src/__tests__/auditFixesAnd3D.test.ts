@@ -517,7 +517,7 @@ describe('Audit Fixes & Phase 3/4 — Timing Robustness, CSV Export & Procedural
     expect(csvDouble).toContain('component,time_s,pressure_a_bar,pressure_b_bar,flow_lpm');
     expect(csvDouble).toContain('Double Cyl,0.200,110.200,14.800,18.500');
 
-    expect(buildTelemetryCsvFilename('4/2 Main Valve #1')).toBe('fluidsim-telemetry-4-2-main-valve-1.csv');
+    expect(buildTelemetryCsvFilename('4/2 Main Valve #1')).toBe('mechasim-telemetry-4-2-main-valve-1.csv');
 
     const csvElectrical = formatTelemetryCsv(
       'Main Voltmeter',

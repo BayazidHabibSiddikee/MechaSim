@@ -268,7 +268,7 @@ export const DocumentTabBar: React.FC<DocumentTabBarProps> = ({
         <button
           type="button"
           onClick={onNewCircuitTab}
-          title="New FluidSIM circuit tab"
+            title="New MechaSim circuit tab"
           className="flex items-center justify-center h-full px-2.5 text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors shrink-0 cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
