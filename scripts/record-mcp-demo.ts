@@ -46,6 +46,7 @@ async function main() {
       recordVideo: { dir: temporaryDirectory, size: { width: 1600, height: 900 } },
     });
     const page = await context.newPage();
+    const recordingStartedAt = Date.now();
     await page.goto(url);
     await page.getByTestId('circuit-canvas').waitFor();
     await page.getByRole('combobox', { name: 'Simulation mode' }).selectOption('electrical');
@@ -60,6 +61,7 @@ async function main() {
       panel.innerHTML = '<div style="color:#6ee7ff;font-size:14px;letter-spacing:.1em">DEMO OVERLAY · ACTUAL MCP CALLS</div><div id="mcp-demo-step" style="margin-top:14px;font-weight:700">AI-assisted circuit creation</div><div id="mcp-demo-detail" style="margin-top:10px;color:#b8cad9;font-size:16px">MechaSim workbench</div>';
       document.body.append(panel);
     });
+    const trimSeconds = Math.max(0, (Date.now() - recordingStartedAt) / 1000 - 0.5);
     const caption = async (step: string, detail: string, holdMs = 650) => {
       await page.evaluate(({ step, detail }) => {
         const title = document.getElementById('mcp-demo-step');
@@ -76,6 +78,7 @@ async function main() {
       return result;
     };
 
+    await caption('MechaSim · Simulation to Creation', 'AI-assisted circuit drafting with MCP', 1200);
     await client.connect(transport);
     await caption('MCP connected', 'Building a 24 V lamp circuit', 900);
     await call('start_circuit', { name: 'AI Lamp Demo', mode: 'electrical' }, 'New electrical schematic');
@@ -103,8 +106,8 @@ async function main() {
     if (!video) throw new Error('Playwright video recording was not created');
     const webm = join(temporaryDirectory, 'mcp-demo.webm');
     await video.saveAs(webm);
-    // Playwright records page initialization before Vite paints the first app frame.
-    await run('ffmpeg', ['-y', '-ss', '4', '-i', webm, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'medium', '-movflags', '+faststart', output]);
+    // Playwright records setup; trim to shortly before the first branded overlay.
+    await run('ffmpeg', ['-y', '-ss', trimSeconds.toFixed(2), '-i', webm, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'medium', '-movflags', '+faststart', output]);
     console.log(output);
   } finally {
     await client.close();
