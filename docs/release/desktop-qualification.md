@@ -22,12 +22,12 @@ against the final artifact hashes.
 
 ## Combined release-candidate verification
 
-The combined candidate at commit `2d2981a926fe211f49edbf08339aa2af1330652f`
+The combined candidate at commit `7357738164907ded06a389f0bf134c996065661f`
 passed both required workflows. [CI — Lint, Test & Build
-49034623918](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49034623918)
+49035583271](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49035583271)
 passed Node 22/24 type checking, Vitest, production builds, dependency audit,
 Chromium workbench tests, and pinned ngspice validation. [Desktop Runtime
-Validation 49034623912](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49034623912)
+Validation 49035583285](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49035583285)
 passed Tauri checks on Ubuntu, Windows, and macOS; Linux package install,
 launch, AppImage launch, and uninstall; Windows MSI install, launch, and
 uninstall; and macOS application/DMG verification. The workflow's uploaded
