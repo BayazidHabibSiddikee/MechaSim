@@ -76,11 +76,11 @@ export const SHORTCUT_CHEATSHEET_ENTRIES: ShortcutCheatsheetEntry[] = [
     customizable: false,
   },
   {
-    id: 'gesture_dblclick_valve',
+    id: 'gesture_click_valve',
     group: 'Quick Workflow',
-    label: 'Double-Click Valve',
+    label: 'Actuate Valve or Switch',
     description: 'Actuate or release any directional valve or switch',
-    fixedKey: 'Double-Click Valve',
+    fixedKey: 'A → Click',
     customizable: false,
   },
   {
