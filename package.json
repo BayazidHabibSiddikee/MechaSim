@@ -16,7 +16,8 @@
     "test:ngspice": "node scripts/ngspice-reference.mjs",
     "test:watch": "vitest",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "mcp:serve": "tsx src/mcp/server.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -29,11 +30,13 @@
     "react-dom": "^19.0.0",
     "recharts": "^3.11.0",
     "three": "^0.187.0",
+    "tsx": "^4.23.15",
     "vite-plugin-pwa": "^2.0.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
     "@tailwindcss/vite": "^4.0.9",
+    "@types/node": "^22.20.8",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
