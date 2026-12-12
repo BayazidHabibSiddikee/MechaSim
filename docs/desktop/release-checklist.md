@@ -20,9 +20,13 @@ candidates, not signed public installers.
    repository signing for `.deb` or a trusted release-signature workflow for
    AppImage) and verify installation on a clean Linux machine.
 3. Record SHA-256 checksums for every published installer.
-4. Test install, launch, upgrade, uninstall, and refresh behavior on supported
-   Windows and Linux versions.
-5. Automatic updates are explicitly deferred from the v1 desktop release. Do not
+4. On clean Windows and Linux machines, test installation and first launch.
+5. Manually install a newer signed version over an existing installation on each
+   platform and verify that projects, settings, and expected configuration data
+   are preserved. This is a manual upgrade test, not an in-app updater test.
+6. Uninstall on each platform and verify expected application cleanup without
+   deleting user data that the product promises to preserve.
+7. Automatic updates are explicitly deferred from the v1 desktop release. Do not
    add updater metadata or publish updater artifacts until a separately reviewed
    updater-signing workflow exists.
 
