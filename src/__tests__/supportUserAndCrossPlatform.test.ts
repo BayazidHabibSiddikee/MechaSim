@@ -72,7 +72,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     expect(html).toContain('Found Any Bug? Please Contact Me!');
     expect(html).toContain('Windows Ready');
     expect(html).toContain('Linux Ready');
-    expect(html).toContain('Apple Ready (macOS &amp; iOS)');
+    expect(html).toContain('Apple Browser PWA');
     expect(html).toContain('MechaSim scope and interoperability');
     expect(html).not.toContain('Can MechaSim Surpass NI Multisim?');
   });

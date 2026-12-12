@@ -56,7 +56,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({ compact = fa
           className="p-3 rounded-lg bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] text-xs space-y-2"
         >
           <div className="font-semibold text-[var(--fs-text-1)]">
-            Install MechaSim on Windows, Linux, or Apple (macOS &amp; iOS):
+            Install MechaSim on Windows or Linux, or use the browser PWA on Apple devices:
           </div>
           {isInIframe && (
             <div className="text-[11px] text-[var(--fs-warn-text)]">

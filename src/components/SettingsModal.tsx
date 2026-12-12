@@ -1700,7 +1700,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       MechaSim Application Icon &amp; Cross-Platform Readiness
                     </div>
                     <div className="text-[11px] text-[var(--fs-text-3)]">
-                      Native icon assets &amp; standalone installation ready for Windows, Linux, and Apple (macOS &amp; iOS)
+                      Native desktop installation is targeted for Windows and Linux; Apple devices use the browser PWA.
                     </div>
                   </div>
                 </div>
@@ -1729,7 +1729,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="p-2.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] space-y-1">
                   <div className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
                     <Apple className="w-3.5 h-3.5 text-[var(--fs-text-1)]" />
-                    <span>Apple Ready (macOS &amp; iOS)</span>
+                    <span>Apple Browser PWA</span>
                   </div>
                   <div className="text-[var(--fs-text-3)]">
                     macOS packaging is not part of the current Windows/Linux release target.
