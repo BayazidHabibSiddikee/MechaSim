@@ -1714,7 +1714,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>Windows Ready</span>
                   </div>
                   <div className="text-[var(--fs-text-3)]">
-                    Includes <code className="font-mono">icons/robosim.ico</code>, <code className="font-mono">favicon.ico</code>, <code className="font-mono">run-windows.bat</code>, and Edge/Chrome Desktop PWA installer.
+                    Includes the MechaSim Windows installer and Edge/Chrome Desktop PWA installer.
                   </div>
                 </div>
                 <div className="p-2.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] space-y-1">
@@ -1723,7 +1723,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>Linux Ready</span>
                   </div>
                   <div className="text-[var(--fs-text-3)]">
-                    Includes <code className="font-mono">icons/robosim.png</code>, <code className="font-mono">icons/robosim.svg</code>, <code className="font-mono">robosim.desktop</code>, and <code className="font-mono">./install.sh &amp;&amp; ./run.sh</code>.
+                    Includes the MechaSim <code className="font-mono">.deb</code> and <code className="font-mono">.AppImage</code> packages.
                   </div>
                 </div>
                 <div className="p-2.5 rounded bg-[var(--fs-surface)] border border-[var(--fs-border)] space-y-1">
@@ -1732,7 +1732,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <span>Apple Ready (macOS &amp; iOS)</span>
                   </div>
                   <div className="text-[var(--fs-text-3)]">
-                    Includes <code className="font-mono">icons/robosim.icns</code>, <code className="font-mono">apple-touch-icon.png</code>, and <code className="font-mono">./run-macos.command</code>.
+                    macOS packaging is not part of the current Windows/Linux release target.
                   </div>
                 </div>
               </div>
