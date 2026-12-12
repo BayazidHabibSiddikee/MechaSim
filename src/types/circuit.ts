@@ -342,6 +342,8 @@ export interface SimulationSnapshot {
       pressureDropBar?: number;
       /** Exact per-branch electrical current in Amperes */
       currentA?: number;
+      /** Conventional current direction along the connection: +1 from its from-port to its to-port, -1 in reverse. */
+      currentDirection?: 1 | -1;
       /** Exact solved nodal potential on electrical/digital wires in Volts */
       voltage?: number;
       /** Active RMS voltage when carrying >10 Hz AC */
