@@ -2972,6 +2972,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   <g
                     data-testid={`wire-current-dot-${conn.id}`}
                     data-current-direction={currentDirection === 1 ? 'forward' : 'reverse'}
+                    className="wire-current-dot"
                     pointerEvents="none"
                   >
                     <circle r={5.2} fill={visual.pulseStroke} opacity={0.42} />

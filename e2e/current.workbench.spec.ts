@@ -54,6 +54,10 @@ test('a grounded series loop shows the same current on every wire', async ({ pag
   });
   expect(travel.firstX - travel.lastX).toBeGreaterThan(20);
 
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(returnDot).toBeHidden();
+  await expect(page.getByTestId('wire-current-flow-badge-source_return')).toBeVisible();
+
   await page.getByRole('button', { name: /^Pause$/ }).click();
   await expect(page.locator('[data-testid^="wire-current-dot-"]')).toHaveCount(0);
 });
