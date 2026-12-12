@@ -149,6 +149,17 @@ jobs:
             exit 1
           fi
 
+      - name: Uninstall Linux package
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get purge -y mechasim
+          if command -v mechasim; then
+            echo 'MechaSim executable remains on PATH after package removal'
+            exit 1
+          fi
+
       - name: Install, launch, and uninstall Windows MSI
         if: runner.os == 'Windows'
         shell: pwsh
@@ -163,8 +174,8 @@ jobs:
           if (!$productCode) { throw "MSI ProductCode is missing" }
           $install = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /norestart" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "MSI installation failed: $($install.ExitCode)" }
+          $exe = Join-Path $env:ProgramFiles "MechaSim/mechasim.exe"
           try {
-            $exe = Join-Path $env:ProgramFiles "MechaSim/mechasim.exe"
             if (!(Test-Path $exe)) { throw "Installed executable not found: $exe" }
             $app = Start-Process $exe -PassThru
             Start-Sleep -Seconds 8
@@ -173,6 +184,7 @@ jobs:
           } finally {
             $uninstall = Start-Process msiexec.exe -ArgumentList "/x $productCode /qn /norestart" -Wait -PassThru
             if ($uninstall.ExitCode -ne 0) { throw "MSI uninstall failed: $($uninstall.ExitCode)" }
+            if (Test-Path $exe) { throw "Installed executable remains after MSI uninstall: $exe" }
           }
 
       - name: Verify macOS application and disk image
