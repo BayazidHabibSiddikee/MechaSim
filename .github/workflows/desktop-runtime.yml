@@ -102,6 +102,7 @@ jobs:
           (
             cd src-tauri/target/release/bundle
             sha256sum deb/*.deb appimage/*.AppImage > SHA256SUMS.txt
+            cat SHA256SUMS.txt
             sha256sum --check SHA256SUMS.txt
           )
 
@@ -129,6 +130,7 @@ jobs:
               throw "Checksum verification failed: $file"
             }
           }
+          Get-Content $manifest
 
       - name: Install and launch Linux package
         if: runner.os == 'Linux'
@@ -218,6 +220,7 @@ jobs:
           (
             cd src-tauri/target/release/bundle
             shasum -a 256 dmg/*.dmg > SHA256SUMS.txt
+            cat SHA256SUMS.txt
             shasum -a 256 -c SHA256SUMS.txt
           )
 
