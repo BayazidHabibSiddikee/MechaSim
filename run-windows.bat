@@ -1,6 +1,6 @@
 @echo off
-REM RoboSim — Windows Desktop Launcher (From Simulation to Creation)
-REM Starts RoboSim locally on http://127.0.0.1:3000 with loopback security.
+REM MechaSim — Windows local launcher (Simulation to Creation)
+REM Starts MechaSim locally on http://127.0.0.1:3000 with loopback security.
 
 cd /d "%~dp0"
 
@@ -12,14 +12,14 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 if not exist "node_modules" (
-  echo ==> Installing RoboSim dependencies...
+  echo ==> Installing MechaSim dependencies...
   call npm install
 )
 
 if not exist "dist" (
-  echo ==> Building RoboSim production bundle...
+  echo ==> Building MechaSim production bundle...
   call npm run build
 )
 
-echo ==> Starting RoboSim on http://127.0.0.1:3000 ...
+echo ==> Starting MechaSim on http://127.0.0.1:3000 ...
 call npx vite preview --host 127.0.0.1 --port 3000

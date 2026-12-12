@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# FluidSim Studio — Modern Linux Installer (Node.js / Vite / TypeScript)
+# MechaSim — Linux local setup (Node.js / Vite / TypeScript)
 # Replaces the obsolete legacy Python/PySide6 installer.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
-echo "==> FluidSim Studio Linux Setup"
+echo "==> MechaSim Linux Setup"
 
 if ! command -v node >/dev/null 2>&1; then
   echo "Error: Node.js (>= 20) is required. Install Node.js 20+ via your package manager or nvm." >&2
@@ -37,6 +37,6 @@ npm run lint
 npm run build
 
 echo ""
-echo "FluidSim Studio installed successfully."
+echo "MechaSim installed successfully."
 echo "Start locally with: ./run.sh"
 echo "Or run tests with:  npm test"
