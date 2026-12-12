@@ -3858,6 +3858,7 @@ export function solveElectricalAndDigital(
   // Count active non-shorted supplies per driven net & return sinks per negative/ground net
   const activeSuppliesPerPosNet = new Map<string, string[]>();
   const returnSinksPerNet = new Map<string, string[]>();
+  const groundReferenceKeys = new Set<string>();
 
   for (const c of elecComps) {
     if (c.type === 'dc_supply' || c.type === 'battery') {
@@ -3967,6 +3968,7 @@ export function solveElectricalAndDigital(
       const gRoot = finalUf.find(gKey);
       if (!returnSinksPerNet.has(gRoot)) returnSinksPerNet.set(gRoot, []);
       returnSinksPerNet.get(gRoot)!.push(gKey);
+      groundReferenceKeys.add(gKey);
     }
   }
 
@@ -4053,8 +4055,13 @@ export function solveElectricalAndDigital(
 
   for (const [negRoot, sinkKeys] of returnSinksPerNet.entries()) {
     const returnI = Math.max(0, -(netOutflowA.get(negRoot) ?? 0));
-    const share = returnI / Math.max(1, sinkKeys.length);
-    for (const sk of sinkKeys) {
+    // Ground is a reference marker. Use it as a return only when the net has
+    // no explicit supply/rail return; otherwise splitting current with the
+    // marker makes one physical series wire show half the actual current.
+    const explicitSinks = sinkKeys.filter(key => !groundReferenceKeys.has(key));
+    const effectiveSinks = explicitSinks.length > 0 ? explicitSinks : sinkKeys;
+    const share = returnI / Math.max(1, effectiveSinks.length);
+    for (const sk of effectiveSinks) {
       addMap(portInjectionA, sk, -share);
     }
   }

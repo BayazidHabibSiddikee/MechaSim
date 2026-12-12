@@ -403,6 +403,46 @@ describe('Audit Fixes — Calibrated Lumped-Parameter Hydraulic Physics', () => 
 });
 
 describe('Audit Fixes — Per-Network & Per-Branch Electrical Current Isolation', () => {
+  it('reports one series current when a ground marker shares the supply return net', () => {
+    const engine = new FluidSimEngine();
+    const snap = engine.step(
+      [
+        makeComp('source', 'dc_supply', { voltage: 24, running: true }),
+        makeComp('load', 'lamp', { resistance: 48 }),
+        makeComp('ground', 'ground'),
+      ],
+      [
+        makeConn('positive', 'source', '+', 'load', 'A'),
+        makeConn('load_return', 'load', 'K', 'ground', 'G'),
+        makeConn('source_return', 'source', '-', 'ground', 'G'),
+      ]
+    );
+
+    // A one-port ground symbol marks the reference net; it is not an extra current sink.
+    expect(snap.componentStates.source.currentA).toBeCloseTo(0.5, 2);
+    for (const id of ['positive', 'load_return', 'source_return']) {
+      expect(snap.connectionStates[id].currentA, id).toBeCloseTo(0.5, 2);
+    }
+  });
+
+  it('uses a ground marker as the return when the source has no return terminal', () => {
+    const engine = new FluidSimEngine();
+    const snap = engine.step(
+      [
+        makeComp('rail', 'rail_24v', { voltage: 24, running: true }),
+        makeComp('load', 'lamp', { resistance: 48 }),
+        makeComp('ground', 'ground'),
+      ],
+      [
+        makeConn('positive', 'rail', 'T1', 'load', 'A'),
+        makeConn('return', 'load', 'K', 'ground', 'G'),
+      ]
+    );
+
+    expect(snap.connectionStates.positive.currentA).toBeCloseTo(0.5, 2);
+    expect(snap.connectionStates.return.currentA).toBeCloseTo(0.5, 2);
+  });
+
   it('isolates supply current and per-wire flow across two independent electrical circuits', () => {
     const engine = new FluidSimEngine();
     // Circuit 1: 24V DC supply -> 48Ω lamp -> 24V return (exact 0.500 A)
