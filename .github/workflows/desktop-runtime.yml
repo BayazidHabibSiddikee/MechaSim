@@ -122,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           deb=(src-tauri/target/release/bundle/deb/*.deb)
-          sudo apt-get install -y "${deb[0]}"
+          sudo apt-get install -y "./${deb[0]}"
           command -v mechasim
           set +e
           timeout 20s xvfb-run -a mechasim
