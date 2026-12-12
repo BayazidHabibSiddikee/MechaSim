@@ -269,8 +269,8 @@ describe('CircuitCanvas Smart Alignment Snap-Guide Lines', () => {
         externalDragSymbol: {
           symbolId: 'resistor',
           clientX: 300,
-          clientY: 223,
-          scenePoint: { x: 300, y: 223 },
+          clientY: 220,
+          scenePoint: { x: 300, y: 220 },
         },
       })
     );

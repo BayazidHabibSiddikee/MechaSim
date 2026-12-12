@@ -928,7 +928,7 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(openHtml).toContain('data-testid="power-tray-diag-tab"');
     expect(openHtml).toContain('Filter Atten');
     expect(openHtml).toContain('overflow-x-auto');
-    expect(openHtml).toContain('Power Electronics Analysis');
+    expect(openHtml).toContain('Power FFT Workbench');
     expect(openHtml).toContain('Harmonic Component Breakdown');
 
     // When fundamental + first 3 harmonics toggle is active, renders f1–4f1 legend & marker strip
@@ -1036,11 +1036,11 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(compPassHtml).not.toContain('Spec Limit Exceeded:');
   });
 
-  it('App header exposes Power FFT and SPICE/PCB triggers cleanly without the Main Workbench switcher bar', () => {
+  it('App header exposes Power FFT and standalone PCB triggers cleanly without the Main Workbench switcher bar', () => {
     installMockWindow();
     const html = renderToStaticMarkup(React.createElement(App));
     expect(html).toContain('data-testid="header-open-power-fft-btn"');
-    expect(html).toContain('data-testid="header-open-spice-pcb-btn"');
+    expect(html).toContain('data-testid="header-open-pcb-btn"');
     expect(html).toContain('data-testid="open-cheatsheet-modal-btn"');
     expect(html).not.toContain('data-testid="main-workbench-switcher-bar"');
     expect(html).not.toContain('data-testid="main-embedded-spice-fft-stage"');

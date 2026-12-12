@@ -11,16 +11,20 @@ import {
   ChevronUp,
   Compass,
   Crosshair,
-  Download,
   FileBox,
   Flame,
   Grid3x3,
   Layers,
   Move,
   Orbit,
+  Palette,
+  Plus,
   RotateCcw,
   RotateCw,
+  Search,
   ShieldAlert,
+  Trash2,
+  X,
 } from 'lucide-react';
 import {
   CircuitComponent,
@@ -50,10 +54,38 @@ import {
 } from '../../utils/heatMap';
 import { HeatMapLegendOverlay } from '../HeatMapLegendOverlay';
 import {
+  BREADBOARD_MATERIAL_OPTIONS,
+  BreadboardMaterialId,
+  CYLINDER_MATERIAL_OPTIONS,
+  CylinderMaterialId,
+  LEAD_FINISH_OPTIONS,
+  LeadFinishId,
+  TwinMaterialLibrary,
+  WORKBENCH_MATERIAL_OPTIONS,
+  WorkbenchMaterialId,
+  applyBreadboardSurfaceMaterial,
+  applyLeadFinishMaterial,
+  applyWorkbenchSurfaceMaterial,
   createTwinMaterialLibrary,
   resolveCylinderMaterialId,
-  TwinMaterialLibrary,
 } from './materials';
+import {
+  BREADBOARD_ALL_ROWS,
+  HARDWARE_COMPONENTS_CATALOG,
+  HARDWARE_COMPONENT_CATEGORIES,
+  HardwareComponentCategory,
+  PlacedBreadboardPart,
+  createBreadboardPlacement,
+  filterHardwareParts,
+  findNextAvailableBreadboardSlot,
+  getHardwarePartSpec,
+} from '../../data/hardwareComponentsCatalog';
+import {
+  BREADBOARD_SURFACE_Y,
+  buildBreadboardPartMesh3D,
+  disposeBreadboardPartGroup,
+  worldXZToBreadboardCoord,
+} from './breadboard3dBuilder';
 import {
   ComponentRig3D,
   ConnectionTube3D,
@@ -81,23 +113,12 @@ import {
   CollisionIssue3D,
   detectDigitalTwinCollisions,
 } from './collisionDetection';
-import {
-  Model3DExportFormat,
-  downloadExported3DModel,
-  exportCircuitAssemblyTo3DModel,
-  exportLiveSceneTo3DModel,
-} from '../../utils/export3dModel';
-import {
-  PreExportValidationReport,
-  validateCircuitConnectivityForExport,
-} from '../../utils/exportValidation';
-import { PreExportValidationModal } from '../PreExportValidationModal';
+import { AssetBrowserModal } from './3dAssetBrowserModal';
 
 export interface DigitalTwinViewProps {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   cadModels?: ImportedCadModel[];
-  circuitName?: string;
   selectedCompId: string | null;
   selectedCadId?: string | null;
   activeTool?: ToolId;
@@ -117,7 +138,10 @@ export interface DigitalTwinViewProps {
   onCommitMove?: (id: string, oldX: number, oldY: number, newX: number, newY: number) => void;
   onRotateComp?: (id: string) => void;
   onUpdateCadTransform?: (cadId: string, transform: ImportedCadModel['transform']) => void;
-  onStatus?: (msg: string) => void;
+  onUpdateComponentProperties?: (compId: string, patch: Record<string, any>) => void;
+  spiceProbeMode?: boolean;
+  onSpiceProbeComp?: (compId: string) => void;
+  onSpiceProbeConn?: (connId: string) => void;
 }
 
 export interface DigitalTwinClickOutcome {
@@ -619,7 +643,6 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   components,
   connections,
   cadModels = [],
-  circuitName = 'MechaSim 3D Assembly',
   selectedCompId,
   selectedCadId = null,
   activeTool = 'select',
@@ -639,7 +662,10 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   onCommitMove,
   onRotateComp,
   onUpdateCadTransform,
-  onStatus,
+  onUpdateComponentProperties,
+  spiceProbeMode = false,
+  onSpiceProbeComp,
+  onSpiceProbeConn,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
@@ -655,13 +681,20 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   const [heatTierFilter, setHeatTierFilter] = useState<HeatSeverity | null>(null);
   const [hoveredHeatCompId, setHoveredHeatCompId] = useState<string | null>(null);
   const [heatLegendCollapsed, setHeatLegendCollapsed] = useState(false);
-  const [exportMenuOpen, setExportMenuOpen] = useState(false);
-  const [exporting3d, setExporting3d] = useState(false);
-  const [exportNotice, setExportNotice] = useState<string | null>(null);
-  const [pending3dValidation, setPending3dValidation] = useState<{
-    format: Model3DExportFormat;
-    report: PreExportValidationReport;
-  } | null>(null);
+  const [assetBrowserOpen, setAssetBrowserOpen] = useState(false);
+  const [breadboardMode, setBreadboardMode] = useState(false);
+  const [showBreadboardLabels, setShowBreadboardLabels] = useState(true);
+  const [targetRow, setTargetRow] = useState('E');
+  const [targetCol, setTargetCol] = useState(15);
+  const [breadboardSubTab, setBreadboardSubTab] = useState<'parts' | 'coords'>('parts');
+  const [bbLibCategory, setBbLibCategory] = useState<'All' | HardwareComponentCategory>('All');
+  const [bbLibSearch, setBbLibSearch] = useState('');
+  const [placedBreadboardParts, setPlacedBreadboardParts] = useState<PlacedBreadboardPart[]>([]);
+  const [draggingBbPartId, setDraggingBbPartId] = useState<string | null>(null);
+  const [materialsPanelOpen, setMaterialsPanelOpen] = useState(false);
+  const [breadboardMatId, setBreadboardMatId] = useState<BreadboardMaterialId>('classic_ivory');
+  const [workbenchMatId, setWorkbenchMatId] = useState<WorkbenchMaterialId>('anodized_tslot');
+  const [leadFinishId, setLeadFinishId] = useState<LeadFinishId>('tinned_silver');
 
   const isHeatEnabled = heatMapEnabled ?? internalHeatEnabled;
   const resolvedHeatFocus = heatMapFocus ?? internalHeatFocus;
@@ -740,6 +773,13 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   const heatAnalysisRef = useRef(heatAnalysis);
   const heatTierFilterRef = useRef(heatTierFilter);
   const hoveredHeatCompIdRef = useRef(hoveredHeatCompId);
+  const breadboardModeRef = useRef(breadboardMode);
+  const showBreadboardLabelsRef = useRef(showBreadboardLabels);
+  const placedBreadboardPartsRef = useRef(placedBreadboardParts);
+  const breadboardMatRef = useRef(breadboardMatId);
+  const workbenchMatRef = useRef(workbenchMatId);
+  const leadFinishRef = useRef(leadFinishId);
+  const spiceProbeModeRef = useRef(spiceProbeMode);
   const benchCenterRef = useRef<{ centerX: number; centerY: number } | null>(null);
   const callbacksRef = useRef({
     onSelectComp,
@@ -749,6 +789,8 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     onCommitMove,
     onRotateComp,
     onUpdateCadTransform,
+    onSpiceProbeComp,
+    onSpiceProbeConn,
   });
 
   componentsRef.current = components;
@@ -767,6 +809,13 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   heatAnalysisRef.current = heatAnalysis;
   heatTierFilterRef.current = heatTierFilter;
   hoveredHeatCompIdRef.current = hoveredHeatCompId;
+  breadboardModeRef.current = breadboardMode;
+  showBreadboardLabelsRef.current = showBreadboardLabels;
+  placedBreadboardPartsRef.current = placedBreadboardParts;
+  breadboardMatRef.current = breadboardMatId;
+  workbenchMatRef.current = workbenchMatId;
+  leadFinishRef.current = leadFinishId;
+  spiceProbeModeRef.current = spiceProbeMode;
   callbacksRef.current = {
     onSelectComp,
     onSelectCad,
@@ -775,17 +824,22 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     onCommitMove,
     onRotateComp,
     onUpdateCadTransform,
+    onSpiceProbeComp,
+    onSpiceProbeConn,
   };
 
   // Imperative scene hooks exposed by the WebGL mount effect
   const syncAssemblyRef = useRef<(() => void) | null>(null);
   const syncCadRef = useRef<(() => void) | null>(null);
   const syncGizmoRef = useRef<(() => void) | null>(null);
+  const syncBreadboardPartsRef = useRef<(() => void) | null>(null);
+  const syncMaterialsRef = useRef<(() => void) | null>(null);
+  const raycastBreadboardDropRef = useRef<
+    ((clientX: number, clientY: number) => { row: (typeof BREADBOARD_ALL_ROWS)[number]; col: number } | null) | null
+  >(null);
   const recenterBenchRef = useRef<(() => void) | null>(null);
   const requestRenderRef = useRef<(() => void) | null>(null);
   const evaluateCollisionsRef = useRef<(() => void) | null>(null);
-  const exportRootsRef = useRef<THREE.Object3D[]>([]);
-  const exportNoticeTimerRef = useRef<number | null>(null);
   const activeDragRef = useRef<
     | { kind: 'comp'; compId: string; oldX: number; oldY: number }
     | { kind: 'cad'; cadId: string }
@@ -884,13 +938,160 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     benchGroup.add(floorPlane);
     scene.add(benchGroup);
 
+    // Hardware Breadboard Surface Overlay (Pluggable 30-Col x 10-Row A–J Matrix + Red/Blue Power Rails)
+    const breadboardSurfaceGroup = new THREE.Group();
+    const bbSlabMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.45,
+      metalness: 0.05,
+    });
+    const bbHoleMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.8,
+      metalness: 0.2,
+    });
+    const bbRailRedMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      metalness: 0.25,
+      roughness: 0.34,
+    });
+    const bbRailBlueMat = new THREE.MeshStandardMaterial({
+      color: 0x1e60ad,
+      metalness: 0.35,
+      roughness: 0.38,
+    });
+    const bbLeadMat = new THREE.MeshStandardMaterial({
+      color: 0xdce3ec,
+      metalness: 0.94,
+      roughness: 0.18,
+    });
+    const bbSlab = new THREE.Mesh(new THREE.BoxGeometry(14.8, 0.06, 9.6), bbSlabMat);
+    bbSlab.position.set(0, 0.03, 0);
+    bbSlab.receiveShadow = true;
+    breadboardSurfaceGroup.add(bbSlab);
+
+    // Center DIP Channel Trench
+    const trench = new THREE.Mesh(new THREE.BoxGeometry(14.8, 0.035, 0.45), bbHoleMat);
+    trench.position.set(0, 0.048, 0);
+    breadboardSurfaceGroup.add(trench);
+
+    // Top & Bottom Power Rail Stripes (Red +VCC / Blue GND)
+    const railRedTop = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.015, 0.08), bbRailRedMat);
+    railRedTop.position.set(0, 0.062, -4.35);
+    const railBlueTop = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.015, 0.08), bbRailBlueMat);
+    railBlueTop.position.set(0, 0.062, -4.05);
+    const railRedBot = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.015, 0.08), bbRailRedMat);
+    railRedBot.position.set(0, 0.062, 4.05);
+    const railBlueBot = new THREE.Mesh(new THREE.BoxGeometry(14.2, 0.015, 0.08), bbRailBlueMat);
+    railBlueBot.position.set(0, 0.062, 4.35);
+    breadboardSurfaceGroup.add(railRedTop, railBlueTop, railRedBot, railBlueBot);
+
+    // Pluggable Coordinate Tie-Point Socket Grid (30 Columns x 10 Rows A–E and F–J)
+    const holeGeo = new THREE.BoxGeometry(0.11, 0.016, 0.11);
+    const rowZOffsets = [-3.2, -2.5, -1.8, -1.1, -0.4, 0.4, 1.1, 1.8, 2.5, 3.2];
+    for (let col = 1; col <= 30; col++) {
+      const colX = -6.96 + (col - 1) * 0.48;
+      for (let r = 0; r < rowZOffsets.length; r++) {
+        const hole = new THREE.Mesh(holeGeo, bbHoleMat);
+        hole.position.set(colX, 0.062, rowZOffsets[r]);
+        breadboardSurfaceGroup.add(hole);
+      }
+    }
+
+    // 3D Row (A–E, F–J) and Column (1–30) Silkscreen Coordinate Labels Group
+    const breadboardLabelsGroup = new THREE.Group();
+    if (typeof document !== 'undefined') {
+      const makeCoordLabelMesh = (text: string, w: number, h: number) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, 64, 64);
+          ctx.fillStyle = '#0f172a';
+          ctx.font = 'bold 36px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(text, 32, 32);
+        }
+        const tex = new THREE.CanvasTexture(canvas);
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          depthWrite: false,
+        });
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+        mesh.rotation.x = -Math.PI / 2;
+        return mesh;
+      };
+
+      const rowNames = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+      for (let r = 0; r < rowNames.length; r++) {
+        const lblLeft = makeCoordLabelMesh(rowNames[r], 0.28, 0.28);
+        lblLeft.position.set(-7.3, 0.064, rowZOffsets[r]);
+        const lblRight = makeCoordLabelMesh(rowNames[r], 0.28, 0.28);
+        lblRight.position.set(7.3, 0.064, rowZOffsets[r]);
+        breadboardLabelsGroup.add(lblLeft, lblRight);
+      }
+
+      for (let col = 1; col <= 30; col++) {
+        const colX = -6.96 + (col - 1) * 0.48;
+        const colTop = makeCoordLabelMesh(String(col), 0.26, 0.26);
+        colTop.position.set(colX, 0.064, -3.65);
+        const colBot = makeCoordLabelMesh(String(col), 0.26, 0.26);
+        colBot.position.set(colX, 0.064, 3.65);
+        breadboardLabelsGroup.add(colTop, colBot);
+      }
+    }
+    breadboardLabelsGroup.visible = showBreadboardLabelsRef.current;
+    breadboardSurfaceGroup.add(breadboardLabelsGroup);
+    const breadboardPartsGroup = new THREE.Group();
+    breadboardSurfaceGroup.add(breadboardPartsGroup);
+    breadboardSurfaceGroup.visible = breadboardModeRef.current;
+    scene.add(breadboardSurfaceGroup);
+
+    const clearBreadboardParts3D = () => {
+      while (breadboardPartsGroup.children.length > 0) {
+        const child = breadboardPartsGroup.children[0];
+        breadboardPartsGroup.remove(child);
+        disposeBreadboardPartGroup(child, [bbLeadMat]);
+      }
+    };
+
+    const syncBreadboardParts3D = () => {
+      clearBreadboardParts3D();
+      for (const item of placedBreadboardPartsRef.current) {
+        breadboardPartsGroup.add(buildBreadboardPartMesh3D(item, bbLeadMat));
+      }
+    };
+
+    const syncMaterials3D = () => {
+      applyBreadboardSurfaceMaterial(
+        bbSlabMat,
+        bbHoleMat,
+        bbRailRedMat,
+        bbRailBlueMat,
+        breadboardMatRef.current
+      );
+      applyWorkbenchSurfaceMaterial(
+        mats.workbenchTop,
+        mats.workbenchTex,
+        workbenchMatRef.current
+      );
+      applyLeadFinishMaterial(bbLeadMat, leadFinishRef.current);
+    };
+
+    syncBreadboardPartsRef.current = syncBreadboardParts3D;
+    syncMaterialsRef.current = syncMaterials3D;
+    syncMaterials3D();
+    syncBreadboardParts3D();
+
     // Dynamic assembly container, imported CAD container & 3D collision interference markers
     const assemblyGroup = new THREE.Group();
     scene.add(assemblyGroup);
 
     const cadGroup = new THREE.Group();
     scene.add(cadGroup);
-    exportRootsRef.current = [assemblyGroup, cadGroup];
 
     const collisionMarkerGeo = new THREE.SphereGeometry(0.085, 14, 12);
     const collisionMarkersGroup = new THREE.Group();
@@ -1408,8 +1609,22 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     const raycaster = new THREE.Raycaster();
     raycaster.params.Line.threshold = 0.04;
     const dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const bbDropPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BREADBOARD_SURFACE_Y);
     const dragHitPoint = new THREE.Vector3();
     const dragOffset = new THREE.Vector3();
+
+    raycastBreadboardDropRef.current = (clientX: number, clientY: number) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const ndc = new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(ndc, camera);
+      const hit = new THREE.Vector3();
+      if (!raycaster.ray.intersectPlane(bbDropPlane, hit)) return null;
+      return worldXZToBreadboardCoord(hit.x, hit.z);
+    };
     let pointerDownPos = { x: 0, y: 0 };
     let lastHoverCheckMs = 0;
     let activePointerId: number | null = null;
@@ -1426,26 +1641,32 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     };
 
-    const pickTarget = (event: MouseEvent): { compId: string | null; cadId: string | null } => {
+    const pickTarget = (
+      event: MouseEvent
+    ): { compId: string | null; cadId: string | null; connId: string | null } => {
       updateNdc(event.clientX, event.clientY);
       raycaster.setFromCamera(_ndc, camera);
       const hits = raycaster.intersectObjects([...cadGroup.children, ...assemblyGroup.children], true);
       for (const h of hits) {
         if (h.object.userData?.isHelperOverlay || h.object.userData?.isGizmo) continue;
+        if (typeof h.object.userData?.connId === 'string') {
+          return { compId: null, cadId: null, connId: h.object.userData.connId };
+        }
         if (typeof h.object.userData?.cadId === 'string') {
-          return { compId: null, cadId: h.object.userData.cadId };
+          return { compId: null, cadId: h.object.userData.cadId, connId: null };
         }
         if (typeof h.object.userData?.compId === 'string') {
-          return { compId: h.object.userData.compId, cadId: null };
+          return { compId: h.object.userData.compId, cadId: null, connId: null };
         }
       }
-      return { compId: null, cadId: null };
+      return { compId: null, cadId: null, connId: null };
     };
 
     // Capture phase runs before OrbitControls._onPointerDown so dragging a 3D object never initiates camera orbit
     const onPointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
       if (e.button !== 0) return;
+      if (spiceProbeModeRef.current) return;
       if (activeToolRef.current === 'toggle') return;
 
       if (edit3dModeRef.current === 'move' && transformControls.object) {
@@ -1638,6 +1859,16 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 5) return; // Ignore orbit drags
       const picked = pickTarget(e);
+      if (spiceProbeModeRef.current) {
+        if (picked.connId) {
+          callbacksRef.current.onSpiceProbeConn?.(picked.connId);
+          return;
+        }
+        if (picked.compId) {
+          callbacksRef.current.onSpiceProbeComp?.(picked.compId);
+          return;
+        }
+      }
       const outcome = resolveDigitalTwinClickAction({
         activeTool: activeToolRef.current,
         picked,
@@ -1677,6 +1908,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     const updateSceneKinematics = (dt: number): boolean => {
       let animating = false;
       const snap = simSnapshotRef.current;
+      const isRunning = simRunningRef.current;
       const selectedId = selectedCompIdRef.current;
 
       // Smooth exploded-view separation
@@ -1776,13 +2008,13 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
           const targetX = vpos * (rig.spoolTravel ?? 0.22);
           rig.spool.position.x = THREE.MathUtils.damp(rig.spool.position.x, targetX, 16, dt);
           if (rig.solenoidMatA) {
-            const aOn = vpos === 1;
+            const aOn = isRunning && vpos === 1;
             rig.solenoidMatA.color.setHex(aOn ? 0xf59e0b : 0x334155);
             rig.solenoidMatA.emissive.setHex(aOn ? 0xd97706 : 0x000000);
             rig.solenoidMatA.emissiveIntensity = aOn ? 1.1 : 0;
           }
           if (rig.solenoidMatB) {
-            const bOn = vpos === -1;
+            const bOn = isRunning && vpos === -1;
             rig.solenoidMatB.color.setHex(bOn ? 0x38bdf8 : 0x334155);
             rig.solenoidMatB.emissive.setHex(bOn ? 0x0284c7 : 0x000000);
             rig.solenoidMatB.emissiveIntensity = bOn ? 1.1 : 0;
@@ -1829,8 +2061,16 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
 
         // 7. Electrical / relief / digital / reed-sensor / PLC status LEDs & OLED faces
         if (rig.statusLedMat) {
-          const active = Boolean(st?.energized || st?.open || st?.logicOut);
-          const fault = Boolean(st?.shortCircuit || st?.blown || st?.tripped || st?.cavitation);
+          const active =
+            !isRunning ||
+            rig.compType === 'switch_push_nc' ||
+            rig.compType === 'estop_nc' ||
+            rig.compType === 'relay_contact_nc'
+              ? false
+              : rig.compType === 'limit_switch_nc'
+                ? Boolean(st?.open)
+                : Boolean(st?.energized || st?.open || st?.logicOut);
+          const fault = isRunning && Boolean(st?.shortCircuit || st?.blown || st?.tripped || st?.cavitation);
           if (fault) {
             rig.statusLedMat.color.setHex(0xf43f5e);
             rig.statusLedMat.emissive.setHex(0xe11d48);
@@ -1855,6 +2095,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                     rig.compType === 'temp_sensor' ||
                     rig.compType === 'hall_sensor' ||
                     rig.compType === 'plc_8i8o' ||
+                    rig.compType === 'plc_16i16o' ||
                     rig.compType === 'circuit_breaker'
                   ? 0x22c55e
                   : 0xf59e0b;
@@ -1900,17 +2141,29 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
             const ma = Number(comp.properties.current_a ?? 0.02) * 1000;
             updateRigLcdReadout(rig, 'DC LOOP', `${ma.toFixed(0)} mA`, '#10b981');
           } else if (rig.compType === 'vfd_drive') {
-            const hz = Number(comp.properties.freq_hz ?? 50);
-            const eff = Number(comp.properties.efficiency ?? 96);
-            updateRigLcdReadout(rig, `VFD η${eff}%`, `${hz.toFixed(1)} Hz`, '#22c55e');
+            if (String(comp.properties.inverter_mode ?? '') === 'spwm_full_bridge') {
+              const pm = st?.pvInverterMetrics;
+              const vOut = pm ? pm.vOutRms : Number(comp.properties.voltage ?? 230);
+              const thd = pm ? pm.vOutThdPct : 0;
+              updateRigLcdReadout(
+                rig,
+                `1Φ VSI ${pm ? `THD ${thd.toFixed(1)}%` : `${Number(comp.properties.fs_khz ?? 10)}kHz`}`,
+                `${vOut.toFixed(1)} V`,
+                pm?.targetVoltageOk ? '#22c55e' : '#f59e0b'
+              );
+            } else {
+              const hz = Number(comp.properties.freq_hz ?? 50);
+              const eff = Number(comp.properties.efficiency ?? 96);
+              updateRigLcdReadout(rig, `VFD η${eff}%`, `${hz.toFixed(1)} Hz`, '#22c55e');
+            }
           } else if (rig.compType === 'buck_converter') {
             const vo = st?.voltage ?? Number(comp.properties.v_out ?? 12);
             const eff = Number(comp.properties.efficiency ?? 92);
             updateRigLcdReadout(rig, `BUCK η${eff}%`, `${vo.toFixed(1)} V`, '#22c55e');
           } else if (rig.compType === 'lcd_16x2') {
-            const powered = st ? Boolean(st.energized) : comp.properties.auto_power !== false;
+            const powered = isRunning && Boolean(st?.energized);
             const lines = st?.displayLines ?? [
-              String(comp.properties.line1 ?? 'MechaSim'),
+              String(comp.properties.line1 ?? 'RoboSim'),
               String(comp.properties.line2 ?? 'Ready 5.0V'),
             ];
             updateRigMultiLineDisplay(rig, lines, {
@@ -1919,7 +2172,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
               backlightColor: String(comp.properties.backlight_color ?? 'green'),
             });
           } else if (rig.compType === 'oled_ssd1306') {
-            const powered = st ? Boolean(st.energized) : comp.properties.auto_power !== false;
+            const powered = isRunning && Boolean(st?.energized);
             const lines = st?.displayLines ?? [
               String(comp.properties.title ?? 'OLED 128x64'),
               String(comp.properties.message ?? 'I2C: 0x3C Ready'),
@@ -1934,7 +2187,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         // 7b. Compact PLC 8I/8O individual per-pin I0.0..I0.7 & Q0.0..Q0.7 emissive LEDs
         if (rig.plcInputLedMats) {
           for (const [pin, mat] of Object.entries(rig.plcInputLedMats)) {
-            const on = Boolean(st?.plcInputs?.[pin]);
+            const on = isRunning && Boolean(st?.plcInputs?.[pin]);
             mat.color.setHex(on ? 0x10b981 : 0x334155);
             mat.emissive.setHex(on ? 0x059669 : 0x000000);
             mat.emissiveIntensity = on ? 1.3 : 0;
@@ -1942,7 +2195,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
         }
         if (rig.plcOutputLedMats) {
           for (const [pin, mat] of Object.entries(rig.plcOutputLedMats)) {
-            const on = Boolean(st?.plcOutputs?.[pin]);
+            const on = isRunning && Boolean(st?.plcOutputs?.[pin]);
             mat.color.setHex(on ? 0xf59e0b : 0x334155);
             mat.emissive.setHex(on ? 0xd97706 : 0x000000);
             mat.emissiveIntensity = on ? 1.3 : 0;
@@ -2014,7 +2267,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
           continue;
         }
 
-        const cs = snap?.connectionStates[tube.connId];
+        const cs = isRunning ? snap?.connectionStates[tube.connId] : undefined;
         if (!cs) {
           tube.material.color.setHex(tube.domain === 'fluid' ? 0x263040 : 0x64748b);
           tube.material.emissive.setHex(0x000000);
@@ -2089,6 +2342,8 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       }
 
       collisionMarkersGroup.visible = showCollisions;
+      breadboardSurfaceGroup.visible = breadboardModeRef.current;
+      breadboardLabelsGroup.visible = showBreadboardLabelsRef.current;
       return animating || simRunningRef.current;
     };
 
@@ -2182,6 +2437,26 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       renderer.domElement.removeEventListener('dblclick', onDblClick);
       clearAssembly();
       clearCadModels();
+      clearBreadboardParts3D();
+      breadboardSurfaceGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          mesh.geometry.dispose();
+          const objMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          for (const m of objMats) {
+            if (m && m !== bbSlabMat && m !== bbHoleMat && m !== bbRailRedMat && m !== bbRailBlueMat && m !== bbLeadMat) {
+              const mapTex = (m as THREE.MeshBasicMaterial).map;
+              mapTex?.dispose();
+              m.dispose();
+            }
+          }
+        }
+      });
+      bbSlabMat.dispose();
+      bbHoleMat.dispose();
+      bbRailRedMat.dispose();
+      bbRailBlueMat.dispose();
+      bbLeadMat.dispose();
       collisionMarkerGeo.dispose();
       benchGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
@@ -2198,10 +2473,12 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       syncAssemblyRef.current = null;
       syncCadRef.current = null;
       syncGizmoRef.current = null;
+      syncBreadboardPartsRef.current = null;
+      syncMaterialsRef.current = null;
+      raycastBreadboardDropRef.current = null;
       recenterBenchRef.current = null;
       evaluateCollisionsRef.current = null;
       requestRenderRef.current = null;
-      exportRootsRef.current = [];
     };
   }, []);
 
@@ -2216,6 +2493,18 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     syncCadRef.current?.();
     requestRenderRef.current?.();
   }, [cadModels]);
+
+  // Synchronize 3D breadboard parts when placements change
+  useEffect(() => {
+    syncBreadboardPartsRef.current?.();
+    requestRenderRef.current?.();
+  }, [placedBreadboardParts]);
+
+  // Synchronize 3D breadboard, workbench, and lead materials live
+  useEffect(() => {
+    syncMaterialsRef.current?.();
+    requestRenderRef.current?.();
+  }, [breadboardMatId, workbenchMatId, leadFinishId]);
 
   // Attach/detach TransformControls gizmo & update snap settings on selection or mode changes
   useEffect(() => {
@@ -2302,56 +2591,88 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     }
   };
 
-  const performExport3D = async (format: Model3DExportFormat) => {
-    setExportMenuOpen(false);
-    setExporting3d(true);
-    try {
-      const liveRoots = exportRootsRef.current;
-      const hasLive = liveRoots.some((r) => r.children.length > 0);
-      const artifact = hasLive
-        ? await exportLiveSceneTo3DModel(liveRoots, circuitName, format)
-        : await exportCircuitAssemblyTo3DModel(
-            { components, connections, cadModels, circuitName },
-            format
-          );
-      downloadExported3DModel(artifact);
-      const msg = `Exported 3D model ${artifact.filename} (${(artifact.byteLength / 1024).toFixed(1)} KB)`;
-      setExportNotice(msg);
-      onStatus?.(msg);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : `Failed to export .${format} 3D model.`;
-      setExportNotice(msg);
-      onStatus?.(msg);
-    } finally {
-      setExporting3d(false);
-      if (exportNoticeTimerRef.current) {
-        window.clearTimeout(exportNoticeTimerRef.current);
-      }
-      exportNoticeTimerRef.current = window.setTimeout(() => setExportNotice(null), 3500);
-    }
+  const filteredBbParts = useMemo(
+    () => filterHardwareParts(HARDWARE_COMPONENTS_CATALOG, bbLibCategory, bbLibSearch),
+    [bbLibCategory, bbLibSearch]
+  );
+
+  const handlePlaceBbPart3D = (partId: string, row: (typeof BREADBOARD_ALL_ROWS)[number], col: number) => {
+    const placed = createBreadboardPlacement(partId, row, col);
+    if (!placed) return;
+    setPlacedBreadboardParts((prev) => [...prev, placed]);
+    setBreadboardMode(true);
+    setTimeout(() => requestRenderRef.current?.(), 0);
   };
 
-  const handleExport3D = async (format: Model3DExportFormat) => {
-    setExportMenuOpen(false);
-    const report = validateCircuitConnectivityForExport({
-      components,
-      connections,
-      cadModels,
-      targetKind: '3d_assembly',
-      targetLabel: `3D Model (.${format})`,
-    });
-    if (report.hasIssues) {
-      setPending3dValidation({ format, report });
-      onStatus?.(report.summary);
-      return;
+  const handleQuickPlaceBbPart3D = (partId: string) => {
+    const slot = findNextAvailableBreadboardSlot(partId, placedBreadboardParts);
+    handlePlaceBbPart3D(partId, slot.row, slot.col);
+  };
+
+  const cylinderComponents = useMemo(
+    () =>
+      components.filter(
+        (c) =>
+          c.type === 'double_acting_cyl' ||
+          c.type === 'single_acting_cyl' ||
+          c.type === 'telescopic_cyl' ||
+          c.type === 'pneu_double_cyl' ||
+          c.type === 'pneu_single_cyl'
+      ),
+    [components]
+  );
+
+  const selectedCylinder = useMemo(() => {
+    if (selectedCompId) {
+      const hit = cylinderComponents.find((c) => c.id === selectedCompId);
+      if (hit) return hit;
     }
-    await performExport3D(format);
+    return cylinderComponents[0] ?? null;
+  }, [cylinderComponents, selectedCompId]);
+
+  const activeCylinderMatId: CylinderMaterialId = resolveCylinderMaterialId(
+    selectedCylinder?.properties.material_3d
+  );
+
+  const handleSelectCylinderMaterial3D = (matId: CylinderMaterialId) => {
+    if (!onUpdateComponentProperties) return;
+    const targets =
+      selectedCompId && cylinderComponents.some((c) => c.id === selectedCompId)
+        ? cylinderComponents.filter((c) => c.id === selectedCompId)
+        : cylinderComponents;
+    for (const cyl of targets) {
+      onUpdateComponentProperties(cyl.id, { material_3d: matId });
+    }
+    requestRenderRef.current?.();
   };
 
   return (
     <div className="relative flex-1 min-h-0 bg-[#11151C] overflow-hidden select-none">
-      {/* Isolated WebGL mount container */}
-      <div ref={mountRef} className="w-full h-full cursor-grab" />
+      {/* Isolated WebGL mount container (accepts 3D breadboard part drops) */}
+      <div
+        ref={mountRef}
+        className="w-full h-full cursor-grab"
+        onDragOver={(e) => {
+          if (
+            draggingBbPartId ||
+            e.dataTransfer.types.includes('application/x-3d-bb-part')
+          ) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+          }
+        }}
+        onDrop={(e) => {
+          const partId =
+            e.dataTransfer.getData('application/x-3d-bb-part') || draggingBbPartId;
+          if (!partId) return;
+          e.preventDefault();
+          const coord =
+            raycastBreadboardDropRef.current?.(e.clientX, e.clientY) ??
+            findNextAvailableBreadboardSlot(partId, placedBreadboardParts);
+          handlePlaceBbPart3D(partId, coord.row, coord.col);
+          setDraggingBbPartId(null);
+        }}
+      />
 
       {/* Minimal Top-Left Scene Spec Status */}
       <div className="pointer-events-none absolute top-3 left-3 flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-[#1B1F26] border border-[#2E3542] text-[11px] text-slate-300">
@@ -2408,6 +2729,142 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
 
       {/* Collapsible Bottom Control Dock (Zero Viewport Occlusion, Solid Surface) */}
       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center z-20 max-w-[94%]">
+        {/* Expandable 3D Materials Studio Drawer anchored above the bottom dock (solid surface, zero backdrop-blur) */}
+        {dockOpen && materialsPanelOpen && (
+          <div
+            data-testid="digital-twin-materials-panel"
+            className="mb-1.5 w-[min(620px,94vw)] bg-[#1B1F26] border border-[#313948] rounded-lg shadow-2xl p-3 text-xs text-slate-200 space-y-2.5"
+          >
+            <div className="flex items-center justify-between border-b border-[#2E3542] pb-1.5">
+              <span className="font-semibold text-violet-300 flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5 text-violet-400" />
+                3D Materials &amp; Surface Finishes
+              </span>
+              <button
+                type="button"
+                onClick={() => setMaterialsPanelOpen(false)}
+                className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* Breadboard Substrate Material */}
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                  Breadboard Substrate
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {BREADBOARD_MATERIAL_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.finishNote}
+                      data-testid={`mat-breadboard-${opt.id}`}
+                      onClick={() => {
+                        setBreadboardMatId(opt.id);
+                        if (!breadboardMode) setBreadboardMode(true);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] transition-colors cursor-pointer ${
+                        breadboardMatId === opt.id
+                          ? 'bg-teal-600/25 border-teal-400 text-teal-100'
+                          : 'bg-[#11151C] border-[#2E3542] text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      <span className={`w-2.5 h-2.5 rounded-sm border border-white/30 ${opt.swatchClass}`} />
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Workbench Surface Finish */}
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                  Workbench Top Surface
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {WORKBENCH_MATERIAL_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.finishNote}
+                      data-testid={`mat-workbench-${opt.id}`}
+                      onClick={() => setWorkbenchMatId(opt.id)}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] transition-colors cursor-pointer ${
+                        workbenchMatId === opt.id
+                          ? 'bg-sky-600/25 border-sky-400 text-sky-100'
+                          : 'bg-[#11151C] border-[#2E3542] text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      <span className={`w-2.5 h-2.5 rounded-sm border border-white/30 ${opt.swatchClass}`} />
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Metallic Pin & Header Finish */}
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                  Component Pin / Lead Plating
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {LEAD_FINISH_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      title={opt.finishNote}
+                      data-testid={`mat-lead-${opt.id}`}
+                      onClick={() => setLeadFinishId(opt.id)}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] transition-colors cursor-pointer ${
+                        leadFinishId === opt.id
+                          ? 'bg-amber-600/25 border-amber-400 text-amber-100'
+                          : 'bg-[#11151C] border-[#2E3542] text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      <span className={`w-2.5 h-2.5 rounded-sm border border-white/30 ${opt.swatchClass}`} />
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Actuator / Cylinder Housing Material */}
+              <div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                  Actuator Barrel Alloy
+                  {cylinderComponents.length === 0 && (
+                    <span className="ml-1 font-normal lowercase text-slate-500">(add cylinder)</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {CYLINDER_MATERIAL_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={cylinderComponents.length === 0}
+                      title={opt.finishNote}
+                      onClick={() => handleSelectCylinderMaterial3D(opt.id)}
+                      className={`inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] transition-colors ${
+                        cylinderComponents.length === 0
+                          ? 'opacity-45 cursor-not-allowed bg-[#11151C] border-[#2E3542] text-slate-500'
+                          : activeCylinderMatId === opt.id
+                            ? 'bg-violet-600/25 border-violet-400 text-violet-100 cursor-pointer'
+                            : 'bg-[#11151C] border-[#2E3542] text-slate-300 hover:border-slate-500 cursor-pointer'
+                      }`}
+                    >
+                      <span className={`w-2.5 h-2.5 rounded-sm border border-white/30 ${opt.swatchClass}`} />
+                      <span>{opt.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Expandable Collision Diagnostics Drawer anchored above the bottom dock */}
         {dockOpen && issuesDrawerOpen && collisionEnabled && collisionIssues.length > 0 && (
           <div className="mb-1.5 w-[min(560px,92vw)] max-h-40 overflow-y-auto bg-[#1B1F26] border border-rose-500/50 rounded-lg shadow-2xl p-2.5 text-xs">
@@ -2625,6 +3082,54 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
               <span>Heat</span>
             </button>
 
+            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
+            <button
+              type="button"
+              data-testid="toggle-3d-breadboard-btn"
+              aria-pressed={breadboardMode}
+              onClick={() => {
+                setBreadboardMode((v) => !v);
+                setTimeout(() => requestRenderRef.current?.(), 0);
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                breadboardMode
+                  ? 'bg-teal-600/25 border-teal-500/60 text-teal-200'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-[#262D3A] border-transparent'
+              }`}
+            >
+              <Grid3x3 className="w-3.5 h-3.5 text-teal-400" />
+              <span>Breadboard</span>
+              {placedBreadboardParts.length > 0 && (
+                <span className="font-mono text-[10px]">({placedBreadboardParts.length})</span>
+              )}
+            </button>
+
+            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
+            <button
+              type="button"
+              data-testid="toggle-3d-materials-btn"
+              aria-pressed={materialsPanelOpen}
+              onClick={() => setMaterialsPanelOpen((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                materialsPanelOpen
+                  ? 'bg-violet-600/25 border-violet-500/60 text-violet-200'
+                  : 'text-slate-400 hover:text-slate-100 hover:bg-[#262D3A] border-transparent'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5 text-violet-400" />
+              <span>3D Materials</span>
+            </button>
+
+            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
+            <button
+              type="button"
+              onClick={() => setAssetBrowserOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/50 text-emerald-200 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span>3D Asset Browser</span>
+            </button>
+
             {onOpenCadImport && (
               <>
                 <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
@@ -2638,89 +3143,274 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
                 </button>
               </>
             )}
-
-            {/* 3D Model Export (.glb / .stl / .obj / .gltf) */}
-            <div className="hidden xl:block h-4 w-px bg-[#2E3542]" />
-            <div className="relative flex items-center">
-              <button
-                type="button"
-                data-testid="twin-export-glb-btn"
-                disabled={exporting3d || (components.length === 0 && cadModels.length === 0)}
-                onClick={() => void handleExport3D('glb')}
-                title="Download 3D assembly as binary glTF (.glb)"
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-l text-[11px] font-medium border transition-colors whitespace-nowrap ${
-                  components.length === 0 && cadModels.length === 0
-                    ? 'text-slate-600 border-[#2E3542] cursor-not-allowed'
-                    : 'bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/50 text-emerald-200 cursor-pointer'
-                }`}
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>{exporting3d ? 'Exporting...' : 'Export .glb'}</span>
-              </button>
-              <button
-                type="button"
-                data-testid="twin-export-3d-menu-btn"
-                disabled={exporting3d || (components.length === 0 && cadModels.length === 0)}
-                onClick={() => setExportMenuOpen((o) => !o)}
-                aria-label="More 3D export formats"
-                title="Choose 3D export format (.glb, .stl, .obj, .gltf)"
-                className={`px-1.5 py-1 rounded-r border border-l-0 transition-colors ${
-                  components.length === 0 && cadModels.length === 0
-                    ? 'text-slate-600 border-[#2E3542] cursor-not-allowed'
-                    : 'bg-emerald-600/20 hover:bg-emerald-600/30 border-emerald-500/50 text-emerald-200 cursor-pointer'
-                }`}
-              >
-                <ChevronUp className="w-3.5 h-3.5" />
-              </button>
-
-              {exportMenuOpen && (
-                <div
-                  data-testid="twin-export-3d-menu"
-                  className="absolute right-0 bottom-full mb-1.5 w-48 rounded-lg border border-[#313948] bg-[#1B1F26] shadow-2xl py-1 text-xs z-30"
-                >
-                  {(
-                    [
-                      { fmt: 'glb', label: 'glTF Binary', ext: '.glb' },
-                      { fmt: 'stl', label: '3D Print Mesh', ext: '.stl' },
-                      { fmt: 'obj', label: 'Wavefront Mesh', ext: '.obj' },
-                      { fmt: 'gltf', label: 'glTF JSON', ext: '.gltf' },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.fmt}
-                      type="button"
-                      data-testid={`twin-export-${item.fmt}-option`}
-                      onClick={() => void handleExport3D(item.fmt)}
-                      className="w-full flex items-center justify-between px-3 py-1.5 text-left text-slate-200 hover:bg-[#262D3A] cursor-pointer"
-                    >
-                      <span>{item.label}</span>
-                      <span className="font-mono text-[10px] text-emerald-300">{item.ext}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {exportNotice && (
-          <div className="mt-1.5 px-2.5 py-1 rounded bg-[#1B1F26] border border-emerald-500/40 text-[11px] text-emerald-300 shadow-lg">
-            {exportNotice}
           </div>
         )}
       </div>
 
-      <PreExportValidationModal
-        open={Boolean(pending3dValidation)}
-        report={pending3dValidation?.report ?? null}
-        busy={exporting3d}
-        onCancel={() => setPending3dValidation(null)}
-        onInspectComponent={(compId) => onSelectComp(compId)}
-        onInspectCad={(cadId) => onSelectCad?.(cadId)}
-        onExportAnyway={async () => {
-          if (!pending3dValidation) return;
-          const fmt = pending3dValidation.format;
-          setPending3dValidation(null);
-          await performExport3D(fmt);
+      {/* 3D Breadboard Parts & Coordinate Placement Panel (solid surface, zero backdrop-blur) */}
+      {breadboardMode && (
+        <div
+          data-testid="digital-twin-breadboard-panel"
+          className="absolute top-12 left-3 z-20 w-72 max-h-[calc(100%-8rem)] flex flex-col bg-[#1B1F26] border border-teal-500/50 rounded-lg shadow-2xl p-3 text-xs text-slate-200 space-y-2.5 overflow-hidden"
+        >
+          <div className="flex items-center justify-between border-b border-[#2E3542] pb-1.5 shrink-0">
+            <span className="font-semibold text-teal-300 flex items-center gap-1.5">
+              <Grid3x3 className="w-3.5 h-3.5 text-teal-400" />
+              3D Breadboard
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-pressed={showBreadboardLabels}
+                onClick={() => {
+                  setShowBreadboardLabels((v) => !v);
+                  setTimeout(() => requestRenderRef.current?.(), 0);
+                }}
+                className={`text-[10px] font-mono px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${
+                  showBreadboardLabels
+                    ? 'bg-teal-600/30 text-teal-200 border-teal-500/60'
+                    : 'bg-[#11151C] text-slate-400 border-[#2E3542] hover:text-slate-200'
+                }`}
+                title="Toggle 3D Row (A–J) and Column (1–30) Coordinate Labels"
+              >
+                {showBreadboardLabels ? 'Labels: ON' : 'Labels: OFF'}
+              </button>
+              <button
+                type="button"
+                aria-label="Close 3D Breadboard panel"
+                onClick={() => setBreadboardMode(false)}
+                className="p-0.5 text-slate-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 p-0.5 rounded bg-[#11151C] border border-[#2E3542] shrink-0">
+            <button
+              type="button"
+              data-testid="bb-tab-parts"
+              onClick={() => setBreadboardSubTab('parts')}
+              className={`py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                breadboardSubTab === 'parts'
+                  ? 'bg-teal-600/30 text-teal-200'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              3D Parts ({placedBreadboardParts.length})
+            </button>
+            <button
+              type="button"
+              data-testid="bb-tab-coords"
+              onClick={() => setBreadboardSubTab('coords')}
+              className={`py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${
+                breadboardSubTab === 'coords'
+                  ? 'bg-teal-600/30 text-teal-200'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Snap Coords
+            </button>
+          </div>
+
+          {breadboardSubTab === 'parts' ? (
+            <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+              <div className="relative shrink-0">
+                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={bbLibSearch}
+                  onChange={(e) => setBbLibSearch(e.target.value)}
+                  placeholder="Search 3D parts (555, HC-SR04, LED)..."
+                  data-testid="bb-parts-search"
+                  className="w-full bg-[#11151C] border border-[#2E3542] rounded pl-7 pr-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1 shrink-0">
+                {(['All', ...HARDWARE_COMPONENT_CATEGORIES] as const).map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setBbLibCategory(cat)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium border transition-colors cursor-pointer ${
+                      bbLibCategory === cat
+                        ? 'bg-teal-600/25 border-teal-500/60 text-teal-200'
+                        : 'bg-[#11151C] border-[#2E3542] text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="text-[10px] text-slate-400 shrink-0">
+                Drag any part onto the 3D breadboard or click <strong className="text-slate-200">+</strong> to place.
+              </div>
+
+              <div className="flex-1 min-h-[120px] max-h-52 overflow-y-auto space-y-1 pr-0.5">
+                {filteredBbParts.map((part) => (
+                  <div
+                    key={part.id}
+                    draggable
+                    data-testid={`bb-3d-part-${part.id}`}
+                    onDragStart={(e) => {
+                      setDraggingBbPartId(part.id);
+                      e.dataTransfer.setData('application/x-3d-bb-part', part.id);
+                      e.dataTransfer.effectAllowed = 'copy';
+                    }}
+                    onDragEnd={() => setDraggingBbPartId(null)}
+                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded bg-[#141820] border border-[#2A313E] hover:border-teal-500/50 cursor-grab active:cursor-grabbing"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: part.accentColor }}
+                        />
+                        <span className="font-medium text-slate-100 truncate">{part.name}</span>
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-400 truncate">
+                        {part.partNumber} · {part.pinCount}P
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      title={`Place ${part.name} in 3D`}
+                      data-testid={`bb-quick-place-${part.id}`}
+                      onClick={() => handleQuickPlaceBbPart3D(part.id)}
+                      className="shrink-0 p-1 rounded bg-teal-600/20 hover:bg-teal-600/40 border border-teal-500/40 text-teal-200 cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {placedBreadboardParts.length > 0 && (
+                <div className="pt-1.5 border-t border-[#2E3542] shrink-0 space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-slate-400">
+                    <span className="uppercase tracking-wider font-semibold">Seated on Board</span>
+                    <button
+                      type="button"
+                      onClick={() => setPlacedBreadboardParts([])}
+                      className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                  </div>
+                  <div className="max-h-24 overflow-y-auto space-y-1">
+                    {placedBreadboardParts.map((placed) => {
+                      const partSpec = getHardwarePartSpec(placed.partId);
+                      const firstCoord = placed.pinMappings[0]?.coord ?? `${placed.row}${placed.col}`;
+                      return (
+                        <div
+                          key={placed.instanceId}
+                          className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#11151C] border border-[#2E3542]"
+                        >
+                          <div className="min-w-0 flex items-center gap-1.5">
+                            <span className="font-mono text-[10px] text-teal-300 shrink-0">
+                              {firstCoord}
+                            </span>
+                            <span className="truncate text-[11px] text-slate-200">
+                              {partSpec?.name ?? placed.label}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            title="Remove from 3D breadboard"
+                            onClick={() =>
+                              setPlacedBreadboardParts((prev) =>
+                                prev.filter((item) => item.instanceId !== placed.instanceId)
+                              )
+                            }
+                            className="text-slate-500 hover:text-rose-400 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">Row (A–E / F–J)</label>
+                  <select
+                    value={targetRow}
+                    onChange={(e) => setTargetRow(e.target.value)}
+                    className="w-full bg-[#11151C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100"
+                  >
+                    {['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'].map((r) => (
+                      <option key={r} value={r}>
+                        Row {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">Column (1–30)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={targetCol}
+                    onChange={(e) =>
+                      setTargetCol(Math.max(1, Math.min(30, Number(e.target.value) || 1)))
+                    }
+                    className="w-full bg-[#11151C] border border-[#2E3542] rounded px-2 py-1 text-xs font-mono text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={!selectedCompId && components.length === 0}
+                onClick={() => {
+                  const targetComp =
+                    components.find((c) => c.id === selectedCompId) || components[0];
+                  if (!targetComp) return;
+                  const rows = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
+                  const rowIdx = Math.max(0, rows.indexOf(targetRow));
+                  const rowZOffsets = [-3.2, -2.5, -1.8, -1.1, -0.4, 0.4, 1.1, 1.8, 2.5, 3.2];
+                  const worldX = -6.96 + (targetCol - 1) * 0.48;
+                  const worldZ = rowZOffsets[rowIdx] ?? 0;
+                  const center = benchCenterRef.current ?? { centerX: 400, centerY: 300 };
+                  const nextXY = worldXZToSchematicXY(
+                    worldX,
+                    worldZ,
+                    targetComp.width,
+                    targetComp.height,
+                    center.centerX,
+                    center.centerY
+                  );
+                  onMoveCompLive?.(targetComp.id, nextXY.x, nextXY.y);
+                  onCommitMove?.(targetComp.id, targetComp.x, targetComp.y, nextXY.x, nextXY.y);
+                  onUpdateComponentProperties?.(targetComp.id, {
+                    breadboard_coord: `${targetRow}${targetCol}`,
+                  });
+                  requestRenderRef.current?.();
+                }}
+                className="w-full py-1.5 rounded bg-teal-600 hover:bg-teal-500 disabled:bg-slate-800 disabled:text-slate-500 text-white font-semibold transition-colors cursor-pointer"
+              >
+                Snap Component to {targetRow}{targetCol}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      <AssetBrowserModal
+        isOpen={assetBrowserOpen}
+        onClose={() => setAssetBrowserOpen(false)}
+        components={components}
+        onUpdateComponentProperties={(compId, patch) => {
+          onUpdateComponentProperties?.(compId, patch);
+          requestRenderRef.current?.();
         }}
       />
     </div>

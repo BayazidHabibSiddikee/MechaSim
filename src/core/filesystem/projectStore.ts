@@ -1,7 +1,14 @@
 import { CIRCUIT_PRESETS, CircuitPreset, PNEUMATIC_CONTROL_PRESET_IDS } from '../../presets/circuits';
 import { CircuitData, SimMode } from '../../types/circuit';
+import { PLCProgram } from '../../plc/types';
+import { PLC_TEMPLATES } from '../../plc/editorUtils';
+import { createBlankPlcProgram } from '../../plc/buildPlc';
 import { ImportedCadModel } from '../cad/types';
 import { FluidSimProject, FsNode } from './types';
+import {
+  sanitizeBrowserStorageValue,
+  serializeBrowserStorageValue,
+} from '../../utils/browserStoragePolicy';
 
 const DB_NAME = 'FluidSimStudioFS';
 const DB_VERSION = 1;
@@ -11,6 +18,7 @@ const FALLBACK_LS_KEY = 'fluidsim_studio_project_v1';
 
 export const DEFAULT_FOLDER_IDS = {
   circuits: 'dir_circuits',
+  plc: 'dir_plc_programs',
   cad: 'dir_cad_models',
   exports: 'dir_exports',
 } as const;
@@ -94,7 +102,6 @@ function buildPresetFsNode(preset: CircuitPreset, now: string, parentId: string)
     name: slugifyCtName(preset.title),
     kind: 'circuit',
     extension: '.ct',
-    createdAt: now,
     updatedAt: now,
     sizeBytes: jsonSize,
     simMode: preset.mode,
@@ -106,30 +113,6 @@ function buildPresetFsNode(preset: CircuitPreset, now: string, parentId: string)
         points: c.points.map((p) => ({ ...p })),
       })),
     },
-  };
-}
-
-/** Backfills createdAt on legacy project nodes that only stored updatedAt. */
-export function normalizeProjectTimestamps(project: FluidSimProject): FluidSimProject {
-  const fallbackNow = project.createdAt || project.updatedAt || new Date().toISOString();
-  let changed = false;
-  const nextNodes: Record<string, FsNode> = {};
-  for (const [id, node] of Object.entries(project.nodes)) {
-    if (!node.createdAt) {
-      nextNodes[id] = {
-        ...node,
-        createdAt: node.updatedAt || fallbackNow,
-      };
-      changed = true;
-    } else {
-      nextNodes[id] = node;
-    }
-  }
-  if (!changed) return project;
-  return {
-    ...project,
-    createdAt: project.createdAt || fallbackNow,
-    nodes: nextNodes,
   };
 }
 
@@ -151,10 +134,63 @@ export function syncStarterPresetsIntoProject(project: FluidSimProject): FluidSi
       parentId: null,
       name: 'Circuits',
       kind: 'folder',
-      createdAt: now,
       updatedAt: now,
     };
     changed = true;
+  }
+
+  const plcFolderId =
+    nextNodes[DEFAULT_FOLDER_IDS.plc]?.kind === 'folder'
+      ? DEFAULT_FOLDER_IDS.plc
+      : Object.values(nextNodes).find((n) => n.kind === 'folder' && n.name === 'PLC Programs')?.id ??
+        DEFAULT_FOLDER_IDS.plc;
+
+  if (!nextNodes[plcFolderId]) {
+    nextNodes[plcFolderId] = {
+      id: plcFolderId,
+      parentId: null,
+      name: 'PLC Programs',
+      kind: 'folder',
+      updatedAt: now,
+    };
+    changed = true;
+  }
+
+  let openPlcTabIds = Array.isArray(project.openPlcTabIds)
+    ? project.openPlcTabIds.filter((id) => nextNodes[id]?.kind === 'plc')
+    : [];
+  let activePlcTabId =
+    project.activePlcTabId && nextNodes[project.activePlcTabId]?.kind === 'plc'
+      ? project.activePlcTabId
+      : null;
+
+  const existingPlcNodes = Object.values(nextNodes).filter((n) => n.kind === 'plc');
+  if (existingPlcNodes.length === 0) {
+    const starterProg = clonePlcProgram(PLC_TEMPLATES[0].program);
+    const starterId = 'plc_starter_auto_dwell';
+    nextNodes[starterId] = {
+      id: starterId,
+      parentId: plcFolderId,
+      name: 'Auto_Cylinder_Dwell.plc',
+      kind: 'plc',
+      extension: '.plc',
+      updatedAt: now,
+      sizeBytes: JSON.stringify(starterProg).length,
+      plcProgram: starterProg,
+      plcSaved: true,
+    };
+    openPlcTabIds = [starterId];
+    activePlcTabId = starterId;
+    changed = true;
+  } else {
+    if (openPlcTabIds.length === 0) {
+      openPlcTabIds = [existingPlcNodes[0].id];
+      changed = true;
+    }
+    if (!activePlcTabId) {
+      activePlcTabId = openPlcTabIds[0] ?? existingPlcNodes[0].id;
+      changed = true;
+    }
   }
 
   for (const preset of CIRCUIT_PRESETS) {
@@ -170,7 +206,13 @@ export function syncStarterPresetsIntoProject(project: FluidSimProject): FluidSi
     ...project,
     updatedAt: now,
     nodes: nextNodes,
+    openPlcTabIds,
+    activePlcTabId,
   };
+}
+
+function clonePlcProgram(program: PLCProgram): PLCProgram {
+  return JSON.parse(JSON.stringify(program)) as PLCProgram;
 }
 
 /** Syncs starter presets and opens the requested preset IDs as tabs, activating activePresetId (or the first). */
@@ -215,7 +257,13 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'Circuits',
       kind: 'folder',
-      createdAt: now,
+      updatedAt: now,
+    },
+    [DEFAULT_FOLDER_IDS.plc]: {
+      id: DEFAULT_FOLDER_IDS.plc,
+      parentId: null,
+      name: 'PLC Programs',
+      kind: 'folder',
       updatedAt: now,
     },
     [DEFAULT_FOLDER_IDS.cad]: {
@@ -223,7 +271,6 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'CAD Models',
       kind: 'folder',
-      createdAt: now,
       updatedAt: now,
     },
     [DEFAULT_FOLDER_IDS.exports]: {
@@ -231,9 +278,22 @@ export function createDefaultFluidSimProject(): FluidSimProject {
       parentId: null,
       name: 'Exports & Data',
       kind: 'folder',
-      createdAt: now,
       updatedAt: now,
     },
+  };
+
+  const starterPlc = clonePlcProgram(PLC_TEMPLATES[0].program);
+  const starterPlcId = 'plc_starter_auto_dwell';
+  nodes[starterPlcId] = {
+    id: starterPlcId,
+    parentId: DEFAULT_FOLDER_IDS.plc,
+    name: 'Auto_Cylinder_Dwell.plc',
+    kind: 'plc',
+    extension: '.plc',
+    updatedAt: now,
+    sizeBytes: JSON.stringify(starterPlc).length,
+    plcProgram: starterPlc,
+    plcSaved: true,
   };
 
   let firstCircuitId: string | null = null;
@@ -261,6 +321,8 @@ export function createDefaultFluidSimProject(): FluidSimProject {
     nodes,
     openTabIds: defaultOpenTabs,
     activeTabId: defaultActiveTab,
+    openPlcTabIds: [starterPlcId],
+    activePlcTabId: starterPlcId,
     recentCircuitIds: defaultActiveTab ? [defaultActiveTab] : [],
   };
 }
@@ -279,7 +341,6 @@ export function createFolderNode(
     parentId,
     name: cleanName,
     kind: 'folder',
-    createdAt: now,
     updatedAt: now,
   };
   return {
@@ -318,7 +379,6 @@ export function createCircuitNode(
     name: normalizedName,
     kind: 'circuit',
     extension: normalizedName.slice(normalizedName.lastIndexOf('.')).toLowerCase(),
-    createdAt: now,
     updatedAt: now,
     sizeBytes: JSON.stringify(circuitData).length,
     simMode: mode,
@@ -349,6 +409,98 @@ export function createCircuitNode(
   };
 }
 
+export function normalizePlcFileName(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return 'blank_plc.plc';
+  return /\.(plc|ld\.json|json)$/i.test(trimmed) ? trimmed : `${trimmed}.plc`;
+}
+
+export function createPlcNode(
+  project: FluidSimProject,
+  fileName: string,
+  plcProgram?: PLCProgram,
+  parentId: string | null = DEFAULT_FOLDER_IDS.plc,
+  options?: { plcSaved?: boolean }
+): { project: FluidSimProject; nodeId: string } {
+  const safeParent =
+    parentId && project.nodes[parentId]?.kind === 'folder'
+      ? parentId
+      : project.nodes[DEFAULT_FOLDER_IDS.plc]?.kind === 'folder'
+        ? DEFAULT_FOLDER_IDS.plc
+        : null;
+  const plcSaved = options?.plcSaved ?? false;
+  const displayName = plcSaved ? normalizePlcFileName(fileName) : fileName.trim() || 'Blank PLC';
+  const cleanTitle = displayName.replace(/\.(plc|ld\.json|json)$/i, '');
+  const baseProg = plcProgram
+    ? clonePlcProgram(plcProgram)
+    : createBlankPlcProgram(cleanTitle);
+  const programToStore: PLCProgram = {
+    ...baseProg,
+    name: cleanTitle || baseProg.name || 'Blank PLC',
+  };
+  const nodeId = makeNodeId('plc');
+  const now = new Date().toISOString();
+  const node: FsNode = {
+    id: nodeId,
+    parentId: safeParent,
+    name: displayName,
+    kind: 'plc',
+    extension: '.plc',
+    updatedAt: now,
+    sizeBytes: JSON.stringify(programToStore).length,
+    plcProgram: programToStore,
+    plcSaved,
+  };
+  const existingOpenPlc = project.openPlcTabIds ?? [];
+  const openPlcTabIds = existingOpenPlc.includes(nodeId)
+    ? existingOpenPlc
+    : [...existingOpenPlc, nodeId];
+
+  return {
+    nodeId,
+    project: {
+      ...project,
+      updatedAt: now,
+      nodes: { ...project.nodes, [nodeId]: node },
+      openPlcTabIds,
+      activePlcTabId: nodeId,
+    },
+  };
+}
+
+export function savePlcNode(
+  project: FluidSimProject,
+  nodeId: string,
+  plcProgram: PLCProgram,
+  newName?: string
+): FluidSimProject {
+  const existing = project.nodes[nodeId];
+  if (!existing || existing.kind !== 'plc') return project;
+  const now = new Date().toISOString();
+  const nextName = newName ? normalizePlcFileName(newName) : normalizePlcFileName(existing.name);
+  const cleanTitle = nextName.replace(/\.(plc|ld\.json|json)$/i, '');
+  const storedProg: PLCProgram = {
+    ...clonePlcProgram(plcProgram),
+    name: cleanTitle || plcProgram.name,
+  };
+  return {
+    ...project,
+    updatedAt: now,
+    nodes: {
+      ...project.nodes,
+      [nodeId]: {
+        ...existing,
+        name: nextName,
+        extension: '.plc',
+        updatedAt: now,
+        sizeBytes: JSON.stringify(storedProg).length,
+        plcProgram: storedProg,
+        plcSaved: true,
+      },
+    },
+  };
+}
+
 export function addCadAssetNode(
   project: FluidSimProject,
   cadModel: ImportedCadModel,
@@ -366,7 +518,6 @@ export function addCadAssetNode(
     name: cadModel.fileName,
     kind: 'cad',
     extension: ext,
-    createdAt: now,
     updatedAt: now,
     sizeBytes: cadModel.fileSize,
     cadModel,
@@ -398,34 +549,9 @@ export function updateCadAssetInProject(
       ...project.nodes,
       [cadId]: {
         ...existing,
-        createdAt: existing.createdAt ?? existing.updatedAt,
         updatedAt: now,
         cadModel: updated,
       },
-    },
-  };
-}
-
-export function setCircuitNodeThumbnail(
-  project: FluidSimProject,
-  nodeId: string,
-  thumbnailDataUrl: string | undefined
-): FluidSimProject {
-  const existing = project.nodes[nodeId];
-  if (!existing || existing.kind !== 'circuit') return project;
-  if (existing.thumbnailDataUrl === thumbnailDataUrl) return project;
-  const nextNode: FsNode = {
-    ...existing,
-    thumbnailDataUrl,
-  };
-  if (thumbnailDataUrl === undefined) {
-    delete nextNode.thumbnailDataUrl;
-  }
-  return {
-    ...project,
-    nodes: {
-      ...project.nodes,
-      [nodeId]: nextNode,
     },
   };
 }
@@ -446,7 +572,6 @@ export function addTelemetryNode(
     name: fileName,
     kind: 'telemetry',
     extension: extIdx >= 0 ? fileName.slice(extIdx).toLowerCase() : '.csv',
-    createdAt: now,
     updatedAt: now,
     sizeBytes: content.length,
     textContent: content,
@@ -473,12 +598,16 @@ export function renameFsNode(
   const updatedNode: FsNode = {
     ...node,
     name: trimmed,
-    createdAt: node.createdAt ?? node.updatedAt,
     updatedAt: now,
     circuitData:
       node.kind === 'circuit' && node.circuitData
         ? { ...node.circuitData, name: trimmed.replace(/\.(ct|json|fct)$/i, '') }
         : node.circuitData,
+    plcProgram:
+      node.kind === 'plc' && node.plcProgram
+        ? { ...node.plcProgram, name: trimmed.replace(/\.(plc|ld\.json|json)$/i, '') }
+        : node.plcProgram,
+    plcSaved: node.kind === 'plc' ? true : node.plcSaved,
     cadModel:
       node.kind === 'cad' && node.cadModel
         ? { ...node.cadModel, name: trimmed.replace(/\.[^.]+$/, ''), fileName: trimmed }
@@ -518,12 +647,20 @@ export function deleteFsNode(project: FluidSimProject, nodeId: string): FluidSim
   }
   const nextRecentCircuitIds = project.recentCircuitIds?.filter((id) => !toDelete.has(id));
 
+  const nextOpenPlcTabs = (project.openPlcTabIds ?? []).filter((id) => !toDelete.has(id));
+  let nextActivePlcTab = project.activePlcTabId ?? null;
+  if (nextActivePlcTab && toDelete.has(nextActivePlcTab)) {
+    nextActivePlcTab = nextOpenPlcTabs[nextOpenPlcTabs.length - 1] ?? null;
+  }
+
   return {
     ...project,
     updatedAt: new Date().toISOString(),
     nodes: nextNodes,
     openTabIds: nextOpenTabs,
     activeTabId: nextActiveTab,
+    openPlcTabIds: nextOpenPlcTabs,
+    activePlcTabId: nextActivePlcTab,
     ...(nextRecentCircuitIds !== undefined ? { recentCircuitIds: nextRecentCircuitIds } : {}),
   };
 }
@@ -537,14 +674,15 @@ export function duplicateFsNode(
   const dot = src.name.lastIndexOf('.');
   const copyName =
     dot > 0 ? `${src.name.slice(0, dot)}_copy${src.name.slice(dot)}` : `${src.name}_copy`;
-  const newNodeId = makeNodeId(src.kind === 'circuit' ? 'ct' : src.kind === 'cad' ? 'cad' : 'exp');
+  const newNodeId = makeNodeId(
+    src.kind === 'circuit' ? 'ct' : src.kind === 'plc' ? 'plc' : src.kind === 'cad' ? 'cad' : 'exp'
+  );
   const now = new Date().toISOString();
 
   const cloned: FsNode = {
     ...src,
     id: newNodeId,
     name: copyName,
-    createdAt: now,
     updatedAt: now,
     circuitData: src.circuitData
       ? {
@@ -558,6 +696,12 @@ export function duplicateFsNode(
             ...c,
             points: c.points.map((p) => ({ ...p })),
           })),
+        }
+      : undefined,
+    plcProgram: src.plcProgram
+      ? {
+          ...clonePlcProgram(src.plcProgram),
+          name: copyName.replace(/\.(plc|ld\.json|json)$/i, ''),
         }
       : undefined,
     cadModel: src.cadModel
@@ -581,27 +725,12 @@ export function duplicateFsNode(
   };
 }
 
-export type FsChildSortOrder = 'name' | 'updatedAt' | 'createdAt';
-
-export function getChildNodes(
-  project: FluidSimProject,
-  parentId: string | null,
-  sortBy: FsChildSortOrder = 'name'
-): FsNode[] {
+export function getChildNodes(project: FluidSimProject, parentId: string | null): FsNode[] {
   return Object.values(project.nodes)
     .filter((n) => n.parentId === parentId)
     .sort((a, b) => {
       if (a.kind === 'folder' && b.kind !== 'folder') return -1;
       if (a.kind !== 'folder' && b.kind === 'folder') return 1;
-      if (sortBy === 'updatedAt') {
-        const diff = (b.updatedAt || '').localeCompare(a.updatedAt || '');
-        if (diff !== 0) return diff;
-      } else if (sortBy === 'createdAt') {
-        const aCreated = a.createdAt ?? a.updatedAt ?? '';
-        const bCreated = b.createdAt ?? b.updatedAt ?? '';
-        const diff = bCreated.localeCompare(aCreated);
-        if (diff !== 0) return diff;
-      }
       return a.name.localeCompare(b.name);
     });
 }
@@ -665,7 +794,7 @@ export async function savePersistedProject(project: FluidSimProject): Promise<vo
     const db = await openFsDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put(project, ACTIVE_KEY);
+      tx.objectStore(STORE_NAME).put(sanitizeBrowserStorageValue(project), ACTIVE_KEY);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -676,7 +805,7 @@ export async function savePersistedProject(project: FluidSimProject): Promise<vo
   }
 
   try {
-    const serialized = JSON.stringify(project);
+    const serialized = serializeBrowserStorageValue(project);
     if (serialized.length < 3_500_000) {
       window.localStorage.setItem(FALLBACK_LS_KEY, serialized);
     }

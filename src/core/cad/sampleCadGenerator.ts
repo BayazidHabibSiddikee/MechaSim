@@ -69,7 +69,7 @@ export function generateSampleFreeCadFile(): ArrayBuffer {
   const docXml = `<?xml version="1.0" encoding="utf-8"?>
 <Document SchemaVersion="4" ProgramVersion="0.21.2R33771">
   <Properties Count="2">
-    <Property name="CreatedBy" type="App::PropertyString"><String value="MechaSim Mechanical Lab"/></Property>
+    <Property name="CreatedBy" type="App::PropertyString"><String value="FluidSim Mechanical Lab"/></Property>
     <Property name="Label" type="App::PropertyString"><String value="Hydraulic_Manifold_CETOP3"/></Property>
   </Properties>
   <Objects Count="4">
@@ -128,7 +128,7 @@ export function generateSampleFusion360File(): ArrayBuffer {
   const designTree = JSON.stringify(
     {
       fusionVersion: '2.0.19440',
-      author: 'MechaSim Mechatronics',
+      author: 'FluidSim Mechatronics',
       units: 'mm',
       components: [
         { name: 'Clevis_Yoke_Base', type: 'FusionBody' },
@@ -222,7 +222,7 @@ export function generateSampleStepFile(): ArrayBuffer {
   const stepText = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ISO 4401 Hydraulic Valve Subplate Block'),'2;1');
-FILE_NAME('valve_block_iso4401.step','2026-01-15T10:00:00',('MechaSim'),('Mechatronics Lab'),'OpenCASCADE STEP processor','FreeCAD 0.21 / SOLIDWORKS Compatible','');
+FILE_NAME('valve_block_iso4401.step','2026-01-15T10:00:00',('FluidSim Studio'),('Mechatronics Lab'),'OpenCASCADE STEP processor','FreeCAD 0.21 / SOLIDWORKS Compatible','');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;

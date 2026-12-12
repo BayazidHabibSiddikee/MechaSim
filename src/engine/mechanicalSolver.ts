@@ -139,15 +139,17 @@ export function stepCylinderDynamics(
   const fDriving = fA - fB - fSpring - geom.loadForceN;
 
   // Viscous seal damping (N*s/m) - zero at rest so static force balance is exact
-  const cViscBase = geom.isPneumatic ? 140 : 850;
-  const hasCushioning =
-    comp.type === 'cylinder_cushioned' || Boolean(comp.properties.cushioning);
-  const inCushionZone =
-    hasCushioning && ((pos >= 0.85 && vel > 0) || (pos <= 0.15 && vel < 0));
-  const cVisc = inCushionZone ? cViscBase * 2.5 : cViscBase;
-  const rawVisc = cVisc * vel;
-  const maxVisc = inCushionZone && h > 1e-9 ? (Math.abs(vel) * geom.mass * 0.8) / h : Infinity;
-  const fViscous = Math.sign(rawVisc) * Math.min(Math.abs(rawVisc), maxVisc);
+  const hasCushioning = Boolean(comp.properties.cushioning) || comp.type === 'cylinder_cushioned';
+  let cushionFactor = 1;
+  if (hasCushioning) {
+    if (vel > 0 && pos > 0.88) {
+      cushionFactor = 1 + 4.5 * ((pos - 0.88) / 0.12);
+    } else if (vel < 0 && pos < 0.12) {
+      cushionFactor = 1 + 4.5 * ((0.12 - pos) / 0.12);
+    }
+  }
+  const cVisc = (geom.isPneumatic ? 140 : 850) * cushionFactor;
+  const fViscous = cVisc * vel;
 
   // Coulomb static / kinetic friction
   let netForce: number;

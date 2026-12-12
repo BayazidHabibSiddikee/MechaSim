@@ -11,6 +11,7 @@ import {
   KeybindingMap,
   sanitizeKeybindings,
 } from './keyboardShortcuts';
+import { serializeBrowserStorageValue } from '../../utils/browserStoragePolicy';
 
 export type UiThemeId = 'dark' | 'white' | 'skyblue' | 'green' | 'pink' | 'brown';
 
@@ -245,7 +246,6 @@ export interface WorkspaceSettings {
   defaultGridSize: GridSizePx;
   defaultSnapToGrid: boolean;
   showPinLabels: boolean;
-  showWireLayers: boolean;
   favoriteSymbols: string[];
   keybindings: KeybindingMap;
   heatMap: HeatMapConfig;
@@ -346,7 +346,6 @@ export function createDefaultWorkspaceSettings(): WorkspaceSettings {
     defaultGridSize: 20,
     defaultSnapToGrid: true,
     showPinLabels: true,
-    showWireLayers: false,
     favoriteSymbols: [],
     keybindings: { ...DEFAULT_KEYBINDINGS },
     heatMap: createDefaultHeatMapConfig(),
@@ -422,8 +421,6 @@ export function sanitizeWorkspaceSettings(raw: unknown): WorkspaceSettings {
       typeof r.defaultSnapToGrid === 'boolean' ? r.defaultSnapToGrid : defaults.defaultSnapToGrid,
     showPinLabels:
       typeof r.showPinLabels === 'boolean' ? r.showPinLabels : defaults.showPinLabels,
-    showWireLayers:
-      typeof r.showWireLayers === 'boolean' ? r.showWireLayers : defaults.showWireLayers,
     favoriteSymbols: Array.isArray(r.favoriteSymbols)
       ? Array.from(
           new Set(
@@ -520,7 +517,7 @@ export function loadWorkspaceSettings(): WorkspaceSettings {
 export function saveWorkspaceSettings(settings: WorkspaceSettings): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, serializeBrowserStorageValue(settings));
   } catch {
     // Ignore storage quota errors
   }
@@ -593,6 +590,7 @@ export function buildAcceptStringFromAddons(
 ): string {
   const exts = new Set<string>([
     '.ct',
+    '.plc',
     '.json',
     '.prj',
     '.kicad_sch',
@@ -643,11 +641,14 @@ export function createProjectSnapshot(
   const next = [entry, ...existing].slice(0, MAX_SNAPSHOTS);
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, serializeBrowserStorageValue(next));
     } catch {
       // If quota exceeded, keep fewer snapshots
       try {
-        window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, JSON.stringify(next.slice(0, 2)));
+        window.localStorage.setItem(
+          SNAPSHOTS_STORAGE_KEY,
+          serializeBrowserStorageValue(next.slice(0, 2))
+        );
       } catch {
         // Ignore quota errors
       }
@@ -660,7 +661,7 @@ export function deleteProjectSnapshot(snapshotId: string): ProjectSnapshotEntry[
   const next = loadProjectSnapshots().filter((s) => s.id !== snapshotId);
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(SNAPSHOTS_STORAGE_KEY, serializeBrowserStorageValue(next));
     } catch {
       // Ignore storage errors
     }

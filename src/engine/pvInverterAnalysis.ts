@@ -1179,11 +1179,9 @@ export function extractPvInverterConfigFromCircuit(
   // 1. Resolve DC link voltage from a properly connected dc_supply / battery across L1 (DC+) & N (DC-)
   const l1Root = findRoot(`${vsiComp.id}::L1`);
   const nRoot = findRoot(`${vsiComp.id}::N`);
-  const l1Wired = l1Root !== `${vsiComp.id}::L1`;
-  const nWired = nRoot !== `${vsiComp.id}::N`;
   let vdc = 0;
   let foundSupply = false;
-  if (l1Wired && nWired && l1Root !== nRoot) {
+  if (l1Root !== nRoot) {
     for (const c of allElecComps) {
       if (c.type !== 'dc_supply' && c.type !== 'battery') continue;
       const pRoot = findRoot(`${c.id}::+`);
@@ -1194,13 +1192,29 @@ export function extractPvInverterConfigFromCircuit(
         break;
       }
     }
-  } else if (!l1Wired && !nWired && props.auto_power !== false) {
-    // Standalone VSI without wired DC pins falls back to configured DC bus parameter
-    vdc = Number(props.dc_bus_v ?? 400);
-    foundSupply = true;
   }
   if (!foundSupply) {
-    vdc = 0;
+    // Check if L1 or N is connected to any other electrical component port in the circuit
+    let l1Connected = l1Root !== `${vsiComp.id}::L1`;
+    let nConnected = nRoot !== `${vsiComp.id}::N`;
+    if (!l1Connected || !nConnected) {
+      for (const c of allElecComps) {
+        if (c.id === vsiComp.id) continue;
+        for (const p of ['+', '-', '1', '2', 'G', 'A', 'K', 'IN', 'OUT', 'IN+', 'OUT+', 'GND', 'L1', 'N']) {
+          const r = findRoot(`${c.id}::${p}`);
+          if (r === l1Root) l1Connected = true;
+          if (r === nRoot) nConnected = true;
+        }
+        if (l1Connected && nConnected) break;
+      }
+    }
+    if (!l1Connected && !nConnected && props.auto_power !== false) {
+      // Standalone VSI without wired DC pins falls back to configured DC bus parameter
+      vdc = Number(props.dc_bus_v ?? 400);
+      foundSupply = true;
+    } else {
+      vdc = 0;
+    }
   }
 
   // 2. Discover filter components (filter inductor, filter capacitor) & bypass state
@@ -1702,7 +1716,15 @@ export function analyzeSignalSpectrum(
 ): { harmonics: HarmonicSpectrumPoint[]; peaks: ClassifiedSpectralPeak[] } {
   const n = samples.length;
   if (n < 4 || !(sampleRateHz > 0) || !(fundamentalHz > 0)) return { harmonics: [], peaks: [] };
-  const windowed = applyFftWindow(samples, windowFunction);
+  // Harmonic analysis is an AC measurement. Remove the record mean before
+  // applying the window; otherwise the window's own spectrum leaks DC into
+  // low-frequency bins and inflates H1/THD on offset waveforms.
+  let dcMean = 0;
+  for (let i = 0; i < n; i++) dcMean += samples[i];
+  dcMean /= n;
+  const acSamples = new Float64Array(n);
+  for (let i = 0; i < n; i++) acSamples[i] = samples[i] - dcMean;
+  const windowed = applyFftWindow(acSamples, windowFunction);
   const dft = exactDftReal(windowed.windowed);
   const nyquistBin = Math.floor(n / 2);
   const binHz = sampleRateHz / n;

@@ -9,7 +9,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  StepForward,
   Trash2,
 } from 'lucide-react';
 import { CircuitComponent } from '../types/circuit';
@@ -23,7 +22,6 @@ import {
   buildTimingTracks,
   extractTimingTransitions,
 } from '../plc/timingDiagram';
-import { triggerTextDownload } from '../utils/download';
 
 export interface PlcTimingDiagramViewProps {
   program: PLCProgram;
@@ -42,30 +40,41 @@ export interface PlcTimingDiagramViewProps {
 type TrackFilter = 'all' | 'sensors_rungs' | 'io_only';
 type TimeWindowOption = 'fit' | 2000 | 5000 | 10000;
 
-const TRACK_COLORS: Record<TimingTrackKind, { stroke: string; fill: string; text: string; tag: string }> = {
+const TRACK_COLORS: Record<
+  TimingTrackKind,
+  { stroke: string; fill: string; text: string; tag: string; dot: string; name: string }
+> = {
   DI: {
-    stroke: '#10b981',
-    fill: 'rgba(16, 185, 129, 0.18)',
-    text: 'text-emerald-300',
-    tag: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+    stroke: '#16a34a',
+    fill: 'rgba(22, 163, 74, 0.16)',
+    text: 'text-[var(--fs-ok-text)]',
+    tag: 'bg-emerald-500/12 text-[var(--fs-ok-text)] border-emerald-500/35',
+    dot: 'bg-emerald-500',
+    name: 'DI Inputs',
   },
   RUNG: {
-    stroke: '#38bdf8',
-    fill: 'rgba(56, 189, 248, 0.20)',
-    text: 'text-sky-300',
-    tag: 'bg-sky-500/15 text-sky-300 border-sky-500/40',
+    stroke: '#2563eb',
+    fill: 'rgba(37, 99, 235, 0.16)',
+    text: 'text-[var(--fs-accent-text)]',
+    tag: 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border-[var(--fs-accent-border)]',
+    dot: 'bg-[var(--fs-accent)]',
+    name: 'Rungs',
   },
   DO: {
-    stroke: '#f59e0b',
-    fill: 'rgba(245, 158, 11, 0.18)',
-    text: 'text-amber-300',
-    tag: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+    stroke: '#d97706',
+    fill: 'rgba(217, 119, 6, 0.16)',
+    text: 'text-[var(--fs-warn-text)]',
+    tag: 'bg-amber-500/12 text-[var(--fs-warn-text)] border-amber-500/35',
+    dot: 'bg-amber-500',
+    name: 'DO Outputs',
   },
   MEM: {
-    stroke: '#a78bfa',
-    fill: 'rgba(167, 139, 250, 0.18)',
-    text: 'text-violet-300',
-    tag: 'bg-violet-500/15 text-violet-300 border-violet-500/40',
+    stroke: '#7c3aed',
+    fill: 'rgba(124, 58, 237, 0.15)',
+    text: 'text-violet-600 dark:text-violet-300',
+    tag: 'bg-violet-500/12 text-violet-600 dark:text-violet-300 border-violet-500/35',
+    dot: 'bg-violet-500',
+    name: 'Memory',
   },
 };
 
@@ -206,7 +215,13 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
       ].join(',')
     );
     const csv = [headers.join(','), ...rows].join('\n');
-    triggerTextDownload(csv, `plc-timing-trace-${Date.now()}.csv`, 'text/csv;charset=utf-8');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `plc-timing-trace-${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const buildStepPath = (track: TimingTrack): { line: string; area: string } => {
@@ -263,11 +278,11 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
       : '0.00';
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#14171D] overflow-hidden select-none">
+    <div className="flex-1 flex flex-col min-h-0 bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden select-none">
       {/* Top Toolbar */}
-      <div className="px-4 py-2 bg-[#181C23] border-b border-[#2B313C] flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="px-4 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 flex-wrap">
-          <div className="flex items-center p-0.5 bg-[#111419] border border-[#2B313C] rounded text-xs">
+          <div className="flex items-center p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-xs">
             {(
               [
                 ['all', 'All Signals'],
@@ -281,8 +296,8 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                 onClick={() => setTrackFilter(id)}
                 className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   trackFilter === id
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--fs-accent)] text-white'
+                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                 }`}
               >
                 {label}
@@ -290,7 +305,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center p-0.5 bg-[#111419] border border-[#2B313C] rounded text-xs font-mono">
+          <div className="flex items-center p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-xs font-mono">
             {(
               [
                 ['fit', 'Fit'],
@@ -305,8 +320,8 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                 onClick={() => setTimeWindowMs(win)}
                 className={`px-2 py-1 rounded text-[11px] whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   timeWindowMs === win
-                    ? 'bg-[#232933] text-sky-300 font-semibold'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
+                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                 }`}
               >
                 {label}
@@ -314,10 +329,10 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
             ))}
           </div>
 
-          <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
+          <span className="text-[11px] font-mono tabular-nums text-[var(--fs-text-3)] whitespace-nowrap">
             {timingHistory.length} scans · {totalDurationSec}s
             {faults.length > 0 && (
-              <span className="text-rose-400 font-semibold">
+              <span className="text-[var(--fs-err-text)] font-semibold">
                 {' · '}
                 {faults.length} {faults.length === 1 ? 'sequence fault' : 'sequence faults'}
               </span>
@@ -325,54 +340,106 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          {inspectedIdx !== null && timingHistory.length > 1 && (
-            <div className="flex items-center gap-0.5 mr-1 bg-[#111419] border border-[#2B313C] rounded p-0.5">
-              <button
-                type="button"
-                aria-label="Previous scan"
-                disabled={inspectedIdx <= 0}
-                onClick={() => setPinnedSampleIdx(Math.max(0, inspectedIdx - 1))}
-                className="p-1 text-slate-300 hover:text-white disabled:opacity-30 cursor-pointer"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" />
-              </button>
-              <span className="px-1.5 text-[11px] font-mono tabular-nums text-sky-300">
-                #
-                {inspectedSample?.scanIndex ?? 0} ·{' '}
-                {((inspectedSample?.timeMs ?? 0) / 1000).toFixed(2)}s
-              </span>
-              <button
-                type="button"
-                aria-label="Next scan"
-                disabled={inspectedIdx >= timingHistory.length - 1}
-                onClick={() =>
-                  setPinnedSampleIdx(Math.min(timingHistory.length - 1, inspectedIdx + 1))
+        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+          {/* Always-visible Scan Navigation (Previous / Next) */}
+          <div className="flex items-center gap-0.5 mr-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded p-0.5">
+            <button
+              type="button"
+              aria-label="Previous scan"
+              title="Step cursor to previous recorded scan"
+              disabled={inspectedIdx === null || inspectedIdx <= 0}
+              onClick={() => {
+                if (inspectedIdx === null) return;
+                setHoverSampleIdx(null);
+                const nextIdx = Math.max(0, inspectedIdx - 1);
+                setPinnedSampleIdx(nextIdx);
+                const targetSample = timingHistory[nextIdx];
+                if (targetSample && targetSample.timeMs < windowStartMs) {
+                  setTimeWindowMs('fit');
                 }
-                className="p-1 text-slate-300 hover:text-white disabled:opacity-30 cursor-pointer"
+              }}
+              className="p-1 text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+            </button>
+            <span className="px-1.5 text-[11px] font-mono tabular-nums text-[var(--fs-accent-text)] whitespace-nowrap">
+              {inspectedSample
+                ? `#${inspectedSample.scanIndex} · ${(inspectedSample.timeMs / 1000).toFixed(2)}s`
+                : 'No scans'}
+            </span>
+            <button
+              type="button"
+              aria-label="Next scan"
+              title="Step cursor to next recorded scan"
+              disabled={inspectedIdx === null || inspectedIdx >= timingHistory.length - 1}
+              onClick={() => {
+                if (inspectedIdx === null) return;
+                setHoverSampleIdx(null);
+                const nextIdx = Math.min(timingHistory.length - 1, inspectedIdx + 1);
+                setPinnedSampleIdx(nextIdx);
+                const targetSample = timingHistory[nextIdx];
+                if (targetSample && targetSample.timeMs > windowEndMs) {
+                  setTimeWindowMs('fit');
+                }
+              }}
+              className="p-1 text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+            {pinnedSampleIdx !== null && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHoverSampleIdx(null);
+                  setPinnedSampleIdx(null);
+                }}
+                title="Follow latest scan"
+                className="px-1.5 py-0.5 text-[10px] font-mono text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] cursor-pointer"
               >
-                <ChevronRight className="w-3.5 h-3.5" />
+                Live
               </button>
-              {pinnedSampleIdx !== null && (
-                <button
-                  type="button"
-                  onClick={() => setPinnedSampleIdx(null)}
-                  title="Follow live tail"
-                  className="px-1.5 py-0.5 text-[10px] font-mono text-slate-400 hover:text-white cursor-pointer"
-                >
-                  Live
-                </button>
-              )}
-            </div>
-          )}
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!timingRecording) onSetTimingRecording(true);
+              onTogglePlcRun();
+            }}
+            title={plcRunning ? 'Pause live PLC scans' : 'Run live PLC scans & record timing'}
+            className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              plcRunning
+                ? 'bg-amber-600 hover:bg-amber-500 text-white'
+                : 'bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white'
+            }`}
+          >
+            {plcRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+            <span>{plcRunning ? 'Pause' : 'Run'}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Single PLC scan"
+            title="Execute a single 50ms PLC scan and record sample"
+            onClick={() => {
+              if (!timingRecording) onSetTimingRecording(true);
+              setPinnedSampleIdx(null);
+              setHoverSampleIdx(null);
+              onSingleScan();
+            }}
+            className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-[var(--fs-text-1)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] rounded border border-[var(--fs-border)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+          >
+            <span>+1 Scan</span>
+          </button>
 
           <button
             type="button"
             onClick={() => onSetTimingRecording(!timingRecording)}
             className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               timingRecording
-                ? 'bg-emerald-600/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-600/25'
-                : 'bg-[#232933] border-[#313948] text-slate-300 hover:text-white'
+                ? 'bg-emerald-500/12 border-emerald-500/35 text-[var(--fs-ok-text)] hover:bg-emerald-500/20'
+                : 'bg-[var(--fs-surface)] border-[var(--fs-border)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
             }`}
           >
             {timingRecording ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -387,7 +454,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
               setPinnedSampleIdx(null);
               setHoverSampleIdx(null);
             }}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs text-slate-300 bg-[#232933] hover:bg-[#2F3746] disabled:opacity-40 disabled:cursor-not-allowed rounded border border-[#313948] whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1 text-xs text-[var(--fs-text-2)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] disabled:opacity-40 disabled:cursor-not-allowed rounded border border-[var(--fs-border)] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>Clear</span>
@@ -398,7 +465,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
             disabled={timingHistory.length === 0}
             onClick={handleExportCsv}
             title="Export PLC timing trace as CSV"
-            className="flex items-center gap-1 px-2.5 py-1 text-xs text-slate-300 bg-[#232933] hover:bg-[#2F3746] disabled:opacity-40 disabled:cursor-not-allowed rounded border border-[#313948] whitespace-nowrap shrink-0 cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1 text-xs text-[var(--fs-text-2)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] disabled:opacity-40 disabled:cursor-not-allowed rounded border border-[var(--fs-border)] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>CSV</span>
@@ -406,45 +473,54 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
         </div>
       </div>
 
+      {/* Compact Signal Color Legend */}
+      <div className="px-4 py-1 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] flex items-center justify-between gap-3 text-[11px] text-[var(--fs-text-3)] shrink-0">
+        <div className="flex items-center gap-3.5 flex-wrap">
+          {(['DI', 'RUNG', 'DO', 'MEM'] as TimingTrackKind[]).map((k) => (
+            <span key={k} className="inline-flex items-center gap-1.5">
+              <span className={`w-2 h-2 rounded-[2px] ${TRACK_COLORS[k].dot}`} />
+              <span>{TRACK_COLORS[k].name}</span>
+            </span>
+          ))}
+        </div>
+        <span className="hidden sm:inline text-[10.5px] text-[var(--fs-text-4)]">
+          Hover waveform to inspect · Click to pin scan cursor
+        </span>
+      </div>
+
       {/* Main Logic Analyzer Grid */}
       <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {timingHistory.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
-            <Activity className="w-8 h-8 text-sky-400/80" />
+            <div className="w-11 h-11 rounded-lg bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] flex items-center justify-center text-[var(--fs-accent-text)]">
+              <Activity className="w-5 h-5" />
+            </div>
             <div className="space-y-1 max-w-md">
-              <h2 className="text-sm font-semibold text-slate-200">
-                No PLC Scan Sequence Recorded Yet
+              <h2 className="text-sm font-semibold text-[var(--fs-text-1)]">
+                No PLC Waveforms Recorded Yet
               </h2>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Start the PLC or step scans to record sensor triggers, active Ladder rungs, and output coils over time for race condition and sequence fault inspection.
+              <p className="text-xs text-[var(--fs-text-3)] leading-relaxed">
+                Press <strong className="text-[var(--fs-text-1)]">Run</strong> in the top toolbar to start live PLC scans and inspect digital inputs, ladder rungs, and output coils over time.
               </p>
             </div>
-            <div className="flex items-center gap-2 pt-1">
+            {!plcRunning && (
               <button
                 type="button"
                 onClick={onTogglePlcRun}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white cursor-pointer transition-colors"
               >
                 <Play className="w-3.5 h-3.5" />
-                <span>{plcRunning ? 'PLC Running...' : 'Start PLC Capture'}</span>
+                <span>Start Recording</span>
               </button>
-              <button
-                type="button"
-                onClick={onSingleScan}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded bg-[#232933] hover:bg-[#2F3746] text-slate-200 border border-[#313948] cursor-pointer"
-              >
-                <StepForward className="w-3.5 h-3.5 text-sky-400" />
-                <span>Step 1 Scan</span>
-              </button>
-            </div>
+            )}
           </div>
         ) : (
           <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
             {/* Time Ruler Row */}
-            <div className="flex border-b border-[#2B313C] bg-[#181C23] sticky top-0 z-20 shrink-0">
-              <div className="w-60 lg:w-68 shrink-0 px-3 py-1.5 border-r border-[#2B313C] flex items-center justify-between text-[11px] font-semibold text-slate-300">
+            <div className="flex border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] sticky top-0 z-20 shrink-0">
+              <div className="w-60 lg:w-68 shrink-0 px-3 py-1.5 border-r border-[var(--fs-border)] flex items-center justify-between text-[11px] font-semibold text-[var(--fs-text-2)]">
                 <span>Signal / Ladder Rung</span>
-                <span className="font-mono text-[10px] text-slate-500">State</span>
+                <span className="font-mono text-[10px] text-[var(--fs-text-4)]">State</span>
               </div>
               <div className="flex-1 relative h-7 overflow-hidden">
                 <svg
@@ -456,11 +532,18 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                     const x = timeToX(t);
                     return (
                       <g key={t}>
-                        <line x1={x} y1={18} x2={x} y2={28} stroke="#475569" strokeWidth="1" />
+                        <line
+                          x1={x}
+                          y1={18}
+                          x2={x}
+                          y2={28}
+                          stroke="var(--fs-border-strong)"
+                          strokeWidth="1"
+                        />
                         <text
                           x={Math.min(VIEWBOX_W - 28, Math.max(4, x + 3))}
                           y={14}
-                          fill="#94a3b8"
+                          fill="var(--fs-text-3)"
                           fontSize="10"
                           fontFamily="IBM Plex Mono, monospace"
                         >
@@ -475,7 +558,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                       y1={0}
                       x2={inspectedX}
                       y2={28}
-                      stroke="#38bdf8"
+                      stroke="var(--fs-accent)"
                       strokeWidth="1.5"
                     />
                   )}
@@ -486,7 +569,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
             {/* Signal & Rung Rows */}
             <div className="flex relative">
               {/* Left Sticky Signal Labels */}
-              <div className="w-60 lg:w-68 shrink-0 border-r border-[#2B313C] bg-[#171B22]">
+              <div className="w-60 lg:w-68 shrink-0 border-r border-[var(--fs-border)] bg-[var(--fs-surface)]">
                 {visibleTracks.map((track, idx) => {
                   const palette = TRACK_COLORS[track.kind];
                   const valAtCursor = inspectedSample
@@ -496,8 +579,8 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                     <div
                       key={track.id}
                       style={{ height: ROW_HEIGHT }}
-                      className={`px-3 flex items-center justify-between gap-2 border-b border-[#232934] ${
-                        idx % 2 === 0 ? 'bg-[#171B22]' : 'bg-[#1A1E26]'
+                      className={`px-3 flex items-center justify-between gap-2 border-b border-[var(--fs-border)] ${
+                        idx % 2 === 0 ? 'bg-[var(--fs-surface)]' : 'bg-[var(--fs-surface-alt)]'
                       }`}
                     >
                       <div className="min-w-0 flex-1">
@@ -512,25 +595,25 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                               type="button"
                               onClick={() => onJumpToLadderRung(track.rungId!)}
                               title="Open rung in Ladder Diagram"
-                              className="text-xs font-medium text-slate-200 hover:text-sky-300 truncate text-left cursor-pointer"
+                              className="text-xs font-medium text-[var(--fs-text-1)] hover:text-[var(--fs-accent-text)] truncate text-left cursor-pointer"
                             >
                               {track.label}
                             </button>
                           ) : (
-                            <span className="text-xs font-medium text-slate-200 truncate">
+                            <span className="text-xs font-medium text-[var(--fs-text-1)] truncate">
                               {track.label}
                             </span>
                           )}
                         </div>
-                        <div className="text-[10px] text-slate-500 truncate mt-0.5 font-mono">
+                        <div className="text-[10px] text-[var(--fs-text-4)] truncate mt-0.5 font-mono">
                           {track.sublabel} · {track.transitions} edges
                         </div>
                       </div>
                       <span
-                        className={`font-mono tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
+                        className={`font-mono tabular-nums text-[10.5px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${
                           valAtCursor
-                            ? `${palette.text} bg-[#101318] border border-[#2E3646]`
-                            : 'text-slate-500'
+                            ? `${palette.text} bg-[var(--fs-input)] border border-[var(--fs-border)]`
+                            : 'text-[var(--fs-text-4)]'
                         }`}
                       >
                         {valAtCursor ? 'HIGH' : 'LOW'}
@@ -541,7 +624,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
               </div>
 
               {/* Right Interactive SVG Waveforms */}
-              <div role="button" tabIndex={0}
+              <div
                 ref={svgContainerRef}
                 onMouseMove={(e) => {
                   const idx = findNearestSampleIndex(e.clientX);
@@ -554,7 +637,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                     setPinnedSampleIdx((prev) => (prev === idx ? null : idx));
                   }
                 }}
-                className="flex-1 relative cursor-crosshair bg-[#11141A]"
+                className="flex-1 relative cursor-crosshair bg-[var(--fs-bg)]"
               >
                 <svg
                   viewBox={`0 0 ${VIEWBOX_W} ${Math.max(1, visibleTracks.length * ROW_HEIGHT)}`}
@@ -572,7 +655,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                         y1={0}
                         x2={x}
                         y2={visibleTracks.length * ROW_HEIGHT}
-                        stroke="#1E2430"
+                        stroke="var(--fs-border)"
                         strokeWidth="1"
                       />
                     );
@@ -591,8 +674,8 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                         height={visibleTracks.length * ROW_HEIGHT}
                         fill={
                           f.severity === 'error'
-                            ? 'rgba(244, 63, 94, 0.14)'
-                            : 'rgba(245, 158, 11, 0.11)'
+                            ? 'rgba(225, 29, 72, 0.14)'
+                            : 'rgba(217, 119, 6, 0.12)'
                         }
                       />
                     );
@@ -610,7 +693,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                           y1={ROW_HEIGHT}
                           x2={VIEWBOX_W}
                           y2={ROW_HEIGHT}
-                          stroke="#202633"
+                          stroke="var(--fs-border)"
                           strokeWidth="1"
                         />
                         {area && <path d={area} fill={palette.fill} />}
@@ -634,7 +717,7 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                       y1={0}
                       x2={inspectedX}
                       y2={visibleTracks.length * ROW_HEIGHT}
-                      stroke="#38bdf8"
+                      stroke="var(--fs-accent)"
                       strokeWidth="1.5"
                       strokeDasharray="4 3"
                       vectorEffect="non-scaling-stroke"
@@ -648,51 +731,53 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
       </div>
 
       {/* Bottom Diagnostics Split: Sequence Faults & Edge Transition Log */}
-      <div className="h-44 shrink-0 border-t border-[#2B313C] bg-[#181C23] grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[#2B313C] overflow-hidden">
+      <div className="h-44 shrink-0 border-t border-[var(--fs-border)] bg-[var(--fs-surface)] grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-[var(--fs-border)] overflow-hidden">
         {/* Sequence Faults & Race Conditions */}
         <div className="flex flex-col min-h-0 overflow-hidden">
-          <div className="px-3 py-1.5 border-b border-[#252B36] flex items-center justify-between text-xs shrink-0">
-            <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+          <div className="px-3 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex items-center justify-between text-xs shrink-0">
+            <span className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
               {faults.length > 0 ? (
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                <AlertTriangle className="w-3.5 h-3.5 text-[var(--fs-err-text)]" />
               ) : (
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                <CheckCircle2 className="w-3.5 h-3.5 text-[var(--fs-ok-text)]" />
               )}
               <span>Sequence Fault &amp; Race Analyzer</span>
             </span>
-            <span className="text-[11px] font-mono tabular-nums text-slate-400">
+            <span className="text-[11px] font-mono tabular-nums text-[var(--fs-text-4)]">
               {faults.length} detected
             </span>
           </div>
 
           <div className="flex-1 overflow-y-auto p-2 space-y-1.5">
             {faults.length === 0 ? (
-              <div className="px-2 py-3 text-xs text-slate-400">
+              <div className="px-2 py-3 text-xs text-[var(--fs-text-3)]">
                 {timingHistory.length === 0
-                  ? 'Run or step the PLC to scan for opposing coils, double-coil overwrites, sensor overlaps, glitches, or sequence stalls.'
+                  ? 'Run the simulation to automatically check for opposing coils, double-coil overwrites, sensor overlaps, or sequence stalls.'
                   : `No race conditions or logic faults detected across ${timingHistory.length} scans.`}
               </div>
             ) : (
               faults.map((f: TimingSequenceFault) => (
-                <div role="button" tabIndex={0}
+                <div
                   key={f.id}
                   onClick={() => setPinnedSampleIdx(f.sampleIndex)}
                   className={`rounded border px-2.5 py-1.5 text-xs cursor-pointer transition-colors ${
                     f.severity === 'error'
-                      ? 'bg-rose-500/10 border-rose-500/40 hover:bg-rose-500/15'
+                      ? 'bg-rose-500/10 border-rose-500/35 hover:bg-rose-500/15'
                       : 'bg-amber-500/10 border-amber-500/35 hover:bg-amber-500/15'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span
                       className={`font-semibold ${
-                        f.severity === 'error' ? 'text-rose-300' : 'text-amber-300'
+                        f.severity === 'error'
+                          ? 'text-[var(--fs-err-text)]'
+                          : 'text-[var(--fs-warn-text)]'
                       }`}
                     >
                       {f.title}
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px]">
-                      <span className="text-slate-400">
+                      <span className="text-[var(--fs-text-3)]">
                         Scan #{f.scanIndex} · {(f.startTimeMs / 1000).toFixed(2)}s
                       </span>
                       {f.rungId && (
@@ -702,14 +787,16 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                             e.stopPropagation();
                             onJumpToLadderRung(f.rungId!);
                           }}
-                          className="px-1.5 py-0.5 rounded bg-[#232933] hover:bg-sky-600/30 text-sky-200 border border-[#313948] cursor-pointer"
+                          className="px-1.5 py-0.5 rounded bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-border)] cursor-pointer"
                         >
                           Open NW {(f.rungIndex ?? 0) + 1}
                         </button>
                       )}
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-300 mt-0.5 leading-snug">{f.detail}</p>
+                  <p className="text-[11px] text-[var(--fs-text-2)] mt-0.5 leading-snug">
+                    {f.detail}
+                  </p>
                 </div>
               ))
             )}
@@ -718,19 +805,19 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
 
         {/* Chronological Edge Transition Log */}
         <div className="flex flex-col min-h-0 overflow-hidden">
-          <div className="px-3 py-1.5 border-b border-[#252B36] flex items-center justify-between text-xs shrink-0">
-            <span className="font-semibold text-slate-200 flex items-center gap-1.5">
-              <RotateCcw className="w-3.5 h-3.5 text-sky-400" />
+          <div className="px-3 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex items-center justify-between text-xs shrink-0">
+            <span className="font-semibold text-[var(--fs-text-1)] flex items-center gap-1.5">
+              <RotateCcw className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
               <span>Signal &amp; Rung Edge Log</span>
             </span>
-            <span className="text-[11px] font-mono tabular-nums text-slate-400">
+            <span className="text-[11px] font-mono tabular-nums text-[var(--fs-text-4)]">
               {transitions.length} transitions
             </span>
           </div>
 
           <div className="flex-1 overflow-y-auto p-2 space-y-1 font-mono text-[11px] tabular-nums">
             {transitions.length === 0 ? (
-              <div className="font-sans px-2 py-3 text-xs text-slate-500">
+              <div className="font-sans px-2 py-3 text-xs text-[var(--fs-text-4)]">
                 No rising or falling edge transitions recorded yet.
               </div>
             ) : (
@@ -741,21 +828,21 @@ export const PlcTimingDiagramView: React.FC<PlcTimingDiagramViewProps> = ({
                     key={`${ev.scanIndex}-${ev.trackId}-${idx}`}
                     type="button"
                     onClick={() => setPinnedSampleIdx(ev.sampleIndex)}
-                    className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded bg-[#13161C] hover:bg-[#232933] text-left cursor-pointer"
+                    className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] text-left cursor-pointer"
                   >
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-slate-400 shrink-0">
+                      <span className="text-[var(--fs-text-3)] shrink-0">
                         {(ev.timeMs / 1000).toFixed(2)}s
                       </span>
-                      <span className="text-slate-500 shrink-0">#{ev.scanIndex}</span>
+                      <span className="text-[var(--fs-text-4)] shrink-0">#{ev.scanIndex}</span>
                       <span className={`${palette.text} font-semibold shrink-0`}>
                         {ev.address}
                       </span>
-                      <span className="font-sans text-slate-300 truncate">{ev.label}</span>
+                      <span className="font-sans text-[var(--fs-text-2)] truncate">{ev.label}</span>
                     </div>
                     <span
                       className={`shrink-0 font-semibold ${
-                        ev.edge === 'rising' ? 'text-emerald-400' : 'text-slate-400'
+                        ev.edge === 'rising' ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-4)]'
                       }`}
                     >
                       {ev.edge === 'rising' ? '↑ 0→1' : '↓ 1→0'}

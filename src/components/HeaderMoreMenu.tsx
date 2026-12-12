@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Activity,
+  Info,
   ArrowDownUp,
   AudioWaveform,
   BookOpen,
@@ -74,6 +75,7 @@ export interface HeaderMoreMenuProps {
   onToggleSound: () => void;
   onOpenLearn: () => void;
   onOpenHelp: () => void;
+  onOpenAbout: () => void;
 }
 
 export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
@@ -113,6 +115,7 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
   onToggleSound,
   onOpenLearn,
   onOpenHelp,
+  onOpenAbout,
 }) => {
   return (
     <div ref={menuRef} className="relative">
@@ -421,21 +424,38 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
                   </button>
                 )}
                 {onOpenEcadBridge && (
-                  <button
-                    type="button"
-                    data-testid="more-action-ecad-bridge"
-                    onClick={() => {
-                      onCloseMenu();
-                      onOpenEcadBridge('export');
-                    }}
-                    className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
-                  >
-                    <span className="flex items-center gap-2">
-                      <ArrowDownUp className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                      <span>Import &amp; Export Hub (Presets)</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ALL</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      data-testid="more-action-ecad-import"
+                      onClick={() => {
+                        onCloseMenu();
+                        onOpenEcadBridge('import');
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <ArrowDownUp className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                        <span>Import KiCad / SPICE / EDIF</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ECAD</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="more-action-ecad-bridge"
+                      onClick={() => {
+                        onCloseMenu();
+                        onOpenEcadBridge('export');
+                      }}
+                      className="w-full flex items-center justify-between pl-7 pr-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Download className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Export KiCad / SPICE / EDIF</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--fs-text-4)]">ECAD</span>
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -620,6 +640,18 @@ export const HeaderMoreMenu: React.FC<HeaderMoreMenuProps> = ({
           >
             <Coffee className="w-3.5 h-3.5 text-amber-500 shrink-0" />
             <span>Support User &amp; Report Bug</span>
+          </button>
+          <button
+            type="button"
+            data-testid="more-action-about-mechasim"
+            onClick={() => {
+              onCloseMenu();
+              onOpenAbout();
+            }}
+            className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] cursor-pointer whitespace-nowrap"
+          >
+            <Info className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
+            <span>About MechaSim</span>
           </button>
           <button
             type="button"

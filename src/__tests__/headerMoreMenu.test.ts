@@ -60,6 +60,7 @@ function renderMoreMenu(open: boolean, activeSubmenu: MoreSubmenuId): string {
       onToggleSound: noop,
       onOpenLearn: noop,
       onOpenHelp: noop,
+      onOpenAbout: noop,
     })
   );
 }
@@ -74,7 +75,7 @@ describe('Simplified Header & Categorized "..." Sub-Menus', () => {
     const html = renderToStaticMarkup(React.createElement(App));
 
     expect(html).toContain('data-testid="header-more-menu-btn"');
-    expect(html).toContain('data-testid="header-fit-view-btn"');
+    expect(html).not.toContain('data-testid="header-fit-view-btn"');
     expect(html).not.toContain('Import 3D CAD Model');
     expect(html).not.toContain('Export Simulation Logs');
   });
@@ -93,6 +94,8 @@ describe('Simplified Header & Categorized "..." Sub-Menus', () => {
     expect(html).toContain('Settings');
     expect(html).toContain('Learn Handbook');
     expect(html).toContain('Help &amp; Shortcuts');
+    expect(html).toContain('data-testid="more-action-about-mechasim"');
+    expect(html).toContain('About MechaSim');
 
     // Collapsed sub-menus should not clutter the initial dropdown
     expect(html).not.toContain('data-testid="more-submenu-import-export"');

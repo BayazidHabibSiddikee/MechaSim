@@ -1,39 +1,39 @@
+import { computeComponentDragSnap, computeGhostPlacementSnap, formatSnapGuideLabel, AlignmentGuideLine } from '../utils/snapGuides';
+import { LayoutGrid } from 'lucide-react';
+import { autoLayoutSelectedComponents } from '../utils/autoLayout';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
-  AlignCenterHorizontal,
-  AlignCenterVertical,
-  AlignEndHorizontal,
-  AlignEndVertical,
-  AlignStartHorizontal,
-  AlignStartVertical,
+  AlignHorizontalJustifyCenter,
+  AlignHorizontalJustifyEnd,
+  AlignHorizontalJustifyStart,
+  AlignVerticalJustifyEnd,
+  AlignVerticalJustifyStart,
   AudioWaveform,
   BarChart3,
+  BoxSelect,
   Copy,
   Cpu,
   FileCode2,
   Flame,
   ImageDown,
+  LassoSelect,
   Layers,
-  LayoutGrid,
   Loader2,
   LocateFixed,
   Magnet,
   Maximize2,
-  Pencil,
   Plus,
   RotateCcw,
   RotateCw,
+  Route,
   SlidersHorizontal,
   Tag,
   Trash2,
-  Type,
   X,
   Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { isGraphCapableComponent } from './VirtualInstrumentModal';
 import { exportSvgElementToPng } from '../utils/exportPng';
 import {
   CircuitComponent,
@@ -42,6 +42,7 @@ import {
   Point,
   ScopeProbeMarker,
   ScopeProbeMetric,
+  SelectionShapeMode,
   SimMode,
   SimulationSnapshot,
   ToolId,
@@ -49,15 +50,18 @@ import {
   WireSegmentRef,
   WorldPort,
 } from '../types/circuit';
-import { decodeSnapshotSymbolId } from '../utils/partSnapshots';
 import {
+  ComponentAlignment,
   ComponentGeometry,
   GroupHandleDir,
   MarqueeBounds,
+  alignComponentGroup,
   computeGroupMinScale,
   computeGroupScaleFromDrag,
   computeGroupWorldBounds,
+  computeLassoSelection,
   computeMarqueeSelection,
+  computePolygonBounds,
   mergeMarqueeSelection,
   normalizeMarqueeBox,
   rotateComponentGroup,
@@ -116,21 +120,8 @@ import {
   evaluateComponentHeatStress,
   evaluateConnectionHeatStress,
 } from '../utils/heatMap';
-import {
-  canGroupSelection,
-  collectComponentGroups,
-  hasGroupedSelection,
-} from '../utils/componentGroups';
-import { AlignmentAxis, alignSelectedComponents } from '../utils/componentAlignment';
-import { autoLayoutSelectedComponents } from '../utils/autoLayout';
-import {
-  AlignmentGuideLine,
-  computeComponentDragSnap,
-  computeGhostPlacementSnap,
-  formatSnapGuideLabel,
-} from '../utils/snapGuides';
-import { collectPinTelemetryBadges } from '../utils/pinTelemetryOverlay';
 import { HeatMapLegendOverlay } from './HeatMapLegendOverlay';
+import { computePlacementSnap } from '../utils/placementSnap';
 
 interface CircuitCanvasProps {
   components: CircuitComponent[];
@@ -141,6 +132,9 @@ interface CircuitCanvasProps {
   selectedConnIds?: string[];
   selectedWireSegments?: WireSegmentRef[];
   activeTool: ToolId;
+  selectionMode?: SelectionShapeMode;
+  onSelectionModeChange?: (mode: SelectionShapeMode) => void;
+  onSelectTool?: (tool: ToolId) => void;
   activeSymbolId: string | null;
   simSnapshot: SimulationSnapshot | null;
   simRunning: boolean;
@@ -150,8 +144,6 @@ interface CircuitCanvasProps {
   gridSize?: GridSizePx;
   snapToGrid?: boolean;
   showPinLabels?: boolean;
-  showWireLayers?: boolean;
-  showPinTelemetry?: boolean;
   circuitName?: string;
   svgRef: React.RefObject<SVGSVGElement | null>;
   onExportPng?: () => void | Promise<void>;
@@ -162,12 +154,6 @@ interface CircuitCanvasProps {
   onGridSizeChange?: (size: GridSizePx) => void;
   onToggleSnapToGrid?: () => void;
   onTogglePinLabels?: () => void;
-  onTogglePinTelemetry?: () => void;
-  onGroupComps?: (compIds?: string[]) => void;
-  onUngroupComps?: (compIds?: string[]) => void;
-  onRenameGroup?: (groupId: string, newName: string) => void;
-  onAlignComps?: (compIds: string[], axis: AlignmentAxis) => void;
-  onAutoLayoutComps?: (compIds: string[]) => void;
   onOpenPlcEditor?: (compId: string) => void;
   onOpenMcuIde?: (compId: string) => void;
   onOpenInstrumentGraph?: (compId: string, target?: 'scope' | 'fft' | 'graph' | 'panel') => void;
@@ -182,10 +168,11 @@ interface CircuitCanvasProps {
     wireSegments?: WireSegmentRef[];
   }) => void;
   onClearSelection?: () => void;
-  onPlaceSymbol: (symbolId: string, pt: Point, keepPlacing?: boolean) => string | void;
+  onPlaceSymbol: (symbolId: string, pt: Point, keepPlacing?: boolean, rotation?: number) => void;
   onMoveCompLive: (id: string, x: number, y: number) => void;
   onMoveCompsLive?: (positions: Record<string, Point>) => void;
   onCommitMove: (id: string, oldX: number, oldY: number, newX: number, newY: number) => void;
+  onAutoLayoutComps?: (ids: string[]) => void;
   onCommitMoves?: (origPositions: Record<string, Point>, nextPositions: Record<string, Point>) => void;
   onResizeCompLive: (id: string, x: number, y: number, w: number, h: number) => void;
   onCommitResize: (
@@ -246,14 +233,19 @@ interface CircuitCanvasProps {
   onToggleHeatMap?: () => void;
   onChangeHeatMapFocus?: (focus: HeatMapFocus) => void;
   validationResults?: ValidationResult[];
+  initialAlignmentGuides?: AlignmentGuideLine[];
   externalDragSymbol?: {
+    scenePoint?: Point;
     symbolId: string;
     baseType?: string;
     label?: string;
     clientX: number;
     clientY: number;
+    /** Optional direct world-space cursor coordinates (used when already transformed or in SSR tests) */
+    sceneX?: number;
+    sceneY?: number;
+    rotation?: number;
     properties?: Record<string, number | string | boolean>;
-    scenePoint?: Point;
   } | null;
   activeSymbolOverride?: {
     symbolId: string;
@@ -261,7 +253,12 @@ interface CircuitCanvasProps {
     name: string;
     properties: Record<string, number | string | boolean>;
   } | null;
-  initialAlignmentGuides?: AlignmentGuideLine[];
+  onAutoRouteConnection?: (connId: string) => void;
+  onAutoRouteWires?: (connIds: string[]) => void;
+  spiceProbeMode?: boolean;
+  onSpiceProbeComp?: (compId: string) => void;
+  onSpiceProbeConn?: (connId: string) => void;
+  onSpiceProbePort?: (compId: string, portLabel: string) => void;
 }
 
 type HandleDir = 'nw' | 'ne' | 'sw' | 'se';
@@ -284,6 +281,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   selectedConnIds = [],
   selectedWireSegments = [],
   activeTool,
+  selectionMode,
+  onSelectionModeChange,
+  onSelectTool,
   activeSymbolId,
   simSnapshot,
   simRunning,
@@ -293,8 +293,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   gridSize = 20,
   snapToGrid = true,
   showPinLabels = true,
-  showWireLayers = false,
-  showPinTelemetry = false,
   circuitName = 'circuit',
   svgRef,
   onExportPng,
@@ -305,12 +303,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onGridSizeChange,
   onToggleSnapToGrid,
   onTogglePinLabels,
-  onTogglePinTelemetry,
-  onGroupComps,
-  onUngroupComps,
-  onRenameGroup: _onRenameGroup,
-  onAlignComps,
-  onAutoLayoutComps,
   onOpenPlcEditor,
   onOpenMcuIde,
   onOpenInstrumentGraph,
@@ -325,6 +317,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onMoveCompLive,
   onMoveCompsLive,
   onCommitMove,
+  onAutoLayoutComps,
   onCommitMoves,
   onResizeCompLive,
   onCommitResize,
@@ -348,7 +341,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onUpdateProperty,
   onUpdateProperties,
   onChangeComponentType,
-  onLoadStarterPreset,
   scopeProbes = [],
   onMoveProbeLive,
   onRemoveProbe,
@@ -360,9 +352,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onToggleHeatMap,
   onChangeHeatMapFocus,
   validationResults = [],
+  initialAlignmentGuides = [],
   externalDragSymbol = null,
   activeSymbolOverride = null,
-  initialAlignmentGuides = [],
+  onAutoRouteConnection,
+  onAutoRouteWires,
+  spiceProbeMode = false,
+  onSpiceProbeComp,
+  onSpiceProbeConn,
+  onSpiceProbePort,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [exportingPng, setExportingPng] = useState(false);
@@ -385,55 +383,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const prevWireStateKeysRef = useRef<Record<string, string>>({});
   const wireSurgeCounterRef = useRef(0);
   const surgeTimersRef = useRef<Record<string, number>>({});
-  const [inlineTextEdit, setInlineTextEdit] = useState<{
-    compId: string;
-    fieldKey: 'text';
-    draft: string;
-  } | null>(null);
-  const inlineTextEditRef = useRef(inlineTextEdit);
-  inlineTextEditRef.current = inlineTextEdit;
-  const inlineTextareaRef = useRef<HTMLTextAreaElement | null>(null);
-
-  const startInlineTextEdit = useCallback(
-    (compId: string, initialText: string) => {
-      setContextMenu(null);
-      setInlineTextEdit({ compId, fieldKey: 'text', draft: initialText });
-    },
-    []
-  );
-
-  const commitInlineTextEdit = useCallback(() => {
-    const cur = inlineTextEditRef.current;
-    if (!cur) return;
-    inlineTextEditRef.current = null;
-    setInlineTextEdit(null);
-    const comp = components.find((c) => c.id === cur.compId);
-    if (comp && onUpdateProperty) {
-      const prevText = String(comp.properties[cur.fieldKey] ?? '');
-      if (cur.draft !== prevText) {
-        onUpdateProperty(comp.id, cur.fieldKey, cur.draft);
-      }
-    }
-  }, [components, onUpdateProperty]);
-
-  useEffect(() => {
-    if (!inlineTextEdit?.compId) return;
-    const raf =
-      typeof window !== 'undefined'
-        ? window.requestAnimationFrame(() => {
-            const el = inlineTextareaRef.current;
-            if (el) {
-              el.focus();
-              el.select();
-            }
-          })
-        : 0;
-    return () => {
-      if (typeof window !== 'undefined' && raf) {
-        window.cancelAnimationFrame(raf);
-      }
-    };
-  }, [inlineTextEdit?.compId]);
 
   useEffect(() => {
     if (!heatMapEnabled) {
@@ -528,7 +477,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   // Detect discrete connection state changes and trigger transient surge pulses
   useEffect(() => {
-    if (!simSnapshot) {
+    if (!simRunning || !simSnapshot) {
       for (const timerId of Object.values(surgeTimersRef.current)) {
         window.clearTimeout(timerId);
       }
@@ -588,7 +537,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         });
       }, 600);
     }
-  }, [connections, simSnapshot, simMode]);
+  }, [connections, simSnapshot, simRunning, simMode]);
 
   const activeCompIds = useMemo(
     () =>
@@ -647,11 +596,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const [wireCursor, setWireCursor] = useState<Point | null>(null);
   const wireDragOriginRef = useRef<Point | null>(null);
 
-  // Ghost placement preview cursor & active grid-snap alignment crosshair / smart snap-guides
+  // Ghost placement preview cursor, rotation & active grid-snap alignment crosshair
   const [ghostCursor, setGhostCursor] = useState<Point | null>(null);
   const [html5DragCursor, setHtml5DragCursor] = useState<Point | null>(null);
+  const [placeRotation, setPlaceRotation] = useState(0);
+  const [alignmentGuides, setAlignmentGuides] = useState(initialAlignmentGuides);
   const [snapGuide, setSnapGuide] = useState<Point | null>(null);
-  const [alignmentGuides, setAlignmentGuides] = useState<AlignmentGuideLine[]>(initialAlignmentGuides);
 
   // Panning state (Middle Mouse, Right Mouse, or Space+Left Drag)
   const panStateRef = useRef<{
@@ -673,16 +623,35 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     moved: boolean;
   } | null>(null);
 
-  // Marquee multi-selection drag state
+  const [internalSelectionMode, setInternalSelectionMode] = useState<SelectionShapeMode>('box');
+  const effectiveSelectionMode: SelectionShapeMode =
+    activeTool === 'lasso' ? 'lasso' : (selectionMode ?? internalSelectionMode);
+
+  const handleSetSelectionMode = useCallback(
+    (mode: SelectionShapeMode) => {
+      setInternalSelectionMode(mode);
+      onSelectionModeChange?.(mode);
+      if (activeTool !== 'select' && onSelectTool) {
+        onSelectTool('select');
+      }
+    },
+    [activeTool, onSelectTool, onSelectionModeChange]
+  );
+
+  // Marquee / Lasso multi-selection drag state
   const marqueeRef = useRef<{
     active: boolean;
+    mode: SelectionShapeMode;
     start: Point;
     current: Point;
+    points: Point[];
     additive: boolean;
+    pendingWireClick?: { connId: string; shiftKey: boolean } | null;
   } | null>(null);
   const [marqueeRect, setMarqueeRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
     null
   );
+  const [lassoPoints, setLassoPoints] = useState<Point[] | null>(null);
 
   // Resize drag state
   const resizeStateRef = useRef<{
@@ -770,13 +739,21 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     }
   }, [cancelWire]);
 
-  // Clear pending wire / ghost preview when switching modes
+  // Clear pending wire / ghost preview / marquee drag when switching modes
   useEffect(() => {
     cancelWire();
-    if (activeTool !== 'place' && activeTool !== 'annotate') {
+    marqueeRef.current = null;
+    setMarqueeRect(null);
+    setLassoPoints(null);
+    if (activeTool !== 'place') {
       setGhostCursor(null);
+      setPlaceRotation(0);
     }
   }, [activeTool, cancelWire]);
+
+  useEffect(() => {
+    setPlaceRotation(0);
+  }, [activeSymbolId]);
 
   // Track Spacebar for convenient pan mode, Backspace to undo last bend, & Escape to cancel wire/placement
   useEffect(() => {
@@ -791,6 +768,22 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         e.preventDefault();
         e.stopImmediatePropagation();
         popLastWaypointOrCancel();
+        return;
+      }
+      if (
+        !inFormField &&
+        activeTool === 'place' &&
+        activeSymbolId &&
+        !externalDragSymbol &&
+        (e.key === 'r' || e.key === 'R') &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey
+      ) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const delta = e.shiftKey ? 270 : 90;
+        setPlaceRotation((prev) => (prev + delta) % 360);
         return;
       }
       if (e.key === 'Escape') {
@@ -818,6 +811,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           onUpdateWireWaypointsLive?.(bd.connId, bd.origWaypoints);
           return;
         }
+        if (marqueeRef.current?.active) {
+          e.stopImmediatePropagation();
+          marqueeRef.current = null;
+          setMarqueeRect(null);
+          setLassoPoints(null);
+          return;
+        }
         if (wireSessionRef.current) {
           e.stopImmediatePropagation();
           cancelWire();
@@ -834,7 +834,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [cancelWire, onTransformCompsLive, onUpdateWireWaypointsLive, popLastWaypointOrCancel]);
+  }, [
+    activeSymbolId,
+    activeTool,
+    cancelWire,
+    externalDragSymbol,
+    onTransformCompsLive,
+    onUpdateWireWaypointsLive,
+    popLastWaypointOrCancel,
+  ]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -1056,34 +1064,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     const scenePt = clientToScene(e.clientX, e.clientY);
 
     if (activeTool === 'place' && activeSymbolId) {
-      const targetDef = SYMBOL_MAP[activeSymbolId];
-      const [tw, th] = targetDef?.defaultSize ?? [80, 60];
-      const snapPt = !e.altKey
-        ? computeGhostPlacementSnap(scenePt, tw, th, components, {
-            gridSize,
-            snapToGrid,
-            threshold: Math.max(6, Math.min(16, 10 / zoom)),
-          }).center
-        : scenePt;
-      onPlaceSymbol(activeSymbolId, snapPt, e.shiftKey);
+      onPlaceSymbol(activeSymbolId, scenePt, e.shiftKey, placeRotation);
       return;
     }
 
     if (activeTool === 'annotate') {
-      const targetDef = SYMBOL_MAP.text_label;
-      const [tw, th] = targetDef?.defaultSize ?? [140, 48];
-      const snapPt = !e.altKey
-        ? computeGhostPlacementSnap(scenePt, tw, th, components, {
-            gridSize,
-            snapToGrid,
-            threshold: Math.max(6, Math.min(16, 10 / zoom)),
-          }).center
-        : scenePt;
-      const placedId = onPlaceSymbol('text_label', snapPt, e.shiftKey);
-      if (placedId && onUpdateProperty) {
-        const defaultTxt = String(SYMBOL_MAP.text_label?.defaults.text ?? 'Text Box');
-        startInlineTextEdit(placedId, defaultTxt);
-      }
+      onPlaceSymbol('text_label', scenePt, false, 0);
       return;
     }
 
@@ -1130,23 +1116,55 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       return;
     }
 
-    // Clicked empty canvas in Select mode -> deselect (unless Shift additive) and start marquee box
-    if (!e.shiftKey) {
-      applySelection([], [], []);
-    }
-    if (activeTool === 'select') {
+    const startSelectionDrag = (
+      pointerEvt: React.PointerEvent,
+      pt: Point,
+      pendingWireClick: { connId: string; shiftKey: boolean } | null = null
+    ) => {
+      const dragMode: SelectionShapeMode =
+        activeTool === 'lasso'
+          ? 'lasso'
+          : pointerEvt.altKey
+            ? effectiveSelectionMode === 'lasso'
+              ? 'box'
+              : 'lasso'
+            : effectiveSelectionMode;
+
+      if (!pointerEvt.shiftKey && !pendingWireClick) {
+        applySelection([], [], []);
+      }
+
       try {
-        (e.currentTarget as Element).setPointerCapture(e.pointerId);
+        (svgRef.current ?? (pointerEvt.currentTarget as Element)).setPointerCapture(
+          pointerEvt.pointerId
+        );
       } catch {
         // Ignore capture errors in synthetic test environments
       }
+
       marqueeRef.current = {
         active: true,
-        start: scenePt,
-        current: scenePt,
-        additive: e.shiftKey,
+        mode: dragMode,
+        start: pt,
+        current: pt,
+        points: [pt],
+        additive: pointerEvt.shiftKey,
+        pendingWireClick,
       };
-      setMarqueeRect({ x: scenePt.x, y: scenePt.y, w: 0, h: 0 });
+      if (dragMode === 'lasso') {
+        setMarqueeRect(null);
+        setLassoPoints([pt]);
+      } else {
+        setLassoPoints(null);
+        setMarqueeRect({ x: pt.x, y: pt.y, w: 0, h: 0 });
+      }
+    };
+
+    // Clicked empty canvas in Select / Lasso mode -> deselect (unless Shift additive) and start box or lasso
+    if (activeTool === 'select' || activeTool === 'lasso') {
+      startSelectionDrag(e, scenePt);
+    } else if (!e.shiftKey) {
+      applySelection([], [], []);
     }
   };
 
@@ -1154,8 +1172,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     const scenePt = clientToScene(e.clientX, e.clientY);
     onCursorMove({ x: Math.round(scenePt.x), y: Math.round(scenePt.y) });
 
-    if ((activeTool === 'place' && activeSymbolId) || activeTool === 'annotate') {
-      setGhostCursor({ x: snap(scenePt.x), y: snap(scenePt.y) });
+    if (activeTool === 'place' && activeSymbolId) {
+      setGhostCursor(scenePt);
     }
 
     if (panStateRef.current.active) {
@@ -1205,12 +1223,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     }
 
     if (marqueeRef.current?.active) {
-      marqueeRef.current.current = scenePt;
-      const x = Math.min(marqueeRef.current.start.x, scenePt.x);
-      const y = Math.min(marqueeRef.current.start.y, scenePt.y);
-      const w = Math.abs(scenePt.x - marqueeRef.current.start.x);
-      const h = Math.abs(scenePt.y - marqueeRef.current.start.y);
-      setMarqueeRect({ x, y, w, h });
+      const m = marqueeRef.current;
+      m.current = scenePt;
+      if (m.pendingWireClick && Math.hypot(scenePt.x - m.start.x, scenePt.y - m.start.y) > 4) {
+        m.pendingWireClick = null;
+        if (!m.additive) {
+          applySelection([], [], []);
+        }
+      }
+      if (m.mode === 'lasso') {
+        const lastPt = m.points[m.points.length - 1];
+        const minSpacing = Math.max(2.5, 3.5 / zoom);
+        if (!lastPt || Math.hypot(scenePt.x - lastPt.x, scenePt.y - lastPt.y) >= minSpacing) {
+          m.points.push(scenePt);
+          setLassoPoints([...m.points]);
+        } else {
+          setLassoPoints([...m.points, scenePt]);
+        }
+      } else {
+        const x = Math.min(m.start.x, scenePt.x);
+        const y = Math.min(m.start.y, scenePt.y);
+        const w = Math.abs(scenePt.x - m.start.x);
+        const h = Math.abs(scenePt.y - m.start.y);
+        setMarqueeRect({ x, y, w, h });
+      }
       return;
     }
 
@@ -1474,29 +1510,79 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const m = marqueeRef.current;
       marqueeRef.current = null;
       setMarqueeRect(null);
-      const box = normalizeMarqueeBox(m.start, m.current);
-      if (box.maxX - box.minX > 4 || box.maxY - box.minY > 4) {
-        const hit = computeMarqueeSelection(box, components, connections);
-        if (m.additive) {
-          const merged = mergeMarqueeSelection(
-            activeCompIds,
-            activeConnIds,
-            selectedWireSegments,
-            hit
-          );
-          applySelection(merged.compIds, merged.connIds, merged.wireSegments);
+      setLassoPoints(null);
+
+      const handleWireClickFallback = (wireClick: { connId: string; shiftKey: boolean }) => {
+        if (wireClick.shiftKey) {
+          const exists = activeConnSet.has(wireClick.connId);
+          const nextConnIds = exists
+            ? activeConnIds.filter((id) => id !== wireClick.connId)
+            : [...activeConnIds, wireClick.connId];
+          const nextSegments = exists
+            ? selectedWireSegments.filter((s) => s.connId !== wireClick.connId)
+            : selectedWireSegments;
+          applySelection(activeCompIds, nextConnIds, nextSegments);
         } else {
-          applySelection(hit.compIds, hit.connIds, hit.wireSegments);
+          applySelection([], [wireClick.connId], []);
         }
-      } else if (!m.additive) {
-        applySelection([], [], []);
+      };
+
+      if (m.mode === 'lasso') {
+        const poly = [...m.points];
+        const tail = poly[poly.length - 1];
+        if (!tail || Math.hypot(m.current.x - tail.x, m.current.y - tail.y) > 0.5) {
+          poly.push(m.current);
+        }
+        const polyBounds = computePolygonBounds(poly);
+        const hasSpan =
+          polyBounds !== null &&
+          (polyBounds.maxX - polyBounds.minX > 4 || polyBounds.maxY - polyBounds.minY > 4);
+
+        if (hasSpan && poly.length >= 3) {
+          const hit = computeLassoSelection(poly, components, connections);
+          if (m.additive) {
+            const merged = mergeMarqueeSelection(
+              activeCompIds,
+              activeConnIds,
+              selectedWireSegments,
+              hit
+            );
+            applySelection(merged.compIds, merged.connIds, merged.wireSegments);
+          } else {
+            applySelection(hit.compIds, hit.connIds, hit.wireSegments);
+          }
+        } else if (m.pendingWireClick) {
+          handleWireClickFallback(m.pendingWireClick);
+        } else if (!m.additive) {
+          applySelection([], [], []);
+        }
+      } else {
+        const box = normalizeMarqueeBox(m.start, m.current);
+        if (box.maxX - box.minX > 4 || box.maxY - box.minY > 4) {
+          const hit = computeMarqueeSelection(box, components, connections);
+          if (m.additive) {
+            const merged = mergeMarqueeSelection(
+              activeCompIds,
+              activeConnIds,
+              selectedWireSegments,
+              hit
+            );
+            applySelection(merged.compIds, merged.connIds, merged.wireSegments);
+          } else {
+            applySelection(hit.compIds, hit.connIds, hit.wireSegments);
+          }
+        } else if (m.pendingWireClick) {
+          handleWireClickFallback(m.pendingWireClick);
+        } else if (!m.additive) {
+          applySelection([], [], []);
+        }
       }
     }
     if (dragStateRef.current?.active) {
       const st = dragStateRef.current;
       dragStateRef.current = null;
-      setSnapGuide(null);
       setAlignmentGuides([]);
+      setSnapGuide(null);
       if (st.moved) {
         const ids = Object.keys(st.origPositions);
         if (ids.length === 1) {
@@ -1636,27 +1722,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
     e.stopPropagation();
 
-    if (activeTool === 'delete') {
-      onDeleteComp(comp.id);
+    if (spiceProbeMode && onSpiceProbeComp) {
+      onSpiceProbeComp(comp.id);
       return;
     }
 
-    if (activeTool === 'annotate') {
-      if ((comp.type === 'text_label' || comp.type === 'sticky_note') && onUpdateProperty) {
-        applySelection([comp.id], [], []);
-        startInlineTextEdit(comp.id, String(comp.properties.text ?? ''));
-      } else {
-        const scenePt = clientToScene(e.clientX, e.clientY);
-        const placedId = onPlaceSymbol(
-          'text_label',
-          { x: snap(scenePt.x), y: snap(scenePt.y) },
-          e.shiftKey
-        );
-        if (placedId && onUpdateProperty) {
-          const defaultTxt = String(SYMBOL_MAP.text_label?.defaults.text ?? 'Text Box');
-          startInlineTextEdit(placedId, defaultTxt);
-        }
-      }
+    if (activeTool === 'delete') {
+      onDeleteComp(comp.id);
       return;
     }
 
@@ -1694,6 +1766,30 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           appendWireWaypoint(scenePt);
         }
       }
+      return;
+    }
+
+    if (activeTool === 'lasso') {
+      const scenePt = clientToScene(e.clientX, e.clientY);
+      if (!e.shiftKey) {
+        applySelection([], [], []);
+      }
+      try {
+        svgRef.current?.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture errors in synthetic test environments
+      }
+      marqueeRef.current = {
+        active: true,
+        mode: 'lasso',
+        start: scenePt,
+        current: scenePt,
+        points: [scenePt],
+        additive: e.shiftKey,
+        pendingWireClick: null,
+      };
+      setMarqueeRect(null);
+      setLassoPoints([scenePt]);
       return;
     }
 
@@ -1736,14 +1832,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleComponentDoubleClick = (e: React.MouseEvent, comp: CircuitComponent) => {
     e.stopPropagation();
-    if ((comp.type === 'text_label' || comp.type === 'sticky_note') && onUpdateProperty) {
-      startInlineTextEdit(comp.id, String(comp.properties.text ?? ''));
-    } else if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
+    if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
       onOpenMcuIde(comp.id);
     } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
       onOpenPlcEditor(comp.id);
-    } else if (isGraphCapableComponent(comp.type) && onOpenInstrumentGraph) {
-      onOpenInstrumentGraph(comp.id, 'panel');
     } else if (
       (METER_TYPES.has(comp.type) || GAUGE_TYPES.has(comp.type) || comp.type === 'flow_meter') &&
       onOpenInstrumentGraph
@@ -1757,6 +1849,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const handlePortPointerDown = (e: React.PointerEvent, port: WorldPort) => {
     if (e.button !== 0 || spaceHeldRef.current) return;
     e.stopPropagation();
+
+    if (spiceProbeMode && onSpiceProbePort) {
+      onSpiceProbePort(port.compId, port.label);
+      return;
+    }
 
     if (activeTool === 'wire' || activeTool === 'select') {
       if (!wireSession) {
@@ -1887,7 +1984,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     const scenePt = clientToScene(e.clientX, e.clientY);
-    setHtml5DragCursor({ x: snap(scenePt.x), y: snap(scenePt.y) });
+    setHtml5DragCursor(scenePt);
     onCursorMove({ x: Math.round(scenePt.x), y: Math.round(scenePt.y) });
   };
 
@@ -1977,17 +2074,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         return;
       }
       if (wireSession) return;
-      const scenePt = clientToScene(e.clientX, e.clientY);
       openContextMenuAt(
         e.clientX,
         e.clientY,
         activeCompIds,
         activeConnIds,
-        selectedCompId ?? activeCompIds[0] ?? null,
-        scenePt
+        selectedCompId ?? activeCompIds[0] ?? null
       );
     },
-    [wireSession, activeCompIds, activeConnIds, selectedCompId, clientToScene, openContextMenuAt]
+    [wireSession, activeCompIds, activeConnIds, selectedCompId, openContextMenuAt]
   );
 
   const handleAddWireBendAtPoint = useCallback(
@@ -2063,27 +2158,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     [onRotateComp, onRotateComps]
   );
 
-  const alignTargetComps = useCallback(
-    (ids: string[], axis: AlignmentAxis) => {
-      if (ids.length < 2) return;
-      if (onAlignComps) {
-        onAlignComps(ids, axis);
-        return;
-      }
-      if (!onCommitMoves) return;
-      const res = alignSelectedComponents(components, ids, axis, { gridSize, snapToGrid });
-      if (res.movedCount === 0) return;
-      const origPositions: Record<string, Point> = {};
-      for (const comp of components) {
-        if (comp.id in res.positions) {
-          origPositions[comp.id] = { x: comp.x, y: comp.y };
-        }
-      }
-      onCommitMoves(origPositions, res.positions);
-    },
-    [components, gridSize, onAlignComps, onCommitMoves, snapToGrid]
-  );
-
   const autoLayoutTargetComps = useCallback(
     (ids: string[]) => {
       if (ids.length < 2) return;
@@ -2106,6 +2180,42 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       onCommitMoves(origPositions, res.positions);
     },
     [components, connections, gridSize, onAutoLayoutComps, onCommitMoves, snapToGrid]
+  );
+
+  const alignTargetComps = useCallback(
+    (ids: string[], alignment: ComponentAlignment) => {
+      if (ids.length < 2) return;
+      const idSet = new Set(ids);
+      const targets = components.filter((c) => idSet.has(c.id));
+      if (targets.length < 2) return;
+      const res = alignComponentGroup(targets, alignment);
+      if (res.movedCount === 0) return;
+
+      const labelMap: Record<ComponentAlignment, string> = {
+        left: 'Left',
+        center: 'Center',
+        right: 'Right',
+        top: 'Top',
+        bottom: 'Bottom',
+      };
+
+      if (onCommitCompsTransform) {
+        onCommitCompsTransform(res.origTransforms, res.nextTransforms, {
+          statusMessage: `Aligned ${targets.length} components (${labelMap[alignment]})`,
+        });
+      } else if (onCommitMoves) {
+        onCommitMoves(res.origPositions, res.nextPositions);
+      } else {
+        for (const comp of targets) {
+          const nextPos = res.nextPositions[comp.id];
+          if (nextPos && (nextPos.x !== comp.x || nextPos.y !== comp.y)) {
+            onMoveCompLive(comp.id, nextPos.x, nextPos.y);
+            onCommitMove(comp.id, comp.x, comp.y, nextPos.x, nextPos.y);
+          }
+        }
+      }
+    },
+    [components, onCommitCompsTransform, onCommitMoves, onMoveCompLive, onCommitMove]
   );
 
   const deleteTargetSelection = useCallback(
@@ -2141,14 +2251,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       e.dataTransfer.getData('text/plain');
     if (!symId) return;
     const scenePt = clientToScene(e.clientX, e.clientY);
-    const def = SYMBOL_MAP[symId];
-    const [tw, th] = def?.defaultSize ?? [80, 60];
-    const snapRes = computeGhostPlacementSnap(scenePt, tw, th, components, {
-      gridSize,
-      snapToGrid,
-      threshold: Math.max(6, Math.min(16, 10 / zoom)),
-    });
-    onPlaceSymbol(symId, snapRes.center, false);
+    onPlaceSymbol(symId, scenePt, false, placeRotation);
   };
 
   const wireCommittedPoints = useMemo(() => {
@@ -2196,13 +2299,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const cursorClass = isPanning
     ? 'cursor-grabbing'
-    : activeTool === 'annotate'
-      ? 'cursor-text'
-      : wireSession || activeTool === 'wire' || activeTool === 'place'
-        ? 'cursor-crosshair'
-        : activeTool === 'toggle'
-          ? 'cursor-pointer'
-          : 'cursor-default';
+    : wireSession ||
+        activeTool === 'wire' ||
+        activeTool === 'place' ||
+        activeTool === 'lasso' ||
+        (activeTool === 'select' && effectiveSelectionMode === 'lasso')
+      ? 'cursor-crosshair'
+      : activeTool === 'toggle'
+        ? 'cursor-pointer'
+        : 'cursor-default';
 
   const faultByConnId = useMemo(() => {
     const map: Record<string, string> = {};
@@ -2211,7 +2316,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         map[res.connId] = res.message;
       }
     }
-    if (simSnapshot) {
+    if (simRunning && simSnapshot) {
       for (const [id, cs] of Object.entries(simSnapshot.connectionStates)) {
         if (cs.fault && !map[id]) {
           map[id] = cs.fault;
@@ -2219,7 +2324,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       }
     }
     return map;
-  }, [validationResults, simSnapshot]);
+  }, [validationResults, simSnapshot, simRunning]);
 
   const wirePreviewFault = useMemo(() => {
     if (!wireSession || !hoverPort || hoverPort.compId === wireSession.startPort.compId) return null;
@@ -2242,15 +2347,23 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     : null;
 
   const marqueePreview = useMemo(() => {
-    if (!marqueeRect || (marqueeRect.w <= 4 && marqueeRect.h <= 4)) return null;
-    const box: MarqueeBounds = {
-      minX: marqueeRect.x,
-      minY: marqueeRect.y,
-      maxX: marqueeRect.x + marqueeRect.w,
-      maxY: marqueeRect.y + marqueeRect.h,
-    };
-    return computeMarqueeSelection(box, components, connections);
-  }, [marqueeRect, components, connections]);
+    if (marqueeRect && (marqueeRect.w > 4 || marqueeRect.h > 4)) {
+      const box: MarqueeBounds = {
+        minX: marqueeRect.x,
+        minY: marqueeRect.y,
+        maxX: marqueeRect.x + marqueeRect.w,
+        maxY: marqueeRect.y + marqueeRect.h,
+      };
+      return computeMarqueeSelection(box, components, connections);
+    }
+    if (lassoPoints && lassoPoints.length >= 3) {
+      const bounds = computePolygonBounds(lassoPoints);
+      if (bounds && (bounds.maxX - bounds.minX > 4 || bounds.maxY - bounds.minY > 4)) {
+        return computeLassoSelection(lassoPoints, components, connections);
+      }
+    }
+    return null;
+  }, [marqueeRect, lassoPoints, components, connections]);
 
   const marqueePreviewCompSet = useMemo(
     () => new Set(marqueePreview?.compIds ?? []),
@@ -2283,11 +2396,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       computeConnectedPortSignalNodes(
         components,
         connections,
-        simSnapshot,
+        simRunning ? simSnapshot : null,
         signalTrace,
         simMode
       ),
-    [components, connections, simSnapshot, signalTrace, simMode]
+    [components, connections, simSnapshot, simRunning, signalTrace, simMode]
   );
 
   const selectedGroupComps = useMemo(() => {
@@ -2301,13 +2414,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   );
 
   const externalDragScenePt = useMemo(() => {
+    if (externalDragSymbol?.scenePoint) return externalDragSymbol.scenePoint;
     if (!externalDragSymbol) return null;
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) {
-      return externalDragSymbol.scenePoint
-        ? { x: snap(externalDragSymbol.scenePoint.x), y: snap(externalDragSymbol.scenePoint.y) }
-        : null;
+    if (
+      typeof externalDragSymbol.sceneX === 'number' &&
+      typeof externalDragSymbol.sceneY === 'number'
+    ) {
+      return { x: externalDragSymbol.sceneX, y: externalDragSymbol.sceneY };
     }
+    const rect = (svgRef.current ?? containerRef.current)?.getBoundingClientRect();
+    if (!rect) return null;
     const { clientX, clientY } = externalDragSymbol;
     if (
       clientX < rect.left ||
@@ -2319,40 +2435,72 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     }
     const sx = (clientX - rect.left - pan.x) / zoom;
     const sy = (clientY - rect.top - pan.y) / zoom;
-    return { x: snap(sx), y: snap(sy) };
-  }, [externalDragSymbol, pan.x, pan.y, zoom, snap]);
+    return { x: sx, y: sy };
+  }, [externalDragSymbol, pan.x, pan.y, zoom, svgRef]);
 
   const isPointerDraggingOver = Boolean(externalDragSymbol && externalDragScenePt);
   const isCanvasDragActive = isPointerDraggingOver || Boolean(html5DragCursor);
-  const rawGhostId = isPointerDraggingOver
+  const activeGhostSymbolId = isPointerDraggingOver
     ? externalDragSymbol!.symbolId
     : html5DragCursor && activeSymbolId
       ? activeSymbolId
-      : activeTool === 'annotate'
-        ? 'text_label'
-        : activeTool === 'place' && activeSymbolId
-          ? activeSymbolId
-          : null;
-  const decodedSnapId = decodeSnapshotSymbolId(rawGhostId);
-  const activeGhostSymbolId = decodedSnapId
-    ? (activeSymbolOverride?.baseType ?? 'resistor')
-    : rawGhostId;
+      : activeTool === 'place' && activeSymbolId
+        ? activeSymbolId
+        : null;
   const activeGhostCursor = isPointerDraggingOver
     ? externalDragScenePt
-    : html5DragCursor ?? (activeTool === 'place' || activeTool === 'annotate' ? ghostCursor : null);
-  const ghostDef = activeGhostSymbolId ? SYMBOL_MAP[activeGhostSymbolId] : null;
+    : html5DragCursor ?? (activeTool === 'place' ? ghostCursor : null);
+  const resolvedGhostType = isPointerDraggingOver
+    ? (externalDragSymbol?.baseType ?? activeGhostSymbolId)
+    : activeGhostSymbolId &&
+        activeSymbolOverride &&
+        activeSymbolOverride.symbolId === activeGhostSymbolId
+      ? activeSymbolOverride.baseType
+      : activeGhostSymbolId;
+  const ghostDef = resolvedGhostType ? SYMBOL_MAP[resolvedGhostType] : null;
   const [ghostW, ghostH] = ghostDef?.defaultSize ?? [80, 60];
-  const hasOverride = Boolean(activeSymbolOverride && (rawGhostId === activeSymbolOverride.symbolId || decodedSnapId !== null));
+  const ghostRotation = isPointerDraggingOver
+    ? (externalDragSymbol?.rotation ?? 0)
+    : placeRotation;
   const ghostProps = isPointerDraggingOver
     ? { ...(ghostDef?.defaults ?? {}), ...(externalDragSymbol?.properties ?? {}) }
-    : hasOverride
-      ? { ...(ghostDef?.defaults ?? {}), ...activeSymbolOverride!.properties }
+    : activeGhostSymbolId &&
+        activeSymbolOverride &&
+        activeSymbolOverride.symbolId === activeGhostSymbolId
+      ? { ...(ghostDef?.defaults ?? {}), ...activeSymbolOverride.properties }
       : ghostDef?.defaults;
   const ghostLabel = isPointerDraggingOver
     ? (externalDragSymbol?.label ?? ghostDef?.shortName)
-    : hasOverride
-      ? activeSymbolOverride!.name
+    : activeGhostSymbolId &&
+        activeSymbolOverride &&
+        activeSymbolOverride.symbolId === activeGhostSymbolId
+      ? activeSymbolOverride.name
       : ghostDef?.shortName;
+
+  const ghostPlacement = useMemo(() => {
+    if (!ghostDef || !activeGhostCursor) return null;
+    return computePlacementSnap({
+      cursor: activeGhostCursor,
+      symbolType: ghostDef.id,
+      width: ghostW,
+      height: ghostH,
+      gridSize,
+      snapToGrid,
+      rotation: ghostRotation,
+      components,
+      properties: ghostProps,
+    });
+  }, [
+    ghostDef,
+    activeGhostCursor,
+    ghostW,
+    ghostH,
+    gridSize,
+    snapToGrid,
+    ghostRotation,
+    components,
+    ghostProps,
+  ]);
 
   return (
     <div
@@ -2364,7 +2512,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       onPointerLeave={() => {
         setGhostCursor(null);
         setSnapGuide(null);
-        setAlignmentGuides([]);
       }}
       onContextMenu={handleCanvasContextMenu}
       className={`relative flex-1 h-full overflow-hidden bg-[#F8FAFC] select-none transition-shadow ${
@@ -2418,16 +2565,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
-          {showWireLayers && (
-            <>
-              <filter id="wire-layer-elevation-high" x="-30%" y="-30%" width="160%" height="160%">
-                <feDropShadow dx="0" dy="2.5" stdDeviation="2.2" floodColor="#0F172A" floodOpacity="0.45" />
-              </filter>
-              <filter id="wire-layer-elevation-base" x="-30%" y="-30%" width="160%" height="160%">
-                <feDropShadow dx="0" dy="1.2" stdDeviation="1.1" floodColor="#0F172A" floodOpacity="0.24" />
-              </filter>
-            </>
-          )}
         </defs>
 
         {/* Infinite Drafting Paper Background Grid */}
@@ -2435,32 +2572,118 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
         {/* World Transform Group */}
         <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-          {/* 0. Active Grid-Snap Alignment Crosshairs */}
-          {snapToGrid && (snapGuide || activeGhostCursor) && (() => {
-            const pt = snapGuide ?? activeGhostCursor!;
+          {/* 0. Active Grid-Snap Alignment Crosshairs & Grid-Intersection Snap Reticle */}
+          {snapToGrid && (snapGuide || ghostPlacement) && (() => {
+            const pt = snapGuide ?? ghostPlacement!.anchorGridPoint;
+            const snapAccent = ghostPlacement?.overlapsExisting ? '#D97706' : '#0284C7';
+            const tick = 6 / zoom;
+            const ringR = 4.5 / zoom;
+            const dotR = 2 / zoom;
             return (
-              <g pointerEvents="none" opacity={0.45}>
-                <line
-                  x1={pt.x - 1600}
-                  y1={pt.y}
-                  x2={pt.x + 1600}
-                  y2={pt.y}
-                  stroke="#0284C7"
-                  strokeWidth={0.9 / zoom}
-                  strokeDasharray={`${5 / zoom} ${4 / zoom}`}
-                />
-                <line
-                  x1={pt.x}
-                  y1={pt.y - 1600}
-                  x2={pt.x}
-                  y2={pt.y + 1600}
-                  stroke="#0284C7"
-                  strokeWidth={0.9 / zoom}
-                  strokeDasharray={`${5 / zoom} ${4 / zoom}`}
-                />
+              <g pointerEvents="none">
+                <g opacity={0.42}>
+                  <line
+                    x1={pt.x - 1600}
+                    y1={pt.y}
+                    x2={pt.x + 1600}
+                    y2={pt.y}
+                    stroke={snapAccent}
+                    strokeWidth={0.9 / zoom}
+                    strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+                  />
+                  <line
+                    x1={pt.x}
+                    y1={pt.y - 1600}
+                    x2={pt.x}
+                    y2={pt.y + 1600}
+                    stroke={snapAccent}
+                    strokeWidth={0.9 / zoom}
+                    strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+                  />
+                </g>
+                {ghostPlacement && (
+                  <g data-testid="ghost-grid-snap-reticle">
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={ringR}
+                      fill="rgba(14, 165, 233, 0.14)"
+                      stroke={snapAccent}
+                      strokeWidth={1.1 / zoom}
+                    />
+                    <circle cx={pt.x} cy={pt.y} r={dotR} fill={snapAccent} />
+                    <line
+                      x1={pt.x - tick}
+                      y1={pt.y}
+                      x2={pt.x + tick}
+                      y2={pt.y}
+                      stroke={snapAccent}
+                      strokeWidth={0.9 / zoom}
+                    />
+                    <line
+                      x1={pt.x}
+                      y1={pt.y - tick}
+                      x2={pt.x}
+                      y2={pt.y + tick}
+                      stroke={snapAccent}
+                      strokeWidth={0.9 / zoom}
+                    />
+                  </g>
+                )}
               </g>
             );
           })()}
+
+          {/* 0b. Smart Neighbor Alignment Guides During Symbol Placement */}
+          {ghostPlacement && ghostPlacement.alignmentGuides.length > 0 && (
+            <g data-testid="ghost-alignment-guides" pointerEvents="none">
+              {ghostPlacement.alignmentGuides.map((guide) => {
+                const isPort = guide.kind === 'port';
+                const strokeColor = isPort ? '#059669' : '#0284C7';
+                const strokeW = (isPort ? 1.25 : 1.0) / zoom;
+                const dash = isPort
+                  ? `${4 / zoom} ${3 / zoom}`
+                  : `${3 / zoom} ${3 / zoom}`;
+                return (
+                  <g key={guide.id}>
+                    {guide.orientation === 'vertical' ? (
+                      <line
+                        x1={guide.coord}
+                        y1={guide.start}
+                        x2={guide.coord}
+                        y2={guide.end}
+                        stroke={strokeColor}
+                        strokeWidth={strokeW}
+                        strokeDasharray={dash}
+                        opacity={0.88}
+                      />
+                    ) : (
+                      <line
+                        x1={guide.start}
+                        y1={guide.coord}
+                        x2={guide.end}
+                        y2={guide.coord}
+                        stroke={strokeColor}
+                        strokeWidth={strokeW}
+                        strokeDasharray={dash}
+                        opacity={0.88}
+                      />
+                    )}
+                    {isPort && guide.toPortPos && (
+                      <circle
+                        cx={guide.toPortPos.x}
+                        cy={guide.toPortPos.y}
+                        r={3.2 / zoom}
+                        fill="rgba(16, 185, 129, 0.2)"
+                        stroke="#059669"
+                        strokeWidth={1.1 / zoom}
+                      />
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          )}
 
           {/* 1. Connections / Wires (Obstacle-Avoided + Semicircular Jump-Over Bridge Arcs + Dynamic State/Intensity Visuals) */}
           {[...connections]
@@ -2476,7 +2699,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const isTraced = signalTrace.tracedConnIds.has(conn.id);
             const highlightedSegs = highlightedSegsByConnId[conn.id];
             const isHovered = hoveredConnId === conn.id;
-            const cState = simSnapshot?.connectionStates[conn.id];
+            const cState = simRunning ? simSnapshot?.connectionStates[conn.id] : undefined;
             const faultMsg = faultByConnId[conn.id];
             const visual = computeConnectionVisualProfile(cState, {
               selected: isSel || isMarqueeConn,
@@ -2548,6 +2771,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     setContextMenu(null);
                     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
                     e.stopPropagation();
+                    if (spiceProbeMode && onSpiceProbeConn) {
+                      onSpiceProbeConn(conn.id);
+                      return;
+                    }
                     if (activeTool === 'delete') {
                       onDeleteConn(conn.id);
                       return;
@@ -2581,7 +2808,59 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       }
                       return;
                     }
+                    if (activeTool === 'lasso') {
+                      if (!e.shiftKey) {
+                        applySelection([], [], []);
+                      }
+                      try {
+                        svgRef.current?.setPointerCapture(e.pointerId);
+                      } catch {
+                        // Ignore capture errors in synthetic test environments
+                      }
+                      marqueeRef.current = {
+                        active: true,
+                        mode: 'lasso',
+                        start: scenePt,
+                        current: scenePt,
+                        points: [scenePt],
+                        additive: e.shiftKey,
+                        pendingWireClick: null,
+                      };
+                      setMarqueeRect(null);
+                      setLassoPoints([scenePt]);
+                      return;
+                    }
                     if (activeTool === 'select') {
+                      if (effectiveSelectionMode === 'lasso' || e.altKey) {
+                        const dragMode: SelectionShapeMode =
+                          e.altKey
+                            ? effectiveSelectionMode === 'lasso'
+                              ? 'box'
+                              : 'lasso'
+                            : 'lasso';
+                        try {
+                          svgRef.current?.setPointerCapture(e.pointerId);
+                        } catch {
+                          // Ignore capture errors in synthetic test environments
+                        }
+                        marqueeRef.current = {
+                          active: true,
+                          mode: dragMode,
+                          start: scenePt,
+                          current: scenePt,
+                          points: [scenePt],
+                          additive: e.shiftKey,
+                          pendingWireClick: { connId: conn.id, shiftKey: e.shiftKey },
+                        };
+                        if (dragMode === 'lasso') {
+                          setMarqueeRect(null);
+                          setLassoPoints([scenePt]);
+                        } else {
+                          setLassoPoints(null);
+                          setMarqueeRect({ x: scenePt.x, y: scenePt.y, w: 0, h: 0 });
+                        }
+                        return;
+                      }
                       if (e.shiftKey) {
                         const exists = activeConnSet.has(conn.id);
                         const nextConnIds = exists
@@ -2644,24 +2923,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     pointerEvents="none"
                   />
                 )}
-                {showWireLayers && (
-                  <path
-                    d={d}
-                    data-testid={`wire-layer-shadow-${conn.id}`}
-                    fill="none"
-                    stroke={activeStrokeColor}
-                    strokeWidth={visual.strokeWidth + 1.2}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                    opacity={0.55}
-                    filter={
-                      (conn.zIndex ?? 0) > 0
-                        ? 'url(#wire-layer-elevation-high)'
-                        : 'url(#wire-layer-elevation-base)'
-                    }
-                    pointerEvents="none"
-                  />
-                )}
                 <path
                   d={d}
                   data-testid={`wire-path-${conn.id}`}
@@ -2705,7 +2966,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       d={d}
                       fill="none"
                       stroke={visual.pulseStroke}
-                      strokeWidth={Math.max(1.5, visual.strokeWidth * 0.65)}
+                      strokeWidth={Math.max(1.2, visual.strokeWidth * 0.55)}
                       strokeDasharray={visual.dashArray}
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -2722,7 +2983,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       data-testid={`wire-electron-stream-${conn.id}`}
                       fill="none"
                       stroke={visual.electronPacketColor}
-                      strokeWidth={Math.max(2.2, visual.strokeWidth * 0.92)}
+                      strokeWidth={Math.max(1.6, visual.strokeWidth * 0.72)}
                       strokeDasharray={visual.electronPacketDashArray}
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -2743,18 +3004,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     transform={`translate(${mk.x}, ${mk.y}) rotate(${mk.angle})`}
                     pointerEvents="none"
                   >
-                    <circle
-                      cx={0}
-                      cy={0}
-                      r={5.4}
-                      fill={visual.baseStroke}
-                      fillOpacity={0.28}
-                    />
                     <polygon
-                      points="-4.4,-3.4 5.4,0 -4.4,3.4 -2.2,0"
+                      points="-2.8,-1.9 3.4,0 -2.8,1.9 -1.4,0"
                       fill={visual.pulseStroke}
                       stroke="#0F172A"
-                      strokeWidth={0.95}
+                      strokeWidth={0.65}
                     />
                   </g>
                 ))}
@@ -2792,52 +3046,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       </text>
                     </g>
                   )}
-                {showWireLayers &&
-                  geometricMidpoint &&
-                  (() => {
-                    const zVal = conn.zIndex ?? 0;
-                    const zText = zVal > 0 ? `Z+${zVal}` : zVal === 0 ? 'Z0' : `Z${zVal}`;
-                    const hasFlowBadge = Boolean(
-                      simRunning &&
-                        visual.shouldAnimateFlow &&
-                        visual.currentBadgeText &&
-                        !midpoint
-                    );
-                    const badgeY = hasFlowBadge
-                      ? geometricMidpoint.y + 11
-                      : geometricMidpoint.y - 11;
-                    return (
-                      <g
-                        data-testid={`wire-layer-badge-${conn.id}`}
-                        data-z-index={zVal}
-                        transform={`translate(${geometricMidpoint.x}, ${badgeY})`}
-                        pointerEvents="none"
-                      >
-                        <rect
-                          x={-14}
-                          y={-6.5}
-                          width={28}
-                          height={12}
-                          rx={3}
-                          fill="#0F172A"
-                          fillOpacity={0.9}
-                          stroke={zVal > 0 ? '#38BDF8' : zVal < 0 ? '#94A3B8' : '#64748B'}
-                          strokeWidth={0.9}
-                        />
-                        <text
-                          x={0}
-                          y={1.8}
-                          textAnchor="middle"
-                          fontSize={7.2}
-                          fontFamily="IBM Plex Mono, monospace"
-                          fontWeight={700}
-                          fill={zVal > 0 ? '#7DD3FC' : '#E2E8F0'}
-                        >
-                          {zText}
-                        </text>
-                      </g>
-                    );
-                  })()}
                 {highlightedSegs &&
                   Array.from(highlightedSegs).map((segIdx) => {
                     const segA = conn.points[segIdx];
@@ -2925,10 +3133,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               key={`junc_${dot.key}`}
               cx={dot.x}
               cy={dot.y}
-              r={4.2}
+              r={1.85}
               fill="#0F172A"
               stroke="#FFFFFF"
-              strokeWidth={1.1}
+              strokeWidth={0.7}
               pointerEvents="none"
             />
           ))}
@@ -2952,10 +3160,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             <circle
               cx={wireSession.fromJunction.x}
               cy={wireSession.fromJunction.y}
-              r={4.4}
+              r={3.2}
               fill="#0284C7"
               stroke="#FFFFFF"
-              strokeWidth={1.4}
+              strokeWidth={1.1}
               pointerEvents="none"
             />
           )}
@@ -2966,10 +3174,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 key={`wp_${idx}_${wp.x}_${wp.y}`}
                 cx={wp.x}
                 cy={wp.y}
-                r={3.8}
+                r={2.8}
                 fill="#FFFFFF"
                 stroke="#0284C7"
-                strokeWidth={2}
+                strokeWidth={1.6}
                 pointerEvents="none"
               />
             ))}
@@ -2993,95 +3201,21 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               <circle
                 cx={hoverWireTarget.pos.x}
                 cy={hoverWireTarget.pos.y}
-                r={8.5}
+                r={5.8}
                 fill="rgba(16, 185, 129, 0.2)"
                 stroke="#10B981"
-                strokeWidth={1.3}
+                strokeWidth={1.1}
               />
               <circle
                 cx={hoverWireTarget.pos.x}
                 cy={hoverWireTarget.pos.y}
-                r={4.2}
+                r={2.8}
                 fill="#10B981"
                 stroke="#FFFFFF"
-                strokeWidth={1.3}
+                strokeWidth={1.0}
               />
             </g>
           )}
-
-          {/* 2b. Bound Component Group Containers */}
-          {collectComponentGroups(components).map((grp) => (
-            <g
-              key={grp.id}
-              data-testid={`component-group-${grp.id}`}
-              transform={`translate(${grp.x}, ${grp.y})`}
-            >
-              <rect
-                x={0}
-                y={0}
-                width={grp.width}
-                height={grp.height}
-                rx={6}
-                fill="rgba(14, 165, 233, 0.04)"
-                stroke="#0284C7"
-                strokeWidth={1.3}
-                strokeDasharray="6 4"
-                pointerEvents="none"
-              />
-              <rect
-                x={0}
-                y={0}
-                width={grp.width}
-                height={22}
-                rx={6}
-                fill="rgba(15, 23, 42, 0.85)"
-                stroke="#0284C7"
-                strokeWidth={1}
-              />
-              <text
-                x={10}
-                y={14.5}
-                fontSize={9.5}
-                fontWeight={600}
-                fontFamily="IBM Plex Mono, monospace"
-                fill="#E2E8F0"
-              >
-                {grp.name} · {grp.compIds.length} parts
-              </text>
-              {onUngroupComps && (
-                <g
-                  data-testid={`component-group-ungroup-${grp.id}`}
-                  transform={`translate(${grp.width - 54}, 3)`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onUngroupComps(grp.compIds);
-                  }}
-                  className="cursor-pointer"
-                >
-                  <rect
-                    x={0}
-                    y={0}
-                    width={48}
-                    height={16}
-                    rx={3}
-                    fill="#1E293B"
-                    stroke="#475569"
-                    strokeWidth={0.8}
-                  />
-                  <text
-                    x={24}
-                    y={11}
-                    textAnchor="middle"
-                    fontSize={8}
-                    fontFamily="IBM Plex Mono, monospace"
-                    fill="#94A3B8"
-                  >
-                    Ungroup
-                  </text>
-                </g>
-              )}
-            </g>
-          ))}
 
           {/* 3. Components */}
           {components.map((comp) => {
@@ -3089,7 +3223,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               comp.id === selectedCompId ||
               activeCompSet.has(comp.id) ||
               marqueePreviewCompSet.has(comp.id);
-            const simState = simSnapshot?.componentStates[comp.id];
+            const simState = simRunning ? simSnapshot?.componentStates[comp.id] : undefined;
             const ports = getComponentPorts(comp);
             const cx = comp.x + comp.width / 2;
             const cy = comp.y + comp.height / 2;
@@ -3358,11 +3492,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   const sideIdx = sideOrder.indexOf(port.side);
                   const rotSteps = ((Math.round(rot / 90) % 4) + 4) % 4;
                   const worldSide = sideIdx >= 0 ? sideOrder[(sideIdx + rotSteps) % 4] : port.side;
-                  const nx = worldSide === 'left' ? -1 : worldSide === 'right' ? 1 : 0;
-                  const ny = worldSide === 'top' ? -1 : worldSide === 'bottom' ? 1 : 0;
                   const isMcuBoard = MCU_TYPES.has(comp.type);
-                  const flowNodeX = Number((port.pos.x + nx * (isMcuBoard ? 5.2 : 6.4)).toFixed(1));
-                  const flowNodeY = Number((port.pos.y + ny * (isMcuBoard ? 5.2 : 6.4)).toFixed(1));
                   const isPlcPin = comp.type === 'plc_8i8o' && (worldSide === 'top' || worldSide === 'bottom');
                   const isDenseTopBotPin = (isPlcPin || isMcuBoard) && (worldSide === 'top' || worldSide === 'bottom');
                   const showPortLabel = showPinLabels
@@ -3371,15 +3501,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   const labelX = isDenseTopBotPin
                     ? port.pos.x
                     : worldSide === 'left'
-                      ? port.pos.x - 7
-                      : port.pos.x + 7;
+                      ? port.pos.x - 5.5
+                      : port.pos.x + 5.5;
                   const labelY = isDenseTopBotPin
                     ? worldSide === 'top'
-                      ? port.pos.y - 8
-                      : port.pos.y + 13
+                      ? port.pos.y - 6.5
+                      : port.pos.y + 11.5
                     : worldSide === 'bottom'
-                      ? port.pos.y + 12
-                      : port.pos.y - 5;
+                      ? port.pos.y + 10.5
+                      : port.pos.y - 4;
                   const labelAnchor: 'start' | 'middle' | 'end' = isDenseTopBotPin
                     ? 'middle'
                     : worldSide === 'left'
@@ -3389,10 +3519,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   return (
                     <g
                       key={port.key}
+                      data-testid={`canvas-port-${port.compId}-${port.label}`}
                       onPointerDown={(e) => handlePortPointerDown(e, port)}
                       className="cursor-crosshair"
                     >
-                      <circle cx={port.pos.x} cy={port.pos.y} r={isMcuBoard ? 8.5 : 12} fill="transparent" />
+                      {spiceProbeMode && (
+                        <title>{`Probe pin ${port.label} voltage V(node)`}</title>
+                      )}
+                      {spiceProbeMode && isHovered && (
+                        <circle
+                          cx={port.pos.x}
+                          cy={port.pos.y}
+                          r={isMcuBoard ? 4.5 : 5.5}
+                          fill="rgba(56, 189, 248, 0.18)"
+                          stroke="#38bdf8"
+                          strokeWidth={1.1}
+                          pointerEvents="none"
+                        />
+                      )}
+                      <circle cx={port.pos.x} cy={port.pos.y} r={isMcuBoard ? 8.5 : 11} fill="transparent" />
                       {portSignal && (
                         <g
                           data-testid={`port-signal-node-${port.compId}-${port.label}`}
@@ -3405,47 +3550,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                           <circle
                             cx={port.pos.x}
                             cy={port.pos.y}
-                            r={portSignal.traced ? (isMcuBoard ? 6.8 : 8.2) : isMcuBoard ? 5.2 : 6.4}
+                            r={portSignal.traced ? (isMcuBoard ? 2.0 : 2.3) : isMcuBoard ? 1.45 : 1.7}
                             fill={
                               portSignal.traced
                                 ? 'rgba(217, 70, 239, 0.22)'
-                                : portSignal.flowing || portSignal.energized
-                                  ? 'rgba(14, 165, 233, 0.14)'
-                                  : 'rgba(148, 163, 184, 0.12)'
+                                : 'none'
                             }
                             stroke={portSignal.ringStroke}
-                            strokeWidth={portSignal.traced ? 1.6 : 1.15}
-                            strokeDasharray={portSignal.flowing ? '3 2' : undefined}
+                            strokeWidth={portSignal.traced ? 0.95 : 0.7}
                             className={
-                              portSignal.flowing && simRunning
-                                ? 'wire-flow-active'
-                                : portSignal.traced
-                                  ? 'sensor-beacon-pulse'
-                                  : undefined
-                            }
-                            style={
-                              portSignal.flowing && simRunning
-                                ? ({
-                                    '--wire-flow-duration': `${portSignal.flowDurationSec}s`,
-                                  } as React.CSSProperties)
+                              portSignal.traced
+                                ? 'sensor-beacon-pulse'
                                 : undefined
-                            }
-                          />
-                          <circle
-                            cx={flowNodeX}
-                            cy={flowNodeY}
-                            r={portSignal.traced ? 3.1 : portSignal.flowing ? 2.7 : 2.2}
-                            fill={portSignal.nodeFill}
-                            stroke="#0F172A"
-                            strokeWidth={0.9}
-                          />
-                          <circle
-                            cx={flowNodeX}
-                            cy={flowNodeY}
-                            r={portSignal.traced || portSignal.flowing ? 1.45 : 1.0}
-                            fill={portSignal.coreColor}
-                            className={
-                              simRunning && portSignal.flowing ? 'sensor-beacon-pulse' : undefined
                             }
                           />
                         </g>
@@ -3454,10 +3570,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         <circle
                           cx={port.pos.x}
                           cy={port.pos.y}
-                          r={8.4}
-                          fill="rgba(16, 185, 129, 0.25)"
+                          r={3.2}
+                          fill="rgba(16, 185, 129, 0.22)"
                           stroke="#10B981"
-                          strokeWidth={1.3}
+                          strokeWidth={0.85}
                           className="sensor-beacon-pulse"
                           pointerEvents="none"
                         />
@@ -3466,64 +3582,81 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                         <circle
                           cx={port.pos.x}
                           cy={port.pos.y}
-                          r={8.5}
-                          fill="rgba(16, 185, 129, 0.2)"
+                          r={3.8}
+                          fill="rgba(16, 185, 129, 0.18)"
                           stroke="#10B981"
-                          strokeWidth={1.2}
+                          strokeWidth={0.9}
                           pointerEvents="none"
                         />
                       )}
                       <circle
+                        data-testid={`port-terminal-dot-${port.compId}-${port.label}`}
                         cx={port.pos.x}
                         cy={port.pos.y}
                         r={
                           isHovered || isStart
-                            ? 4.8
+                            ? 2.2
                             : portSignal?.traced
-                              ? 4.4
+                              ? 1.85
                               : isValidTarget || isDetectingSensorPort
-                                ? 4.0
+                                ? 1.75
                                 : isMcuBoard
-                                  ? 2.7
-                                  : 3.8
+                                  ? 1.15
+                                  : portSignal
+                                    ? 1.25
+                                    : 1.35
                         }
                         fill={dotFill}
                         stroke="#FFFFFF"
-                        strokeWidth={isMcuBoard ? 1.0 : 1.3}
+                        strokeWidth={isMcuBoard ? 0.5 : 0.6}
                       />
-                      {showPortLabel && (
-                        <text
-                          data-testid="pin-label"
-                          data-pin-label={port.label}
-                          x={labelX}
-                          y={labelY}
-                          textAnchor={labelAnchor}
-                          fontSize={isMcuBoard ? 8.5 : isPlcPin ? 8 : 9}
-                          fontWeight={portSignal?.traced ? 700 : 600}
-                          fontFamily="IBM Plex Mono, monospace"
-                          fill={
-                            portSignal?.traced
-                              ? '#A21CAF'
-                              : isHovered || isStart || isDetectingSensorPort
-                                ? '#047857'
-                                : isPressurizedPort
-                                  ? '#0369A1'
-                                  : '#475569'
-                          }
-                          stroke="#F8FAFC"
-                          strokeWidth={2.5}
-                          paintOrder="stroke"
-                          pointerEvents="none"
-                        >
-                          {port.label}
-                        </text>
-                      )}
+                      {showPortLabel && (() => {
+                        const isSpwmBridge =
+                          comp.type === 'vfd_drive' &&
+                          String(comp.properties?.inverter_mode ?? '') === 'spwm_full_bridge';
+                        const displayPinLabel = isSpwmBridge
+                          ? port.label === 'L1'
+                            ? '+Vdc'
+                            : port.label === 'N'
+                              ? '-Vdc'
+                              : port.label === 'IN'
+                                ? 'EN'
+                                : port.label
+                          : port.label;
+                        return (
+                          <text
+                            data-testid="pin-label"
+                            data-pin-label={displayPinLabel}
+                            x={labelX}
+                            y={labelY}
+                            textAnchor={labelAnchor}
+                            fontSize={isMcuBoard ? 8.5 : isPlcPin ? 8 : 9}
+                            fontWeight={portSignal?.traced ? 700 : 600}
+                            fontFamily="IBM Plex Mono, monospace"
+                            fill={
+                              portSignal?.traced
+                                ? '#A21CAF'
+                                : isHovered || isStart || isDetectingSensorPort
+                                  ? '#047857'
+                                  : isPressurizedPort
+                                    ? '#0369A1'
+                                    : '#475569'
+                            }
+                            stroke="#F8FAFC"
+                            strokeWidth={2.5}
+                            paintOrder="stroke"
+                            pointerEvents="none"
+                          >
+                            {displayPinLabel}
+                          </text>
+                        );
+                      })()}
                     </g>
                   );
                 })}
 
                 {/* Component Label positioned cleanly below rotated visual bounds */}
-                {showPinLabels && (
+                {showPinLabels && comp.type !== 'text_label' && comp.type !== 'sticky_note' && (
                   <text
                     data-testid="component-name-label"
                     x={cx}
@@ -3544,106 +3677,215 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             );
           })}
 
-          {/* 3b. Live Pin Telemetry Overlay */}
-          {simRunning &&
-            showPinTelemetry &&
-            (() => {
-              const badges = collectPinTelemetryBadges(components, connections, simSnapshot, {
-                showPinLabels,
-              });
-              if (badges.length === 0) return null;
-              return (
-                <g data-testid="pin-telemetry-overlay" pointerEvents="none">
-                  {badges.map((b) => {
-                    const rectX =
-                      b.anchor === 'start'
-                        ? b.x
-                        : b.anchor === 'end'
-                          ? b.x - b.width
-                          : b.x - b.width / 2;
-                    const textX = rectX + b.width / 2;
-                    return (
+          {/* 4. Ghost Placement Preview (Snapped to Nearest Grid Intersection) */}
+          {/* 6.5 Smart Component Alignment Snap-Guide Lines */}
+          {(() => {
+            const ghostGuides =
+              ghostDef && activeGhostCursor
+                ? computeGhostPlacementSnap(activeGhostCursor, ghostW, ghostH, components, {
+                    gridSize,
+                    snapToGrid,
+                    threshold: Math.max(6, Math.min(16, 10 / zoom)),
+                  }).guides
+                : [];
+            const activeGuides =
+              alignmentGuides.length > 0 ? alignmentGuides : ghostGuides;
+            if (activeGuides.length === 0) return null;
+
+            return (
+              <g data-testid="canvas-snap-guides" pointerEvents="none">
+                {activeGuides.map((guide, idx) => {
+                  const isVert = guide.axis === 'vertical';
+                  const x1 = isVert ? guide.coord : guide.spanStart;
+                  const y1 = isVert ? guide.spanStart : guide.coord;
+                  const x2 = isVert ? guide.coord : guide.spanEnd;
+                  const y2 = isVert ? guide.spanEnd : guide.coord;
+                  const tick = 4.5 / zoom;
+                  const midX = (x1 + x2) / 2;
+                  const midY = (y1 + y2) / 2;
+                  const label = formatSnapGuideLabel(guide.kind);
+                  const pillW = Math.max(46, label.length * 5.8 + 10);
+
+                  return (
+                    <g
+                      key={`${guide.axis}-${guide.kind}-${idx}`}
+                      data-testid="canvas-snap-guide-line"
+                      data-guide-axis={guide.axis}
+                      data-guide-kind={guide.kind}
+                    >
+                      {/* High-contrast halo underlay */}
+                      <line
+                        x1={x1}
+                        y1={y1}
+                        x2={x2}
+                        y2={y2}
+                        stroke="#FFFFFF"
+                        strokeOpacity={0.75}
+                        strokeWidth={2.8 / zoom}
+                      />
+                      {/* Primary crisp dashed snap-guide line */}
+                      <line
+                        x1={x1}
+                        y1={y1}
+                        x2={x2}
+                        y2={y2}
+                        stroke="#10B981"
+                        strokeWidth={1.35 / zoom}
+                        strokeDasharray={`${5 / zoom} ${3.5 / zoom}`}
+                      />
+                      {/* End-cap perpendicular ticks */}
+                      {isVert ? (
+                        <>
+                          <line x1={x1 - tick} y1={y1} x2={x1 + tick} y2={y1} stroke="#10B981" strokeWidth={1.3 / zoom} />
+                          <line x1={x2 - tick} y1={y2} x2={x2 + tick} y2={y2} stroke="#10B981" strokeWidth={1.3 / zoom} />
+                        </>
+                      ) : (
+                        <>
+                          <line x1={x1} y1={y1 - tick} x2={x1} y2={y1 + tick} stroke="#10B981" strokeWidth={1.3 / zoom} />
+                          <line x1={x2} y1={y2 - tick} x2={x2} y2={y2 + tick} stroke="#10B981" strokeWidth={1.3 / zoom} />
+                        </>
+                      )}
+                      {/* Compact alignment kind badge */}
                       <g
-                        key={b.key}
-                        data-testid={`pin-telemetry-${b.compId}-${b.portLabel}`}
+                        transform={`translate(${midX}, ${midY}) scale(${1 / zoom})`}
                       >
                         <rect
-                          x={rectX}
-                          y={b.y - b.height / 2}
-                          width={b.width}
-                          height={b.height}
+                          x={-pillW / 2}
+                          y={isVert ? -8 : -18}
+                          width={pillW}
+                          height={15}
                           rx={3}
-                          fill={b.bgColor}
-                          stroke={b.strokeColor}
-                          strokeWidth={0.95}
+                          fill="#064E3B"
+                          fillOpacity={0.92}
+                          stroke="#10B981"
+                          strokeWidth={1}
                         />
                         <text
-                          x={textX}
-                          y={b.y + 3}
+                          x={0}
+                          y={isVert ? 2.5 : -7.5}
                           textAnchor="middle"
-                          fontSize={7.8}
-                          fontWeight={700}
+                          fontSize={8.5}
+                          fontWeight={600}
                           fontFamily="IBM Plex Mono, monospace"
-                          fill={b.textColor}
+                          fill="#ECFDF5"
                         >
-                          {b.text}
+                          {label}
                         </text>
                       </g>
-                    );
-                  })}
-                </g>
-              );
-            })()}
-
-          {/* 4. Ghost Placement Preview */}
-          {ghostDef && activeGhostCursor && (() => {
-            const ghostSnap = computeGhostPlacementSnap(
-              activeGhostCursor,
-              ghostW,
-              ghostH,
-              components,
-              {
-                gridSize,
-                snapToGrid,
-                threshold: Math.max(6, Math.min(16, 10 / zoom)),
-              }
+                    </g>
+                  );
+                })}
+              </g>
             );
-            const gx = Math.round((ghostSnap.center.x - ghostW / 2) * 10) / 10;
-            const gy = Math.round((ghostSnap.center.y - ghostH / 2) * 10) / 10;
+          })()}
+
+          {ghostDef && ghostPlacement && (() => {
+            const { x: gx, y: gy, rotation: gRot, bounds, ghostPorts, overlapsExisting } =
+              ghostPlacement;
+            const accentStroke = overlapsExisting ? '#D97706' : '#0284C7';
+            const accentFill = overlapsExisting
+              ? 'rgba(245, 158, 11, 0.10)'
+              : 'rgba(14, 165, 233, 0.08)';
+            const alignedPortKeys = new Set(
+              ghostPlacement.alignmentGuides
+                .filter((g) => g.kind === 'port' && g.fromPortPos)
+                .map((g) => `${Math.round(g.fromPortPos!.x)}_${Math.round(g.fromPortPos!.y)}`)
+            );
+            const cornerLen = 6;
+            const hudText = `${ghostLabel ?? ghostDef.shortName} · ${Math.round(gx)}, ${Math.round(gy)}${
+              gRot ? ` · ${gRot}°` : ''
+            }${overlapsExisting ? ' · Overlap' : ''}`;
+            const hudW = Math.max(82, hudText.length * 6.1 + 14);
             return (
               <g
-                data-testid={isCanvasDragActive ? 'canvas-drag-ghost' : 'canvas-place-ghost'}
-                transform={`translate(${gx}, ${gy})`}
-                opacity={isCanvasDragActive ? 0.78 : 0.55}
+                data-testid="ghost-placement-preview"
+                data-snap-x={gx}
+                data-snap-y={gy}
+                data-snap-rotation={gRot}
                 pointerEvents="none"
               >
+                {/* Bounding frame around visual bounds (respects 90°/270° rotation) */}
                 <rect
-                  x={-4}
-                  y={-4}
-                  width={ghostW + 8}
-                  height={ghostH + 8}
+                  x={bounds.minX - 4}
+                  y={bounds.minY - 4}
+                  width={bounds.visualW + 8}
+                  height={bounds.visualH + 8}
                   rx={4}
-                  fill="rgba(14, 165, 233, 0.08)"
-                  stroke="#0284C7"
-                  strokeWidth={1.4}
+                  fill={accentFill}
+                  stroke={accentStroke}
+                  strokeWidth={1.3}
                   strokeDasharray="4 3"
                 />
-                <SymbolGraphic type={ghostDef.id} width={ghostW} height={ghostH} properties={ghostProps} />
-                {isCanvasDragActive && (
+                {/* Crisp CAD corner alignment brackets */}
+                <path
+                  d={`M ${bounds.minX - 4} ${bounds.minY - 4 + cornerLen} L ${bounds.minX - 4} ${bounds.minY - 4} L ${bounds.minX - 4 + cornerLen} ${bounds.minY - 4}
+                      M ${bounds.maxX + 4 - cornerLen} ${bounds.minY - 4} L ${bounds.maxX + 4} ${bounds.minY - 4} L ${bounds.maxX + 4} ${bounds.minY - 4 + cornerLen}
+                      M ${bounds.minX - 4} ${bounds.maxY + 4 - cornerLen} L ${bounds.minX - 4} ${bounds.maxY + 4} L ${bounds.minX - 4 + cornerLen} ${bounds.maxY + 4}
+                      M ${bounds.maxX + 4 - cornerLen} ${bounds.maxY + 4} L ${bounds.maxX + 4} ${bounds.maxY + 4} L ${bounds.maxX + 4} ${bounds.maxY + 4 - cornerLen}`}
+                  fill="none"
+                  stroke={accentStroke}
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                />
+                {/* Faint translucent ghost symbol */}
+                <g
+                  data-testid={isPointerDraggingOver ? "canvas-drag-ghost" : "canvas-place-ghost"}
+                  transform={`translate(${gx}, ${gy})${
+                    gRot ? ` rotate(${gRot}, ${ghostW / 2}, ${ghostH / 2})` : ''
+                  }`}
+                  opacity={isCanvasDragActive ? 0.62 : 0.5}
+                >
+                  <SymbolGraphic
+                    type={ghostDef.id}
+                    width={ghostW}
+                    height={ghostH}
+                    properties={ghostProps}
+                  />
+                </g>
+                {/* Micro port indicators on the ghost for accurate pin-to-pin alignment */}
+                {ghostPorts.map((port) => {
+                  const key = `${Math.round(port.pos.x)}_${Math.round(port.pos.y)}`;
+                  const isAligned = alignedPortKeys.has(key);
+                  return (
+                    <circle
+                      key={`ghost_port_${port.label}`}
+                      cx={port.pos.x}
+                      cy={port.pos.y}
+                      r={isAligned ? 2.6 : 1.7}
+                      fill={isAligned ? '#10B981' : '#FFFFFF'}
+                      stroke={isAligned ? '#047857' : accentStroke}
+                      strokeWidth={isAligned ? 1.1 : 0.9}
+                      opacity={0.9}
+                    />
+                  );
+                })}
+                {/* Monospace snap coordinate & status pill */}
+                <g
+                  data-testid="ghost-snap-hud"
+                  transform={`translate(${bounds.cx}, ${bounds.maxY + 18})`}
+                >
+                  <rect
+                    x={-hudW / 2}
+                    y={-9.5}
+                    width={hudW}
+                    height={17}
+                    rx={3.5}
+                    fill={overlapsExisting ? 'rgba(255, 251, 235, 0.94)' : 'rgba(248, 250, 252, 0.94)'}
+                    stroke={accentStroke}
+                    strokeWidth={0.9}
+                  />
                   <text
-                    x={ghostW / 2}
-                    y={ghostH + 17}
+                    x={0}
+                    y={2.5}
                     textAnchor="middle"
-                    fontSize={10.5}
+                    fontSize={9.5}
                     fontWeight={600}
-                    fill="#0369A1"
-                    stroke="#F8FAFC"
-                    strokeWidth={3.5}
-                    paintOrder="stroke"
+                    fontFamily="IBM Plex Mono, ui-monospace, monospace"
+                    fill={overlapsExisting ? '#B45309' : '#0369A1'}
                   >
-                    {ghostLabel ?? ghostDef.shortName}
+                    {hudText}
                   </text>
-                )}
+                </g>
               </g>
             );
           })()}
@@ -3730,7 +3972,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     pointerEvents="none"
                   />
 
-                  {activeTool === 'select' && (
+                  {(activeTool === 'select' || activeTool === 'lasso') && (
                     <>
                       {/* Top-Center Group Rotation Stem & Handle */}
                       <line
@@ -3998,7 +4240,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               </g>
             )}
 
-          {/* 6. Active Marquee Selection Box */}
+          {/* 6. Active Marquee Selection Box or Freehand Lasso Overlay */}
           {marqueeRect && (marqueeRect.w > 2 || marqueeRect.h > 2) && (() => {
             const pCount = marqueePreview?.compIds.length ?? 0;
             const sCount = marqueePreview?.wireSegments.length ?? 0;
@@ -4052,103 +4294,82 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             );
           })()}
 
-          {/* 6.5 Smart Component Alignment Snap-Guide Lines */}
-          {(() => {
-            const ghostGuides =
-              ghostDef && activeGhostCursor
-                ? computeGhostPlacementSnap(activeGhostCursor, ghostW, ghostH, components, {
-                    gridSize,
-                    snapToGrid,
-                    threshold: Math.max(6, Math.min(16, 10 / zoom)),
-                  }).guides
-                : [];
-            const activeGuides =
-              alignmentGuides.length > 0 ? alignmentGuides : ghostGuides;
-            if (activeGuides.length === 0) return null;
-
+          {lassoPoints && lassoPoints.length >= 2 && (() => {
+            const polyStr = lassoPoints.map((p) => `${p.x},${p.y}`).join(' ');
+            const firstPt = lassoPoints[0];
+            const lastPt = lassoPoints[lassoPoints.length - 1];
+            const pCount = marqueePreview?.compIds.length ?? 0;
+            const sCount = marqueePreview?.wireSegments.length ?? 0;
+            const hudParts: string[] = [];
+            if (pCount > 0) hudParts.push(`${pCount} ${pCount === 1 ? 'part' : 'parts'}`);
+            if (sCount > 0) hudParts.push(`${sCount} ${sCount === 1 ? 'seg' : 'segs'}`);
+            const hudLabel = hudParts.join(' · ');
+            const hudW = Math.max(58, hudLabel.length * 6.2 + 12);
             return (
-              <g data-testid="canvas-snap-guides" pointerEvents="none">
-                {activeGuides.map((guide, idx) => {
-                  const isVert = guide.axis === 'vertical';
-                  const x1 = isVert ? guide.coord : guide.spanStart;
-                  const y1 = isVert ? guide.spanStart : guide.coord;
-                  const x2 = isVert ? guide.coord : guide.spanEnd;
-                  const y2 = isVert ? guide.spanEnd : guide.coord;
-                  const tick = 4.5 / zoom;
-                  const midX = (x1 + x2) / 2;
-                  const midY = (y1 + y2) / 2;
-                  const label = formatSnapGuideLabel(guide.kind);
-                  const pillW = Math.max(46, label.length * 5.8 + 10);
-
-                  return (
-                    <g
-                      key={`${guide.axis}-${guide.kind}-${idx}`}
-                      data-testid="canvas-snap-guide-line"
-                      data-guide-axis={guide.axis}
-                      data-guide-kind={guide.kind}
+              <g pointerEvents="none" data-testid="selection-lasso-overlay">
+                {lassoPoints.length >= 3 && (
+                  <polygon
+                    data-testid="selection-lasso"
+                    points={polyStr}
+                    fill="rgba(14, 165, 233, 0.14)"
+                    stroke="none"
+                  />
+                )}
+                <polyline
+                  data-testid="selection-lasso-path"
+                  points={polyStr}
+                  fill="none"
+                  stroke="#0284C7"
+                  strokeWidth={1.6 / zoom}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <line
+                  x1={lastPt.x}
+                  y1={lastPt.y}
+                  x2={firstPt.x}
+                  y2={firstPt.y}
+                  stroke="#38BDF8"
+                  strokeWidth={1.2 / zoom}
+                  strokeDasharray={`${4 / zoom} ${3 / zoom}`}
+                  strokeOpacity={0.8}
+                />
+                <circle
+                  cx={firstPt.x}
+                  cy={firstPt.y}
+                  r={3.2 / zoom}
+                  fill="#38BDF8"
+                  stroke="#0F172A"
+                  strokeWidth={1 / zoom}
+                />
+                {hudLabel && (
+                  <g
+                    transform={`translate(${lastPt.x + 8 / zoom}, ${lastPt.y + 8 / zoom}) scale(${1 / zoom})`}
+                  >
+                    <rect
+                      x={0}
+                      y={0}
+                      width={hudW}
+                      height={17}
+                      rx={3}
+                      fill="#0F172A"
+                      fillOpacity={0.92}
+                      stroke="#0284C7"
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={hudW / 2}
+                      y={11.5}
+                      textAnchor="middle"
+                      fontSize={9.5}
+                      fontWeight={600}
+                      fontFamily="IBM Plex Mono, monospace"
+                      fill="#E0F2FE"
                     >
-                      {/* High-contrast halo underlay */}
-                      <line
-                        x1={x1}
-                        y1={y1}
-                        x2={x2}
-                        y2={y2}
-                        stroke="#FFFFFF"
-                        strokeOpacity={0.75}
-                        strokeWidth={2.8 / zoom}
-                      />
-                      {/* Primary crisp dashed snap-guide line */}
-                      <line
-                        x1={x1}
-                        y1={y1}
-                        x2={x2}
-                        y2={y2}
-                        stroke="#10B981"
-                        strokeWidth={1.35 / zoom}
-                        strokeDasharray={`${5 / zoom} ${3.5 / zoom}`}
-                      />
-                      {/* End-cap perpendicular ticks */}
-                      {isVert ? (
-                        <>
-                          <line x1={x1 - tick} y1={y1} x2={x1 + tick} y2={y1} stroke="#10B981" strokeWidth={1.3 / zoom} />
-                          <line x1={x2 - tick} y1={y2} x2={x2 + tick} y2={y2} stroke="#10B981" strokeWidth={1.3 / zoom} />
-                        </>
-                      ) : (
-                        <>
-                          <line x1={x1} y1={y1 - tick} x2={x1} y2={y1 + tick} stroke="#10B981" strokeWidth={1.3 / zoom} />
-                          <line x1={x2} y1={y2 - tick} x2={x2} y2={y2 + tick} stroke="#10B981" strokeWidth={1.3 / zoom} />
-                        </>
-                      )}
-                      {/* Compact alignment kind badge */}
-                      <g
-                        transform={`translate(${midX}, ${midY}) scale(${1 / zoom})`}
-                      >
-                        <rect
-                          x={-pillW / 2}
-                          y={isVert ? -8 : -18}
-                          width={pillW}
-                          height={15}
-                          rx={3}
-                          fill="#064E3B"
-                          fillOpacity={0.92}
-                          stroke="#10B981"
-                          strokeWidth={1}
-                        />
-                        <text
-                          x={0}
-                          y={isVert ? 2.5 : -7.5}
-                          textAnchor="middle"
-                          fontSize={8.5}
-                          fontWeight={600}
-                          fontFamily="IBM Plex Mono, monospace"
-                          fill="#ECFDF5"
-                        >
-                          {label}
-                        </text>
-                      </g>
-                    </g>
-                  );
-                })}
+                      {hudLabel}
+                    </text>
+                  </g>
+                )}
               </g>
             );
           })()}
@@ -4286,44 +4507,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         </g>
       </svg>
 
-      {/* Friendly Empty-Canvas Starter Prompt */}
-      {components.length === 0 && (
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none p-6">
-          <div className="pointer-events-auto max-w-md w-full bg-[#1B1F26] border border-[#313948] rounded-lg shadow-xl p-5 text-slate-200">
-            <h2 className="text-sm font-semibold text-white">Start Your Circuit</h2>
-            <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-              Drag any pump, valve, or cylinder from the Parts Library on the left, or load a ready-to-run starter example.
-            </p>
-            {onLoadStarterPreset && (
-              <div className="flex flex-wrap items-center gap-2 mt-4">
-                <button
-                  type="button"
-                  onClick={() => onLoadStarterPreset('hydraulic_double_acting')}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-sky-600 hover:bg-sky-500 text-white transition-colors cursor-pointer"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  Load Hydraulic Starter
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onLoadStarterPreset('pneumatic_single_acting')}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-[#262D3A] hover:bg-[#313A4B] text-slate-100 border border-[#384254] transition-colors cursor-pointer"
-                >
-                  Load Pneumatic Starter
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onLoadStarterPreset('arduino_opto_relay_lab')}
-                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 transition-colors cursor-pointer"
-                >
-                  Load Electrical Starter
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* CircuitCanvas Header Bar (top-right, keeps top-left marquee drag unobstructed) */}
       <div
         data-testid="circuit-canvas-header"
@@ -4348,6 +4531,44 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             <span>Auto-Layout</span>
           </button>
         )}
+        <div
+          data-testid="selection-mode-toggle"
+          role="group"
+          aria-label="Selection Drag Shape"
+          className="flex items-center gap-0.5 p-0.5 rounded-lg border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] shadow-lg"
+        >
+          <button
+            type="button"
+            data-testid="canvas-select-box-btn"
+            onClick={() => handleSetSelectionMode('box')}
+            aria-pressed={effectiveSelectionMode === 'box' && activeTool !== 'lasso'}
+            title="Selection Box (Marquee) — Click & drag rectangle to select multiple components & wires (Shift adds, Alt toggles)"
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              effectiveSelectionMode === 'box' && activeTool !== 'lasso'
+                ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] border border-transparent'
+            }`}
+          >
+            <BoxSelect className="w-3.5 h-3.5 shrink-0" />
+            <span>Box</span>
+          </button>
+          <button
+            type="button"
+            data-testid="canvas-select-lasso-btn"
+            onClick={() => handleSetSelectionMode('lasso')}
+            aria-pressed={effectiveSelectionMode === 'lasso'}
+            title="Freehand Lasso Selection — Draw a loop around multiple components & wires (Shift adds, Alt toggles)"
+            className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+              effectiveSelectionMode === 'lasso'
+                ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] border border-transparent'
+            }`}
+          >
+            <LassoSelect className="w-3.5 h-3.5 shrink-0" />
+            <span>Lasso</span>
+          </button>
+        </div>
+
         <button
           type="button"
           data-testid="export-png-btn"
@@ -4365,12 +4586,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         </button>
       </div>
 
-      {/* Contextual Quick Action Bar for Single Component */}
-      {selectedComp && activeCompIds.length <= 1 && activeConnIds.length === 0 && !wireSession && (() => {
+      {/* Contextual Quick Action Bar for Single Component (hidden while circuit is running) */}
+      {!simRunning && selectedComp && activeCompIds.length <= 1 && activeConnIds.length === 0 && !wireSession && (() => {
         const isSelectedSensor = SENSOR_TYPES.has(selectedComp.type);
         const isSelectedIndustrial = INDUSTRIAL_SENSOR_TYPES.has(selectedComp.type);
         const isSelectedLimit = LIMIT_SWITCH_TYPES.has(selectedComp.type);
-        const selectedSimState = simSnapshot?.componentStates[selectedComp.id];
+        const selectedSimState = simRunning ? simSnapshot?.componentStates[selectedComp.id] : undefined;
         const selectedSensorStatus = isSelectedSensor
           ? getSensorConnectionStatus(selectedComp, connections, selectedSimState)
           : null;
@@ -4501,19 +4722,29 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 </button>
               )}
 
-              {(selectedComp.type === 'text_label' || selectedComp.type === 'sticky_note') && onUpdateProperty && (
-                <button
-                  type="button"
-                  data-testid="floating-edit-text-btn"
-                  onClick={() =>
-                    startInlineTextEdit(selectedComp.id, String(selectedComp.properties.text ?? ''))
-                  }
-                  title="Edit text inline (or double-click box)"
-                  className="flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 border border-[var(--fs-accent-border)] transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Pencil className="w-3 h-3" />
-                  <span>Edit Text</span>
-                </button>
+              {onOpenInstrumentGraph && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="canvas-open-instrument-graph-btn"
+                    onClick={() => onOpenInstrumentGraph(selectedComp.id, 'scope')}
+                    title="Open live time-domain waveform in 4-Channel Oscilloscope"
+                    className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/40 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <AudioWaveform className="w-3.5 h-3.5" />
+                    <span>Wave</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="canvas-open-instrument-fft-btn"
+                    onClick={() => onOpenInstrumentGraph(selectedComp.id, 'fft')}
+                    title="Open live Harmonic FFT Spectrum & THD analysis for this component"
+                    className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-violet-500/15 text-violet-300 hover:bg-violet-500/25 border border-violet-500/40 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5" />
+                    <span>FFT</span>
+                  </button>
+                </>
               )}
 
               {onRotateComp && (
@@ -5117,6 +5348,21 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               </button>
             </>
           )}
+          {onAutoRouteConnection && (
+            <>
+              <div className="h-4 w-px bg-[var(--fs-border)]" />
+              <button
+                type="button"
+                data-testid="auto-route-wire-btn"
+                onClick={() => onAutoRouteConnection(selectedConn.id)}
+                title="Auto-route wire using orthogonal Manhattan routing avoiding component obstacles"
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Route className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+                Auto-Route
+              </button>
+            </>
+          )}
           {onAddProbeOnConn && (
             <>
               <div className="h-4 w-px bg-[var(--fs-border)]" />
@@ -5176,8 +5422,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       {/* Contextual Action Hint (bottom-left) */}
       {(wireSession ||
         isCanvasDragActive ||
-        activeTool === 'annotate' ||
-        (!simRunning && (activeTool === 'wire' || activeTool === 'place' || activeTool === 'toggle'))) && (
+        (!simRunning &&
+          (activeTool === 'wire' ||
+            activeTool === 'place' ||
+            activeTool === 'toggle' ||
+            activeTool === 'lasso' ||
+            activeTool === 'annotate'))) && (
         <div
           className={`absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate text-xs px-3 py-1.5 rounded-md border shadow-md pointer-events-none ${
             wirePreviewFault
@@ -5196,11 +5446,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
           {!wireSession &&
             isCanvasDragActive &&
             ghostDef &&
-            `Release to drop ${ghostLabel ?? ghostDef.shortName} onto the grid · Esc to cancel`}
-          {!wireSession &&
+            `Release to drop ${ghostLabel ?? ghostDef.shortName} onto the grid · R to rotate · Esc to cancel`}
+          {!simRunning &&
+            !wireSession &&
             !isCanvasDragActive &&
-            activeTool === 'annotate' &&
-            'Click anywhere on the grid to insert a Text Box · Hold Shift for multiple · Esc to cancel'}
+            activeTool === 'lasso' &&
+            'Click and drag a freehand loop around parts and wires to select · Hold Shift to add · Esc to cancel'}
           {!simRunning &&
             !wireSession &&
             !isCanvasDragActive &&
@@ -5211,13 +5462,18 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             !isCanvasDragActive &&
             activeTool === 'place' &&
             (ghostDef
-              ? `Click on the grid to place ${ghostLabel ?? ghostDef.shortName} · Hold Shift for multiple · Esc to cancel`
+              ? `Click on the grid to place ${ghostLabel ?? ghostDef.shortName} · R to rotate · Hold Shift for multiple · Esc to cancel`
               : 'Choose a part from the left library')}
           {!simRunning &&
             !wireSession &&
             !isCanvasDragActive &&
             activeTool === 'toggle' &&
             'Click any directional valve or electrical switch to toggle it'}
+          {!simRunning &&
+            !wireSession &&
+            !isCanvasDragActive &&
+            activeTool === 'annotate' &&
+            'Click anywhere on the canvas to place a text label or note annotation'}
         </div>
       )}
 
@@ -5266,23 +5522,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             <span>Pins</span>
           </button>
         )}
-        {onTogglePinTelemetry && (
-          <button
-            type="button"
-            data-testid="toggle-pin-telemetry-btn"
-            onClick={onTogglePinTelemetry}
-            aria-pressed={showPinTelemetry}
-            title="Toggle live pin voltage / pressure telemetry overlay"
-            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium shadow-lg transition-colors whitespace-nowrap cursor-pointer ${
-              showPinTelemetry
-                ? 'bg-[var(--fs-accent-soft)] border-[var(--fs-accent-border)] text-[var(--fs-accent-text)]'
-                : 'bg-[var(--fs-surface)] border-[var(--fs-border-strong)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5" />
-            <span>Pin V/P</span>
-          </button>
-        )}
         {onToggleHeatMap && (
           <button
             type="button"
@@ -5306,7 +5545,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 type="button"
                 onClick={onToggleSnapToGrid}
                 aria-pressed={snapToGrid}
-                title="Toggle Grid Snapping (G)"
+                title="Grid Snap (G): Aligns placed components, drags, and wire bends to the selected grid spacing (10px / 20px / 40px)"
                 className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   snapToGrid
                     ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
@@ -5384,8 +5623,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         )}
       </div>
 
-      {/* Bulk Multi-Selection Contextual Quick Action Bar (Components & Wire Segments) */}
-      {activeCompIds.length + activeConnIds.length > 1 && !wireSession && (() => {
+      {/* Bulk Multi-Selection Contextual Quick Action Bar (hidden while circuit is running) */}
+      {!simRunning && activeCompIds.length + activeConnIds.length > 1 && !wireSession && (() => {
         const compCount = activeCompIds.length;
         const connCount = activeConnIds.length;
         const segCount = selectedWireSegments.length;
@@ -5409,6 +5648,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               {summaryParts.join(' · ')}
             </span>
             <div className="h-4 w-px bg-[var(--fs-border)] shrink-0" />
+            {selectedConnIds.length > 0 && onAutoRouteWires && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onAutoRouteWires(selectedConnIds)}
+                  title="Auto-route selected wires using orthogonal Manhattan routing avoiding obstacles"
+                  className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Route className="w-3.5 h-3.5 text-[var(--fs-accent-text)]" />
+                  <span>Auto-Route ({selectedConnIds.length})</span>
+                </button>
+                <div className="h-4 w-px bg-[var(--fs-border)] shrink-0" />
+              </>
+            )}
             {compCount > 0 && (onRotateComps || onRotateComp) && (
               <>
                 <button
@@ -5431,6 +5684,76 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 </button>
               </>
             )}
+            {compCount >= 2 && (onAutoLayoutComps || onCommitMoves) && (
+              <button
+                type="button"
+                data-testid="bulk-auto-layout-btn"
+                onClick={() => autoLayoutTargetComps(activeCompIds)}
+                title="Heuristically arrange selected components to minimize wire crossovers and overlaps"
+                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-[var(--fs-accent-text)] hover:bg-[var(--fs-accent-soft)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>Auto-Layout</span>
+              </button>
+            )}
+            {compCount >= 2 && (
+              <>
+                <div className="h-4 w-px bg-[var(--fs-border)] shrink-0" />
+                <div
+                  data-testid="bulk-align-toolbar"
+                  role="group"
+                  aria-label="Align selected components"
+                  className="flex items-center gap-0.5 shrink-0"
+                >
+                  {(
+                    [
+                      {
+                        id: 'left' as const,
+                        label: 'Align Left',
+                        testId: 'align-left-btn',
+                        Icon: AlignHorizontalJustifyStart,
+                      },
+                      {
+                        id: 'center' as const,
+                        label: 'Align Center',
+                        testId: 'align-center-btn',
+                        Icon: AlignHorizontalJustifyCenter,
+                      },
+                      {
+                        id: 'right' as const,
+                        label: 'Align Right',
+                        testId: 'align-right-btn',
+                        Icon: AlignHorizontalJustifyEnd,
+                      },
+                      {
+                        id: 'top' as const,
+                        label: 'Align Top',
+                        testId: 'align-top-btn',
+                        Icon: AlignVerticalJustifyStart,
+                      },
+                      {
+                        id: 'bottom' as const,
+                        label: 'Align Bottom',
+                        testId: 'align-bottom-btn',
+                        Icon: AlignVerticalJustifyEnd,
+                      },
+                    ] as const
+                  ).map(({ id, label, testId, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-testid={testId}
+                      onClick={() => alignTargetComps(activeCompIds, id)}
+                      title={label}
+                      aria-label={label}
+                      className="p-1.5 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             {compCount > 0 && (onDuplicateSelection || (compCount === 1 && onDuplicateComp)) && (
               <button
                 type="button"
@@ -5446,115 +5769,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               >
                 <Copy className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Duplicate</span>
-              </button>
-            )}
-            {compCount >= 2 && (onAlignComps || onCommitMoves) && (
-              <>
-                <div className="h-4 w-px bg-[var(--fs-border)] shrink-0" />
-                <div
-                  data-testid="bulk-align-controls"
-                  className="flex items-center gap-0.5 shrink-0"
-                  role="group"
-                  aria-label="Align selected components"
-                >
-                  <button
-                    type="button"
-                    data-testid="bulk-align-left"
-                    onClick={() => alignTargetComps(activeCompIds, 'left')}
-                    title="Align left edges"
-                    aria-label="Align left edges"
-                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
-                  >
-                    <AlignStartVertical className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="bulk-align-vertical"
-                    onClick={() => alignTargetComps(activeCompIds, 'vertical')}
-                    title="Align centers along vertical axis"
-                    aria-label="Align centers along vertical axis"
-                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
-                  >
-                    <AlignCenterVertical className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="bulk-align-right"
-                    onClick={() => alignTargetComps(activeCompIds, 'right')}
-                    title="Align right edges"
-                    aria-label="Align right edges"
-                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
-                  >
-                    <AlignEndVertical className="w-3.5 h-3.5" />
-                  </button>
-                  <div className="h-3.5 w-px bg-[var(--fs-border)] mx-0.5 shrink-0" />
-                  <button
-                    type="button"
-                    data-testid="bulk-align-top"
-                    onClick={() => alignTargetComps(activeCompIds, 'top')}
-                    title="Align top edges"
-                    aria-label="Align top edges"
-                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
-                  >
-                    <AlignStartHorizontal className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="bulk-align-horizontal"
-                    onClick={() => alignTargetComps(activeCompIds, 'horizontal')}
-                    title="Align centers along horizontal axis"
-                    aria-label="Align centers along horizontal axis"
-                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
-                  >
-                    <AlignCenterHorizontal className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="bulk-align-bottom"
-                    onClick={() => alignTargetComps(activeCompIds, 'bottom')}
-                    title="Align bottom edges"
-                    aria-label="Align bottom edges"
-                    className="p-1 rounded text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer shrink-0"
-                  >
-                    <AlignEndHorizontal className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </>
-            )}
-            {compCount >= 2 && (onAutoLayoutComps || onCommitMoves) && (
-              <button
-                type="button"
-                data-testid="bulk-auto-layout-btn"
-                onClick={() => autoLayoutTargetComps(activeCompIds)}
-                title="Heuristically arrange selected components to minimize wire crossovers and overlaps"
-                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-[var(--fs-accent-text)] hover:bg-[var(--fs-accent-soft)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-                <span>Auto-Layout</span>
-              </button>
-            )}
-            {compCount >= 2 && onGroupComps && canGroupSelection(components, activeCompIds) && (
-              <button
-                type="button"
-                data-testid="bulk-group-btn"
-                onClick={() => onGroupComps(activeCompIds)}
-                title="Group selected components (Ctrl+G)"
-                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>Group</span>
-              </button>
-            )}
-            {compCount >= 1 && onUngroupComps && hasGroupedSelection(components, activeCompIds) && (
-              <button
-                type="button"
-                data-testid="bulk-ungroup-btn"
-                onClick={() => onUngroupComps(activeCompIds)}
-                title="Ungroup selected components (Ctrl+Shift+G)"
-                className="flex items-center gap-1 px-2 py-1 rounded text-[11px] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>Ungroup</span>
               </button>
             )}
             <button
@@ -5693,113 +5907,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   </div>
                 )}
 
-                {liveComps.length >= 2 && (onAlignComps || onCommitMoves) && (
-                  <div className="px-3 py-1.5 border-t border-[var(--fs-border)]">
-                    <div className="text-[10px] font-medium text-[var(--fs-text-3)] mb-1">
-                      Align
-                    </div>
-                    <div
-                      className="grid grid-cols-6 gap-1"
-                      role="group"
-                      aria-label="Align selected components"
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title="Align left edges"
-                        aria-label="Align left edges"
-                        onClick={() => {
-                          alignTargetComps(liveComps, 'left');
-                          setContextMenu(null);
-                        }}
-                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
-                      >
-                        <AlignStartVertical className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title="Align centers along vertical axis"
-                        aria-label="Align centers along vertical axis"
-                        onClick={() => {
-                          alignTargetComps(liveComps, 'vertical');
-                          setContextMenu(null);
-                        }}
-                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
-                      >
-                        <AlignCenterVertical className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title="Align right edges"
-                        aria-label="Align right edges"
-                        onClick={() => {
-                          alignTargetComps(liveComps, 'right');
-                          setContextMenu(null);
-                        }}
-                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
-                      >
-                        <AlignEndVertical className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title="Align top edges"
-                        aria-label="Align top edges"
-                        onClick={() => {
-                          alignTargetComps(liveComps, 'top');
-                          setContextMenu(null);
-                        }}
-                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
-                      >
-                        <AlignStartHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title="Align centers along horizontal axis"
-                        aria-label="Align centers along horizontal axis"
-                        onClick={() => {
-                          alignTargetComps(liveComps, 'horizontal');
-                          setContextMenu(null);
-                        }}
-                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
-                      >
-                        <AlignCenterHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        title="Align bottom edges"
-                        aria-label="Align bottom edges"
-                        onClick={() => {
-                          alignTargetComps(liveComps, 'bottom');
-                          setContextMenu(null);
-                        }}
-                        className="p-1.5 flex items-center justify-center rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)] transition-colors cursor-pointer"
-                      >
-                        <AlignEndHorizontal className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    {(onAutoLayoutComps || onCommitMoves) && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        data-testid="ctx-auto-layout-btn"
-                        onClick={() => {
-                          autoLayoutTargetComps(liveComps);
-                          setContextMenu(null);
-                        }}
-                        className="mt-1 w-full px-2 py-1.5 flex items-center gap-2 text-left rounded hover:bg-[var(--fs-elevated)] text-[var(--fs-accent-text)] transition-colors cursor-pointer whitespace-nowrap"
-                      >
-                        <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-                        <span>Auto-Layout Selected</span>
-                      </button>
-                    )}
-                  </div>
-                )}
-
                 {singleConn && (
                   <div className="py-1">
                     <button
@@ -5888,26 +5995,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       </button>
                     )}
 
-                    {(primaryComp.type === 'text_label' || primaryComp.type === 'sticky_note') &&
-                      onUpdateProperty && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          data-testid="ctx-edit-text"
-                          onClick={() => {
-                            startInlineTextEdit(
-                              primaryComp.id,
-                              String(primaryComp.properties.text ?? '')
-                            );
-                          }}
-                          className="w-full px-3 py-1.5 flex items-center gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
-                          <span>Edit Text</span>
-                        </button>
-                      )}
-
-                    {(primaryComp.type === 'plc_8i8o' || primaryComp.type === 'plc_16i16o') && onOpenPlcEditor && (
+                    {primaryComp.type === 'plc_8i8o' && onOpenPlcEditor && (
                       <button
                         type="button"
                         role="menuitem"
@@ -5972,31 +6060,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               </>
             ) : (
               <div className="py-1">
-                <button
-                  type="button"
-                  role="menuitem"
-                  data-testid="ctx-insert-text-box"
-                  onClick={() => {
-                    const targetPt = contextMenu.scenePt ?? { x: 240, y: 180 };
-                    const placedId = onPlaceSymbol(
-                      'text_label',
-                      { x: snap(targetPt.x), y: snap(targetPt.y) },
-                      false
-                    );
-                    setContextMenu(null);
-                    if (placedId && onUpdateProperty) {
-                      const defaultTxt = String(SYMBOL_MAP.text_label?.defaults.text ?? 'Text Box');
-                      startInlineTextEdit(placedId, defaultTxt);
-                    }
-                  }}
-                  className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[var(--fs-elevated)] transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 whitespace-nowrap">
-                    <Type className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
-                    <span>Insert Text Box Here</span>
-                  </span>
-                  <kbd className="font-mono text-[10px] text-[var(--fs-text-4)]">T</kbd>
-                </button>
                 {(components.length > 0 || connections.length > 0) && (
                   <button
                     type="button"
@@ -6071,81 +6134,6 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 )}
               </div>
             )}
-          </div>
-        );
-      })()}
-
-      {/* Inline Canvas Text Editing Overlay (Text Box & Sticky Note) */}
-      {inlineTextEdit && (() => {
-        const comp = components.find((c) => c.id === inlineTextEdit.compId);
-        if (!comp) return null;
-        const isSticky = comp.type === 'sticky_note';
-        const left = comp.x * zoom + pan.x;
-        const top = (comp.y + (isSticky ? 25 : 0)) * zoom + pan.y;
-        const width = Math.max(120, comp.width * zoom);
-        const height = Math.max(36, (comp.height - (isSticky ? 26 : 0)) * zoom);
-        const fontSize = isSticky
-          ? Math.max(11, Math.round(10 * zoom))
-          : Math.max(11, Math.round(Number(comp.properties.font_size ?? 14) * zoom));
-        const bgStyle = String(comp.properties.bg_style ?? 'dark');
-        const isLightBg = isSticky || bgStyle === 'light';
-        const textAlign =
-          comp.properties.text_align === 'center' || comp.properties.text_align === 'right'
-            ? comp.properties.text_align
-            : 'left';
-
-        return (
-          <div
-            data-testid="inline-text-editor"
-            onPointerDown={(e) => e.stopPropagation()}
-            style={{ left, top, width, height }}
-            className="absolute z-50"
-          >
-            <textarea
-              ref={inlineTextareaRef}
-              aria-label="Edit text box content"
-              value={inlineTextEdit.draft}
-              onChange={(e) =>
-                setInlineTextEdit((cur) => (cur ? { ...cur, draft: e.target.value } : null))
-              }
-              onBlur={commitInlineTextEdit}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  inlineTextEditRef.current = null;
-                  setInlineTextEdit(null);
-                  return;
-                }
-                if (
-                  e.key === 'Enter' &&
-                  ((!isSticky && !e.shiftKey) || e.ctrlKey || e.metaKey)
-                ) {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  commitInlineTextEdit();
-                }
-              }}
-              style={{
-                fontSize: `${fontSize}px`,
-                textAlign,
-                color: isSticky
-                  ? '#0F172A'
-                  : isLightBg
-                    ? '#0F172A'
-                    : String(comp.properties.text_color ?? '#E2E8F0'),
-              }}
-              className={`w-full h-full resize-none rounded px-2 py-1 leading-snug font-semibold shadow-xl border-2 border-sky-500 focus:outline-none ${
-                isSticky
-                  ? 'bg-amber-100/95'
-                  : isLightBg
-                    ? 'bg-slate-50/95'
-                    : 'bg-slate-900/95'
-              }`}
-            />
-            <div className="mt-1 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900/90 text-slate-300 border border-slate-700 inline-block whitespace-nowrap pointer-events-none">
-              {isSticky ? 'Ctrl+Enter to save · Esc to cancel' : 'Enter to save · Shift+Enter newline · Esc to cancel'}
-            </div>
           </div>
         );
       })()}

@@ -3,12 +3,10 @@ import {
   CircuitConnection,
   CircuitData,
   DomainMode,
-  Point,
   SimMode,
 } from '../types/circuit';
 import { findPortOnComponent, routeOrthogonalWire } from '../symbols/catalog';
 import { DEFAULT_PLC_PROGRAM, MTE3205_PLC_PROGRAM } from '../engine/plcEngine';
-import { buildManualOrthogonalPath } from '../utils/wireRouter';
 
 export interface CircuitPreset {
   id: string;
@@ -46,1130 +44,6 @@ function buildWiredCircuit(
   });
 
   return { name, mode, components, connections };
-}
-
-interface CustomConnectionDef {
-  id: string;
-  from_component: string;
-  from_port: string;
-  to_component: string;
-  to_port: string;
-  waypoints?: Point[];
-  from_junction?: Point;
-  to_junction?: Point;
-}
-
-function buildCustomWiredCircuit(
-  name: string,
-  mode: SimMode,
-  components: CircuitComponent[],
-  rawConns: CustomConnectionDef[]
-): CircuitData {
-  const compMap = new Map(components.map((c) => [c.id, c]));
-  const connections: CircuitConnection[] = [];
-  for (const rc of rawConns) {
-    const fc = compMap.get(rc.from_component);
-    const tc = compMap.get(rc.to_component);
-    if (!fc || !tc) continue;
-    const fp = findPortOnComponent(fc, rc.from_port);
-    const tp = findPortOnComponent(tc, rc.to_port);
-    if (!fp || !tp) continue;
-    const hasCustomRouting =
-      Boolean(rc.waypoints && rc.waypoints.length > 0) ||
-      Boolean(rc.from_junction) ||
-      Boolean(rc.to_junction);
-    const startPos = rc.from_junction ?? fp.pos;
-    const endPos = rc.to_junction ?? tp.pos;
-    const startSide = rc.from_junction ? undefined : fp.side;
-    const endSide = rc.to_junction ? undefined : tp.side;
-    connections.push({
-      id: rc.id,
-      from_component: rc.from_component,
-      from_port: fp.label,
-      to_component: rc.to_component,
-      to_port: tp.label,
-      ...(rc.waypoints && rc.waypoints.length > 0 ? { waypoints: rc.waypoints } : {}),
-      ...(rc.from_junction ? { from_junction: rc.from_junction } : {}),
-      ...(rc.to_junction ? { to_junction: rc.to_junction } : {}),
-      points: hasCustomRouting
-        ? buildManualOrthogonalPath(startPos, rc.waypoints ?? [], endPos, startSide, endSide)
-        : routeOrthogonalWire(fp.pos, tp.pos, fp.side, tp.side, components, 20),
-    });
-  }
-  return { name, mode, components, connections };
-}
-
-function buildPvSinglePhaseInverterPresetData(): CircuitData {
-  const components: CircuitComponent[] = [
-    {
-      id: 'lbl_stage1',
-      type: 'text_label',
-      name: 'Stage 1 Header',
-      x: 60,
-      y: 15,
-      width: 180,
-      height: 36,
-      rotation: 0,
-      properties: { text: 'Stage 1: 400V PV DC Link', fontSize: 13 },
-    },
-    {
-      id: 'lbl_stage2',
-      type: 'text_label',
-      name: 'Stage 2 Header',
-      x: 280,
-      y: 15,
-      width: 210,
-      height: 36,
-      rotation: 0,
-      properties: { text: 'Stage 2: 1-Φ SPWM Full-Bridge VSI', fontSize: 13 },
-    },
-    {
-      id: 'lbl_stage3',
-      type: 'text_label',
-      name: 'Stage 3 Header',
-      x: 520,
-      y: 15,
-      width: 290,
-      height: 36,
-      rotation: 0,
-      properties: { text: 'Stage 3: LC Low-Pass Filter (L=2mH, C=12.67µF)', fontSize: 13 },
-    },
-    {
-      id: 'lbl_stage4',
-      type: 'text_label',
-      name: 'Stage 4 Header',
-      x: 850,
-      y: 15,
-      width: 340,
-      height: 36,
-      rotation: 0,
-      properties: { text: 'Stage 4: Load Selector (Load A 26.45Ω / Load B 20Ω+35mH)', fontSize: 13 },
-    },
-    {
-      id: 'pv_note',
-      type: 'sticky_note',
-      name: 'Design Note',
-      x: 60,
-      y: 540,
-      width: 420,
-      height: 110,
-      rotation: 0,
-      properties: {
-        text: 'MTE 3201 Single-Phase PV SPWM Inverter: Vdc=400V, Vo=230Vrms 50Hz, fs=10kHz, Lf=2mH, Cf=12.67µF (fc=1kHz), td=2µs.',
-      },
-    },
-    {
-      id: 'pv_dc',
-      type: 'dc_supply',
-      name: 'PV DC Link (400V)',
-      x: 60,
-      y: 220,
-      width: 68,
-      height: 60,
-      rotation: 0,
-      properties: { voltage: 400, current_limit: 25, running: true },
-    },
-    {
-      id: 'vm_dc',
-      type: 'voltmeter',
-      name: 'Vdc Bus Meter',
-      x: 160,
-      y: 220,
-      width: 88,
-      height: 60,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'gnd_dc',
-      type: 'ground',
-      name: 'DC Ground',
-      x: 66,
-      y: 440,
-      width: 56,
-      height: 48,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'vsi_bridge',
-      type: 'vfd_drive',
-      name: '1-Φ Full-Bridge SPWM VSI',
-      x: 310,
-      y: 200,
-      width: 128,
-      height: 100,
-      rotation: 0,
-      properties: {
-        inverter_mode: 'spwm_full_bridge',
-        spwm_scheme: 'unipolar',
-        freq_hz: 50,
-        fs_khz: 10,
-        dead_time_us: 2,
-        dead_time_comp: false,
-        mod_index: 0.85,
-        filter_enabled: true,
-        load_mode: 'A',
-        dc_bus_v: 400,
-        voltage: 230,
-        auto_power: true,
-      },
-    },
-    {
-      id: 'xsc_pv',
-      type: 'oscilloscope_2ch',
-      name: 'Inverter & Filter Scope',
-      x: 500,
-      y: 60,
-      width: 112,
-      height: 100,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'xbp_lc',
-      type: 'bode_plotter',
-      name: 'LC Filter Bode Plotter',
-      x: 680,
-      y: 70,
-      width: 112,
-      height: 80,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'sw_filter',
-      type: 'dpdt_switch',
-      name: 'LC Filter Enable/Bypass',
-      x: 500,
-      y: 200,
-      width: 92,
-      height: 100,
-      rotation: 0,
-      properties: { actuated: true },
-    },
-    {
-      id: 'lf_ind',
-      type: 'inductor',
-      name: 'LC Filter Lf (2mH)',
-      x: 640,
-      y: 191,
-      width: 84,
-      height: 48,
-      rotation: 0,
-      properties: { inductance_mh: 2, dcr_ohm: 0.05 },
-    },
-    {
-      id: 'cf_cap',
-      type: 'capacitor',
-      name: 'LC Filter Cf (12.67µF)',
-      x: 740,
-      y: 314,
-      width: 80,
-      height: 52,
-      rotation: 90,
-      properties: { capacitance_uf: 12.665, esr_ohm: 0.05, voltage_rating: 450 },
-    },
-    {
-      id: 'gnd_ac',
-      type: 'ground',
-      name: 'AC Neutral Ground',
-      x: 600,
-      y: 470,
-      width: 56,
-      height: 48,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'amm_load',
-      type: 'ammeter',
-      name: 'Load Ammeter',
-      x: 850,
-      y: 185,
-      width: 88,
-      height: 60,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'watt_load',
-      type: 'wattmeter',
-      name: 'Load Wattmeter',
-      x: 980,
-      y: 181,
-      width: 104,
-      height: 68,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'ip_load',
-      type: 'current_probe',
-      name: 'Load Current Probe',
-      x: 1124,
-      y: 191,
-      width: 76,
-      height: 48,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'vm_out',
-      type: 'voltmeter',
-      name: 'Vo AC Voltmeter',
-      x: 850,
-      y: 310,
-      width: 88,
-      height: 60,
-      rotation: 0,
-      properties: {},
-    },
-    {
-      id: 'sw_load',
-      type: 'spdt_switch',
-      name: 'Load A/B Selector',
-      x: 1240,
-      y: 165,
-      width: 88,
-      height: 100,
-      rotation: 0,
-      properties: { actuated: false },
-    },
-    {
-      id: 'load_b_r',
-      type: 'resistor',
-      name: 'Load B Resistor (20Ω)',
-      x: 1380,
-      y: 110,
-      width: 84,
-      height: 44,
-      rotation: 0,
-      properties: { resistance: 20, power_rating_w: 2500 },
-    },
-    {
-      id: 'load_b_l',
-      type: 'inductor',
-      name: 'Load B Inductor (35mH)',
-      x: 1504,
-      y: 108,
-      width: 84,
-      height: 48,
-      rotation: 0,
-      properties: { inductance_mh: 35, dcr_ohm: 0.05 },
-    },
-    {
-      id: 'load_a_r',
-      type: 'resistor',
-      name: 'Load A Resistor (26.45Ω)',
-      x: 1380,
-      y: 290,
-      width: 84,
-      height: 44,
-      rotation: 0,
-      properties: { resistance: 26.45, power_rating_w: 2500 },
-    },
-  ];
-
-  const rawConns: CustomConnectionDef[] = [
-    {
-      id: 'pv_dcp_1',
-      from_component: 'pv_dc',
-      from_port: '+',
-      to_component: 'vsi_bridge',
-      to_port: 'L1',
-      waypoints: [
-        { x: 94, y: 180 },
-        { x: 280, y: 180 },
-        { x: 280, y: 225 },
-      ],
-    },
-    {
-      id: 'pv_dcp_vm',
-      from_component: 'pv_dc',
-      from_port: '+',
-      to_component: 'vm_dc',
-      to_port: '+',
-      from_junction: { x: 140, y: 180 },
-      waypoints: [{ x: 140, y: 250 }],
-    },
-    {
-      id: 'pv_dcn_1',
-      from_component: 'pv_dc',
-      from_port: '-',
-      to_component: 'vsi_bridge',
-      to_port: 'N',
-      waypoints: [
-        { x: 94, y: 360 },
-        { x: 280, y: 360 },
-        { x: 280, y: 255 },
-      ],
-    },
-    {
-      id: 'pv_dcn_gnd',
-      from_component: 'pv_dc',
-      from_port: '-',
-      to_component: 'gnd_dc',
-      to_port: 'G',
-      from_junction: { x: 94, y: 360 },
-      waypoints: [{ x: 94, y: 400 }],
-    },
-    {
-      id: 'pv_dcn_vm',
-      from_component: 'pv_dc',
-      from_port: '-',
-      to_component: 'vm_dc',
-      to_port: '-',
-      from_junction: { x: 264, y: 360 },
-      waypoints: [{ x: 264, y: 250 }],
-    },
-    {
-      id: 'pv_u_main',
-      from_component: 'vsi_bridge',
-      from_port: 'U',
-      to_component: 'sw_filter',
-      to_port: 'C1',
-      waypoints: [{ x: 460, y: 230 }],
-    },
-    {
-      id: 'pv_u_ch1',
-      from_component: 'vsi_bridge',
-      from_port: 'U',
-      to_component: 'xsc_pv',
-      to_port: 'CH1',
-      from_junction: { x: 460, y: 230 },
-      waypoints: [{ x: 460, y: 82 }],
-    },
-    {
-      id: 'pv_u_bode',
-      from_component: 'vsi_bridge',
-      from_port: 'U',
-      to_component: 'xbp_lc',
-      to_port: 'IN+',
-      from_junction: { x: 460, y: 82 },
-      waypoints: [
-        { x: 460, y: 54 },
-        { x: 650, y: 54 },
-        { x: 650, y: 94 },
-      ],
-    },
-    {
-      id: 'pv_lf_in',
-      from_component: 'sw_filter',
-      from_port: 'NO1',
-      to_component: 'lf_ind',
-      to_port: '1',
-      waypoints: [{ x: 616, y: 215 }],
-    },
-    {
-      id: 'pv_hot_trunk',
-      from_component: 'lf_ind',
-      from_port: '2',
-      to_component: 'amm_load',
-      to_port: '+',
-      waypoints: [{ x: 780, y: 215 }],
-    },
-    {
-      id: 'pv_byp_nc1',
-      from_component: 'sw_filter',
-      from_port: 'NC1',
-      to_component: 'lf_ind',
-      to_port: '2',
-      to_junction: { x: 740, y: 215 },
-      waypoints: [
-        { x: 616, y: 238 },
-        { x: 616, y: 260 },
-        { x: 740, y: 260 },
-      ],
-    },
-    {
-      id: 'pv_hot_cf',
-      from_component: 'lf_ind',
-      from_port: '2',
-      to_component: 'cf_cap',
-      to_port: '+',
-      from_junction: { x: 780, y: 215 },
-      waypoints: [{ x: 780, y: 250 }],
-    },
-    {
-      id: 'pv_hot_vm',
-      from_component: 'lf_ind',
-      from_port: '2',
-      to_component: 'vm_out',
-      to_port: '+',
-      from_junction: { x: 825, y: 215 },
-      waypoints: [{ x: 825, y: 340 }],
-    },
-    {
-      id: 'pv_hot_bode',
-      from_component: 'lf_ind',
-      from_port: '2',
-      to_component: 'xbp_lc',
-      to_port: 'OUT+',
-      from_junction: { x: 815, y: 215 },
-      waypoints: [{ x: 815, y: 94 }],
-    },
-    {
-      id: 'pv_hot_ch2',
-      from_component: 'lf_ind',
-      from_port: '2',
-      to_component: 'xsc_pv',
-      to_port: 'CH2',
-      from_junction: { x: 815, y: 175 },
-      waypoints: [
-        { x: 480, y: 175 },
-        { x: 480, y: 108 },
-      ],
-    },
-    {
-      id: 'pv_amm_watt',
-      from_component: 'amm_load',
-      from_port: '-',
-      to_component: 'watt_load',
-      to_port: 'IN+',
-      waypoints: [{ x: 960, y: 215 }],
-    },
-    {
-      id: 'pv_watt_ip',
-      from_component: 'watt_load',
-      from_port: 'OUT+',
-      to_component: 'ip_load',
-      to_port: 'IN',
-      waypoints: [{ x: 1104, y: 215 }],
-    },
-    {
-      id: 'pv_ip_sw',
-      from_component: 'ip_load',
-      from_port: 'OUT',
-      to_component: 'sw_load',
-      to_port: 'COM',
-      waypoints: [{ x: 1220, y: 215 }],
-    },
-    {
-      id: 'pv_sw_loada',
-      from_component: 'sw_load',
-      from_port: 'NC',
-      to_component: 'load_a_r',
-      to_port: '1',
-      waypoints: [
-        { x: 1350, y: 237 },
-        { x: 1350, y: 312 },
-      ],
-    },
-    {
-      id: 'pv_sw_loadb',
-      from_component: 'sw_load',
-      from_port: 'NO',
-      to_component: 'load_b_r',
-      to_port: '1',
-      waypoints: [
-        { x: 1350, y: 193 },
-        { x: 1350, y: 132 },
-      ],
-    },
-    {
-      id: 'pv_loadb_rl',
-      from_component: 'load_b_r',
-      from_port: '2',
-      to_component: 'load_b_l',
-      to_port: '1',
-      waypoints: [{ x: 1484, y: 132 }],
-    },
-    {
-      id: 'pv_v_trunk',
-      from_component: 'vsi_bridge',
-      from_port: 'V',
-      to_component: 'load_b_l',
-      to_port: '2',
-      waypoints: [
-        { x: 460, y: 270 },
-        { x: 460, y: 430 },
-        { x: 1620, y: 430 },
-        { x: 1620, y: 132 },
-      ],
-    },
-    {
-      id: 'pv_v_xsc_gnd',
-      from_component: 'xsc_pv',
-      from_port: 'GND',
-      to_component: 'vsi_bridge',
-      to_port: 'V',
-      to_junction: { x: 460, y: 380 },
-      waypoints: [
-        { x: 556, y: 190 },
-        { x: 448, y: 190 },
-        { x: 448, y: 380 },
-      ],
-    },
-    {
-      id: 'pv_v_gnd_ac',
-      from_component: 'gnd_ac',
-      from_port: 'G',
-      to_component: 'vsi_bridge',
-      to_port: 'V',
-      to_junction: { x: 628, y: 430 },
-      waypoints: [{ x: 628, y: 450 }],
-    },
-    {
-      id: 'pv_v_bode_inm',
-      from_component: 'xbp_lc',
-      from_port: 'IN-',
-      to_component: 'vsi_bridge',
-      to_port: 'V',
-      to_junction: { x: 630, y: 430 },
-      waypoints: [{ x: 630, y: 126 }],
-    },
-    {
-      id: 'pv_v_cf',
-      from_component: 'cf_cap',
-      from_port: '-',
-      to_component: 'vsi_bridge',
-      to_port: 'V',
-      to_junction: { x: 780, y: 430 },
-      waypoints: [{ x: 780, y: 405 }],
-    },
-    {
-      id: 'pv_v_bode_outm',
-      from_component: 'xbp_lc',
-      from_port: 'OUT-',
-      to_component: 'vsi_bridge',
-      to_port: 'V',
-      to_junction: { x: 805, y: 430 },
-      waypoints: [{ x: 805, y: 126 }],
-    },
-    {
-      id: 'pv_v_vm_out',
-      from_component: 'vm_out',
-      from_port: '-',
-      to_component: 'vsi_bridge',
-      to_port: 'V',
-      to_junction: { x: 960, y: 430 },
-      waypoints: [{ x: 960, y: 340 }],
-    },
-    {
-      id: 'pv_v_watt_gnd',
-      from_component: 'watt_load',
-      from_port: 'GND',
-      to_component: 'vsi_bridge',
-      to_port: 'V',
-      to_junction: { x: 1032, y: 430 },
-      waypoints: [{ x: 1032, y: 340 }],
-    },
-    {
-      id: 'pv_v_loada',
-      from_component: 'load_a_r',
-      from_port: '2',
-      to_component: 'vsi_bridge',
-      to_port: 'V',
-      to_junction: { x: 1500, y: 430 },
-      waypoints: [{ x: 1500, y: 312 }],
-    },
-  ];
-
-  return buildCustomWiredCircuit(
-    'Single-Phase PV SPWM Inverter (400 VDC → 230 VAC, 50 Hz)',
-    'electrical',
-    components,
-    rawConns
-  );
-}
-
-function buildMte3205PresetData(): CircuitData {
-  const components: CircuitComponent[] = [
-    {
-      id: 'mte_note',
-      type: 'sticky_note',
-      name: 'MTE 3205 Design Note',
-      x: 40,
-      y: 40,
-      width: 220,
-      height: 140,
-      rotation: 0,
-      properties: {
-        text: 'MTE 3205 6-Cylinder Carton Packaging Machine: A+ B+ B- C+ D+ D- C- E+ E- A- F+ F-, CTU C1=12 cartons, TON T1=6.0s batch pause.',
-      },
-    },
-    {
-      id: 'mte_air_src',
-      type: 'air_supply',
-      name: 'Main Air Supply (6 bar)',
-      x: 40,
-      y: 350,
-      width: 64,
-      height: 56,
-      rotation: 0,
-      properties: { pressure: 6.2, flow_rate: 3200, efficiency: 100 },
-    },
-    {
-      id: 'mte_frl',
-      type: 'air_service_unit',
-      name: 'FRL Service Unit',
-      x: 130,
-      y: 302,
-      width: 96,
-      height: 56,
-      rotation: 0,
-      properties: { set_pressure: 6, flow_max: 3200, rated_flow_lpm: 3200, kv: 1500 },
-    },
-    {
-      id: 'mte_gauge_sup',
-      type: 'pressure_gauge',
-      name: 'Manifold Gauge',
-      x: 218,
-      y: 210,
-      width: 64,
-      height: 64,
-      rotation: 0,
-      properties: { range_max: 10 },
-    },
-  ];
-
-  const rawConns: CustomConnectionDef[] = [
-    {
-      id: 'mte_pneu_src_frl',
-      from_component: 'mte_air_src',
-      from_port: 'P',
-      to_component: 'mte_frl',
-      to_port: 'P',
-      waypoints: [{ x: 72, y: 330 }],
-    },
-    {
-      id: 'mte_pneu_sup_trunk',
-      from_component: 'mte_frl',
-      from_port: 'A',
-      to_component: 'mte_v6',
-      to_port: 'P',
-      waypoints: [{ x: 1660, y: 330 }],
-    },
-    {
-      id: 'mte_pneu_sup_gauge',
-      from_component: 'mte_frl',
-      from_port: 'A',
-      to_component: 'mte_gauge_sup',
-      to_port: 'P',
-      from_junction: { x: 250, y: 330 },
-      waypoints: [{ x: 250, y: 300 }],
-    },
-  ];
-
-  const cylSpecs = [
-    { idx: 1, tag: 'C1', letter: 'a', name: 'C1 Flap Folder A', solA: 'Y1', solB: 'Y2', cush: false },
-    { idx: 2, tag: 'C2', letter: 'b', name: 'C2 Stamp Press B', solA: 'Y3', solB: 'Y4', cush: true },
-    { idx: 3, tag: 'C3', letter: 'c', name: 'C3 Carton Clamp C', solA: 'Y5', solB: 'Y6', cush: false },
-    { idx: 4, tag: 'C4', letter: 'd', name: 'C4 Tape Sealer D', solA: 'Y7', solB: 'Y8', cush: false },
-    { idx: 5, tag: 'C5', letter: 'e', name: 'C5 Label Stamper E', solA: 'Y9', solB: 'Y10', cush: false },
-    { idx: 6, tag: 'C6', letter: 'f', name: 'C6 Batch Ejector F', solA: 'Y11', solB: 'Y12', cush: false },
-  ];
-
-  for (let i = 0; i < 6; i++) {
-    const s = cylSpecs[i];
-    const colX = 300 + i * 260;
-    components.push(
-      {
-        id: `mte_c${s.idx}`,
-        type: 'pneu_cylinder_double',
-        name: s.name,
-        tag: s.tag,
-        x: colX,
-        y: 40,
-        width: 120,
-        height: 60,
-        rotation: 0,
-        properties: {
-          bore: 50,
-          stroke: 50,
-          rod_diameter: 16,
-          mass: 0.25,
-          friction: 2,
-          efficiency: 95,
-          cushioning: s.cush,
-          tag: s.tag,
-        },
-      },
-      {
-        id: `mte_v${s.idx}`,
-        type: 'valve_5_2_bistable',
-        name: `5/2 Valve V${s.idx} (${s.solA}/${s.solB})`,
-        x: colX,
-        y: 160,
-        width: 120,
-        height: 56,
-        rotation: 0,
-        properties: {
-          solenoid_a: s.solA,
-          solenoid_b: s.solB,
-          rated_flow_lpm: 1200,
-          kv: 600,
-          valve_pos: 0,
-          actuated: false,
-        },
-      },
-      {
-        id: `mte_sil_r${s.idx}`,
-        type: 'silencer',
-        name: `Silencer R${s.idx}`,
-        x: colX - 10,
-        y: 260,
-        width: 40,
-        height: 36,
-        rotation: 0,
-        properties: {},
-      },
-      {
-        id: `mte_sil_s${s.idx}`,
-        type: 'silencer',
-        name: `Silencer S${s.idx}`,
-        x: colX + 90,
-        y: 260,
-        width: 40,
-        height: 36,
-        rotation: 0,
-        properties: {},
-      }
-    );
-
-    rawConns.push(
-      {
-        id: `mte_va_${s.idx}`,
-        from_component: `mte_v${s.idx}`,
-        from_port: 'A',
-        to_component: `mte_c${s.idx}`,
-        to_port: 'A',
-        waypoints: [
-          { x: colX + 36, y: 130 },
-          { x: colX + 30, y: 130 },
-        ],
-      },
-      {
-        id: `mte_vb_${s.idx}`,
-        from_component: `mte_v${s.idx}`,
-        from_port: 'B',
-        to_component: `mte_c${s.idx}`,
-        to_port: 'B',
-        waypoints: [
-          { x: colX + 84, y: 130 },
-          { x: colX + 90, y: 130 },
-        ],
-      },
-      {
-        id: `mte_vr_${s.idx}`,
-        from_component: `mte_v${s.idx}`,
-        from_port: 'R',
-        to_component: `mte_sil_r${s.idx}`,
-        to_port: 'T',
-        waypoints: [
-          { x: colX + 24, y: 240 },
-          { x: colX + 10, y: 240 },
-        ],
-      },
-      {
-        id: `mte_vs_${s.idx}`,
-        from_component: `mte_v${s.idx}`,
-        from_port: 'S',
-        to_component: `mte_sil_s${s.idx}`,
-        to_port: 'T',
-        waypoints: [
-          { x: colX + 96, y: 240 },
-          { x: colX + 110, y: 240 },
-        ],
-      }
-    );
-    if (i < 5) {
-      rawConns.push({
-        id: `mte_vp_${s.idx}`,
-        from_component: 'mte_frl',
-        from_port: 'A',
-        to_component: `mte_v${s.idx}`,
-        to_port: 'P',
-        from_junction: { x: colX + 60, y: 330 },
-        waypoints: [{ x: colX + 60, y: 270 }],
-      });
-    }
-  }
-
-  // PLC 16I/16O + 24V / 0V Rails
-  components.push(
-    {
-      id: 'mte_24v',
-      type: 'rail_24v',
-      name: '+24V Control Rail',
-      x: 40,
-      y: 420,
-      width: 140,
-      height: 32,
-      rotation: 0,
-      properties: { voltage: 24, running: true },
-    },
-    {
-      id: 'mte_plc',
-      type: 'plc_16i16o',
-      name: 'MTE 3205 PLC 16I/16O Controller',
-      x: 250,
-      y: 700,
-      width: 1500,
-      height: 100,
-      rotation: 0,
-      properties: { program: MTE3205_PLC_PROGRAM, running: true },
-    },
-    {
-      id: 'mte_0v',
-      type: 'rail_0v',
-      name: '0V Return Rail',
-      x: 40,
-      y: 1040,
-      width: 140,
-      height: 32,
-      rotation: 0,
-      properties: {},
-    }
-  );
-
-  // +24V trunk from mte_24v::T1 (59.6, 452) across y=480 to x=1560, and branch down to mte_plc::24V (250, 730)
-  rawConns.push(
-    {
-      id: 'mte_24v_plc',
-      from_component: 'mte_24v',
-      from_port: 'T1',
-      to_component: 'mte_plc',
-      to_port: '24V',
-      waypoints: [
-        { x: 59.6, y: 480 },
-        { x: 200, y: 480 },
-        { x: 200, y: 730 },
-      ],
-    },
-    {
-      id: 'mte_0v_plc',
-      from_component: 'mte_0v',
-      from_port: 'T1',
-      to_component: 'mte_plc',
-      to_port: '0V',
-      waypoints: [
-        { x: 59.6, y: 1010 },
-        { x: 180, y: 1010 },
-        { x: 180, y: 770 },
-      ],
-    }
-  );
-
-  const inputDefs: Array<{
-    id: string;
-    type: string;
-    name: string;
-    plcPort: string;
-    props: Record<string, string | number | boolean>;
-  }> = [
-    { id: 'mte_start', type: 'switch_toggle', name: 'START Cycle', plcPort: 'I0.0', props: { actuated: false } },
-    { id: 'mte_stop', type: 'switch_push_nc', name: 'STOP (NC)', plcPort: 'I0.1', props: { actuated: false } },
-    { id: 'mte_estop', type: 'estop_nc', name: 'E-STOP (NC)', plcPort: 'I0.2', props: { actuated: false } },
-  ];
-
-  const inputPortNames = [
-    'I0.0', 'I0.1', 'I0.2', 'I0.3', 'I0.4', 'I0.5', 'I0.6', 'I0.7',
-    'I1.0', 'I1.1', 'I1.2', 'I1.3', 'I1.4', 'I1.5', 'I1.6',
-  ];
-
-  for (let cIdx = 0; cIdx < 6; cIdx++) {
-    const s = cylSpecs[cIdx];
-    const p0 = inputPortNames[3 + cIdx * 2];
-    const p1 = inputPortNames[4 + cIdx * 2];
-    inputDefs.push(
-      {
-        id: `mte_s_${s.letter}0`,
-        type: 'limit_switch_no',
-        name: `Reed ${s.letter}0 (${s.tag} Home)`,
-        plcPort: p0,
-        props: {
-          cylinder_tag: s.tag,
-          trigger_pos: 0.03,
-          tolerance: 0.04,
-          tag: `${s.letter}0`,
-          actuated: false,
-        },
-      },
-      {
-        id: `mte_s_${s.letter}1`,
-        type: 'limit_switch_no',
-        name: `Reed ${s.letter}1 (${s.tag} Ext)`,
-        plcPort: p1,
-        props: {
-          cylinder_tag: s.tag,
-          trigger_pos: 0.97,
-          tolerance: 0.04,
-          tag: `${s.letter}1`,
-          actuated: false,
-        },
-      }
-    );
-  }
-
-  for (let i = 0; i < inputDefs.length; i++) {
-    const inp = inputDefs[i];
-    const portX = 325 + i * 90;
-    const compX = portX - 60;
-    components.push({
-      id: inp.id,
-      type: inp.type,
-      name: inp.name,
-      x: compX,
-      y: 550,
-      width: 60,
-      height: 40,
-      rotation: 0,
-      properties: inp.props,
-    });
-
-    if (i === inputDefs.length - 1) {
-      // Main +24V horizontal feeder trunk from (200, 480) to last switch port 1 (compX, 570)
-      rawConns.push({
-        id: `mte_in_24v_${i}`,
-        from_component: 'mte_24v',
-        from_port: 'T1',
-        to_component: inp.id,
-        to_port: '1',
-        from_junction: { x: 200, y: 480 },
-        waypoints: [
-          { x: compX - 10, y: 480 },
-          { x: compX - 10, y: 570 },
-        ],
-      });
-    } else {
-      rawConns.push({
-        id: `mte_in_24v_${i}`,
-        from_component: 'mte_24v',
-        from_port: 'T1',
-        to_component: inp.id,
-        to_port: '1',
-        from_junction: { x: compX - 10, y: 480 },
-        waypoints: [{ x: compX - 10, y: 570 }],
-      });
-    }
-
-    rawConns.push({
-      id: `mte_in_plc_${i}`,
-      from_component: inp.id,
-      from_port: '2',
-      to_component: 'mte_plc',
-      to_port: inp.plcPort,
-      waypoints: [{ x: portX, y: 635 }],
-    });
-  }
-
-  const outputPortNames = [
-    'Q0.0', 'Q0.1', 'Q0.2', 'Q0.3', 'Q0.4', 'Q0.5', 'Q0.6', 'Q0.7',
-    'Q1.0', 'Q1.1', 'Q1.2', 'Q1.3', 'Q1.4', 'Q1.5', 'Q1.6', 'Q1.7',
-  ];
-
-  const outputDefs: Array<{
-    id: string;
-    type: string;
-    name: string;
-    tag?: string;
-    plcPort: string;
-    props: Record<string, string | number | boolean>;
-  }> = [];
-
-  for (let yIdx = 1; yIdx <= 12; yIdx++) {
-    const tag = `Y${yIdx}`;
-    outputDefs.push({
-      id: `mte_sol_y${yIdx}`,
-      type: 'solenoid',
-      name: `Solenoid ${tag}`,
-      tag,
-      plcPort: outputPortNames[yIdx - 1],
-      props: { tag, voltage: 24, resistance: 120 },
-    });
-  }
-
-  outputDefs.push(
-    {
-      id: 'mte_lamp_pause',
-      type: 'lamp',
-      name: 'Batch Pause Lamp (T1)',
-      plcPort: 'Q1.4',
-      props: { color: '#F59E0B', voltage: 24 },
-    },
-    {
-      id: 'mte_lamp_run',
-      type: 'lamp',
-      name: 'Auto Run Lamp',
-      plcPort: 'Q1.5',
-      props: { color: '#10B981', voltage: 24 },
-    },
-    {
-      id: 'mte_lamp_batch',
-      type: 'lamp',
-      name: 'Batch Active Lamp',
-      plcPort: 'Q1.6',
-      props: { color: '#3B82F6', voltage: 24 },
-    },
-    {
-      id: 'mte_lamp_ready',
-      type: 'lamp',
-      name: 'Home Ready Lamp',
-      plcPort: 'Q1.7',
-      props: { color: '#22C55E', voltage: 24 },
-    }
-  );
-
-  for (let i = 0; i < outputDefs.length; i++) {
-    const out = outputDefs[i];
-    const portX = 325 + i * 90;
-    components.push({
-      id: out.id,
-      type: out.type,
-      name: out.name,
-      ...(out.tag ? { tag: out.tag } : {}),
-      x: portX,
-      y: 890,
-      width: 60,
-      height: 48,
-      rotation: 0,
-      properties: out.props,
-    });
-
-    rawConns.push({
-      id: `mte_out_plc_${i}`,
-      from_component: 'mte_plc',
-      from_port: out.plcPort,
-      to_component: out.id,
-      to_port: 'A',
-      waypoints: [{ x: portX, y: 850 }],
-    });
-
-    const retX = portX + 70;
-    if (i === outputDefs.length - 1) {
-      rawConns.push({
-        id: `mte_out_0v_${i}`,
-        from_component: out.id,
-        from_port: 'K',
-        to_component: 'mte_0v',
-        to_port: 'T1',
-        to_junction: { x: 180, y: 1010 },
-        waypoints: [
-          { x: retX, y: 914 },
-          { x: retX, y: 1010 },
-        ],
-      });
-    } else {
-      rawConns.push({
-        id: `mte_out_0v_${i}`,
-        from_component: out.id,
-        from_port: 'K',
-        to_component: 'mte_0v',
-        to_port: 'T1',
-        to_junction: { x: retX, y: 1010 },
-        waypoints: [{ x: retX, y: 914 }],
-      });
-    }
-  }
-
-  return buildCustomWiredCircuit(
-    'MTE 3205 — 6-Cylinder Carton Packaging Machine (16I/16O PLC)',
-    'pneumatic',
-    components,
-    rawConns
-  );
 }
 
 export const CIRCUIT_PRESETS: CircuitPreset[] = [
@@ -1253,6 +127,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
     title: 'Pneumatic Cylinder with Throttle',
     subtitle: 'Air Supply + 3/2 Valve + Speed Throttle + Single Cylinder',
     mode: 'pneumatic',
+    recommendedDomain: 'pneumatic',
     data: buildWiredCircuit(
       'Pneumatic Cylinder with Throttle',
       'pneumatic',
@@ -1338,6 +213,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
     title: 'Relief Valve & Motor Drive',
     subtitle: 'Pump + Relief Valve (100 bar) + 4/3 Center-Closed + Motor',
     mode: 'hydraulic',
+    recommendedDomain: 'hydraulic',
     data: buildWiredCircuit(
       'Relief Valve & Motor Drive',
       'hydraulic',
@@ -1435,11 +311,11 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
     id: 'digital_electrical_logic',
     title: '24V Interlock & AND Logic',
     subtitle: '+24V / 0V IEC Power Rails + Dual Switches + AND Gate + Lamp',
-    mode: 'hydraulic',
+    mode: 'electrical',
     recommendedDomain: 'electrical',
     data: buildWiredCircuit(
       '24V Interlock & AND Logic',
-      'hydraulic',
+      'electrical',
       [
         {
           id: 'rail_pos',
@@ -2103,8 +979,8 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           id: 'val_12v',
           type: 'dc_supply',
           name: '12V Motor Supply',
-          x: 420,
-          y: 60,
+          x: 340,
+          y: 40,
           width: 72,
           height: 68,
           rotation: 0,
@@ -2122,7 +998,7 @@ export const CIRCUIT_PRESETS: CircuitPreset[] = [
           properties: {
             mode: 'firmware',
             auto_power: true,
-            uploaded_firmware: `// ESP32 PWM + MOSFET DC Motor Driver Validation\n#include <Arduino.h>\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(GPIO12, OUTPUT);\n  pinMode(GPIO18, OUTPUT);\n  pinMode(GPIO2, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(GPIO12, HIGH);\n  digitalWrite(GPIO2, HIGH);\n  analogWrite(GPIO18, 128);\n  delay(200);\n}`,
+            uploaded_firmware: `// ESP32 PWM + MOSFET DC Motor Driver Validation\n#include <Arduino.h>\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(GPIO12, OUTPUT);\n  pinMode(GPIO18, OUTPUT);\n  pinMode(GPIO2, OUTPUT);\n}\n\nvoid loop() {\n  digitalWrite(GPIO12, HIGH);\n  digitalWrite(GPIO2, HIGH);\n  analogWrite(GPIO18, 200);\n  delay(200);\n}`,
             firmware_revision: 1,
             firmware_filename: 'esp32_mosfet_motor.ino',
           },
@@ -3255,8 +2131,8 @@ void loop() {
           id: 'ps_gnd',
           type: 'ground',
           name: '0V Reference',
-          x: 540,
-          y: 412,
+          x: 520,
+          y: 420,
           width: 48,
           height: 48,
           rotation: 0,
@@ -3266,7 +2142,7 @@ void loop() {
           id: 'ps_cyl',
           type: 'pneu_cylinder_double',
           name: 'Pneumatic Pusher 2A1',
-          x: 650,
+          x: 660,
           y: 80,
           width: 132,
           height: 60,
@@ -3277,7 +2153,7 @@ void loop() {
           id: 'ps_val',
           type: 'valve_5_2',
           name: '5/2 Pneumatic Solenoid Valve (Y2)',
-          x: 660,
+          x: 670,
           y: 220,
           width: 112,
           height: 56,
@@ -3288,7 +2164,7 @@ void loop() {
           id: 'ps_comp',
           type: 'compressor',
           name: 'Air Compressor (6 bar)',
-          x: 590,
+          x: 600,
           y: 380,
           width: 68,
           height: 60,
@@ -3299,7 +2175,7 @@ void loop() {
           id: 'ps_frl',
           type: 'air_service_unit',
           name: 'FRL Service Unit (6 bar)',
-          x: 680,
+          x: 696,
           y: 382,
           width: 96,
           height: 56,
@@ -3310,7 +2186,7 @@ void loop() {
           id: 'ps_sil1',
           type: 'silencer',
           name: 'Exhaust Silencer R/S',
-          x: 800,
+          x: 820,
           y: 310,
           width: 56,
           height: 48,
@@ -3761,16 +2637,16 @@ void loop() {
           y: 260,
           width: 60,
           height: 60,
-          rotation: 0,
-          properties: { capacitance_uf: 12.665, voltage_rating: 450 },
+          rotation: 90,
+          properties: { capacitance_uf: 12.665, rated_v: 450, esr_ohm: 0.05 },
         },
         {
           id: 'watt_inv',
           type: 'wattmeter',
           name: 'Inverter Output Wattmeter (2 kW)',
           x: 590,
-          y: 175,
-          width: 76,
+          y: 165,
+          width: 104,
           height: 68,
           rotation: 0,
           properties: {},
@@ -3779,7 +2655,7 @@ void loop() {
           id: 'load_r_a',
           type: 'resistor',
           name: 'Load A (26.45 Ω · 2 kW @ 230V)',
-          x: 735,
+          x: 750,
           y: 215,
           width: 72,
           height: 48,
@@ -3790,12 +2666,12 @@ void loop() {
           id: 'v_out_probe',
           type: 'voltmeter',
           name: 'Filtered Load V_out (230 Vrms)',
-          x: 845,
-          y: 215,
-          width: 64,
-          height: 64,
+          x: 860,
+          y: 210,
+          width: 76,
+          height: 60,
           rotation: 0,
-          properties: {},
+          properties: { range_v: 600 },
         },
         {
           id: 'pv_gnd',
@@ -3811,17 +2687,519 @@ void loop() {
       ],
       [
         ['pv_dc_bus', '+', 'pv_hbridge', 'L1'],
-        ['pv_dc_bus', '-', 'pv_hbridge', 'L2'],
+        ['pv_dc_bus', '-', 'pv_hbridge', 'N'],
         ['pv_hbridge', 'U', 'lf_inductor', '1'],
-        ['lf_inductor', '2', 'cf_capacitor', '1'],
-        ['cf_capacitor', '2', 'pv_gnd', 'G'],
-        ['lf_inductor', '2', 'watt_inv', '1'],
-        ['watt_inv', '2', 'load_r_a', '1'],
+        ['lf_inductor', '2', 'cf_capacitor', '+'],
+        ['cf_capacitor', '-', 'pv_gnd', 'G'],
+        ['lf_inductor', '2', 'watt_inv', 'IN+'],
+        ['watt_inv', 'GND', 'pv_gnd', 'G'],
+        ['watt_inv', 'OUT+', 'load_r_a', '1'],
         ['load_r_a', '2', 'pv_gnd', 'G'],
-        ['watt_inv', '2', 'v_out_probe', '+'],
+        ['watt_inv', 'OUT+', 'v_out_probe', '+'],
         ['v_out_probe', '-', 'pv_gnd', 'G'],
         ['pv_dc_bus', '-', 'pv_gnd', 'G'],
         ['pv_hbridge', 'V', 'pv_gnd', 'G'],
+      ]
+    ),
+  },
+  {
+    id: 'pv_single_phase_inverter',
+    title: 'Single-Phase PV Inverter (SPWM & Harmonics · MTE 3201)',
+    subtitle:
+      '400 V PV DC Bus, Unipolar/Bipolar 10 kHz SPWM H-Bridge (2 µs dead time), switchable 2 mH / 12.67 µF LC filter, and Load A (26.45 Ω) / Load B (20 Ω + 35 mH).',
+    mode: 'electrical',
+    recommendedDomain: 'electrical',
+    data: buildWiredCircuit(
+      'Single-Phase PV Inverter (SPWM & Harmonics · MTE 3201)',
+      'electrical',
+      [
+        {
+          id: 'lbl_stage1',
+          type: 'text_label',
+          name: 'Stage 1 Label',
+          x: 20,
+          y: 20,
+          width: 200,
+          height: 28,
+          rotation: 0,
+          properties: { text: '1. PV DC Bus (400 V)', font_size: 13, text_color: '#FBBF24' },
+        },
+        {
+          id: 'lbl_stage2',
+          type: 'text_label',
+          name: 'Stage 2 Label',
+          x: 240,
+          y: 20,
+          width: 220,
+          height: 28,
+          rotation: 0,
+          properties: { text: '2. 1-Φ SPWM H-Bridge VSI', font_size: 13, text_color: '#38BDF8' },
+        },
+        {
+          id: 'lbl_stage3',
+          type: 'text_label',
+          name: 'Stage 3 Label',
+          x: 480,
+          y: 20,
+          width: 240,
+          height: 28,
+          rotation: 0,
+          properties: { text: '3. LC Filter (2mH / 12.67µF)', font_size: 13, text_color: '#34D399' },
+        },
+        {
+          id: 'lbl_stage4',
+          type: 'text_label',
+          name: 'Stage 4 Label',
+          x: 780,
+          y: 20,
+          width: 280,
+          height: 28,
+          rotation: 0,
+          properties: { text: '4. Meters & Switchable Loads (A / B)', font_size: 13, text_color: '#A78BFA' },
+        },
+        {
+          id: 'pv_dc',
+          type: 'dc_supply',
+          name: 'PV DC Bus (400V)',
+          x: 60,
+          y: 140,
+          width: 68,
+          height: 60,
+          rotation: 0,
+          properties: { voltage: 400, current_limit: 25, running: true },
+        },
+        {
+          id: 'vm_dc',
+          type: 'voltmeter',
+          name: 'Vdc Bus Meter',
+          x: 40,
+          y: 280,
+          width: 88,
+          height: 60,
+          rotation: 0,
+          properties: { range_v: 600 },
+        },
+        {
+          id: 'vsi_bridge',
+          type: 'vfd_drive',
+          name: '1-Φ Full-Bridge SPWM VSI',
+          x: 240,
+          y: 120,
+          width: 160,
+          height: 112,
+          rotation: 0,
+          properties: {
+            inverter_mode: 'spwm_full_bridge',
+            spwm_scheme: 'unipolar',
+            freq_hz: 50,
+            fs_khz: 10,
+            dead_time_us: 2,
+            dead_time_comp: false,
+            mod_index: 0.865,
+            dc_bus_v: 400,
+            voltage: 230,
+            auto_power: true,
+            filter_l_mh: 2,
+            filter_c_uf: 12.6651,
+            switch_rating_v: 600,
+            switch_rating_a: 20,
+            safety_margin_pct: 20,
+          },
+        },
+        {
+          id: 'sw_filter',
+          type: 'dpdt_switch',
+          name: 'LC Filter Enable / Bypass',
+          x: 480,
+          y: 120,
+          width: 92,
+          height: 76,
+          rotation: 0,
+          properties: { actuated: true },
+        },
+        {
+          id: 'lf_ind',
+          type: 'inductor',
+          name: 'Filter Inductor Lf (2 mH)',
+          x: 640,
+          y: 100,
+          width: 84,
+          height: 48,
+          rotation: 0,
+          properties: { inductance_mh: 2, dcr_ohm: 0.05 },
+        },
+        {
+          id: 'cf_cap',
+          type: 'capacitor',
+          name: 'Filter Capacitor Cf (12.67µF)',
+          x: 700,
+          y: 240,
+          width: 80,
+          height: 52,
+          rotation: 90,
+          properties: { capacitance_uf: 12.6651, rated_v: 450, esr_ohm: 0.05 },
+        },
+        {
+          id: 'ip_load',
+          type: 'current_probe',
+          name: 'Load Current Probe',
+          x: 820,
+          y: 100,
+          width: 76,
+          height: 48,
+          rotation: 0,
+          properties: { label: 'I_load' },
+        },
+        {
+          id: 'amm_load',
+          type: 'ammeter',
+          name: 'Load Ammeter',
+          x: 940,
+          y: 100,
+          width: 88,
+          height: 60,
+          rotation: 0,
+          properties: { range_a: 20 },
+        },
+        {
+          id: 'watt_load',
+          type: 'wattmeter',
+          name: 'Output Wattmeter',
+          x: 1080,
+          y: 100,
+          width: 104,
+          height: 68,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'sw_load',
+          type: 'spdt_switch',
+          name: 'Load Selector (A / B)',
+          x: 1240,
+          y: 100,
+          width: 88,
+          height: 60,
+          rotation: 0,
+          properties: { actuated: false },
+        },
+        {
+          id: 'load_b_r',
+          type: 'resistor',
+          name: 'Load B Resistor (20 Ω)',
+          x: 1400,
+          y: 40,
+          width: 84,
+          height: 44,
+          rotation: 0,
+          properties: { resistance: 20, power_rating_w: 3000 },
+        },
+        {
+          id: 'load_b_l',
+          type: 'inductor',
+          name: 'Load B Inductor (35 mH)',
+          x: 1540,
+          y: 40,
+          width: 84,
+          height: 48,
+          rotation: 0,
+          properties: { inductance_mh: 35, dcr_ohm: 0.05 },
+        },
+        {
+          id: 'load_a',
+          type: 'resistor',
+          name: 'Load A Resistor (26.45 Ω)',
+          x: 1400,
+          y: 140,
+          width: 84,
+          height: 44,
+          rotation: 0,
+          properties: { resistance: 26.45, power_rating_w: 3000 },
+        },
+        {
+          id: 'vm_out',
+          type: 'voltmeter',
+          name: 'Load Voltage Vo (Vrms)',
+          x: 1240,
+          y: 260,
+          width: 88,
+          height: 60,
+          rotation: 0,
+          properties: { range_v: 600 },
+        },
+        {
+          id: 'xsc_pv',
+          type: 'oscilloscope_2ch',
+          name: 'SPWM 2-Ch Oscilloscope',
+          x: 440,
+          y: 440,
+          width: 112,
+          height: 76,
+          rotation: 0,
+          properties: { timebase_ms: 5, ch1_scale_v: 200, ch2_scale_v: 200, trig_level_v: 10 },
+        },
+        {
+          id: 'xbp_lc',
+          type: 'bode_plotter',
+          name: 'LC Filter Bode Analyzer',
+          x: 640,
+          y: 440,
+          width: 112,
+          height: 72,
+          rotation: 0,
+          properties: { f_start_hz: 50, f_stop_hz: 25000, mode: 'magnitude' },
+        },
+        {
+          id: 'pv_note',
+          type: 'sticky_note',
+          name: 'MTE 3201 Design Equations',
+          x: 40,
+          y: 440,
+          width: 320,
+          height: 110,
+          rotation: 0,
+          properties: {
+            title: 'MTE 3201 PV Inverter Targets',
+            text: 'Vdc=400V, Vo=230Vrms@50Hz, ma=0.8132, Lf=2mH, Cf=12.67µF (fc=1kHz), THDv<5%, V3/V1<1%.',
+            note_color: 'amber',
+          },
+        },
+      ],
+      [
+        ['pv_dc', '+', 'vsi_bridge', 'L1'],
+        ['pv_dc', '-', 'vsi_bridge', 'N'],
+        ['pv_dc', '+', 'vm_dc', '+'],
+        ['pv_dc', '-', 'vm_dc', '-'],
+        ['vsi_bridge', 'U', 'sw_filter', 'C1'],
+        ['sw_filter', 'NO1', 'lf_ind', '1'],
+        ['sw_filter', 'NC1', 'ip_load', 'IN'],
+        ['lf_ind', '2', 'cf_cap', '+'],
+        ['cf_cap', '-', 'vsi_bridge', 'V'],
+        ['lf_ind', '2', 'ip_load', 'IN'],
+        ['ip_load', 'OUT', 'amm_load', '+'],
+        ['amm_load', '-', 'watt_load', 'IN+'],
+        ['watt_load', 'GND', 'vsi_bridge', 'V'],
+        ['watt_load', 'OUT+', 'sw_load', 'COM'],
+        ['watt_load', 'OUT+', 'vm_out', '+'],
+        ['vm_out', '-', 'vsi_bridge', 'V'],
+        ['sw_load', 'NC', 'load_a', '1'],
+        ['load_a', '2', 'vsi_bridge', 'V'],
+        ['sw_load', 'NO', 'load_b_r', '1'],
+        ['load_b_r', '2', 'load_b_l', '1'],
+        ['load_b_l', '2', 'vsi_bridge', 'V'],
+        ['vsi_bridge', 'U', 'xsc_pv', 'CH1'],
+        ['watt_load', 'OUT+', 'xsc_pv', 'CH2'],
+        ['vsi_bridge', 'V', 'xsc_pv', 'GND'],
+        ['vsi_bridge', 'U', 'xbp_lc', 'IN+'],
+        ['vsi_bridge', 'V', 'xbp_lc', 'IN-'],
+        ['watt_load', 'OUT+', 'xbp_lc', 'OUT+'],
+        ['vsi_bridge', 'V', 'xbp_lc', 'OUT-'],
+      ]
+    ),
+  },
+  {
+    id: 'mte3205_carton_packaging_machine',
+    title: 'MTE 3205: 6-Cylinder Carton Packaging Machine (PLC 16I/16O)',
+    subtitle:
+      'Electro-pneumatic 12-step sequential automation (A+ B+ B- C+ D+ D- C- E+ E- A- F+ F-) with 12-batch CTU counter, 6s auto-resume TON, C2 cushioning & quick exhaust.',
+    mode: 'pneumatic',
+    recommendedDomain: 'pneumatic',
+    data: buildWiredCircuit(
+      'MTE 3205: 6-Cylinder Carton Packaging Machine (PLC 16I/16O)',
+      'pneumatic',
+      [
+        // Power rails & PLC
+        {
+          id: 'mte_24v',
+          type: 'rail_24v',
+          name: '+24V Control Rail',
+          x: 60,
+          y: 40,
+          width: 560,
+          height: 32,
+          rotation: 0,
+          properties: { voltage: 24, running: true },
+        },
+        {
+          id: 'mte_plc',
+          type: 'plc_16i16o',
+          name: 'Carton Line PLC (16I/16O)',
+          x: 200,
+          y: 280,
+          width: 440,
+          height: 112,
+          rotation: 0,
+          properties: { program: MTE3205_PLC_PROGRAM, auto_power: true },
+        },
+        {
+          id: 'mte_0v',
+          type: 'rail_0v',
+          name: '0V Return Rail',
+          x: 60,
+          y: 580,
+          width: 780,
+          height: 32,
+          rotation: 0,
+          properties: {},
+        },
+        // Operator Controls
+        {
+          id: 'mte_start',
+          type: 'switch_toggle',
+          name: 'Start Cycle (I0.0)',
+          x: 40,
+          y: 120,
+          width: 76,
+          height: 44,
+          rotation: 0,
+          properties: { actuated: false },
+        },
+        {
+          id: 'mte_stop',
+          type: 'switch_push_nc',
+          name: 'Stop NC (I0.1)',
+          x: 40,
+          y: 180,
+          width: 80,
+          height: 48,
+          rotation: 0,
+          properties: { actuated: false },
+        },
+        {
+          id: 'mte_estop',
+          type: 'estop_nc',
+          name: 'E-Stop NC (I0.2)',
+          x: 40,
+          y: 250,
+          width: 80,
+          height: 52,
+          rotation: 0,
+          properties: { actuated: false, tag: 'S0' },
+        },
+        // 12 Magnetic Reed Switches (a0..f1)
+        { id: 'mte_reed_a0', type: 'limit_switch_no', name: 'Reed a0', x: 140, y: 120, width: 72, height: 42, rotation: 0, properties: { tag: 'a0', cylinder_tag: 'A', trigger_pos: 0.03, tolerance: 0.04 } },
+        { id: 'mte_reed_a1', type: 'limit_switch_no', name: 'Reed a1', x: 220, y: 120, width: 72, height: 42, rotation: 0, properties: { tag: 'a1', cylinder_tag: 'A', trigger_pos: 0.97, tolerance: 0.04 } },
+        { id: 'mte_reed_b0', type: 'limit_switch_no', name: 'Reed b0', x: 300, y: 120, width: 72, height: 42, rotation: 0, properties: { tag: 'b0', cylinder_tag: 'B', trigger_pos: 0.03, tolerance: 0.04 } },
+        { id: 'mte_reed_b1', type: 'limit_switch_no', name: 'Reed b1', x: 380, y: 120, width: 72, height: 42, rotation: 0, properties: { tag: 'b1', cylinder_tag: 'B', trigger_pos: 0.97, tolerance: 0.04 } },
+        { id: 'mte_reed_c0', type: 'limit_switch_no', name: 'Reed c0', x: 460, y: 120, width: 72, height: 42, rotation: 0, properties: { tag: 'c0', cylinder_tag: 'C', trigger_pos: 0.03, tolerance: 0.04 } },
+        { id: 'mte_reed_c1', type: 'limit_switch_no', name: 'Reed c1', x: 540, y: 120, width: 72, height: 42, rotation: 0, properties: { tag: 'c1', cylinder_tag: 'C', trigger_pos: 0.97, tolerance: 0.04 } },
+        { id: 'mte_reed_d0', type: 'limit_switch_no', name: 'Reed d0', x: 140, y: 180, width: 72, height: 42, rotation: 0, properties: { tag: 'd0', cylinder_tag: 'D', trigger_pos: 0.03, tolerance: 0.04 } },
+        { id: 'mte_reed_d1', type: 'limit_switch_no', name: 'Reed d1', x: 220, y: 180, width: 72, height: 42, rotation: 0, properties: { tag: 'd1', cylinder_tag: 'D', trigger_pos: 0.97, tolerance: 0.04 } },
+        { id: 'mte_reed_e0', type: 'limit_switch_no', name: 'Reed e0', x: 300, y: 180, width: 72, height: 42, rotation: 0, properties: { tag: 'e0', cylinder_tag: 'E', trigger_pos: 0.03, tolerance: 0.04 } },
+        { id: 'mte_reed_e1', type: 'limit_switch_no', name: 'Reed e1', x: 380, y: 180, width: 72, height: 42, rotation: 0, properties: { tag: 'e1', cylinder_tag: 'E', trigger_pos: 0.97, tolerance: 0.04 } },
+        { id: 'mte_reed_f0', type: 'limit_switch_no', name: 'Reed f0', x: 460, y: 180, width: 72, height: 42, rotation: 0, properties: { tag: 'f0', cylinder_tag: 'F', trigger_pos: 0.03, tolerance: 0.04 } },
+        { id: 'mte_reed_f1', type: 'limit_switch_no', name: 'Reed f1', x: 540, y: 180, width: 72, height: 42, rotation: 0, properties: { tag: 'f1', cylinder_tag: 'F', trigger_pos: 0.97, tolerance: 0.04 } },
+        // 12 Valve Solenoids + 2 Status Lamps
+        { id: 'mte_y1', type: 'solenoid', name: 'Solenoid Y1 (A+)', x: 40, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y1', resistance: 24 } },
+        { id: 'mte_y2', type: 'solenoid', name: 'Solenoid Y2 (A-)', x: 110, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y2', resistance: 24 } },
+        { id: 'mte_y3', type: 'solenoid', name: 'Solenoid Y3 (B+)', x: 180, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y3', resistance: 24 } },
+        { id: 'mte_y4', type: 'solenoid', name: 'Solenoid Y4 (B-)', x: 250, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y4', resistance: 24 } },
+        { id: 'mte_y5', type: 'solenoid', name: 'Solenoid Y5 (C+)', x: 320, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y5', resistance: 24 } },
+        { id: 'mte_y6', type: 'solenoid', name: 'Solenoid Y6 (C-)', x: 390, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y6', resistance: 24 } },
+        { id: 'mte_y7', type: 'solenoid', name: 'Solenoid Y7 (D+)', x: 460, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y7', resistance: 24 } },
+        { id: 'mte_y8', type: 'solenoid', name: 'Solenoid Y8 (D-)', x: 530, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y8', resistance: 24 } },
+        { id: 'mte_y9', type: 'solenoid', name: 'Solenoid Y9 (E+)', x: 600, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y9', resistance: 24 } },
+        { id: 'mte_y10', type: 'solenoid', name: 'Solenoid Y10 (E-)', x: 670, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y10', resistance: 24 } },
+        { id: 'mte_y11', type: 'solenoid', name: 'Solenoid Y11 (F+)', x: 740, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y11', resistance: 24 } },
+        { id: 'mte_y12', type: 'solenoid', name: 'Solenoid Y12 (F-)', x: 810, y: 460, width: 64, height: 44, rotation: 0, properties: { tag: 'Y12', resistance: 24 } },
+        { id: 'mte_lamp_pause', type: 'lamp', name: 'Batch Pause Lamp', x: 700, y: 360, width: 56, height: 48, rotation: 0, properties: { color: '#f59e0b', resistance: 48 } },
+        { id: 'mte_lamp_run', type: 'lamp', name: 'Line Run Lamp', x: 780, y: 360, width: 56, height: 48, rotation: 0, properties: { color: '#10b981', resistance: 48 } },
+        // Pneumatic Air Prep & Supply Gauge
+        { id: 'mte_air', type: 'air_supply', name: 'Compressed Air (7.5 bar)', x: 920, y: 500, width: 64, height: 56, rotation: 0, properties: { running: true, pressure: 7.5, flow_rate: 3000 } },
+        { id: 'mte_frl', type: 'air_service_unit', name: 'FRL Unit (6 bar)', x: 1020, y: 500, width: 96, height: 56, rotation: 0, properties: { set_pressure: 6.2, flow_max: 2400 } },
+        { id: 'mte_gauge_sup', type: 'pressure_gauge', name: 'Header Pressure Gauge', x: 1160, y: 500, width: 64, height: 64, rotation: 0, properties: { range_max: 12 } },
+        // 6 Pneumatic Cylinders (A..F)
+        { id: 'mte_c1', type: 'pneu_cylinder_double', name: 'Cylinder A (Feed)', x: 900, y: 60, width: 130, height: 56, rotation: 0, properties: { tag: 'A', bore: 40, stroke: 120, rod_diameter: 16, mass: 1.5, friction: 12 } },
+        { id: 'mte_c2', type: 'pneu_cylinder_double', name: 'Cylinder B (Fold · Cushioned)', x: 1080, y: 60, width: 130, height: 56, rotation: 0, properties: { tag: 'B', bore: 50, stroke: 120, rod_diameter: 20, mass: 1.8, friction: 12, cushioning: true } },
+        { id: 'mte_c3', type: 'pneu_cylinder_double', name: 'Cylinder C (Clamp)', x: 1260, y: 60, width: 130, height: 56, rotation: 0, properties: { tag: 'C', bore: 63, stroke: 120, rod_diameter: 20, mass: 2.0, friction: 12 } },
+        { id: 'mte_c4', type: 'pneu_cylinder_double', name: 'Cylinder D (Seal)', x: 1440, y: 60, width: 130, height: 56, rotation: 0, properties: { tag: 'D', bore: 50, stroke: 120, rod_diameter: 20, mass: 1.8, friction: 12 } },
+        { id: 'mte_c5', type: 'pneu_cylinder_double', name: 'Cylinder E (Eject)', x: 1620, y: 60, width: 130, height: 56, rotation: 0, properties: { tag: 'E', bore: 40, stroke: 120, rod_diameter: 16, mass: 1.5, friction: 12 } },
+        { id: 'mte_c6', type: 'pneu_cylinder_double', name: 'Cylinder F (Stack)', x: 1800, y: 60, width: 130, height: 56, rotation: 0, properties: { tag: 'F', bore: 80, stroke: 120, rod_diameter: 25, mass: 2.5, friction: 15 } },
+        // Quick Exhaust on Cylinder B
+        { id: 'mte_qe_b', type: 'quick_exhaust', name: 'Quick Exhaust (B)', x: 1060, y: 180, width: 80, height: 52, rotation: 0, properties: {} },
+        { id: 'mte_sil_qe', type: 'silencer', name: 'QE Exhaust B', x: 1160, y: 180, width: 48, height: 42, rotation: 0, properties: {} },
+        // 6 Bistable 5/2 Valves
+        { id: 'mte_v1', type: 'valve_5_2_bistable', name: 'Valve V1 (Y1/Y2)', x: 900, y: 280, width: 120, height: 56, rotation: 0, properties: { actuated: false, valve_pos: 0, actuation: 'double_solenoid', solenoid_a: 'Y1', solenoid_b: 'Y2' } },
+        { id: 'mte_v2', type: 'valve_5_2_bistable', name: 'Valve V2 (Y3/Y4)', x: 1080, y: 280, width: 120, height: 56, rotation: 0, properties: { actuated: false, valve_pos: 0, actuation: 'double_solenoid', solenoid_a: 'Y3', solenoid_b: 'Y4' } },
+        { id: 'mte_v3', type: 'valve_5_2_bistable', name: 'Valve V3 (Y5/Y6)', x: 1260, y: 280, width: 120, height: 56, rotation: 0, properties: { actuated: false, valve_pos: 0, actuation: 'double_solenoid', solenoid_a: 'Y5', solenoid_b: 'Y6' } },
+        { id: 'mte_v4', type: 'valve_5_2_bistable', name: 'Valve V4 (Y7/Y8)', x: 1440, y: 280, width: 120, height: 56, rotation: 0, properties: { actuated: false, valve_pos: 0, actuation: 'double_solenoid', solenoid_a: 'Y7', solenoid_b: 'Y8' } },
+        { id: 'mte_v5', type: 'valve_5_2_bistable', name: 'Valve V5 (Y9/Y10)', x: 1620, y: 280, width: 120, height: 56, rotation: 0, properties: { actuated: false, valve_pos: 0, actuation: 'double_solenoid', solenoid_a: 'Y9', solenoid_b: 'Y10' } },
+        { id: 'mte_v6', type: 'valve_5_2_bistable', name: 'Valve V6 (Y11/Y12)', x: 1800, y: 280, width: 120, height: 56, rotation: 0, properties: { actuated: false, valve_pos: 0, actuation: 'double_solenoid', solenoid_a: 'Y11', solenoid_b: 'Y12' } },
+        // 12 Silencers
+        { id: 'mte_sil_1r', type: 'silencer', name: 'V1 R', x: 890, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_1s', type: 'silencer', name: 'V1 S', x: 960, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_2r', type: 'silencer', name: 'V2 R', x: 1070, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_2s', type: 'silencer', name: 'V2 S', x: 1140, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_3r', type: 'silencer', name: 'V3 R', x: 1250, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_3s', type: 'silencer', name: 'V3 S', x: 1320, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_4r', type: 'silencer', name: 'V4 R', x: 1430, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_4s', type: 'silencer', name: 'V4 S', x: 1500, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_5r', type: 'silencer', name: 'V5 R', x: 1610, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_5s', type: 'silencer', name: 'V5 S', x: 1680, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_6r', type: 'silencer', name: 'V6 R', x: 1790, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+        { id: 'mte_sil_6s', type: 'silencer', name: 'V6 S', x: 1860, y: 380, width: 48, height: 42, rotation: 0, properties: {} },
+      ],
+      [
+        // PLC Power & Control Switches
+        ['mte_24v', 'T1', 'mte_plc', '24V'],
+        ['mte_plc', '0V', 'mte_0v', 'T1'],
+        ['mte_24v', 'T1', 'mte_start', '1'],
+        ['mte_start', '2', 'mte_plc', 'I0.0'],
+        ['mte_24v', 'T1', 'mte_stop', '1'],
+        ['mte_stop', '2', 'mte_plc', 'I0.1'],
+        ['mte_24v', 'T1', 'mte_estop', '1'],
+        ['mte_estop', '2', 'mte_plc', 'I0.2'],
+        // 12 Reed Switches -> PLC I0.3..I1.6
+        ['mte_24v', 'T2', 'mte_reed_a0', '1'], ['mte_reed_a0', '2', 'mte_plc', 'I0.3'],
+        ['mte_24v', 'T2', 'mte_reed_a1', '1'], ['mte_reed_a1', '2', 'mte_plc', 'I0.4'],
+        ['mte_24v', 'T2', 'mte_reed_b0', '1'], ['mte_reed_b0', '2', 'mte_plc', 'I0.5'],
+        ['mte_24v', 'T2', 'mte_reed_b1', '1'], ['mte_reed_b1', '2', 'mte_plc', 'I0.6'],
+        ['mte_24v', 'T3', 'mte_reed_c0', '1'], ['mte_reed_c0', '2', 'mte_plc', 'I0.7'],
+        ['mte_24v', 'T3', 'mte_reed_c1', '1'], ['mte_reed_c1', '2', 'mte_plc', 'I1.0'],
+        ['mte_24v', 'T3', 'mte_reed_d0', '1'], ['mte_reed_d0', '2', 'mte_plc', 'I1.1'],
+        ['mte_24v', 'T3', 'mte_reed_d1', '1'], ['mte_reed_d1', '2', 'mte_plc', 'I1.2'],
+        ['mte_24v', 'T4', 'mte_reed_e0', '1'], ['mte_reed_e0', '2', 'mte_plc', 'I1.3'],
+        ['mte_24v', 'T4', 'mte_reed_e1', '1'], ['mte_reed_e1', '2', 'mte_plc', 'I1.4'],
+        ['mte_24v', 'T4', 'mte_reed_f0', '1'], ['mte_reed_f0', '2', 'mte_plc', 'I1.5'],
+        ['mte_24v', 'T4', 'mte_reed_f1', '1'], ['mte_reed_f1', '2', 'mte_plc', 'I1.6'],
+        // PLC Outputs Q0.0..Q1.5 -> Solenoids Y1..Y12 & Lamps -> 0V
+        ['mte_plc', 'Q0.0', 'mte_y1', 'A'], ['mte_y1', 'K', 'mte_0v', 'T1'],
+        ['mte_plc', 'Q0.1', 'mte_y2', 'A'], ['mte_y2', 'K', 'mte_0v', 'T1'],
+        ['mte_plc', 'Q0.2', 'mte_y3', 'A'], ['mte_y3', 'K', 'mte_0v', 'T2'],
+        ['mte_plc', 'Q0.3', 'mte_y4', 'A'], ['mte_y4', 'K', 'mte_0v', 'T2'],
+        ['mte_plc', 'Q0.4', 'mte_y5', 'A'], ['mte_y5', 'K', 'mte_0v', 'T2'],
+        ['mte_plc', 'Q0.5', 'mte_y6', 'A'], ['mte_y6', 'K', 'mte_0v', 'T2'],
+        ['mte_plc', 'Q0.6', 'mte_y7', 'A'], ['mte_y7', 'K', 'mte_0v', 'T3'],
+        ['mte_plc', 'Q0.7', 'mte_y8', 'A'], ['mte_y8', 'K', 'mte_0v', 'T3'],
+        ['mte_plc', 'Q1.0', 'mte_y9', 'A'], ['mte_y9', 'K', 'mte_0v', 'T3'],
+        ['mte_plc', 'Q1.1', 'mte_y10', 'A'], ['mte_y10', 'K', 'mte_0v', 'T3'],
+        ['mte_plc', 'Q1.2', 'mte_y11', 'A'], ['mte_y11', 'K', 'mte_0v', 'T4'],
+        ['mte_plc', 'Q1.3', 'mte_y12', 'A'], ['mte_y12', 'K', 'mte_0v', 'T4'],
+        ['mte_plc', 'Q1.4', 'mte_lamp_pause', 'A'], ['mte_lamp_pause', 'K', 'mte_0v', 'T4'],
+        ['mte_plc', 'Q1.5', 'mte_lamp_run', 'A'], ['mte_lamp_run', 'K', 'mte_0v', 'T4'],
+        // Pneumatic Supply Header -> FRL -> Gauge & Valves
+        ['mte_air', 'P', 'mte_frl', 'P'],
+        ['mte_frl', 'A', 'mte_gauge_sup', 'P'],
+        ['mte_frl', 'A', 'mte_v1', 'P'],
+        ['mte_frl', 'A', 'mte_v2', 'P'],
+        ['mte_frl', 'A', 'mte_v3', 'P'],
+        ['mte_frl', 'A', 'mte_v4', 'P'],
+        ['mte_frl', 'A', 'mte_v5', 'P'],
+        ['mte_frl', 'A', 'mte_v6', 'P'],
+        // Valve Exhaust Silencers
+        ['mte_v1', 'R', 'mte_sil_1r', 'T'], ['mte_v1', 'S', 'mte_sil_1s', 'T'],
+        ['mte_v2', 'R', 'mte_sil_2r', 'T'], ['mte_v2', 'S', 'mte_sil_2s', 'T'],
+        ['mte_v3', 'R', 'mte_sil_3r', 'T'], ['mte_v3', 'S', 'mte_sil_3s', 'T'],
+        ['mte_v4', 'R', 'mte_sil_4r', 'T'], ['mte_v4', 'S', 'mte_sil_4s', 'T'],
+        ['mte_v5', 'R', 'mte_sil_5r', 'T'], ['mte_v5', 'S', 'mte_sil_5s', 'T'],
+        ['mte_v6', 'R', 'mte_sil_6r', 'T'], ['mte_v6', 'S', 'mte_sil_6s', 'T'],
+        // Valve Actuation Lines to Cylinders (Cylinder B uses Quick Exhaust on A)
+        ['mte_v1', 'A', 'mte_c1', 'A'], ['mte_v1', 'B', 'mte_c1', 'B'],
+        ['mte_v2', 'A', 'mte_qe_b', 'P'], ['mte_qe_b', 'A', 'mte_c2', 'A'], ['mte_qe_b', 'R', 'mte_sil_qe', 'T'], ['mte_v2', 'B', 'mte_c2', 'B'],
+        ['mte_v3', 'A', 'mte_c3', 'A'], ['mte_v3', 'B', 'mte_c3', 'B'],
+        ['mte_v4', 'A', 'mte_c4', 'A'], ['mte_v4', 'B', 'mte_c4', 'B'],
+        ['mte_v5', 'A', 'mte_c5', 'A'], ['mte_v5', 'B', 'mte_c5', 'B'],
+        ['mte_v6', 'A', 'mte_c6', 'A'], ['mte_v6', 'B', 'mte_c6', 'B'],
       ]
     ),
   },
@@ -4684,7 +4062,7 @@ void loop() {
           width: 140,
           height: 54,
           rotation: 0,
-          properties: { bore: 32, rod_diam: 12, stroke: 0.2, load_n: 80, friction_n: 15, tag: '1A' },
+          properties: { bore: 32, rod_diameter: 12, stroke: 150, mass: 1.5, load_force: 80, friction: 15, tag: '1A' },
         },
         {
           id: 'p7_v52',
@@ -4883,7 +4261,7 @@ void loop() {
           width: 140,
           height: 54,
           rotation: 0,
-          properties: { bore: 32, rod_diam: 12, stroke: 0.2, load_n: 90, friction_n: 15, tag: '1A' },
+          properties: { bore: 32, rod_diameter: 12, stroke: 150, mass: 1.5, load_force: 90, friction: 15, tag: '1A' },
         },
         {
           id: 'p8_v52',
@@ -5270,20 +4648,829 @@ void loop() {
     ),
   },
   {
-    id: 'pv_single_phase_inverter',
-    title: 'Single-Phase PV SPWM Inverter (400 VDC → 230 VAC, 50 Hz)',
-    subtitle: '400V PV DC Link + 1-Φ Full-Bridge Unipolar SPWM VSI + LC Filter (2mH / 12.67µF) + Load A/B',
+    id: 'arduino_mp3_music_studio',
+    title: 'Arduino Synth & MP3 Music Studio',
+    subtitle: 'ATmega328P Sequencer + 8Ω Studio Speaker + Piezo Buzzer + Live Vocal Mic + Beat LEDs',
     mode: 'electrical',
-    recommendedDomain: 'electrical',
-    data: buildPvSinglePhaseInverterPresetData(),
+    recommendedDomain: 'digital',
+    data: buildWiredCircuit(
+      'Arduino Synth & MP3 Music Studio',
+      'electrical',
+      [
+        {
+          id: 'mus_arduino',
+          type: 'mcu_arduino',
+          name: 'Arduino Music Sequencer',
+          x: 260,
+          y: 160,
+          width: 148,
+          height: 168,
+          rotation: 0,
+          properties: {
+            mode: 'firmware',
+            auto_power: true,
+            logic_voltage: 5,
+            audio_track_name: 'cyberpunk_synth_arp.mp3',
+            audio_playing: true,
+            audio_pin: 'D8',
+            audio_trigger_mode: 'auto_when_energized',
+            firmware_filename: 'arduino_music_sequencer.ino',
+            uploaded_firmware: `// Arduino Uno — 4-Step Synth & MP3 Register Sequencer
+int beatStep = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(D8, OUTPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D12, OUTPUT);
+  pinMode(D13, OUTPUT);
+  Serial.println("AUDIO:PLAY");
+}
+
+void loop() {
+  digitalWrite(D8, HIGH);
+  digitalWrite(D9, beatStep % 2 == 0);
+  digitalWrite(D12, beatStep == 0 || beatStep == 2);
+  digitalWrite(D13, beatStep == 1 || beatStep == 3);
+  Serial.print("Beat Step = ");
+  Serial.println(beatStep);
+  delay(240);
+
+  beatStep = beatStep + 1;
+  if (beatStep >= 4) {
+    beatStep = 0;
+    Serial.println("AUDIO:PLAY");
+  }
+}`,
+            audio_register_mappings: JSON.stringify([
+              {
+                id: 'map_beat_arp',
+                compId: 'mus_arduino',
+                trackName: 'cyberpunk_synth_arp.mp3',
+                durationSec: 4.8,
+                sourceType: 'sram_var',
+                targetKey: 'beatStep',
+                comparator: 'eq',
+                thresholdValue: 1,
+                outputPin: 'D8',
+                loop: false,
+                volume: 0.88,
+                enabled: true,
+                triggerCount: 0,
+              },
+              {
+                id: 'map_beat_bass',
+                compId: 'mus_arduino',
+                trackName: 'bassline_groove_loop.mp3',
+                durationSec: 6.0,
+                sourceType: 'sram_var',
+                targetKey: 'beatStep',
+                comparator: 'eq',
+                thresholdValue: 3,
+                outputPin: 'D9',
+                loop: false,
+                volume: 0.85,
+                enabled: true,
+                triggerCount: 0,
+              },
+            ]),
+          },
+        },
+        {
+          id: 'mus_mic',
+          type: 'sound_mic_sensor',
+          name: 'Vocal Mic Sensor',
+          x: 60,
+          y: 190,
+          width: 92,
+          height: 56,
+          rotation: 0,
+          properties: {
+            tag: 'MIC1',
+            sound_db: 76,
+            sound_threshold_db: 65,
+            mic_live: false,
+            output_type: 'PNP',
+            contact_mode: 'NO',
+          },
+        },
+        {
+          id: 'mus_spk_main',
+          type: 'speaker_8ohm',
+          name: 'Main 8Ω Studio Monitor',
+          x: 500,
+          y: 120,
+          width: 78,
+          height: 70,
+          rotation: 0,
+          properties: {
+            impedance_ohm: 8,
+            rated_power_w: 2.0,
+            tone_hz: 440,
+            waveform: 'triangle',
+            sound_pattern: 'steady',
+          },
+        },
+        {
+          id: 'mus_buz_rhythm',
+          type: 'buzzer',
+          name: 'Rhythm Chiptune Buzzer',
+          x: 500,
+          y: 230,
+          width: 68,
+          height: 52,
+          rotation: 0,
+          properties: {
+            freq_hz: 659,
+            waveform: 'square',
+            sound_pattern: 'pulse',
+          },
+        },
+        {
+          id: 'mus_led_a',
+          type: 'led_indicator',
+          name: 'Downbeat LED (Cyan)',
+          x: 500,
+          y: 310,
+          width: 64,
+          height: 44,
+          rotation: 0,
+          properties: { color: 'cyan', vf: 2.1, resistance: 150, max_current_ma: 25 },
+        },
+        {
+          id: 'mus_led_b',
+          type: 'led_indicator',
+          name: 'Upbeat LED (Amber)',
+          x: 500,
+          y: 380,
+          width: 64,
+          height: 44,
+          rotation: 0,
+          properties: { color: 'amber', vf: 2.0, resistance: 150, max_current_ma: 25 },
+        },
+        {
+          id: 'mus_gnd',
+          type: 'ground',
+          name: 'Common GND',
+          x: 620,
+          y: 340,
+          width: 48,
+          height: 48,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'mus_guide_note',
+          type: 'sticky_note',
+          name: 'Mic & MP3 Studio Guide',
+          x: 710,
+          y: 110,
+          width: 265,
+          height: 255,
+          rotation: 0,
+          properties: {
+            title: 'Live Mic + MP3 Guide',
+            note_color: 'cyan',
+            text:
+              'Works with BOTH Live Mic and your own MP3!\n\n' +
+              '• LIVE MIC: Select "Vocal Mic Sensor" or "Main 8Ω Studio Monitor" → right Properties Panel → click "Talk to Mic → Stream to Speaker", then press Play.\n\n' +
+              '• ADD YOUR MP3 FILE: Select "Arduino Music Sequencer" or "Main 8Ω Studio Monitor" → right Properties Panel → MediaInterface → click "Upload MP3 / WAV" (or open MCU IDE Drawer → Audio & MP3 tab).',
+          },
+        },
+      ],
+      [
+        ['mus_arduino', '5V', 'mus_mic', '+'],
+        ['mus_arduino', 'GND', 'mus_mic', '-'],
+        ['mus_mic', 'OUT', 'mus_arduino', 'D2'],
+        ['mus_arduino', 'D8', 'mus_spk_main', '+'],
+        ['mus_spk_main', '-', 'mus_gnd', 'G'],
+        ['mus_arduino', 'D9', 'mus_buz_rhythm', 'A'],
+        ['mus_buz_rhythm', 'K', 'mus_gnd', 'G'],
+        ['mus_arduino', 'D12', 'mus_led_a', 'A'],
+        ['mus_led_a', 'K', 'mus_gnd', 'G'],
+        ['mus_arduino', 'D13', 'mus_led_b', 'A'],
+        ['mus_led_b', 'K', 'mus_gnd', 'G'],
+        ['mus_arduino', 'GND', 'mus_gnd', 'G'],
+      ]
+    ),
   },
   {
-    id: 'mte3205_carton_packaging_machine',
-    title: 'MTE 3205 — 6-Cylinder Carton Packaging Machine (16I/16O PLC)',
-    subtitle: '6 Double-Acting Cylinders + 6 Bistable 5/2 Valves + 12 Solenoids + 12 Reed Switches + 16I/16O PLC',
-    mode: 'pneumatic',
-    recommendedDomain: 'pneumatic',
-    data: buildMte3205PresetData(),
+    id: 'live_mic_speaker_audio_amp',
+    title: 'Live Mic + Preamp + 8Ω Speaker & MP3 Studio',
+    subtitle: 'Real Vocal Mic + 5V Reg + LM358 Preamp + Master Volume Pot + Mute SW + 8Ω Speaker & VU LEDs (Mic or MP3)',
+    mode: 'electrical',
+    recommendedDomain: 'electrical',
+    data: buildWiredCircuit(
+      'Live Mic + Preamp + 8Ω Speaker & MP3 Studio',
+      'electrical',
+      [
+        {
+          id: 'aud_9v',
+          type: 'dc_supply',
+          name: '9V Audio Supply',
+          x: 40,
+          y: 50,
+          width: 72,
+          height: 68,
+          rotation: 0,
+          properties: { running: true, voltage: 9 },
+        },
+        {
+          id: 'aud_5v',
+          type: 'reg_7805',
+          name: '5V Mic Bias Reg (7805)',
+          x: 170,
+          y: 54,
+          width: 92,
+          height: 62,
+          rotation: 0,
+          properties: { v_out: 5.0, v_drop: 1.5, max_current_a: 1.5, efficiency: 78 },
+        },
+        {
+          id: 'aud_r_pwr',
+          type: 'resistor',
+          name: 'R_PWR (220Ω)',
+          x: 320,
+          y: 62,
+          width: 84,
+          height: 44,
+          rotation: 0,
+          properties: { resistance: 220, power_rating_w: 0.5 },
+        },
+        {
+          id: 'aud_led_pwr',
+          type: 'led_indicator',
+          name: '5V Power LED (Cyan)',
+          x: 450,
+          y: 62,
+          width: 64,
+          height: 44,
+          rotation: 0,
+          properties: { color: 'cyan', vf: 2.0, resistance: 220, max_current_ma: 25 },
+        },
+        {
+          id: 'aud_vprobe',
+          type: 'voltage_probe',
+          name: 'Speaker Drive V-Probe',
+          x: 610,
+          y: 56,
+          width: 72,
+          height: 48,
+          rotation: 0,
+          properties: { label: 'V_SPK' },
+        },
+        {
+          id: 'aud_mic',
+          type: 'sound_mic_sensor',
+          name: 'Condenser Vocal Mic',
+          x: 40,
+          y: 185,
+          width: 92,
+          height: 56,
+          rotation: 0,
+          properties: {
+            tag: 'MIC1',
+            sound_db: 78,
+            sound_threshold_db: 60,
+            mic_live: false,
+            output_type: 'PNP',
+            contact_mode: 'NO',
+          },
+        },
+        {
+          id: 'aud_r_bias',
+          type: 'resistor',
+          name: 'Input Load R1 (1kΩ)',
+          x: 170,
+          y: 191,
+          width: 84,
+          height: 44,
+          rotation: 0,
+          properties: { resistance: 1000, power_rating_w: 0.5 },
+        },
+        {
+          id: 'aud_preamp',
+          type: 'opamp_lm358',
+          name: 'LM358 Audio Preamp',
+          x: 295,
+          y: 177,
+          width: 96,
+          height: 72,
+          rotation: 0,
+          properties: { mode: 'amplifier', gain: 2.2, offset_mv: 0, efficiency: 94 },
+        },
+        {
+          id: 'aud_vol_pot',
+          type: 'potentiometer',
+          name: 'Master Volume Pot',
+          x: 430,
+          y: 185,
+          width: 88,
+          height: 56,
+          rotation: 0,
+          properties: { resistance: 20, wiper_pct: 75, efficiency: 100 },
+        },
+        {
+          id: 'aud_sw_spk',
+          type: 'switch_toggle',
+          name: 'Speaker Enable SW',
+          x: 550,
+          y: 189,
+          width: 80,
+          height: 48,
+          rotation: 0,
+          properties: { actuated: true },
+        },
+        {
+          id: 'aud_spk',
+          type: 'speaker_8ohm',
+          name: '8Ω Studio Speaker (Mic / MP3)',
+          x: 665,
+          y: 178,
+          width: 82,
+          height: 70,
+          rotation: 0,
+          properties: {
+            resistance: 8,
+            rated_w: 2.0,
+            tone_hz: 440,
+            waveform: 'triangle',
+            sound_pattern: 'steady',
+          },
+        },
+        {
+          id: 'aud_r_ref',
+          type: 'resistor',
+          name: 'Ref Bias R2 (10kΩ)',
+          x: 170,
+          y: 310,
+          width: 84,
+          height: 44,
+          rotation: 0,
+          properties: { resistance: 10000, power_rating_w: 0.5 },
+        },
+        {
+          id: 'aud_r_sig',
+          type: 'resistor',
+          name: 'VU R3 (220Ω)',
+          x: 310,
+          y: 310,
+          width: 84,
+          height: 44,
+          rotation: 0,
+          properties: { resistance: 220, power_rating_w: 0.5 },
+        },
+        {
+          id: 'aud_led_sig',
+          type: 'led_indicator',
+          name: 'Signal Active LED',
+          x: 430,
+          y: 310,
+          width: 64,
+          height: 44,
+          rotation: 0,
+          properties: { color: 'green', vf: 2.0, resistance: 220, max_current_ma: 25 },
+        },
+        {
+          id: 'aud_r_peak',
+          type: 'resistor',
+          name: 'Peak R4 (220Ω)',
+          x: 530,
+          y: 310,
+          width: 84,
+          height: 44,
+          rotation: 0,
+          properties: { resistance: 220, power_rating_w: 0.5 },
+        },
+        {
+          id: 'aud_led_peak',
+          type: 'led_indicator',
+          name: 'Output Level LED',
+          x: 650,
+          y: 310,
+          width: 64,
+          height: 44,
+          rotation: 0,
+          properties: { color: 'amber', vf: 2.0, resistance: 220, max_current_ma: 25 },
+        },
+        {
+          id: 'aud_gnd',
+          type: 'ground',
+          name: 'Audio GND (0V)',
+          x: 440,
+          y: 390,
+          width: 48,
+          height: 48,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'aud_guide_note',
+          type: 'sticky_note',
+          name: 'Mic + MP3 Audio Guide',
+          x: 790,
+          y: 60,
+          width: 265,
+          height: 260,
+          rotation: 0,
+          properties: {
+            title: 'Live Mic + MP3 Audio Guide',
+            note_color: 'cyan',
+            text:
+              'This audio circuit works live with your MIC and also plays your own MP3 / WAV files!\n\n' +
+              '1. LIVE MIC: Click "Condenser Vocal Mic" (or "8Ω Studio Speaker") → in the right Properties Panel click "Talk to Mic → Stream to Speaker" → Press Play. Adjust Master Volume Pot or Mute SW!\n\n' +
+              '2. ADD MP3 FILE: Click "8Ω Studio Speaker" → in the right Properties Panel under MediaInterface click "Upload MP3 / WAV Audio" → Press Play.',
+          },
+        },
+      ],
+      [
+        ['aud_9v', '+', 'aud_5v', 'IN'],
+        ['aud_9v', '+', 'aud_preamp', 'VCC'],
+        ['aud_9v', '-', 'aud_gnd', 'G'],
+        ['aud_5v', 'GND', 'aud_gnd', 'G'],
+        ['aud_5v', 'OUT', 'aud_mic', '+'],
+        ['aud_5v', 'OUT', 'aud_r_pwr', '1'],
+        ['aud_r_pwr', '2', 'aud_led_pwr', 'A'],
+        ['aud_led_pwr', 'K', 'aud_gnd', 'G'],
+        ['aud_mic', '-', 'aud_gnd', 'G'],
+        ['aud_mic', 'OUT', 'aud_r_bias', '1'],
+        ['aud_r_bias', '2', 'aud_preamp', 'IN+'],
+        ['aud_preamp', 'IN-', 'aud_r_ref', '1'],
+        ['aud_r_ref', '2', 'aud_gnd', 'G'],
+        ['aud_preamp', 'GND', 'aud_gnd', 'G'],
+        ['aud_preamp', 'OUT', 'aud_vol_pot', '1'],
+        ['aud_vol_pot', '2', 'aud_gnd', 'G'],
+        ['aud_preamp', 'OUT', 'aud_r_sig', '1'],
+        ['aud_r_sig', '2', 'aud_led_sig', 'A'],
+        ['aud_led_sig', 'K', 'aud_gnd', 'G'],
+        ['aud_vol_pot', 'W', 'aud_sw_spk', '1'],
+        ['aud_vol_pot', 'W', 'aud_r_peak', '1'],
+        ['aud_r_peak', '2', 'aud_led_peak', 'A'],
+        ['aud_led_peak', 'K', 'aud_gnd', 'G'],
+        ['aud_sw_spk', '2', 'aud_spk', '+'],
+        ['aud_sw_spk', '2', 'aud_vprobe', 'IN'],
+        ['aud_spk', '-', 'aud_gnd', 'G'],
+      ]
+    ),
+  },
+  {
+    id: 'mcu_live_mic_speaker_bus',
+    title: 'Arduino Live Mic + Speaker Audio Bus (DSP)',
+    subtitle: 'MicrophoneInput -> Arduino C++ Audio Bus (audioRead / audioPassthrough) -> SpeakerOutput (Mic or MP3)',
+    mode: 'electrical',
+    recommendedDomain: 'electrical',
+    data: buildWiredCircuit(
+      'Arduino Live Mic + Speaker Audio Bus (DSP)',
+      'electrical',
+      [
+        {
+          id: 'bus_mic',
+          type: 'microphone_input',
+          name: 'PC MicrophoneInput',
+          x: 50,
+          y: 150,
+          width: 104,
+          height: 74,
+          rotation: 0,
+          properties: {
+            sample_rate_hz: 16000,
+            gain_db: 0,
+            bias_v: 2.5,
+            sound_db: 40,
+            mic_live: false,
+            auto_power: true,
+            bus_channel: 'MIC_IN_0',
+          },
+        },
+        {
+          id: 'bus_mcu',
+          type: 'mcu_arduino',
+          name: 'Arduino Audio DSP Bus',
+          x: 250,
+          y: 110,
+          width: 148,
+          height: 168,
+          rotation: 0,
+          properties: {
+            mode: 'firmware',
+            auto_power: true,
+            logic_voltage: 5,
+            audio_pin: 'D9',
+            audio_trigger_mode: 'auto_when_energized',
+            firmware_filename: 'arduino_audio_bus_dsp.ino',
+            uploaded_firmware: `// Arduino C++ Live Mic -> Speaker Audio Bus DSP
+int pcmSample = 0;
+int micDb = 32;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(D2, INPUT);
+  pinMode(D9, OUTPUT);
+  pinMode(D13, OUTPUT);
+}
+
+void loop() {
+  pcmSample = audioRead(A0);
+  micDb = audioLevel(D2);
+  audioPassthrough(D2, D9, 1);
+  digitalWrite(D13, micDb >= 55);
+  delay(20);
+}`,
+          },
+        },
+        {
+          id: 'bus_spk',
+          type: 'speaker_output',
+          name: 'Studio SpeakerOutput',
+          x: 490,
+          y: 120,
+          width: 100,
+          height: 78,
+          rotation: 0,
+          properties: {
+            resistance: 8,
+            rated_w: 3,
+            sample_rate_hz: 16000,
+            volume_pct: 85,
+            tone_hz: 440,
+            waveform: 'triangle',
+            sound_pattern: 'steady',
+            bus_channel: 'SPK_OUT_0',
+          },
+        },
+        {
+          id: 'bus_r_led',
+          type: 'resistor',
+          name: 'Signal R (220Ω)',
+          x: 490,
+          y: 240,
+          width: 84,
+          height: 44,
+          rotation: 0,
+          properties: { resistance: 220, power_rating_w: 0.5 },
+        },
+        {
+          id: 'bus_led',
+          type: 'led_indicator',
+          name: 'Voice Activity LED',
+          x: 610,
+          y: 240,
+          width: 64,
+          height: 44,
+          rotation: 0,
+          properties: { color: 'green', vf: 2.0, resistance: 220, max_current_ma: 25 },
+        },
+        {
+          id: 'bus_gnd',
+          type: 'ground',
+          name: 'Common GND',
+          x: 310,
+          y: 330,
+          width: 48,
+          height: 48,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'bus_note',
+          type: 'sticky_note',
+          name: 'Audio Bus Quick Start',
+          x: 695,
+          y: 90,
+          width: 270,
+          height: 255,
+          rotation: 0,
+          properties: {
+            title: 'MicrophoneInput + SpeakerOutput',
+            note_color: 'cyan',
+            text:
+              '1. REAL PC MIC: Click "PC MicrophoneInput" → right Properties Panel → click "Allow PC Mic & Start Live Audio Stream" (browser asks for mic permission), then press Play.\n\n' +
+              '2. C++ AUDIO BUS: Arduino firmware reads PCM via audioRead(A0) / audioLevel(D2) and routes to Studio SpeakerOutput via audioPassthrough(D2, D9).\n\n' +
+              '3. MP3 OPTION: Select Studio SpeakerOutput or Arduino → MediaInterface → Upload MP3 / WAV.',
+          },
+        },
+      ],
+      [
+        ['bus_mcu', '5V', 'bus_mic', 'VCC'],
+        ['bus_mic', 'GND', 'bus_gnd', 'G'],
+        ['bus_mic', 'OUT', 'bus_mcu', 'A0'],
+        ['bus_mic', 'BUS', 'bus_mcu', 'D2'],
+        ['bus_mcu', 'D9', 'bus_spk', 'IN+'],
+        ['bus_mcu', 'D9', 'bus_spk', 'BUS'],
+        ['bus_spk', 'IN-', 'bus_gnd', 'G'],
+        ['bus_mcu', 'D13', 'bus_r_led', '1'],
+        ['bus_r_led', '2', 'bus_led', 'A'],
+        ['bus_led', 'K', 'bus_gnd', 'G'],
+        ['bus_mcu', 'GND', 'bus_gnd', 'G'],
+      ]
+    ),
+  },
+  {
+    id: 'esp32_cam_oled_live_view',
+    title: 'ESP32-CAM Live Camera View on SSD1306 OLED',
+    subtitle: 'OV2640 Camera Stream -> I²C 128×64 OLED Viewfinder + GPIO4 Flash LED & Snapshot Trigger',
+    mode: 'electrical',
+    recommendedDomain: 'electrical',
+    data: buildWiredCircuit(
+      'ESP32-CAM Live Camera View on SSD1306 OLED',
+      'electrical',
+      [
+        {
+          id: 'cam_5v',
+          type: 'dc_supply',
+          name: '5V Regulated Supply',
+          x: 40,
+          y: 230,
+          width: 72,
+          height: 68,
+          rotation: 0,
+          properties: { running: true, voltage: 5 },
+        },
+        {
+          id: 'cam_sw_flash',
+          type: 'switch_toggle',
+          name: 'Flash & Snapshot Trigger (GPIO12)',
+          x: 60,
+          y: 70,
+          width: 82,
+          height: 44,
+          rotation: 0,
+          properties: { actuated: false },
+        },
+        {
+          id: 'cam_mcu',
+          type: 'esp32_cam',
+          name: 'ESP32-CAM (OV2640)',
+          x: 190,
+          y: 165,
+          width: 236,
+          height: 132,
+          rotation: 0,
+          properties: {
+            mode: 'firmware',
+            auto_power: true,
+            firmware_revision: 1,
+            firmware_filename: 'esp32_cam_oled_live.ino',
+            uploaded_firmware: `// ESP32-CAM AI-Thinker (OV2640) -> I2C SSD1306 128x64 Live Camera View
+#include <Wire.h>
+#include <Adafruit_SSD1306.h>
+Adafruit_SSD1306 display(128, 64, &Wire, -1);
+
+int frameCount = 1;
+int targetMode = 0;
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(GPIO12, INPUT);
+  pinMode(GPIO2, OUTPUT);
+  pinMode(GPIO4, OUTPUT);
+  Wire.begin();
+  display.begin(2, 60);
+  Serial.println("ESP32-CAM OV2640 + SSD1306 OLED Ready @ 240MHz");
+}
+
+void loop() {
+  int flashReq = digitalRead(GPIO12);
+  digitalWrite(GPIO4, flashReq);
+  digitalWrite(GPIO2, HIGH);
+
+  frameCount = frameCount + 1;
+  targetMode = (frameCount / 6) % 3;
+
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.println("CAM:LIVE F" + String(frameCount));
+  display.setCursor(0, 16);
+  display.println("OV2640 24FPS SVGA");
+  display.setCursor(0, 32);
+  if (flashReq == HIGH) {
+    display.println("FLASH:ON  SNAP!");
+  } else if (targetMode == 0) {
+    display.println("OBJ:CYL ROD 98%");
+  } else if (targetMode == 1) {
+    display.println("OBJ:GRIPPER 99%");
+  } else {
+    display.println("OBJ:QR LOT26 97%");
+  }
+  display.setCursor(0, 48);
+  display.println("IP:192.168.1.184");
+  display.display();
+
+  Serial.print("OV2640 Frame #");
+  Serial.print(frameCount);
+  Serial.println(flashReq == HIGH ? " [FLASH ON]" : " [STREAM OK]");
+  delay(120);
+}`,
+          },
+        },
+        {
+          id: 'cam_oled',
+          type: 'oled_ssd1306',
+          name: 'SSD1306 128×64 OLED Viewfinder (0x3C)',
+          x: 495,
+          y: 120,
+          width: 150,
+          height: 106,
+          rotation: 0,
+          properties: {
+            title: 'CAM:LIVE OV2640',
+            message: 'OV2640 24FPS SVGA',
+            camera_view: true,
+            auto_power: true,
+          },
+        },
+        {
+          id: 'cam_r_flash',
+          type: 'resistor',
+          name: 'R1 220Ω',
+          x: 495,
+          y: 265,
+          width: 68,
+          height: 36,
+          rotation: 0,
+          properties: { resistance: 220 },
+        },
+        {
+          id: 'cam_led_flash',
+          type: 'led_indicator',
+          name: 'GPIO4 Flash LED',
+          x: 600,
+          y: 256,
+          width: 56,
+          height: 52,
+          rotation: 0,
+          properties: { color: 'amber', vf: 2.0 },
+        },
+        {
+          id: 'cam_r_stat',
+          type: 'resistor',
+          name: 'R2 330Ω',
+          x: 495,
+          y: 330,
+          width: 68,
+          height: 36,
+          rotation: 0,
+          properties: { resistance: 330 },
+        },
+        {
+          id: 'cam_led_stat',
+          type: 'led_indicator',
+          name: 'Stream Active LED (GPIO2)',
+          x: 600,
+          y: 322,
+          width: 56,
+          height: 52,
+          rotation: 0,
+          properties: { color: 'emerald', vf: 2.0 },
+        },
+        {
+          id: 'cam_gnd',
+          type: 'ground',
+          name: 'GND',
+          x: 290,
+          y: 360,
+          width: 48,
+          height: 44,
+          rotation: 0,
+          properties: {},
+        },
+        {
+          id: 'cam_note',
+          type: 'sticky_note',
+          name: 'ESP32-CAM + OLED Guide',
+          x: 690,
+          y: 90,
+          width: 255,
+          height: 220,
+          rotation: 0,
+          properties: {
+            title: 'ESP32-CAM -> SSD1306 OLED',
+            note_color: 'cyan',
+            text:
+              '1. Press Play to stream live OV2640 camera frames onto the SSD1306 128×64 OLED viewfinder.\n\n' +
+              '2. Toggle "Flash & Snapshot Trigger (GPIO12)" to illuminate the GPIO4 Flash LED and brighten the OLED exposure.\n\n' +
+              '3. Open Hardware Lab to view the full OV2640 RTSP stream, live Preview thumbnail, and edit the C++ firmware.',
+          },
+        },
+      ],
+      [
+        ['cam_5v', '+', 'cam_mcu', '5V'],
+        ['cam_5v', '-', 'cam_gnd', 'G'],
+        ['cam_mcu', 'GND', 'cam_gnd', 'G'],
+        ['cam_mcu', '3V3', 'cam_oled', 'VCC'],
+        ['cam_oled', 'GND', 'cam_gnd', 'G'],
+        ['cam_mcu', 'GPIO14', 'cam_oled', 'SCL'],
+        ['cam_mcu', 'GPIO15', 'cam_oled', 'SDA'],
+        ['cam_mcu', '3V3', 'cam_sw_flash', '1'],
+        ['cam_sw_flash', '2', 'cam_mcu', 'GPIO12'],
+        ['cam_mcu', 'GPIO4', 'cam_r_flash', '1'],
+        ['cam_r_flash', '2', 'cam_led_flash', 'A'],
+        ['cam_led_flash', 'K', 'cam_gnd', 'G'],
+        ['cam_mcu', 'GPIO2', 'cam_r_stat', '1'],
+        ['cam_r_stat', '2', 'cam_led_stat', 'A'],
+        ['cam_led_stat', 'K', 'cam_gnd', 'G'],
+      ]
+    ),
   },
 ];
 

@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { CircuitComponent, PortSide } from '../../types/circuit';
 import { getMcuBoardSpec } from '../../engine/mcuEngine';
 import { MCU_TYPES, SYMBOL_MAP, THREE_POS_VALVE_TYPES } from '../../symbols/catalog';
+import {
+  EXPANDED_HYDRAULIC_IDS,
+  EXPANDED_PNEUMATIC_IDS,
+  EXPANDED_SMD_IDS,
+} from '../../symbols/expandedCatalog';
 
 export type PortFittingKind =
   | 'hydraulic_hex'
@@ -541,9 +546,10 @@ export function computeDinModuleGeometryParams(comp: CircuitComponent): DinModul
     };
   }
   if (isCompactPlc) {
+    const is16 = comp.type === 'plc_16i16o';
     return {
-      railW: 2.38,
-      housingW: 2.22,
+      railW: is16 ? 3.55 : 2.38,
+      housingW: is16 ? 3.38 : 2.22,
       housingH: 0.66,
       housingD: 0.78,
       topY: 0.74,
@@ -1170,6 +1176,50 @@ function buildDinModulePorts(comp: CircuitComponent): ComponentPortMap3D {
   });
 }
 
+function buildSmdIcPorts(comp: CircuitComponent): ComponentPortMap3D {
+  const def = SYMBOL_MAP[comp.type];
+  const catalogPorts = def?.ports ?? [];
+  const dims = computeDinModuleGeometryParams(comp);
+  const pinsPerSide = Math.max(4, Math.ceil(catalogPorts.length / 2));
+  // Guarantee generous axial span along Z so 8..16 pins never overlap (spacing >= 0.085m)
+  const spanZ = Math.max(dims.housingD * 0.42, (pinsPerSide - 1) * 0.055);
+  const spanX = Math.max(dims.housingW * 0.36, 0.34);
+  const topY = 0.08 + 0.16;
+
+  const list: InternalPortSpec3D[] = [];
+  for (const pd of catalogPorts) {
+    const frac = pd.offset ?? 0.5;
+    const span = (frac - 0.5) * 2;
+    const tx = pd.side === 'left' ? -spanX : pd.side === 'right' ? spanX : span * spanX;
+    const tz = pd.side === 'left' || pd.side === 'right' ? span * spanZ : pd.side === 'top' ? -spanZ : spanZ;
+
+    const upper = pd.label.toUpperCase();
+    const fittingKind: PortFittingKind =
+      upper === 'VCC' || upper === 'VDD' || upper === 'VIN' || upper === 'VOUT' || upper === 'VREF' || upper === 'VAUX'
+        ? 'terminal_pos'
+        : upper.includes('GND')
+          ? 'terminal_neg'
+          : 'terminal_signal';
+
+    list.push(
+      makePortSpec(
+        pd.label,
+        pd.side,
+        new THREE.Vector3(tx, topY, tz),
+        new THREE.Vector3(0, 1, 0),
+        0.075,
+        0.024,
+        fittingKind
+      )
+    );
+  }
+
+  return finalizePortMap(comp.type, list, {
+    pos: new THREE.Vector3(0, topY + 0.075, 0),
+    dir: new THREE.Vector3(0, 1, 0),
+  });
+}
+
 function buildEmptyAnnotationPorts(comp: CircuitComponent): ComponentPortMap3D {
   return finalizePortMap(comp.type, [], {
     pos: new THREE.Vector3(0, 0.25, 0),
@@ -1424,6 +1474,9 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   thermistor_ntc: buildDinModulePorts,
   photoresistor_ldr: buildDinModulePorts,
   speaker_8ohm: buildDinModulePorts,
+  microphone_input: buildDinModulePorts,
+  speaker_output: buildDinModulePorts,
+  lighting_controller: buildDinModulePorts,
 
   // ---- EXPANDED DIGITAL LOGIC ICs (8) ----
   d_flipflop: buildDinModulePorts,
@@ -1488,6 +1541,25 @@ export const COMPONENT_PORT_MAP_BUILDERS: Record<string, PortMapBuilderFn> = {
   // ---- ANNOTATIONS ----
   sticky_note: buildEmptyAnnotationPorts,
   text_label: buildEmptyAnnotationPorts,
+
+  // ---- MODERN 8-16 PIN SMD ICs (143) ----
+  ...Object.fromEntries(EXPANDED_SMD_IDS.map((id) => [id, buildSmdIcPorts])),
+
+  // ---- EXPANDED INDUSTRIAL HYDRAULIC COMPONENTS (70) ----
+  ...Object.fromEntries(
+    EXPANDED_HYDRAULIC_IDS.map((id) => [
+      id,
+      (c: CircuitComponent) => buildInlineManifoldPorts(c, { isPneumatic: false }),
+    ])
+  ),
+
+  // ---- EXPANDED INDUSTRIAL PNEUMATIC COMPONENTS (70) ----
+  ...Object.fromEntries(
+    EXPANDED_PNEUMATIC_IDS.map((id) => [
+      id,
+      (c: CircuitComponent) => buildInlineManifoldPorts(c, { isPneumatic: true }),
+    ])
+  ),
 };
 
 /**

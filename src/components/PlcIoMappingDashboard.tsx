@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Cable,
   Crosshair,
+  Hammer,
   Link2,
   Link2Off,
   RefreshCw,
@@ -19,6 +20,7 @@ import {
   PLC_MARKER_CHANNELS,
   PhysicalIoDevice,
   PhysicalIoDirection,
+  PhysicalIoDomain,
   ProgramAddressRef,
   buildAutoAssignIoPatches,
   buildSyncTagsToSymbolTable,
@@ -41,10 +43,30 @@ export interface PlcIoMappingDashboardProps {
     patch: Record<string, number | string | boolean>
   ) => void;
   onSelectCircuitComponent?: (compId: string) => void;
+  onOpenBuildModal?: () => void;
   onJumpToLadderNode: (nodeId: string) => void;
 }
 
 type MappingFilter = 'all' | 'di' | 'do' | 'memory';
+type DomainFilter = 'all' | PhysicalIoDomain;
+
+const DOMAIN_BADGE_MAP: Record<PhysicalIoDomain, { short: string; label: string; cls: string }> = {
+  hydraulic: {
+    short: 'HYD',
+    label: 'Hydraulic',
+    cls: 'bg-amber-500/12 text-[var(--fs-warn-text)] border-amber-500/35',
+  },
+  pneumatic: {
+    short: 'PNEU',
+    label: 'Pneumatic',
+    cls: 'bg-sky-500/12 text-sky-600 dark:text-sky-300 border-sky-500/35',
+  },
+  electrical: {
+    short: 'ELEC',
+    label: 'Electrical',
+    cls: 'bg-emerald-500/12 text-[var(--fs-ok-text)] border-emerald-500/35',
+  },
+};
 
 interface WireSegment {
   key: string;
@@ -61,10 +83,6 @@ interface WireSegment {
   dimmed: boolean;
 }
 
-/**
- * Generates an orthogonal-rounded industrial PLC harness path between left lug (x1, y1)
- * and right lug (x2, y2) routed through lane X-coordinate `busX`.
- */
 function buildHarnessPath(x1: number, y1: number, x2: number, y2: number, busX: number): string {
   const dy = y2 - y1;
   if (Math.abs(dy) < 2) {
@@ -92,12 +110,19 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
   onSetForce,
   onUpdateComponentProperties,
   onSelectCircuitComponent,
+  onOpenBuildModal,
   onJumpToLadderNode,
 }) => {
   const [filter, setFilter] = useState<MappingFilter>('all');
+  const [domainFilter, setDomainFilter] = useState<DomainFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [linkingDeviceKey, setLinkingDeviceKey] = useState<string | null>(null);
   const [draggingDeviceKey, setDraggingDeviceKey] = useState<string | null>(null);
+  const [draggingLadderVar, setDraggingLadderVar] = useState<{
+    address: string;
+    direction: PhysicalIoDirection;
+  } | null>(null);
+  const [dropHoverDeviceKey, setDropHoverDeviceKey] = useState<string | null>(null);
   const [dropHoverAddr, setDropHoverAddr] = useState<string | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const [hoveredAddr, setHoveredAddr] = useState<string | null>(null);
@@ -145,30 +170,36 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
     return devices.filter(
       (d) =>
         d.direction === 'DI' &&
+        (domainFilter === 'all' || d.domain === domainFilter) &&
         matchesQuery([
           d.compName,
           d.category,
+          d.portName,
+          d.domain,
           d.deviceTag,
           d.effectiveAddress,
           d.effectiveAddress ? program.symbolTable?.[d.effectiveAddress] : '',
         ])
     );
-  }, [devices, filter, matchesQuery, program.symbolTable]);
+  }, [devices, filter, domainFilter, matchesQuery, program.symbolTable]);
 
   const visibleDoDevices = useMemo(() => {
     if (filter === 'di' || filter === 'memory') return [];
     return devices.filter(
       (d) =>
         d.direction === 'DO' &&
+        (domainFilter === 'all' || d.domain === domainFilter) &&
         matchesQuery([
           d.compName,
           d.category,
+          d.portName,
+          d.domain,
           d.deviceTag,
           d.effectiveAddress,
           d.effectiveAddress ? program.symbolTable?.[d.effectiveAddress] : '',
         ])
     );
-  }, [devices, filter, matchesQuery, program.symbolTable]);
+  }, [devices, filter, domainFilter, matchesQuery, program.symbolTable]);
 
   const visibleDiChannels = useMemo(() => {
     if (filter === 'do' || filter === 'memory') return [];
@@ -288,11 +319,11 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
   const canEditHardware = Boolean(onUpdateComponentProperties);
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#14171D] overflow-hidden select-none">
+    <div className="flex-1 flex flex-col min-h-0 bg-[var(--fs-bg)] text-[var(--fs-text-1)] overflow-hidden select-none">
       {/* Compact Single-Row Filter & Batch Actions Bar */}
-      <div className="px-4 py-2 bg-[#181C23] border-b border-[#2B313C] flex flex-wrap items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="flex items-center p-0.5 bg-[#111419] border border-[#2B313C] rounded text-xs shrink-0">
+      <div className="px-4 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className="flex items-center p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-xs shrink-0">
             {(
               [
                 ['all', 'All I/O'],
@@ -305,10 +336,35 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setFilter(id)}
-                className={`px-2 py-1 rounded text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   filter === id
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--fs-accent)] text-white'
+                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center p-0.5 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-xs shrink-0">
+            {(
+              [
+                ['all', 'All Domains'],
+                ['hydraulic', 'Hydraulic'],
+                ['pneumatic', 'Pneumatic'],
+                ['electrical', 'Electrical'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={domainFilter === id}
+                onClick={() => setDomainFilter(id)}
+                className={`px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  domainFilter === id
+                    ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
+                    : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                 }`}
               >
                 {label}
@@ -317,31 +373,31 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
           </div>
 
           <div className="relative shrink-0">
-            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-[var(--fs-text-4)] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               aria-label="Filter I/O devices and PLC tags"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter tag, pin, part..."
-              className="pl-7 pr-6 py-1 w-40 bg-[#111419] border border-[#2E3542] rounded text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500"
+              className="pl-7 pr-6 py-1 w-44 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded text-xs text-[var(--fs-text-1)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
             />
             {searchQuery && (
               <button
                 type="button"
                 aria-label="Clear I/O filter"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--fs-text-4)] hover:text-[var(--fs-text-1)] cursor-pointer"
               >
                 <X className="w-3 h-3" />
               </button>
             )}
           </div>
 
-          <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
+          <span className="text-[11px] font-mono tabular-nums text-[var(--fs-text-3)] whitespace-nowrap">
             {effectiveMappedCount}/{devices.length} linked
             {conflictCount > 0 && (
-              <span className="text-rose-400 font-semibold">
+              <span className="text-[var(--fs-err-text)] font-semibold">
                 {' · '}
                 {conflictCount} {conflictCount === 1 ? 'conflict' : 'conflicts'}
               </span>
@@ -355,9 +411,9 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
             disabled={!canEditHardware || unmappedCount === 0}
             onClick={handleAutoMap}
             title="Assign unassigned schematic inputs and outputs to free I0.x / Q0.x channels"
-            className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-emerald-200 bg-emerald-600/15 hover:bg-emerald-600/25 disabled:opacity-40 disabled:cursor-not-allowed border border-emerald-500/40 rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span>Auto-Map</span>
           </button>
           <button
@@ -365,9 +421,9 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
             disabled={effectiveMappedCount === 0}
             onClick={handleSyncTagsToLadder}
             title="Copy physical device tags (e.g. B1, Y1) into PLC Ladder symbol aliases"
-            className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-sky-200 bg-sky-600/15 hover:bg-sky-600/25 disabled:opacity-40 disabled:cursor-not-allowed border border-sky-500/40 rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[var(--fs-accent-text)] bg-[var(--fs-accent-soft)] hover:bg-[var(--fs-elevated)] disabled:opacity-40 disabled:cursor-not-allowed border border-[var(--fs-accent-border)] rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <RefreshCw className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
             <span>Sync Tags</span>
           </button>
           <button
@@ -375,25 +431,36 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
             disabled={!canEditHardware || mappedExplicitCount === 0}
             onClick={handleClearExplicitMaps}
             title="Clear all explicit plc_input / plc_output assignments"
-            className="flex items-center gap-1 px-2 py-1 text-xs text-slate-300 bg-[#232933] hover:bg-[#2F3746] disabled:opacity-40 disabled:cursor-not-allowed border border-[#313948] rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            className="flex items-center gap-1 px-2.5 py-1 text-xs text-[var(--fs-text-2)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] disabled:opacity-40 disabled:cursor-not-allowed border border-[var(--fs-border)] rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <Link2Off className="w-3.5 h-3.5 shrink-0" />
             <span>Clear</span>
           </button>
+          {onOpenBuildModal && devices.length === 0 && (
+            <button
+              type="button"
+              onClick={onOpenBuildModal}
+              title="Build 2D pneumatic/hydraulic switches, sensors, valves & cylinders for this PLC"
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 rounded whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <Hammer className="w-3.5 h-3.5 shrink-0" />
+              <span>Build Components</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Interactive Link-Mode Banner */}
-      {linkingDevice && (
-        <div className="px-4 py-1.5 bg-sky-600/15 border-b border-sky-500/40 flex items-center justify-between text-xs shrink-0">
-          <div className="flex items-center gap-2 text-sky-200">
-            <Cable className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+      {/* Interactive Link-Mode Banner or Quick Guidance */}
+      {linkingDevice ? (
+        <div className="px-4 py-2 bg-[var(--fs-accent-soft)] border-b border-[var(--fs-accent-border)] flex items-center justify-between text-xs shrink-0">
+          <div className="flex items-center gap-2 text-[var(--fs-text-1)]">
+            <Cable className="w-3.5 h-3.5 text-[var(--fs-accent-text)] shrink-0" />
             <span>
-              Binding <strong className="font-semibold text-white">{linkingDevice.compName}</strong>
+              Binding <strong className="font-semibold">{linkingDevice.compName}</strong>
               {' ('}
               <span className="font-mono">{linkingDevice.deviceTag || linkingDevice.category}</span>
               {') — Click any '}
-              <span className="font-mono font-semibold text-white">
+              <span className="font-mono font-semibold text-[var(--fs-accent-text)]">
                 {linkingDevice.direction === 'DI' ? 'I0.0–I0.7' : 'Q0.0–Q0.7'}
               </span>
               {' terminal on the right, or press Esc to cancel.'}
@@ -402,11 +469,17 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
           <button
             type="button"
             onClick={() => setLinkingDeviceKey(null)}
-            className="px-2 py-0.5 rounded bg-[#232933] hover:bg-[#2F3746] text-slate-200 text-[11px] cursor-pointer"
+            className="px-2.5 py-0.5 rounded bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] border border-[var(--fs-border)] text-[var(--fs-text-1)] text-[11px] cursor-pointer"
           >
             Cancel
           </button>
         </div>
+      ) : (
+        filter !== 'memory' && (
+          <div className="px-4 py-1.5 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] text-[11.5px] text-[var(--fs-text-3)] shrink-0">
+            Bind virtual Ladder variables (<span className="font-mono text-[var(--fs-text-1)]">I0.x / Q0.x</span>) to Hydraulic, Pneumatic, or Electrical component ports via bidirectional drag-and-drop, dropdowns, or <strong className="text-[var(--fs-text-1)] font-medium">Auto-Map</strong>.
+          </div>
+        )
       )}
 
       {/* Main Content */}
@@ -424,12 +497,11 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
           onJumpToLadderNode={onJumpToLadderNode}
         />
       ) : (
-        <div className="flex-1 overflow-y-auto p-4 space-y-5">
-          {/* Section 1: Digital Inputs Patchbay (Sensors & Switches -> I0.0 - I0.7) */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-6">
           {(filter === 'all' || filter === 'di') && (
             <IoPatchBaySection
               direction="DI"
-              title="Digital Input Bus · Field Sensors & Switches"
+              title="Digital Inputs · Field Sensors & Switches"
               rackTitle="DI0 · 8×24V DC Sink"
               rackChannels={visibleDiChannels}
               devices={visibleDiDevices}
@@ -444,6 +516,8 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
               linkingDevice={linkingDevice}
               draggingDevice={draggingDevice}
               draggingDeviceKey={draggingDeviceKey}
+              draggingLadderVar={draggingLadderVar}
+              dropHoverDeviceKey={dropHoverDeviceKey}
               dropHoverAddr={dropHoverAddr}
               hoveredKey={hoveredKey}
               hoveredAddr={hoveredAddr}
@@ -455,11 +529,21 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
                 setDraggingDeviceKey(null);
                 setDropHoverAddr(null);
               }}
+              onDragStartLadderVar={(address, dir) =>
+                setDraggingLadderVar({ address, direction: dir })
+              }
+              onDragEndLadderVar={() => {
+                setDraggingLadderVar(null);
+                setDropHoverDeviceKey(null);
+              }}
+              onSetDropHoverDeviceKey={setDropHoverDeviceKey}
               onSetDropHoverAddr={setDropHoverAddr}
               onAssignDevice={(dev, addr) => {
                 assignDeviceToAddress(dev, addr);
                 setLinkingDeviceKey(null);
                 setDraggingDeviceKey(null);
+                setDraggingLadderVar(null);
+                setDropHoverDeviceKey(null);
                 setDropHoverAddr(null);
               }}
               onUpdateTagProp={(compId, prop, val) =>
@@ -468,15 +552,15 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
               onUpdateSymbolTag={updateSymbolTag}
               onSetForce={onSetForce}
               onSelectCircuitComponent={onSelectCircuitComponent}
+              onOpenBuildModal={onOpenBuildModal}
               onJumpToLadderNode={onJumpToLadderNode}
             />
           )}
 
-          {/* Section 2: Digital Outputs Patchbay (Valves, Coils & Drives <- Q0.0 - Q0.7) */}
           {(filter === 'all' || filter === 'do') && (
             <IoPatchBaySection
               direction="DO"
-              title="Digital Output Bus · Valves, Solenoids & Drives"
+              title="Digital Outputs · Valves, Solenoids & Drives"
               rackTitle="DO0 · 8×24V DC Source"
               rackChannels={visibleDoChannels}
               devices={visibleDoDevices}
@@ -491,6 +575,8 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
               linkingDevice={linkingDevice}
               draggingDevice={draggingDevice}
               draggingDeviceKey={draggingDeviceKey}
+              draggingLadderVar={draggingLadderVar}
+              dropHoverDeviceKey={dropHoverDeviceKey}
               dropHoverAddr={dropHoverAddr}
               hoveredKey={hoveredKey}
               hoveredAddr={hoveredAddr}
@@ -502,11 +588,21 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
                 setDraggingDeviceKey(null);
                 setDropHoverAddr(null);
               }}
+              onDragStartLadderVar={(address, dir) =>
+                setDraggingLadderVar({ address, direction: dir })
+              }
+              onDragEndLadderVar={() => {
+                setDraggingLadderVar(null);
+                setDropHoverDeviceKey(null);
+              }}
+              onSetDropHoverDeviceKey={setDropHoverDeviceKey}
               onSetDropHoverAddr={setDropHoverAddr}
               onAssignDevice={(dev, addr) => {
                 assignDeviceToAddress(dev, addr);
                 setLinkingDeviceKey(null);
                 setDraggingDeviceKey(null);
+                setDraggingLadderVar(null);
+                setDropHoverDeviceKey(null);
                 setDropHoverAddr(null);
               }}
               onUpdateTagProp={(compId, prop, val) =>
@@ -515,6 +611,7 @@ export const PlcIoMappingDashboard: React.FC<PlcIoMappingDashboardProps> = ({
               onUpdateSymbolTag={updateSymbolTag}
               onSetForce={onSetForce}
               onSelectCircuitComponent={onSelectCircuitComponent}
+              onOpenBuildModal={onOpenBuildModal}
               onJumpToLadderNode={onJumpToLadderNode}
             />
           )}
@@ -541,6 +638,8 @@ interface IoPatchBaySectionProps {
   linkingDevice: PhysicalIoDevice | null;
   draggingDevice: PhysicalIoDevice | null;
   draggingDeviceKey: string | null;
+  draggingLadderVar: { address: string; direction: PhysicalIoDirection } | null;
+  dropHoverDeviceKey: string | null;
   dropHoverAddr: string | null;
   hoveredKey: string | null;
   hoveredAddr: string | null;
@@ -549,12 +648,16 @@ interface IoPatchBaySectionProps {
   onToggleLink: (key: string) => void;
   onDragStartDevice: (key: string) => void;
   onDragEndDevice: () => void;
+  onDragStartLadderVar: (address: string, direction: PhysicalIoDirection) => void;
+  onDragEndLadderVar: () => void;
+  onSetDropHoverDeviceKey: (key: string | null) => void;
   onSetDropHoverAddr: (addr: string | null) => void;
   onAssignDevice: (dev: PhysicalIoDevice, addr: string) => void;
   onUpdateTagProp: (compId: string, prop: string, val: string) => void;
   onUpdateSymbolTag: (addr: string, val: string) => void;
   onSetForce: (addr: string, mode: ForceValue) => void;
   onSelectCircuitComponent?: (compId: string) => void;
+  onOpenBuildModal?: () => void;
   onJumpToLadderNode: (nodeId: string) => void;
 }
 
@@ -575,6 +678,8 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
   linkingDevice,
   draggingDevice,
   draggingDeviceKey,
+  draggingLadderVar,
+  dropHoverDeviceKey,
   dropHoverAddr,
   hoveredKey,
   hoveredAddr,
@@ -583,12 +688,16 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
   onToggleLink,
   onDragStartDevice,
   onDragEndDevice,
+  onDragStartLadderVar,
+  onDragEndLadderVar,
+  onSetDropHoverDeviceKey,
   onSetDropHoverAddr,
   onAssignDevice,
   onUpdateTagProp,
   onUpdateSymbolTag,
   onSetForce,
   onSelectCircuitComponent,
+  onOpenBuildModal,
   onJumpToLadderNode,
 }) => {
   const bayRef = useRef<HTMLDivElement | null>(null);
@@ -631,7 +740,6 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
       });
     }
 
-    // Sort top-to-bottom so vertical bus tracks stagger cleanly without overlapping
     raw.sort((a, b) => a.y1 - b.y1);
     const total = raw.length;
 
@@ -683,7 +791,7 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
   }, [recomputeWires]);
 
   const pool = direction === 'DI' ? PLC_DI_CHANNELS : PLC_DO_CHANNELS;
-  const accentText = direction === 'DI' ? 'text-emerald-300' : 'text-amber-300';
+  const accentText = direction === 'DI' ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-warn-text)]';
 
   return (
     <section className="space-y-2">
@@ -691,21 +799,21 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
       <div className="flex items-center justify-between px-0.5">
         <div className="flex items-center gap-2">
           <h2 className={`text-xs font-semibold tracking-wide ${accentText}`}>{title}</h2>
-          <span className="text-[11px] font-mono tabular-nums text-slate-500">
+          <span className="text-[11px] font-mono tabular-nums text-[var(--fs-text-4)]">
             {devices.length} {devices.length === 1 ? 'device' : 'devices'}
           </span>
         </div>
-        <span className="text-[11px] font-mono text-slate-500">
+        <span className="text-[11px] font-mono text-[var(--fs-text-4)]">
           {direction === 'DI' ? 'Sensor / Switch → PLC DI' : 'PLC DO → Actuator / Valve'}
         </span>
       </div>
 
-      {/* Scoped 3-Column Patchbay Grid with Flush Outer Edge Port Lugs */}
+      {/* Scoped 3-Column Patchbay Grid */}
       <div
         ref={bayRef}
-        className="relative grid grid-cols-[minmax(240px,1fr)_84px_minmax(385px,1.45fr)] gap-0 items-start"
+        className="relative grid grid-cols-[minmax(240px,1fr)_80px_minmax(385px,1.45fr)] gap-0 items-start"
       >
-        {/* SVG Patch Bus Harness Layer (rendered above card backgrounds, behind edge lugs) */}
+        {/* SVG Patch Bus Harness Layer */}
         <svg
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 w-full h-full overflow-visible z-20"
@@ -713,28 +821,27 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
           {wireSegments.map((seg) => {
             const path = buildHarnessPath(seg.x1, seg.y1, seg.x2, seg.y2, seg.busX);
             const stroke = seg.conflict
-              ? '#f43f5e'
+              ? '#e11d48'
               : seg.active
                 ? seg.direction === 'DI'
-                  ? '#10b981'
-                  : '#f59e0b'
+                  ? '#16a34a'
+                  : '#d97706'
                 : seg.highlighted
-                  ? '#38bdf8'
-                  : '#64748b';
+                  ? 'var(--fs-accent)'
+                  : 'var(--fs-border-strong)';
 
             return (
               <g
                 key={seg.key}
                 style={{
-                  opacity: seg.dimmed ? 0.18 : seg.highlighted || seg.active ? 1 : 0.85,
+                  opacity: seg.dimmed ? 0.2 : seg.highlighted || seg.active ? 1 : 0.85,
                   transition: 'opacity 140ms ease',
                 }}
               >
-                {/* Dark cable halo so overlapping traces remain readable */}
                 <path
                   d={path}
                   fill="none"
-                  stroke="#0E1116"
+                  stroke="var(--fs-bg)"
                   strokeWidth={5.5}
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -756,28 +863,44 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
         {/* Left Column: Physical Schematic Devices */}
         <div className="space-y-2 z-10">
           {devices.length === 0 ? (
-            <div className="rounded-md bg-[#181C23] border border-[#2B313C] px-4 py-6 text-center space-y-1">
-              <div className="text-xs font-medium text-slate-300">
-                No physical {direction === 'DI' ? 'input' : 'output'} devices in view
+            <div className="rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] px-4 py-6 text-center space-y-2">
+              <div className="text-xs font-medium text-[var(--fs-text-2)]">
+                No physical {direction === 'DI' ? 'input' : 'output'} devices in circuit
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-[var(--fs-text-4)]">
                 {direction === 'DI'
                   ? 'Place sensors, limit switches, or pushbuttons in 2D to wire them to I0.0–I0.7.'
                   : 'Place directional valves, solenoids, lamps, or pumps in 2D to wire them to Q0.0–Q0.7.'}
               </p>
+              {onOpenBuildModal && (
+                <button
+                  type="button"
+                  onClick={onOpenBuildModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded text-[11px] font-semibold bg-[var(--fs-accent)] hover:bg-[var(--fs-accent-hover)] text-white cursor-pointer transition-colors"
+                >
+                  <Hammer className="w-3 h-3" />
+                  <span>Build 2D PLC &amp; Components</span>
+                </button>
+              )}
             </div>
           ) : (
             devices.map((dev) => {
               const isLinking = linkingDevice?.key === dev.key;
               const isConflict = Boolean(dev.effectiveAddress && conflicts[dev.effectiveAddress]);
+              const isVarDropTarget =
+                Boolean(draggingLadderVar && draggingLadderVar.direction === dev.direction);
+              const isVarDropHovered = dropHoverDeviceKey === dev.key && isVarDropTarget;
               const isHighlighted =
                 isLinking ||
+                isVarDropHovered ||
                 hoveredKey === dev.key ||
                 (Boolean(dev.effectiveAddress) && hoveredAddr === dev.effectiveAddress);
+              const domainBadge = DOMAIN_BADGE_MAP[dev.domain];
 
               return (
                 <div
                   key={dev.key}
+                  data-io-device-card={dev.key}
                   draggable={canEditHardware}
                   onDragStart={(e) => {
                     onDragStartDevice(dev.key);
@@ -785,43 +908,87 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                     e.dataTransfer.effectAllowed = 'link';
                   }}
                   onDragEnd={onDragEndDevice}
+                  onDragOver={(e) => {
+                    if (
+                      canEditHardware &&
+                      ((draggingLadderVar && draggingLadderVar.direction === dev.direction) ||
+                        e.dataTransfer.types.includes('application/x-plc-io-var'))
+                    ) {
+                      e.preventDefault();
+                      onSetDropHoverDeviceKey(dev.key);
+                    }
+                  }}
+                  onDragLeave={(e) => {
+                    if (
+                      !e.currentTarget.contains(e.relatedTarget as Node | null) &&
+                      dropHoverDeviceKey === dev.key
+                    ) {
+                      onSetDropHoverDeviceKey(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    const droppedVar =
+                      e.dataTransfer.getData('application/x-plc-io-var') ||
+                      draggingLadderVar?.address;
+                    if (droppedVar) {
+                      e.preventDefault();
+                      onSetDropHoverDeviceKey(null);
+                      const isInputVar = droppedVar.startsWith('I');
+                      const matchesDir =
+                        (isInputVar && dev.direction === 'DI') ||
+                        (!isInputVar && dev.direction === 'DO');
+                      if (matchesDir && canEditHardware) {
+                        onAssignDevice(dev, droppedVar);
+                      }
+                    }
+                  }}
                   onMouseEnter={() => onHoverDevice(dev.key)}
                   onMouseLeave={() => onHoverDevice(null)}
-                  className={`relative rounded-md bg-[#1A1E26] border px-3 py-2 transition-colors overflow-visible ${
-                    isLinking
-                      ? 'border-sky-400 bg-sky-500/10'
-                      : isConflict
-                        ? 'border-rose-500/70'
-                        : isHighlighted
-                          ? 'border-slate-500 bg-[#1F242E]'
-                          : 'border-[#2B313C]'
+                  className={`relative rounded-md bg-[var(--fs-surface)] border px-3 py-2 transition-colors overflow-visible ${
+                    isVarDropHovered
+                      ? 'border-[var(--fs-accent)] ring-2 ring-[var(--fs-accent-soft)] bg-[var(--fs-accent-soft)]'
+                      : isLinking
+                        ? 'border-[var(--fs-accent)] bg-[var(--fs-accent-soft)]'
+                        : isConflict
+                          ? 'border-rose-500/70'
+                          : isHighlighted
+                            ? 'border-[var(--fs-border-strong)] bg-[var(--fs-surface-alt)]'
+                            : 'border-[var(--fs-border)]'
                   }`}
                 >
-                  {/* Row 1: Device Title + Live State + Locate/Bind */}
+                  {/* Row 1: Device Title + Domain/Port + Live State + Locate/Bind */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span
+                          className={`text-[9.5px] font-mono font-semibold px-1 py-0 rounded border shrink-0 ${domainBadge.cls}`}
+                          title={`${domainBadge.label} component port`}
+                        >
+                          {domainBadge.short}
+                        </span>
+                        <span
                           className={`text-[10px] font-mono font-semibold shrink-0 ${
-                            direction === 'DI' ? 'text-emerald-400' : 'text-amber-400'
+                            direction === 'DI'
+                              ? 'text-[var(--fs-ok-text)]'
+                              : 'text-[var(--fs-warn-text)]'
                           }`}
                         >
                           {dev.direction}
                         </span>
-                        <span className="text-xs font-semibold text-slate-100 truncate">
+                        <span className="text-xs font-semibold text-[var(--fs-text-1)] truncate">
                           {dev.compName}
                         </span>
                       </div>
-                      <div className="text-[10.5px] text-slate-400 mt-0.5 flex items-center gap-1.5 truncate">
-                        <span className="truncate">{dev.category}</span>
+                      <div className="text-[10.5px] text-[var(--fs-text-3)] mt-0.5 flex items-center gap-1.5 truncate">
+                        <span className="truncate font-medium text-[var(--fs-text-2)]">{dev.portName}</span>
                         <span aria-hidden="true">·</span>
                         <span
                           className={`font-mono tabular-nums shrink-0 ${
                             dev.isLiveActive
                               ? direction === 'DI'
-                                ? 'text-emerald-400'
-                                : 'text-amber-400'
-                              : 'text-slate-500'
+                                ? 'text-[var(--fs-ok-text)] font-medium'
+                                : 'text-[var(--fs-warn-text)] font-medium'
+                              : 'text-[var(--fs-text-4)]'
                           }`}
                         >
                           {dev.liveDetail}
@@ -835,7 +1002,7 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                           type="button"
                           onClick={() => onSelectCircuitComponent(dev.compId)}
                           title="Locate component in 2D schematic"
-                          className="p-1 rounded bg-[#232933] hover:bg-[#2F3746] text-slate-400 hover:text-white cursor-pointer"
+                          className="p-1 rounded bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-[var(--fs-border)] cursor-pointer"
                         >
                           <Crosshair className="w-3.5 h-3.5" />
                         </button>
@@ -847,8 +1014,8 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                         title="Click to bind to a PLC terminal"
                         className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                           isLinking
-                            ? 'bg-sky-600 text-white'
-                            : 'bg-[#232933] hover:bg-[#2F3746] text-slate-200 border border-[#313948]'
+                            ? 'bg-[var(--fs-accent)] text-white'
+                            : 'bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] text-[var(--fs-text-1)] border border-[var(--fs-border)]'
                         }`}
                       >
                         <Link2 className="w-3 h-3 shrink-0" />
@@ -857,10 +1024,12 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                     </div>
                   </div>
 
-                  {/* Row 2: Device Tag + Pin Assignment Dropdown */}
-                  <div className="mt-2 pt-1.5 border-t border-[#252B36] flex items-center gap-2 pr-1">
+                  {/* Row 2: Device Tag + Ladder Variable Dropdown */}
+                  <div className="mt-2 pt-1.5 border-t border-[var(--fs-border)] flex items-center gap-2 pr-1">
                     <label className="flex items-center gap-1.5 flex-1 min-w-0">
-                      <span className="text-[10px] font-mono text-slate-500 shrink-0">Tag</span>
+                      <span className="text-[10px] font-mono text-[var(--fs-text-4)] shrink-0">
+                        Tag
+                      </span>
                       <input
                         type="text"
                         aria-label={`${dev.compName} ${dev.slot} tag`}
@@ -868,7 +1037,7 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                         value={dev.deviceTag}
                         placeholder="Tag"
                         onChange={(e) => onUpdateTagProp(dev.compId, dev.tagProperty, e.target.value)}
-                        className="w-full min-w-0 bg-[#111419] border border-[#2C3340] rounded px-1.5 py-0.5 font-mono text-[11px] uppercase text-slate-100 focus:outline-none focus:border-sky-500"
+                        className="w-full min-w-0 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-1.5 py-0.5 font-mono text-[11px] uppercase text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
                       />
                     </label>
 
@@ -877,16 +1046,22 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                       disabled={!canEditHardware}
                       value={dev.explicitAddress}
                       onChange={(e) => onAssignDevice(dev, e.target.value)}
-                      className="bg-[#111419] border border-[#2C3340] rounded px-1.5 py-0.5 font-mono text-[11px] text-slate-100 focus:outline-none focus:border-sky-500 cursor-pointer shrink-0"
+                      className="max-w-[165px] bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-1.5 py-0.5 font-mono text-[11px] text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer shrink-0"
                     >
                       <option value="">
                         {dev.autoDefaultAddress ? `Auto (${dev.autoDefaultAddress})` : 'Unassigned'}
                       </option>
-                      {pool.map((pin) => (
-                        <option key={pin} value={pin}>
-                          {pin}
-                        </option>
-                      ))}
+                      {pool.map((pin) => {
+                        const sym = program.symbolTable?.[pin];
+                        const refs = addressUsage[pin];
+                        return (
+                          <option key={pin} value={pin}>
+                            {pin}
+                            {sym ? ` · ${sym}` : ''}
+                            {refs && refs.length > 0 ? ` (NW${refs[0].rungIndex + 1})` : ''}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
 
@@ -907,10 +1082,10 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                           ? 'bg-rose-500 border-rose-200'
                           : dev.isLiveActive
                             ? direction === 'DI'
-                              ? 'bg-emerald-400 border-emerald-100'
-                              : 'bg-amber-400 border-amber-100'
-                            : 'bg-sky-500 border-sky-200'
-                        : 'bg-[#14171D] border-[#424C5E]'
+                              ? 'bg-emerald-500 border-emerald-200'
+                              : 'bg-amber-500 border-amber-200'
+                            : 'bg-[var(--fs-accent)] border-[var(--fs-accent-border)]'
+                        : 'bg-[var(--fs-bg)] border-[var(--fs-border-strong)]'
                     }`}
                   />
                 </div>
@@ -923,19 +1098,18 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
         <div aria-hidden="true" className="h-full min-h-[120px]" />
 
         {/* Right Column: Compact PLC Hardware Terminal Rack Module */}
-        <div className="rounded-md bg-[#171B22] border border-[#2B313C] z-10 overflow-visible">
+        <div className="rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] z-10 overflow-visible">
           {/* Rack Faceplate Header with 8-Bit Live Status Bank */}
-          <div className="px-3 py-2 bg-[#1D222B] border-b border-[#2B313C] flex items-center justify-between gap-2 rounded-t-md">
+          <div className="px-3 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between gap-2 rounded-t-md">
             <div className="flex items-center gap-2 min-w-0">
               <span className={`font-mono text-xs font-semibold ${accentText}`}>
                 {rackTitle}
               </span>
-              <span className="text-[10.5px] font-mono text-slate-500 truncate">
+              <span className="text-[10.5px] font-mono text-[var(--fs-text-4)] truncate">
                 {direction === 'DI' ? 'I0.0–I0.7' : 'Q0.0–Q0.7'}
               </span>
             </div>
 
-            {/* 8-channel PLC faceplate LED bank */}
             <div className="flex items-center gap-1 shrink-0" title="8-bit channel status bank">
               {(direction === 'DI' ? PLC_DI_CHANNELS : PLC_DO_CHANNELS).map((ch, bitIdx) => {
                 const high = direction === 'DI' ? Boolean(memory.I[ch]) : Boolean(memory.Q[ch]);
@@ -945,9 +1119,9 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                     className={`w-3.5 h-3.5 rounded-[2px] border flex items-center justify-center font-mono text-[8.5px] tabular-nums ${
                       high
                         ? direction === 'DI'
-                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-300 font-bold'
-                          : 'bg-amber-500/25 border-amber-400 text-amber-300 font-bold'
-                        : 'bg-[#111419] border-[#2C3340] text-slate-600'
+                          ? 'bg-emerald-500/20 border-emerald-500 text-[var(--fs-ok-text)] font-bold'
+                          : 'bg-amber-500/20 border-amber-500 text-[var(--fs-warn-text)] font-bold'
+                        : 'bg-[var(--fs-input)] border-[var(--fs-border)] text-[var(--fs-text-4)]'
                     }`}
                   >
                     {bitIdx}
@@ -957,8 +1131,8 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
             </div>
           </div>
 
-          {/* Terminal Rows (No nested cards — clean hairline dividers) */}
-          <div className="divide-y divide-[#232934] overflow-visible">
+          {/* Terminal Rows */}
+          <div className="divide-y divide-[var(--fs-border)] overflow-visible">
             {rackChannels.map((addr) => (
               <PlcTerminalRow
                 key={addr}
@@ -968,6 +1142,8 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                 force={forces[addr] ?? 'AUTO'}
                 symbolTag={program.symbolTable?.[addr] ?? ''}
                 boundDevices={devicesByAddress[addr] ?? []}
+                compatibleDevices={allDevices.filter((d) => d.direction === direction)}
+                canEditHardware={canEditHardware}
                 ladderRefs={addressUsage[addr] ?? []}
                 hasConflict={Boolean(conflicts[addr])}
                 activeTargetDevice={linkingDevice ?? draggingDevice}
@@ -979,7 +1155,10 @@ const IoPatchBaySection: React.FC<IoPatchBaySectionProps> = ({
                 onHover={(hover) => onHoverAddr(hover ? addr : null)}
                 onUpdateTag={(val) => onUpdateSymbolTag(addr, val)}
                 onSetForce={(mode) => onSetForce(addr, mode)}
+                onBindDevice={(dev) => onAssignDevice(dev, addr)}
                 onUnbindDevice={(dev) => onAssignDevice(dev, '')}
+                onDragStartVar={() => onDragStartLadderVar(addr, direction)}
+                onDragEndVar={onDragEndLadderVar}
                 onClickBind={() => {
                   if (linkingDevice && linkingDevice.direction === direction) {
                     onAssignDevice(linkingDevice, addr);
@@ -1020,6 +1199,8 @@ interface PlcTerminalRowProps {
   force: ForceValue;
   symbolTag: string;
   boundDevices: PhysicalIoDevice[];
+  compatibleDevices: PhysicalIoDevice[];
+  canEditHardware: boolean;
   ladderRefs: ProgramAddressRef[];
   hasConflict: boolean;
   activeTargetDevice: PhysicalIoDevice | null;
@@ -1029,7 +1210,10 @@ interface PlcTerminalRowProps {
   onHover: (hover: boolean) => void;
   onUpdateTag: (next: string) => void;
   onSetForce: (mode: ForceValue) => void;
+  onBindDevice: (dev: PhysicalIoDevice) => void;
   onUnbindDevice: (dev: PhysicalIoDevice) => void;
+  onDragStartVar: () => void;
+  onDragEndVar: () => void;
   onClickBind: () => void;
   onDragOver: (e: React.DragEvent<HTMLDivElement>) => void;
   onDragLeave: () => void;
@@ -1044,6 +1228,8 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
   force,
   symbolTag,
   boundDevices,
+  compatibleDevices,
+  canEditHardware,
   ladderRefs,
   hasConflict,
   activeTargetDevice,
@@ -1053,7 +1239,10 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
   onHover,
   onUpdateTag,
   onSetForce,
+  onBindDevice,
   onUnbindDevice,
+  onDragStartVar,
+  onDragEndVar,
   onClickBind,
   onDragOver,
   onDragLeave,
@@ -1064,8 +1253,16 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
   const incompatibleTarget = Boolean(activeTargetDevice && !compatibleTarget);
 
   return (
-    <div role="button" tabIndex={0}
+    <div
       data-terminal-row={address}
+      draggable={canEditHardware}
+      onDragStart={(e) => {
+        e.dataTransfer.setData('application/x-plc-io-var', address);
+        e.dataTransfer.setData('text/plain', address);
+        e.dataTransfer.effectAllowed = 'link';
+        onDragStartVar();
+      }}
+      onDragEnd={onDragEndVar}
       onMouseEnter={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
       onDragOver={onDragOver}
@@ -1076,14 +1273,14 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
       }}
       className={`relative px-3 py-2 transition-colors overflow-visible ${
         isDropHovered
-          ? 'bg-sky-500/18'
+          ? 'bg-[var(--fs-accent-soft)]'
           : compatibleTarget
-            ? 'bg-sky-500/8 hover:bg-sky-500/16 cursor-pointer'
+            ? 'bg-[var(--fs-accent-soft)] hover:bg-[var(--fs-elevated)] cursor-pointer'
             : hasConflict
               ? 'bg-rose-500/10'
               : isHighlighted
-                ? 'bg-[#202631]'
-                : 'hover:bg-[#1B2029]'
+                ? 'bg-[var(--fs-elevated)]'
+                : 'hover:bg-[var(--fs-surface-alt)]'
       } ${incompatibleTarget ? 'opacity-45' : ''}`}
     >
       {/* Flush Outer Left-Edge Terminal Lug */}
@@ -1095,33 +1292,33 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
             ? 'bg-rose-500 border-rose-200'
             : isHigh
               ? direction === 'DI'
-                ? 'bg-emerald-400 border-emerald-100'
-                : 'bg-amber-400 border-amber-100'
+                ? 'bg-emerald-500 border-emerald-200'
+                : 'bg-amber-500 border-amber-200'
               : boundDevices.length > 0
-                ? 'bg-sky-500 border-sky-200'
-                : 'bg-[#14171D] border-[#424C5E]'
+                ? 'bg-[var(--fs-accent)] border-[var(--fs-accent-border)]'
+                : 'bg-[var(--fs-bg)] border-[var(--fs-border-strong)]'
         }`}
       />
 
-      {/* Main Row: Channel ID + Voltage + Symbol Tag Input + Force Switch */}
+      {/* Main Row */}
       <div className="flex items-center gap-2">
         <div className="w-[78px] shrink-0 flex items-center gap-1.5 font-mono tabular-nums">
           <span
             className={`inline-block w-2 h-2 rounded-[2px] shrink-0 ${
               isHigh
                 ? direction === 'DI'
-                  ? 'bg-emerald-400'
-                  : 'bg-amber-400'
-                : 'bg-slate-600'
+                  ? 'bg-emerald-500'
+                  : 'bg-amber-500'
+                : 'bg-[var(--fs-border-strong)]'
             }`}
           />
           <span
             className={`text-xs font-semibold ${
               isHigh
                 ? direction === 'DI'
-                  ? 'text-emerald-400'
-                  : 'text-amber-400'
-                : 'text-slate-100'
+                  ? 'text-[var(--fs-ok-text)]'
+                  : 'text-[var(--fs-warn-text)]'
+                : 'text-[var(--fs-text-1)]'
             }`}
           >
             {address}
@@ -1130,9 +1327,9 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
             className={`text-[10px] ${
               isHigh
                 ? direction === 'DI'
-                  ? 'text-emerald-300'
-                  : 'text-amber-300'
-                : 'text-slate-500'
+                  ? 'text-[var(--fs-ok-text)]'
+                  : 'text-[var(--fs-warn-text)]'
+                : 'text-[var(--fs-text-4)]'
             }`}
           >
             {isHigh ? '24V' : '0V'}
@@ -1143,15 +1340,43 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
           type="text"
           aria-label={`PLC tag for ${address}`}
           value={symbolTag}
-          placeholder="PLC Symbol Tag..."
+          placeholder="Ladder Var Tag..."
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => onUpdateTag(e.target.value)}
-          className="flex-1 min-w-[96px] bg-[#101318] border border-[#2A313E] rounded px-2 py-0.5 font-mono text-[11px] text-sky-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
+          className="flex-1 min-w-[90px] bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-0.5 font-mono text-[11px] text-[var(--fs-accent-text)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
         />
 
-        <div role="button" tabIndex={0}
+        {compatibleDevices.length > 0 && (
+          <select
+            aria-label={`Bind component port to ${address}`}
+            disabled={!canEditHardware}
+            value={boundDevices[0]?.key ?? ''}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => {
+              const selectedKey = e.target.value;
+              if (!selectedKey) {
+                for (const b of boundDevices) {
+                  if (b.explicitAddress) onUnbindDevice(b);
+                }
+                return;
+              }
+              const target = compatibleDevices.find((d) => d.key === selectedKey);
+              if (target) onBindDevice(target);
+            }}
+            className="max-w-[165px] bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-1.5 py-0.5 text-[10.5px] text-[var(--fs-text-2)] focus:outline-none focus:border-[var(--fs-accent)] cursor-pointer shrink-0"
+          >
+            <option value="">Bind Component Port...</option>
+            {compatibleDevices.map((d) => (
+              <option key={d.key} value={d.key}>
+                {DOMAIN_BADGE_MAP[d.domain].short} · {d.compName} ({d.portName})
+              </option>
+            ))}
+          </select>
+        )}
+
+        <div
           onClick={(e) => e.stopPropagation()}
-          className="flex items-center gap-0.5 shrink-0 font-mono text-[10px] bg-[#111419] p-0.5 rounded border border-[#282F3B]"
+          className="flex items-center gap-0.5 shrink-0 font-mono text-[10px] bg-[var(--fs-input)] p-0.5 rounded border border-[var(--fs-border)]"
         >
           {(['AUTO', 'FORCE_1', 'FORCE_0'] as ForceValue[]).map((m) => (
             <button
@@ -1168,9 +1393,9 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
               className={`px-1.5 py-0.5 rounded cursor-pointer transition-colors ${
                 force === m
                   ? m === 'AUTO'
-                    ? 'bg-sky-600/30 text-sky-300'
+                    ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
                     : 'bg-amber-600 text-white font-semibold'
-                  : 'text-slate-500 hover:text-slate-200'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
               }`}
             >
               {m === 'AUTO' ? 'A' : m === 'FORCE_1' ? '1' : '0'}
@@ -1179,12 +1404,12 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
         </div>
       </div>
 
-      {/* Inline Wiring & Ladder Cross-Reference Metadata (clean text, zero nested boxes) */}
+      {/* Inline Wiring & Ladder Cross-Reference Metadata */}
       {(boundDevices.length > 0 || ladderRefs.length > 0 || hasConflict || compatibleTarget) && (
         <div className="mt-1 pl-[86px] flex items-center justify-between gap-2 flex-wrap text-[10.5px]">
-          <div className="flex items-center gap-2 flex-wrap text-slate-400">
+          <div className="flex items-center gap-2 flex-wrap text-[var(--fs-text-3)]">
             {hasConflict && (
-              <span className="inline-flex items-center gap-1 text-rose-400 font-semibold">
+              <span className="inline-flex items-center gap-1 text-[var(--fs-err-text)] font-semibold">
                 <AlertTriangle className="w-3 h-3" />
                 Conflict ({boundDevices.length})
               </span>
@@ -1192,9 +1417,9 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
             {boundDevices.map((b, i) => (
               <span
                 key={b.key}
-                className="inline-flex items-center gap-1 font-mono text-slate-300"
+                className="inline-flex items-center gap-1 font-mono text-[var(--fs-text-2)]"
               >
-                {i > 0 && <span className="text-slate-600">·</span>}
+                {i > 0 && <span className="text-[var(--fs-text-4)]">·</span>}
                 <span className="truncate max-w-[150px]">
                   {b.compName}
                   {b.deviceTag ? ` (${b.deviceTag})` : ''}
@@ -1209,7 +1434,7 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
                       onUnbindDevice(b);
                     }}
                     title="Unbind explicit PLC address"
-                    className="text-slate-500 hover:text-rose-400 cursor-pointer"
+                    className="text-[var(--fs-text-4)] hover:text-[var(--fs-err-text)] cursor-pointer"
                   >
                     <Unlink className="w-2.5 h-2.5" />
                   </button>
@@ -1217,7 +1442,7 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
               </span>
             ))}
             {boundDevices.length === 0 && compatibleTarget && (
-              <span className="text-sky-300 font-medium">
+              <span className="text-[var(--fs-accent-text)] font-medium">
                 {isDropHovered ? 'Release to bind here' : 'Click or drop to bind here'}
               </span>
             )}
@@ -1234,7 +1459,7 @@ const PlcTerminalRow: React.FC<PlcTerminalRowProps> = ({
                     onJumpToLadderNode(ref.nodeId);
                   }}
                   title={`Jump to Network ${ref.rungIndex + 1} (${ref.kind}) in Ladder Diagram`}
-                  className="text-[10px] text-sky-300/90 hover:text-sky-200 hover:underline underline-offset-2 cursor-pointer"
+                  className="text-[10px] text-[var(--fs-accent-text)] hover:underline underline-offset-2 cursor-pointer"
                 >
                   NW{ref.rungIndex + 1}:{ref.kind}
                 </button>
@@ -1286,12 +1511,14 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
     <div className="flex-1 overflow-y-auto p-4">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         {/* Internal Memory Flags (M0.0 - M0.7) */}
-        <div className="rounded-md bg-[#171B22] border border-[#2B313C] overflow-hidden">
-          <div className="px-3 py-2 bg-[#1D222B] border-b border-[#2B313C] flex items-center justify-between">
-            <h2 className="text-xs font-semibold text-sky-300">Internal Memory Flags (M0.0 – M0.7)</h2>
-            <span className="text-[11px] font-mono text-slate-500">Aux Latch Bits</span>
+        <div className="rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] overflow-hidden">
+          <div className="px-3 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between">
+            <h2 className="text-xs font-semibold text-[var(--fs-accent-text)]">
+              Internal Memory Flags (M0.0 – M0.7)
+            </h2>
+            <span className="text-[11px] font-mono text-[var(--fs-text-4)]">Aux Latch Bits</span>
           </div>
-          <div className="divide-y divide-[#232934]">
+          <div className="divide-y divide-[var(--fs-border)]">
             {visibleMarkers.map((addr) => {
               const val = Boolean(memory.M[addr]);
               const force = forces[addr] ?? 'AUTO';
@@ -1300,19 +1527,19 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                 <div key={addr} className="px-3 py-2 flex items-center gap-2">
                   <span
                     className={`inline-block w-2 h-2 rounded-[2px] shrink-0 ${
-                      val ? 'bg-emerald-400' : 'bg-slate-600'
+                      val ? 'bg-emerald-500' : 'bg-[var(--fs-border-strong)]'
                     }`}
                   />
                   <span
                     className={`w-10 shrink-0 font-mono text-xs font-semibold ${
-                      val ? 'text-emerald-400' : 'text-slate-200'
+                      val ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-1)]'
                     }`}
                   >
                     {addr}
                   </span>
                   <span
                     className={`w-7 shrink-0 font-mono tabular-nums text-[10px] ${
-                      val ? 'text-emerald-300' : 'text-slate-500'
+                      val ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-4)]'
                     }`}
                   >
                     {val ? 'ON' : 'OFF'}
@@ -1323,7 +1550,7 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                     value={program.symbolTable?.[addr] ?? ''}
                     placeholder="Memory Flag Tag..."
                     onChange={(e) => onUpdateTag(addr, e.target.value)}
-                    className="flex-1 min-w-0 bg-[#101318] border border-[#2A313E] rounded px-2 py-0.5 font-mono text-[11px] text-sky-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
+                    className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-0.5 font-mono text-[11px] text-[var(--fs-accent-text)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
                   />
                   {refs.length > 0 && (
                     <div className="flex items-center gap-1 font-mono text-[10px] shrink-0">
@@ -1332,14 +1559,14 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                           key={`${r.nodeId}-${i}`}
                           type="button"
                           onClick={() => onJumpToLadderNode(r.nodeId)}
-                          className="text-sky-300 hover:underline cursor-pointer"
+                          className="text-[var(--fs-accent-text)] hover:underline cursor-pointer"
                         >
                           NW{r.rungIndex + 1}
                         </button>
                       ))}
                     </div>
                   )}
-                  <div className="flex items-center gap-0.5 shrink-0 font-mono text-[10px]">
+                  <div className="flex items-center gap-0.5 shrink-0 font-mono text-[10px] bg-[var(--fs-input)] p-0.5 rounded border border-[var(--fs-border)]">
                     {(['AUTO', 'FORCE_1', 'FORCE_0'] as ForceValue[]).map((m) => (
                       <button
                         key={m}
@@ -1348,9 +1575,9 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                         className={`px-1.5 py-0.5 rounded cursor-pointer transition-colors ${
                           force === m
                             ? m === 'AUTO'
-                              ? 'bg-sky-600/30 text-sky-300'
+                              ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] font-semibold'
                               : 'bg-amber-600 text-white font-semibold'
-                            : 'text-slate-500 hover:text-slate-200 hover:bg-[#232933]'
+                            : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)]'
                         }`}
                       >
                         {m === 'AUTO' ? 'A' : m === 'FORCE_1' ? '1' : '0'}
@@ -1365,19 +1592,21 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
 
         {/* Timers & Counters Tag Organizer */}
         <div className="space-y-4">
-          <div className="rounded-md bg-[#171B22] border border-[#2B313C] overflow-hidden">
-            <div className="px-3 py-2 bg-[#1D222B] border-b border-[#2B313C] flex items-center justify-between">
-              <h2 className="text-xs font-semibold text-slate-200">Timer Blocks (TON / TOF)</h2>
-              <span className="text-[11px] font-mono text-slate-500">
+          <div className="rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] overflow-hidden">
+            <div className="px-3 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between">
+              <h2 className="text-xs font-semibold text-[var(--fs-text-1)]">
+                Timer Blocks (TON / TOF)
+              </h2>
+              <span className="text-[11px] font-mono text-[var(--fs-text-4)]">
                 {visibleTimers.length} used
               </span>
             </div>
             {visibleTimers.length === 0 ? (
-              <div className="px-3 py-4 text-xs text-slate-500">
+              <div className="px-3 py-4 text-xs text-[var(--fs-text-4)]">
                 No timers referenced in current Ladder program.
               </div>
             ) : (
-              <div className="divide-y divide-[#232934]">
+              <div className="divide-y divide-[var(--fs-border)]">
                 {visibleTimers.map((addr) => {
                   const t = memory.T[addr];
                   const refs = addressUsage[addr] ?? [];
@@ -1385,12 +1614,12 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                     <div key={addr} className="px-3 py-2 flex items-center gap-2">
                       <span
                         className={`w-10 shrink-0 font-mono text-xs font-semibold ${
-                          t?.q ? 'text-emerald-400' : 'text-slate-200'
+                          t?.q ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-1)]'
                         }`}
                       >
                         {addr}
                       </span>
-                      <span className="w-24 shrink-0 font-mono tabular-nums text-[11px] text-slate-400">
+                      <span className="w-24 shrink-0 font-mono tabular-nums text-[11px] text-[var(--fs-text-3)]">
                         {t ? `${Math.round(t.elapsedMs)}/${t.presetMs}ms` : 'Idle'}
                       </span>
                       <input
@@ -1399,7 +1628,7 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                         value={program.symbolTable?.[addr] ?? ''}
                         placeholder="Timer Tag..."
                         onChange={(e) => onUpdateTag(addr, e.target.value)}
-                        className="flex-1 min-w-0 bg-[#101318] border border-[#2A313E] rounded px-2 py-0.5 font-mono text-[11px] text-sky-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
+                        className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-0.5 font-mono text-[11px] text-[var(--fs-accent-text)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
                       />
                       {refs.length > 0 && (
                         <div className="flex items-center gap-1 font-mono text-[10px] shrink-0">
@@ -1408,7 +1637,7 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                               key={`${r.nodeId}-${i}`}
                               type="button"
                               onClick={() => onJumpToLadderNode(r.nodeId)}
-                              className="text-sky-300 hover:underline cursor-pointer"
+                              className="text-[var(--fs-accent-text)] hover:underline cursor-pointer"
                             >
                               NW{r.rungIndex + 1}
                             </button>
@@ -1422,19 +1651,19 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
             )}
           </div>
 
-          <div className="rounded-md bg-[#171B22] border border-[#2B313C] overflow-hidden">
-            <div className="px-3 py-2 bg-[#1D222B] border-b border-[#2B313C] flex items-center justify-between">
-              <h2 className="text-xs font-semibold text-slate-200">Counter Blocks (CTU)</h2>
-              <span className="text-[11px] font-mono text-slate-500">
+          <div className="rounded-md bg-[var(--fs-surface)] border border-[var(--fs-border)] overflow-hidden">
+            <div className="px-3 py-2 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex items-center justify-between">
+              <h2 className="text-xs font-semibold text-[var(--fs-text-1)]">Counter Blocks (CTU)</h2>
+              <span className="text-[11px] font-mono text-[var(--fs-text-4)]">
                 {visibleCounters.length} used
               </span>
             </div>
             {visibleCounters.length === 0 ? (
-              <div className="px-3 py-4 text-xs text-slate-500">
+              <div className="px-3 py-4 text-xs text-[var(--fs-text-4)]">
                 No counters referenced in current Ladder program.
               </div>
             ) : (
-              <div className="divide-y divide-[#232934]">
+              <div className="divide-y divide-[var(--fs-border)]">
                 {visibleCounters.map((addr) => {
                   const c = memory.C[addr];
                   const refs = addressUsage[addr] ?? [];
@@ -1442,12 +1671,12 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                     <div key={addr} className="px-3 py-2 flex items-center gap-2">
                       <span
                         className={`w-10 shrink-0 font-mono text-xs font-semibold ${
-                          c?.q ? 'text-emerald-400' : 'text-slate-200'
+                          c?.q ? 'text-[var(--fs-ok-text)]' : 'text-[var(--fs-text-1)]'
                         }`}
                       >
                         {addr}
                       </span>
-                      <span className="w-24 shrink-0 font-mono tabular-nums text-[11px] text-slate-400">
+                      <span className="w-24 shrink-0 font-mono tabular-nums text-[11px] text-[var(--fs-text-3)]">
                         {c ? `CV ${c.count}/${c.preset}` : 'Idle'}
                       </span>
                       <input
@@ -1456,7 +1685,7 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                         value={program.symbolTable?.[addr] ?? ''}
                         placeholder="Counter Tag..."
                         onChange={(e) => onUpdateTag(addr, e.target.value)}
-                        className="flex-1 min-w-0 bg-[#101318] border border-[#2A313E] rounded px-2 py-0.5 font-mono text-[11px] text-sky-200 placeholder:text-slate-600 focus:outline-none focus:border-sky-500"
+                        className="flex-1 min-w-0 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded px-2 py-0.5 font-mono text-[11px] text-[var(--fs-accent-text)] placeholder:text-[var(--fs-text-4)] focus:outline-none focus:border-[var(--fs-accent)]"
                       />
                       {refs.length > 0 && (
                         <div className="flex items-center gap-1 font-mono text-[10px] shrink-0">
@@ -1465,7 +1694,7 @@ const MemoryAndBlocksPanel: React.FC<MemoryAndBlocksPanelProps> = ({
                               key={`${r.nodeId}-${i}`}
                               type="button"
                               onClick={() => onJumpToLadderNode(r.nodeId)}
-                              className="text-sky-300 hover:underline cursor-pointer"
+                              className="text-[var(--fs-accent-text)] hover:underline cursor-pointer"
                             >
                               NW{r.rungIndex + 1}
                             </button>

@@ -1,7 +1,5 @@
 import { CompiledFirmwareArtifacts, McuTargetBinaryMeta } from '../../engine/firmwareArtifacts';
 
-export type SerialLineEnding = 'none' | 'nl' | 'cr' | 'both' | 'lf' | 'crlf';
-
 export interface WebSerialSignals {
   dataTerminalReady?: boolean;
   requestToSend?: boolean;

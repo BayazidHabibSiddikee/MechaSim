@@ -20,6 +20,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Music,
   Pause,
   Play,
   Plug,
@@ -54,9 +55,18 @@ import { SerialMonitorTerminal } from './SerialMonitorTerminal';
 import { CpuStateTracker, CpuStatusFlagsStrip } from './CpuStateTracker';
 import { McuMemoryViewer } from './McuMemoryViewer';
 import { McuPeripheralMonitorDrawer } from './McuPeripheralMonitorDrawer';
+import { McuAudioMapperPanel } from './McuAudioMapperPanel';
 
 type EditorTabId = 'source' | 'pins' | 'hex' | 'elf';
-type WorkbenchBottomTab = 'output' | 'serial' | 'plotter' | 'cpu' | 'memory' | 'cycles' | 'hardware';
+type WorkbenchBottomTab =
+  | 'output'
+  | 'serial'
+  | 'plotter'
+  | 'cpu'
+  | 'memory'
+  | 'cycles'
+  | 'audio'
+  | 'hardware';
 type ActivityPanelId = 'examples' | 'files' | 'board';
 type UploadTargetMode = 'sim' | 'usb';
 
@@ -76,13 +86,17 @@ interface McuIdeDrawerProps {
   onOpenHardwareLab?: (compId: string) => void;
   onClose: () => void;
 }
-import { triggerBlobDownload } from '../utils/download';
 
 const PLOT_COLORS = ['#38bdf8', '#34d399', '#fbbf24', '#f472b6'];
 
 function downloadBlob(data: BlobPart, filename: string, mime = 'application/octet-stream') {
   const blob = new Blob([data], { type: mime });
-  triggerBlobDownload(blob, filename);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 function autoFormatArduinoSketch(code: string): string {
@@ -697,7 +711,7 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
                   setUploadTarget(next);
                   setSerialSource(next);
                 }}
-                className="bg-transparent text-xs font-mono text-cyan-300 focus-visible:outline-2 focus-visible:outline-blue-500 cursor-pointer pr-1"
+                className="bg-transparent text-xs font-mono text-cyan-300 focus:outline-none cursor-pointer pr-1"
               >
                 <option value="sim" className="bg-[#161B24] text-slate-100">
                   Sim: {component.name} ({spec.architecture})
@@ -712,7 +726,7 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
                 aria-label="Serial Baud Rate"
                 value={targetBaud}
                 onChange={(e) => setTargetBaud(Number(e.target.value))}
-                className="hidden sm:inline bg-transparent text-[11px] font-mono tabular-nums text-slate-300 focus-visible:outline-2 focus-visible:outline-blue-500 cursor-pointer"
+                className="hidden sm:inline bg-transparent text-[11px] font-mono tabular-nums text-slate-300 focus:outline-none cursor-pointer"
               >
                 <option value={9600} className="bg-[#161B24]">9600 baud</option>
                 <option value={57600} className="bg-[#161B24]">57600 baud</option>
@@ -918,6 +932,21 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
               }`}
             >
               <Terminal className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              data-testid="ide-open-audio-mapper-btn"
+              onClick={() => setBottomTab('audio')}
+              aria-pressed={bottomTab === 'audio'}
+              title="Open MP3 & Register / Event Audio Mapper"
+              className={`p-1.5 rounded-md border transition-colors cursor-pointer shrink-0 ${
+                bottomTab === 'audio'
+                  ? 'border-[#00979D] bg-[#00979D]/20 text-[#4FD1C5]'
+                  : 'border-[#2B3647] bg-[#1D2430] hover:bg-[#252E3D] text-slate-300'
+              }`}
+            >
+              <Music className="w-4 h-4" />
             </button>
 
             <button
@@ -1456,6 +1485,20 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
 
                   <button
                     type="button"
+                    data-testid="ide-bottom-tab-audio"
+                    onClick={() => setBottomTab('audio')}
+                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                      bottomTab === 'audio'
+                        ? 'bg-[#0D1117] text-[#4FD1C5] border border-[#2B3647]'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Music className="w-3.5 h-3.5 text-[#4FD1C5]" />
+                    <span>Audio &amp; MP3 Mapper</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setBottomTab('hardware')}
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-medium whitespace-nowrap shrink-0 cursor-pointer ${
                       bottomTab === 'hardware'
@@ -1835,6 +1878,17 @@ export const McuIdeDrawer: React.FC<McuIdeDrawerProps> = ({
                     />
                   </div>
                 </div>
+              )}
+
+              {/* Tab 8: MP3 & Web Audio Register / Event Mapper */}
+              {bottomTab === 'audio' && (
+                <McuAudioMapperPanel
+                  component={component}
+                  simState={simState}
+                  gpioPins={spec.gpioPins}
+                  registerCount={spec.architecture.toLowerCase().includes('arm') ? 16 : 32}
+                  onPersistMappings={(patch) => onUploadFirmware(component.id, patch, 'hot')}
+                />
               )}
             </div>
           </div>

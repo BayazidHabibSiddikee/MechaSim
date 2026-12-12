@@ -23,7 +23,6 @@ import {
   ScopeProbeMetric,
   SimulationSnapshot,
 } from '../types/circuit';
-import { triggerTextDownload } from '../utils/download';
 import {
   ChannelPeakHold,
   ChannelStats,
@@ -1365,11 +1364,15 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '');
-    triggerTextDownload(
-      csvText,
-      `scope-${TRACE_NAMES[selectedSlotIdx].toLowerCase()}-${safeSlug || 'trace'}.csv`,
-      'text/csv;charset=utf-8;'
-    );
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `scope-${TRACE_NAMES[selectedSlotIdx].toLowerCase()}-${safeSlug || 'trace'}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const buildActiveScopeSvgMarkup = (): { svg: string; slug: string } | null => {
@@ -1395,7 +1398,7 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
     const tStart = Math.max(frames[0].t, tEnd - windowSec);
     const windowSlice = frames.filter((f) => f.t >= tStart - 0.005);
     const svg = buildOscilloscopeSvg({
-      title: `MechaSim 4-Channel Oscilloscope (${timebase.label} · ${layoutMode.toUpperCase()})`,
+      title: `RoboSim 4-Channel Oscilloscope (${timebase.label} · ${layoutMode.toUpperCase()})`,
       layoutMode,
       frames: windowSlice.length > 0 ? windowSlice : frames,
       channels: descriptors,
@@ -1413,7 +1416,7 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
     if (!built) return;
     downloadTextArtifact(
       built.svg,
-      `mechasim-oscilloscope-${built.slug}.svg`,
+      `robosim-oscilloscope-${built.slug}.svg`,
       'image/svg+xml;charset=utf-8'
     );
   };
@@ -1425,15 +1428,15 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
     if (canvasRef.current && canvasRef.current.width > 0 && canvasRef.current.height > 0) {
       exportCanvasGraphToPng(
         canvasRef.current,
-        `mechasim-oscilloscope-${slug}.png`,
-        `MechaSim 4-Channel Oscilloscope (${timebase.label})`,
+        `robosim-oscilloscope-${slug}.png`,
+        `RoboSim 4-Channel Oscilloscope (${timebase.label})`,
         `${TRACE_NAMES[selectedSlotIdx]} · ${activeChannelMeta?.label ?? 'Waveform Capture'}`
       );
       return;
     }
     const built = buildActiveScopeSvgMarkup();
     if (built) {
-      exportSvgStringToPng(built.svg, `mechasim-oscilloscope-${built.slug}.png`);
+      exportSvgStringToPng(built.svg, `robosim-oscilloscope-${built.slug}.png`);
     }
   };
 

@@ -2,9 +2,11 @@ import {
   BISTABLE_VALVE_TYPES,
   CYLINDER_TYPES,
   DIRECTIONAL_VALVE_TYPES,
+  HYDRAULIC_ONLY_TYPES,
   INDUSTRIAL_SENSOR_TYPES,
   INTERACTIVE_SWITCH_TYPES,
   LIMIT_SWITCH_TYPES,
+  PNEUMATIC_ONLY_TYPES,
   PRESSURE_SOURCE_TYPES,
   SYMBOL_MAP,
   THREE_POS_VALVE_TYPES,
@@ -21,6 +23,14 @@ export const PLC_DI_CHANNELS = [
   'I0.5',
   'I0.6',
   'I0.7',
+  'I1.0',
+  'I1.1',
+  'I1.2',
+  'I1.3',
+  'I1.4',
+  'I1.5',
+  'I1.6',
+  'I1.7',
 ] as const;
 
 export const PLC_DO_CHANNELS = [
@@ -32,6 +42,14 @@ export const PLC_DO_CHANNELS = [
   'Q0.5',
   'Q0.6',
   'Q0.7',
+  'Q1.0',
+  'Q1.1',
+  'Q1.2',
+  'Q1.3',
+  'Q1.4',
+  'Q1.5',
+  'Q1.6',
+  'Q1.7',
 ] as const;
 
 export const PLC_MARKER_CHANNELS = [
@@ -43,16 +61,41 @@ export const PLC_MARKER_CHANNELS = [
   'M0.5',
   'M0.6',
   'M0.7',
+  'M1.0',
+  'M1.1',
+  'M1.2',
+  'M1.3',
+  'M1.4',
+  'M1.5',
+  'M1.6',
+  'M1.7',
 ] as const;
 
 export type PhysicalIoDirection = 'DI' | 'DO';
 export type PhysicalIoSlot = 'input' | 'extend' | 'retract' | 'coil';
+export type PhysicalIoDomain = 'hydraulic' | 'pneumatic' | 'electrical';
+
+export const PLC_ELECTRICAL_OUTPUT_TYPES = new Set([
+  'solenoid',
+  'lamp',
+  'relay',
+  'ssr_module',
+  'relay_module',
+  'vfd_drive',
+  'lighting_controller',
+  'buzzer',
+  'led',
+  'rgb_led',
+  'dc_motor',
+]);
 
 export interface PhysicalIoDevice {
   key: string;
   compId: string;
   compName: string;
   compType: string;
+  domain: PhysicalIoDomain;
+  portName: string;
   category: string;
   direction: PhysicalIoDirection;
   slot: PhysicalIoSlot;
@@ -71,6 +114,30 @@ export interface ProgramAddressRef {
   rungId: string;
   nodeId: string;
   kind: LadderNode['kind'];
+}
+
+export function resolveIoDeviceDomain(comp: CircuitComponent): PhysicalIoDomain {
+  const medium = String(comp.properties.medium ?? '').trim().toLowerCase();
+  if (
+    medium === 'pneumatic' ||
+    PNEUMATIC_ONLY_TYPES.has(comp.type) ||
+    comp.type.startsWith('pneu_') ||
+    comp.type === 'compressor' ||
+    comp.type === 'air_supply'
+  ) {
+    return 'pneumatic';
+  }
+  if (
+    medium === 'hydraulic' ||
+    HYDRAULIC_ONLY_TYPES.has(comp.type) ||
+    comp.type.startsWith('hyd_') ||
+    comp.type === 'pressure_switch' ||
+    DIRECTIONAL_VALVE_TYPES.has(comp.type) ||
+    PRESSURE_SOURCE_TYPES.has(comp.type)
+  ) {
+    return 'hydraulic';
+  }
+  return 'electrical';
 }
 
 export function isDualCoilValve(type: string): boolean {
@@ -238,11 +305,22 @@ export function extractPhysicalIoDevices(
                 ? 'PS1'
                 : 'START_PB';
 
+      const domain = resolveIoDeviceDomain(comp);
+      const portName = INDUSTRIAL_SENSOR_TYPES.has(comp.type)
+        ? 'Signal Out (PNP/NPN)'
+        : LIMIT_SWITCH_TYPES.has(comp.type)
+          ? 'Reed Contact Port'
+          : comp.type === 'pressure_switch'
+            ? 'Pressure Switch Contact'
+            : 'Switch Contact Port';
+
       devices.push({
         key: `${comp.id}:input`,
         compId: comp.id,
         compName: comp.name || SYMBOL_MAP[comp.type]?.name || comp.type,
         compType: comp.type,
+        domain,
+        portName,
         category: getInputCategory(comp.type),
         direction: 'DI',
         slot: 'input',
@@ -265,12 +343,15 @@ export function extractPhysicalIoDevices(
       );
       const explicitA = normalizePlcBitAddress(comp.properties.plc_output);
       const autoA = !explicitA && !anyValveExplicit && firstValve?.id === comp.id ? 'Q0.0' : '';
+      const domain = resolveIoDeviceDomain(comp);
 
       devices.push({
         key: `${comp.id}:extend`,
         compId: comp.id,
         compName: comp.name || SYMBOL_MAP[comp.type]?.name || comp.type,
         compType: comp.type,
+        domain,
+        portName: isDualCoilValve(comp.type) ? 'Coil A Port (Extend P→A)' : 'Solenoid Coil Port',
         category: isDualCoilValve(comp.type) ? 'Valve Coil A (Extend)' : 'Valve Solenoid',
         direction: 'DO',
         slot: 'extend',
@@ -294,6 +375,8 @@ export function extractPhysicalIoDevices(
           compId: comp.id,
           compName: comp.name || SYMBOL_MAP[comp.type]?.name || comp.type,
           compType: comp.type,
+          domain,
+          portName: 'Coil B Port (Retract P→B)',
           category: 'Valve Coil B (Retract)',
           direction: 'DO',
           slot: 'retract',
@@ -310,23 +393,50 @@ export function extractPhysicalIoDevices(
       continue;
     }
 
-    // 3. Electrical Actuators & Coils (Solenoid, Lamp, Relay)
-    if (comp.type === 'solenoid' || comp.type === 'lamp' || comp.type === 'relay') {
+    // 3. Electrical Actuators, Coils & Power/Control Modules
+    if (PLC_ELECTRICAL_OUTPUT_TYPES.has(comp.type)) {
       const explicit = normalizePlcBitAddress(comp.properties.plc_output);
       const active = Boolean(st?.energized || st?.actuated || comp.properties.actuated);
       const category =
         comp.type === 'solenoid'
           ? 'Solenoid Coil'
-          : comp.type === 'lamp'
-            ? 'Indicator Lamp'
-            : 'Control Relay';
-      const defaultTag = comp.type === 'solenoid' ? 'Y1' : comp.type === 'lamp' ? 'H1' : 'K1';
+          : comp.type === 'lamp' || comp.type === 'led' || comp.type === 'rgb_led'
+            ? 'Indicator / LED'
+            : comp.type === 'buzzer'
+              ? 'Audible Buzzer'
+              : comp.type === 'vfd_drive' || comp.type === 'dc_motor'
+                ? 'Electric Motor / VFD'
+                : comp.type === 'ssr_module' || comp.type === 'relay_module'
+                  ? 'Relay / SSR Module'
+                  : 'Control Relay';
+      const portName =
+        comp.type === 'vfd_drive'
+          ? 'Run / Forward Control Port'
+          : comp.type === 'dc_motor'
+            ? 'Motor Drive Terminal (+)'
+            : comp.type === 'ssr_module' || comp.type === 'relay_module'
+              ? 'Control Input (IN)'
+              : comp.type === 'lamp' || comp.type === 'led' || comp.type === 'rgb_led' || comp.type === 'buzzer'
+                ? 'Anode / Supply Terminal'
+                : 'Coil Terminal (A1)';
+      const defaultTag =
+        comp.type === 'solenoid'
+          ? 'Y1'
+          : comp.type === 'lamp' || comp.type === 'led' || comp.type === 'rgb_led'
+            ? 'H1'
+            : comp.type === 'buzzer'
+              ? 'BZ1'
+              : comp.type === 'dc_motor' || comp.type === 'vfd_drive'
+                ? 'M1'
+                : 'K1';
 
       devices.push({
         key: `${comp.id}:coil`,
         compId: comp.id,
         compName: comp.name || SYMBOL_MAP[comp.type]?.name || comp.type,
         compType: comp.type,
+        domain: 'electrical',
+        portName,
         category,
         direction: 'DO',
         slot: 'coil',
@@ -346,12 +456,15 @@ export function extractPhysicalIoDevices(
     if (PRESSURE_SOURCE_TYPES.has(comp.type)) {
       const explicit = normalizePlcBitAddress(comp.properties.plc_output);
       const running = comp.properties.running !== false;
+      const isPneumaticSource = comp.type === 'compressor' || comp.type === 'air_supply';
       devices.push({
         key: `${comp.id}:coil`,
         compId: comp.id,
         compName: comp.name || SYMBOL_MAP[comp.type]?.name || comp.type,
         compType: comp.type,
-        category: comp.type === 'compressor' || comp.type === 'air_supply' ? 'Air Supply' : 'Pump Drive',
+        domain: isPneumaticSource ? 'pneumatic' : 'hydraulic',
+        portName: isPneumaticSource ? 'Compressor Drive Port' : 'Pump Motor Starter Port',
+        category: isPneumaticSource ? 'Air Supply' : 'Pump Drive',
         direction: 'DO',
         slot: 'coil',
         addressProperty: 'plc_output',
@@ -626,7 +739,7 @@ export function resolvePlcOutputPatches(
       continue;
     }
 
-    if (comp.type === 'solenoid' || comp.type === 'lamp' || comp.type === 'relay') {
+    if (PLC_ELECTRICAL_OUTPUT_TYPES.has(comp.type)) {
       const pin = normalizePlcBitAddress(comp.properties.plc_output);
       if (!pin) continue;
       const desired = isHigh(pin);

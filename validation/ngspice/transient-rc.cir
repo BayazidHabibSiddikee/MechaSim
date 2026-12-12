@@ -1,0 +1,8 @@
+* 10 V step into 1k / 1 uF; tau=1 ms
+V1 in 0 PULSE(0 10 0 1n 1n 10 20)
+R1 in out 1k
+C1 out 0 1u
+.tran 1u 5m
+.measure tran tran_vtau FIND v(out) AT=1m
+.measure tran tran_vfinal FIND v(out) AT=5m
+.end

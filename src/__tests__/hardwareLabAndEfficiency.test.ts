@@ -40,7 +40,6 @@ import {
   filterSerialEntries,
   getSerialCategoryMeta,
 } from '../components/HardwareSerialTerminal';
-import { HardwareSerialMonitorOverlay } from '../components/HardwareSerialMonitorOverlay';
 import {
   HardwarePinMappingTable,
   buildMcuPinMappingRows,
@@ -921,13 +920,19 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
     expect(html).toContain('aria-label="Select Hardware Target MCU"');
     expect(html).toContain('aria-label="Paired USB Serial Port"');
     expect(html).toContain('pins.h');
+    expect(html).toContain('data-testid="hardware-libraries-tab"');
+    expect(html).toContain('Libraries');
     expect(html).toContain('Flash Binary');
     expect(html).toContain('data-testid="hardware-bottom-drawer"');
     expect(html).toContain('Serial Monitor');
-    expect(html).toContain('Realism');
+    expect(html).toContain('Pins');
+    expect(html).not.toContain('2D Circuit');
+    expect(html).not.toContain('data-testid="hardware-open-pcb-btn"');
+    expect(html).not.toContain('data-testid="hardware-camera-tab"');
+    expect(html).not.toContain('Realism');
   });
 
-  it('auto-links the circuit MCU and renders non-empty firmware + live LCD/OLED telemetry when opening MCU example circuits in HardwareLabView and McuIdeDrawer', () => {
+  it('auto-links the circuit MCU and renders pure coding + upload controls when opening MCU example circuits in HardwareLabView and McuIdeDrawer', () => {
     const exampleIds = [
       'mcu_hydraulic_lcd_press',
       'mcu_pneumatic_oled_sorter',
@@ -968,6 +973,9 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
       expect(html).toContain('void setup()');
       expect(html).toContain('void loop()');
       expect(html).toContain('min-h-[240px]');
+      expect(html).not.toContain('Debugger &amp; Pinout');
+      expect(html).not.toContain('PCB / SPICE');
+      expect(html).not.toContain('2D Circuit');
 
       // Verify McuIdeDrawer also renders non-empty C++ firmware for the example's MCU
       const mcuComp = preset!.data.components.find((c) => c.type in MCU_BOARD_SPECS);
@@ -986,11 +994,11 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
       expect(drawerHtml).toContain('void loop()');
     }
 
-    // Verify Serial Plotter numeric parser & PCB/SPICE jump button in HardwareLabView
+    // Verify numeric parser helper remains intact and HardwareLabView omits unneeded buttons
     expect(extractPlotValues('P_SYS=125.4 bar, Pos=48.2 mm, Err=-1.5')).toEqual([125.4, 48.2, -1.5]);
     expect(extractPlotValues('STATUS OK')).toEqual([]);
 
-    const withBridgeHtml = renderToStaticMarkup(
+    const pureCodingHtml = renderToStaticMarkup(
       React.createElement(HardwareLabView, {
         components: [],
         connections: [],
@@ -1007,100 +1015,152 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
         onOpenSpicePcb: () => {},
       })
     );
-    expect(withBridgeHtml).toContain('data-testid="hardware-open-pcb-btn"');
-    expect(withBridgeHtml).toContain('PCB / SPICE');
-    expect(withBridgeHtml).toContain('data-testid="toggle-serial-overlay-btn"');
+    expect(pureCodingHtml).not.toContain('data-testid="hardware-open-pcb-btn"');
+    expect(pureCodingHtml).not.toContain('PCB / SPICE');
+    expect(pureCodingHtml).not.toContain('2D Circuit');
+    expect(pureCodingHtml).toContain('data-testid="hardware-libraries-tab"');
   });
 
-  it('renders HardwareSerialMonitorOverlay inside HardwareLabView with timestamps and Clear Console controls', () => {
-    const sampleEntries: SerialTerminalEntry[] = [
-      {
-        id: 101,
-        timestamp: '08:48:10',
-        category: 'runtime',
-        source: 'ESP32_Main',
-        message: 'UART_TEMP=27.4C VALVE=OPEN',
-      },
-      {
-        id: 102,
-        timestamp: '08:48:11',
-        category: 'connection',
-        source: 'USB',
-        message: 'Connected CP2102 @ 115200 baud',
-      },
-    ];
+  it('provides a comprehensive curated MCU libraries catalog covering all categories and board architectures', async () => {
+    const {
+      MCU_LIBRARIES_CATALOG,
+      MCU_LIBRARY_CATEGORIES,
+      isLibraryCompatibleWithBoard,
+      resolveBoardLibraryArch,
+    } = await import('../data/mcuLibrariesCatalog');
 
-    // Query filtering on serial entries
-    expect(filterSerialEntries(sampleEntries, 'all', 'VALVE')).toHaveLength(1);
-    expect(filterSerialEntries(sampleEntries, 'all', '08:48:11')).toHaveLength(1);
+    expect(MCU_LIBRARIES_CATALOG.length).toBeGreaterThanOrEqual(75);
+    const categoriesPresent = new Set(MCU_LIBRARIES_CATALOG.map((l) => l.category));
+    for (const cat of MCU_LIBRARY_CATEGORIES) {
+      if (cat.id !== 'all') {
+        expect(categoriesPresent.has(cat.id)).toBe(true);
+      }
+    }
 
-    const closedHtml = renderToStaticMarkup(
-      React.createElement(HardwareSerialMonitorOverlay, {
-        open: false,
-        onClose: () => {},
-        targetLabel: 'ESP32_Main (ESP32 DevKit)',
-        usbConnected: false,
-        baudRate: 115200,
-        simLinked: true,
-        simRunning: true,
-        entries: sampleEntries,
-        txInput: '',
-        onTxInputChange: () => {},
-        onSendTx: () => {},
-        onClearConsole: () => {},
-      })
+    expect(resolveBoardLibraryArch('esp32_cam')).toBe('ESP32');
+    expect(resolveBoardLibraryArch('mcu_arduino')).toBe('AVR');
+    expect(resolveBoardLibraryArch('stm32_bluepill')).toBe('STM32');
+    expect(resolveBoardLibraryArch('rpi_pico')).toBe('RP2040');
+
+    const espCamLib = MCU_LIBRARIES_CATALOG.find((l) => l.header === 'esp_camera.h');
+    expect(espCamLib).toBeDefined();
+    expect(isLibraryCompatibleWithBoard(espCamLib!, 'esp32_cam')).toBe(true);
+    expect(isLibraryCompatibleWithBoard(espCamLib!, 'mcu_arduino')).toBe(false);
+  });
+
+  it('keeps HardwareLabView focused without breadboard sidebars and places Breadboard 3D parts & Materials Studio in DigitalTwinView', async () => {
+    const THREE = await import('three');
+    const {
+      HARDWARE_COMPONENTS_CATALOG,
+      HARDWARE_COMPONENT_CATEGORIES,
+      createBreadboardPlacement,
+      filterHardwareParts,
+      findNextAvailableBreadboardSlot,
+    } = await import('../data/hardwareComponentsCatalog');
+    const {
+      buildBreadboardPartMesh3D,
+      breadboardCoordToWorldXZ,
+      worldXZToBreadboardCoord,
+      disposeBreadboardPartGroup,
+    } = await import('../components/digitalTwin/breadboard3dBuilder');
+    const {
+      BREADBOARD_MATERIAL_OPTIONS,
+      WORKBENCH_MATERIAL_OPTIONS,
+      LEAD_FINISH_OPTIONS,
+      applyBreadboardSurfaceMaterial,
+      applyWorkbenchSurfaceMaterial,
+      applyLeadFinishMaterial,
+    } = await import('../components/digitalTwin/materials');
+    const { DigitalTwinView } = await import(
+      '../components/digitalTwin/DigitalTwinView'
     );
-    expect(closedHtml).toBe('');
 
-    const overlayHtml = renderToStaticMarkup(
-      React.createElement(HardwareSerialMonitorOverlay, {
-        open: true,
-        onClose: () => {},
-        targetLabel: 'ESP32_Main (ESP32 DevKit)',
-        usbConnected: false,
-        baudRate: 115200,
-        onChangeBaudRate: () => {},
-        simLinked: true,
-        simRunning: true,
-        entries: sampleEntries,
-        txInput: '',
-        onTxInputChange: () => {},
-        onSendTx: () => {},
-        onClearConsole: () => {},
-        onHardReset: () => {},
-      })
-    );
-    expect(overlayHtml).toContain('data-testid="hardware-serial-overlay"');
-    expect(overlayHtml).toContain('aria-label="Serial Monitor Overlay"');
-    expect(overlayHtml).toContain('SIM UART LIVE');
-    expect(overlayHtml).toContain('data-testid="serial-overlay-timestamps-btn"');
-    expect(overlayHtml).toContain('Timestamps');
-    expect(overlayHtml).toContain('08:48:10');
-    expect(overlayHtml).toContain('UART_TEMP=27.4C VALVE=OPEN');
-    expect(overlayHtml).toContain('data-testid="serial-overlay-clear-btn"');
-    expect(overlayHtml).toContain('Clear Console');
+    expect(HARDWARE_COMPONENT_CATEGORIES).toEqual(['Sensors', 'Actuators', 'ICs', 'Power']);
+    for (const cat of HARDWARE_COMPONENT_CATEGORIES) {
+      expect(filterHardwareParts(HARDWARE_COMPONENTS_CATALOG, cat, '').length).toBeGreaterThanOrEqual(5);
+    }
 
-    // Verify HardwareLabView mounts the overlay when opened for the selected MCU
-    const mcuComp = makeComp('mcu_overlay_1', 'esp32_devkit', { uploaded_firmware: 'void setup(){}\nvoid loop(){}' });
-    const labOverlayHtml = renderToStaticMarkup(
+    // HardwareLabView stays focused on firmware/libraries/serial without breadboard sidebars
+    const labHtml = renderToStaticMarkup(
       React.createElement(HardwareLabView, {
-        components: [mcuComp],
+        components: [],
         connections: [],
         simSnapshot: null,
-        simRunning: true,
-        selectedMcuId: mcuComp.id,
+        simRunning: false,
+        selectedMcuId: null,
         hardwareRealism: createDefaultHardwareRealismConfig(),
         onSelectMcuId: () => {},
         onUpdateComponentProperties: () => {},
         onUploadMcuFirmware: () => {},
         onClearMcuSerial: () => {},
         onUpdateHardwareRealism: () => {},
-        initialSerialOverlayOpen: true,
+        onOpenSimCanvas: () => {},
       })
     );
-    expect(labOverlayHtml).toContain('data-testid="hardware-serial-overlay"');
-    expect(labOverlayHtml).toContain('Clear Console');
-    expect(labOverlayHtml).toContain('Timestamps');
+    expect(labHtml).not.toContain('data-testid="hardware-component-library"');
+    expect(labHtml).not.toContain('data-testid="hardware-breadboard"');
+    expect(labHtml).not.toContain('data-testid="toggle-hw-breadboard"');
+
+    // Breadboard 3D coordinate round-trip & placement across tie-points and DIP trench
+    const xz = breadboardCoordToWorldXZ('E', 14);
+    expect(worldXZToBreadboardCoord(xz.x, xz.z)).toEqual({ row: 'E', col: 14 });
+
+    const sonar = createBreadboardPlacement('hw_hcsr04', 'C', 10, 'inst_sonar')!;
+    const timer555 = createBreadboardPlacement('hw_ne555', 'E', 12, 'inst_555')!;
+    const servo = createBreadboardPlacement('hw_servo_sg90', 'H', 5, 'inst_servo')!;
+    const mb102 = createBreadboardPlacement('hw_mb102', 'B', 2, 'inst_psu')!;
+    expect(findNextAvailableBreadboardSlot('hw_dht22', [sonar]).col).not.toBe(10);
+
+    // 3D procedural composite mesh generation for Sensors, ICs, Actuators, and Power parts
+    const leadMat = new THREE.MeshStandardMaterial({ color: 0xdce3ec });
+    for (const placed of [sonar, timer555, servo, mb102]) {
+      const grp = buildBreadboardPartMesh3D(placed, leadMat);
+      expect(grp.children.length).toBeGreaterThanOrEqual(3);
+      disposeBreadboardPartGroup(grp, [leadMat]);
+    }
+
+    // 3D Material presets update Three.js PBR properties cleanly
+    expect(BREADBOARD_MATERIAL_OPTIONS.length).toBeGreaterThanOrEqual(4);
+    expect(WORKBENCH_MATERIAL_OPTIONS.length).toBeGreaterThanOrEqual(4);
+    expect(LEAD_FINISH_OPTIONS.length).toBeGreaterThanOrEqual(3);
+
+    const slabMat = new THREE.MeshStandardMaterial();
+    const holeMat = new THREE.MeshStandardMaterial();
+    const railR = new THREE.MeshStandardMaterial();
+    const railB = new THREE.MeshStandardMaterial();
+    applyBreadboardSurfaceMaterial(slabMat, holeMat, railR, railB, 'fr4_green_pcb');
+    expect(slabMat.color.getHex()).toBe(0x14532d);
+
+    const benchMat = new THREE.MeshStandardMaterial();
+    applyWorkbenchSurfaceMaterial(benchMat, new THREE.CanvasTexture(null as any), 'brushed_steel');
+    expect(benchMat.metalness).toBeGreaterThan(0.8);
+
+    applyLeadFinishMaterial(leadMat, 'gold_plated');
+    expect(leadMat.color.getHex()).toBe(0xfacc15);
+
+    slabMat.dispose();
+    holeMat.dispose();
+    railR.dispose();
+    railB.dispose();
+    benchMat.dispose();
+    leadMat.dispose();
+
+    // DigitalTwinView exposes 3D Breadboard & 3D Materials controls in the 3D dock
+    const dtHtml = renderToStaticMarkup(
+      React.createElement(DigitalTwinView, {
+        components: [],
+        connections: [],
+        selectedCompId: null,
+        simSnapshot: null,
+        simRunning: false,
+        onSelectComp: () => {},
+        onToggleActuation: () => {},
+      })
+    );
+    expect(dtHtml).toContain('data-testid="toggle-3d-breadboard-btn"');
+    expect(dtHtml).toContain('data-testid="toggle-3d-materials-btn"');
+    expect(dtHtml).toContain('3D Materials');
   });
 });
+
 

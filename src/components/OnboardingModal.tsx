@@ -45,7 +45,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onLoadPreset }
                 Welcome to MechaSim
               </h1>
               <p className="text-[11px] font-medium text-[var(--fs-accent-text)]">
-                From Simulation To Creation
+                Simulation to Creation
               </p>
             </div>
           </div>
@@ -62,8 +62,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({ onLoadPreset }
         {/* Body */}
         <div className="px-6 py-5 space-y-4">
           <p className="text-sm text-[var(--fs-text-2)] leading-relaxed">
-            An open-source engineering workspace for designing and simulating hydraulic, pneumatic,
-            electrical, PLC, and mechatronic systems — with a live 3D Digital Twin.
+            MechaSim is mechatronics simulation software for designing and studying connected hydraulic,
+            pneumatic, electrical, control, embedded, and electromechanical systems, with a live 3D Digital Twin.
           </p>
 
           {/* Quick steps */}

@@ -12,13 +12,14 @@ import {
   findPortOnComponent,
   routeOrthogonalWire,
 } from '../symbols/catalog';
-import { FluidSimEngine } from '../engine/simulation';
+import { FluidSimEngine, applyMasterLightingResetToComponents } from '../engine/simulation';
 import { detectConnectionFault } from '../engine/validator';
 import { soundFX } from '../utils/sound';
 import { buildSensorTypeSwap, remapSwappedComponentPorts } from '../utils/sensorHelpers';
 import { buildManualOrthogonalPath, snapCoord } from '../utils/wireRouter';
 import { normalizeHexColor } from '../utils/wireVisuals';
 import { ComponentGeometry, transformCustomWirePoints } from '../utils/marqueeSelection';
+import { normalizePlacementRotation } from '../utils/placementSnap';
 import {
   applyGroupComponents,
   applyRenameComponentGroup,
@@ -218,47 +219,6 @@ export function applyConnectionColor(
   });
 }
 
-/** Pure helper: sets, shifts, or clears zIndex layer order on a connection. */
-export function applyConnectionZIndex(
-  connections: CircuitConnection[],
-  connId: string,
-  target: number | 'front' | 'back' | 'forward' | 'backward' | undefined
-): CircuitConnection[] {
-  const targetConn = connections.find((c) => c.id === connId);
-  if (!targetConn) return connections;
-
-  const curZ = targetConn.zIndex ?? 0;
-  const allZ = connections.map((c) => c.zIndex ?? 0);
-  const maxZ = allZ.length > 0 ? Math.max(...allZ) : 0;
-  const minZ = allZ.length > 0 ? Math.min(...allZ) : 0;
-
-  let nextZ: number | undefined;
-  if (typeof target === 'number') {
-    nextZ = Math.round(target);
-  } else if (target === 'front') {
-    nextZ = maxZ + 1;
-  } else if (target === 'back') {
-    nextZ = minZ - 1;
-  } else if (target === 'forward') {
-    nextZ = curZ + 1;
-  } else if (target === 'backward') {
-    nextZ = curZ - 1;
-  } else {
-    nextZ = undefined;
-  }
-
-  return connections.map((c) => {
-    if (c.id !== connId) return c;
-    const copy = { ...c };
-    if (nextZ === undefined || nextZ === 0) {
-      delete copy.zIndex;
-    } else {
-      copy.zIndex = nextZ;
-    }
-    return copy;
-  });
-}
-
 /** Pure helper: applies position, size, and rotation transforms to matching components. */
 export function applyComponentTransforms(
   components: CircuitComponent[],
@@ -286,8 +246,7 @@ export function applyDeleteSelection(
 ): { next: CircuitSnapshot; deletedComps: number; deletedConns: number } {
   const compSet = new Set(compIds);
   const connSet = new Set(connIds);
-  const filteredComps = snapshot.components.filter((c) => !compSet.has(c.id));
-  const nextComps = pruneSingletonGroups(filteredComps);
+  const nextComps = snapshot.components.filter((c) => !compSet.has(c.id));
   const nextConns = snapshot.connections.filter(
     (c) =>
       !connSet.has(c.id) &&
@@ -296,7 +255,7 @@ export function applyDeleteSelection(
   );
   return {
     next: { components: nextComps, connections: nextConns },
-    deletedComps: snapshot.components.length - filteredComps.length,
+    deletedComps: snapshot.components.length - nextComps.length,
     deletedConns: snapshot.connections.length - nextConns.length,
   };
 }
@@ -317,29 +276,6 @@ export function applyDuplicateSelection(
     typeCount.set(c.type, (typeCount.get(c.type) ?? 0) + 1);
   }
 
-  // Determine which bound component groups are completely duplicated vs partially duplicated
-  const groupTotalCounts = new Map<string, number>();
-  const groupSelectedCounts = new Map<string, number>();
-  for (const c of snapshot.components) {
-    if (!c.groupId) continue;
-    groupTotalCounts.set(c.groupId, (groupTotalCounts.get(c.groupId) ?? 0) + 1);
-    if (compSet.has(c.id)) {
-      groupSelectedCounts.set(c.groupId, (groupSelectedCounts.get(c.groupId) ?? 0) + 1);
-    }
-  }
-  const clonedGroupIdMap = new Map<string, { id: string; name: string }>();
-  for (const [gid, selCount] of groupSelectedCounts.entries()) {
-    const totalCount = groupTotalCounts.get(gid) ?? 0;
-    if (selCount >= 2 && selCount === totalCount) {
-      const sample = snapshot.components.find((c) => c.groupId === gid);
-      const baseName = sample?.groupName || 'Group';
-      clonedGroupIdMap.set(gid, {
-        id: makeId('grp'),
-        name: `${baseName} (Copy)`,
-      });
-    }
-  }
-
   for (const source of snapshot.components) {
     if (!compSet.has(source.id)) continue;
     const def = SYMBOL_MAP[source.type];
@@ -347,17 +283,13 @@ export function applyDuplicateSelection(
     typeCount.set(source.type, nextIdx);
     const newId = makeId('c');
     idMap.set(source.id, newId);
-
-    const clonedGroup = source.groupId ? clonedGroupIdMap.get(source.groupId) : undefined;
-    const { groupId: _oldGid, groupName: _oldGname, ...restSource } = source;
     copiedComps.push({
-      ...restSource,
+      ...source,
       id: newId,
       name: `${def?.shortName ?? source.type} ${nextIdx}`,
       x: source.x + offsetX,
       y: source.y + offsetY,
       properties: { ...source.properties },
-      ...(clonedGroup ? { groupId: clonedGroup.id, groupName: clonedGroup.name } : {}),
     });
   }
 
@@ -394,6 +326,7 @@ export function applyDuplicateSelection(
   };
 }
 
+/** Pure history state transitions (fully unit-testable without React DOM). */
 /** Infers human-readable history entry metadata by comparing two snapshots. */
 export function inferHistoryEntryMeta(
   prev: CircuitSnapshot,
@@ -810,25 +743,6 @@ export function useHistoryManager({
     return true;
   }, [applyNextState]);
 
-  const jumpToHistory = useCallback(
-    (targetIndex: number) => {
-      lastCoalesceRef.current = { key: '', time: 0 };
-      const nextState = jumpToHistoryIndex(historyRef.current, targetIndex);
-      if (nextState === historyRef.current) return;
-      applyNextState(nextState);
-      callbacksRef.current.onSelectComp?.(null);
-      callbacksRef.current.onSelectConn?.(null);
-      callbacksRef.current.onStatus?.(`Jumped to history step #${targetIndex + 1}`);
-    },
-    [applyNextState]
-  );
-
-  const clearHistory = useCallback(() => {
-    lastCoalesceRef.current = { key: '', time: 0 };
-    applyNextState(clearHistoryStacks(historyRef.current));
-    callbacksRef.current.onStatus?.('Cleared edit history');
-  }, [applyNextState]);
-
   const placeSymbol = useCallback(
     (
       symbolId: string,
@@ -836,10 +750,11 @@ export function useHistoryManager({
       gridSize = 20,
       snapEnabled = true,
       propertyOverrides?: Record<string, number | string | boolean>,
-      customName?: string
-    ): string | undefined => {
+      customName?: string,
+      rotation = 0
+    ) => {
       const def = SYMBOL_MAP[symbolId];
-      if (!def) return undefined;
+      if (!def) return;
       const { components: curComps, connections: curConns } = presentRef.current;
       const [w, h] = def.defaultSize ?? [80, 60];
       const existingCount = curComps.filter((c) => c.type === symbolId).length;
@@ -855,7 +770,7 @@ export function useHistoryManager({
         y: snapCoord(pt.y - h / 2, gridSize, snapEnabled),
         width: w,
         height: h,
-        rotation: 0,
+        rotation: normalizePlacementRotation(rotation),
         properties: { ...def.defaults, ...(propertyOverrides ?? {}) },
       };
       commit({ components: [...curComps, newComp], connections: curConns });
@@ -863,7 +778,6 @@ export function useHistoryManager({
       callbacksRef.current.onSelectConn?.(null);
       soundFX.place(def.domain);
       callbacksRef.current.onStatus?.(`Placed ${newComp.name}`);
-      return newComp.id;
     },
     [commit]
   );
@@ -1399,6 +1313,25 @@ export function useHistoryManager({
     [commit]
   );
 
+  const resetLightingControllers = useCallback(
+    (options?: { recordHistory?: boolean; triggerMutation?: boolean }) => {
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const res = applyMasterLightingResetToComponents(curComps);
+      if (!res.changed) return false;
+      const snapshot = { components: res.components, connections: curConns };
+      if (options?.recordHistory) {
+        commit(snapshot);
+      } else {
+        setLive(snapshot);
+      }
+      if (options?.triggerMutation) {
+        callbacksRef.current.onCircuitMutated?.(res.components, curConns);
+      }
+      return true;
+    },
+    [commit, setLive]
+  );
+
   const duplicateComp = useCallback(
     (compId: string) => {
       const { components: curComps, connections: curConns } = presentRef.current;
@@ -1465,6 +1398,42 @@ export function useHistoryManager({
       soundFX.toggle();
       callbacksRef.current.onStatus?.(`Changed component to ${nextLabel}`);
       callbacksRef.current.onCircuitMutated?.(nextComps, nextConns);
+    },
+    [commit]
+  );
+
+  const autoRouteWires = useCallback(
+    (connIds: string[]) => {
+      if (connIds.length === 0) return;
+      const idSet = new Set(connIds);
+      const { components: curComps, connections: curConns } = presentRef.current;
+      const compMap = new Map(curComps.map((c) => [c.id, c]));
+      const nextConns = curConns.map((conn) => {
+        if (!idSet.has(conn.id)) return conn;
+        const fc = compMap.get(conn.from_component);
+        const tc = compMap.get(conn.to_component);
+        if (!fc || !tc) return conn;
+        const fp = findPortOnComponent(fc, conn.from_port);
+        const tp = findPortOnComponent(tc, conn.to_port);
+        if (!fp || !tp) return conn;
+
+        const startPos = conn.from_junction ?? fp.pos;
+        const endPos = conn.to_junction ?? tp.pos;
+        const startSide = conn.from_junction ? undefined : fp.side;
+        const endSide = conn.to_junction ? undefined : tp.side;
+
+        const { waypoints: _w, ...rest } = conn;
+        return {
+          ...rest,
+          points: routeOrthogonalWire(startPos, endPos, startSide, endSide, curComps, 20),
+        };
+      });
+      commit({ components: curComps, connections: nextConns });
+      soundFX.wire('electrical');
+      callbacksRef.current.onStatus?.(
+        connIds.length === 1 ? 'Auto-routed wire' : `Auto-routed ${connIds.length} wires`
+      );
+      callbacksRef.current.onCircuitMutated?.(curComps, nextConns);
     },
     [commit]
   );
@@ -1572,16 +1541,12 @@ export function useHistoryManager({
     presentRef,
     canUndo: history.past.length > 0,
     canRedo: history.future.length > 0,
-    historyEntries,
-    historyIndex,
     commit,
     commitCoalesced,
     setLive,
     reset,
     undo,
     redo,
-    jumpToHistory,
-    clearHistory,
     placeSymbol,
     moveCompLive,
     moveCompsLive,
@@ -1608,9 +1573,11 @@ export function useHistoryManager({
     updateProperty,
     updateProperties,
     toggleActuation,
+    resetLightingControllers,
     duplicateComp,
     duplicateSelection,
     changeComponentType,
+    autoRouteWires,
     groupComps,
     ungroupComps,
     renameGroup,

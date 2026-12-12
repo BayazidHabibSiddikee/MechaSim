@@ -1,5 +1,6 @@
 import React from 'react';
 import { ComponentSimState } from '../types/circuit';
+import { cameraStreamBus } from '../engine/cameraStreamBus';
 
 export interface DigitalIcRenderParams {
   type: string;
@@ -94,8 +95,8 @@ export function renderDigitalIcSymbol({
         {[0.16, 0.39, 0.61, 0.84].map((f) => (
           <line key={f} x1={0} y1={h * f} x2={bx} y2={h * f} stroke={stroke} strokeWidth={sw} />
         ))}
-        <line x1={w * 0.35} y1={h} x2={w * 0.35} y2={h - 14} stroke={stroke} strokeWidth={sw} />
-        <line x1={w * 0.65} y1={h} x2={w * 0.65} y2={h - 19} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.35} y1={h} x2={w * 0.35} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.65} y1={h} x2={w * 0.65} y2={cy} stroke={stroke} strokeWidth={sw} />
         <line x1={w - bx} y1={cy} x2={w} y2={cy} stroke={out ? HIGH_COL : stroke} strokeWidth={sw} />
         {/* Classic IEEE Trapezoid Multiplexer */}
         <polygon
@@ -116,8 +117,8 @@ export function renderDigitalIcSymbol({
     return (
       <g>
         <line x1={0} y1={cy} x2={bx} y2={cy} stroke={active ? HIGH_COL : stroke} strokeWidth={sw} />
-        <line x1={w * 0.33} y1={h} x2={w * 0.33} y2={h - 18} stroke={stroke} strokeWidth={sw} />
-        <line x1={w * 0.67} y1={h} x2={w * 0.67} y2={h - 14} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.33} y1={h} x2={w * 0.33} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.67} y1={h} x2={w * 0.67} y2={cy} stroke={stroke} strokeWidth={sw} />
         {[0.2, 0.4, 0.6, 0.8].map((f, idx) => (
           <line key={f} x1={w - bx} y1={h * f} x2={w} y2={h * f} stroke={active && sel === idx ? HIGH_COL : stroke} strokeWidth={sw} />
         ))}
@@ -158,7 +159,7 @@ export function renderDigitalIcSymbol({
     return (
       <g>
         {[0.25, 0.55, 0.82].map((f) => (
-          <line key={f} x1={0} y1={h * f} x2={bx} y2={h * f} stroke={stroke} strokeWidth={sw} />
+          <line key={f} x1={0} y1={h * f} x2={bx + 12} y2={h * f} stroke={stroke} strokeWidth={sw} />
         ))}
         {[0.2, 0.4, 0.6, 0.8].map((f, idx) => (
           <line key={f} x1={bx + bw} y1={h * f} x2={w} y2={h * f} stroke={(code & (1 << idx)) !== 0 ? HIGH_COL : stroke} strokeWidth={sw} />
@@ -189,9 +190,9 @@ export function renderDigitalIcSymbol({
         {[0.2, 0.4, 0.6, 0.8].map((f) => (
           <line key={f} x1={0} y1={h * f} x2={bx} y2={h * f} stroke={stroke} strokeWidth={sw} />
         ))}
-        <line x1={w * 0.3} y1={h} x2={w * 0.3} y2={by + bh - 8} stroke={stroke} strokeWidth={sw} />
-        <line x1={w * 0.7} y1={h} x2={w * 0.7} y2={by + bh - 8} stroke={stroke} strokeWidth={sw} />
-        <line x1={bx + bw} y1={cy} x2={w} y2={cy} stroke={vOut > 0.1 ? HIGH_COL : stroke} strokeWidth={sw} />
+        <line x1={w * 0.3} y1={h} x2={w * 0.3} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={w * 0.7} y1={h} x2={w * 0.7} y2={cy} stroke={stroke} strokeWidth={sw} />
+        <line x1={bx + bw - 10} y1={cy} x2={w} y2={cy} stroke={vOut > 0.1 ? HIGH_COL : stroke} strokeWidth={sw} />
         <polygon
           points={`${bx},${by} ${bx + bw - 10},${by} ${bx + bw},${cy} ${bx + bw - 10},${by + bh - 8} ${bx},${by + bh - 8}`}
           fill="#FFFFFF"
@@ -381,16 +382,341 @@ export function renderDigitalIcSymbol({
 
   if (type === 'speaker_8ohm') {
     const active = Boolean(simState?.energized);
+    const audioTrack = String(simState?.audioTrackName ?? properties?.audio_track_name ?? '');
+    const micLive = active && (simState?.audioMode === 'mic' || Boolean(properties?.mic_passthrough));
+    const isMp3 = simState?.audioMode === 'mp3' || Boolean(audioTrack);
+    const freqTxt = simState?.freqHz ? `${Math.round(simState.freqHz)}Hz` : `${Number(properties?.tone_hz ?? 440)}Hz`;
+    const badgeTxt = micLive
+      ? 'LIVE MIC'
+      : isMp3
+        ? `MP3${audioTrack ? `: ${audioTrack.slice(0, 8)}` : ''}`
+        : freqTxt;
     return (
       <g>
-        <line x1={0} y1={h * 0.3} x2={22} y2={h * 0.3} stroke="#DC2626" strokeWidth={sw} />
-        <line x1={0} y1={h * 0.7} x2={22} y2={h * 0.7} stroke="#2563EB" strokeWidth={sw} />
-        {/* IEC Loudspeaker Magnet & Cone */}
-        <rect x={22} y={cy - 14} width={16} height={28} rx={1.5} fill="#CBD5E1" stroke={stroke} strokeWidth={sw} />
-        <polygon points={`38,${cy - 14} 58,${cy - 26} 58,${cy + 26} 38,${cy + 14}`} fill={active ? '#DBEAFE' : '#FFFFFF'} stroke={active ? ACT_COL : stroke} strokeWidth={sw} />
+        {/* Terminal leads from left boundary (x=0) into speaker magnet frame */}
+        <line x1={0} y1={h * 0.3} x2={20} y2={h * 0.3} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.7} x2={20} y2={h * 0.7} stroke="#2563EB" strokeWidth={sw} />
+        <rect x={16} y={h * 0.3 - 2.2} width={4} height={4.4} rx={0.8} fill="#DC2626" />
+        <rect x={16} y={h * 0.7 - 2.2} width={4} height={4.4} rx={0.8} fill="#2563EB" />
+        {/* Ferrite Magnet & Voice-Coil Yoke */}
+        <rect x={20} y={cy - 14} width={15} height={28} rx={2} fill="#334155" stroke={stroke} strokeWidth={sw} />
+        <rect x={23} y={cy - 10} width={9} height={20} rx={1} fill="#64748B" />
+        {/* Dynamic Diaphragm Cone & Dust Cap */}
+        <polygon
+          points={`35,${cy - 13} 57,${cy - 25} 57,${cy + 25} 35,${cy + 13}`}
+          fill={active ? '#DBEAFE' : '#F8FAFC'}
+          stroke={active ? ACT_COL : stroke}
+          strokeWidth={sw}
+        />
+        <path
+          d={`M 36 ${cy - 7} A 7 7 0 0 1 36 ${cy + 7}`}
+          fill={active ? '#0284C7' : '#475569'}
+        />
+        <line x1={46} y1={cy - 18} x2={46} y2={cy + 18} stroke={active ? '#38BDF8' : '#CBD5E1'} strokeWidth={1} strokeDasharray="2 2" />
         {/* Acoustic wave arcs */}
-        <path d={`M 63 ${cy - 10} A 12 12 0 0 1 63 ${cy + 10}`} fill="none" stroke={active ? ACT_COL : '#94A3B8'} strokeWidth={1.6} />
-        <path d={`M 69 ${cy - 16} A 18 18 0 0 1 69 ${cy + 16}`} fill="none" stroke={active ? ACT_COL : '#94A3B8'} strokeWidth={1.4} />
+        <path
+          d={`M 62 ${cy - 10} A 12 12 0 0 1 62 ${cy + 10}`}
+          fill="none"
+          stroke={active ? '#0284C7' : '#94A3B8'}
+          strokeWidth={active ? 1.8 : 1.3}
+        />
+        <path
+          d={`M 68 ${cy - 16} A 18 18 0 0 1 68 ${cy + 16}`}
+          fill="none"
+          stroke={active ? '#0EA5E9' : '#CBD5E1'}
+          strokeWidth={active ? 1.5 : 1.1}
+        />
+        {!thumbnail && (
+          <text
+            x={39}
+            y={h - 2}
+            textAnchor="middle"
+            fontSize={6.5}
+            fontWeight={700}
+            fontFamily={MONO}
+            fill={active ? '#0284C7' : '#475569'}
+          >
+            8Ω · {badgeTxt}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'microphone_input') {
+    const active = Boolean(simState?.energized);
+    const micLive = active && Boolean(properties?.mic_live);
+    const dbVal = Math.round(Number(simState?.analogValue ?? properties?.sound_db ?? 40));
+    const levelFrac = Math.max(0.08, Math.min(1, (dbVal - 32) / 72));
+    const srKhz = Math.round(Number(properties?.sample_rate_hz ?? 16000) / 1000);
+    return (
+      <g>
+        {/* Left power leads (VCC / GND) */}
+        <line x1={0} y1={h * 0.25} x2={14} y2={h * 0.25} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.75} x2={14} y2={h * 0.75} stroke="#2563EB" strokeWidth={sw} />
+        {/* Right output leads (OUT analog + BUS PCM) */}
+        <line x1={w - 14} y1={h * 0.32} x2={w} y2={h * 0.32} stroke="#10B981" strokeWidth={sw} />
+        <line x1={w - 14} y1={h * 0.68} x2={w} y2={h * 0.68} stroke="#8B5CF6" strokeWidth={sw} />
+        {/* Shielded Audio Interface PCB Module */}
+        <rect
+          x={14}
+          y={5}
+          width={w - 28}
+          height={h - 14}
+          rx={5}
+          fill="#0F172A"
+          stroke={micLive ? '#10B981' : active ? '#38BDF8' : stroke}
+          strokeWidth={sw}
+        />
+        {/* Condenser Mic Capsule */}
+        <rect
+          x={22}
+          y={cy - 16}
+          width={18}
+          height={26}
+          rx={9}
+          fill={micLive ? '#064E3B' : '#1E293B'}
+          stroke={micLive ? '#34D399' : '#94A3B8'}
+          strokeWidth={1.3}
+        />
+        <line x1={26} y1={cy - 9} x2={36} y2={cy - 9} stroke={micLive ? '#6EE7B7' : '#64748B'} strokeWidth={1} />
+        <line x1={25} y1={cy - 4} x2={37} y2={cy - 4} stroke={micLive ? '#6EE7B7' : '#64748B'} strokeWidth={1} />
+        <line x1={26} y1={cy + 1} x2={36} y2={cy + 1} stroke={micLive ? '#6EE7B7' : '#64748B'} strokeWidth={1} />
+        {/* Mic U-yoke stand */}
+        <path
+          d={`M 20 ${cy + 2} A 11 11 0 0 0 42 ${cy + 2}`}
+          fill="none"
+          stroke={micLive ? '#34D399' : '#94A3B8'}
+          strokeWidth={1.3}
+        />
+        <line x1={31} y1={cy + 13} x2={31} y2={cy + 18} stroke="#94A3B8" strokeWidth={1.3} />
+        {/* Live PCM Waveform & Level Meter Bars */}
+        {[0, 1, 2, 3, 4].map((i) => {
+          const barH = micLive
+            ? Math.max(4, Math.min(24, (6 + ((i * 7 + dbVal) % 16)) * levelFrac))
+            : 4;
+          const bx = 48 + i * 7;
+          return (
+            <rect
+              key={i}
+              x={bx}
+              y={cy - barH / 2 - 2}
+              width={4.5}
+              height={barH}
+              rx={1.2}
+              fill={micLive ? (i >= 4 ? '#F59E0B' : '#34D399') : '#334155'}
+            />
+          );
+        })}
+        {/* Live recording LED */}
+        <circle cx={w - 22} cy={13} r={2.8} fill={micLive ? '#EF4444' : '#334155'} />
+        {!thumbnail && (
+          <text
+            x={w / 2}
+            y={h - 1.5}
+            textAnchor="middle"
+            fontSize={6.2}
+            fontWeight={700}
+            fontFamily={MONO}
+            fill={micLive ? '#10B981' : '#64748B'}
+          >
+            {micLive ? `LIVE MIC · ${dbVal}dB` : `MIC IN · ${srKhz}kHz`}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'speaker_output') {
+    const active = Boolean(simState?.energized);
+    const audioTrack = String(simState?.audioTrackName ?? properties?.audio_track_name ?? '');
+    const micLive = active && (simState?.audioMode === 'mic' || Boolean(properties?.mic_passthrough));
+    const isMp3 = simState?.audioMode === 'mp3' || Boolean(audioTrack);
+    const srKhz = Math.round(Number(properties?.sample_rate_hz ?? 16000) / 1000);
+    const badgeTxt = micLive
+      ? 'LIVE MIC'
+      : isMp3
+        ? `MP3:${audioTrack.slice(0, 7)}`
+        : active
+          ? `PCM ${srKhz}k`
+          : 'SPK OUT';
+    return (
+      <g>
+        {/* Left leads: IN+, IN-, BUS */}
+        <line x1={0} y1={h * 0.24} x2={16} y2={h * 0.24} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.54} x2={16} y2={h * 0.54} stroke="#2563EB" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.84} x2={16} y2={h * 0.84} stroke="#8B5CF6" strokeWidth={sw} />
+        {/* DAC / Amp Driver Stage Module */}
+        <rect
+          x={16}
+          y={8}
+          width={24}
+          height={h - 20}
+          rx={3}
+          fill="#0F172A"
+          stroke={active ? '#38BDF8' : stroke}
+          strokeWidth={sw}
+        />
+        <text x={28} y={cy - 4} textAnchor="middle" fontSize={6} fontWeight={700} fontFamily={MONO} fill="#94A3B8">
+          DAC
+        </text>
+        <text x={28} y={cy + 6} textAnchor="middle" fontSize={5.5} fontWeight={700} fontFamily={MONO} fill="#A78BFA">
+          BUS
+        </text>
+        {/* Dynamic Speaker Cone */}
+        <polygon
+          points={`40,${cy - 14} 68,${cy - 28} 68,${cy + 24} 40,${cy + 10}`}
+          fill={active ? '#DBEAFE' : '#F8FAFC'}
+          stroke={active ? ACT_COL : stroke}
+          strokeWidth={sw}
+        />
+        <path
+          d={`M 41 ${cy - 8} A 8 8 0 0 1 41 ${cy + 4}`}
+          fill={active ? '#0284C7' : '#475569'}
+        />
+        {/* Acoustic Wave Arcs */}
+        <path
+          d={`M 74 ${cy - 11} A 13 13 0 0 1 74 ${cy + 9}`}
+          fill="none"
+          stroke={active ? '#0284C7' : '#94A3B8'}
+          strokeWidth={active ? 2 : 1.3}
+        />
+        <path
+          d={`M 81 ${cy - 18} A 20 20 0 0 1 81 ${cy + 16}`}
+          fill="none"
+          stroke={active ? '#0EA5E9' : '#CBD5E1'}
+          strokeWidth={active ? 1.6 : 1.1}
+        />
+        <path
+          d={`M 88 ${cy - 23} A 26 26 0 0 1 88 ${cy + 21}`}
+          fill="none"
+          stroke={active ? '#38BDF8' : '#E2E8F0'}
+          strokeWidth={active ? 1.2 : 0.9}
+        />
+        {!thumbnail && (
+          <text
+            x={w / 2}
+            y={h - 1.5}
+            textAnchor="middle"
+            fontSize={6.2}
+            fontWeight={700}
+            fontFamily={MONO}
+            fill={micLive ? '#10B981' : active ? '#0284C7' : '#475569'}
+          >
+            {badgeTxt}
+          </text>
+        )}
+      </g>
+    );
+  }
+
+  if (type === 'lighting_controller') {
+    const isRunningSnap = simState !== undefined;
+    const on = isRunningSnap && Boolean(simState?.energized || simState?.actuated);
+    const armed = Boolean(properties?.actuated);
+    const brightness = Math.max(
+      0,
+      Math.min(100, Math.round(Number(simState?.ledBrightnessPct ?? properties?.brightness_pct ?? 100)))
+    );
+    const dimFrac = on ? brightness / 100 : 0;
+    const bodyLeft = 16;
+    const bodyRight = w - 16;
+    const bulbCx = cx + 8;
+    const bulbCy = cy - 6;
+
+    return (
+      <g>
+        {/* Left leads: VCC (0.22), GND (0.50), CTRL (0.78) */}
+        <line x1={0} y1={h * 0.22} x2={bodyLeft} y2={h * 0.22} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.50} x2={bodyLeft} y2={h * 0.50} stroke="#2563EB" strokeWidth={sw} />
+        <line x1={0} y1={h * 0.78} x2={bodyLeft} y2={h * 0.78} stroke={simState?.logicOut ? '#10B981' : '#0284C7'} strokeWidth={sw} />
+        {/* Right leads: COM (0.30), OUT (0.70) */}
+        <line x1={bodyRight} y1={h * 0.30} x2={w} y2={h * 0.30} stroke="#D97706" strokeWidth={sw} />
+        <line x1={bodyRight} y1={h * 0.70} x2={w} y2={h * 0.70} stroke={on ? '#F59E0B' : stroke} strokeWidth={sw} />
+
+        {/* Controller Enclosure */}
+        <rect
+          x={bodyLeft}
+          y={5}
+          width={bodyRight - bodyLeft}
+          height={h - 14}
+          rx={5}
+          fill="#0F172A"
+          stroke={on ? '#F59E0B' : armed ? '#38BDF8' : stroke}
+          strokeWidth={sw}
+        />
+
+        {/* Switched relay / dimmer contact symbol on right side */}
+        <circle cx={cx - 10} cy={cy - 10} r={2.2} fill={on ? '#FBBF24' : '#94A3B8'} />
+        <circle cx={cx - 10} cy={cy + 8} r={2.2} fill={on ? '#FBBF24' : '#94A3B8'} />
+        <line
+          x1={cx - 10}
+          y1={cy + 8}
+          x2={on ? cx - 10 : cx - 18}
+          y2={on ? cy - 10 : cy - 8}
+          stroke={on ? '#FBBF24' : '#94A3B8'}
+          strokeWidth={1.8}
+          strokeLinecap="round"
+        />
+
+        {/* Lighting Lamp Emblem */}
+        {on && (
+          <circle
+            cx={bulbCx}
+            cy={bulbCy}
+            r={14}
+            fill={`rgba(251, 191, 36, ${(0.12 + 0.24 * dimFrac).toFixed(2)})`}
+          />
+        )}
+        <circle
+          cx={bulbCx}
+          cy={bulbCy}
+          r={10}
+          fill={on ? '#FEF3C7' : '#1E293B'}
+          stroke={on ? '#F59E0B' : '#64748B'}
+          strokeWidth={1.4}
+        />
+        <path
+          d={`M ${bulbCx - 4.5} ${bulbCy - 4.5} L ${bulbCx + 4.5} ${bulbCy + 4.5} M ${bulbCx + 4.5} ${bulbCy - 4.5} L ${bulbCx - 4.5} ${bulbCy + 4.5}`}
+          stroke={on ? '#D97706' : '#64748B'}
+          strokeWidth={1.2}
+          strokeLinecap="round"
+        />
+        {on && (
+          <>
+            <line x1={bulbCx} y1={bulbCy - 14} x2={bulbCx} y2={bulbCy - 12} stroke="#FBBF24" strokeWidth={1.3} strokeLinecap="round" />
+            <line x1={bulbCx + 10} y1={bulbCy - 10} x2={bulbCx + 8.5} y2={bulbCy - 8.5} stroke="#FBBF24" strokeWidth={1.3} strokeLinecap="round" />
+            <line x1={bulbCx + 14} y1={bulbCy} x2={bulbCx + 12} y2={bulbCy} stroke="#FBBF24" strokeWidth={1.3} strokeLinecap="round" />
+          </>
+        )}
+
+        {/* Dimmer bar */}
+        <rect x={bodyLeft + 7} y={h - 19} width={bodyRight - bodyLeft - 14} height={4} rx={2} fill="#1E293B" />
+        <rect
+          x={bodyLeft + 7}
+          y={h - 19}
+          width={Math.max(0, ((bodyRight - bodyLeft - 14) * (on ? brightness : 0)) / 100)}
+          height={4}
+          rx={2}
+          fill={on ? '#FBBF24' : '#334155'}
+        />
+
+        {/* Status Indicator LED */}
+        <circle cx={bodyRight - 8} cy={12} r={2.8} fill={on ? '#FBBF24' : '#334155'} />
+
+        {!thumbnail && (
+          <text
+            x={w / 2}
+            y={h - 1.5}
+            textAnchor="middle"
+            fontSize={6.2}
+            fontWeight={700}
+            fontFamily={MONO}
+            fill={on ? '#D97706' : '#64748B'}
+          >
+            {on ? `LIGHT ON · ${brightness}%` : 'LIGHT OFF'}
+          </text>
+        )}
       </g>
     );
   }
@@ -400,22 +726,19 @@ export function renderDigitalIcSymbol({
     const rOn = (pv.R ?? 0) >= 1.6;
     const gOn = (pv.G ?? 0) >= 1.6;
     const bOn = (pv.B ?? 0) >= 1.6;
-    const r = rOn ? 239 : 226;
-    const g = gOn ? 200 : 232;
-    const b = bOn ? 246 : 240;
     const ledFill = rOn || gOn || bOn ? `rgb(${rOn ? 239 : 40}, ${gOn ? 210 : 40}, ${bOn ? 245 : 40})` : '#F8FAFC';
     return (
       <g>
         {[0.22, 0.5, 0.78].map((f, idx) => (
-          <line key={f} x1={0} y1={h * f} x2={24} y2={h * f} stroke={['#EF4444', '#10B981', '#3B82F6'][idx]} strokeWidth={sw} />
+          <line key={f} x1={0} y1={h * f} x2={cx + 6} y2={h * f} stroke={['#EF4444', '#10B981', '#3B82F6'][idx]} strokeWidth={sw} />
         ))}
-        <line x1={cx} y1={h} x2={cx} y2={cy + 20} stroke={stroke} strokeWidth={sw} />
-        <circle cx={cx + 6} cy={cy - 2} r={20} fill={ledFill} stroke={stroke} strokeWidth={sw} />
-        <circle cx={cx + 6} cy={cy - 2} r={12} fill="none" stroke={stroke} strokeWidth={1.1} strokeDasharray="3 2" />
+        <line x1={cx} y1={h} x2={cx} y2={cy - 2} stroke={stroke} strokeWidth={sw} />
+        <circle cx={cx + 4} cy={cy} r={21} fill={ledFill} stroke={stroke} strokeWidth={sw} />
+        <circle cx={cx + 4} cy={cy} r={12.5} fill="none" stroke={stroke} strokeWidth={1.1} strokeDasharray="3 2" />
         {/* R/G/B chips inside dome */}
-        <circle cx={cx + 1} cy={cy - 7} r={3} fill={rOn ? '#EF4444' : '#FCA5A5'} />
-        <circle cx={cx + 11} cy={cy - 2} r={3} fill={gOn ? '#10B981' : '#86EFAC'} />
-        <circle cx={cx + 1} cy={cy + 4} r={3} fill={bOn ? '#3B82F6' : '#93C5FD'} />
+        <circle cx={cx - 1} cy={cy - 6} r={3} fill={rOn ? '#EF4444' : '#FCA5A5'} />
+        <circle cx={cx + 9} cy={cy} r={3} fill={gOn ? '#10B981' : '#86EFAC'} />
+        <circle cx={cx - 1} cy={cy + 6} r={3} fill={bOn ? '#3B82F6' : '#93C5FD'} />
       </g>
     );
   }
@@ -430,16 +753,114 @@ export function renderDigitalIcSymbol({
             String(properties?.title ?? 'SSD1306').slice(0, 20),
             String(properties?.message ?? 'I2C 128x64').slice(0, 20),
           ];
+    const isCameraView =
+      Boolean(properties?.camera_view) ||
+      (lines[0] ?? '').toUpperCase().startsWith('CAM:');
     const hasMultiLine = lines.length > 2 && lines.slice(2).some((l) => l.trim().length > 0);
+    const scrX = 14;
+    const scrY = 24;
+    const scrW = w - 28;
+    const scrH = h - 36;
+
+    // Live PC webcam monochrome feed (if user enabled PC Camera) + OLED status text
+    const camBusState = cameraStreamBus.getState();
+    const liveWebcamOledUrl =
+      camBusState.status === 'live' ? camBusState.oledFrameDataUrl : null;
+    const joined = lines.join(' ');
+    const flashOn = /FLASH:ON|FL:ON/i.test(joined);
+
     return (
       <g>
         {[0.2, 0.4, 0.6, 0.8].map((f) => (
           <line key={f} x1={w * f} y1={0} x2={w * f} y2={12} stroke={stroke} strokeWidth={sw} />
         ))}
         <rect x={8} y={12} width={w - 16} height={h - 18} rx={4} fill="#1D4ED8" stroke={stroke} strokeWidth={sw} />
-        <rect x={14} y={24} width={w - 28} height={h - 36} rx={2} fill="#0F172A" stroke="#334155" strokeWidth={1.2} />
+        <rect
+          x={scrX}
+          y={scrY}
+          width={scrW}
+          height={scrH}
+          rx={2}
+          fill={on && isCameraView && flashOn ? '#0C2538' : '#060D18'}
+          stroke="#334155"
+          strokeWidth={1.2}
+        />
         {on ? (
-          hasMultiLine ? (
+          isCameraView ? (
+            <>
+              {/* Dual-zone SSD1306 Yellow Top Status Strip */}
+              <rect x={scrX + 1} y={scrY + 1} width={scrW - 2} height={11} fill="#0F172A" />
+              <text
+                x={scrX + 4}
+                y={scrY + 9}
+                fontSize={6.2}
+                fontWeight={700}
+                fontFamily={MONO}
+                fill="#FACC15"
+              >
+                {(liveWebcamOledUrl
+                  ? `CAM:PC LIVE F${camBusState.frameSeq}`
+                  : (lines[0] ?? 'CAM:OV2640 READY')
+                ).slice(0, 19)}
+              </text>
+
+              {liveWebcamOledUrl ? (
+                /* Real-time 1-bit monochrome dithered PC webcam image on SSD1306 OLED */
+                <image
+                  href={liveWebcamOledUrl}
+                  x={scrX + 2}
+                  y={scrY + 13}
+                  width={scrW - 4}
+                  height={Math.max(10, scrH - 24)}
+                  preserveAspectRatio="xMidYMid slice"
+                />
+              ) : (
+                /* Clean OV2640 Camera Standby Viewfinder (no fake cylinder) */
+                <g>
+                  <path
+                    d={`M ${scrX + 6} ${scrY + 20} L ${scrX + 6} ${scrY + 15} L ${scrX + 11} ${scrY + 15} M ${scrX + scrW - 11} ${scrY + 15} L ${scrX + scrW - 6} ${scrY + 15} L ${scrX + scrW - 6} ${scrY + 20} M ${scrX + 6} ${scrY + scrH - 16} L ${scrX + 6} ${scrY + scrH - 11} L ${scrX + 11} ${scrY + scrH - 11} M ${scrX + scrW - 11} ${scrY + scrH - 11} L ${scrX + scrW - 6} ${scrY + scrH - 11} L ${scrX + scrW - 6} ${scrY + scrH - 16}`}
+                    fill="none"
+                    stroke="#38BDF8"
+                    strokeWidth={1}
+                  />
+                  <rect
+                    x={scrX + scrW * 0.22}
+                    y={scrY + scrH * 0.28}
+                    width={scrW * 0.56}
+                    height={scrH * 0.42}
+                    fill="none"
+                    stroke="#22D3EE"
+                    strokeDasharray="2 1.5"
+                    strokeWidth={0.9}
+                  />
+                  <circle
+                    cx={scrX + scrW * 0.5}
+                    cy={scrY + scrH * 0.49}
+                    r={6.5}
+                    fill="none"
+                    stroke="#38BDF8"
+                    strokeWidth={1}
+                  />
+                  <circle cx={scrX + scrW * 0.5} cy={scrY + scrH * 0.49} r={2.4} fill="#38BDF8" />
+                </g>
+              )}
+
+              {/* Bottom OLED Live Telemetry Line */}
+              <text
+                x={scrX + 4}
+                y={scrY + scrH - 3}
+                fontSize={5.8}
+                fontWeight={600}
+                fontFamily={MONO}
+                fill={flashOn ? '#FEF08A' : '#BAE6FD'}
+              >
+                {(liveWebcamOledUrl
+                  ? `LUMA:${camBusState.brightnessPct}% MOT:${camBusState.motionPct}%`
+                  : (lines[2] || lines[1] || 'ENABLE PC CAMERA')
+                ).slice(0, 20)}
+              </text>
+            </>
+          ) : hasMultiLine ? (
             <>
               {lines.map((ln, i) => (
                 <text
@@ -528,7 +949,7 @@ export function renderDigitalIcSymbol({
     return (
       <g>
         {[0.25, 0.5, 0.75].map((f, idx) => (
-          <line key={f} x1={0} y1={h * f} x2={24} y2={h * f} stroke={['#DC2626', '#2563EB', WARN_COL][idx]} strokeWidth={sw} />
+          <line key={f} x1={0} y1={h * f} x2={cx + 10} y2={h * f} stroke={['#DC2626', '#2563EB', WARN_COL][idx]} strokeWidth={sw} />
         ))}
         <circle cx={cx + 10} cy={cy} r={27} fill={active ? '#DBEAFE' : '#FFFFFF'} stroke={active ? ACT_COL : stroke} strokeWidth={sw} />
         <circle cx={cx + 10} cy={cy} r={19} fill="none" stroke={stroke} strokeWidth={1.2} strokeDasharray="4 3" />
@@ -542,8 +963,8 @@ export function renderDigitalIcSymbol({
     const active = Boolean(simState?.energized);
     return (
       <g>
-        <line x1={0} y1={cy} x2={22} y2={cy} stroke="#DC2626" strokeWidth={sw} />
-        <line x1={w - 22} y1={cy} x2={w} y2={cy} stroke="#2563EB" strokeWidth={sw} />
+        <line x1={0} y1={cy} x2={cx - 18} y2={cy} stroke="#DC2626" strokeWidth={sw} />
+        <line x1={cx + 18} y1={cy} x2={w} y2={cy} stroke="#2563EB" strokeWidth={sw} />
         <circle cx={cx} cy={cy} r={18} fill={active ? '#FEF3C7' : '#E2E8F0'} stroke={active ? WARN_COL : stroke} strokeWidth={sw} />
         {/* Vibration arcs */}
         <path d={`M ${cx - 24} ${cy - 10} Q ${cx - 28} ${cy} ${cx - 24} ${cy + 10}`} fill="none" stroke={active ? WARN_COL : '#94A3B8'} strokeWidth={1.5} />

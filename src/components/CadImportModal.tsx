@@ -25,7 +25,6 @@ import {
   createDefaultEnabledAddons,
   resolveFileSupportStatus,
 } from '../core/workspace/workspaceSettings';
-import { triggerBinaryDownload } from '../utils/download';
 
 interface CadImportModalProps {
   open: boolean;
@@ -137,7 +136,13 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
 
   const handleDownloadSample = (spec: SampleCadSpec) => {
     const buffer = spec.generate();
-    triggerBinaryDownload(buffer, spec.fileName, 'application/octet-stream');
+    const blob = new Blob([buffer], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = spec.fileName;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleCommit = () => {
@@ -151,11 +156,11 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
   const bbox = previewModel?.metadata.boundingBox;
 
   return (
-    <div role="button" tabIndex={0}
+    <div
       className="fixed inset-0 z-50 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4"
       onClick={handleClose}
     >
-      <div role="button" tabIndex={0}
+      <div
         className="w-full max-w-3xl max-h-[88vh] flex flex-col bg-[var(--fs-surface)] border border-[var(--fs-border-strong)] rounded-lg shadow-2xl overflow-hidden text-[var(--fs-text-1)]"
         onClick={(e) => e.stopPropagation()}
       >
@@ -196,7 +201,7 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
           />
 
           {/* Dropzone */}
-          <div role="button" tabIndex={0}
+          <div
             onDragOver={(e) => {
               e.preventDefault();
               setDragActive(true);

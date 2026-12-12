@@ -61,10 +61,7 @@ export function buildStandaloneSvgForExport(
   }
   attrs += ` width="${safeW}" height="${safeH}" viewBox="0 0 ${safeW} ${safeH}"`;
 
-  const bgRect =
-    backgroundColor === 'transparent'
-      ? ''
-      : `<rect data-export-bg="true" x="0" y="0" width="${safeW}" height="${safeH}" fill="${backgroundColor}"/>`;
+  const bgRect = `<rect data-export-bg="true" x="0" y="0" width="${safeW}" height="${safeH}" fill="${backgroundColor}"/>`;
   const replaced = rawSvgMarkup.replace(/<svg\b[^>]*>/i, `<svg${attrs}>${bgRect}`);
   return replaced;
 }
@@ -107,12 +104,8 @@ export async function exportSvgElementToPng(
       throw new Error('2D canvas context unavailable for PNG export.');
     }
 
-    if (backgroundColor !== 'transparent') {
-      ctx.fillStyle = backgroundColor;
-      ctx.fillRect(0, 0, widthPx, heightPx);
-    } else {
-      ctx.clearRect(0, 0, widthPx, heightPx);
-    }
+    ctx.fillStyle = backgroundColor;
+    ctx.fillRect(0, 0, widthPx, heightPx);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
     ctx.scale(scale, scale);
@@ -123,16 +116,21 @@ export async function exportSvgElementToPng(
       canvas.toBlob((b) => resolve(b), 'image/png')
     );
 
+    const a = document.createElement('a');
     if (pngBlob) {
-      const { triggerBlobDownload } = await import('./download');
-      triggerBlobDownload(pngBlob, filename);
+      const pngUrl = URL.createObjectURL(pngBlob);
+      a.href = pngUrl;
+      a.download = filename;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
     } else {
-      const { triggerDataUrlDownload } = await import('./download');
-      triggerDataUrlDownload(canvas.toDataURL('image/png'), filename);
+      a.href = canvas.toDataURL('image/png');
+      a.download = filename;
+      a.click();
     }
 
     return { filename, widthPx, heightPx, scale };
   } finally {
-    window.setTimeout(() => URL.revokeObjectURL(svgUrl), 5000);
+    URL.revokeObjectURL(svgUrl);
   }
 }

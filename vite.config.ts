@@ -5,7 +5,7 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 function registerSwDevMiddlewarePlugin(): Plugin {
   return {
-    name: 'robosim:register-sw-dev-fallback',
+    name: 'mechasim:register-sw-dev-fallback',
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
@@ -36,10 +36,10 @@ export default defineConfig({
       includeAssets: ['icon.svg', 'manifest.json', 'favicon.ico', 'apple-touch-icon.png'],
       manifest: {
         id: '/',
-        name: 'RoboSim — From Simulation to Creation',
-        short_name: 'RoboSim',
+        name: 'MechaSim - Simulation to Creation',
+        short_name: 'MechaSim',
         description:
-          'Multi-domain Hydraulic, Pneumatic, Electronics, Analog/RF SPICE, Ultiboard PCB, 3D Digital Twin, PLC & C++ MCU Mechatronics Simulator for Windows, Linux, and macOS.',
+          'Mechatronics simulation software for fluid power, electrical and SPICE analysis, power electronics, FFT, PLC automation, PCB/ECAD, MCU workflows, and 3D visualization.',
         theme_color: '#ffffff',
         background_color: '#ffffff',
         display: 'standalone',

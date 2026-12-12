@@ -599,7 +599,7 @@ export const McuCodeEditor: React.FC<McuCodeEditorProps> = ({
             autoCorrect="off"
             wrap="off"
             placeholder="// Write or load Arduino / ESP32 / STM32 / RP2040 C/C++ firmware here..."
-            className="absolute inset-0 z-10 w-full h-full resize-none bg-transparent text-transparent caret-cyan-300 selection:bg-sky-500/30 font-mono text-xs leading-5 py-2.5 px-3 focus-visible:outline-2 focus-visible:outline-blue-500 overflow-auto whitespace-pre"
+            className="absolute inset-0 z-10 w-full h-full resize-none bg-transparent text-transparent caret-cyan-300 selection:bg-sky-500/30 font-mono text-xs leading-5 py-2.5 px-3 focus:outline-none overflow-auto whitespace-pre"
           />
 
           {/* Context-Aware Hardware C++ & Pin IntelliSense Popup */}

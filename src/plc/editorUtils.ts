@@ -290,6 +290,30 @@ export function moveRung(rungs: PLCRung[], rungId: string, direction: 'up' | 'do
   return next;
 }
 
+/** Reorders a rung before or after a target rung immutably */
+export function reorderRung(
+  rungs: PLCRung[],
+  sourceRungId: string,
+  targetRungId: string,
+  position: 'before' | 'after' = 'before'
+): PLCRung[] {
+  if (sourceRungId === targetRungId) return rungs;
+  const sourceIdx = rungs.findIndex((r) => r.id === sourceRungId);
+  const initialTargetIdx = rungs.findIndex((r) => r.id === targetRungId);
+  if (sourceIdx < 0 || initialTargetIdx < 0) return rungs;
+
+  const next = [...rungs];
+  const [picked] = next.splice(sourceIdx, 1);
+  const targetIdx = next.findIndex((r) => r.id === targetRungId);
+  if (targetIdx < 0) return rungs;
+
+  const insertIdx = position === 'before' ? targetIdx : targetIdx + 1;
+  next.splice(insertIdx, 0, picked);
+
+  if (insertIdx === sourceIdx) return rungs;
+  return next;
+}
+
 /** Removes a node by ID cleanly, collapsing single-child SERIES/PARALLEL wrappers */
 export function removeNodeFromTree(root: LadderNode, targetId: string): LadderNode | null {
   if (root.id === targetId) return null;
@@ -310,6 +334,162 @@ export function removeNodeFromTree(root: LadderNode, targetId: string): LadderNo
     return { ...root, branches: remaining };
   }
   return root;
+}
+
+/** Moves a node one step left or right within its enclosing SERIES chain (or into parent SERIES). */
+export function moveNodeInTree(
+  root: LadderNode,
+  targetId: string,
+  direction: 'left' | 'right'
+): { nextRoot: LadderNode; moved: boolean } {
+  if (root.kind === 'SERIES') {
+    const idx = root.children.findIndex((c) => c.id === targetId);
+    if (idx !== -1) {
+      const swapIdx = direction === 'left' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= root.children.length) {
+        return { nextRoot: root, moved: false };
+      }
+      const nextChildren = [...root.children];
+      const [picked] = nextChildren.splice(idx, 1);
+      nextChildren.splice(swapIdx, 0, picked);
+      return { nextRoot: { ...root, children: nextChildren }, moved: true };
+    }
+    let anyMoved = false;
+    const nextChildren = root.children.map((c) => {
+      const res = moveNodeInTree(c, targetId, direction);
+      if (res.moved) anyMoved = true;
+      return res.nextRoot;
+    });
+    return {
+      nextRoot: anyMoved ? { ...root, children: nextChildren } : root,
+      moved: anyMoved,
+    };
+  }
+
+  if (root.kind === 'PARALLEL') {
+    let anyMoved = false;
+    const nextBranches = root.branches.map((b) => {
+      const res = moveNodeInTree(b, targetId, direction);
+      if (res.moved) anyMoved = true;
+      return res.nextRoot;
+    });
+    return {
+      nextRoot: anyMoved ? { ...root, branches: nextBranches } : root,
+      moved: anyMoved,
+    };
+  }
+
+  return { nextRoot: root, moved: false };
+}
+
+/** Relocates an existing ladder node onto another rung or before/after a target node. */
+export function relocateNodeInProgram(
+  program: PLCProgram,
+  sourceNodeId: string,
+  targetRungId: string,
+  targetNodeId?: string,
+  position: 'before' | 'after' = 'after'
+): PLCProgram {
+  if (targetNodeId && sourceNodeId === targetNodeId) return program;
+
+  let sourceNode: LadderNode | null = null;
+  let sourceRungId: string | null = null;
+  for (const r of program.rungs) {
+    const hit = findNodeInTree(r.root, sourceNodeId);
+    if (hit) {
+      sourceNode = hit;
+      sourceRungId = r.id;
+      break;
+    }
+  }
+  if (!sourceNode || !sourceRungId) return program;
+
+  // Prevent dropping a PARALLEL/SERIES container inside itself
+  if (targetNodeId && findNodeInTree(sourceNode, targetNodeId)) {
+    return program;
+  }
+
+  // Remove from source rung
+  let nextRungs = program.rungs
+    .map((r) => {
+      if (r.id !== sourceRungId) return r;
+      const trimmed = removeNodeFromTree(r.root, sourceNodeId);
+      if (!trimmed) {
+        // Keep target rung alive as empty placeholder only if moving to same rung; otherwise drop empty source rung
+        return r.id === targetRungId
+          ? {
+              ...r,
+              root: sourceNode!,
+            }
+          : null;
+      }
+      return { ...r, root: trimmed };
+    })
+    .filter((r): r is PLCRung => r !== null);
+
+  if (!nextRungs.some((r) => r.id === targetRungId)) {
+    return program;
+  }
+
+  // If moving within the single-node same rung without another target, no-op
+  if (sourceRungId === targetRungId && !targetNodeId) {
+    const targetRung = program.rungs.find((r) => r.id === targetRungId);
+    if (targetRung && targetRung.root.id === sourceNodeId) {
+      return program;
+    }
+  }
+
+  nextRungs = nextRungs.map((r) => {
+    if (r.id !== targetRungId) return r;
+    if (targetNodeId && findNodeInTree(r.root, targetNodeId)) {
+      return {
+        ...r,
+        root:
+          position === 'before'
+            ? insertBeforeNode(r.root, targetNodeId, sourceNode!)
+            : insertAfterNode(r.root, targetNodeId, sourceNode!),
+      };
+    }
+    // Appending onto rung: insert before trailing output coil when moving a contact/timer, else at end
+    if (r.root.kind === 'SERIES' && r.root.children.length > 0 && !isOutputNodeKind(sourceNode!.kind)) {
+      const firstOutput = r.root.children.find((c) => isOutputNodeKind(c.kind));
+      if (firstOutput) {
+        return {
+          ...r,
+          root: insertBeforeNode(r.root, firstOutput.id, sourceNode!),
+        };
+      }
+    }
+    if (isOutputNodeKind(r.root.kind) && !isOutputNodeKind(sourceNode!.kind)) {
+      return {
+        ...r,
+        root: insertBeforeNode(r.root, r.root.id, sourceNode!),
+      };
+    }
+    return {
+      ...r,
+      root: {
+        id: makeShortId('ser'),
+        kind: 'SERIES',
+        children: r.root.kind === 'SERIES' ? [...r.root.children, sourceNode!] : [r.root, sourceNode!],
+      },
+    };
+  });
+
+  return { ...program, rungs: nextRungs };
+}
+
+/** Moves a ladder node into the previous or next rung in the program. */
+export function moveNodeToAdjacentRung(
+  program: PLCProgram,
+  nodeId: string,
+  direction: 'up' | 'down'
+): PLCProgram {
+  const srcIdx = program.rungs.findIndex((r) => Boolean(findNodeInTree(r.root, nodeId)));
+  if (srcIdx < 0) return program;
+  const targetIdx = direction === 'up' ? srcIdx - 1 : srcIdx + 1;
+  if (targetIdx < 0 || targetIdx >= program.rungs.length) return program;
+  return relocateNodeInProgram(program, nodeId, program.rungs[targetIdx].id);
 }
 
 export function createEmptyRung(index: number): PLCRung {
@@ -484,173 +664,393 @@ export const PLC_TEMPLATES: PLCTemplate[] = [
   },
   {
     id: 'mte3205_carton_machine',
-    title: 'MTE 3205 Carton Packaging Machine (16I/16O)',
-    subtitle: '12-Step 6-Cylinder Carton Erector & Sealer with CTU C1=12 & TON T1=6.0s',
+    title: 'MTE 3205 6-Cyl Carton Machine',
+    subtitle: 'A+ B+ B- C+ D+ D- C- E+ E- A- F+ F- · CTU C1(12) + TON T1(6s)',
     program: {
-      name: 'MTE 3205 Carton Machine',
+      name: 'MTE 3205 Carton Packaging Machine',
       symbolTable: {
-        'I0.0': 'START_NO',
+        'I0.0': 'START_PB',
         'I0.1': 'STOP_NC',
         'I0.2': 'ESTOP_NC',
-        'I0.3': 'C1_a0',
-        'I0.4': 'C1_a1',
-        'I0.5': 'C2_b0',
-        'I0.6': 'C2_b1',
-        'I0.7': 'C3_c0',
-        'I1.0': 'C3_c1',
-        'I1.1': 'C4_d0',
-        'I1.2': 'C4_d1',
-        'I1.3': 'C5_e0',
-        'I1.4': 'C5_e1',
-        'I1.5': 'C6_f0',
-        'I1.6': 'C6_f1',
-        'Q0.0': 'SOL_1Y1_A_EXT',
-        'Q0.1': 'SOL_1Y2_A_RET',
-        'Q0.2': 'SOL_2Y1_B_EXT',
-        'Q0.3': 'SOL_2Y2_B_RET',
-        'Q0.4': 'SOL_3Y1_C_EXT',
-        'Q0.5': 'SOL_3Y2_C_RET',
-        'Q0.6': 'SOL_4Y1_D_EXT',
-        'Q0.7': 'SOL_4Y2_D_RET',
-        'Q1.0': 'SOL_5Y1_E_EXT',
-        'Q1.1': 'SOL_5Y2_E_RET',
-        'Q1.2': 'SOL_6Y1_F_EXT',
-        'Q1.3': 'SOL_6Y2_F_RET',
-        'Q1.4': 'BATCH_PAUSE_LAMP',
-        'Q1.5': 'SYS_RUN_LAMP',
-        'M1.7': 'SYS_RUN_LATCH',
+        'I0.3': 'REED_a0',
+        'I0.4': 'REED_a1',
+        'I0.5': 'REED_b0',
+        'I0.6': 'REED_b1',
+        'I0.7': 'REED_c0',
+        'I1.0': 'REED_c1',
+        'I1.1': 'REED_d0',
+        'I1.2': 'REED_d1',
+        'I1.3': 'REED_e0',
+        'I1.4': 'REED_e1',
+        'I1.5': 'REED_f0',
+        'I1.6': 'REED_f1',
+        'Q0.0': 'Y1_A_EXT',
+        'Q0.1': 'Y2_A_RET',
+        'Q0.2': 'Y3_B_EXT',
+        'Q0.3': 'Y4_B_RET',
+        'Q0.4': 'Y5_C_EXT',
+        'Q0.5': 'Y6_C_RET',
+        'Q0.6': 'Y7_D_EXT',
+        'Q0.7': 'Y8_D_RET',
+        'Q1.0': 'Y9_E_EXT',
+        'Q1.1': 'Y10_E_RET',
+        'Q1.2': 'Y11_F_EXT',
+        'Q1.3': 'Y12_F_RET',
+        'M0.0': 'STEP_1_A+',
+        'M0.1': 'STEP_2_B+',
+        'M0.2': 'STEP_3_B-',
+        'M0.3': 'STEP_4_C+',
+        'M0.4': 'STEP_5_D+',
+        'M0.5': 'STEP_6_D-',
+        'M0.6': 'STEP_7_C-',
+        'M0.7': 'STEP_8_E+',
+        'M1.0': 'STEP_9_E-',
+        'M1.1': 'STEP_10_A-',
+        'M1.2': 'STEP_11_F+',
+        'M1.3': 'STEP_12_F-',
+        C1: 'BATCH_12',
+        T1: 'PAUSE_6S',
       },
       rungs: [
         {
           id: 'mte_r_latch',
-          comment: 'Master Run Latch M1.7 (Start I0.0 + Seal-In M1.7 + Stop NC I0.1 + E-Stop NC I0.2)',
+          comment: 'Run Latch (M1.7): Start & Stop(NC) & E-Stop(NC)',
           root: {
-            id: 's_mte_latch',
+            id: 'mte_s_latch',
             kind: 'SERIES',
             children: [
               {
-                id: 'p_mte_start',
+                id: 'mte_p_latch',
                 kind: 'PARALLEL',
                 branches: [
-                  { id: 'n_mte_i00', kind: 'NO', address: 'I0.0' },
-                  { id: 'n_mte_m17_seal', kind: 'NO', address: 'M1.7' },
+                  { id: 'mte_l_st', kind: 'NO', address: 'I0.0' },
+                  { id: 'mte_l_seal', kind: 'NO', address: 'M1.7' },
                 ],
               },
-              { id: 'n_mte_i01', kind: 'NO', address: 'I0.1' },
-              { id: 'n_mte_i02', kind: 'NO', address: 'I0.2' },
-              { id: 'n_mte_m17_coil', kind: 'COIL', address: 'M1.7' },
+              { id: 'mte_l_sp', kind: 'NO', address: 'I0.1' },
+              { id: 'mte_l_es', kind: 'NO', address: 'I0.2' },
+              { id: 'mte_l_coil', kind: 'COIL', address: 'M1.7' },
             ],
           },
         },
         {
-          id: 'mte_r_run_lamp',
-          comment: 'System Run Indicator Lamp Q1.5',
+          id: 'mte_r_cnt',
+          comment: 'Count completed 12-step cycles on f0 after Step 12 (F-), PV = 12',
           root: {
-            id: 's_mte_lamp',
+            id: 'mte_s_cnt',
             kind: 'SERIES',
             children: [
-              { id: 'n_mte_m17_l', kind: 'NO', address: 'M1.7' },
-              { id: 'n_mte_q15', kind: 'COIL', address: 'Q1.5' },
+              { id: 'mte_c_m13', kind: 'NO', address: 'M1.3' },
+              { id: 'mte_c_f0', kind: 'NO', address: 'I1.5' },
+              { id: 'mte_ctu', kind: 'CTU', address: 'C1', preset: 12 },
             ],
           },
         },
         {
-          id: 'mte_r_step1_done',
-          comment: 'Latch Step 2 Marker M0.1 when Cylinder A reaches a1 (I0.4)',
+          id: 'mte_r_pause',
+          comment: '6.0s Batch Pause Timer (T1) when C1.Q=1 -> auto CTU_RESET C1',
           root: {
-            id: 's_mte_s1',
+            id: 'mte_s_pause',
             kind: 'SERIES',
             children: [
-              { id: 'n_mte_s1_run', kind: 'NO', address: 'M1.7' },
-              { id: 'n_mte_s1_a1', kind: 'NO', address: 'I0.4' },
-              { id: 'n_mte_s1_set', kind: 'SET', address: 'M0.1' },
+              { id: 'mte_p_cq', kind: 'NO', address: 'C1.Q' },
+              { id: 'mte_p_run', kind: 'NO', address: 'M1.7' },
+              { id: 'mte_ton', kind: 'TON', address: 'T1', presetMs: 6000 },
+              { id: 'mte_crst', kind: 'CTU_RESET', address: 'C1' },
             ],
           },
         },
         {
-          id: 'mte_r_step2_done',
-          comment: 'Latch Step 3 Marker M0.2 when Cylinder B reaches b1 (I0.6)',
+          id: 'mte_r_idle',
+          comment: 'Cycle Active flag M1.5 (any step M0.0..M1.3 active)',
           root: {
-            id: 's_mte_s2',
+            id: 'mte_s_idle',
             kind: 'SERIES',
             children: [
-              { id: 'n_mte_s2_run', kind: 'NO', address: 'M1.7' },
-              { id: 'n_mte_s2_m01', kind: 'NO', address: 'M0.1' },
-              { id: 'n_mte_s2_b1', kind: 'NO', address: 'I0.6' },
-              { id: 'n_mte_s2_set', kind: 'SET', address: 'M0.2' },
+              {
+                id: 'mte_idle_or',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mi_00', kind: 'NO', address: 'M0.0' },
+                  { id: 'mi_01', kind: 'NO', address: 'M0.1' },
+                  { id: 'mi_02', kind: 'NO', address: 'M0.2' },
+                  { id: 'mi_03', kind: 'NO', address: 'M0.3' },
+                  { id: 'mi_04', kind: 'NO', address: 'M0.4' },
+                  { id: 'mi_05', kind: 'NO', address: 'M0.5' },
+                  { id: 'mi_06', kind: 'NO', address: 'M0.6' },
+                  { id: 'mi_07', kind: 'NO', address: 'M0.7' },
+                  { id: 'mi_10', kind: 'NO', address: 'M1.0' },
+                  { id: 'mi_11', kind: 'NO', address: 'M1.1' },
+                  { id: 'mi_12', kind: 'NO', address: 'M1.2' },
+                  { id: 'mi_13', kind: 'NO', address: 'M1.3' },
+                ],
+              },
+              { id: 'mte_idle_coil', kind: 'COIL', address: 'M1.5' },
             ],
           },
         },
         {
-          id: 'mte_r_q00',
-          comment: 'Step 1 Output: Cylinder A Extend (Q0.0 = A+)',
+          id: 'mte_r_end',
+          comment: 'Finish Step 12 at f0 -> RESET M1.3',
           root: {
-            id: 's_mte_q00',
+            id: 'mte_s_end',
             kind: 'SERIES',
             children: [
-              { id: 'n_mte_q00_run', kind: 'NO', address: 'M1.7' },
-              { id: 'n_mte_q00_nc_c1', kind: 'NC', address: 'C1.Q' },
-              { id: 'n_mte_q00_a0', kind: 'NO', address: 'I0.3' },
-              { id: 'n_mte_q00_nc_m01', kind: 'NC', address: 'M0.1' },
-              { id: 'n_mte_q00_coil', kind: 'COIL', address: 'Q0.0' },
+              { id: 'mte_e_m', kind: 'NO', address: 'M1.3' },
+              { id: 'mte_e_f0', kind: 'NO', address: 'I1.5' },
+              { id: 'mte_e_rst', kind: 'RESET', address: 'M1.3' },
             ],
           },
         },
         {
-          id: 'mte_r_q01',
-          comment: 'Step 10 Output: Cylinder A Retract (Q0.1 = A-)',
+          id: 'mte_r_step12',
+          comment: 'Step 12 (F-): M1.2 & f1 -> SET M1.3, RESET M1.2',
           root: {
-            id: 's_mte_q01',
+            id: 'mte_s_12',
             kind: 'SERIES',
             children: [
-              { id: 'n_mte_q01_run', kind: 'NO', address: 'M1.7' },
-              { id: 'n_mte_q01_m11', kind: 'NO', address: 'M1.1' },
-              { id: 'n_mte_q01_nc_m12', kind: 'NC', address: 'M1.2' },
-              { id: 'n_mte_q01_coil', kind: 'COIL', address: 'Q0.1' },
+              { id: 'mte_12_m', kind: 'NO', address: 'M1.2' },
+              { id: 'mte_12_s', kind: 'NO', address: 'I1.6' },
+              {
+                id: 'mte_12_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_12_set', kind: 'SET', address: 'M1.3' },
+                  { id: 'mte_12_rst', kind: 'RESET', address: 'M1.2' },
+                ],
+              },
             ],
           },
         },
         {
-          id: 'mte_r_q02',
-          comment: 'Step 2 Output: Cylinder B Extend (Q0.2 = B+)',
+          id: 'mte_r_step11',
+          comment: 'Step 11 (F+): M1.1 & a0 -> SET M1.2, RESET M1.1',
           root: {
-            id: 's_mte_q02',
+            id: 'mte_s_11',
             kind: 'SERIES',
             children: [
-              { id: 'n_mte_q02_run', kind: 'NO', address: 'M1.7' },
-              { id: 'n_mte_q02_m01', kind: 'NO', address: 'M0.1' },
-              { id: 'n_mte_q02_nc_m02', kind: 'NC', address: 'M0.2' },
-              { id: 'n_mte_q02_coil', kind: 'COIL', address: 'Q0.2' },
+              { id: 'mte_11_m', kind: 'NO', address: 'M1.1' },
+              { id: 'mte_11_s', kind: 'NO', address: 'I0.3' },
+              {
+                id: 'mte_11_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_11_set', kind: 'SET', address: 'M1.2' },
+                  { id: 'mte_11_rst', kind: 'RESET', address: 'M1.1' },
+                ],
+              },
             ],
           },
         },
         {
-          id: 'mte_r_ctu',
-          comment: 'Batch Counter CTU C1 (PV = 12 cartons)',
+          id: 'mte_r_step10',
+          comment: 'Step 10 (A-): M1.0 & e0 -> SET M1.1, RESET M1.0',
           root: {
-            id: 's_mte_ctu',
+            id: 'mte_s_10',
             kind: 'SERIES',
             children: [
-              { id: 'n_mte_ctu_m13', kind: 'NO', address: 'M1.3' },
-              { id: 'n_mte_ctu_f0', kind: 'NO', address: 'I1.5' },
-              { id: 'n_mte_ctu_box', kind: 'CTU', address: 'C1', preset: 12 },
-              { id: 'n_mte_q14_coil', kind: 'COIL', address: 'Q1.4' },
+              { id: 'mte_10_m', kind: 'NO', address: 'M1.0' },
+              { id: 'mte_10_s', kind: 'NO', address: 'I1.3' },
+              {
+                id: 'mte_10_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_10_set', kind: 'SET', address: 'M1.1' },
+                  { id: 'mte_10_rst', kind: 'RESET', address: 'M1.0' },
+                ],
+              },
             ],
           },
         },
         {
-          id: 'mte_r_ton',
-          comment: 'Batch Pause Timer TON T1 (PT = 6.0 s)',
+          id: 'mte_r_step9',
+          comment: 'Step 9 (E-): M0.7 & e1 -> SET M1.0, RESET M0.7',
           root: {
-            id: 's_mte_ton',
+            id: 'mte_s_9',
             kind: 'SERIES',
             children: [
-              { id: 'n_mte_ton_c1q', kind: 'NO', address: 'C1.Q' },
-              { id: 'n_mte_ton_box', kind: 'TON', address: 'T1', presetMs: 6000 },
-              { id: 'n_mte_crst', kind: 'CTU_RESET', address: 'C1' },
+              { id: 'mte_9_m', kind: 'NO', address: 'M0.7' },
+              { id: 'mte_9_s', kind: 'NO', address: 'I1.4' },
+              {
+                id: 'mte_9_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_9_set', kind: 'SET', address: 'M1.0' },
+                  { id: 'mte_9_rst', kind: 'RESET', address: 'M0.7' },
+                ],
+              },
             ],
           },
         },
+        {
+          id: 'mte_r_step8',
+          comment: 'Step 8 (E+): M0.6 & c0 -> SET M0.7, RESET M0.6',
+          root: {
+            id: 'mte_s_8',
+            kind: 'SERIES',
+            children: [
+              { id: 'mte_8_m', kind: 'NO', address: 'M0.6' },
+              { id: 'mte_8_s', kind: 'NO', address: 'I0.7' },
+              {
+                id: 'mte_8_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_8_set', kind: 'SET', address: 'M0.7' },
+                  { id: 'mte_8_rst', kind: 'RESET', address: 'M0.6' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step7',
+          comment: 'Step 7 (C- before E+): M0.5 & d0 -> SET M0.6, RESET M0.5',
+          root: {
+            id: 'mte_s_7',
+            kind: 'SERIES',
+            children: [
+              { id: 'mte_7_m', kind: 'NO', address: 'M0.5' },
+              { id: 'mte_7_s', kind: 'NO', address: 'I1.1' },
+              {
+                id: 'mte_7_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_7_set', kind: 'SET', address: 'M0.6' },
+                  { id: 'mte_7_rst', kind: 'RESET', address: 'M0.5' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step6',
+          comment: 'Step 6 (D-): M0.4 & d1 -> SET M0.5, RESET M0.4',
+          root: {
+            id: 'mte_s_6',
+            kind: 'SERIES',
+            children: [
+              { id: 'mte_6_m', kind: 'NO', address: 'M0.4' },
+              { id: 'mte_6_s', kind: 'NO', address: 'I1.2' },
+              {
+                id: 'mte_6_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_6_set', kind: 'SET', address: 'M0.5' },
+                  { id: 'mte_6_rst', kind: 'RESET', address: 'M0.4' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step5',
+          comment: 'Step 5 (D+): M0.3 & c1 -> SET M0.4, RESET M0.3',
+          root: {
+            id: 'mte_s_5',
+            kind: 'SERIES',
+            children: [
+              { id: 'mte_5_m', kind: 'NO', address: 'M0.3' },
+              { id: 'mte_5_s', kind: 'NO', address: 'I1.0' },
+              {
+                id: 'mte_5_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_5_set', kind: 'SET', address: 'M0.4' },
+                  { id: 'mte_5_rst', kind: 'RESET', address: 'M0.3' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step4',
+          comment: 'Step 4 (C+): M0.2 & b0 -> SET M0.3, RESET M0.2',
+          root: {
+            id: 'mte_s_4',
+            kind: 'SERIES',
+            children: [
+              { id: 'mte_4_m', kind: 'NO', address: 'M0.2' },
+              { id: 'mte_4_s', kind: 'NO', address: 'I0.5' },
+              {
+                id: 'mte_4_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_4_set', kind: 'SET', address: 'M0.3' },
+                  { id: 'mte_4_rst', kind: 'RESET', address: 'M0.2' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step3',
+          comment: 'Step 3 (B-): M0.1 & b1 -> SET M0.2, RESET M0.1',
+          root: {
+            id: 'mte_s_3',
+            kind: 'SERIES',
+            children: [
+              { id: 'mte_3_m', kind: 'NO', address: 'M0.1' },
+              { id: 'mte_3_s', kind: 'NO', address: 'I0.6' },
+              {
+                id: 'mte_3_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_3_set', kind: 'SET', address: 'M0.2' },
+                  { id: 'mte_3_rst', kind: 'RESET', address: 'M0.1' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step2',
+          comment: 'Step 2 (B+): M0.0 & a1 -> SET M0.1, RESET M0.0',
+          root: {
+            id: 'mte_s_2',
+            kind: 'SERIES',
+            children: [
+              { id: 'mte_2_m', kind: 'NO', address: 'M0.0' },
+              { id: 'mte_2_s', kind: 'NO', address: 'I0.4' },
+              {
+                id: 'mte_2_out',
+                kind: 'PARALLEL',
+                branches: [
+                  { id: 'mte_2_set', kind: 'SET', address: 'M0.1' },
+                  { id: 'mte_2_rst', kind: 'RESET', address: 'M0.0' },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          id: 'mte_r_step1',
+          comment: 'Step 1 (A+): Run Latch & f0 & !C1.Q & Idle -> SET M0.0',
+          root: {
+            id: 'mte_s_1',
+            kind: 'SERIES',
+            children: [
+              { id: 'mte_1_run', kind: 'NO', address: 'M1.7' },
+              { id: 'mte_1_f0', kind: 'NO', address: 'I1.5' },
+              { id: 'mte_1_nc', kind: 'NC', address: 'C1.Q' },
+              { id: 'mte_1_idle', kind: 'NC', address: 'M1.5' },
+              { id: 'mte_1_set', kind: 'SET', address: 'M0.0' },
+            ],
+          },
+        },
+        { id: 'mte_q00', comment: 'Q0.0 = Y1 (A+)', root: { id: 'mq00', kind: 'SERIES', children: [{ id: 'mq00_m', kind: 'NO', address: 'M0.0' }, { id: 'mq00_c', kind: 'COIL', address: 'Q0.0' }] } },
+        { id: 'mte_q01', comment: 'Q0.1 = Y2 (A-)', root: { id: 'mq01', kind: 'SERIES', children: [{ id: 'mq01_m', kind: 'NO', address: 'M1.1' }, { id: 'mq01_c', kind: 'COIL', address: 'Q0.1' }] } },
+        { id: 'mte_q02', comment: 'Q0.2 = Y3 (B+)', root: { id: 'mq02', kind: 'SERIES', children: [{ id: 'mq02_m', kind: 'NO', address: 'M0.1' }, { id: 'mq02_c', kind: 'COIL', address: 'Q0.2' }] } },
+        { id: 'mte_q03', comment: 'Q0.3 = Y4 (B-)', root: { id: 'mq03', kind: 'SERIES', children: [{ id: 'mq03_m', kind: 'NO', address: 'M0.2' }, { id: 'mq03_c', kind: 'COIL', address: 'Q0.3' }] } },
+        { id: 'mte_q04', comment: 'Q0.4 = Y5 (C+)', root: { id: 'mq04', kind: 'SERIES', children: [{ id: 'mq04_m', kind: 'NO', address: 'M0.3' }, { id: 'mq04_c', kind: 'COIL', address: 'Q0.4' }] } },
+        { id: 'mte_q05', comment: 'Q0.5 = Y6 (C-)', root: { id: 'mq05', kind: 'SERIES', children: [{ id: 'mq05_m', kind: 'NO', address: 'M0.6' }, { id: 'mq05_c', kind: 'COIL', address: 'Q0.5' }] } },
+        { id: 'mte_q06', comment: 'Q0.6 = Y7 (D+)', root: { id: 'mq06', kind: 'SERIES', children: [{ id: 'mq06_m', kind: 'NO', address: 'M0.4' }, { id: 'mq06_c', kind: 'COIL', address: 'Q0.6' }] } },
+        { id: 'mte_q07', comment: 'Q0.7 = Y8 (D-)', root: { id: 'mq07', kind: 'SERIES', children: [{ id: 'mq07_m', kind: 'NO', address: 'M0.5' }, { id: 'mq07_c', kind: 'COIL', address: 'Q0.7' }] } },
+        { id: 'mte_q10', comment: 'Q1.0 = Y9 (E+)', root: { id: 'mq10', kind: 'SERIES', children: [{ id: 'mq10_m', kind: 'NO', address: 'M0.7' }, { id: 'mq10_c', kind: 'COIL', address: 'Q1.0' }] } },
+        { id: 'mte_q11', comment: 'Q1.1 = Y10 (E-)', root: { id: 'mq11', kind: 'SERIES', children: [{ id: 'mq11_m', kind: 'NO', address: 'M1.0' }, { id: 'mq11_c', kind: 'COIL', address: 'Q1.1' }] } },
+        { id: 'mte_q12', comment: 'Q1.2 = Y11 (F+)', root: { id: 'mq12', kind: 'SERIES', children: [{ id: 'mq12_m', kind: 'NO', address: 'M1.2' }, { id: 'mq12_c', kind: 'COIL', address: 'Q1.2' }] } },
+        { id: 'mte_q13', comment: 'Q1.3 = Y12 (F-)', root: { id: 'mq13', kind: 'SERIES', children: [{ id: 'mq13_m', kind: 'NO', address: 'M1.3' }, { id: 'mq13_c', kind: 'COIL', address: 'Q1.3' }] } },
+        { id: 'mte_q14', comment: 'Q1.4 = Batch Pause Lamp (C1.Q)', root: { id: 'mq14', kind: 'SERIES', children: [{ id: 'mq14_c1', kind: 'NO', address: 'C1.Q' }, { id: 'mq14_c', kind: 'COIL', address: 'Q1.4' }] } },
+        { id: 'mte_q15', comment: 'Q1.5 = Machine Run Lamp (M1.7)', root: { id: 'mq15', kind: 'SERIES', children: [{ id: 'mq15_m', kind: 'NO', address: 'M1.7' }, { id: 'mq15_c', kind: 'COIL', address: 'Q1.5' }] } },
       ],
     },
   },
