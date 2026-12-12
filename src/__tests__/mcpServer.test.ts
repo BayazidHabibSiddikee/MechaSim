@@ -68,6 +68,13 @@ describe('MCP circuit draft', () => {
     expect(draft.snapshot().components).toHaveLength(2);
     expect(draft.snapshot().connections).toHaveLength(0);
   });
+
+  it('rejects a blank name without replacing the current draft', () => {
+    const draft = new CircuitDraft();
+    draft.start('Existing Draft', 'electrical');
+    expect(() => draft.start('   ', 'electrical')).toThrow('cannot be empty');
+    expect(draft.snapshot().name).toBe('Existing Draft');
+  });
 });
 
 describe('MCP stdio circuit tools', () => {

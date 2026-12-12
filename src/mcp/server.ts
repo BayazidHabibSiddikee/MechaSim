@@ -75,7 +75,7 @@ export function createFluidsimMcpServer(): McpServer {
   server.registerTool('start_circuit', {
     description: 'Start a new MechaSim circuit draft for AI-assisted editing.',
     inputSchema: {
-      name: z.string().min(1),
+      name: z.string().trim().min(1),
       mode: z.enum(['hydraulic', 'pneumatic', 'electrical', 'master']),
     },
   }, async ({ name, mode }) => ({

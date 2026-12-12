@@ -7,7 +7,9 @@ export class CircuitDraft {
   private circuit: CircuitData = { name: 'Untitled Circuit', mode: 'electrical', components: [], connections: [] };
 
   start(name: string, mode: SimMode): CircuitData {
-    this.circuit = { name: name.trim(), mode, components: [], connections: [] };
+    const trimmedName = name.trim();
+    if (!trimmedName) throw new Error('Circuit name cannot be empty');
+    this.circuit = { name: trimmedName, mode, components: [], connections: [] };
     return this.snapshot();
   }
 
