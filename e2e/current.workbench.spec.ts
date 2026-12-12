@@ -53,4 +53,7 @@ test('a grounded series loop shows the same current on every wire', async ({ pag
     return { firstX, lastX };
   });
   expect(travel.firstX - travel.lastX).toBeGreaterThan(20);
+
+  await page.getByRole('button', { name: /^Pause$/ }).click();
+  await expect(page.locator('[data-testid^="wire-electron-dot-"]')).toHaveCount(0);
 });
