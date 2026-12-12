@@ -2163,7 +2163,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
           } else if (rig.compType === 'lcd_16x2') {
             const powered = isRunning && Boolean(st?.energized);
             const lines = st?.displayLines ?? [
-              String(comp.properties.line1 ?? 'RoboSim'),
+              String(comp.properties.line1 ?? 'MechaSim'),
               String(comp.properties.line2 ?? 'Ready 5.0V'),
             ];
             updateRigMultiLineDisplay(rig, lines, {

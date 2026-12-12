@@ -1,5 +1,5 @@
 {
-  "name": "FluidSim Studio",
-  "description": "Interactive hydraulic, pneumatic, electrical, and digital circuit simulator with ISO 1219 symbols and real-time port-level physics.",
+  "name": "MechaSim",
+  "description": "Simulation to Creation: an interactive hydraulic, pneumatic, electrical, and digital circuit simulator with ISO 1219 symbols and real-time port-level physics.",
   "requestFramePermissions": []
 }

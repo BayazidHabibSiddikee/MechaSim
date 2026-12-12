@@ -330,7 +330,7 @@ Ohm's Law:
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    const filename = `robosim-simulation-logs-${new Date().toISOString().slice(0, 10)}.txt`;
+    const filename = `mechasim-simulation-logs-${new Date().toISOString().slice(0, 10)}.txt`;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
@@ -2019,6 +2019,11 @@ Ohm's Law:
       spiceAbortRef.current?.abort();
       const ctrl = new AbortController();
       spiceAbortRef.current = ctrl;
+      let timedOut = false;
+      const watchdog = window.setTimeout(() => {
+        timedOut = true;
+        ctrl.abort();
+      }, 45_000);
       setSpiceRunning(true);
       setSpiceProgress(0);
       setStatusMsg(`Running SPICE ${spiceConfig.kind.toUpperCase()} solver on "${circuitName}"...`);
@@ -2035,7 +2040,19 @@ Ohm's Law:
               spiceConfig.saveOperatingPoint && savedSpiceOp ? savedSpiceOp : undefined,
           }
         );
-        if (!ctrl.signal.aborted) {
+        if (ctrl.signal.aborted) {
+          if (spiceAbortRef.current === ctrl) {
+            setSpiceRunning(false);
+            setSpiceProgress(0);
+            setStatusMsg(
+              timedOut
+                ? 'SPICE simulation timed out after 45 seconds and was cancelled.'
+                : 'SPICE simulation cancelled'
+            );
+          }
+          return;
+        }
+        if (spiceAbortRef.current === ctrl) {
           setSpiceLastRun(runRes);
           if (spiceConfig.saveOperatingPoint && runRes.result.dcOp.converged) {
             setSavedSpiceOp(runRes.result.dcOp.nodeVoltages);
@@ -2052,12 +2069,14 @@ Ohm's Law:
           }
         }
       } catch (err) {
-        if (!ctrl.signal.aborted) {
+        if (!ctrl.signal.aborted && spiceAbortRef.current === ctrl) {
           setSpiceRunning(false);
           setStatusMsg(
             `SPICE solver failure: ${err instanceof Error ? err.message : String(err)}`
           );
         }
+      } finally {
+        window.clearTimeout(watchdog);
       }
     },
     [circuitName, components, connections, spiceConfig, savedSpiceOp]

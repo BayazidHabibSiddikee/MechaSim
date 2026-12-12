@@ -2944,7 +2944,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       rig,
       isOled
         ? [String(comp.properties.title ?? 'OLED 128x64'), String(comp.properties.message ?? 'I2C: 0x3C Ready')]
-        : [String(comp.properties.line1 ?? 'RoboSim'), String(comp.properties.line2 ?? 'Ready 5.0V')],
+        : [String(comp.properties.line1 ?? 'MechaSim'), String(comp.properties.line2 ?? 'Ready 5.0V')],
       {
         powered: comp.properties.auto_power !== false,
         mode: isOled ? 'oled' : 'lcd',

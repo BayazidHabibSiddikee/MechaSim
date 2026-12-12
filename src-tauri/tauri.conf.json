@@ -31,7 +31,8 @@
     "icon": [
       "../icons/fluidsim-rounded.png",
       "../icons/fluidsim.png",
-      "../icons/fluidsim.ico"
+      "../icons/fluidsim.ico",
+      "../icons/mechasim.icns"
     ],
     "category": "Education",
     "shortDescription": "Cross-platform hydraulic, pneumatic, electrical, MCU & 3D simulator",

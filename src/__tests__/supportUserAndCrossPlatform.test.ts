@@ -72,8 +72,9 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     expect(html).toContain('Found Any Bug? Please Contact Me!');
     expect(html).toContain('Windows Ready');
     expect(html).toContain('Linux Ready');
-    expect(html).toContain('Apple Ready (macOS &amp; iOS)');
-    expect(html).toContain('Can MechaSim Surpass NI Multisim?');
+    expect(html).toContain('Apple Browser PWA');
+    expect(html).toContain('MechaSim scope and interoperability');
+    expect(html).not.toContain('Can MechaSim Surpass NI Multisim?');
   });
 
   it('renders Support User section at the very bottom even when another Settings tab is selected', () => {
@@ -116,7 +117,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
   it('renders custom RoboSimLogoIcon SVG with mechatronic gear, PCB traces, actuator & waveform and PWAInstallButton cleanly', () => {
     const svgHtml = renderToStaticMarkup(React.createElement(RoboSimLogoIcon, { size: 32 }));
     expect(svgHtml).toContain('data-testid="robosim-app-icon"');
-    expect(svgHtml).toContain('RoboSim Application Icon');
+    expect(svgHtml).toContain('MechaSim Application Icon');
     expect(svgHtml).toContain('viewBox="0 0 512 512"');
     expect(svgHtml).toContain('rx="112"');
 
