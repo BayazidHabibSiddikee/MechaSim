@@ -7,6 +7,7 @@ import { PropertiesPanel } from '../components/PropertiesPanel';
 import { SymbolLibraryPanel } from '../components/SymbolLibraryPanel';
 import { SYMBOL_MAP } from '../symbols/catalog';
 import { CircuitComponent, CircuitConnection } from '../types/circuit';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
 
 const noop = () => {};
 
@@ -288,6 +289,68 @@ describe('Simulation Running Explanation Suppression', () => {
     expect(stoppedHtml).toContain('Drag onto canvas to place');
     expect(runningHtml).not.toContain('Drag onto canvas to place');
   }, 15000);
+
+  it('renders one moving conventional-current dot per active electrical wire while simulation is running', () => {
+    const preset = CIRCUIT_PRESETS.find((item) => item.id === 'ac_rectifier_scope_lab');
+    expect(preset).toBeTruthy();
+    const svgRef = React.createRef<SVGSVGElement>();
+    const html = renderToStaticMarkup(
+      React.createElement(CircuitCanvas, {
+        components: preset!.data.components,
+        connections: preset!.data.connections,
+        selectedCompId: null,
+        selectedConnId: null,
+        activeTool: 'select',
+        activeSymbolId: null,
+        simSnapshot: {
+          time: 0.1,
+          componentStates: {},
+          connectionStates: Object.fromEntries(
+            preset!.data.connections.map((connection) => [
+              connection.id,
+              {
+                pressureBar: 0,
+                currentA: 0.25,
+                currentDirection: 1,
+                voltage: 24,
+                energized: true,
+                flowing: true,
+                domain: 'electrical',
+              },
+            ])
+          ),
+        } as any,
+        simRunning: true,
+        simMode: 'electrical',
+        zoom: 1,
+        pan: { x: 0, y: 0 },
+        svgRef,
+        onZoomChange: noop,
+        onPanChange: noop,
+        onCursorMove: noop,
+        onSelectComp: noop,
+        onSelectConn: noop,
+        onPlaceSymbol: noop,
+        onMoveCompLive: noop,
+        onCommitMove: noop,
+        onResizeCompLive: noop,
+        onCommitResize: noop,
+        onCreateWire: noop,
+        onDeleteComp: noop,
+        onDeleteConn: noop,
+        onRotateComp: noop,
+        onToggleActuation: noop,
+      })
+    );
+
+    const electricalConnections = preset!.data.connections;
+    expect(electricalConnections.length).toBeGreaterThan(0);
+    for (const connection of electricalConnections) {
+      expect(html).toContain(`data-testid="wire-current-dot-${connection.id}"`);
+    }
+    expect(html).toContain('<animateMotion');
+    expect(html).toContain('keyPoints="0;1"');
+  });
 
   it('hides idle canvas tool explanation banner in CircuitCanvas while simRunning is true', () => {
     const svgRef = React.createRef<SVGSVGElement>();
