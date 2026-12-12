@@ -112,7 +112,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
           'Press V (Select) to drag components, box-select groups, or edit wire connections.',
           'Press R to rotate the selected component in 90-degree increments around its center.',
           'Use Ctrl+D to duplicate a component with its tuned parameters, or Del/Backspace to remove it.',
-          'Double-click any directional valve, push button, or breaker in Select mode—or single-click in Actuate mode (A)—to toggle its state live.',
+          'Choose Actuate mode (A), then click any directional valve, push button, or breaker once to toggle its state live.',
         ],
       },
       {
@@ -313,7 +313,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
       {
         heading: '5.1 Compact 8I/8O PLC & Ladder Editor',
         paragraphs: [
-          'Drop a PLC 8I/8O controller onto the sheet, wire sensors/push-buttons to physical input terminals I0.0–I0.7, and wire lamps, relays, or solenoid valves to output terminals Q0.0–Q0.7. Double-clicking the PLC (or clicking Open Ladder Editor in the Properties Panel) switches to the live Ladder Rung & Timing Diagram view.',
+          'Drop a PLC 8I/8O controller onto the sheet, wire sensors/push-buttons to physical input terminals I0.0–I0.7, and wire lamps, relays, or solenoid valves to output terminals Q0.0–Q0.7. Select the PLC, then click Open Ladder Editor in the Properties Panel to switch to the live Ladder Rung & Timing Diagram view.',
         ],
         steps: [
           'Add rungs using NO Contacts (XIC), NC Contacts (XIO), Output Coils (OTE), Set/Reset latches (SR), On-Delay Timers (TON), and Up Counters (CTU).',
