@@ -33,5 +33,24 @@ test('a grounded series loop shows the same current on every wire', async ({ pag
 
   for (const id of ['positive', 'load_return', 'source_return']) {
     await expect(page.getByTestId(`wire-current-flow-badge-${id}`).locator('text')).toHaveText('0.50 A');
+    await expect(page.getByTestId(`wire-electron-dot-${id}`)).toBeVisible();
   }
+
+  const returnDot = page.getByTestId('wire-electron-dot-source_return');
+  await expect(page.getByTestId('wire-electron-dot-positive')).toHaveAttribute('data-current-direction', 'forward');
+  await expect(returnDot).toHaveAttribute('data-current-direction', 'reverse');
+  const travel = await returnDot.evaluate(element => {
+    const dot = element as SVGGraphicsElement;
+    const svg = dot.ownerSVGElement;
+    const motion = dot.querySelector('animateMotion');
+    if (!svg || !motion) throw new Error('Missing SVG motion path');
+    const duration = Number.parseFloat(motion.getAttribute('dur') ?? '0');
+    svg.setCurrentTime(duration * 0.2);
+    const firstX = dot.getCTM()?.e;
+    svg.setCurrentTime(duration * 0.8);
+    const lastX = dot.getCTM()?.e;
+    if (firstX === undefined || lastX === undefined) throw new Error('SVG motion transform unavailable');
+    return { firstX, lastX };
+  });
+  expect(travel.firstX - travel.lastX).toBeGreaterThan(20);
 });

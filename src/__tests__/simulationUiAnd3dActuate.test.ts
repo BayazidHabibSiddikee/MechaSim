@@ -311,6 +311,7 @@ describe('Simulation Running Explanation Suppression', () => {
               {
                 pressureBar: 0,
                 currentA: 0.25,
+                currentDirection: 1,
                 voltage: 24,
                 energized: true,
                 flowing: true,
@@ -348,6 +349,7 @@ describe('Simulation Running Explanation Suppression', () => {
       expect(html).toContain(`data-testid="wire-electron-dot-${connection.id}"`);
     }
     expect(html).toContain('<animateMotion');
+    expect(html).toContain('keyPoints="0;1"');
   });
 
   it('hides idle canvas tool explanation banner in CircuitCanvas while simRunning is true', () => {

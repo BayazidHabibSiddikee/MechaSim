@@ -610,10 +610,10 @@ void loop() {
         mic1: { ...energizedState },
       },
       connectionStates: {
-        w_led: { domain: 'electrical', pressureBar: 0, flowLpm: 0, currentA: 0.5, energized: true, flowing: true },
-        w_lamp: { domain: 'electrical', pressureBar: 0, flowLpm: 0, currentA: 0.5, energized: true, flowing: true },
-        w_sns_vcc: { domain: 'electrical', pressureBar: 0, flowLpm: 0, currentA: 0.05, energized: true, flowing: true },
-        w_sns_gnd: { domain: 'electrical', pressureBar: 0, flowLpm: 0, currentA: 0.05, energized: true, flowing: true },
+        w_led: { domain: 'electrical', pressureBar: 0, flowLpm: 0, currentA: 0.5, currentDirection: 1, energized: true, flowing: true },
+        w_lamp: { domain: 'electrical', pressureBar: 0, flowLpm: 0, currentA: 0.5, currentDirection: 1, energized: true, flowing: true },
+        w_sns_vcc: { domain: 'electrical', pressureBar: 0, flowLpm: 0, currentA: 0.05, currentDirection: 1, energized: true, flowing: true },
+        w_sns_gnd: { domain: 'electrical', pressureBar: 0, flowLpm: 0, currentA: 0.05, currentDirection: -1, energized: true, flowing: true },
         w_sns_out: { domain: 'digital', pressureBar: 0, flowLpm: 0, energized: true, flowing: true },
       },
     };
@@ -654,7 +654,8 @@ void loop() {
     expect(runningHtml).toContain('sensor-beacon-pulse');
     expect(runningHtml).toContain('wire-intensity-pulse');
     expect(runningHtml).toContain('wire-flow-chevron');
-    expect(runningHtml).toContain('wire-electron-stream-w_led');
+    expect(runningHtml).toContain('wire-electron-dot-w_led');
+    expect(runningHtml).toContain('data-current-direction="reverse"');
     expect(runningHtml).toContain('fill="#FDE047"'); // lit lamp
     expect(runningHtml).toContain('data-energized="true"');
 
@@ -668,7 +669,7 @@ void loop() {
     expect(stoppedHtml).not.toContain('TARGET ·');
     expect(stoppedHtml).not.toContain('wire-intensity-pulse');
     expect(stoppedHtml).not.toContain('wire-flow-chevron');
-    expect(stoppedHtml).not.toContain('wire-electron-stream-');
+    expect(stoppedHtml).not.toContain('wire-electron-dot-');
     expect(stoppedHtml).not.toContain('fill="#FDE047"'); // lamp off
     expect(stoppedHtml).not.toContain('LIVE MIC'); // mic live indicator off
     expect(stoppedHtml).not.toContain('fill="#34D399"'); // live mic bars / sensor beacon off

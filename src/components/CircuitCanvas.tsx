@@ -2745,6 +2745,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 ? geometricMidpoint
                 : null;
             const isElectricalFlow = visual.category.startsWith('electrical_');
+            const currentDirection = cState?.currentDirection;
+            const wireLength = conn.points.reduce((length, point, index) => {
+              const previous = conn.points[index - 1];
+              return previous ? length + Math.hypot(point.x - previous.x, point.y - previous.y) : length;
+            }, 0);
+            const dotDurationSec = Math.max(0.85, Math.min(3.5, wireLength / 180 * visual.flowDurationSec));
             const flowMarkers =
               simRunning && visual.shouldAnimateFlow && !isElectricalFlow
                 ? computePolylineFlowMarkers(conn.points, 4)
@@ -2962,9 +2968,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     pointerEvents="none"
                   />
                 )}
-                {simRunning && visual.shouldAnimateFlow && isElectricalFlow && (
+                {simRunning && visual.shouldAnimateFlow && isElectricalFlow && currentDirection && (
                   <g
                     data-testid={`wire-electron-dot-${conn.id}`}
+                    data-current-direction={currentDirection === 1 ? 'forward' : 'reverse'}
                     pointerEvents="none"
                   >
                     <circle r={5.2} fill={visual.pulseStroke} opacity={0.42} />
@@ -2975,9 +2982,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       strokeWidth={1.15}
                     />
                     <animateMotion
-                      dur={`${(visual.flowDurationSec * 1.15).toFixed(2)}s`}
+                      dur={`${dotDurationSec.toFixed(2)}s`}
                       repeatCount="indefinite"
                       path={d}
+                      keyPoints={currentDirection === 1 ? '0;1' : '1;0'}
+                      keyTimes="0;1"
+                      calcMode="linear"
                     />
                   </g>
                 )}
