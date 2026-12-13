@@ -790,10 +790,6 @@ export function buildPcbLayoutFromCircuit(
   // filtered source stays empty and is flagged by DRC below.
   const effectiveComponents = candidateComponents;
 
-  // Use a variable-size grid so large packages and their pads get real space.
-  // The fixed 3 mm inter-cell gap also leaves clearance between generated courtyards.
-  const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(effectiveComponents.length * (config.widthMm / Math.max(40, config.heightMm))))));
-  const rows = Math.max(1, Math.ceil(effectiveComponents.length / cols));
   const marginMm = 14;
   const cellGapMm = 3;
   const prefixCounts: Record<string, number> = {};
@@ -811,16 +807,34 @@ export function buildPcbLayoutFromCircuit(
     );
     return { comp, pkg, designator, envelopeX, envelopeY };
   });
-  const columnWidths = Array.from({ length: cols }, (_, col) => Math.max(
-    0,
-    ...placementInputs.filter((_, idx) => idx % cols === col).map((item) => item.envelopeX * 2)
-  ));
-  const rowHeights = Array.from({ length: rows }, (_, row) => Math.max(
-    0,
-    ...placementInputs.slice(row * cols, (row + 1) * cols).map((item) => item.envelopeY * 2)
-  ));
-  const gridWidth = columnWidths.reduce((sum, width) => sum + width, 0) + cellGapMm * Math.max(0, cols - 1);
-  const gridHeight = rowHeights.reduce((sum, height) => sum + height, 0) + cellGapMm * Math.max(0, rows - 1);
+  // Select columns from actual package and pad envelopes. The component-count
+  // square-root heuristic can put tall MCUs in too many rows and push pads off
+  // the board even when a single wider row would fit safely.
+  const maxColumns = Math.max(1, Math.min(6, placementInputs.length));
+  const usableWidth = Math.max(1, config.widthMm - marginMm * 2);
+  const usableHeight = Math.max(1, config.heightMm - marginMm * 2);
+  const arrangements = Array.from({ length: maxColumns }, (_, index) => index + 1).map((cols) => {
+    const rows = Math.max(1, Math.ceil(placementInputs.length / cols));
+    const columnWidths = Array.from({ length: cols }, (_, col) => Math.max(
+      0,
+      ...placementInputs.filter((_, itemIndex) => itemIndex % cols === col).map((item) => item.envelopeX * 2)
+    ));
+    const rowHeights = Array.from({ length: rows }, (_, row) => Math.max(
+      0,
+      ...placementInputs.slice(row * cols, (row + 1) * cols).map((item) => item.envelopeY * 2)
+    ));
+    const gridWidth = columnWidths.reduce((sum, width) => sum + width, 0) + cellGapMm * Math.max(0, cols - 1);
+    const gridHeight = rowHeights.reduce((sum, height) => sum + height, 0) + cellGapMm * Math.max(0, rows - 1);
+    const overflow = Math.max(0, gridWidth - usableWidth) * config.heightMm +
+      Math.max(0, gridHeight - usableHeight) * config.widthMm;
+    const aspectPenalty = Math.abs(Math.log(
+      Math.max(1, gridWidth) / Math.max(1, gridHeight) / (usableWidth / usableHeight)
+    ));
+    return { cols, rows, columnWidths, rowHeights, gridWidth, gridHeight, score: overflow * 100 + aspectPenalty };
+  });
+  const { cols, rows, columnWidths, rowHeights, gridWidth, gridHeight } = arrangements.reduce((best, item) =>
+    item.score < best.score ? item : best
+  );
   const gridStartX = Math.max(marginMm, (config.widthMm - gridWidth) / 2);
   const gridStartY = Math.max(marginMm, (config.heightMm - gridHeight) / 2);
   const columnCenters = columnWidths.map((width, col) => {
