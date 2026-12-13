@@ -67,6 +67,26 @@ describe('PCB geometric DRC', () => {
     expect(layout.drc.routedCompletionPct).toBe(0);
   });
 
+  it('spaces generated footprints by their courtyard and pad envelopes', () => {
+    const components = Array.from({ length: 4 }, (_, index) => ({
+      id: `mcu_${index + 1}`,
+      type: 'esp32_devkit',
+      name: `ESP32 ${index + 1}`,
+      x: index * 100,
+      y: 0,
+      width: 50,
+      height: 30,
+      rotation: 0,
+      properties: {},
+    }));
+    const layout = buildPcbLayoutFromCircuit(components, []);
+
+    expect(layout.drc.violations.filter((violation) =>
+      ['CLEARANCE', 'DRILL_OVERLAP', 'EDGE_DIST'].includes(violation.ruleCode)
+    )).toEqual([]);
+    expect(new Set(layout.footprints.map((footprint) => `${footprint.xMm}:${footprint.yMm}`)).size).toBe(4);
+  });
+
   it('detects unlike-net track crossings on the same copper layer', () => {
     const footprints = [
       makeFootprint('a1', 20, 20, 'A'),
@@ -84,6 +104,37 @@ describe('PCB geometric DRC', () => {
     expect(drc.passed).toBe(false);
     expect(drc.violations.some((violation) =>
       violation.ruleCode === 'COPPER_CLEARANCE' && violation.id.includes('route_a') && violation.id.includes('route_b')
+    )).toBe(true);
+  });
+
+  it('detects overlapping rotated courtyards instead of relying on footprint center distance', () => {
+    const tall = { ...makeFootprint('tall', 40, 35, 'A'), widthMm: 10, heightMm: 42 };
+    const nearby = { ...makeFootprint('nearby', 40, 53, 'B'), widthMm: 8, heightMm: 5 };
+    const drc = runPcbDrc(makeLayout([tall, nearby], []));
+
+    expect(drc.passed).toBe(false);
+    expect(drc.violations.some((violation) =>
+      violation.ruleCode === 'CLEARANCE' && violation.id === 'drc_courtyard_overlap_tall_nearby'
+    )).toBe(true);
+  });
+
+  it('uses rotated courtyard bounds so a tall footprint can clear a neighboring part', () => {
+    const rotated = { ...makeFootprint('rotated', 35, 35, 'A'), widthMm: 40, heightMm: 4, rotationDeg: 90 };
+    const neighbor = { ...makeFootprint('neighbor', 45, 35, 'B'), widthMm: 4, heightMm: 4 };
+    const drc = runPcbDrc(makeLayout([rotated, neighbor], []));
+
+    expect(drc.violations.some((violation) => violation.ruleCode === 'CLEARANCE')).toBe(false);
+  });
+
+  it('flags a through-hole pad that enters another footprint courtyard', () => {
+    const drilled = makeFootprint('drilled', 20, 20, 'A');
+    drilled.pads[0] = { ...drilled.pads[0], xMm: 42, drillMm: 0.8 };
+    const neighboring = { ...makeFootprint('neighbor', 42, 20, 'B'), widthMm: 12, heightMm: 12 };
+    const drc = runPcbDrc(makeLayout([drilled, neighboring], []));
+
+    expect(drc.passed).toBe(false);
+    expect(drc.violations.some((violation) =>
+      violation.ruleCode === 'DRILL_OVERLAP' && violation.id === 'drc_drill_courtyard_drilled:1_neighbor'
     )).toBe(true);
   });
 

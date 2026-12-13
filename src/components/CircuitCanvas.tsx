@@ -371,6 +371,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const [heatTierFilter, setHeatTierFilter] = useState<HeatSeverity | null>(null);
   const [hoveredHeatCompId, setHoveredHeatCompId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<string | null>(null);
+  const [editingAnnotationId, setEditingAnnotationId] = useState<string | null>(null);
+  const [annotationDraft, setAnnotationDraft] = useState('');
+  const annotationInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const annotationPointerMovedRef = useRef(false);
+  const skipNextAnnotationBlurCommitRef = useRef(false);
+  const suppressRightPanContextUntilRef = useRef(0);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -392,6 +398,36 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       setHoveredHeatCompId(null);
     }
   }, [heatMapEnabled]);
+
+  useEffect(() => {
+    if (!editingAnnotationId) return;
+    const frame = window.requestAnimationFrame(() => {
+      annotationInputRef.current?.focus();
+      annotationInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingAnnotationId]);
+
+  const closeAnnotationEdit = (commit: boolean) => {
+    if (!editingAnnotationId) return;
+    const component = components.find((item) => item.id === editingAnnotationId);
+    if (commit && component && String(component.properties.text ?? '') !== annotationDraft) {
+      onUpdateProperty?.(component.id, 'text', annotationDraft);
+    }
+    skipNextAnnotationBlurCommitRef.current = true;
+    setEditingAnnotationId(null);
+    window.requestAnimationFrame(() => {
+      skipNextAnnotationBlurCommitRef.current = false;
+    });
+  };
+
+  const commitAnnotationEdit = () => {
+    if (skipNextAnnotationBlurCommitRef.current) {
+      skipNextAnnotationBlurCommitRef.current = false;
+      return;
+    }
+    closeAnnotationEdit(true);
+  };
 
   const handleExportPngClick = useCallback(async () => {
     if (exportingPng) return;
@@ -1183,8 +1219,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const dy = e.clientY - panStateRef.current.startClient.y;
       if (Math.hypot(dx, dy) > 4) {
         panStateRef.current.moved = true;
+        setContextMenu(null);
         if (panStateRef.current.button === 2) {
           rightPanMovedRef.current = true;
+          suppressRightPanContextUntilRef.current = Date.now() + 500;
         }
       }
       onPanChange({
@@ -1291,6 +1329,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (changed) {
         st.lastPositions = nextPositions;
         st.moved = true;
+        annotationPointerMovedRef.current = true;
         if (ids.length === 1) {
           const id = ids[0];
           onMoveCompLive(id, nextPositions[id].x, nextPositions[id].y);
@@ -1472,6 +1511,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         panStateRef.current.button === 2 && !panStateRef.current.moved;
       if (panStateRef.current.button === 2 && panStateRef.current.moved) {
         rightPanMovedRef.current = true;
+        suppressRightPanContextUntilRef.current = Date.now() + 500;
       }
       panStateRef.current.active = false;
       setIsPanning(false);
@@ -1723,6 +1763,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     setContextMenu(null);
     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
     e.stopPropagation();
+    if (comp.type === 'text_label' || comp.type === 'sticky_note') {
+      annotationPointerMovedRef.current = false;
+    }
 
     if (spiceProbeMode && activeTool === 'select' && onSpiceProbeComp) {
       onSpiceProbeComp(comp.id);
@@ -1839,7 +1882,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleComponentDoubleClick = (e: React.MouseEvent, comp: CircuitComponent) => {
     e.stopPropagation();
-    if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
+    if (comp.type === 'text_label' || comp.type === 'sticky_note') {
+      e.preventDefault();
+      if (editingAnnotationId !== comp.id) {
+        setAnnotationDraft(String(comp.properties.text ?? ''));
+        setEditingAnnotationId(comp.id);
+      }
+    } else if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
       onOpenMcuIde(comp.id);
     } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
       onOpenPlcEditor(comp.id);
@@ -2025,8 +2074,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     (e: React.MouseEvent, comp: CircuitComponent) => {
       e.preventDefault();
       e.stopPropagation();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2046,8 +2099,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     (e: React.MouseEvent, conn: CircuitConnection) => {
       e.preventDefault();
       e.stopPropagation();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2074,8 +2131,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const handleCanvasContextMenu = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2514,6 +2575,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onContextMenuCapture={(e) => {
+        if (
+          rightPanMovedRef.current ||
+          Date.now() < suppressRightPanContextUntilRef.current
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          rightPanMovedRef.current = false;
+        }
+      }}
       onPointerLeave={() => {
         setGhostCursor(null);
         setSnapGuide(null);
@@ -3269,7 +3340,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const heatComp = heatMapEnabled ? heatAnalysis.compMap[comp.id] : undefined;
 
             return (
-              <g key={comp.id} onContextMenu={(e) => handleComponentContextMenu(e, comp)}>
+              <g
+                key={comp.id}
+                onContextMenu={(e) => handleComponentContextMenu(e, comp)}
+                onPointerUp={(e) => {
+                  if (
+                    e.button !== 0 ||
+                    (comp.type !== 'text_label' && comp.type !== 'sticky_note') ||
+                    annotationPointerMovedRef.current
+                  ) return;
+                  setAnnotationDraft(String(comp.properties.text ?? ''));
+                  setEditingAnnotationId(comp.id);
+                }}
+              >
                 <g
                   data-testid={`canvas-component-${comp.id}`}
                   data-component-id={comp.id}
@@ -3401,6 +3484,60 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     properties={comp.properties}
                     selected={isSel}
                   />
+                  {(comp.type === 'text_label' || comp.type === 'sticky_note') && editingAnnotationId === comp.id && (
+                    <foreignObject
+                      x={comp.type === 'sticky_note' ? 8 : 0}
+                      y={comp.type === 'sticky_note' ? 28 : 0}
+                      width={comp.type === 'sticky_note' ? comp.width - 16 : comp.width}
+                      height={comp.type === 'sticky_note' ? comp.height - 34 : comp.height}
+                      data-testid="annotation-inline-editor"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => event.stopPropagation()}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                    >
+                      {comp.type === 'sticky_note' ? (
+                        <textarea
+                          ref={(element) => { annotationInputRef.current = element; }}
+                          aria-label="Edit sticky note content in place"
+                          value={annotationDraft}
+                          onChange={(event) => setAnnotationDraft(event.target.value)}
+                          onBlur={commitAnnotationEdit}
+                          onKeyDown={(event) => {
+                            event.stopPropagation();
+                            if (event.key === 'Escape') {
+                              event.preventDefault();
+                              closeAnnotationEdit(false);
+                            } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                              event.preventDefault();
+                              commitAnnotationEdit();
+                            }
+                          }}
+                          className="h-full w-full resize-none select-text rounded border border-sky-400 bg-slate-950/95 p-1 text-[10px] leading-tight text-white shadow-lg outline-none focus:ring-2 focus:ring-sky-400/60"
+                        />
+                      ) : (
+                        <input
+                          ref={(element) => { annotationInputRef.current = element; }}
+                          type="text"
+                          aria-label="Edit text label in place"
+                          autoComplete="off"
+                          value={annotationDraft}
+                          onChange={(event) => setAnnotationDraft(event.target.value)}
+                          onBlur={commitAnnotationEdit}
+                          onKeyDown={(event) => {
+                            event.stopPropagation();
+                            if (event.key === 'Enter') {
+                              event.preventDefault();
+                              commitAnnotationEdit();
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault();
+                              closeAnnotationEdit(false);
+                            }
+                          }}
+                          className="h-full w-full select-text rounded border border-sky-400 bg-slate-950/95 px-2 text-xs font-medium text-white shadow-lg outline-none focus:ring-2 focus:ring-sky-400/60"
+                        />
+                      )}
+                    </foreignObject>
+                  )}
                 </g>
 
                 {heatComp && heatComp.badgeText && (() => {
