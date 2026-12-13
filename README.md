@@ -18,7 +18,7 @@ Watch MechaSim’s local MCP workflow create, validate, and simulate a 24 V lamp
 
 | Desktop window at minimum size | PCB workbench |
 | --- | --- |
-| ![MechaSim fitted to a 1024 by 680 desktop window](docs/release/screenshots/minimum-window.png) | ![MechaSim PCB workbench with a sample board and validation panel](docs/release/screenshots/pcb-workbench.png) |
+| ![MechaSim fitted to a 1024 by 680 desktop window](docs/release/screenshots/minimum-window.png) | ![MechaSim PCB Studio showing geometric DRC pass and 100% PCB net continuity while no schematic is linked](docs/release/screenshots/pcb-workbench.png) |
 
 ## Features
 
