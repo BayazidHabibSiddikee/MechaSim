@@ -76,6 +76,7 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [x] Allow users to add obstacle-aware copper branches between any two pads mapped to the same schematic net; preserve route intent and DRC checks.
 - [x] Verify electrical continuity across routed PCB pad, track, and via geometry; block boards with disconnected copper groups.
 - [x] Export numeric KiCad pad identifiers separately from MechaSim port labels; reject invalid duplicate pad numbering.
+- [x] Preserve logic-gate outputs, all four shared-rail terminals, and the complete Arduino catalog pin set in routed PCB review footprints.
 - [x] Keep the PCB board canvas visible and editable beside guided controls at compact desktop widths and the 1024×680 minimum window.
 - [ ] Replace approximate generated PCB packages with a validated footprint/pin-map library and obstacle-aware autorouting before presenting generated boards as fabrication-ready.
 - [ ] Complete the broader app-wide interaction audit, including context menus, all toolbar and panel controls, keyboard focus, and responsive breakpoints beyond the tested Chromium workflows.
