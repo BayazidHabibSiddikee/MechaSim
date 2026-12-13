@@ -30,7 +30,7 @@ materials. They are captured from the current Chromium workbench by
 
 ![An MCP-created and simulated 24 V lamp circuit showing 0.50 A](./mcp-built-circuit.png)
 
-The reproducible 40-second H.264 promotional demo is [docs/demo.mp4](../../demo.mp4).
+The reproducible 30-second H.264 promotional demo is [docs/demo.mp4](../../demo.mp4).
 It shows a prepared sequence of real MCP stdio calls, `.ct` import, and the
 running circuit. The MCP overlay is explicitly marked as a demo overlay and is
 not part of the app or a live ChatGPT session.
