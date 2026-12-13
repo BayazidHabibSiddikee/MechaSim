@@ -38,9 +38,6 @@
     "shortDescription": "Cross-platform hydraulic, pneumatic, electrical, MCU & 3D simulator",
     "longDescription": "MechaSim is mechatronics simulation software for designing and studying connected hydraulic, pneumatic, electrical, automation, embedded, and electromechanical systems. It combines supported SPICE analysis, power-electronics and FFT tools, PLC workflows, PCB/ECAD tools, and a live 3D digital twin across Linux, Windows, and macOS.",
     "linux": {
-      "deb": {
-        "depends": []
-      },
       "appimage": {
         "bundleMediaFramework": false
       }
