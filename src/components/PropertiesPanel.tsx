@@ -3883,6 +3883,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {component.type === 'sticky_note' && (
           <div className="space-y-3 pt-2">
+            <p className="text-[10px] leading-relaxed text-[var(--fs-text-3)]">
+              Tip: double-click the note body to edit it on the canvas. Press Ctrl+Enter to finish.
+            </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Note Title</span>
               <input
@@ -3922,6 +3925,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {component.type === 'text_label' && (
           <div className="space-y-3 pt-2">
+            <p className="text-[10px] leading-relaxed text-[var(--fs-text-3)]">
+              Tip: double-click the label on the canvas to edit it in place.
+            </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Label Text</span>
               <input
