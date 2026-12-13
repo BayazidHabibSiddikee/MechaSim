@@ -353,6 +353,10 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
     expect(pcbHtml).toContain('ultiboard-pcb-svg-canvas');
     expect(pcbHtml).toContain('pcb-drc-status-card');
     expect(pcbHtml).toContain('pcb-export-svg-btn');
+    expect(pcbHtml).toContain('generated package footprints are estimates');
+    expect(pcbHtml).toMatch(/data-testid="pcb-export-all-gerbers-btn" disabled=""/);
+    expect(pcbHtml).toContain('Export Complete Gerber CAM Bundle');
+    expect(pcbHtml).toContain('Fabrication export blocked:');
     expect(pcbHtml).toContain('pcb-export-png-btn');
     expect(pcbHtml).toContain('pcb-exclude-fluid-toggle');
     expect(pcbHtml).toContain('pcb-import-kicad-btn');
