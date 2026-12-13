@@ -375,6 +375,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const [annotationDraft, setAnnotationDraft] = useState('');
   const annotationInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const annotationPointerMovedRef = useRef(false);
+  const skipNextAnnotationBlurCommitRef = useRef(false);
   const suppressRightPanContextUntilRef = useRef(0);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -407,13 +408,25 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     return () => window.cancelAnimationFrame(frame);
   }, [editingAnnotationId]);
 
-  const commitAnnotationEdit = () => {
+  const closeAnnotationEdit = (commit: boolean) => {
     if (!editingAnnotationId) return;
     const component = components.find((item) => item.id === editingAnnotationId);
-    if (component && String(component.properties.text ?? '') !== annotationDraft) {
+    if (commit && component && String(component.properties.text ?? '') !== annotationDraft) {
       onUpdateProperty?.(component.id, 'text', annotationDraft);
     }
+    skipNextAnnotationBlurCommitRef.current = true;
     setEditingAnnotationId(null);
+    window.requestAnimationFrame(() => {
+      skipNextAnnotationBlurCommitRef.current = false;
+    });
+  };
+
+  const commitAnnotationEdit = () => {
+    if (skipNextAnnotationBlurCommitRef.current) {
+      skipNextAnnotationBlurCommitRef.current = false;
+      return;
+    }
+    closeAnnotationEdit(true);
   };
 
   const handleExportPngClick = useCallback(async () => {
@@ -3493,7 +3506,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                             event.stopPropagation();
                             if (event.key === 'Escape') {
                               event.preventDefault();
-                              setEditingAnnotationId(null);
+                              closeAnnotationEdit(false);
                             } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
                               event.preventDefault();
                               commitAnnotationEdit();
@@ -3517,7 +3530,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                               commitAnnotationEdit();
                             } else if (event.key === 'Escape') {
                               event.preventDefault();
-                              setEditingAnnotationId(null);
+                              closeAnnotationEdit(false);
                             }
                           }}
                           className="h-full w-full select-text rounded border border-sky-400 bg-slate-950/95 px-2 text-xs font-medium text-white shadow-lg outline-none focus:ring-2 focus:ring-sky-400/60"
