@@ -8,8 +8,8 @@ const component = (id: string, type: string, x: number, properties: CircuitCompo
 
 test('text labels and notes edit on a single click and support right-drag panning', async ({ page }) => {
   await page.goto('/');
-
   await page.getByTitle('Add text labels and notes onto canvas (T)').click();
+
   const canvas = page.getByTestId('circuit-canvas');
   const canvasBox = await canvas.boundingBox();
   expect(canvasBox).not.toBeNull();
@@ -32,7 +32,7 @@ test('text labels and notes edit on a single click and support right-drag pannin
   await expect(editor).toBeHidden();
 
   const savedLabel = page.locator('svg text').filter({ hasText: 'Grounding Notes' }).last();
-  await savedLabel.dblclick();
+  await savedLabel.click();
   await expect(editor).toBeVisible();
   await editor.fill('Discard this edit');
   await editor.press('Escape');
@@ -78,6 +78,7 @@ test('text labels and notes edit on a single click and support right-drag pannin
   expect(noteBoxAfterPan!.x - noteBoxBeforePan!.x).toBeGreaterThan(25);
   expect(noteBoxAfterPan!.y - noteBoxBeforePan!.y).toBeGreaterThan(15);
   await expect(page.getByTestId('canvas-context-menu')).toHaveCount(0);
+
   await updatedNoteBody.click();
   await expect(noteEditor).toBeVisible();
   await noteEditor.fill('Review clearance\nCheck board edges');
