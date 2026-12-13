@@ -61,7 +61,14 @@ test('text labels can be edited directly on the canvas and cancel cleanly', asyn
 
   const noteBody = canvas.getByText('Document circuit section or safety warning here.');
   await expect(noteBody).toBeVisible();
-  await noteBody.dblclick();
+  await noteBody.click();
+  const noteInspector = page.getByRole('textbox', { name: 'Note Content / Warning' });
+  await expect(noteInspector).toBeVisible();
+  await noteInspector.fill('Single-click selection works');
+  await expect(canvas.getByText('Single-click selection works')).toBeVisible();
+
+  const updatedNoteBody = canvas.getByText('Single-click selection works');
+  await updatedNoteBody.dblclick();
   const noteEditor = page.getByRole('textbox', { name: 'Edit sticky note content in place' });
   await expect(noteEditor).toBeVisible();
   await expect(noteEditor).toBeFocused();
