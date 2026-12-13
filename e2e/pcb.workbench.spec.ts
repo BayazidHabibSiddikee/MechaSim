@@ -32,6 +32,23 @@ test('blocks the ECAD shortcut from exporting an invalid generated PCB', async (
   await expect(page.getByTestId('ecad-download-export-btn')).toBeDisabled();
 });
 
+test('blocks invalid source designs from legacy SPICE studio fabrication exports', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('header-more-menu-btn').click();
+  const moreMenu = page.getByTestId('header-more-menu');
+  await expect(moreMenu).toBeVisible();
+  await moreMenu.getByTestId('more-submenu-instruments-btn').click();
+  await moreMenu.getByTestId('more-action-spice-sweeps').click();
+  const workbench = page.getByTestId('spice-pcb-workbench-modal');
+  await expect(workbench).toBeVisible();
+  await page.getByTestId('workbench-tab-pcb').click();
+
+  await expect(page.getByTestId('pcb-fabrication-blocked-notice')).toContainText(/no PCB footprints/i);
+  await expect(page.getByTestId('pcb-export-kicad-pcb-btn')).toBeDisabled();
+  await expect(page.getByTestId('pcb-export-all-gerbers-btn')).toBeDisabled();
+  await expect(page.getByRole('button', { name: /^Download .*TopCopper\.GTL$/i })).toBeDisabled();
+});
+
 test('PCB footprints can be dragged on the board and trigger routing and DRC refresh', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: 'Examples' }).click();
