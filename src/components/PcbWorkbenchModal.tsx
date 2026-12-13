@@ -78,12 +78,12 @@ type PcbPlacementOverrides = Record<string, { dxMm: number; dyMm: number; rotDeg
 
 const CREATE_STEPS = [
   '1. Load Schematic',
-  '2. Footprints',
+  '2. Package Estimates',
   '3. Board Setup',
   '4. Place Parts',
-  '5. Route & Vias',
-  '6. Run DRC',
-  '7. Export Gerber',
+  '5. Route Copper',
+  '6. Validate PCB',
+  '7. Export Options',
 ] as const;
 
 const INSPECT_STEPS = [

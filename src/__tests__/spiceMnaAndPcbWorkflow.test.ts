@@ -351,7 +351,7 @@ describe('SPICE Toolbar, Floating Waveform Probe & Standalone PCB Studio UI', ()
     expect(createHtml).toContain('Create New PCB');
     expect(createHtml).toContain('Inspect Existing PCB');
     expect(createHtml).toContain('1. Load Schematic');
-    expect(createHtml).toContain('7. Export Gerber');
+    expect(createHtml).toContain('7. Export Options');
     expect(createHtml).toContain('2. Suggested Footprints');
     expect(createHtml).toContain('Prefer estimated SMD 0805 passives');
     expect(createHtml).toContain('data-testid="pcb-board-svg"');
