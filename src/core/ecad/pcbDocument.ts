@@ -39,27 +39,87 @@ export function restorePcbEditorOverrides(base: PcbLayoutResult, saved: PcbDocum
 /** Reject corrupt or unsupported documents before they enter the editor. */
 export function parsePcbDocument(raw: string): PcbDocument {
   const parsed: unknown = JSON.parse(raw);
-  if (!parsed || typeof parsed !== 'object') throw new Error('Invalid PCB document');
-  const doc = parsed as Partial<PcbDocument>;
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (!isRecord(parsed)) throw new Error('Invalid PCB document');
+  const doc = parsed;
   if (doc.format !== 'mechasim-pcb' || doc.version !== 1) {
     throw new Error('Unsupported PCB document version');
   }
+  if (doc.sourceCircuitId !== null && typeof doc.sourceCircuitId !== 'string') {
+    throw new Error('Invalid PCB document source circuit');
+  }
   const layout = doc.layout;
-  if (!layout || !layout.config || !Array.isArray(layout.footprints) ||
+  if (!isRecord(layout) || !isRecord(layout.config) || !Array.isArray(layout.footprints) ||
       !Array.isArray(layout.nets) || !Array.isArray(layout.traces) ||
-      !Array.isArray(layout.vias) || !Array.isArray(layout.mountingHoles)) {
+      !Array.isArray(layout.vias) || !Array.isArray(layout.mountingHoles) || !isRecord(layout.drc)) {
     throw new Error('Incomplete PCB geometry');
   }
   const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
-  if (!finite(layout.config.widthMm) || layout.config.widthMm <= 0 ||
-      !finite(layout.config.heightMm) || layout.config.heightMm <= 0 ||
-      layout.footprints.some((fp) => !fp.compId || !finite(fp.xMm) || !finite(fp.yMm) ||
-        !finite(fp.rotationDeg) || !Array.isArray(fp.pads) ||
-        fp.pads.some((pad) => !pad.id || !finite(pad.xMm) || !finite(pad.yMm) ||
-          !finite(pad.widthMm) || !finite(pad.heightMm))) ||
-      layout.traces.some((trace) => !trace.id || !Array.isArray(trace.points) ||
-        trace.points.some((point) => !finite(point.xMm) || !finite(point.yMm)))) {
+  const positive = (n: unknown): n is number => finite(n) && n > 0;
+  const packageStyles = new Set([
+    'DIP-8', 'DIP-28', 'SOIC-8', 'TO-220', 'AXIAL-0.4', 'SMD-0805', 'HDR-16', 'HDR-4', 'TERM-2', 'RELAY-5P',
+  ]);
+  const validConfig = typeof layout.config.boardName === 'string' &&
+    positive(layout.config.widthMm) && positive(layout.config.heightMm) &&
+    positive(layout.config.gridPitchMm) && positive(layout.config.signalTraceWidthMm) &&
+    positive(layout.config.powerTraceWidthMm) && finite(layout.config.clearanceMinMm) &&
+    layout.config.clearanceMinMm >= 0 && positive(layout.config.viaOuterMm) &&
+    positive(layout.config.viaDrillMm) && layout.config.viaDrillMm < layout.config.viaOuterMm &&
+    typeof layout.config.preferSmdPassives === 'boolean' &&
+    (layout.config.routingAngleMode === '45deg' || layout.config.routingAngleMode === 'orthogonal');
+  const validFootprints = layout.footprints.every((value) => {
+    if (!isRecord(value) || typeof value.compId !== 'string' || !value.compId ||
+        typeof value.designator !== 'string' || typeof value.compName !== 'string' ||
+        typeof value.compType !== 'string' || typeof value.packageStyle !== 'string' ||
+        !packageStyles.has(value.packageStyle) ||
+        !finite(value.xMm) || !finite(value.yMm) || !positive(value.widthMm) ||
+        !positive(value.heightMm) || !finite(value.rotationDeg) || !Array.isArray(value.pads)) return false;
+    return value.pads.every((pad) => isRecord(pad) && typeof pad.id === 'string' && !!pad.id &&
+      finite(pad.pinNumber) && typeof pad.portLabel === 'string' &&
+      (pad.netName === null || typeof pad.netName === 'string') &&
+      finite(pad.xMm) && finite(pad.yMm) && positive(pad.widthMm) && positive(pad.heightMm) &&
+      finite(pad.drillMm) && pad.drillMm >= 0 &&
+      (pad.shape === 'circle' || pad.shape === 'rect' || pad.shape === 'oval') &&
+      (pad.copperLayers === undefined || (Array.isArray(pad.copperLayers) &&
+        pad.copperLayers.every((layer) => layer === 'F.Cu' || layer === 'B.Cu'))));
+  });
+  const validNets = layout.nets.every((net) => isRecord(net) && typeof net.netName === 'string' &&
+    typeof net.isPowerOrGround === 'boolean' && Array.isArray(net.padIds) &&
+    net.padIds.every((id) => typeof id === 'string'));
+  const validTraces = layout.traces.every((trace) => isRecord(trace) && typeof trace.id === 'string' &&
+    typeof trace.netName === 'string' && (trace.layer === 'F.Cu' || trace.layer === 'B.Cu') &&
+    positive(trace.widthMm) && Array.isArray(trace.points) && trace.points.length >= 2 &&
+    trace.points.every((point) => isRecord(point) && finite(point.xMm) && finite(point.yMm)));
+  const validVias = layout.vias.every((via) => isRecord(via) && typeof via.id === 'string' &&
+    typeof via.netName === 'string' && finite(via.xMm) && finite(via.yMm) &&
+    positive(via.outerDiaMm) && positive(via.drillDiaMm) && via.drillDiaMm < via.outerDiaMm);
+  const validHoles = layout.mountingHoles.every((hole) => isRecord(hole) && typeof hole.id === 'string' &&
+    finite(hole.xMm) && finite(hole.yMm) && positive(hole.drillDiaMm) &&
+    finite(hole.annularDiaMm) && hole.annularDiaMm >= hole.drillDiaMm);
+  if (!validConfig || !validFootprints || !validNets || !validTraces || !validVias || !validHoles ||
+      typeof layout.drc.passed !== 'boolean' || !Array.isArray(layout.drc.violations)) {
     throw new Error('Invalid PCB geometry');
   }
-  return createPcbDocument(layout, typeof doc.sourceCircuitId === 'string' ? doc.sourceCircuitId : null);
+  return createPcbDocument(layout as unknown as PcbLayoutResult, doc.sourceCircuitId as string | null);
+}
+
+export function parsePcbDocuments(value: unknown): Record<string, PcbDocument> {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Invalid PCB document collection');
+  }
+  const documents: Record<string, PcbDocument> = {};
+  for (const [sourceCircuitId, document] of Object.entries(value)) {
+    if (!sourceCircuitId || sourceCircuitId === '__proto__' || sourceCircuitId === 'constructor' || sourceCircuitId === 'prototype') {
+      throw new Error('Invalid PCB document collection key');
+    }
+    try {
+      documents[sourceCircuitId] = parsePcbDocument(JSON.stringify(document));
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'invalid geometry';
+      throw new Error(`Invalid PCB document for circuit ${sourceCircuitId}: ${reason}`);
+    }
+  }
+  return documents;
 }

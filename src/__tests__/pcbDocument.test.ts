@@ -30,6 +30,10 @@ describe('versioned PCB document', () => {
     const broken = createPcbDocument(layout);
     broken.layout.config.widthMm = -1;
     expect(() => parsePcbDocument(serializePcbDocument(broken))).toThrow(/geometry/);
+    expect(() => parsePcbDocument(JSON.stringify({
+      ...createPcbDocument(layout),
+      layout: { ...layout, footprints: [null] },
+    }))).toThrow(/geometry/);
   });
 
   it('survives a .prj project archive round trip', () => {
@@ -39,6 +43,23 @@ describe('versioned PCB document', () => {
     const bytes = exportPrjArchive(project);
     const reopened = importPrjArchive(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, 'board.prj');
     expect(reopened.pcbDocuments).toEqual(project.pcbDocuments);
+  });
+
+  it('rejects a corrupt board document inside an imported project archive', () => {
+    const project = createDefaultFluidSimProject();
+    project.pcbDocuments = {
+      [project.activeTabId ?? 'board']: {
+        format: 'mechasim-pcb',
+        version: 1,
+        sourceCircuitId: null,
+        layout: { config: { widthMm: -1 } },
+      },
+    } as unknown as typeof project.pcbDocuments;
+    const bytes = exportPrjArchive(project);
+    expect(() => importPrjArchive(
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      'broken.prj'
+    )).toThrow(/Invalid PCB document for circuit/);
   });
 
   it('restores saved placement, rotation and package edits for the editor', () => {

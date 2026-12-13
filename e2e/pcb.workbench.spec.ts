@@ -1,5 +1,13 @@
 import { expect, test } from '@playwright/test';
 
+async function openElectronicBoardEditor(page: import('@playwright/test').Page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByText('Electro-Hydraulic Solenoid Control', { exact: true }).click();
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-create-btn').click();
+}
+
 test('opens the PCB workspace and inspects a sample board', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -74,9 +82,7 @@ test('PCB footprints can be dragged on the board and trigger routing and DRC ref
 });
 
 test('moves a footprint and restores its position after closing PCB Studio', async ({ page }) => {
-  await page.goto('/');
-  await page.getByTestId('header-open-pcb-btn').click();
-  await page.getByTestId('pcb-mode-create-btn').click();
+  await openElectronicBoardEditor(page);
   const footprint = page.locator('[data-testid^="pcb-footprint-"]').first();
   await expect(footprint).toBeVisible();
   await footprint.click();
@@ -107,9 +113,7 @@ test('moves a footprint and restores its position after closing PCB Studio', asy
 });
 
 test('sets an exact footprint coordinate and restores it on reopen', async ({ page }) => {
-  await page.goto('/');
-  await page.getByTestId('header-open-pcb-btn').click();
-  await page.getByTestId('pcb-mode-create-btn').click();
+  await openElectronicBoardEditor(page);
   const x = page.getByRole('spinbutton', { name: 'Footprint X position (mm)' });
   await expect(x).toBeVisible();
   await x.fill('42.25');
@@ -126,9 +130,7 @@ test('sets an exact footprint coordinate and restores it on reopen', async ({ pa
 });
 
 test('undoes and redoes a placement edit with buttons and keyboard shortcuts', async ({ page }) => {
-  await page.goto('/');
-  await page.getByTestId('header-open-pcb-btn').click();
-  await page.getByTestId('pcb-mode-create-btn').click();
+  await openElectronicBoardEditor(page);
   const footprint = page.locator('[data-testid^="pcb-footprint-"]').first();
   await footprint.click();
   const placement = page.getByText(/Place .*\([\d.]+,\s*[\d.]+ mm\)/).first();

@@ -2,6 +2,7 @@ import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { CircuitComponent, CircuitConnection, CircuitData, SimMode } from '../../types/circuit';
 import { PLCProgram } from '../../plc/types';
 import { validateCircuitData } from '../validation/circuitSchema';
+import { parsePcbDocuments } from '../ecad/pcbDocument';
 import { SYMBOL_MAP, findPortOnComponent, routeOrthogonalWire } from '../../symbols/catalog';
 import { FluidSimProject, FsNode } from './types';
 
@@ -629,7 +630,7 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
       activeTabId: manifest.activeTabId ?? null,
       openPlcTabIds: manifest.openPlcTabIds ?? [],
       activePlcTabId: manifest.activePlcTabId ?? null,
-      pcbDocuments: manifest.pcbDocuments ?? {},
+      pcbDocuments: parsePcbDocuments(manifest.pcbDocuments),
     };
   }
 
@@ -638,5 +639,5 @@ export function importPrjArchive(buffer: ArrayBuffer, fileName: string): FluidSi
   if (!raw || typeof raw !== 'object' || !raw.nodes) {
     throw new Error('Invalid .prj file: expected FluidSIM .prj archive or project JSON.');
   }
-  return raw;
+  return { ...raw, pcbDocuments: parsePcbDocuments(raw.pcbDocuments) };
 }

@@ -669,7 +669,10 @@ Ohm's Law:
     enabledAddons: settings.enabledAddons,
   });
   const saveActivePcbDocument = useCallback((document: PcbDocument) => {
-    if (fs.project.activeTabId) fs.savePcbDocument(fs.project.activeTabId, document);
+    if (fs.project.activeTabId) {
+      const sourceCircuitId = fs.project.activeTabId;
+      fs.savePcbDocument(sourceCircuitId, { ...document, sourceCircuitId });
+    }
   }, [fs.project.activeTabId, fs.savePcbDocument]);
   fsSyncRef.current = (nextComps, nextConns) => fs.syncActiveCircuit(nextComps, nextConns, simMode);
 

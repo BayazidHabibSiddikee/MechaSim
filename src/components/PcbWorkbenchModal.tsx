@@ -25,6 +25,7 @@ import {
   PcbDrcViolation,
   PcbFootprint,
   PcbLayoutResult,
+  PcbPackageStyle,
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
   exportGerberBundle,
