@@ -42,6 +42,8 @@ import { extractUnifiedEcadGraph } from '../core/ecad/ecadNetlist';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
 import { createPcbDocument, PcbDocument, restorePcbEditorOverrides } from '../core/ecad/pcbDocument';
 import { getEstimatedFootprintGerberBlockReason } from '../core/ecad/fabricationExportPolicy';
+import { exportPcbLayoutToKiCadProjectBundle } from '../core/ecad/kicadProjectExport';
+import { triggerBinaryDownload } from '../utils/download';
 
 export type PcbEntryMode = 'create' | 'inspect';
 export type PcbViewportSubMode = 'artwork' | 'inspector' | 'gerber' | 'report';
@@ -1350,6 +1352,21 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               <div className="space-y-1.5">
                 <div className="font-semibold text-[var(--fs-text-1)]">7. Export Fabrication</div>
                 <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="pcb-export-kicad-project-btn"
+                    disabled={Boolean(createExportBlockReason)}
+                    title={createExportBlockReason ?? 'Download a portable KiCad project with the generated estimate library'}
+                    onClick={() => {
+                      const projectOut = exportPcbLayoutToKiCadProjectBundle(activeLayout);
+                      triggerBinaryDownload(projectOut.content, projectOut.filename, 'application/zip');
+                      onStatus?.(`Downloaded ${projectOut.filename}; open its .kicad_pro file in KiCad and verify each estimated footprint.`);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>KiCad project (.zip)</span>
+                  </button>
                   <button
                     type="button"
                     disabled={Boolean(gerberExportBlockReason)}

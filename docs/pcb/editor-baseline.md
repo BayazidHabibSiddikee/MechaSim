@@ -1,5 +1,11 @@
 # PCB Studio preflight baseline
 
+## Portable KiCad review export
+
+The PCB create workspace can download a portable KiCad project ZIP containing the board, project file, local footprint table, and generated footprint geometry. Open its `.kicad_pro` file so KiCad resolves the bundled library through `${KIPRJMOD}`. Pad coordinates are converted from board space to footprint-local coordinates, including rotated components.
+
+Generated footprints are estimates. The bundle is for review and editing in KiCad; Gerber fabrication export remains blocked until manufacturer-verified packages and pin maps are available. A four-component DC supply, resistor, LED, and ground fixture was checked with KiCad CLI 10.0.8: zero DRC violations, zero unconnected pads, and zero footprint errors. This validates file interoperability for that fixture only; it does not establish manufacturing readiness.
+
 The global header is owned by `App.tsx` and remains mounted when the PCB workspace opens. PCB Studio is the embedded `PcbWorkbenchModal` below it.
 
 ## Controls and interactions
@@ -11,7 +17,7 @@ The global header is owned by `App.tsx` and remains mounted when the PCB workspa
 | Board width, height, routing settings | Regenerates the layout | Partial: no saved PCB document |
 | Footprint click, net click, DRC marker click | Selects an item or highlights a net | Working for inspection |
 | Copper/silkscreen/via/grid switches and zoom | Changes visibility or viewport | Working |
-| Gerber, KiCad PCB and report downloads | Produces artifacts from current layout | Working for supported geometry; fabrication needs independent validation |
+| Gerber, KiCad PCB/project and report downloads | Produces artifacts from current layout | KiCad project is portable for review; fabrication needs verified geometry and independent validation |
 | Drag a footprint | Snaps its position to the board grid and saves it | Working for generated boards |
 | Shift-click and drag a group of footprints | Moves the selected group together on the board grid | Working for generated boards |
 | Place, duplicate, delete, undo/redo | No direct editor controls | Missing |
