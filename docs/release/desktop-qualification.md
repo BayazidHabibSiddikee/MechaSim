@@ -11,12 +11,12 @@ against the final artifact hashes.
 
 | Field | Value |
 | --- | --- |
-| Git commit and version | ef865fd36568d6a440ec6babf321d8cbc8470d6a, application 1.0.0; PR #45 targets main and remains open, draft, and unmerged. |
-| Main CI | [Run 49136699516](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49136699516) — all four jobs passed: Node 22, Node 24, Chromium workbench tests, and independent ngspice reference validation. |
-| Desktop validation | [Run 49136699503](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49136699503) — all six jobs passed: Rust checks and bundle builds on Ubuntu, Windows, and macOS. Linux .deb install/launch/uninstall and AppImage launch passed; Windows MSI install/launch/uninstall passed; macOS app and DMG formats were verified. |
-| Linux bundle | 281,874,637-byte GitHub artifact archive; SHA-256 1a65b67619d54db372c709b615c12f42c6301722c3156ae74e9a6f91a794631b; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16685474000/zip). |
-| Windows bundle | 9,172,953-byte GitHub artifact archive; SHA-256 2b9d032dc36c975dc83a4f8c75117a90d30a214503c7075dcb64a304ca9cd1de; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16686510521/zip). |
-| macOS bundle | 19,655,832-byte GitHub artifact archive; SHA-256 d5ea57a9ab6c6458a59657fcaa315a91b05f224087d84e27e9ee019bbea1f371; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16685079327/zip). |
+| Git commit and version | 1ee62e43c11b16d9d4bc1d5fb0f3038ee278c694, application 1.0.0; PR #45 targets main and remains open, draft, and unmerged. |
+| Main CI | [Run 49138274280](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49138274280) — Node 22, Node 24, Chromium workbench tests, and independent ngspice reference validation all passed. |
+| Desktop validation | [Run 49138274308](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49138274308) — all six jobs passed: Rust checks and bundle builds on Ubuntu, Windows, and macOS. Linux .deb install/launch/uninstall and AppImage launch passed; Windows MSI install/launch/uninstall passed; macOS app and DMG formats were verified. |
+| Linux bundle | 281,874,329-byte GitHub artifact archive; SHA-256 1751103f53885dfc0f2157be2d9dd9394933adf6013c19f4623c0d542cfc4f1b; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16686631989/zip). |
+| Windows bundle | 9,172,571-byte GitHub artifact archive; SHA-256 420e71bbc1bce85d6c9fb673928c89dc2e6d9798668e68942acc93aa7696a05e; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16686333605/zip). |
+| macOS bundle | 19,655,843-byte GitHub artifact archive; SHA-256 d192b44e2e058fc366d374db9fb1cb0a7630e1f082910d38fb4e5753199688d4; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16686129708/zip). |
 | Artifact expiry | March 13, 2027. Archive digests identify GitHub ZIP artifacts; each archive includes SHA256SUMS.txt for its individual installers. |
 | Signing identity and verification evidence | Not configured. Windows installers and Linux packages are unsigned; do not publish these as final public installers. |
 | Clean-machine install, manual upgrade, data preservation, and uninstall | Not run on clean-machine snapshots. CI runner install/launch/uninstall checks passed, but do not verify upgrade over an earlier release or project/settings preservation. |
