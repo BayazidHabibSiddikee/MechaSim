@@ -72,6 +72,7 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [x] Generate reproducible MCP demonstration video and current workbench, minimum-window, FFT, PCB, and running-circuit screenshots.
 - [x] Keep the MechaSim toolbar, SPICE Run action, and fitted schematic visible at the desktop minimum window size (1024×680).
 - [x] Prevent PCB creation from silently inventing electronics, copper nets, or pad matches when the source schematic is empty, unwired, or uses unsupported pin mappings; block generated fabrication exports in those cases.
+- [x] Allow users to add obstacle-aware copper branches between any two pads mapped to the same schematic net; preserve route intent and DRC checks.
 - [ ] Replace approximate generated PCB packages with a validated footprint/pin-map library and obstacle-aware autorouting before presenting generated boards as fabrication-ready.
 - [ ] Complete the broader app-wide interaction audit, including context menus, all toolbar and panel controls, keyboard focus, and responsive breakpoints beyond the tested Chromium workflows.
 - [ ] Complete organization signing and clean-machine desktop install/upgrade/uninstall qualification before public desktop release.

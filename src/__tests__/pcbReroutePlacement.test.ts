@@ -49,6 +49,25 @@ describe('PCB placement edits', () => {
     expect(edited.drc.totalTraceLengthMm).toBeGreaterThan(0);
   });
 
+  it('routes between non-adjacent pads on a shared schematic net', () => {
+    const components: CircuitComponent[] = [
+      { id: 'r1', type: 'resistor', name: 'R1', x: 80, y: 80, width: 60, height: 30, rotation: 0, properties: { resistance: 1000 } },
+      { id: 'r2', type: 'resistor', name: 'R2', x: 240, y: 80, width: 60, height: 30, rotation: 0, properties: { resistance: 2200 } },
+      { id: 'r3', type: 'resistor', name: 'R3', x: 160, y: 180, width: 60, height: 30, rotation: 0, properties: { resistance: 3300 } },
+    ];
+    const connections: CircuitConnection[] = [
+      { id: 'w1', from_component: 'r1', from_port: '2', to_component: 'r2', to_port: '1', points: [] },
+      { id: 'w2', from_component: 'r1', from_port: '2', to_component: 'r3', to_port: '1', points: [] },
+    ];
+    const layout = buildPcbLayoutFromCircuit(components, connections);
+    const sharedNet = layout.nets.find((net) => net.padIds.length >= 3);
+    expect(sharedNet).toBeDefined();
+    const [fromPadId, , toPadId] = sharedNet!.padIds;
+    const edited = applyManualPcbRoutes(layout, [{ id: 'branch-route', fromPadId, toPadId, layer: 'F.Cu' }]);
+
+    expect(edited.traces.some((trace) => trace.id === 'manual_branch-route')).toBe(true);
+  });
+
   it('rejects a manual route that crosses schematic nets', () => {
     const components: CircuitComponent[] = [
       { id: 'r1', type: 'resistor', name: 'R1', x: 80, y: 80, width: 60, height: 30, rotation: 0, properties: { resistance: 1000 } },

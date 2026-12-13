@@ -34,10 +34,12 @@ describe('versioned PCB document', () => {
         xMm: 20, yMm: 20, widthMm: 2, heightMm: 1, rotationDeg: 0, pads: [pad('r1:1')] },
       { compId: 'r2', designator: 'R2', compName: 'R2', compType: 'resistor', packageStyle: 'SMD-0805',
         xMm: 30, yMm: 20, widthMm: 2, heightMm: 1, rotationDeg: 0, pads: [pad('r2:1')] },
+      { compId: 'r3', designator: 'R3', compName: 'R3', compType: 'resistor', packageStyle: 'SMD-0805',
+        xMm: 40, yMm: 20, widthMm: 2, heightMm: 1, rotationDeg: 0, pads: [pad('r3:1')] },
     ];
-    withPads.nets = [{ netName: 'N1', isPowerOrGround: false, padIds: ['r1:1', 'r2:1'] }];
+    withPads.nets = [{ netName: 'N1', isPowerOrGround: false, padIds: ['r1:1', 'r2:1', 'r3:1'] }];
     const saved = createPcbDocument(withPads, 'circuit_1', [
-      { id: 'route_1', fromPadId: 'r1:1', toPadId: 'r2:1', layer: 'B.Cu', waypoints: [{ xMm: 25.4, yMm: 25.4 }] },
+      { id: 'route_1', fromPadId: 'r1:1', toPadId: 'r3:1', layer: 'B.Cu', waypoints: [{ xMm: 25.4, yMm: 25.4 }] },
     ]);
     expect(parsePcbDocument(serializePcbDocument(saved)).manualRoutes).toEqual(saved.manualRoutes);
   });

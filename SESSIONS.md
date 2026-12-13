@@ -121,3 +121,10 @@
 - **Still outstanding**: The generated footprint library and pad mappings are incomplete and the router is limited, so generated PCB fabrication output is not release-ready. PR #46's latest GitHub workflows must validate the pushed revision. Desktop signing and clean-machine installation/upgrade/data-preservation checks remain external release gates.
 
 
+
+## Session 11 — Same-Net PCB Branch Routing
+- **Finding**: Interactive routing, route application, and saved-board validation all rejected connections unless the chosen endpoints were neighbors in the router's net chain. This blocked common PCB branch routing even when both pads belonged to the same validated schematic net.
+- **Fix**: Allow route endpoints anywhere within one mapped net; preserve layer/pad validation, obstacle-aware pathfinding, route persistence, copper geometry checks, and the requirement to run DRC before fabrication export. UI guidance now explains that a route may replace a matching trace or add same-net copper.
+- **Regression coverage**: Added unit coverage for non-adjacent branch routes, saved-document round trips for non-adjacent endpoints, and a Chromium interaction that selects the first and third pads on one net. Existing cross-net rejection remains covered.
+- **Validation**: 657 Vitest tests, TypeScript, production build, ngspice 45.2 (4 fixtures), and both targeted PCB Chromium tests pass. Production build retains the existing >500 kB main-chunk warning.
+- **Limitations**: A same-net branch adds copper; it does not prove that unrelated unrouted connections are resolved. Manufacturing readiness still depends on accurate footprint mappings, comprehensive DRC, and external CAM validation.

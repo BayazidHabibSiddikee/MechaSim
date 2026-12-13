@@ -1122,12 +1122,6 @@ export function applyManualPcbRoutes(layout: PcbLayoutResult, routes: PcbManualR
     if (!net) continue;
     const pairId = `${net.netName}:${start.id}->${end.id}`;
     const reversePairId = `${net.netName}:${end.id}->${start.id}`;
-    const adjacent = net.padIds.some((padId, index) =>
-      index < net.padIds.length - 1 &&
-      ((padId === start.id && net.padIds[index + 1] === end.id) ||
-        (padId === end.id && net.padIds[index + 1] === start.id))
-    );
-    if (!adjacent) continue;
     const isEndpoint = (point: { xMm: number; yMm: number }, pad: PcbPad) =>
       Math.hypot(point.xMm - pad.xMm, point.yMm - pad.yMm) <= 0.02;
     const replaced = traces.findIndex((trace) => trace.netName === net.netName &&

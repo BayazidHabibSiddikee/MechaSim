@@ -148,19 +148,19 @@ test('undoes and redoes a placement edit with buttons and keyboard shortcuts', a
   await expect(placement).toHaveText(changed ?? '');
 });
 
-test('routes adjacent same-net pads interactively and renders the copper path', async ({ page }) => {
+test('routes any same-net pads interactively and renders the copper path', async ({ page }) => {
   await openElectronicBoardEditor(page);
   await page.getByTestId('pcb-manual-route-toggle').click();
   const padNets = await page.locator('[data-testid^="pcb-pad-"]').evaluateAll((elements) =>
     elements.map((element) => ({ id: element.getAttribute('data-testid'), net: element.getAttribute('data-pad-net') }))
   );
-  const connectedNet = padNets.find((entry) => entry.net && padNets.filter((candidate) => candidate.net === entry.net).length >= 2)?.net;
+  const connectedNet = padNets.find((entry) => entry.net && padNets.filter((candidate) => candidate.net === entry.net).length >= 3)?.net;
   expect(connectedNet).toBeTruthy();
-  // Select the first two board pads for the same connection chain.
+  // The first and third pads on this net are not adjacent in its router chain.
   const matchingPads = page.locator(`[data-testid^="pcb-pad-"][data-pad-net="${connectedNet}"]`);
   await expect(matchingPads.first()).toBeVisible();
   await matchingPads.nth(0).click();
-  await matchingPads.nth(1).click();
+  await matchingPads.nth(2).click();
   await expect(page.locator('[data-testid^="pcb-trace-manual_"]')).toHaveCount(1);
   await expect(page.locator('footer')).toContainText(/run DRC before fabrication export/i);
 });
@@ -171,7 +171,7 @@ test('honors user-placed board waypoints while routing a same-net connection', a
   const padNets = await page.locator('[data-testid^="pcb-pad-"]').evaluateAll((elements) =>
     elements.map((element) => ({ id: element.getAttribute('data-testid'), net: element.getAttribute('data-pad-net') }))
   );
-  const connectedNet = padNets.find((entry) => entry.net && padNets.filter((candidate) => candidate.net === entry.net).length >= 2)?.net;
+  const connectedNet = padNets.find((entry) => entry.net && padNets.filter((candidate) => candidate.net === entry.net).length >= 3)?.net;
   expect(connectedNet).toBeTruthy();
   const matchingPads = page.locator(`[data-testid^="pcb-pad-"][data-pad-net="${connectedNet}"]`);
   await matchingPads.nth(0).click();
@@ -186,7 +186,7 @@ test('honors user-placed board waypoints while routing a same-net connection', a
   await page.mouse.click(target.x, target.y);
   await expect(page.getByTestId('pcb-route-waypoint')).toHaveAttribute('data-x-mm', '60.96');
   await expect(page.getByTestId('pcb-route-waypoint')).toHaveAttribute('data-y-mm', '71.12');
-  await matchingPads.nth(1).click();
+  await matchingPads.nth(2).click();
   const manualTrace = page.locator('[data-testid^="pcb-trace-manual_"]');
   await expect(manualTrace).toHaveCount(1);
   await expect(manualTrace).toHaveAttribute('points', /60\.96,71\.12/);

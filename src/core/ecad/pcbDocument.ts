@@ -125,8 +125,7 @@ export function parsePcbDocument(raw: string): PcbDocument {
       return nets.some((net) => {
         if (!isRecord(net) || net.netName !== from.netName || !Array.isArray(net.padIds)) return false;
         const padIds = net.padIds;
-        return padIds.some((id: unknown, index: number) => index < padIds.length - 1 &&
-          ((id === from.id && padIds[index + 1] === to.id) || (id === to.id && padIds[index + 1] === from.id)));
+        return padIds.includes(from.id) && padIds.includes(to.id);
       });
     });
   })());

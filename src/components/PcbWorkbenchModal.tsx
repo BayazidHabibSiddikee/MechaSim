@@ -669,7 +669,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       setManualRouteWaypoints([]);
       const pad = activeLayout.footprints.flatMap((footprint) => footprint.pads).find((item) => item.id === padId);
       onStatus?.(pad?.netName
-        ? `Start selected on ${pad.netName}. Choose an adjacent same-net pad.`
+        ? `Start selected on ${pad.netName}. Choose another pad on the same net.`
         : 'This pad has no mapped schematic net and cannot be routed.');
       return;
     }
@@ -685,11 +685,10 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       setManualRouteStartPad(null);
       return;
     }
-    const net = activeLayout.nets.find((item) => item.netName === from.netName);
-    const adjacent = net?.padIds.some((id, index) => index < net.padIds.length - 1 &&
-      ((id === from.id && net.padIds[index + 1] === to?.id) || (id === to?.id && net.padIds[index + 1] === from.id)));
-    if (!adjacent) {
-      onStatus?.('Manual edits currently replace one adjacent connection in the schematic net chain.');
+    const net = activeLayout.nets.find((item) => item.netName === from.netName &&
+      item.padIds.includes(from.id) && item.padIds.includes(to!.id));
+    if (!net) {
+      onStatus?.('Choose two pads mapped to the same schematic net.');
       setManualRouteStartPad(null);
       return;
     }
@@ -1184,7 +1183,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       className="rounded border border-[var(--fs-border-strong)] bg-[var(--fs-input)] px-2 py-1">
                       <option value="F.Cu">F.Cu</option><option value="B.Cu">B.Cu</option>
                     </select>
-                    <span className="text-[var(--fs-text-3)]">{manualRouteMode ? (manualRouteStartPad ? `Add waypoints (${manualRouteWaypoints.length}), then click adjacent same-net pad` : 'Click start pad, add board waypoints, then end pad') : 'Select Route pads to edit copper'}</span>
+                    <span className="text-[var(--fs-text-3)]">{manualRouteMode ? (manualRouteStartPad ? `Add waypoints (${manualRouteWaypoints.length}), then choose another pad on the same net` : 'Choose a start pad, add board waypoints, then choose an end pad') : 'Select Route pads to edit copper'}</span>
                   </div>
                   {manualRouteMode && manualRouteStartPad && (
                     <div className="flex items-center gap-2">
@@ -1197,7 +1196,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       <span className="text-[10px] text-[var(--fs-text-3)]">Waypoints snap to the board grid.</span>
                     </div>
                   )}
-                  <p className="text-[10px] leading-snug text-[var(--fs-text-3)]">The obstacle-aware router finds a clear route through your waypoints. Only adjacent same-net connections can be replaced; DRC remains required before export.</p>
+                  <p className="text-[10px] leading-snug text-[var(--fs-text-3)]">The obstacle-aware router finds a clear path through your waypoints. Routes can replace a directly matching trace or add same-net copper; run DRC before fabrication export.</p>
                 </div>
 
                 {selectedFp && (
