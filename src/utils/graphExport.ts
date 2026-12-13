@@ -421,10 +421,10 @@ export function buildTelemetryPressureFlowSvg(
 
   const lines: string[] = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="RoboSim Pressure and Flow Graph - ${escapeXml(componentName)}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="MechaSim Pressure and Flow Graph - ${escapeXml(componentName)}">`,
     `  <rect width="${width}" height="${height}" fill="#090d16" rx="10" />`,
     `  <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="#0c121e" stroke="#1e293b" stroke-width="1.2" />`,
-    `  <text x="${padL}" y="26" fill="#f8fafc" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="15" font-weight="700">RoboSim Diagnostics — ${escapeXml(componentName)} (Pressure &amp; Flow)</text>`,
+    `  <text x="${padL}" y="26" fill="#f8fafc" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="15" font-weight="700">MechaSim Diagnostics — ${escapeXml(componentName)} (Pressure &amp; Flow)</text>`,
     `  <text x="${padL}" y="44" fill="#38bdf8" font-family="IBM Plex Mono, monospace" font-size="11">● Port A Pressure (bar)   ${isDoubleCylinder ? '● Port B Pressure (bar)   ' : ''}● Flow Rate Q (L/min)</text>`,
   ];
 
@@ -483,10 +483,10 @@ export function buildDisplacementStepSvg(
 
   const lines: string[] = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="RoboSim Displacement-Step Diagram">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="MechaSim Displacement-Step Diagram">`,
     `  <rect width="${width}" height="${height}" fill="#090d16" rx="10" />`,
     `  <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" fill="#0c121e" stroke="#1e293b" stroke-width="1.2" />`,
-    `  <text x="${padL}" y="26" fill="#f8fafc" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="15" font-weight="700">RoboSim Mechatronics — Displacement-Step Diagram</text>`,
+    `  <text x="${padL}" y="26" fill="#f8fafc" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-size="15" font-weight="700">MechaSim Mechatronics — Displacement-Step Diagram</text>`,
   ];
 
   const cylH = digitalTracks.length > 0 ? plotH * 0.45 : plotH;
@@ -590,7 +590,7 @@ export function buildSpiceSweepCsv(result: SpiceSweepResult): string {
  */
 export function buildMonteCarloCsv(result: MonteCarloResult): string {
   const lines: string[] = [
-    `# RoboSim Monte Carlo Statistical Tolerance & Yield Report`,
+    `# MechaSim Monte Carlo Statistical Tolerance & Yield Report`,
     `# Metric: ${result.metricName} (${result.metricUnit})`,
     `# Runs: ${result.config.runs}, Seed: ${result.config.seed}, Distribution: ${result.config.distribution}`,
     `# Mean: ${result.meanMetric}, StdDev: ${result.stdDevMetric}, Cpk: ${result.cpk}, Yield: ${result.yieldPct}%`,

@@ -173,7 +173,7 @@ export const CadImportModal: React.FC<CadImportModalProps> = ({
                 Import Mechanical CAD File
               </h2>
               <p className="text-[11px] text-[var(--fs-text-3)]">
-                FreeCAD, Fusion 360, SolidWorks, and ISO STEP/IGES/STL/OBJ/GLB/3MF/DXF into your FluidSIM project
+                FreeCAD, Fusion 360, SolidWorks, and ISO STEP/IGES/STL/OBJ/GLB/3MF/DXF into your MechaSim project
               </p>
             </div>
           </div>

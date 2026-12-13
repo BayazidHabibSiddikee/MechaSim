@@ -47,10 +47,35 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 
 ---
 
-## Phase 5 — Native Linux Distribution & CAD-Integrated 3D Digital Twin (In Progress)
+## Phase 5 — Native Desktop Distribution & CAD-Integrated 3D Digital Twin (In Progress)
+- [x] Package MechaSim with Tauri for Linux (`.deb`, AppImage), Windows (MSI, NSIS), and macOS (`.app`, DMG) in platform-native CI.
+- [x] Run Linux `.deb` install/launch/uninstall, AppImage launch, and Windows MSI install/launch/uninstall smoke checks on CI runners.
+- [x] Run Windows NSIS install/launch/uninstall smoke checks on CI runners.
+- [ ] Complete organization code signing and clean-machine install/upgrade/uninstall qualification before public distribution.
 - [x] Implement synchronized `2D | Split | 3D` Digital Twin workspace powered by Three.js driven live by `SimulationSnapshot` (`src/components/DigitalTwinView.tsx`)
 - [x] Build parametric 3D procedural component models (cylinders scaled by `bore`, `rod_diameter`, `stroke`; valves, pumps, motors, tanks, accumulators scaled by properties) with exact per-port 3D anchor maps & rotated port-to-port hose routing (`src/components/digitalTwin/componentBuilders.ts`)
 - [x] Implement real-time 3D spatial collision detection & invalid hose routing diagnostics (`src/components/digitalTwin/collisionDetection.ts`)
-- [ ] Package FluidSim Studio as a native Linux desktop app via Tauri (AppImage + `.deb` builds)
 - [ ] Support independent 3D physical component placement (3D transform gizmos decoupled from 2D schematic layout)
 - [ ] Support external CAD assembly mesh import (`GLB / GLTF` native + STL/GLTF export + optional headless FreeCAD `STEP → GLB` pipeline)
+
+---
+
+## Release-candidate UX follow-up (review pending)
+- [x] Keep SPICE probing opt-in and subordinate to the Select tool so Wire clicks start routing instead of opening traces.
+- [x] Make single-click actuation work in 2D, 3D, and Split views, including while the simulation is running, with clear active-tool and unsupported-target feedback.
+- [x] Refit the 2D viewport and 3D camera when entering Split view so the schematic and digital twin remain visible and clickable.
+- [x] Allow safe PCB footprint placement by drag; synchronize attached copper routes and rerun geometric DRC after placement.
+- [x] Make PCB validation wording distinguish geometric DRC and name-level schematic matching from proven copper connectivity.
+- [x] Improve FFT spectrum metadata hierarchy with a compact summary for fundamental reference, record resolution, sample rate, and Nyquist limit.
+- [x] Open one starter circuit by default and keep the eight pneumatic labs available as an explicit Examples action.
+- [x] Keep detailed FFT peak tables expandable so the spectrum chart remains visible in the initial viewport.
+- [x] Generate reproducible MCP demonstration video and current workbench, minimum-window, FFT, PCB, and running-circuit screenshots.
+- [x] Keep the MechaSim toolbar, SPICE Run action, and fitted schematic visible at the desktop minimum window size (1024×680).
+- [x] Prevent PCB creation from silently inventing electronics, copper nets, or pad matches when the source schematic is empty, unwired, or uses unsupported pin mappings; block generated fabrication exports in those cases.
+- [x] Block Gerber export from generated layouts that still use estimated package footprints; keep KiCad review/export available.
+- [x] Allow users to add obstacle-aware copper branches between any two pads mapped to the same schematic net; preserve route intent and DRC checks.
+- [x] Verify electrical continuity across routed PCB pad, track, and via geometry; block boards with disconnected copper groups.
+- [x] Export numeric KiCad pad identifiers separately from MechaSim port labels; reject invalid duplicate pad numbering.
+- [ ] Replace approximate generated PCB packages with a validated footprint/pin-map library and obstacle-aware autorouting before presenting generated boards as fabrication-ready.
+- [ ] Complete the broader app-wide interaction audit, including context menus, all toolbar and panel controls, keyboard focus, and responsive breakpoints beyond the tested Chromium workflows.
+- [ ] Complete organization signing and clean-machine desktop install/upgrade/uninstall qualification before public desktop release.

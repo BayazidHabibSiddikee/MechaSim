@@ -208,11 +208,11 @@ describe('Design and Investigation of Different Control Operations of Pneumatic 
     expect(snap.componentStates.p6_cyl.position ?? 1).toBeLessThan(0.15);
   });
 
-  it('opens all 6 Pneumatic Control Operations as default workspace tabs and syncs into legacy persisted projects', () => {
+  it('opens one starter circuit by default while keeping all Pneumatic Control Operations available', () => {
     const fresh = createDefaultFluidSimProject();
     expect(fresh.activeTabId).toBe('ct_pneu_direct_double_acting');
+    expect(fresh.openTabIds).toEqual(['ct_pneu_direct_double_acting']);
     for (const id of PNEUMATIC_CONTROL_PRESET_IDS) {
-      expect(fresh.openTabIds).toContain(`ct_${id}`);
       expect(fresh.nodes[`ct_${id}`]?.kind).toBe('circuit');
     }
 

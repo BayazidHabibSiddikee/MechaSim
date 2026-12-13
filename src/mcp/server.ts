@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { SYMBOL_LIST } from '../symbols/catalog';
+import { CircuitDraft } from './circuitDraft';
 import { validateCircuitData } from '../core/validation/circuitSchema';
 import { FluidSimEngine } from '../engine/simulation';
 import {
@@ -66,13 +67,59 @@ export function runSimulationHandler(args: {
 
 export function createFluidsimMcpServer(): McpServer {
   const server = new McpServer({
-    name: 'fluidsim-linux',
+    name: 'mechasim',
     version: '1.0.0',
   });
+  const draft = new CircuitDraft();
+
+  server.registerTool('start_circuit', {
+    description: 'Start a new MechaSim circuit draft for AI-assisted editing.',
+    inputSchema: {
+      name: z.string().trim().min(1),
+      mode: z.enum(['hydraulic', 'pneumatic', 'electrical', 'master']),
+    },
+  }, async ({ name, mode }) => ({
+    content: [{ type: 'text', text: JSON.stringify(draft.start(name, mode)) }],
+  }));
+
+  server.registerTool('add_component', {
+    description: 'Place a catalog component in the current circuit draft. Use list_components to find valid types and ports.',
+    inputSchema: {
+      type: z.string(),
+      id: z.string().optional(),
+      name: z.string().optional(),
+      x: z.number().finite(),
+      y: z.number().finite(),
+      rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+      properties: z.record(z.string(), z.union([z.number().finite(), z.string(), z.boolean()])).optional(),
+    },
+  }, async (args) => ({
+    content: [{ type: 'text', text: JSON.stringify(draft.addComponent(args)) }],
+  }));
+
+  server.registerTool('connect_components', {
+    description: 'Connect two existing component ports in the current circuit draft.',
+    inputSchema: {
+      id: z.string().optional(),
+      fromComponent: z.string(),
+      fromPort: z.string(),
+      toComponent: z.string(),
+      toPort: z.string(),
+    },
+  }, async (args) => ({
+    content: [{ type: 'text', text: JSON.stringify(draft.connect(args)) }],
+  }));
+
+  server.registerTool('export_circuit', {
+    description: 'Return a validated .ct circuit file. Save the contents with the returned file name and open it in MechaSim.',
+    inputSchema: {},
+  }, async () => ({
+    content: [{ type: 'text', text: JSON.stringify(draft.exportCt()) }],
+  }));
 
   server.tool(
     'list_components',
-    'List available hydraulic, pneumatic, electrical, and PLC components from the Fluidsim-Linux catalog.',
+    'List available hydraulic, pneumatic, electrical, and PLC components from the MechaSim catalog.',
     {
       category: z.string().optional().describe('Filter by category (e.g. pneumatic, hydraulic, electrical, plc)'),
       search: z.string().optional().describe('Search substring in component name or type'),
@@ -84,7 +131,7 @@ export function createFluidsimMcpServer(): McpServer {
 
   server.tool(
     'validate_circuit',
-    'Validate a Fluidsim-Linux circuit JSON object against the circuit schema.',
+    'Validate a MechaSim circuit JSON object against the circuit schema.',
     {
       circuitJson: z.unknown().describe('Circuit object with components and connections arrays'),
     },
@@ -95,7 +142,7 @@ export function createFluidsimMcpServer(): McpServer {
 
   server.tool(
     'run_simulation',
-    'Run a headless Fluidsim-Linux simulation for a given duration and return the final node/actuator state.',
+    'Run a headless MechaSim simulation for a given duration and return the final node/actuator state.',
     {
       components: z.array(z.any()).describe('Array of CircuitComponent objects'),
       connections: z.array(z.any()).describe('Array of CircuitConnection objects'),

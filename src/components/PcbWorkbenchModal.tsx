@@ -26,10 +26,12 @@ import {
   PcbFootprint,
   PcbLayoutResult,
   PcbPackageStyle,
+  PcbManualRoute,
+  applyManualPcbRoutes,
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
   exportGerberBundle,
-  runPcbDrc,
+  reroutePcbLayoutAfterPlacement,
 } from '../engine/ultiboardPcbEngine';
 import {
   exportPcbLayoutToKiCadPcb,
@@ -38,6 +40,8 @@ import {
 } from '../core/ecad/kicadBridge';
 import { extractUnifiedEcadGraph } from '../core/ecad/ecadNetlist';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
+import { createPcbDocument, PcbDocument, restorePcbEditorOverrides } from '../core/ecad/pcbDocument';
+import { getEstimatedFootprintGerberBlockReason } from '../core/ecad/fabricationExportPolicy';
 
 export type PcbEntryMode = 'create' | 'inspect';
 export type PcbViewportSubMode = 'artwork' | 'inspector' | 'gerber' | 'report';
@@ -49,6 +53,8 @@ export interface PcbWorkbenchModalProps {
   components: CircuitComponent[];
   connections: CircuitConnection[];
   externalKiCadPcb?: { name: string; layout: PcbLayoutResult; seq: number } | null;
+  savedDocument?: PcbDocument | null;
+  onSaveDocument?: (document: PcbDocument) => void;
   onClose: () => void;
   onStatus?: (msg: string) => void;
 }
@@ -68,14 +74,16 @@ interface ConnectivityIssue {
   yMm?: number;
 }
 
+type PcbPlacementOverrides = Record<string, { dxMm: number; dyMm: number; rotDeg: number }>;
+
 const CREATE_STEPS = [
   '1. Load Schematic',
-  '2. Footprints',
+  '2. Package Estimates',
   '3. Board Setup',
   '4. Place Parts',
-  '5. Route & Vias',
-  '6. Run DRC',
-  '7. Export Gerber',
+  '5. Route Copper',
+  '6. Validate PCB',
+  '7. Export Options',
 ] as const;
 
 const INSPECT_STEPS = [
@@ -86,19 +94,6 @@ const INSPECT_STEPS = [
   '5. Board Markers',
   '6. Export Report',
 ] as const;
-
-const PACKAGE_OPTIONS: PcbPackageStyle[] = [
-  'AXIAL-0.4',
-  'SMD-0805',
-  'SOIC-8',
-  'DIP-8',
-  'DIP-28',
-  'TO-220',
-  'HDR-4',
-  'HDR-16',
-  'TERM-2',
-  'RELAY-5P',
-];
 
 const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
   (version 20240108)
@@ -190,31 +185,6 @@ function downloadTextArtifact(filename: string, content: string, mime = 'text/pl
   URL.revokeObjectURL(url);
 }
 
-function getPackageDims(pkg: PcbPackageStyle): { w: number; h: number } {
-  switch (pkg) {
-    case 'DIP-28':
-      return { w: 18, h: 36 };
-    case 'DIP-8':
-      return { w: 10, h: 12 };
-    case 'SOIC-8':
-      return { w: 6, h: 8 };
-    case 'TO-220':
-      return { w: 10.5, h: 9 };
-    case 'RELAY-5P':
-      return { w: 16, h: 14 };
-    case 'HDR-16':
-      return { w: 42, h: 6 };
-    case 'HDR-4':
-      return { w: 12, h: 5 };
-    case 'TERM-2':
-      return { w: 10, h: 8 };
-    case 'SMD-0805':
-      return { w: 5.5, h: 3.2 };
-    default:
-      return { w: 11, h: 4.5 };
-  }
-}
-
 export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   open,
   embedded = false,
@@ -222,11 +192,13 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   components,
   connections,
   externalKiCadPcb,
+  savedDocument,
+  onSaveDocument,
   onClose,
   onStatus,
 }) => {
   const cleanInitialBoardName =
-    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB';
+    circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Mechatronics_PCB';
 
   const [entryMode, setEntryMode] = useState<PcbEntryMode>(
     externalKiCadPcb ? 'inspect' : 'create'
@@ -234,7 +206,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [activeStepIdx, setActiveStepIdx] = useState<number>(externalKiCadPcb ? 1 : 0);
 
   const [pcbConfig, setPcbConfig] = useState<PcbBoardConfig>(() =>
-    externalKiCadPcb
+    savedDocument && !externalKiCadPcb
+      ? savedDocument.layout.config
+      : externalKiCadPcb
       ? externalKiCadPcb.layout.config
       : {
           ...createDefaultPcbBoardConfig(cleanInitialBoardName),
@@ -243,10 +217,23 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   );
 
   // Interactive overrides for Create New PCB placement & footprint packages
-  const [footprintOverrides, setFootprintOverrides] = useState<Record<string, PcbPackageStyle>>({});
-  const [placementOverrides, setPlacementOverrides] = useState<
-    Record<string, { dxMm: number; dyMm: number; rotDeg: number }>
-  >({});
+  const [footprintOverrides, setFootprintOverrides] = useState<Record<string, PcbPackageStyle>>(() => {
+    if (!savedDocument || externalKiCadPcb) return {};
+    const base = buildPcbLayoutFromCircuit(components, connections, savedDocument.layout.config);
+    return restorePcbEditorOverrides(base, savedDocument).footprintOverrides;
+  });
+  const [placementOverrides, setPlacementOverrides] = useState<PcbPlacementOverrides>(() => {
+    if (!savedDocument || externalKiCadPcb) return {};
+    const base = buildPcbLayoutFromCircuit(components, connections, savedDocument.layout.config);
+    return restorePcbEditorOverrides(base, savedDocument).placementOverrides;
+  });
+  const [placementHistory, setPlacementHistory] = useState<PcbPlacementOverrides[]>([]);
+  const [placementFuture, setPlacementFuture] = useState<PcbPlacementOverrides[]>([]);
+  const [manualRoutes, setManualRoutes] = useState<PcbManualRoute[]>(() => savedDocument?.manualRoutes ?? []);
+  const [manualRouteMode, setManualRouteMode] = useState(false);
+  const [manualRouteLayer, setManualRouteLayer] = useState<'F.Cu' | 'B.Cu'>('F.Cu');
+  const [manualRouteStartPad, setManualRouteStartPad] = useState<string | null>(null);
+  const [manualRouteWaypoints, setManualRouteWaypoints] = useState<Array<{ xMm: number; yMm: number }>>([]);
 
   // Visibility & viewport state
   const [showTopCopper, setShowTopCopper] = useState<boolean>(true);
@@ -259,6 +246,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [selectedGerberIdx, setSelectedGerberIdx] = useState<number>(0);
   const [pcbSubMode, setPcbSubMode] = useState<PcbViewportSubMode>('artwork');
   const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
+  const pcbDragRef = useRef<{
+    compId: string;
+    pointerId: number;
+    startXmm: number;
+    startYmm: number;
+    startDxMm: number;
+    startDyMm: number;
+    beforeOverrides: PcbPlacementOverrides;
+  } | null>(null);
   const [selectedNetName, setSelectedNetName] = useState<string | null>(null);
   const [selectedViolationId, setSelectedViolationId] = useState<string | null>(null);
 
@@ -282,6 +278,45 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const pcbFileInputRef = useRef<HTMLInputElement>(null);
   const schFileInputRef = useRef<HTMLInputElement>(null);
   const pcbSvgRef = useRef<SVGSVGElement>(null);
+  const commitPlacementOverrides = (next: PcbPlacementOverrides) => {
+    if (JSON.stringify(next) === JSON.stringify(placementOverrides)) return;
+    setPlacementHistory((history) => [...history, placementOverrides]);
+    setPlacementFuture([]);
+    setPlacementOverrides(next);
+  };
+
+  const undoPlacement = () => {
+    const previous = placementHistory[placementHistory.length - 1];
+    if (!previous) return;
+    setPlacementHistory((history) => history.slice(0, -1));
+    setPlacementFuture((future) => [...future, placementOverrides]);
+    setPlacementOverrides(previous);
+  };
+
+  const redoPlacement = () => {
+    const next = placementFuture[placementFuture.length - 1];
+    if (!next) return;
+    setPlacementFuture((future) => future.slice(0, -1));
+    setPlacementHistory((history) => [...history, placementOverrides]);
+    setPlacementOverrides(next);
+  };
+
+  React.useEffect(() => {
+    if (!open || entryMode !== 'create') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      if (event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redoPlacement();
+        else undoPlacement();
+      } else if (event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redoPlacement();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, entryMode, placementHistory, placementFuture, placementOverrides]);
 
   React.useEffect(() => {
     if (!externalKiCadPcb) return;
@@ -300,7 +335,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   }, [externalKiCadPcb]);
 
   const cleanBoardName = useMemo(
-    () => circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Mechatronics_PCB',
+    () => circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Mechatronics_PCB',
     [circuitName]
   );
 
@@ -310,13 +345,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       ...pcbConfig,
       boardName: cleanBoardName,
     });
-    const hasOverrides =
-      Object.keys(footprintOverrides).length > 0 || Object.keys(placementOverrides).length > 0;
-    if (!hasOverrides) return base;
+    if (Object.keys(placementOverrides).length === 0) return applyManualPcbRoutes(base, manualRoutes);
 
     const updatedFootprints: PcbFootprint[] = base.footprints.map((fp) => {
-      const pkg = footprintOverrides[fp.compId] ?? fp.packageStyle;
-      const dims = getPackageDims(pkg);
+      const pkg = fp.packageStyle;
+      const dims = { w: fp.widthMm, h: fp.heightMm };
       const ov = placementOverrides[fp.compId];
       const dx = ov?.dxMm ?? 0;
       const dy = ov?.dyMm ?? 0;
@@ -324,8 +357,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       const rad = ((rot - fp.rotationDeg) * Math.PI) / 180;
       const cos = Math.cos(rad);
       const sin = Math.sin(rad);
-      const newX = Number(Math.max(4, Math.min(base.config.widthMm - 4, fp.xMm + dx)).toFixed(2));
-      const newY = Number(Math.max(4, Math.min(base.config.heightMm - 4, fp.yMm + dy)).toFixed(2));
+      const rotatedPadOffsets = fp.pads.map((pad) => {
+        const lx = pad.xMm - fp.xMm;
+        const ly = pad.yMm - fp.yMm;
+        return { x: lx * cos - ly * sin, y: lx * sin + ly * cos };
+      });
+      const halfW = Math.max(dims.w / 2, ...rotatedPadOffsets.map((pad) => Math.abs(pad.x))) + 1.5;
+      const halfH = Math.max(dims.h / 2, ...rotatedPadOffsets.map((pad) => Math.abs(pad.y))) + 1.5;
+      const newX = Number(Math.max(halfW, Math.min(base.config.widthMm - halfW, fp.xMm + dx)).toFixed(2));
+      const newY = Number(Math.max(halfH, Math.min(base.config.heightMm - halfH, fp.yMm + dy)).toFixed(2));
       return {
         ...fp,
         packageStyle: pkg,
@@ -346,26 +386,31 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       };
     });
 
-    const drc = runPcbDrc({
-      config: base.config,
-      footprints: updatedFootprints,
-      nets: base.nets,
-      traces: base.traces,
-      vias: base.vias,
-      mountingHoles: base.mountingHoles,
-    });
-
-    return {
-      ...base,
-      footprints: updatedFootprints,
-      drc,
-    };
-  }, [components, connections, pcbConfig, cleanBoardName, footprintOverrides, placementOverrides]);
+    return applyManualPcbRoutes(reroutePcbLayoutAfterPlacement(base, updatedFootprints), manualRoutes);
+  }, [components, connections, pcbConfig, cleanBoardName, placementOverrides, manualRoutes]);
 
   const activeLayout: PcbLayoutResult =
     entryMode === 'inspect' && importedKiCadPcbLayout
       ? importedKiCadPcbLayout
       : createModePcbLayout;
+  const createExportBlockReason =
+    entryMode !== 'create'
+      ? null
+      : activeLayout.footprints.length === 0
+        ? 'No electronic parts are available. Add PCB components or disable fluid-symbol filtering.'
+        : activeLayout.nets.length === 0
+          ? 'No connected electrical nets were found. Wire the schematic before exporting a PCB.'
+          : activeLayout.unmappedConnections?.length
+            ? 'Some schematic wires do not match known footprint pads. Resolve the pin mapping before exporting.'
+            : !activeLayout.drc.passed
+              ? `PCB validation has ${activeLayout.drc.errorCount} blocking error(s). Resolve them before exporting fabrication files.`
+          : null;
+  const gerberExportBlockReason = createExportBlockReason ??
+    getEstimatedFootprintGerberBlockReason(entryMode, activeLayout);
+
+  React.useEffect(() => {
+    if (entryMode === 'create') onSaveDocument?.(createPcbDocument(createModePcbLayout, savedDocument?.sourceCircuitId ?? null, manualRoutes));
+  }, [createModePcbLayout, entryMode, onSaveDocument, manualRoutes]);
 
   // Schematic / Netlist cross-check for Inspect Existing PCB (or Create mode consistency)
   const connectivityCheck = useMemo<{
@@ -453,11 +498,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       ``,
       `## Verification Scope`,
       connectivityCheck.verifiedAgainstSchematic
-        ? `Electrical Connectivity Status: Cross-checked against ${
+        ? `Schematic references and net names were cross-checked against ${
             entryMode === 'create'
               ? `active schematic "${circuitName}"`
               : associatedNetlist?.label ?? 'associated schematic'
-          }.`
+          }. This name-level check does not prove copper routing continuity.`
         : `WARNING: Geometric DRC only — no associated schematic or netlist loaded; full electrical connectivity cannot be verified.`,
       ``,
       `## Findings (${allViolations.length})`,
@@ -577,22 +622,195 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     activeLayout.footprints[0] ??
     null;
 
+  const pcbPointFromClient = (clientX: number, clientY: number) => {
+    const svg = pcbSvgRef.current;
+    const matrix = svg?.getScreenCTM();
+    if (!svg || !matrix) return null;
+    const point = svg.createSVGPoint();
+    point.x = clientX;
+    point.y = clientY;
+    const boardPoint = point.matrixTransform(matrix.inverse());
+    return { xMm: boardPoint.x, yMm: boardPoint.y };
+  };
+
+  const startPcbFootprintDrag = (event: React.PointerEvent, footprint: PcbFootprint) => {
+    if (manualRouteMode) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (entryMode !== 'create' || event.button !== 0) return;
+    const point = pcbPointFromClient(event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const current = placementOverrides[footprint.compId];
+    pcbDragRef.current = {
+      compId: footprint.compId,
+      pointerId: event.pointerId,
+      startXmm: point.xMm,
+      startYmm: point.yMm,
+      startDxMm: current?.dxMm ?? 0,
+      startDyMm: current?.dyMm ?? 0,
+      beforeOverrides: placementOverrides,
+    };
+    setSelectedFootprintId(footprint.compId);
+    try {
+      pcbSvgRef.current?.setPointerCapture(event.pointerId);
+    } catch {
+      // Continue with ordinary bubbling pointer events when capture is unavailable.
+    }
+    onStatus?.(`Moving ${footprint.designator}; drag to place on the ${pcbConfig.gridPitchMm} mm grid.`);
+  };
+
+  const selectPadForManualRoute = (event: React.MouseEvent, padId: string) => {
+    if (!manualRouteMode || entryMode !== 'create') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!manualRouteStartPad) {
+      setManualRouteStartPad(padId);
+      setManualRouteWaypoints([]);
+      const pad = activeLayout.footprints.flatMap((footprint) => footprint.pads).find((item) => item.id === padId);
+      onStatus?.(pad?.netName
+        ? `Start selected on ${pad.netName}. Choose another pad on the same net.`
+        : 'This pad has no mapped schematic net and cannot be routed.');
+      return;
+    }
+    const from = activeLayout.footprints.flatMap((footprint) => footprint.pads).find((item) => item.id === manualRouteStartPad);
+    const to = activeLayout.footprints.flatMap((footprint) => footprint.pads).find((item) => item.id === padId);
+    if (from?.id === to?.id) {
+      setManualRouteStartPad(null);
+      onStatus?.('Manual route canceled.');
+      return;
+    }
+    if (!from?.netName || from.netName !== to?.netName) {
+      onStatus?.('Route blocked: both pads must belong to the same mapped net.');
+      setManualRouteStartPad(null);
+      return;
+    }
+    const net = activeLayout.nets.find((item) => item.netName === from.netName &&
+      item.padIds.includes(from.id) && item.padIds.includes(to!.id));
+    if (!net) {
+      onStatus?.('Choose two pads mapped to the same schematic net.');
+      setManualRouteStartPad(null);
+      return;
+    }
+    const route: PcbManualRoute = {
+      id: `${from.id}_${to!.id}_${manualRouteLayer}`,
+      fromPadId: from.id,
+      toPadId: to!.id,
+      layer: manualRouteLayer,
+      waypoints: manualRouteWaypoints,
+    };
+    const nextRoutes = [...manualRoutes.filter((item) =>
+      !((item.fromPadId === from.id && item.toPadId === to!.id) || (item.fromPadId === to!.id && item.toPadId === from.id))), route];
+    const preview = applyManualPcbRoutes(createModePcbLayout, nextRoutes);
+    if (!preview.traces.some((trace) => trace.id === `manual_${route.id.replace(/[^A-Za-z0-9_-]/g, '_')}`)) {
+      onStatus?.('No valid path was found on this layer. The existing board route was kept.');
+      setManualRouteStartPad(null);
+      return;
+    }
+    setManualRoutes(nextRoutes);
+    setSelectedNetName(from.netName);
+    setManualRouteStartPad(null);
+    setManualRouteWaypoints([]);
+    onStatus?.(`Routed ${from.netName} on ${manualRouteLayer}; run DRC before fabrication export.`);
+  };
+
+  const addManualRouteWaypoint = (event: React.MouseEvent<SVGSVGElement>) => {
+    if (!manualRouteMode || entryMode !== 'create' || !manualRouteStartPad) return;
+    const target = event.target as Element;
+    if (target.closest('[data-testid^="pcb-pad-"]') || target.closest('[data-testid^="pcb-footprint-"]') ||
+        target.closest('[data-testid^="pcb-board-marker-"]')) return;
+    const point = pcbPointFromClient(event.clientX, event.clientY);
+    if (!point) return;
+    const pitch = Math.max(0.1, pcbConfig.gridPitchMm);
+    const snapped = {
+      xMm: Number((Math.round(point.xMm / pitch) * pitch).toFixed(2)),
+      yMm: Number((Math.round(point.yMm / pitch) * pitch).toFixed(2)),
+    };
+    if (snapped.xMm < 1 || snapped.yMm < 1 || snapped.xMm > activeLayout.config.widthMm - 1 ||
+        snapped.yMm > activeLayout.config.heightMm - 1) return;
+    setManualRouteWaypoints((waypoints) => [...waypoints, snapped]);
+    onStatus?.(`Waypoint ${manualRouteWaypoints.length + 1} added at ${snapped.xMm.toFixed(2)}, ${snapped.yMm.toFixed(2)} mm.`);
+  };
+
+  const movePcbFootprintDrag = (event: React.PointerEvent<SVGSVGElement>) => {
+    const drag = pcbDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId || entryMode !== 'create') return;
+    const point = pcbPointFromClient(event.clientX, event.clientY);
+    if (!point) return;
+    const pitch = Math.max(0.1, pcbConfig.gridPitchMm);
+    const dxMm = Number((drag.startDxMm + Math.round((point.xMm - drag.startXmm) / pitch) * pitch).toFixed(2));
+    const dyMm = Number((drag.startDyMm + Math.round((point.yMm - drag.startYmm) / pitch) * pitch).toFixed(2));
+    setPlacementOverrides((prev) => ({
+      ...prev,
+      [drag.compId]: {
+        dxMm,
+        dyMm,
+        rotDeg: prev[drag.compId]?.rotDeg ?? activeLayout.footprints.find((fp) => fp.compId === drag.compId)?.rotationDeg ?? 0,
+      },
+    }));
+  };
+
+  const finishPcbFootprintDrag = (event: React.PointerEvent<SVGSVGElement>) => {
+    const drag = pcbDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    pcbDragRef.current = null;
+    if (JSON.stringify(drag.beforeOverrides) !== JSON.stringify(placementOverrides)) {
+      setPlacementHistory((history) => [...history, drag.beforeOverrides]);
+      setPlacementFuture([]);
+    }
+    onStatus?.(`Moved ${activeLayout.footprints.find((fp) => fp.compId === drag.compId)?.designator ?? 'footprint'}; copper and DRC recalculated.`);
+  };
+
   const nudgeSelectedFootprint = (dxMm: number, dyMm: number, deltaRot = 0) => {
     if (!selectedFp || entryMode !== 'create') return;
-    setPlacementOverrides((prev) => {
-      const cur = prev[selectedFp.compId] ?? {
-        dxMm: 0,
-        dyMm: 0,
-        rotDeg: selectedFp.rotationDeg,
-      };
-      return {
-        ...prev,
-        [selectedFp.compId]: {
-          dxMm: Number((cur.dxMm + dxMm).toFixed(2)),
-          dyMm: Number((cur.dyMm + dyMm).toFixed(2)),
-          rotDeg: (cur.rotDeg + deltaRot + 360) % 360,
-        },
-      };
+    const cur = placementOverrides[selectedFp.compId] ?? {
+      dxMm: 0,
+      dyMm: 0,
+      rotDeg: selectedFp.rotationDeg,
+    };
+    commitPlacementOverrides({
+      ...placementOverrides,
+      [selectedFp.compId]: {
+        dxMm: Number((cur.dxMm + dxMm).toFixed(2)),
+        dyMm: Number((cur.dyMm + dyMm).toFixed(2)),
+        rotDeg: (cur.rotDeg + deltaRot + 360) % 360,
+      },
+    });
+  };
+
+  const setSelectedFootprintCoordinate = (axis: 'xMm' | 'yMm', raw: string) => {
+    if (!selectedFp || entryMode !== 'create') return;
+    const requested = Number(raw);
+    if (!Number.isFinite(requested)) return;
+    const max = axis === 'xMm' ? pcbConfig.widthMm - 4 : pcbConfig.heightMm - 4;
+    const target = Number(Math.max(4, Math.min(max, requested)).toFixed(2));
+    const delta = Number((target - selectedFp[axis]).toFixed(2));
+    const current = placementOverrides[selectedFp.compId] ?? { dxMm: 0, dyMm: 0, rotDeg: selectedFp.rotationDeg };
+    const offsetKey = axis === 'xMm' ? 'dxMm' : 'dyMm';
+    commitPlacementOverrides({
+      ...placementOverrides,
+      [selectedFp.compId]: {
+        ...current,
+        [offsetKey]: Number((current[offsetKey] + delta).toFixed(2)),
+      },
+    });
+  };
+
+  const setSelectedFootprintRotation = (raw: string) => {
+    if (!selectedFp || entryMode !== 'create') return;
+    const requested = Number(raw);
+    if (!Number.isFinite(requested)) return;
+    const rotDeg = Number((((requested % 360) + 360) % 360).toFixed(2));
+    commitPlacementOverrides({
+      ...placementOverrides,
+      [selectedFp.compId]: {
+        dxMm: placementOverrides[selectedFp.compId]?.dxMm ?? 0,
+        dyMm: placementOverrides[selectedFp.compId]?.dyMm ?? 0,
+        rotDeg,
+      },
     });
   };
 
@@ -796,6 +1014,31 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         {/* Left Guided Controls Sidebar */}
         <aside className="w-full lg:w-80 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 overflow-y-auto space-y-3 text-xs shrink-0">
+          {createExportBlockReason && (
+            <div
+              data-testid="pcb-create-blocked-notice"
+              role="alert"
+              className="rounded border border-amber-700/70 bg-amber-950/40 p-2 text-amber-200 leading-snug"
+            >
+              <div className="font-semibold">PCB export is blocked</div>
+              <p className="mt-1">{createExportBlockReason}</p>
+              {activeLayout.filteredFluidCount ? (
+                <p className="mt-1 text-amber-100/80">
+                  {activeLayout.filteredFluidCount} hydraulic or pneumatic parts were filtered from this board.
+                </p>
+              ) : null}
+            </div>
+          )}
+          {gerberExportBlockReason && !createExportBlockReason && (
+            <div
+              data-testid="pcb-gerber-estimates-blocked-notice"
+              role="alert"
+              className="rounded border border-amber-700/70 bg-amber-950/40 p-2 text-amber-200 leading-snug"
+            >
+              <div className="font-semibold">Fabrication export needs verified footprints</div>
+              <p className="mt-1">{gerberExportBlockReason}</p>
+            </div>
+          )}
           {entryMode === 'create' ? (
             <>
               {/* Step-focused Create Controls */}
@@ -827,7 +1070,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               <div className="space-y-2 border-b border-[var(--fs-border)] pb-3">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-[var(--fs-text-1)]">
-                    2. Footprint Assignment
+                    2. Suggested Footprints
                   </span>
                   <label className="inline-flex items-center gap-1 cursor-pointer text-[11px] text-[var(--fs-text-2)]">
                     <input
@@ -837,7 +1080,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         setPcbConfig((p) => ({ ...p, preferSmdPassives: e.target.checked }))
                       }
                     />
-                    <span>SMD 0805</span>
+                      <span>Prefer estimated SMD 0805 passives</span>
                   </label>
                 </div>
                 {selectedFp ? (
@@ -845,23 +1088,12 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                     <div className="font-mono font-semibold text-emerald-400">
                       {selectedFp.designator} · {selectedFp.compName}
                     </div>
-                    <select
-                      value={footprintOverrides[selectedFp.compId] ?? selectedFp.packageStyle}
-                      onChange={(e) =>
-                        setFootprintOverrides((prev) => ({
-                          ...prev,
-                          [selectedFp.compId]: e.target.value as PcbPackageStyle,
-                        }))
-                      }
-                      aria-label="Footprint package override"
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono text-xs"
-                    >
-                      {PACKAGE_OPTIONS.map((pkg) => (
-                        <option key={pkg} value={pkg}>
-                          {pkg}
-                        </option>
-                      ))}
-                    </select>
+                    <div data-testid="pcb-selected-estimated-footprint" className="rounded bg-[var(--fs-input)] border border-[var(--fs-border)] px-2 py-1 font-mono text-xs">
+                      Estimated package · {selectedFp.packageStyle}
+                    </div>
+                    <p className="text-[10px] leading-snug text-[var(--fs-warn-text)]">
+                      This generated package is a layout estimate, not a verified manufacturer footprint. Confirm the exact part and pad mapping in KiCad before fabrication; generated Gerber export stays blocked until verified package data is available.
+                    </p>
                   </div>
                 ) : (
                   <div className="text-[11px] text-[var(--fs-text-3)]">
@@ -942,12 +1174,101 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                     </select>
                   </label>
                 </div>
+                <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">Interactive copper routing</span>
+                    <button
+                      type="button"
+                      data-testid="pcb-manual-route-toggle"
+                      aria-pressed={manualRouteMode}
+                      onClick={() => {
+                        setManualRouteMode((enabled) => !enabled);
+                        setManualRouteStartPad(null);
+                        setManualRouteWaypoints([]);
+                      }}
+                      className={`rounded px-2 py-1 text-xs border ${manualRouteMode ? 'border-emerald-500 bg-emerald-950 text-emerald-200' : 'border-[var(--fs-border-strong)] bg-[var(--fs-input)]'}`}
+                    >{manualRouteMode ? 'Cancel routing' : 'Route pads'}</button>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <label htmlFor="pcb-manual-route-layer">Layer</label>
+                    <select id="pcb-manual-route-layer" data-testid="pcb-manual-route-layer" value={manualRouteLayer}
+                      onChange={(event) => setManualRouteLayer(event.target.value === 'B.Cu' ? 'B.Cu' : 'F.Cu')}
+                      className="rounded border border-[var(--fs-border-strong)] bg-[var(--fs-input)] px-2 py-1">
+                      <option value="F.Cu">F.Cu</option><option value="B.Cu">B.Cu</option>
+                    </select>
+                    <span className="text-[var(--fs-text-3)]">{manualRouteMode ? (manualRouteStartPad ? `Add waypoints (${manualRouteWaypoints.length}), then choose another pad on the same net` : 'Choose a start pad, add board waypoints, then choose an end pad') : 'Select Route pads to edit copper'}</span>
+                  </div>
+                  {manualRouteMode && manualRouteStartPad && (
+                    <div className="flex items-center gap-2">
+                      <button type="button" data-testid="pcb-route-undo-waypoint" disabled={manualRouteWaypoints.length === 0}
+                        onClick={() => setManualRouteWaypoints((waypoints) => waypoints.slice(0, -1))}
+                        className="rounded border border-[var(--fs-border-strong)] px-2 py-1 text-[10px] disabled:opacity-40">Undo waypoint</button>
+                      <button type="button" data-testid="pcb-route-clear-waypoints" disabled={manualRouteWaypoints.length === 0}
+                        onClick={() => setManualRouteWaypoints([])}
+                        className="rounded border border-[var(--fs-border-strong)] px-2 py-1 text-[10px] disabled:opacity-40">Clear waypoints</button>
+                      <span className="text-[10px] text-[var(--fs-text-3)]">Waypoints snap to the board grid.</span>
+                    </div>
+                  )}
+                  <p className="text-[10px] leading-snug text-[var(--fs-text-3)]">The obstacle-aware router finds a clear path through your waypoints. Routes can replace a directly matching trace or add same-net copper; run DRC before fabrication export.</p>
+                </div>
 
                 {selectedFp && (
                   <div className="pt-1 space-y-1">
                     <div className="text-[11px] font-mono text-[var(--fs-text-2)]">
                       Place {selectedFp.designator}: ({selectedFp.xMm.toFixed(1)},{' '}
                       {selectedFp.yMm.toFixed(1)} mm) · {selectedFp.rotationDeg}°
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      {(['xMm', 'yMm'] as const).map((axis) => (
+                        <label key={axis} className="text-[11px] text-[var(--fs-text-2)]">
+                          {axis === 'xMm' ? 'X (mm)' : 'Y (mm)'}
+                          <input
+                            key={`${selectedFp.compId}-${axis}-${selectedFp[axis]}`}
+                            type="number"
+                            step="0.01"
+                            min="4"
+                            max={axis === 'xMm' ? pcbConfig.widthMm - 4 : pcbConfig.heightMm - 4}
+                            defaultValue={selectedFp[axis]}
+                            onBlur={(event) => setSelectedFootprintCoordinate(axis, event.target.value)}
+                            aria-label={`Footprint ${axis === 'xMm' ? 'X' : 'Y'} position (mm)`}
+                            className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono"
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <label className="block text-[11px] text-[var(--fs-text-2)]">
+                      Rotation (°)
+                      <input
+                        key={`${selectedFp.compId}-rotation-${selectedFp.rotationDeg}`}
+                        type="number"
+                        step="1"
+                        defaultValue={selectedFp.rotationDeg}
+                        onBlur={(event) => setSelectedFootprintRotation(event.target.value)}
+                        aria-label="Footprint rotation (degrees)"
+                        className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 font-mono"
+                      />
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid="pcb-undo-btn"
+                        onClick={undoPlacement}
+                        disabled={placementHistory.length === 0}
+                        title="Undo placement edit (Ctrl/Cmd+Z)"
+                        className="px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] disabled:opacity-40"
+                      >
+                        Undo
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="pcb-redo-btn"
+                        onClick={redoPlacement}
+                        disabled={placementFuture.length === 0}
+                        title="Redo placement edit (Ctrl/Cmd+Shift+Z)"
+                        className="px-2 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] disabled:opacity-40"
+                      >
+                        Redo
+                      </button>
                     </div>
                     <div className="flex items-center gap-1">
                       <button
@@ -1001,23 +1322,27 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
+                    disabled={Boolean(gerberExportBlockReason)}
+                    title={gerberExportBlockReason ?? 'Download the selected Gerber layer'}
                     onClick={() => {
                       downloadTextArtifact(activeGerber.filename, activeGerber.content);
                       onStatus?.(`Downloaded ${activeGerber.filename}`);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Download className="w-3 h-3" />
                     <span>Download Active Gerber</span>
                   </button>
                   <button
                     type="button"
+                    disabled={Boolean(createExportBlockReason)}
+                    title={createExportBlockReason ?? 'Export the current PCB layout to KiCad'}
                     onClick={() => {
                       const kicadOut = exportPcbLayoutToKiCadPcb(activeLayout);
                       downloadTextArtifact(kicadOut.filename, kicadOut.content);
                       onStatus?.(`Exported ${kicadOut.filename}`);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Download className="w-3 h-3" />
                     <span>.kicad_pcb</span>
@@ -1429,17 +1754,12 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                   viewBox={`-4 -4 ${activeLayout.config.widthMm + 8} ${activeLayout.config.heightMm + 8}`}
                   style={{ transform: `scale(${pcbZoom})`, transformOrigin: 'center center' }}
                   className="w-full h-full select-none max-h-[540px] transition-transform"
+                  onPointerMove={movePcbFootprintDrag}
+                  onPointerUp={finishPcbFootprintDrag}
+                  onPointerCancel={finishPcbFootprintDrag}
+                  onClick={addManualRouteWaypoint}
                   onMouseMove={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const xMm =
-                      ((e.clientX - rect.left) / rect.width) *
-                        (activeLayout.config.widthMm + 8) -
-                      4;
-                    const yMm =
-                      ((e.clientY - rect.top) / rect.height) *
-                        (activeLayout.config.heightMm + 8) -
-                      4;
-                    setPcbHoverCoord({ xMm, yMm });
+                    setPcbHoverCoord(pcbPointFromClient(e.clientX, e.clientY));
                   }}
                   onMouseLeave={() => setPcbHoverCoord(null)}
                 >
@@ -1487,6 +1807,27 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       />
                     ))}
 
+                  {manualRouteMode && manualRouteStartPad && manualRouteWaypoints.length > 0 && (() => {
+                    const start = activeLayout.footprints.flatMap((footprint) => footprint.pads)
+                      .find((pad) => pad.id === manualRouteStartPad);
+                    if (!start) return null;
+                    const points = [start, ...manualRouteWaypoints];
+                    return (
+                      <g data-testid="pcb-route-waypoint-preview" pointerEvents="none">
+                        <polyline points={points.map((point) => `${point.xMm},${point.yMm}`).join(' ')}
+                          fill="none" stroke="#fbbf24" strokeWidth={0.45} strokeDasharray="1.2 0.8" />
+                        {manualRouteWaypoints.map((point, index) => (
+                          <g key={`${point.xMm}-${point.yMm}-${index}`} data-testid="pcb-route-waypoint"
+                            data-x-mm={point.xMm} data-y-mm={point.yMm}>
+                            <circle cx={point.xMm} cy={point.yMm} r={0.85} fill="#fbbf24" stroke="#111827" strokeWidth={0.2} />
+                            <text x={point.xMm} y={point.yMm + 0.32} textAnchor="middle" fontSize={0.75}
+                              fontFamily="monospace" fill="#111827">{index + 1}</text>
+                          </g>
+                        ))}
+                      </g>
+                    );
+                  })()}
+
                   {/* Bottom Copper Traces */}
                   {showBottomCopper &&
                     activeLayout.traces
@@ -1494,6 +1835,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       .map((trk) => (
                         <polyline
                           key={trk.id}
+                          data-testid={`pcb-trace-${trk.id}`}
+                          data-net-name={trk.netName}
                           fill="none"
                           stroke={
                             selectedNetName === trk.netName ? '#7dd3fc' : '#38bdf8'
@@ -1513,6 +1856,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       .map((trk) => (
                         <polyline
                           key={trk.id}
+                          data-testid={`pcb-trace-${trk.id}`}
+                          data-net-name={trk.netName}
                           fill="none"
                           stroke={
                             selectedNetName === trk.netName ? '#fca5a5' : '#ef4444'
@@ -1546,21 +1891,28 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                   {activeLayout.footprints.map((fp) => (
                     <g
                       key={fp.compId}
+                      data-testid={`pcb-footprint-${fp.compId}`}
+                      data-footprint-x-mm={fp.xMm}
+                      data-footprint-y-mm={fp.yMm}
                       onClick={() => setSelectedFootprintId(fp.compId)}
-                      className="cursor-pointer"
+                      onPointerDown={(event) => startPcbFootprintDrag(event, fp)}
+                      className={entryMode === 'create' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}
                     >
                       <rect
                         x={fp.xMm - fp.widthMm / 2}
                         y={fp.yMm - fp.heightMm / 2}
                         width={fp.widthMm}
                         height={fp.heightMm}
-                        fill={selectedFootprintId === fp.compId ? '#38bdf8' : 'none'}
+                        fill={selectedFootprintId === fp.compId ? '#38bdf8' : 'transparent'}
                         fillOpacity={0.18}
                         stroke={showSilkscreen ? '#fef08a' : 'transparent'}
                         strokeWidth={0.28}
+                        pointerEvents="all"
                       />
                       {fp.pads.map((pad) => (
-                        <g key={pad.id}>
+                        <g key={pad.id} data-testid={`pcb-pad-${pad.id}`} data-pad-net={pad.netName ?? ''}
+                          onClick={(event) => selectPadForManualRoute(event, pad.id)}
+                          className={manualRouteMode ? 'cursor-crosshair' : undefined}>
                           {pad.shape === 'rect' ? (
                             <rect
                               x={pad.xMm - pad.widthMm / 2}
@@ -1569,6 +1921,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                               height={pad.heightMm}
                               fill={pad.drillMm === 0 ? '#f87171' : '#facc15'}
                               rx={0.15}
+                              stroke={manualRouteStartPad === pad.id ? '#22c55e' : 'transparent'}
+                              strokeWidth={manualRouteStartPad === pad.id ? 0.55 : 0}
                             />
                           ) : (
                             <circle
@@ -1576,6 +1930,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                               cy={pad.yMm}
                               r={Math.max(pad.widthMm, pad.heightMm) / 2}
                               fill={pad.drillMm === 0 ? '#f87171' : '#facc15'}
+                              stroke={manualRouteStartPad === pad.id ? '#22c55e' : 'transparent'}
+                              strokeWidth={manualRouteStartPad === pad.id ? 0.55 : 0}
                             />
                           )}
                           {pad.drillMm > 0 && (
@@ -1674,7 +2030,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
           {allViolations.some((v) => v.severity === 'error')
             ? `${allViolations.filter((v) => v.severity === 'error').length} Errors · ${allViolations.filter((v) => v.severity === 'warning').length} Warnings`
             : connectivityCheck.verifiedAgainstSchematic
-              ? 'DRC & Connectivity Verified'
+              ? 'Geometric DRC passed · schematic linked'
               : 'Geometric DRC Pass (Schematic Not Linked)'}
         </span>
       </div>

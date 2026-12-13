@@ -211,6 +211,7 @@ interface CircuitCanvasProps {
   onDuplicateComp?: (id: string) => void;
   onDuplicateSelection?: (compIds: string[], connIds?: string[]) => void;
   onToggleActuation: (id: string) => void;
+  onStatus?: (message: string) => void;
   onUpdateField?: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
   onUpdateProperty?: (compId: string, key: string, value: number | string | boolean) => void;
   onUpdateProperties?: (compId: string, patch: Record<string, number | string | boolean>) => void;
@@ -337,6 +338,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onDuplicateComp,
   onDuplicateSelection,
   onToggleActuation,
+  onStatus,
   onUpdateField,
   onUpdateProperty,
   onUpdateProperties,
@@ -369,6 +371,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const [heatTierFilter, setHeatTierFilter] = useState<HeatSeverity | null>(null);
   const [hoveredHeatCompId, setHoveredHeatCompId] = useState<string | null>(null);
   const [hoveredConnId, setHoveredConnId] = useState<string | null>(null);
+  const [editingAnnotationId, setEditingAnnotationId] = useState<string | null>(null);
+  const [annotationDraft, setAnnotationDraft] = useState('');
+  const annotationInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const annotationPointerMovedRef = useRef(false);
+  const suppressRightPanContextUntilRef = useRef(0);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -390,6 +397,24 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       setHoveredHeatCompId(null);
     }
   }, [heatMapEnabled]);
+
+  useEffect(() => {
+    if (!editingAnnotationId) return;
+    const frame = window.requestAnimationFrame(() => {
+      annotationInputRef.current?.focus();
+      annotationInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingAnnotationId]);
+
+  const commitAnnotationEdit = () => {
+    if (!editingAnnotationId) return;
+    const component = components.find((item) => item.id === editingAnnotationId);
+    if (component && String(component.properties.text ?? '') !== annotationDraft) {
+      onUpdateProperty?.(component.id, 'text', annotationDraft);
+    }
+    setEditingAnnotationId(null);
+  };
 
   const handleExportPngClick = useCallback(async () => {
     if (exportingPng) return;
@@ -1181,8 +1206,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const dy = e.clientY - panStateRef.current.startClient.y;
       if (Math.hypot(dx, dy) > 4) {
         panStateRef.current.moved = true;
+        setContextMenu(null);
         if (panStateRef.current.button === 2) {
           rightPanMovedRef.current = true;
+          suppressRightPanContextUntilRef.current = Date.now() + 500;
         }
       }
       onPanChange({
@@ -1289,6 +1316,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (changed) {
         st.lastPositions = nextPositions;
         st.moved = true;
+        annotationPointerMovedRef.current = true;
         if (ids.length === 1) {
           const id = ids[0];
           onMoveCompLive(id, nextPositions[id].x, nextPositions[id].y);
@@ -1470,6 +1498,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         panStateRef.current.button === 2 && !panStateRef.current.moved;
       if (panStateRef.current.button === 2 && panStateRef.current.moved) {
         rightPanMovedRef.current = true;
+        suppressRightPanContextUntilRef.current = Date.now() + 500;
       }
       panStateRef.current.active = false;
       setIsPanning(false);
@@ -1721,8 +1750,11 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     setContextMenu(null);
     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
     e.stopPropagation();
+    if (comp.type === 'text_label' || comp.type === 'sticky_note') {
+      annotationPointerMovedRef.current = false;
+    }
 
-    if (spiceProbeMode && onSpiceProbeComp) {
+    if (spiceProbeMode && activeTool === 'select' && onSpiceProbeComp) {
       onSpiceProbeComp(comp.id);
       return;
     }
@@ -1738,6 +1770,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       e.preventDefault();
       if (isActuatable(comp.type)) {
         onToggleActuation(comp.id);
+      } else {
+        onStatus?.(`${comp.name} cannot be manually actuated`);
       }
       onSelectComp(comp.id);
       return;
@@ -1835,7 +1869,13 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
   const handleComponentDoubleClick = (e: React.MouseEvent, comp: CircuitComponent) => {
     e.stopPropagation();
-    if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
+    if (comp.type === 'text_label' || comp.type === 'sticky_note') {
+      e.preventDefault();
+      if (editingAnnotationId !== comp.id) {
+        setAnnotationDraft(String(comp.properties.text ?? ''));
+        setEditingAnnotationId(comp.id);
+      }
+    } else if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
       onOpenMcuIde(comp.id);
     } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
       onOpenPlcEditor(comp.id);
@@ -1851,7 +1891,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (e.button !== 0 || spaceHeldRef.current) return;
     e.stopPropagation();
 
-    if (spiceProbeMode && onSpiceProbePort) {
+    if (spiceProbeMode && activeTool === 'select' && onSpiceProbePort) {
       onSpiceProbePort(port.compId, port.label);
       return;
     }
@@ -2021,8 +2061,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     (e: React.MouseEvent, comp: CircuitComponent) => {
       e.preventDefault();
       e.stopPropagation();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2042,8 +2086,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     (e: React.MouseEvent, conn: CircuitConnection) => {
       e.preventDefault();
       e.stopPropagation();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2070,8 +2118,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const handleCanvasContextMenu = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2510,6 +2562,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onContextMenuCapture={(e) => {
+        if (
+          rightPanMovedRef.current ||
+          Date.now() < suppressRightPanContextUntilRef.current
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          rightPanMovedRef.current = false;
+        }
+      }}
       onPointerLeave={() => {
         setGhostCursor(null);
         setSnapGuide(null);
@@ -2744,8 +2806,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
               isFault || (isHovered && !wireSession && (visual.telemetryText || heatConn?.badgeText))
                 ? geometricMidpoint
                 : null;
+            const isElectricalFlow = visual.category.startsWith('electrical_');
+            const currentDirection = cState?.currentDirection;
+            const wireLength = conn.points.reduce((length, point, index) => {
+              const previous = conn.points[index - 1];
+              return previous ? length + Math.hypot(point.x - previous.x, point.y - previous.y) : length;
+            }, 0);
+            const dotDurationSec = Math.max(0.85, Math.min(3.5, wireLength / 180 * visual.flowDurationSec));
             const flowMarkers =
-              simRunning && visual.shouldAnimateFlow
+              simRunning && visual.shouldAnimateFlow && !isElectricalFlow
                 ? computePolylineFlowMarkers(conn.points, 4)
                 : [];
 
@@ -2772,7 +2841,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     setContextMenu(null);
                     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
                     e.stopPropagation();
-                    if (spiceProbeMode && onSpiceProbeConn) {
+                    if (spiceProbeMode && activeTool === 'select' && onSpiceProbeConn) {
                       onSpiceProbeConn(conn.id);
                       return;
                     }
@@ -2961,7 +3030,31 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     pointerEvents="none"
                   />
                 )}
-                {simRunning && visual.shouldAnimateFlow && (
+                {simRunning && visual.shouldAnimateFlow && isElectricalFlow && currentDirection && (
+                  <g
+                    data-testid={`wire-current-dot-${conn.id}`}
+                    data-current-direction={currentDirection === 1 ? 'forward' : 'reverse'}
+                    className="wire-current-dot"
+                    pointerEvents="none"
+                  >
+                    <circle r={5.2} fill={visual.pulseStroke} opacity={0.42} />
+                    <circle
+                      r={2.8}
+                      fill="#FFFFFF"
+                      stroke={visual.baseStroke}
+                      strokeWidth={1.15}
+                    />
+                    <animateMotion
+                      dur={`${dotDurationSec.toFixed(2)}s`}
+                      repeatCount="indefinite"
+                      path={d}
+                      keyPoints={currentDirection === 1 ? '0;1' : '1;0'}
+                      keyTimes="0;1"
+                      calcMode="linear"
+                    />
+                  </g>
+                )}
+                {simRunning && visual.shouldAnimateFlow && !isElectricalFlow && (
                   <>
                     <path
                       d={d}
@@ -3234,21 +3327,51 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const heatComp = heatMapEnabled ? heatAnalysis.compMap[comp.id] : undefined;
 
             return (
-              <g key={comp.id} onContextMenu={(e) => handleComponentContextMenu(e, comp)}>
+              <g
+                key={comp.id}
+                onContextMenu={(e) => handleComponentContextMenu(e, comp)}
+                onPointerUp={(e) => {
+                  if (
+                    e.button !== 0 ||
+                    (comp.type !== 'text_label' && comp.type !== 'sticky_note') ||
+                    annotationPointerMovedRef.current
+                  ) return;
+                  setAnnotationDraft(String(comp.properties.text ?? ''));
+                  setEditingAnnotationId(comp.id);
+                }}
+              >
                 <g
+                  data-testid={`canvas-component-${comp.id}`}
+                  data-component-id={comp.id}
                   transform={`rotate(${rot}, ${cx}, ${cy}) translate(${comp.x}, ${comp.y})`}
                   onPointerDown={(e) => handleComponentPointerDown(e, comp)}
+                  onClick={(e) => {
+                    if (activeTool !== 'select') return;
+                    if (isActuatable(comp.type)) {
+                      e.stopPropagation();
+                      onToggleActuation(comp.id);
+                    }
+                  }}
                   onDoubleClick={(e) => handleComponentDoubleClick(e, comp)}
                   className={
                     activeTool === 'delete'
                       ? 'cursor-pointer'
                       : activeTool === 'toggle' && clickableValve
-                        ? 'cursor-pointer'
+                        ? 'cursor-pointer transition-[filter] hover:drop-shadow-[0_0_8px_rgba(34,197,94,0.8)]'
                         : activeTool === 'select'
                           ? 'cursor-move'
                           : ''
                   }
                 >
+                  <rect
+                    x={0}
+                    y={0}
+                    width={comp.width}
+                    height={comp.height}
+                    fill="transparent"
+                    pointerEvents="all"
+                    aria-hidden="true"
+                  />
                   {heatComp &&
                     (heatComp.score >= 0.16 ||
                       heatTierFilter === heatComp.severity ||
@@ -3348,6 +3471,60 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     properties={comp.properties}
                     selected={isSel}
                   />
+                  {(comp.type === 'text_label' || comp.type === 'sticky_note') && editingAnnotationId === comp.id && (
+                    <foreignObject
+                      x={comp.type === 'sticky_note' ? 8 : 0}
+                      y={comp.type === 'sticky_note' ? 28 : 0}
+                      width={comp.type === 'sticky_note' ? comp.width - 16 : comp.width}
+                      height={comp.type === 'sticky_note' ? comp.height - 34 : comp.height}
+                      data-testid="annotation-inline-editor"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onClick={(event) => event.stopPropagation()}
+                      onDoubleClick={(event) => event.stopPropagation()}
+                    >
+                      {comp.type === 'sticky_note' ? (
+                        <textarea
+                          ref={(element) => { annotationInputRef.current = element; }}
+                          aria-label="Edit sticky note content in place"
+                          value={annotationDraft}
+                          onChange={(event) => setAnnotationDraft(event.target.value)}
+                          onBlur={commitAnnotationEdit}
+                          onKeyDown={(event) => {
+                            event.stopPropagation();
+                            if (event.key === 'Escape') {
+                              event.preventDefault();
+                              setEditingAnnotationId(null);
+                            } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                              event.preventDefault();
+                              commitAnnotationEdit();
+                            }
+                          }}
+                          className="h-full w-full resize-none select-text rounded border border-sky-400 bg-slate-950/95 p-1 text-[10px] leading-tight text-white shadow-lg outline-none focus:ring-2 focus:ring-sky-400/60"
+                        />
+                      ) : (
+                        <input
+                          ref={(element) => { annotationInputRef.current = element; }}
+                          type="text"
+                          aria-label="Edit text label in place"
+                          autoComplete="off"
+                          value={annotationDraft}
+                          onChange={(event) => setAnnotationDraft(event.target.value)}
+                          onBlur={commitAnnotationEdit}
+                          onKeyDown={(event) => {
+                            event.stopPropagation();
+                            if (event.key === 'Enter') {
+                              event.preventDefault();
+                              commitAnnotationEdit();
+                            } else if (event.key === 'Escape') {
+                              event.preventDefault();
+                              setEditingAnnotationId(null);
+                            }
+                          }}
+                          className="h-full w-full select-text rounded border border-sky-400 bg-slate-950/95 px-2 text-xs font-medium text-white shadow-lg outline-none focus:ring-2 focus:ring-sky-400/60"
+                        />
+                      )}
+                    </foreignObject>
+                  )}
                 </g>
 
                 {heatComp && heatComp.badgeText && (() => {
@@ -3524,10 +3701,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       onPointerDown={(e) => handlePortPointerDown(e, port)}
                       className="cursor-crosshair"
                     >
-                      {spiceProbeMode && (
+                      {spiceProbeMode && activeTool === 'select' && (
                         <title>{`Probe pin ${port.label} voltage V(node)`}</title>
                       )}
-                      {spiceProbeMode && isHovered && (
+                      {spiceProbeMode && activeTool === 'select' && isHovered && (
                         <circle
                           cx={port.pos.x}
                           cy={port.pos.y}
@@ -5423,14 +5600,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       {/* Contextual Action Hint (bottom-left) */}
       {(wireSession ||
         isCanvasDragActive ||
+        activeTool === 'toggle' ||
         (!simRunning &&
           (activeTool === 'wire' ||
             activeTool === 'place' ||
-            activeTool === 'toggle' ||
             activeTool === 'lasso' ||
             activeTool === 'annotate'))) && (
         <div
-          className={`absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate text-xs px-3 py-1.5 rounded-md border shadow-md pointer-events-none ${
+          data-testid={activeTool === 'toggle' ? 'actuate-mode-hint' : undefined}
+          role={activeTool === 'toggle' ? 'status' : undefined}
+          aria-live={activeTool === 'toggle' ? 'polite' : undefined}
+          aria-label={activeTool === 'toggle'
+            ? 'Actuate mode. Click a supported valve, switch, sensor, or source once to change its state. Press Escape to select.'
+            : undefined}
+          className={`absolute bottom-3 left-3 ${activeTool === 'toggle' ? 'max-w-[calc(100%-160px)]' : 'max-w-[calc(100%-320px)]'} truncate text-xs px-3 py-1.5 rounded-md border shadow-md pointer-events-none ${
             wirePreviewFault
               ? 'bg-rose-950/95 text-rose-100 border-rose-500/70'
               : 'bg-[var(--fs-surface)] text-[var(--fs-text-1)] border-[var(--fs-border-strong)]'
@@ -5465,11 +5648,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             (ghostDef
               ? `Click on the grid to place ${ghostLabel ?? ghostDef.shortName} · R to rotate · Hold Shift for multiple · Esc to cancel`
               : 'Choose a part from the left library')}
-          {!simRunning &&
-            !wireSession &&
+          {!wireSession &&
             !isCanvasDragActive &&
             activeTool === 'toggle' &&
-            'Click any directional valve or electrical switch to toggle it'}
+            'ACTUATE MODE · Click once · Esc to exit'}
           {!simRunning &&
             !wireSession &&
             !isCanvasDragActive &&

@@ -2246,11 +2246,12 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 )}
 
                 {report.spectralPeaks && report.spectralPeaks.some((set) => set.peaks.length > 0) && (
-                  <section data-testid="fft-classified-spectral-peaks" className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3.5 space-y-2 shrink-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-semibold text-[var(--fs-text-1)]">Classified spectral peaks</h3>
-                      <span className="text-[10px] text-[var(--fs-text-3)]">Harmonics · switching · sidebands · interharmonics</span>
-                    </div>
+                  <details data-testid="fft-classified-spectral-peaks" className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] shrink-0">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3.5 py-3 text-xs font-semibold text-[var(--fs-text-1)] hover:bg-[var(--fs-surface-alt)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]">
+                      <span>Detailed spectral peak classification</span>
+                      <span className="text-[10px] font-normal text-[var(--fs-text-3)]">{report.spectralPeaks.reduce((sum, set) => sum + set.peaks.length, 0)} peaks · harmonics · switching · sidebands · interharmonics</span>
+                    </summary>
+                    <div className="space-y-2 border-t border-[var(--fs-border)] p-3.5">
                     <div className="grid grid-cols-1 xl:grid-cols-3 gap-2">
                       {report.spectralPeaks.map((set) => (
                         <div key={set.signalLabel} className="min-w-0 rounded-md border border-[var(--fs-border)] overflow-hidden">
@@ -2266,7 +2267,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         </div>
                       ))}
                     </div>
-                  </section>
+                    </div>
+                  </details>
                 )}
 
                 {report.waveformMeasurements && showAdvancedAnalysis && (
@@ -2293,6 +2295,26 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
                 {/* Tier 2: Dominant Primary Spectrum / Waveform / Gate Stage */}
                 <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                  {chartView === 'spectrum' && (
+                    <div
+                      data-testid="power-fft-readout-strip"
+                      aria-label="FFT frequency analysis summary"
+                      className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2 p-3 border-b border-[var(--fs-border)] bg-[var(--fs-bg)]"
+                    >
+                      {[
+                        { label: 'Fundamental reference', value: formatFrequencyCompact(report.fftSettings.f1Hz), help: 'Reference frequency used to classify harmonic orders.' },
+                        { label: 'Record resolution', value: `${report.fftSettings.freqResolutionHz.toFixed(3)} Hz`, help: 'Physical resolving power is set by the captured record duration (approximately 1/T).' },
+                        { label: 'FFT bin spacing', value: `${(report.fftSettings.effectiveSampleRateHz / report.fftSettings.fftSize).toFixed(3)} Hz`, help: 'Displayed frequency step is fs/N. Zero-padding can make bins closer together, but does not improve the record’s ability to separate nearby tones.' },
+                        { label: 'Effective sample rate', value: `${formatFrequencyCompact(report.fftSettings.effectiveSampleRateHz)} sample/s`, help: 'Rate used to resample the captured waveform for this FFT.' },
+                        { label: 'Nyquist limit', value: formatFrequencyCompact(report.fftSettings.effectiveSampleRateHz / 2), help: 'Highest frequency represented without aliasing at this effective sample rate.' },
+                      ].map(({ label, value, help }) => (
+                        <div key={label} title={help} aria-label={`${label}: ${value}. ${help}`} className="min-w-0 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] px-2.5 py-2">
+                          <div className="text-[10px] uppercase tracking-wide text-[var(--fs-text-4)]">{label}</div>
+                          <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-[var(--fs-text-1)]">{value}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {/* Chart Controls Header */}
                   <div className="px-3.5 py-2.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
@@ -2980,7 +3002,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>N={report.fftSettings.fftSize.toLocaleString()}</span>
                           <span aria-hidden="true">·</span>
-                          <span>Δf={report.fftSettings.freqResolutionHz}Hz</span>
+                          <span title="FFT bin spacing (fs/N). Record duration, not bin spacing alone, determines the ability to resolve nearby tones.">Bin Δf={report.fftSettings.effectiveSampleRateHz / report.fftSettings.fftSize}Hz</span>
                           <span aria-hidden="true">·</span>
                           <span>H1–H{report.fftSettings.maxOrderEvaluated}</span>
                         </>

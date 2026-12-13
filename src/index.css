@@ -334,6 +334,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .wire-current-dot {
+    display: none;
+  }
   .wire-core-transition {
     transition: none;
   }
