@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircuitComponent, CircuitConnection, CircuitData, SimMode } from '../types/circuit';
 import { ImportedCadModel, isCadFileName } from '../core/cad/types';
-import { importCadFile } from '../core/cad/cadImporter';
 import {
   exportPrjArchive,
   importPrjArchive,
@@ -828,6 +827,7 @@ export function useProjectFilesystem({
             callbacksRef.current.onStatus(parsed.formatNote ?? `Imported circuit ${file.name}`);
           } else if (isCadFileName(file.name)) {
             const buf = await file.arrayBuffer();
+            const { importCadFile } = await import('../core/cad/cadImporter');
             const model = await importCadFile(file.name, buf);
             const adjustedModel =
               cadDefaultUnits !== 'auto' && model.unitSystem === 'auto'
