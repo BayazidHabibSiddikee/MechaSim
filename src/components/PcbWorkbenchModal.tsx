@@ -1070,7 +1070,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               <div className="space-y-2 border-b border-[var(--fs-border)] pb-3">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-[var(--fs-text-1)]">
-                    2. Footprint Assignment
+                    2. Suggested Footprints
                   </span>
                   <label className="inline-flex items-center gap-1 cursor-pointer text-[11px] text-[var(--fs-text-2)]">
                     <input
@@ -1080,7 +1080,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         setPcbConfig((p) => ({ ...p, preferSmdPassives: e.target.checked }))
                       }
                     />
-                    <span>SMD 0805</span>
+                      <span>Prefer estimated SMD 0805 passives</span>
                   </label>
                 </div>
                 {selectedFp ? (
@@ -1088,11 +1088,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                     <div className="font-mono font-semibold text-emerald-400">
                       {selectedFp.designator} · {selectedFp.compName}
                     </div>
-                    <div className="rounded bg-[var(--fs-input)] border border-[var(--fs-border)] px-2 py-1 font-mono text-xs">
-                      {selectedFp.packageStyle}
+                    <div data-testid="pcb-selected-estimated-footprint" className="rounded bg-[var(--fs-input)] border border-[var(--fs-border)] px-2 py-1 font-mono text-xs">
+                      Estimated package · {selectedFp.packageStyle}
                     </div>
                     <p className="text-[10px] leading-snug text-[var(--fs-warn-text)]">
-                      Package is tied to the symbol pin map. Unverified package swaps are disabled so pad count and copper connections cannot silently become incorrect.
+                      This generated package is a layout estimate, not a verified manufacturer footprint. Confirm the exact part and pad mapping in KiCad before fabrication; generated Gerber export stays blocked until verified package data is available.
                     </p>
                   </div>
                 ) : (
