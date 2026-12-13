@@ -59,7 +59,7 @@ export function parsePcbDocument(raw: string): PcbDocument {
   const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
   const positive = (n: unknown): n is number => finite(n) && n > 0;
   const packageStyles = new Set([
-    'DIP-8', 'DIP-28', 'SOIC-8', 'TO-220', 'AXIAL-0.4', 'SMD-0805', 'HDR-16', 'HDR-4', 'TERM-2', 'RELAY-5P',
+    'DIP-8', 'DIP-28', 'SOIC-8', 'TO-220', 'AXIAL-0.4', 'SMD-0805', 'HDR-16', 'HDR-4', 'TERM-2', 'TERM-4', 'RELAY-5P',
   ]);
   const validConfig = typeof layout.config.boardName === 'string' &&
     positive(layout.config.widthMm) && positive(layout.config.heightMm) &&

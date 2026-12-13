@@ -149,3 +149,16 @@
 - **Artifacts**: Recorded archive digests and installer SHA-256 values in `docs/release/desktop-qualification.md`. The CI artifacts are unsigned and temporary, not public releases.
 - **Promotion assets**: README now links to the MCP circuit-build and current-flow videos and shows 2D, FFT, and PCB screenshots. The separate Business PR adds both videos and a three-image screenshot gallery to the MechaSim site preview. The MCP tool-call panel is disclosed as a demo overlay, not a live ChatGPT session.
 - **Open release gates**: Organization signing identities are not configured. Clean-machine install/first-launch/manual-upgrade/data-preservation/uninstall qualification remains unrecorded. No production deployment or PR merge was performed.
+
+## Session 15 — Responsive PCB Canvas Recovery
+- **Finding**: User-level inspection at an 843×900 viewport showed the guided PCB controls pushing the board workspace below the clipped application shell. The SVG board had a measured height of 0 px, leaving the design, placement, and routing canvas unusable even though the board data and DRC findings were present.
+- **Fix**: Switch to a side-by-side guided-controls / CAD layout from the medium desktop breakpoint, constrain the small-screen sidebar to a scrollable share of the available height, and apply `min-h-0` to the flexing CAD viewport so the SVG receives real height.
+- **Regression coverage**: Added a Chromium test asserting a visible PCB canvas with usable bounds at 844×900 and 1024×680. Tightened the example selector to target its button instead of ambiguous repeated text.
+- **Verification**: Targeted layout regression passed; the complete PCB browser suite passed (12/12); Vitest passed (86 files / 662 tests); TypeScript and production build passed. `npm run build` retains the existing large-main-chunk warning.
+- **Remaining release gates**: This only resolves the responsive canvas layout. Footprint/pin-map verification, robust fabrication routing, app-wide interaction audit, organization signing, and clean-machine install/upgrade/uninstall qualification remain open.
+
+## Session 16 — Clear PCB Connectivity Scope
+- **Finding**: The imported KiCad inspection screen could display “100% routed” alongside a warning that no schematic/netlist was linked. The percentage measures connected net groups on the PCB itself, not whether the PCB matches the source schematic; the wording could suggest a broader validation than was performed.
+- **Fix**: Label imported-board percentages as “PCB nets connected,” mark the top status as “GEOMETRIC DRC PASS,” and export the same measure in the validation report as “PCB Copper Connectivity.” Generated boards retain “routed” wording and identify the denominator as schematic nets.
+- **Regression coverage**: Chromium loads the imported ESP32 board without a netlist, verifies the geometric-only warning and board-net label, then downloads and inspects the report text.
+- **Remaining limits**: The imported-board metric confirms board-copper connectivity only. A linked netlist cross-check and independent KiCad DRC are still required for broader validation; internal checks do not establish fabrication readiness.

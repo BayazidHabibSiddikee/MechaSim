@@ -12,6 +12,7 @@ export type PcbPackageStyle =
   | 'HDR-16'
   | 'HDR-4'
   | 'TERM-2'
+  | 'TERM-4'
   | 'RELAY-5P';
 
 export interface PcbPad {
@@ -483,7 +484,7 @@ function classifyPackageForComponent(
       '5V', '3V3', 'VCC', 'GND', 'D2', 'D3', 'D4', 'D7', 'D8', 'D9', 'D12', 'D13', 'A0', 'A1',
       'GPIO2', 'GPIO4', 'GPIO12', 'GPIO18', 'GPIO21', 'GPIO22', 'SDA', 'SCL',
     ];
-    const ports = (catalogPorts.length >= 4 ? catalogPorts : fallbackPorts).slice(0, 16);
+    const ports = catalogPorts.length >= 4 ? catalogPorts : fallbackPorts;
     const half = Math.ceil(ports.length / 2);
     const pinDefs = ports.map((lbl, idx) => {
       const col = idx < half ? -7.62 : 7.62;
@@ -565,6 +566,7 @@ function classifyPackageForComponent(
     t === 'dac_12bit' ||
     t.startsWith('logic_') ||
     t.startsWith('gate_') ||
+    t.endsWith('_gate') ||
     t === 'sr_latch' ||
     t === 'd_flipflop' ||
     t === 'counter'
@@ -592,6 +594,25 @@ function classifyPackageForComponent(
       bodyW: 10.2,
       bodyH: 11.4,
       pinDefs,
+    };
+  }
+
+  if (t === 'rail_24v' || t === 'rail_0v') {
+    const ports = (catalogPorts.length >= 4 ? catalogPorts.slice(0, 4) : ['T1', 'T2', 'T3', 'T4']);
+    return {
+      style: 'TERM-4',
+      prefix: 'J',
+      bodyW: 23.0,
+      bodyH: 8.0,
+      pinDefs: ports.map((portLabel, index) => ({
+        portLabel,
+        dx: Number(((index - (ports.length - 1) / 2) * 5.08).toFixed(2)),
+        dy: 0,
+        drill: 1.1,
+        w: 2.0,
+        h: 2.0,
+        shape: (index === 0 ? 'rect' : 'circle') as 'rect' | 'circle',
+      })),
     };
   }
 
@@ -892,6 +913,19 @@ export function buildPcbLayoutFromCircuit(
     const rb = findRoot(b);
     if (ra !== rb) parent.set(rb, ra);
   };
+
+  // The multi-terminal rail symbols represent one shared bus. Their generated
+  // four-position connector pads therefore belong to the same electrical net.
+  for (const footprint of footprints) {
+    if (footprint.compType !== 'rail_24v' && footprint.compType !== 'rail_0v') continue;
+    const [firstPad, ...otherPads] = footprint.pads;
+    if (!firstPad) continue;
+    parent.set(firstPad.id, firstPad.id);
+    otherPads.forEach((pad) => {
+      parent.set(pad.id, pad.id);
+      unionPads(firstPad.id, pad.id);
+    });
+  }
 
   const validConnections = connections.filter(
     (conn) => fpByCompId.has(conn.from_component) && fpByCompId.has(conn.to_component)

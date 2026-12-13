@@ -6,7 +6,7 @@ const component = (id: string, type: string, x: number, properties: CircuitCompo
   id, type, name: id, x, y: 160, width: 80, height: 60, rotation: 0, properties,
 });
 
-test('text labels can be edited directly on the canvas and cancel cleanly', async ({ page }) => {
+test('text labels and notes edit on a single click and support right-drag panning', async ({ page }) => {
   await page.goto('/');
 
   await page.getByTitle('Add text labels and notes onto canvas (T)').click();
@@ -15,18 +15,15 @@ test('text labels can be edited directly on the canvas and cancel cleanly', asyn
   expect(canvasBox).not.toBeNull();
   await page.mouse.click(canvasBox!.x + canvasBox!.width * 0.76, canvasBox!.y + canvasBox!.height * 0.34);
 
-  const label = page.locator('svg text').filter({ hasText: 'Circuit Section Title' }).last();
-  await expect(label).toBeVisible();
-  await label.click();
-  const inspector = page.getByRole('textbox', { name: 'Label Text' });
-  await expect(inspector).toBeVisible();
-  await inspector.fill('Power Supply');
+  const editor = page.getByRole('textbox', { name: 'Edit text label in place' });
+  await expect(editor).toBeVisible();
+  await expect(editor).toBeFocused();
+  await editor.fill('Power Supply');
+  await editor.press('Enter');
   await expect(page.locator('svg text').filter({ hasText: 'Power Supply' }).last()).toBeVisible();
 
   const updatedLabel = page.locator('svg text').filter({ hasText: 'Power Supply' }).last();
-  await updatedLabel.dblclick();
-
-  const editor = page.getByRole('textbox', { name: 'Edit text label in place' });
+  await updatedLabel.click();
   await expect(editor).toBeVisible();
   await expect(editor).toBeFocused();
   await editor.fill('Grounding Notes');
@@ -62,16 +59,27 @@ test('text labels can be edited directly on the canvas and cancel cleanly', asyn
   const noteBody = canvas.getByText('Document circuit section or safety warning here.');
   await expect(noteBody).toBeVisible();
   await noteBody.click();
-  const noteInspector = page.getByRole('textbox', { name: 'Note Content / Warning' });
-  await expect(noteInspector).toBeVisible();
-  await noteInspector.fill('Single-click selection works');
-  await expect(canvas.getByText('Single-click selection works')).toBeVisible();
-
-  const updatedNoteBody = canvas.getByText('Single-click selection works');
-  await updatedNoteBody.dblclick();
   const noteEditor = page.getByRole('textbox', { name: 'Edit sticky note content in place' });
   await expect(noteEditor).toBeVisible();
   await expect(noteEditor).toBeFocused();
+  await noteEditor.fill('Single-click selection works');
+  await noteEditor.press('Control+Enter');
+  await expect(canvas.getByText('Single-click selection works')).toBeVisible();
+
+  const updatedNoteBody = canvas.getByText('Single-click selection works');
+  const noteBoxBeforePan = await updatedNoteBody.boundingBox();
+  expect(noteBoxBeforePan).not.toBeNull();
+  await page.mouse.move(noteBoxBeforePan!.x + 5, noteBoxBeforePan!.y + 5);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(noteBoxBeforePan!.x + 45, noteBoxBeforePan!.y + 30, { steps: 6 });
+  await page.mouse.up({ button: 'right' });
+  const noteBoxAfterPan = await updatedNoteBody.boundingBox();
+  expect(noteBoxAfterPan).not.toBeNull();
+  expect(noteBoxAfterPan!.x - noteBoxBeforePan!.x).toBeGreaterThan(25);
+  expect(noteBoxAfterPan!.y - noteBoxBeforePan!.y).toBeGreaterThan(15);
+  await expect(page.getByTestId('canvas-context-menu')).toHaveCount(0);
+  await updatedNoteBody.click();
+  await expect(noteEditor).toBeVisible();
   await noteEditor.fill('Review clearance\nCheck board edges');
   await noteEditor.press('Control+Enter');
   await expect(canvas.getByText('Review clearance\nCheck board edges', { exact: true })).toBeVisible();

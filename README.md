@@ -4,12 +4,11 @@ MechaSim is a cross-platform engineering workspace for hydraulic, pneumatic, ele
 
 ## MechaSim in action
 
-[![Watch the MechaSim MCP circuit-building demo](docs/release/screenshots/mcp-built-circuit.png)](docs/demo.mp4)
+| MCP circuit-building | Electrical current flow |
+| --- | --- |
+| [![Watch the MechaSim MCP circuit-building demo](docs/release/screenshots/mcp-built-circuit.png)](docs/demo.mp4) | [![Watch current animate through a closed electrical circuit](docs/release/screenshots/current-flow.png)](docs/demo-current-flow.mp4) |
 
-Watch the local MCP workflow create, validate, and simulate a 24 V lamp circuit. The MCP tool-call panel is a clearly labeled demo overlay, not a live ChatGPT session.
-
-- [Circuit creation and simulation demo (MP4)](docs/demo.mp4)
-- [Current-flow visualization demo (MP4)](docs/demo-current-flow.mp4)
+The MCP clip shows local MCP tool calls creating and simulating a 24 V lamp circuit; its overlay is not a live ChatGPT session. The second clip shows current animating through a closed circuit.
 
 ## Workbench screenshots
 
@@ -22,12 +21,6 @@ Watch the local MCP workflow create, validate, and simulate a 24 V lamp circuit.
 | ![MechaSim fitted to its 1024 by 680 minimum desktop window](docs/release/screenshots/minimum-window.png) | ![PCB Studio showing an imported board, geometric DRC, and a warning that no schematic netlist is linked](docs/release/screenshots/pcb-workbench.png) |
 
 The PCB capture shows geometry and imported copper connectivity only. Without a linked schematic/netlist, it does not establish schematic-to-board correctness or fabrication readiness.
-
-## Circuit-building demo
-
-[![Watch the MechaSim MCP circuit-building demo](docs/release/screenshots/mcp-built-circuit.png)](docs/ai-assisted-circuit-demo.mp4)
-
-The clip records real MechaSim MCP calls that create and run a 24 V lamp circuit. The call sequence is scripted; the video does not depict a live ChatGPT session.
 
 ## Features
 
