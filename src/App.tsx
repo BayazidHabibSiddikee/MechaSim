@@ -134,16 +134,13 @@ import { CircuitCanvas } from './components/CircuitCanvas';
 const DigitalTwinView = lazy(() =>
   import('./components/DigitalTwinView').then((module) => ({ default: module.DigitalTwinView }))
 );
-import {
-  LadderEditor,
-  PlcSubTab,
-  findFirstLeafNodeId,
-  insertPlcElementIntoProgram,
-} from './components/LadderEditor';
+import type { PlcSubTab } from './components/LadderEditor';
+import { findFirstLeafNodeId, insertPlcElementIntoProgram } from './plc/editorActions';
+const LadderEditor = lazy(() => import('./components/LadderEditor').then((module) => ({ default: module.LadderEditor })));
 import { insertPlcMacroIntoProgram } from './plc/macros';
 import { PropertiesPanel } from './components/PropertiesPanel';
-import { PlcEditorDrawer } from './components/PlcEditorDrawer';
-import { McuIdeDrawer } from './components/McuIdeDrawer';
+const PlcEditorDrawer = lazy(() => import('./components/PlcEditorDrawer').then((module) => ({ default: module.PlcEditorDrawer })));
+const McuIdeDrawer = lazy(() => import('./components/McuIdeDrawer').then((module) => ({ default: module.McuIdeDrawer })));
 import { HelpModal } from './components/HelpModal';
 import { AboutMechaSimModal } from './components/AboutMechaSimModal';
 const TelemetryGraph = lazy(() =>
@@ -156,7 +153,7 @@ import { SimulationScope } from './components/SimulationScope';
 import { AutomationRoadmapModal } from './components/AutomationRoadmapModal';
 import { LearnBookModal } from './components/LearnBookModal';
 import { PartsListModal } from './components/PartsListModal';
-import { HardwareLabView } from './components/HardwareLabView';
+const HardwareLabView = lazy(() => import('./components/HardwareLabView').then((module) => ({ default: module.HardwareLabView })));
 import { HeaderMoreMenu, MoreSubmenuId } from './components/HeaderMoreMenu';
 import type { SpicePcbWorkbenchTab } from './components/SpicePcbWorkbenchModal';
 const SpicePcbWorkbenchModal = lazy(() =>
@@ -3056,6 +3053,7 @@ Ohm's Law:
 
           <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden relative">
             {viewMode === 'plc' ? (
+            <Suspense fallback={<WorkbenchLoadingFallback label="PLC editor" />}>
             <LadderEditor
               program={plc.program}
               memory={plc.memory}
@@ -3090,7 +3088,9 @@ Ohm's Law:
               }}
               onBuildDeployTo2D={handleBuildPlcTo2D}
             />
+            </Suspense>
           ) : viewMode === 'hardware' ? (
+            <Suspense fallback={<WorkbenchLoadingFallback label="Hardware workspace" />}>
             <HardwareLabView
               components={components}
               connections={connections}
@@ -3123,6 +3123,7 @@ Ohm's Law:
               onLoadCircuitPreset={handleLoadPreset}
               onStatus={setStatusMsg}
             />
+            </Suspense>
           ) : viewMode === 'pcb' ? (
             <Suspense fallback={<WorkbenchLoadingFallback label="PCB workbench" />}>
               <PcbWorkbenchModal
@@ -3979,14 +3980,14 @@ Ohm's Law:
         defaultUnitSystem={settings.fileSettings.cadDefaultUnits}
         onCommitCadModel={handleCommitCadModel}
       />
-      <PlcEditorDrawer
+      {plcEditorComp && <Suspense fallback={<WorkbenchLoadingFallback label="PLC component editor" />}><PlcEditorDrawer
         component={plcEditorComp}
         simState={plcEditorComp ? sim.simSnapshot?.componentStates[plcEditorComp.id] : undefined}
         simRunning={sim.simRunning}
         onUpdateProgram={(compId, code) => history.updateProperty(compId, 'program', code)}
         onClose={() => setPlcEditorCompId(null)}
-      />
-      <McuIdeDrawer
+      /></Suspense>}
+      {mcuEditorComp && <Suspense fallback={<WorkbenchLoadingFallback label="MCU firmware editor" />}><McuIdeDrawer
         component={mcuEditorComp}
         simState={mcuEditorComp ? sim.simSnapshot?.componentStates[mcuEditorComp.id] : undefined}
         simRunning={sim.simRunning}
@@ -4015,7 +4016,7 @@ Ohm's Law:
         onClearSerial={(compId) => sim.clearMcuSerial(compId)}
         onOpenHardwareLab={handleOpenHardwareLab}
         onClose={() => setMcuEditorCompId(null)}
-      />
+      /></Suspense>}
       <SettingsModal
         open={settingsOpen}
         initialTab={settingsTab}

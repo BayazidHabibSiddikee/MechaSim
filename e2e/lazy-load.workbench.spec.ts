@@ -4,7 +4,7 @@ test('defers engineering workbench bundles until their views are opened', async 
   const requestedAssets: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (path.startsWith('/assets/')) requestedAssets.push(path);
+    if (/\.(?:js|tsx?)$/.test(path) || path.startsWith('/assets/')) requestedAssets.push(path);
   });
 
   await page.goto('/');
@@ -12,6 +12,11 @@ test('defers engineering workbench bundles until their views are opened', async 
 
   const deferredWorkbenchChunks = [
     'DigitalTwinView-',
+    'LadderEditor-',
+    'HardwareLabView-',
+    'McuIdeDrawer-',
+    'McuPeripheralMonitorDrawer-',
+    'PlcEditorDrawer-',
     'PcbWorkbenchModal-',
     'SpicePcbWorkbenchModal-',
     'PowerElectronicsModal-',
@@ -21,4 +26,12 @@ test('defers engineering workbench bundles until their views are opened', async 
   expect(
     requestedAssets.filter((path) => deferredWorkbenchChunks.some((chunk) => path.includes(chunk)))
   ).toEqual([]);
+
+  const plcChunk = page.waitForRequest((request) => request.url().includes('LadderEditor'));
+  await page.getByRole('button', { name: 'PLC', exact: true }).click();
+  await plcChunk;
+
+  const hardwareChunk = page.waitForRequest((request) => request.url().includes('HardwareLabView'));
+  await page.getByTitle('Full-Screen Hardware IDE, Flasher & Live Experiment Workbench').click();
+  await hardwareChunk;
 });
