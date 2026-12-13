@@ -20,6 +20,10 @@ materials. They are captured from the current Chromium workbench by
 
 ![Imported two-layer board and geometric validation results](./pcb-workbench.png)
 
+## PCB placement editor
+
+![PCB footprint selected with exact X and Y position, rotation, and undo and redo controls](./pcb-editor-controls.png)
+
 ![PCB creation blocked on a pneumatic-only source instead of inventing electronics](./pcb-source-warning.png)
 
 ## MCP-built circuit

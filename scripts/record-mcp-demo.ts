@@ -139,6 +139,14 @@ async function main() {
     await capturePage.getByTestId('pcb-load-sample-esp32-btn').click();
     await capturePage.getByTestId('pcb-board-svg').waitFor();
     await capturePage.screenshot({ path: resolve('docs/release/screenshots/pcb-workbench.png') });
+    await capturePage.goto(url);
+    await capturePage.getByRole('button', { name: 'Examples' }).click();
+    await capturePage.getByText('Electro-Hydraulic Solenoid Control', { exact: true }).click();
+    await capturePage.getByTestId('header-open-pcb-btn').click();
+    await capturePage.getByTestId('pcb-mode-create-btn').click();
+    await capturePage.locator('[data-testid^="pcb-footprint-"]').first().click();
+    await capturePage.getByRole('spinbutton', { name: 'Footprint X position (mm)' }).waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/pcb-editor-controls.png') });
     await screenshots.close();
     console.log(output);
   } finally {
