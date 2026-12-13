@@ -65,6 +65,7 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [x] Make single-click actuation work in 2D, 3D, and Split views, including while the simulation is running, with clear active-tool and unsupported-target feedback.
 - [x] Refit the 2D viewport and 3D camera when entering Split view so the schematic and digital twin remain visible and clickable.
 - [x] Allow safe PCB footprint placement by drag; synchronize attached copper routes and rerun geometric DRC after placement.
+- [x] Multi-select generated PCB footprints with Shift-click and move the selected group together on the grid.
 - [x] Make PCB validation wording distinguish geometric DRC and name-level schematic matching from proven copper connectivity.
 - [x] Improve FFT spectrum metadata hierarchy with a compact summary for fundamental reference, record resolution, sample rate, and Nyquist limit.
 - [x] Open one starter circuit by default and keep the eight pneumatic labs available as an explicit Examples action.

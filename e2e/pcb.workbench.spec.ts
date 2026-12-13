@@ -274,6 +274,47 @@ test('moves a footprint and restores its position after closing PCB Studio', asy
   await expect(page.getByTestId('header-open-pcb-btn')).toBeVisible();
 });
 
+test('shift-selects PCB footprints and moves the group together on the board grid', async ({ page }) => {
+  await openElectronicBoardEditor(page);
+  const first = page.locator('[data-testid^="pcb-footprint-"]').nth(0);
+  const second = page.locator('[data-testid^="pcb-footprint-"]').nth(1);
+  const beforeX1 = Number(await first.getAttribute('data-footprint-x-mm'));
+  const beforeX2 = Number(await second.getAttribute('data-footprint-x-mm'));
+
+  await first.click();
+  await second.click({ modifiers: ['Shift'] });
+  await expect(first).toHaveAttribute('data-selected', 'true');
+  await expect(second).toHaveAttribute('data-selected', 'true');
+  await expect(page.getByTestId('pcb-selection-summary')).toContainText('2 part(s) selected');
+
+  const bounds = await first.boundingBox();
+  if (!bounds) throw new Error('Selected footprint has no draggable bounds');
+  const startX = bounds.x + bounds.width / 2;
+  const startY = bounds.y + bounds.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 48, startY + 24, { steps: 5 });
+  await page.mouse.up();
+
+  const afterX1 = Number(await first.getAttribute('data-footprint-x-mm'));
+  const afterX2 = Number(await second.getAttribute('data-footprint-x-mm'));
+  expect(afterX1).not.toBe(beforeX1);
+  expect(afterX2).not.toBe(beforeX2);
+  expect(Number((afterX1 - beforeX1).toFixed(2))).toBe(Number((afterX2 - beforeX2).toFixed(2)));
+  await expect(page.locator('footer')).toContainText(/Moved 2 selected footprints/);
+
+  await page.getByTestId('pcb-undo-btn').click();
+  await expect(first).toHaveAttribute('data-footprint-x-mm', String(beforeX1));
+  await expect(second).toHaveAttribute('data-footprint-x-mm', String(beforeX2));
+  await page.getByTestId('pcb-redo-btn').click();
+  await expect(first).toHaveAttribute('data-footprint-x-mm', String(afterX1));
+  await expect(second).toHaveAttribute('data-footprint-x-mm', String(afterX2));
+
+  await page.getByTitle('Nudge Right 2.54mm').click();
+  await expect(first).toHaveAttribute('data-footprint-x-mm', String(Number((afterX1 + 2.54).toFixed(2))));
+  await expect(second).toHaveAttribute('data-footprint-x-mm', String(Number((afterX2 + 2.54).toFixed(2))));
+});
+
 test('sets an exact footprint coordinate and restores it on reopen', async ({ page }) => {
   await openElectronicBoardEditor(page);
   const x = page.getByRole('spinbutton', { name: 'Footprint X position (mm)' });
