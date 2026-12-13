@@ -70,7 +70,7 @@ export interface PcbMountingHole {
 export interface PcbDrcViolation {
   id: string;
   severity: 'error' | 'warning';
-  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'DRILL_OVERLAP';
+  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'DRILL_OVERLAP' | 'EMPTY_DESIGN';
   message: string;
   xMm: number;
   yMm: number;
@@ -116,7 +116,7 @@ export interface PcbLayoutResult {
   mountingHoles: PcbMountingHole[];
   drc: PcbDrcReport;
   filteredFluidCount?: number;
-  usingSyntheticFallback?: boolean;
+  unmappedConnections?: string[];
 }
 
 export interface GerberFileArtifact {
@@ -488,78 +488,9 @@ export function buildPcbLayoutFromCircuit(
     : components;
   const filteredFluidCount = config.excludeFluidComponents ? fluidComponentsCount : 0;
 
-  // Fallback synthetic components if canvas is empty (or all parts were filtered out) so PCB preview is always populated
-  const effectiveComponents: CircuitComponent[] =
-    candidateComponents.length > 0
-      ? candidateComponents
-      : [
-          {
-            id: 'pcb_vcc',
-            type: 'dc_supply',
-            name: '24V Supply',
-            x: 100,
-            y: 100,
-            width: 56,
-            height: 56,
-            rotation: 0,
-            properties: { voltage: 24 },
-          },
-          {
-            id: 'pcb_mcu',
-            type: 'arduino_uno',
-            name: 'MCU1',
-            x: 240,
-            y: 140,
-            width: 140,
-            height: 110,
-            rotation: 0,
-            properties: {},
-          },
-          {
-            id: 'pcb_q1',
-            type: 'npn_transistor',
-            name: 'Q1 Driver',
-            x: 420,
-            y: 140,
-            width: 64,
-            height: 64,
-            rotation: 0,
-            properties: {},
-          },
-          {
-            id: 'pcb_r1',
-            type: 'resistor',
-            name: 'R1 Base',
-            x: 340,
-            y: 220,
-            width: 64,
-            height: 32,
-            rotation: 0,
-            properties: { resistance: 1000 },
-          },
-          {
-            id: 'pcb_c1',
-            type: 'capacitor',
-            name: 'C1 Bypass',
-            x: 420,
-            y: 220,
-            width: 56,
-            height: 44,
-            rotation: 0,
-            properties: { capacitance: 10 },
-          },
-          {
-            id: 'pcb_k1',
-            type: 'relay',
-            name: 'K1 Relay',
-            x: 520,
-            y: 140,
-            width: 68,
-            height: 58,
-            rotation: 0,
-            properties: {},
-          },
-        ];
+  // Never substitute a fictional circuit into a user design. An empty or
+  // filtered source stays empty and is flagged by DRC below.
+  const effectiveComponents = candidateComponents;
 
   // Auto-place components on a structured grid inside the board courtyard with edge-safe clamping
   const cols = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(effectiveComponents.length * (config.widthMm / Math.max(40, config.heightMm))))));
@@ -640,7 +571,7 @@ export function buildPcbLayoutFromCircuit(
     ['vcc', '5v', '3v3', 'vdd', '+24v', '24v'],
   ];
 
-  const resolvePadForPort = (compId: string, portLabel: string, fallbackIdx = 0): PcbPad | null => {
+  const resolvePadForPort = (compId: string, portLabel: string): PcbPad | null => {
     const fp = fpByCompId.get(compId);
     if (!fp || fp.pads.length === 0) return null;
     const target = portLabel.trim().toLowerCase();
@@ -651,7 +582,7 @@ export function buildPcbLayoutFromCircuit(
       const aliased = fp.pads.find((p) => aliasGroup.includes(p.portLabel.trim().toLowerCase()));
       if (aliased) return aliased;
     }
-    return fp.pads[fallbackIdx % fp.pads.length];
+    return null;
   };
 
   // Disjoint-set union for connected pads
@@ -672,35 +603,23 @@ export function buildPcbLayoutFromCircuit(
   const validConnections = connections.filter(
     (conn) => fpByCompId.has(conn.from_component) && fpByCompId.has(conn.to_component)
   );
+  const validConnectionIds = new Set(validConnections.map((connection) => connection.id));
+  const unmappedConnections = connections
+    .filter((connection) => !validConnectionIds.has(connection.id))
+    .map((connection) => connection.id);
 
   if (validConnections.length > 0) {
-    validConnections.forEach((conn, idx) => {
-      const pA = resolvePadForPort(conn.from_component, conn.from_port, idx);
-      const pB = resolvePadForPort(conn.to_component, conn.to_port, idx + 1);
+    validConnections.forEach((conn) => {
+      const pA = resolvePadForPort(conn.from_component, conn.from_port);
+      const pB = resolvePadForPort(conn.to_component, conn.to_port);
       if (pA && pB && pA.id !== pB.id) {
         parent.set(pA.id, findRoot(pA.id));
         parent.set(pB.id, findRoot(pB.id));
         unionPads(pA.id, pB.id);
+      } else {
+        unmappedConnections.push(conn.id);
       }
     });
-  } else {
-    // Synthesize clean reference connections between adjacent footprints
-    for (let i = 0; i < footprints.length - 1; i++) {
-      const pA = footprints[i].pads[0];
-      const pB = footprints[i + 1].pads[0];
-      if (pA && pB) {
-        parent.set(pA.id, findRoot(pA.id));
-        parent.set(pB.id, findRoot(pB.id));
-        unionPads(pA.id, pB.id);
-      }
-      const gA = footprints[i].pads[1];
-      const gB = footprints[i + 1].pads[1];
-      if (gA && gB) {
-        parent.set(gA.id, findRoot(gA.id));
-        parent.set(gB.id, findRoot(gB.id));
-        unionPads(gA.id, gB.id);
-      }
-    }
   }
 
   const netGroups = new Map<string, string[]>();
@@ -856,6 +775,7 @@ export function buildPcbLayoutFromCircuit(
     traces,
     vias,
     mountingHoles,
+    unmappedConnections,
   });
 
   return {
@@ -867,7 +787,7 @@ export function buildPcbLayoutFromCircuit(
     mountingHoles,
     drc,
     filteredFluidCount,
-    usingSyntheticFallback: candidateComponents.length === 0,
+    unmappedConnections,
   };
 }
 
@@ -947,6 +867,7 @@ export function reroutePcbLayoutAfterPlacement(
     traces,
     vias,
     mountingHoles: layout.mountingHoles,
+    unmappedConnections: layout.unmappedConnections,
   });
   return { ...layout, footprints, traces, vias, drc };
 }
@@ -1002,6 +923,37 @@ export function runPcbDrc(
 ): PcbDrcReport {
   const violations: PcbDrcViolation[] = [];
   let totalTraceLengthMm = 0;
+
+  if (layout.footprints.length === 0) {
+    violations.push({
+      id: 'drc_empty_design',
+      severity: 'error',
+      ruleCode: 'EMPTY_DESIGN',
+      message: 'No PCB-capable components remain in the source schematic. Add electronic parts or disable fluid-symbol filtering before designing a board.',
+      xMm: layout.config.widthMm / 2,
+      yMm: layout.config.heightMm / 2,
+    });
+  } else if (layout.nets.length === 0) {
+    violations.push({
+      id: 'drc_no_connected_nets',
+      severity: 'error',
+      ruleCode: 'UNROUTED_NET',
+      message: 'No connected schematic nets were found. Draw and verify wires in the source schematic before routing a PCB.',
+      xMm: layout.config.widthMm / 2,
+      yMm: layout.config.heightMm / 2,
+    });
+  }
+
+  for (const connectionId of layout.unmappedConnections ?? []) {
+    violations.push({
+      id: `drc_unmapped_connection_${connectionId}`,
+      severity: 'error',
+      ruleCode: 'UNROUTED_NET',
+      message: `Schematic connection ${connectionId} could not be matched to known footprint pads; verify the footprint pin mapping before export.`,
+      xMm: layout.config.widthMm / 2,
+      yMm: layout.config.heightMm / 2,
+    });
+  }
 
   for (const trk of layout.traces) {
     for (let i = 0; i < trk.points.length - 1; i++) {
@@ -1059,7 +1011,7 @@ export function runPcbDrc(
     layout.traces.some((t) => t.netName === n.netName)
   ).length;
   const routedCompletionPct =
-    totalNetCount === 0 ? 100 : Number(((routedNetCount / totalNetCount) * 100).toFixed(1));
+    totalNetCount === 0 ? 0 : Number(((routedNetCount / totalNetCount) * 100).toFixed(1));
 
   return {
     passed: errorCount === 0 && routedNetCount === totalNetCount,

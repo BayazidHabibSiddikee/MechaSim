@@ -134,6 +134,7 @@ async function main() {
     await capturePage.getByTestId('power-modal-close-btn').click();
     await capturePage.getByTestId('header-open-pcb-btn').click();
     await capturePage.getByTestId('pcb-workbench-modal').waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/pcb-source-warning.png') });
     await capturePage.getByTestId('pcb-mode-inspect-btn').click();
     await capturePage.getByTestId('pcb-load-sample-esp32-btn').click();
     await capturePage.getByTestId('pcb-board-svg').waitFor();

@@ -190,7 +190,8 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
       footprintCount: layout.footprints.length,
       traceCount: layout.traces.length,
       viaCount: layout.vias.length,
-      usingSyntheticFallback: layout.usingSyntheticFallback,
+      drcPassed: layout.drc.passed,
+      blockingIssues: layout.drc.violations.filter((violation) => violation.severity === 'error').length,
     };
   }, [circuitName, components, connections]);
 
@@ -250,6 +251,10 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   };
 
   const handleDownload = () => {
+    if (exportFormat === 'kicad_pcb' && !pcbExport.drcPassed) {
+      onStatus?.('PCB export blocked: resolve footprint mapping and validation errors first.');
+      return;
+    }
     downloadTextArtifact(activeExportContent, activeExportFilename, 'text/plain;charset=utf-8');
     onStatus?.(`Exported ${activeExportFilename}`);
   };
@@ -257,7 +262,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
   const handleDownloadAllFormats = () => {
     const artifacts = [
       { content: kicadExport.content, filename: kicadExport.filename },
-      { content: pcbExport.content, filename: pcbExport.filename },
+      ...(pcbExport.drcPassed ? [{ content: pcbExport.content, filename: pcbExport.filename }] : []),
       { content: spiceExport.content, filename: spiceExport.filename },
       { content: edifExport.content, filename: edifExport.filename },
     ];
@@ -266,9 +271,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
         downloadTextArtifact(art.content, art.filename, 'text/plain;charset=utf-8');
       }, idx * 120);
     });
-    onStatus?.(
-      `Exported 4 ECAD files (${kicadExport.filename}, ${pcbExport.filename}, ${spiceExport.filename}, ${edifExport.filename})`
-    );
+    onStatus?.(`Exported ${artifacts.length} ECAD files${pcbExport.drcPassed ? '' : ' (PCB omitted because validation has blocking errors)'}`);
   };
 
   const loadFileIntoImportState = (file: File) => {
@@ -306,7 +309,7 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
     exportFormat === 'kicad'
       ? 'Open directly in KiCad 8 or 9 Schematic Editor (Eeschema). Includes self-contained lib_symbols, 2.54 mm grid alignment, and T-junction dots.'
       : exportFormat === 'kicad_pcb'
-        ? 'Open directly in KiCad 8 or 9 PCB Editor (Pcbnew). Includes board outline, component footprints, copper tracks, and vias.'
+        ? 'Open in KiCad 8 or 9 PCB Editor (Pcbnew) for review. Footprint and pin-map limitations must be resolved and validated before fabrication.'
         : exportFormat === 'spice'
           ? 'Import via Transfer / Open Netlist in NI Multisim, LTspice, or ngspice for transient and AC frequency sweeps.'
           : 'Import via File » Import ECAD Files in Proteus Design Suite or OrCAD Capture with unified power and ground nets.';
@@ -536,6 +539,11 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                   </span>
                 </div>
               )}
+              {exportFormat === 'kicad_pcb' && !pcbExport.drcPassed && (
+                <div role="alert" data-testid="ecad-pcb-export-blocked" className="rounded-lg border border-[var(--fs-warn-border)] bg-[var(--fs-warn-soft)] p-3 text-xs text-[var(--fs-warn-text)]">
+                  PCB download is blocked: {pcbExport.blockingIssues} blocking validation issue(s) remain. Correct the footprint pin mapping and source connectivity first.
+                </div>
+              )}
 
               {/* Primary Export File Card */}
               <div className="rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface-alt)] p-5 space-y-4">
@@ -607,7 +615,9 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                     type="button"
                     data-testid="ecad-download-export-btn"
                     onClick={handleDownload}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                    disabled={exportFormat === 'kicad_pcb' && !pcbExport.drcPassed}
+                    title={exportFormat === 'kicad_pcb' && !pcbExport.drcPassed ? 'Resolve PCB validation errors before downloading' : undefined}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Download className="w-4 h-4" />
                     <span>Download {activeExportFilename}</span>
@@ -648,7 +658,8 @@ export const EcadInteropModal: React.FC<EcadInteropModalProps> = ({
                       type="button"
                       data-testid="ecad-copy-export-btn"
                       onClick={handleCopy}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] text-[11px] font-medium cursor-pointer whitespace-nowrap"
+                    disabled={exportFormat === 'kicad_pcb' && !pcbExport.drcPassed}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface-alt)] hover:bg-[var(--fs-elevated)] text-[11px] font-medium cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {copied ? (
                         <Check className="w-3.5 h-3.5 text-emerald-400" />

@@ -801,7 +801,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         {/* ===================================================================== */}
         {/* FLUID-ONLY CANVAS NOTICE & 1-CLICK ELECTRICAL/PCB PRESET STRIP        */}
         {/* ===================================================================== */}
-        {(autoRoutedPcbLayout.usingSyntheticFallback || electricalPartCount === 0) &&
+        {electricalPartCount === 0 &&
           !importedKiCadPcbLayout && (
             <div
               data-testid="workbench-fluid-fallback-notice"
@@ -814,7 +814,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   {autoRoutedPcbLayout.filteredFluidCount
                     ? ` (${autoRoutedPcbLayout.filteredFluidCount} fluid/pneumatic parts excluded from PCB)`
                     : ''}
-                  — showing Reference Analog &amp; Mechatronics Driver Deck. Load a real test bench:
+                  — no generated PCB is available. Load an electronic test bench to continue:
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">

@@ -13,8 +13,29 @@ test('opens the PCB workspace and inspects a sample board', async ({ page }) => 
   expect(errors).toEqual([]);
 });
 
+test('does not turn a pneumatic-only schematic into a fictional electronics PCB', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('header-open-pcb-btn').click();
+  await expect(page.getByTestId('pcb-workbench-modal')).toBeVisible();
+  await expect(page.getByTestId('pcb-create-blocked-notice')).toContainText(/no electronic parts are available/i);
+  await expect(page.getByTestId('pcb-board-svg').locator('[data-testid^="pcb-footprint-"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Download Active Gerber' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '.kicad_pcb', exact: true })).toBeDisabled();
+});
+
+test('blocks the ECAD shortcut from exporting an invalid generated PCB', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('header-compact-toolbar').getByRole('button', { name: 'File', exact: true }).click();
+  await page.getByTestId('file-menu-export-ecad').click();
+  await page.getByTestId('ecad-format-kicad-pcb').click();
+  await expect(page.getByTestId('ecad-pcb-export-blocked')).toBeVisible();
+  await expect(page.getByTestId('ecad-download-export-btn')).toBeDisabled();
+});
+
 test('PCB footprints can be dragged on the board and trigger routing and DRC refresh', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByText('Electro-Hydraulic Solenoid Control', { exact: true }).click();
   await page.getByTestId('header-open-pcb-btn').click();
   const board = page.getByTestId('pcb-board-svg');
   await expect(board).toBeVisible();

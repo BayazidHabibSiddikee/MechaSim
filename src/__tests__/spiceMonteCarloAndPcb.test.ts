@@ -242,7 +242,7 @@ describe('Monte Carlo Statistical Tolerance & Yield Analysis', () => {
 });
 
 describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', () => {
-  it('places IPC footprints, auto-routes 2-layer copper traces with vias, passes DRC, and exports RS-274X Gerbers', () => {
+  it('reports unsupported pin mappings instead of claiming DRC pass for an incomplete package map', () => {
     const preset =
       CIRCUIT_PRESETS.find((p) => p.id === 'mcu_hydraulic_lcd_press') ?? CIRCUIT_PRESETS[0];
     const boardCfg = createDefaultPcbBoardConfig('MCU_Hydraulic_Press_PCB');
@@ -262,7 +262,9 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     const drc = runPcbDrc(layout);
     expect(drc.routedNetCount).toBe(drc.totalNetCount);
     expect(drc.totalTraceLengthMm).toBeGreaterThan(0);
-    expect(drc.passed).toBe(true);
+    expect(layout.unmappedConnections?.length).toBeGreaterThan(0);
+    expect(drc.passed).toBe(false);
+    expect(drc.violations.some((violation) => violation.id.startsWith('drc_unmapped_connection_'))).toBe(true);
 
     const gerbers = exportGerberBundle(layout);
     expect(gerbers.length).toBe(7);
@@ -278,6 +280,33 @@ describe('Ultiboard 2-Layer PCB Layout, Auto-Router & RS-274X Gerber Export', ()
     expect(drl?.content).toContain('M48');
     expect(drl?.content).toContain('M30');
     expect(cpl?.content).toContain('Designator,Component,Package,Mid X (mm),Mid Y (mm),Layer,Rotation');
+  });
+
+  it('does not invent copper connections when the source schematic has no wires', () => {
+    const components = SAMPLE_ANALOG_COMPONENTS.slice(0, 2);
+    const layout = buildPcbLayoutFromCircuit(components, []);
+    expect(layout.footprints).toHaveLength(components.length);
+    expect(layout.nets).toHaveLength(0);
+    expect(layout.traces).toHaveLength(0);
+    expect(layout.drc.passed).toBe(false);
+    expect(layout.drc.violations.some((violation) => violation.id === 'drc_no_connected_nets')).toBe(true);
+  });
+
+  it('blocks connections whose schematic ports do not match known footprint pads', () => {
+    const components = SAMPLE_ANALOG_COMPONENTS.slice(0, 2);
+    const layout = buildPcbLayoutFromCircuit(components, [{
+      id: 'bad-pin-map',
+      from_component: components[0].id,
+      from_port: 'UNKNOWN_A',
+      to_component: components[1].id,
+      to_port: 'UNKNOWN_B',
+      points: [],
+    }]);
+    expect(layout.nets).toHaveLength(0);
+    expect(layout.traces).toHaveLength(0);
+    expect(layout.unmappedConnections).toEqual(['bad-pin-map']);
+    expect(layout.drc.passed).toBe(false);
+    expect(layout.drc.violations.some((violation) => violation.id === 'drc_unmapped_connection_bad-pin-map')).toBe(true);
   });
 });
 
@@ -371,14 +400,13 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
       excludeFluidComponents: true,
     });
     expect(pcbFiltered.filteredFluidCount).toBe(1);
-    expect(pcbFiltered.usingSyntheticFallback).toBe(false);
     expect(pcbFiltered.footprints.length).toBe(realCatalogComps.length - 1);
     expect(pcbFiltered.footprints.find((f) => f.compId === 'mcu1')?.packageStyle).toBe('DIP-28');
     expect(pcbFiltered.footprints.find((f) => f.compId === 'm1')?.packageStyle).toBe('TO-220');
     expect(pcbFiltered.drc.passed).toBe(true);
   });
 
-  it('synthesizes routed 2-layer copper traces and quick-load preset bar when active canvas has only fluid components', () => {
+  it('keeps a fluid-only schematic empty and blocks a misleading PCB export', () => {
     const fluidOnlyComps: CircuitComponent[] = [
       { id: 'c1', type: 'compressor', name: 'Comp', x: 0, y: 0, width: 60, height: 60, rotation: 0, properties: {} },
       { id: 'c2', type: 'double_acting_cylinder', name: 'Cyl', x: 120, y: 0, width: 100, height: 50, rotation: 0, properties: {} },
@@ -387,15 +415,16 @@ describe('SpicePcbWorkbenchModal UI Rendering', () => {
       { id: 'f1', from_component: 'c1', from_port: 'OUT', to_component: 'c2', to_port: 'A', points: [] },
     ];
 
-    const pcbFallback = buildPcbLayoutFromCircuit(fluidOnlyComps, fluidOnlyConns, {
+    const pcbLayout = buildPcbLayoutFromCircuit(fluidOnlyComps, fluidOnlyConns, {
       excludeFluidComponents: true,
     });
-    expect(pcbFallback.usingSyntheticFallback).toBe(true);
-    expect(pcbFallback.filteredFluidCount).toBe(2);
-    expect(pcbFallback.footprints.length).toBeGreaterThan(0);
-    expect(pcbFallback.nets.length).toBeGreaterThan(0);
-    expect(pcbFallback.traces.length).toBeGreaterThan(0);
-    expect(pcbFallback.drc.passed).toBe(true);
+    expect(pcbLayout.filteredFluidCount).toBe(2);
+    expect(pcbLayout.footprints).toHaveLength(0);
+    expect(pcbLayout.nets).toHaveLength(0);
+    expect(pcbLayout.traces).toHaveLength(0);
+    expect(pcbLayout.drc.passed).toBe(false);
+    expect(pcbLayout.drc.routedCompletionPct).toBe(0);
+    expect(pcbLayout.drc.violations[0]?.ruleCode).toBe('EMPTY_DESIGN');
 
     const fluidHtml = renderToStaticMarkup(
       React.createElement(SpicePcbWorkbenchModal, {

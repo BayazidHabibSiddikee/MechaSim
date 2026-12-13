@@ -326,6 +326,18 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     entryMode === 'inspect' && importedKiCadPcbLayout
       ? importedKiCadPcbLayout
       : createModePcbLayout;
+  const createExportBlockReason =
+    entryMode !== 'create'
+      ? null
+      : activeLayout.footprints.length === 0
+        ? 'No electronic parts are available. Add PCB components or disable fluid-symbol filtering.'
+        : activeLayout.nets.length === 0
+          ? 'No connected electrical nets were found. Wire the schematic before exporting a PCB.'
+          : activeLayout.unmappedConnections?.length
+            ? 'Some schematic wires do not match known footprint pads. Resolve the pin mapping before exporting.'
+            : !activeLayout.drc.passed
+              ? `PCB validation has ${activeLayout.drc.errorCount} blocking error(s). Resolve them before exporting fabrication files.`
+          : null;
 
   // Schematic / Netlist cross-check for Inspect Existing PCB (or Create mode consistency)
   const connectivityCheck = useMemo<{
@@ -816,6 +828,21 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
         {/* Left Guided Controls Sidebar */}
         <aside className="w-full lg:w-80 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 overflow-y-auto space-y-3 text-xs shrink-0">
+          {createExportBlockReason && (
+            <div
+              data-testid="pcb-create-blocked-notice"
+              role="alert"
+              className="rounded border border-amber-700/70 bg-amber-950/40 p-2 text-amber-200 leading-snug"
+            >
+              <div className="font-semibold">PCB export is blocked</div>
+              <p className="mt-1">{createExportBlockReason}</p>
+              {activeLayout.filteredFluidCount ? (
+                <p className="mt-1 text-amber-100/80">
+                  {activeLayout.filteredFluidCount} hydraulic or pneumatic parts were filtered from this board.
+                </p>
+              ) : null}
+            </div>
+          )}
           {entryMode === 'create' ? (
             <>
               {/* Step-focused Create Controls */}
@@ -1010,23 +1037,27 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
+                    disabled={Boolean(createExportBlockReason)}
+                    title={createExportBlockReason ?? 'Download the selected Gerber layer'}
                     onClick={() => {
                       downloadTextArtifact(activeGerber.filename, activeGerber.content);
                       onStatus?.(`Downloaded ${activeGerber.filename}`);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Download className="w-3 h-3" />
                     <span>Download Active Gerber</span>
                   </button>
                   <button
                     type="button"
+                    disabled={Boolean(createExportBlockReason)}
+                    title={createExportBlockReason ?? 'Export the current PCB layout to KiCad'}
                     onClick={() => {
                       const kicadOut = exportPcbLayoutToKiCadPcb(activeLayout);
                       downloadTextArtifact(kicadOut.filename, kicadOut.content);
                       onStatus?.(`Exported ${kicadOut.filename}`);
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Download className="w-3 h-3" />
                     <span>.kicad_pcb</span>
