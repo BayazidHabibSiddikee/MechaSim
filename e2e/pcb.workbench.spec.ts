@@ -1,12 +1,44 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { strFromU8, unzipSync } from 'fflate';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 async function openElectronicBoardEditor(page: import('@playwright/test').Page) {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Examples' }).click();
-  await page.getByRole('button', { name: /Electro-Hydraulic Solenoid Control/ }).click();
+  const client = new Client({ name: 'mechasim-pcb-workbench-fixture', version: '1.0.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ['--import', 'tsx', 'src/mcp/server.ts'],
+    cwd: process.cwd(),
+    stderr: 'pipe',
+  });
+
+  try {
+    await client.connect(transport);
+    await client.callTool({ name: 'start_circuit', arguments: { name: 'PCB Workbench Fixture', mode: 'electrical' } });
+    await client.callTool({ name: 'add_component', arguments: { type: 'dc_supply', id: 'source', x: 100, y: 100, properties: { voltage: 24 } } });
+    await client.callTool({ name: 'add_component', arguments: { type: 'resistor', id: 'r1', x: 230, y: 100, properties: { resistance: 220 } } });
+    await client.callTool({ name: 'add_component', arguments: { type: 'led_indicator', id: 'd1', x: 360, y: 100 } });
+    await client.callTool({ name: 'add_component', arguments: { type: 'ground', id: 'g1', x: 490, y: 100 } });
+    await client.callTool({ name: 'connect_components', arguments: { fromComponent: 'source', fromPort: '+', toComponent: 'r1', toPort: '1' } });
+    await client.callTool({ name: 'connect_components', arguments: { fromComponent: 'r1', fromPort: '2', toComponent: 'd1', toPort: 'A' } });
+    await client.callTool({ name: 'connect_components', arguments: { fromComponent: 'd1', fromPort: 'K', toComponent: 'g1', toPort: 'G' } });
+    await client.callTool({ name: 'connect_components', arguments: { fromComponent: 'source', fromPort: '-', toComponent: 'g1', toPort: 'G' } });
+    const exported = await client.callTool({ name: 'export_circuit', arguments: {} });
+    const text = exported.content.find((item) => item.type === 'text');
+    if (text?.type !== 'text') throw new Error('MCP fixture export returned no circuit data');
+    const file = JSON.parse(text.text) as { fileName: string; contents: string };
+
+    await page.goto('/');
+    await page.locator('input[type="file"][multiple]').first().setInputFiles({
+      name: file.fileName,
+      mimeType: 'application/json',
+      buffer: Buffer.from(file.contents),
+    });
+    await expect(page.locator('header')).toContainText('PCB Workbench Fixture');
+  } finally {
+    await client.close();
+  }
   await page.getByTestId('header-open-pcb-btn').click();
   await page.getByTestId('pcb-mode-create-btn').click();
 }
@@ -36,6 +68,29 @@ test('opens the PCB workspace and inspects a sample board', async ({ page }) => 
   await expect(page.getByTestId('pcb-board-svg')).toBeVisible();
   await expect(page.getByTestId('pcb-export-validation-report-btn')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('downloads a portable KiCad project with a matching generated footprint library', async ({ page }) => {
+  await openElectronicBoardEditor(page);
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('pcb-export-kicad-project-btn').click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/_KiCad_Project\.zip$/);
+
+  const path = await download.path();
+  if (!path) throw new Error('KiCad project download has no temporary file');
+  const files = unzipSync(new Uint8Array(await readFile(path)));
+  const names = Object.keys(files);
+  const boardPath = names.find((name) => name.endsWith('.kicad_pcb'));
+  const table = strFromU8(files['fp-lib-table']);
+  const library = table.match(/\(lib \(name "([^"]+)"\)/)?.[1];
+  const prettyDir = table.match(/\$\{KIPRJMOD\}\/([^"]+\.pretty)/)?.[1];
+
+  expect(boardPath).toBeTruthy();
+  expect(names.some((name) => name.endsWith('.kicad_pro'))).toBe(true);
+  expect(names.some((name) => name.startsWith(`${prettyDir}/`) && name.endsWith('.kicad_mod'))).toBe(true);
+  expect(strFromU8(files[boardPath!])).toContain(`${library}:`);
+  expect(strFromU8(files['README.txt'])).toContain('not verified against manufacturer datasheets');
 });
 
 test('labels imported-board copper connectivity separately from schematic routing', async ({ page }) => {
