@@ -290,6 +290,47 @@ export function updateRigMultiLineDisplay(
   rig.lcdTexture.needsUpdate = true;
 }
 
+/** Draws the current webcam-derived 1-bit frame on an OLED digital-twin screen. */
+export function updateRigOledCameraFrame(
+  rig: ComponentRig3D,
+  frameCanvas: HTMLCanvasElement | null,
+  frameSeq: number,
+  powered: boolean
+): void {
+  if (!rig.lcdCanvas || !rig.lcdTexture) return;
+  const key = `oled-camera|${powered ? 1 : 0}|${frameSeq}|${frameCanvas ? 1 : 0}`;
+  if (rig.lcdTextKey === key) return;
+  rig.lcdTextKey = key;
+
+  const ctx = rig.lcdCanvas.getContext('2d');
+  if (!ctx) return;
+  const { width, height } = rig.lcdCanvas;
+  ctx.fillStyle = '#060d18';
+  ctx.fillRect(0, 0, width, height);
+
+  if (powered && frameCanvas) {
+    const scale = Math.min(width / frameCanvas.width, height / frameCanvas.height);
+    const drawW = frameCanvas.width * scale;
+    const drawH = frameCanvas.height * scale;
+    ctx.drawImage(frameCanvas, (width - drawW) / 2, (height - drawH) / 2, drawW, drawH);
+  } else if (powered) {
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('CAMERA WAIT', width / 2, height / 2 + 7);
+  } else {
+    ctx.fillStyle = '#475569';
+    ctx.font = 'bold 20px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('OLED OFF', width / 2, height / 2 + 7);
+  }
+
+  rig.lcdTexture.needsUpdate = true;
+}
+
 export interface ConnectionTube3D {
   connId: string;
   fromCompId: string;
