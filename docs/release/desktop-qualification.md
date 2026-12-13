@@ -7,7 +7,24 @@ against the final artifact hashes.
 
 ## Candidate record
 
-### Latest runtime-validated unsigned CI candidate
+### Current release-candidate head — unsigned
+
+| Field | Value |
+| --- | --- |
+| Git commit and version | 1ee62e43c11b16d9d4bc1d5fb0f3038ee278c694, application 1.0.0; PR #45 targets main and remains open, draft, and unmerged. |
+| Main CI | [Run 49138274280](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49138274280) — Node 22, Node 24, Chromium workbench tests, and independent ngspice reference validation all passed. |
+| Desktop validation | [Run 49138274308](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49138274308) — all six jobs passed: Rust checks and bundle builds on Ubuntu, Windows, and macOS. Linux .deb install/launch/uninstall and AppImage launch passed; Windows MSI install/launch/uninstall passed; macOS app and DMG formats were verified. |
+| Linux bundle | 281,874,329-byte GitHub artifact archive; SHA-256 1751103f53885dfc0f2157be2d9dd9394933adf6013c19f4623c0d542cfc4f1b; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16686631989/zip). |
+| Windows bundle | 9,172,571-byte GitHub artifact archive; SHA-256 420e71bbc1bce85d6c9fb673928c89dc2e6d9798668e68942acc93aa7696a05e; MSI SHA-256 `b583ea83b8fadf5f4252add689e4d368663db1b572927c733346481b29c40e8b`; NSIS SHA-256 `43b47e4921d8cd8d0c104e09f402dae197459ee2a19aebb8c40b1cc88c36bd10`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16686333605/zip). |
+| macOS bundle | 19,655,843-byte GitHub artifact archive; SHA-256 d192b44e2e058fc366d374db9fb1cb0a7630e1f082910d38fb4e5753199688d4; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16686129708/zip). |
+| Artifact expiry | March 13, 2027. Archive digests identify GitHub ZIP artifacts; each archive includes SHA256SUMS.txt for its individual installers. |
+| Signing identity and verification evidence | Not configured. Windows installers and Linux packages are unsigned; do not publish these as final public installers. |
+| Clean-machine install, manual upgrade, data preservation, and uninstall | Not run on clean-machine snapshots. CI runner install/launch/uninstall checks passed, but do not verify upgrade over an earlier release or project/settings preservation. |
+
+The candidate remains open and unmerged. PR #45 and PR #58 are drafts; this
+artifact set is release evidence, not a public release.
+
+### Previous runtime-validated candidate — superseded
 
 | Field | Value |
 | --- | --- |
@@ -21,7 +38,7 @@ against the final artifact hashes.
 | Signing identity and verification evidence | Not configured; no organization signing secrets are present. This candidate is unsigned and must not be distributed as a final public release. |
 | Clean-machine OS, architecture, snapshot ID; tester and date | Not run. CI runner smoke checks do not qualify clean-machine installation, manual upgrade, or project/settings preservation. |
 
-The workflow artifacts for this runtime candidate are temporary CI evidence, not public release files. They
+The workflow artifacts for this previous runtime candidate are temporary CI evidence, not public release files. They
 expire March 13, 2027. The desktop workflow's 90-minute job limit and verbose
 build output prevent indefinite no-output builds; this run completed within
 the limit.
@@ -39,9 +56,9 @@ the limit.
 
 ## CI artifact evidence
 
-This runtime candidate's workflow and artifact digests are recorded above. The
-older candidate records below are retained as historical evidence; their
-hashes do not describe the current `07dcb36` artifacts.
+The integrated candidate's workflow and artifact digests are recorded above.
+The older candidate records below are retained as historical evidence; their
+hashes do not describe the current `9c8ca3d` artifacts.
 
 ## Combined release-candidate verification
 
