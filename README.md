@@ -14,6 +14,12 @@ MechaSim is a cross-platform engineering workspace for hydraulic, pneumatic, ele
 
 The PCB capture shows geometry and imported copper connectivity only. Without a linked schematic/netlist, it does not establish schematic-to-board correctness or fabrication readiness.
 
+## Circuit-building demo
+
+[![Watch the MechaSim MCP circuit-building demo](docs/release/screenshots/mcp-built-circuit.png)](docs/ai-assisted-circuit-demo.mp4)
+
+The clip records real MechaSim MCP calls that create and run a 24 V lamp circuit. The call sequence is scripted; the video does not depict a live ChatGPT session.
+
 ## Features
 
 - **Modular Multi-Domain Physics Engine**
