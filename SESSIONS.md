@@ -135,3 +135,10 @@
 - **Regression coverage**: Added cases for a trace that leaves a pad disconnected and for a front-to-back connection through a via and plated pads. Existing same-net intersections are exercised by the geometric DRC suite.
 - **Validation**: 659 Vitest tests, TypeScript, production build, ngspice 45.2 (4 fixtures), and all 24 Chromium end-to-end tests pass. Production build retains the existing large-main-chunk warning.
 - **Limitations**: This is a geometry model, not KiCad's full design-rule engine. Imported/rotated pad shapes and complex zone connectivity need external CAM/EDA validation; a passing internal connectivity check alone does not establish fabrication readiness.
+
+## Session 13 — KiCad Pad Identifier Interoperability
+- **Finding**: KiCad export used MechaSim port labels (for example, `positive` or `GND`) as pad numbers. KiCad expects the physical pad identifier there, with the symbol's function represented separately.
+- **Fix**: Export unique positive numeric pad identifiers from `pinNumber`, preserve the semantic source port as KiCad `pinfunction`, and reject invalid or duplicate pad numbers rather than emitting ambiguous board data.
+- **Regression / external validation**: Added tests for numeric pads, preserved pin functions, and duplicate-number rejection. KiCad CLI 10.0.8 parsed a generated MechaSim board and completed DRC; the only finding was the existing missing `MechaSim` footprint-library configuration warning.
+- **Local checks**: ECAD interop tests (10), TypeScript, and production build pass.
+- **Limitations**: `pinNumber` is still generated from the generic footprint template, not from a user-verified manufacturer/symbol pin map. This improves file semantics but does not establish package correctness; generated-board fabrication readiness remains blocked by the missing verified footprint/pin-map library.
