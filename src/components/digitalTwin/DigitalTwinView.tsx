@@ -103,6 +103,7 @@ import {
   updateConnectionTubeFromWorldAnchors,
   updateRigLcdReadout,
   updateRigMultiLineDisplay,
+  updateRigOledCameraFrame,
   worldXZToSchematicXY,
 } from './componentBuilders';
 import {
@@ -114,6 +115,7 @@ import {
   detectDigitalTwinCollisions,
 } from './collisionDetection';
 import { AssetBrowserModal } from './3dAssetBrowserModal';
+import { cameraStreamBus } from '../../engine/cameraStreamBus';
 
 export interface DigitalTwinViewProps {
   components: CircuitComponent[];
@@ -2212,14 +2214,24 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
             });
           } else if (rig.compType === 'oled_ssd1306') {
             const powered = isRunning && Boolean(st?.energized);
-            const lines = st?.displayLines ?? [
-              String(comp.properties.title ?? 'OLED 128x64'),
-              String(comp.properties.message ?? 'I2C: 0x3C Ready'),
-            ];
-            updateRigMultiLineDisplay(rig, lines, {
-              powered,
-              mode: 'oled',
-            });
+            if (Boolean(comp.properties.camera_view)) {
+              const cameraState = cameraStreamBus.getState();
+              updateRigOledCameraFrame(
+                rig,
+                cameraState.status === 'live' ? cameraStreamBus.getOledFrameCanvas() : null,
+                cameraState.frameSeq,
+                powered
+              );
+            } else {
+              const lines = st?.displayLines ?? [
+                String(comp.properties.title ?? 'OLED 128x64'),
+                String(comp.properties.message ?? 'I2C: 0x3C Ready'),
+              ];
+              updateRigMultiLineDisplay(rig, lines, {
+                powered,
+                mode: 'oled',
+              });
+            }
           }
         }
 

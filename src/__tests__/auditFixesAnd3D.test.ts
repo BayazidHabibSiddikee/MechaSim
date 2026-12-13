@@ -1,13 +1,14 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ComponentRig3D,
   ConnectionTube3D,
   buildConnectionTube3D,
   computeCylinderGeometryParams,
   resolveWorldPortAnchor,
+  updateRigOledCameraFrame,
 } from '../components/digitalTwin/componentBuilders';
 import { detectDigitalTwinCollisions } from '../components/digitalTwin/collisionDetection';
 import {
@@ -586,5 +587,40 @@ describe('Audit Fixes & Phase 3/4 — Timing Robustness, CSV Export & Procedural
       soundFX.updateWorkingAudio(null, [], false);
       soundFX.stopWorkingAudio();
     }).not.toThrow();
+  });
+});
+
+describe('ESP32-CAM OLED digital-twin view', () => {
+  it('draws the latest monochrome camera frame on a powered 3D OLED', () => {
+    const drawImage = vi.fn();
+    const fillRect = vi.fn();
+    const ctx = { drawImage, fillRect } as unknown as CanvasRenderingContext2D;
+    const displayCanvas = { width: 256, height: 96, getContext: () => ctx } as unknown as HTMLCanvasElement;
+    const frameCanvas = { width: 96, height: 48 } as HTMLCanvasElement;
+    const rig = {
+      lcdCanvas: displayCanvas,
+      lcdTexture: new THREE.CanvasTexture(null as any),
+      lcdTextKey: '',
+    } as ComponentRig3D;
+    const initialTextureVersion = rig.lcdTexture?.version ?? 0;
+
+    updateRigOledCameraFrame(rig, frameCanvas, 7, true);
+
+    expect(drawImage).toHaveBeenCalledWith(frameCanvas, 32, 0, 192, 96);
+    expect(rig.lcdTexture?.version).toBe(initialTextureVersion + 1);
+  });
+
+  it('shows a waiting message when no camera frame is available', () => {
+    const fillText = vi.fn();
+    const ctx = { fillRect: vi.fn(), strokeRect: vi.fn(), fillText } as unknown as CanvasRenderingContext2D;
+    const rig = {
+      lcdCanvas: { width: 256, height: 96, getContext: () => ctx } as unknown as HTMLCanvasElement,
+      lcdTexture: new THREE.CanvasTexture(null as any),
+      lcdTextKey: '',
+    } as ComponentRig3D;
+
+    updateRigOledCameraFrame(rig, null, 0, true);
+
+    expect(fillText).toHaveBeenCalledWith('CAMERA WAIT', 128, 55);
   });
 });
