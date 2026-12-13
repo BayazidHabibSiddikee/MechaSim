@@ -494,7 +494,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       `Mode: ${entryMode === 'create' ? 'Created from Active Schematic' : 'Inspected External KiCad PCB'}`,
       `Board Dimensions: ${activeLayout.config.widthMm.toFixed(1)} mm × ${activeLayout.config.heightMm.toFixed(1)} mm`,
       `Footprints: ${activeLayout.footprints.length} | Nets: ${activeLayout.nets.length} | Tracks: ${activeLayout.traces.length} | Vias: ${activeLayout.vias.length}`,
-      `Routed Completion: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} nets)`,
+      entryMode === 'inspect'
+        ? `PCB Copper Connectivity: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} PCB nets connected)`
+        : `Routed Completion: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} schematic nets)`,
       ``,
       `## Verification Scope`,
       connectivityCheck.verifiedAgainstSchematic
@@ -861,10 +863,13 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               {activeLayout.vias.length} Vias
               {' · '}
               {activeLayout.drc.passed ? (
-                <span className="text-emerald-400 font-semibold">DRC PASS</span>
+                <span data-testid="pcb-top-drc-status" className="text-emerald-400 font-semibold">
+                  {entryMode === 'inspect' ? 'GEOMETRIC DRC PASS' : 'DRC PASS'}
+                </span>
               ) : (
-                <span className="text-rose-400 font-semibold">
-                  {activeLayout.drc.errorCount} DRC Errors
+                <span data-testid="pcb-top-drc-status" className="text-rose-400 font-semibold">
+                  {activeLayout.drc.errorCount}{' '}
+                  {entryMode === 'inspect' ? 'GEOMETRIC DRC ERRORS' : 'DRC ERRORS'}
                 </span>
               )}
             </div>
@@ -1490,8 +1495,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 )}
                 <span>Findings ({allViolations.length})</span>
               </span>
-              <span className="font-mono text-[10px] text-[var(--fs-text-3)]">
-                {activeLayout.drc.routedCompletionPct}% routed
+              <span
+                data-testid="pcb-route-completion-label"
+                className="font-mono text-[10px] text-[var(--fs-text-3)]"
+              >
+                {activeLayout.drc.routedCompletionPct}% {entryMode === 'inspect' ? 'PCB nets connected' : 'routed'}
               </span>
             </div>
 

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
@@ -21,6 +22,32 @@ test('opens the PCB workspace and inspects a sample board', async ({ page }) => 
   await expect(page.getByTestId('pcb-board-svg')).toBeVisible();
   await expect(page.getByTestId('pcb-export-validation-report-btn')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('labels imported-board copper connectivity separately from schematic routing', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-inspect-btn').click();
+  await page.getByTestId('pcb-load-sample-esp32-btn').click();
+
+  const completion = page.getByTestId('pcb-route-completion-label');
+  await expect(completion).toContainText(/% PCB nets connected/);
+  await expect(completion).not.toContainText(/routed/i);
+  await expect(page.getByTestId('pcb-top-drc-status')).toContainText('GEOMETRIC DRC PASS');
+  await expect(page.getByTestId('pcb-geometric-only-warning')).toContainText(
+    /full electrical connectivity cannot be verified/i
+  );
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('pcb-export-validation-report-btn').click();
+  const report = await downloadPromise;
+  const reportPath = await report.path();
+  if (!reportPath) throw new Error('PCB validation report download is unavailable');
+  const markdown = await readFile(reportPath, 'utf8');
+  expect(markdown).toContain('PCB Copper Connectivity:');
+  expect(markdown).toContain('PCB nets connected');
+  expect(markdown).toContain('full electrical connectivity cannot be verified');
+  expect(markdown).not.toContain('Routed Completion:');
 });
 
 test('keeps the PCB design canvas visible at compact and minimum desktop sizes', async ({ page }) => {
