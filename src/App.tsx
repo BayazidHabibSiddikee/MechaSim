@@ -116,6 +116,7 @@ import {
   useHistoryManager,
 } from './hooks/useHistoryManager';
 import { useSimulationLifecycle } from './hooks/useSimulationLifecycle';
+import { cameraStreamBus } from './engine/cameraStreamBus';
 import { useCircuitValidation } from './hooks/useCircuitValidation';
 import { useViewport } from './hooks/useViewport';
 import { useProjectFilesystem } from './hooks/useProjectFilesystem';
@@ -446,6 +447,7 @@ Ohm's Law:
   const validationPopoverRef = useRef<HTMLDivElement | null>(null);
   const resizeDragRef = useRef<{ side: 'left' | 'right'; startX: number; startWidth: number } | null>(null);
   const plcMemoryRef = useRef<PLCMemory | null>(null);
+  const cameraStartedBySimulationRef = useRef(false);
   const simStepIfActiveRef = useRef<
     (nextComps: CircuitComponent[], nextConns: CircuitConnection[]) => void
   >(() => {});
@@ -826,6 +828,29 @@ Ohm's Law:
 
   const isTopBarRunning = viewMode === 'plc' ? plc.plcRunning : sim.simRunning;
 
+  useEffect(() => {
+    if (sim.simRunning || !cameraStartedBySimulationRef.current) return;
+    if (cameraStreamBus.getState().status === 'live') cameraStreamBus.stopCamera();
+    cameraStartedBySimulationRef.current = false;
+  }, [sim.simRunning]);
+
+  useEffect(() => () => {
+    if (cameraStartedBySimulationRef.current && cameraStreamBus.getState().status === 'live') {
+      cameraStreamBus.stopCamera();
+    }
+  }, []);
+
+  const ensureCameraPreviewForRun = useCallback(() => {
+    const hasConnectedCameraPreview =
+      components.some((component) => component.type === 'esp32_cam') &&
+      components.some((component) => component.type === 'oled_ssd1306' && Boolean(component.properties.camera_view));
+    if (!hasConnectedCameraPreview || cameraStreamBus.getState().status === 'live') return;
+
+    cameraStartedBySimulationRef.current = true;
+    // getUserMedia must be requested from the Run button's user gesture.
+    void cameraStreamBus.startCamera();
+  }, [components]);
+
   const handleTopBarToggleRun = useCallback(() => {
     if (viewMode === 'plc') {
       if (plc.plcRunning) {
@@ -833,12 +858,16 @@ Ohm's Law:
         if (sim.simRunning) sim.toggleSim();
       } else {
         plc.startPlc();
-        if (!sim.simRunning) sim.toggleSim();
+        if (!sim.simRunning) {
+          ensureCameraPreviewForRun();
+          sim.toggleSim();
+        }
       }
     } else {
+      if (!sim.simRunning) ensureCameraPreviewForRun();
       sim.toggleSim();
     }
-  }, [viewMode, sim, plc]);
+  }, [viewMode, sim, plc, ensureCameraPreviewForRun]);
 
   const handleTopBarReset = useCallback(() => {
     sim.resetSim();

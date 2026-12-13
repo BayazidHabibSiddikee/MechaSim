@@ -19,6 +19,8 @@ upgrades and uninstall.
 - `src-tauri/capabilities/default.json` is scoped to the `main` window and
   declares `core:default`. No filesystem, shell, updater, or serial plugin
   permissions are declared.
+- The native permission callback allows camera capture only in the `main`
+  workbench window. Other permission types retain their platform defaults.
 - The application identifier is
   `io.github.bayazidhabibsiddikee.mechasim`.
 - CSP is explicitly configured. It denies objects and non-self scripts,
@@ -60,6 +62,18 @@ browser.
 **Action:** test each approved link in packaged Windows and Linux builds. If a
 native opener is needed, add it with exact HTTPS host/URL capabilities and keep
 scheme/host validation at the UI boundary. Do not add generic shell execution.
+
+### Low — native camera capture needs package-level qualification
+
+The Tauri runtime now grants camera capture only to the `main` workbench window,
+because the ESP32-CAM sample and Hardware Lab use the PC webcam. The app requests
+capture from an explicit Run or Start PC Camera action. Browser automation
+confirms the UI flow, but the Windows WebView2 and Linux WebKitGTK permission
+paths have not yet been exercised in signed, installed packages.
+
+**Action:** verify the camera prompt/permission state, live OLED preview, and
+camera shutdown in packaged Windows and Linux builds. Keep microphone and all
+other webview permissions on the platform default.
 
 ### Low — browser storage is recoverable state, not protected storage
 
