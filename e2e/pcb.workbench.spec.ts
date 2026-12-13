@@ -228,6 +228,29 @@ test('duplicates and removes parts through the source schematic with undo suppor
   await expect(footprints).toHaveCount(initialCount);
 });
 
+test('adds a mapped electronic symbol through the source schematic and PCB', async ({ page }) => {
+  await openElectronicBoardEditor(page);
+  const footprints = page.locator('[data-testid^="pcb-footprint-"]');
+  const initialFootprintCount = await footprints.count();
+  const sourceSummary = page.locator('aside').getByText(/Source: .* \(\d+ parts\)/);
+  const before = await sourceSummary.textContent();
+  const beforeCount = Number(before?.match(/\((\d+) parts\)/)?.[1]);
+  expect(Number.isFinite(beforeCount)).toBe(true);
+
+  await page.getByTestId('pcb-add-component-type').selectOption('resistor');
+  await page.getByTestId('pcb-add-component-btn').click();
+
+  await expect(footprints).toHaveCount(initialFootprintCount + 1);
+  await expect(sourceSummary).toContainText(`(${beforeCount + 1} parts)`);
+  await expect(page.getByTestId('pcb-selected-estimated-footprint')).toContainText('Estimated package');
+  await expect(page.getByRole('button', { name: 'Download Active Gerber' })).toBeDisabled();
+
+  const addedComponentId = await footprints.last().getAttribute('data-testid');
+  expect(addedComponentId).toMatch(/^pcb-footprint-/);
+  await page.getByRole('group', { name: 'Workspace Views' }).getByRole('button', { name: '2D' }).click();
+  await expect(page.getByTestId(`canvas-component-${addedComponentId?.replace('pcb-footprint-', '')}`)).toBeVisible();
+});
+
 test('sets an exact footprint coordinate and restores it on reopen', async ({ page }) => {
   await openElectronicBoardEditor(page);
   const x = page.getByRole('spinbutton', { name: 'Footprint X position (mm)' });

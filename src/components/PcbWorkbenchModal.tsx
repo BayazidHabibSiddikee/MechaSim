@@ -46,6 +46,7 @@ import { extractUnifiedEcadGraph } from '../core/ecad/ecadNetlist';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
 import { createPcbDocument, PcbDocument, restorePcbEditorOverrides } from '../core/ecad/pcbDocument';
 import { getEstimatedFootprintGerberBlockReason } from '../core/ecad/fabricationExportPolicy';
+import { SYMBOL_MAP } from '../symbols/catalog';
 
 export type PcbEntryMode = 'create' | 'inspect';
 export type PcbViewportSubMode = 'artwork' | 'inspector' | 'gerber' | 'report';
@@ -65,6 +66,7 @@ export interface PcbWorkbenchModalProps {
   onRedo?: () => boolean;
   onDeleteComponents?: (componentIds: string[]) => void;
   onDuplicateComponents?: (componentIds: string[]) => { compIds: string[]; connIds: string[] };
+  onAddComponent?: (symbolType: string) => string | null;
   onClose: () => void;
   onStatus?: (msg: string) => void;
 }
@@ -103,6 +105,11 @@ const INSPECT_STEPS = [
   '4. Run Validation',
   '5. Board Markers',
   '6. Export Report',
+] as const;
+
+const PCB_ADDABLE_SYMBOL_IDS = [
+  'resistor', 'capacitor', 'diode', 'led_indicator', 'npn_transistor',
+  'nmos_fet', 'opamp_741', 'ne555_timer', 'dc_supply', 'ground',
 ] as const;
 
 const SAMPLE_KICAD_PCB_S_EXPR = `(kicad_pcb
@@ -210,6 +217,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   onRedo,
   onDeleteComponents,
   onDuplicateComponents,
+  onAddComponent,
   onClose,
   onStatus,
 }) => {
@@ -263,6 +271,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [pcbSubMode, setPcbSubMode] = useState<PcbViewportSubMode>('artwork');
   const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
   const [selectedFootprintIds, setSelectedFootprintIds] = useState<string[]>([]);
+  const [addComponentType, setAddComponentType] = useState<string>(PCB_ADDABLE_SYMBOL_IDS[0]);
   const pcbDragRef = useRef<{
     compIds: string[];
     pointerId: number;
@@ -872,6 +881,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     onStatus?.(`Removed ${itemLabel} and ${connectedWireCount} connected ${wireLabel} from the source design.`);
   };
 
+  const addComponentToSource = () => {
+    if (entryMode !== 'create' || !onAddComponent) return;
+    const componentId = onAddComponent(addComponentType);
+    if (!componentId) return;
+    setSelectedFootprintIds([]);
+    setSelectedFootprintId(componentId);
+    onStatus?.(`${SYMBOL_MAP[addComponentType]?.name ?? 'Part'} added to the source schematic and PCB.`);
+  };
+
   const setSelectedFootprintCoordinate = (axis: 'xMm' | 'yMm', raw: string) => {
     if (!selectedFp || entryMode !== 'create') return;
     const requested = Number(raw);
@@ -1180,6 +1198,33 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       Filtered {activeLayout.filteredFluidCount} fluid parts at tag boundary
                     </div>
                   )}
+                <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2 space-y-1.5">
+                  <label className="block space-y-1">
+                    <span className="font-medium text-[var(--fs-text-2)]">Add an electronic part</span>
+                    <select
+                      data-testid="pcb-add-component-type"
+                      value={addComponentType}
+                      onChange={(event) => setAddComponentType(event.target.value)}
+                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1"
+                    >
+                      {PCB_ADDABLE_SYMBOL_IDS.map((symbolId) => (
+                        <option key={symbolId} value={symbolId}>{SYMBOL_MAP[symbolId]?.name ?? symbolId}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="pcb-add-component-btn"
+                    disabled={!onAddComponent}
+                    onClick={addComponentToSource}
+                    className="w-full rounded border border-emerald-700 bg-emerald-950/50 px-2 py-1.5 text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-40"
+                  >
+                    Add to schematic and PCB
+                  </button>
+                  <p className="text-[10px] leading-snug text-[var(--fs-warn-text)]">
+                    This adds a source schematic symbol. The generated package is an estimate; confirm its exact part and pad map in KiCad. Gerber export remains blocked for estimated packages.
+                  </p>
+                </div>
               </div>
 
               <div className="space-y-2 border-b border-[var(--fs-border)] pb-3">
