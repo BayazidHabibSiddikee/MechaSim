@@ -52,13 +52,13 @@ async function main() {
     await page.getByRole('combobox', { name: 'Simulation mode' }).selectOption('electrical');
     await page.getByRole('button', { name: 'File', exact: true }).click();
     await page.getByRole('button', { name: 'New Circuit (.ct)' }).click();
-    await page.getByTestId('circuit-canvas').waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid^="canvas-port-"]').length === 0);
     await page.evaluate(() => {
       const panel = document.createElement('div');
       panel.id = 'mcp-demo-overlay';
       panel.setAttribute('aria-label', 'Demo overlay showing real MCP tool calls');
-      panel.style.cssText = 'position:fixed;z-index:2147483647;right:24px;top:65px;width:390px;padding:22px;border:1px solid #55c4dd;border-radius:12px;background:rgba(9,18,34,.96);color:#eaf8ff;font:19px/1.4 system-ui;box-shadow:0 18px 60px #0009;pointer-events:none';
-      panel.innerHTML = '<div style="color:#6ee7ff;font-size:14px;letter-spacing:.1em">DEMO OVERLAY · ACTUAL MCP CALLS</div><div id="mcp-demo-step" style="margin-top:14px;font-weight:700">AI-assisted circuit creation</div><div id="mcp-demo-detail" style="margin-top:10px;color:#b8cad9;font-size:16px">MechaSim workbench</div>';
+      panel.style.cssText = 'position:fixed;z-index:2147483647;right:24px;top:65px;width:430px;padding:20px;border:1px solid #55c4dd;border-radius:12px;background:rgba(9,18,34,.96);color:#eaf8ff;font:18px/1.4 system-ui;box-shadow:0 18px 60px #0009;pointer-events:none';
+      panel.innerHTML = '<div style="color:#6ee7ff;font-size:13px;letter-spacing:.1em">DEMO OVERLAY · MCP TOOL CALLS</div><div id="mcp-demo-step" style="margin-top:12px;font-weight:700">MechaSim circuit drafting</div><div id="mcp-demo-detail" style="margin-top:8px;color:#b8cad9;font-size:15px">Prepared MCP workflow</div><ol id="mcp-demo-progress" style="margin:12px 0 0;padding-left:22px;color:#d8e7f2;font-size:14px;line-height:1.55"></ol>';
       document.body.append(panel);
     });
     const trimSeconds = Math.max(0, (Date.now() - recordingStartedAt) / 1000 - 0.5);
@@ -71,16 +71,27 @@ async function main() {
       }, { step, detail });
       await page.waitForTimeout(holdMs);
     };
+    const completedSteps: string[] = [];
     const call = async (name: string, args: Record<string, unknown>, detail: string) => {
       const result = await client.callTool({ name, arguments: args });
       if (result.isError) throw new Error(`${name} failed: ${JSON.stringify(result.content)}`);
       await caption(name, detail);
+      completedSteps.push(detail);
+      await page.evaluate((steps) => {
+        const list = document.getElementById('mcp-demo-progress');
+        if (!list) return;
+        list.replaceChildren(...steps.map((step) => {
+          const item = document.createElement('li');
+          item.textContent = step;
+          return item;
+        }));
+      }, completedSteps);
       return result;
     };
 
-    await caption('MechaSim · Simulation to Creation', 'AI-assisted circuit drafting with MCP', 1200);
+    await caption('MechaSim · Simulation to Creation', 'MCP circuit drafting · prepared demo workflow', 900);
     await client.connect(transport);
-    await caption('MCP connected', 'Building a 24 V lamp circuit', 900);
+    await caption('MCP connected', 'Building a 24 V lamp circuit', 600);
     await call('start_circuit', { name: 'AI Lamp Demo', mode: 'electrical' }, 'New electrical schematic');
     await call('add_component', { type: 'dc_supply', id: 'source', x: 80, y: 160, properties: { voltage: 24 } }, '24 V DC supply');
     await call('add_component', { type: 'lamp', id: 'lamp', x: 280, y: 160 }, 'Lamp');
@@ -97,11 +108,23 @@ async function main() {
     });
     await page.getByTestId('canvas-port-source-+').waitFor();
     await page.getByTestId('canvas-port-lamp-A').waitFor();
+    await page.getByTestId('canvas-port-ground-G').waitFor();
+    const wireCount = await page.locator('[data-testid^="wire-path-"]').count();
+    if (wireCount !== 3) throw new Error(`Expected 3 MCP-generated wires, found ${wireCount}`);
+    const tabs = page.getByRole('tablist', { name: 'Open circuits' }).getByRole('tab');
+    if (await tabs.count() > 1) {
+      for (let index = await tabs.count() - 1; index >= 0; index--) {
+        const tab = tabs.nth(index);
+        if (!(await tab.innerText()).toLowerCase().includes('ai-lamp-demo')) {
+          await tab.getByRole('button', { name: 'Close circuit tab' }).click();
+        }
+      }
+    }
     await caption('Imported into MechaSim', '3 components · 3 wires · editable schematic', 1500);
+    await page.evaluate(() => document.getElementById('mcp-demo-overlay')?.remove());
     await page.getByRole('button', { name: /^Run$/ }).click();
     await page.waitForTimeout(3500);
-    await caption('Simulation complete', '24 V supply · 0.50 A · 12 W lamp load', 2200);
-    await page.evaluate(() => document.getElementById('mcp-demo-overlay')?.remove());
+    await page.screenshot({ path: resolve('docs/release/screenshots/mcp-built-circuit.png') });
     const video = page.video();
     await context.close();
     if (!video) throw new Error('Playwright video recording was not created');
@@ -109,6 +132,36 @@ async function main() {
     await video.saveAs(webm);
     // Playwright records setup; trim to shortly before the first branded overlay.
     await run('ffmpeg', ['-y', '-ss', trimSeconds.toFixed(2), '-i', webm, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'medium', '-movflags', '+faststart', output]);
+    const screenshots = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    const capturePage = await screenshots.newPage();
+    await capturePage.goto(url);
+    await capturePage.getByTestId('circuit-canvas').waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/workbench-start.png') });
+    await capturePage.setViewportSize({ width: 1024, height: 680 });
+    await capturePage.waitForTimeout(500);
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/minimum-window.png') });
+    await capturePage.setViewportSize({ width: 1600, height: 900 });
+    await capturePage.waitForTimeout(250);
+    await capturePage.getByTestId('header-open-power-fft-btn').click();
+    await capturePage.getByTestId('power-electronics-modal').waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/fft-analysis.png') });
+    await capturePage.getByTestId('power-modal-close-btn').click();
+    await capturePage.getByTestId('header-open-pcb-btn').click();
+    await capturePage.getByTestId('pcb-workbench-modal').waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/pcb-source-warning.png') });
+    await capturePage.getByTestId('pcb-mode-inspect-btn').click();
+    await capturePage.getByTestId('pcb-load-sample-esp32-btn').click();
+    await capturePage.getByTestId('pcb-board-svg').waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/pcb-workbench.png') });
+    await capturePage.goto(url);
+    await capturePage.getByRole('button', { name: 'Examples' }).click();
+    await capturePage.getByText('Electro-Hydraulic Solenoid Control', { exact: true }).click();
+    await capturePage.getByTestId('header-open-pcb-btn').click();
+    await capturePage.getByTestId('pcb-mode-create-btn').click();
+    await capturePage.locator('[data-testid^="pcb-footprint-"]').first().click();
+    await capturePage.getByRole('spinbutton', { name: 'Footprint X position (mm)' }).waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/pcb-editor-controls.png') });
+    await screenshots.close();
     console.log(output);
   } finally {
     await client.close();

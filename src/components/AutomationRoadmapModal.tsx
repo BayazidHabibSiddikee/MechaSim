@@ -64,7 +64,7 @@ const AUTOMATION_TIERS: AutomationTier[] = [
     Icon: Workflow,
     items: [
       { name: '4-Channel Real-Time Oscilloscope (Simulation Scope)', spec: '400 Hz capture · Trigger · RMS/Vpp/Freq', status: 'integrated' },
-      { name: 'FluidSIM Displacement-Step & Telemetry CSV Historian', spec: 'Multi-track stroke & pressure recording', status: 'integrated' },
+      { name: 'MechaSim Displacement-Step & Telemetry CSV Historian', spec: 'Multi-track stroke & pressure recording', status: 'integrated' },
       { name: 'Modbus TCP / OPC-UA / MQTT Industrial Bus Bridge', spec: 'Live tag publish/subscribe to external PLC/HMI', status: 'queued' },
       { name: 'Alarm & Event Historian with ISO Timestamp Audit Log', spec: 'ISA-18.2 priority latching & ack flow', status: 'queued' },
     ],

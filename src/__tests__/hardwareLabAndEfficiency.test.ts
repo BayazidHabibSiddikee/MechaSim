@@ -1157,9 +1157,8 @@ describe('External Firmware Parser & Web Serial Hardware Flasher', () => {
         onToggleActuation: () => {},
       })
     );
-    expect(dtHtml).toContain('data-testid="toggle-3d-breadboard-btn"');
-    expect(dtHtml).toContain('data-testid="toggle-3d-materials-btn"');
-    expect(dtHtml).toContain('3D Materials');
+    expect(dtHtml).toContain('Show 3D Controls');
+    expect(dtHtml).not.toContain('data-testid="toggle-3d-breadboard-btn"');
   });
 });
 

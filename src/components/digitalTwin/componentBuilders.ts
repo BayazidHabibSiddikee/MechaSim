@@ -1610,7 +1610,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     });
     const songleTopMat = new THREE.MeshStandardMaterial({
       color: 0x0284c7,
-      map: songleTex ?? undefined,
+      ...(songleTex ? { map: songleTex } : {}),
       roughness: 0.32,
       metalness: 0.08,
     });
@@ -2002,7 +2002,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
                     : 0x008184;
     const pcbMat = new THREE.MeshStandardMaterial({
       color: pcbHex,
-      map: pcbTex ?? undefined,
+      ...(pcbTex ? { map: pcbTex } : {}),
       roughness: isNucleoBoard ? 0.34 : 0.42,
       metalness: 0.14,
     });
@@ -2080,7 +2080,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       });
       const shieldMat = new THREE.MeshStandardMaterial({
         color: 0xd1d5db,
-        map: rfTex ?? undefined,
+        ...(rfTex ? { map: rfTex } : {}),
         roughness: 0.26,
         metalness: 0.82,
       });
@@ -2174,7 +2174,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       });
       const shieldMat = new THREE.MeshStandardMaterial({
         color: 0xd1d5db,
-        map: rfTex ?? undefined,
+        ...(rfTex ? { map: rfTex } : {}),
         roughness: 0.26,
         metalness: 0.82,
       });
@@ -2242,7 +2242,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       });
       const lqfpMat = new THREE.MeshStandardMaterial({
         color: 0x0f172a,
-        map: armTex ?? undefined,
+        ...(armTex ? { map: armTex } : {}),
         roughness: 0.38,
         metalness: 0.12,
       });
@@ -2461,7 +2461,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
         });
         const dipMat = new THREE.MeshStandardMaterial({
           color: 0x18181b,
-          map: dipTex ?? undefined,
+          ...(dipTex ? { map: dipTex } : {}),
           roughness: 0.42,
           metalness: 0.1,
         });
@@ -2944,7 +2944,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
       rig,
       isOled
         ? [String(comp.properties.title ?? 'OLED 128x64'), String(comp.properties.message ?? 'I2C: 0x3C Ready')]
-        : [String(comp.properties.line1 ?? 'RoboSim'), String(comp.properties.line2 ?? 'Ready 5.0V')],
+        : [String(comp.properties.line1 ?? 'MechaSim'), String(comp.properties.line2 ?? 'Ready 5.0V')],
       {
         powered: comp.properties.auto_power !== false,
         mode: isOled ? 'oled' : 'lcd',
@@ -2992,7 +2992,7 @@ const mapDinModuleGeometry: ComponentGeometryMapper = ({ comp, mats, rig, ownedM
     });
     const ivoryMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
-      map: ssrTex ?? undefined,
+      ...(ssrTex ? { map: ssrTex } : {}),
       roughness: 0.34,
       metalness: 0.08,
     });

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# RoboSim — Apple macOS Double-Clickable Desktop Launcher (From Simulation to Creation)
+# MechaSim — Apple browser launcher (Simulation to Creation)
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
@@ -14,14 +14,14 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 if [ ! -d node_modules ]; then
-  echo "==> Installing RoboSim dependencies..."
+  echo "==> Installing MechaSim dependencies..."
   npm install
 fi
 
 if [ ! -d dist ]; then
-  echo "==> Building RoboSim production bundle..."
+  echo "==> Building MechaSim production bundle..."
   npm run build
 fi
 
-echo "==> Starting RoboSim on http://${HOST}:${PORT}"
+echo "==> Starting MechaSim on http://${HOST}:${PORT}"
 exec npx vite preview --host "$HOST" --port "$PORT"

@@ -3883,6 +3883,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {component.type === 'sticky_note' && (
           <div className="space-y-3 pt-2">
+            <p className="text-[10px] leading-relaxed text-[var(--fs-text-3)]">
+              Click the note once, then edit its title or content here. Double-click the note body to edit on the canvas; press Ctrl+Enter to finish.
+            </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Note Title</span>
               <input
@@ -3922,6 +3925,9 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
 
         {component.type === 'text_label' && (
           <div className="space-y-3 pt-2">
+            <p className="text-[10px] leading-relaxed text-[var(--fs-text-3)]">
+              Click the label once, then change its text here. Double-click the label to edit it directly on the canvas.
+            </p>
             <label className="block space-y-1">
               <span className="text-[11px] font-medium text-[var(--fs-text-2)]">Label Text</span>
               <input
@@ -4013,7 +4019,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
                   </div>
                   <div className="grid grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-300">
                     <div className="bg-black/30 px-2 py-1 rounded border border-white/10">
-                      SSID: {String(props.wifi_ssid ?? 'RoboSim_Lab_5G')}
+                      SSID: {String(props.wifi_ssid ?? 'MechaSim_Lab_5G')}
                     </div>
                     <div className="bg-black/30 px-2 py-1 rounded border border-white/10">
                       IP: {String(props.wifi_ip ?? '192.168.1.142')}
@@ -4495,7 +4501,7 @@ export const PropertiesPanel: React.FC<PropertiesPanelProps> = ({
               <input
                 type="text"
                 maxLength={16}
-                value={String(props.line1 ?? 'RoboSim')}
+                value={String(props.line1 ?? 'MechaSim')}
                 onChange={(e) => onUpdateProperty(component.id, 'line1', e.target.value)}
                 className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1 text-xs font-mono text-[var(--fs-text-1)] focus:outline-none focus:border-[var(--fs-accent)]"
               />
