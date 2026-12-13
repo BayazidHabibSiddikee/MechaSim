@@ -62,6 +62,9 @@ jobs:
       - name: Check Tauri crate
         run: cargo check --manifest-path src-tauri/Cargo.toml
 
+      - name: Test native permission policy
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
   package:
     name: Build desktop bundle (${{ matrix.os }})
     needs: rust-check
