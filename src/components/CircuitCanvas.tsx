@@ -3334,9 +3334,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                   if (
                     e.button !== 0 ||
                     (comp.type !== 'text_label' && comp.type !== 'sticky_note') ||
-                    annotationPointerMovedRef.current ||
-                    spiceProbeMode ||
-                    (activeTool !== 'select' && activeTool !== 'annotate')
+                    annotationPointerMovedRef.current
                   ) return;
                   setAnnotationDraft(String(comp.properties.text ?? ''));
                   setEditingAnnotationId(comp.id);
