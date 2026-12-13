@@ -52,6 +52,7 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
 }) => {
   const [viewTab, setViewTab] = useState<'itemized' | 'grouped'>('itemized');
   const [query, setQuery] = useState('');
+  const [printError, setPrintError] = useState<string | null>(null);
   const pointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -108,18 +109,12 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
   };
 
   const handleExportPdf = () => {
+    setPrintError(null);
     const generatedDate = new Date().toLocaleString();
     const safeTitle = escapeHtml(circuitName || 'Untitled Circuit');
-
-    const win = window.open('', '_blank');
-    if (!win) {
-      alert('Please allow popups to export the PDF report.');
-      return;
-    }
-    win.opener = null;
     const escape = (value: unknown): string => escapeHtml(String(value ?? ''));
 
-    win.document.write(`
+    const reportHtml = `
       <!DOCTYPE html>
       <html>
       <head>
@@ -286,15 +281,35 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
           <span>Page 1 of 1 — Confidential Bill of Materials Report</span>
         </div>
 
-        <script>
-          window.onload = function() {
-            window.print();
-          };
-        </script>
       </body>
       </html>
-    `);
-    win.document.close();
+    `;
+    const printFrame = document.createElement('iframe');
+    printFrame.title = `Print report for ${circuitName || 'Untitled Circuit'}`;
+    printFrame.dataset.testid = 'parts-list-print-frame';
+    printFrame.setAttribute('aria-hidden', 'true');
+    printFrame.setAttribute('sandbox', 'allow-same-origin allow-modals');
+    printFrame.tabIndex = -1;
+    printFrame.style.cssText = 'position:fixed;width:0;height:0;right:0;bottom:0;border:0;opacity:0;pointer-events:none';
+    const removePrintFrame = () => printFrame.remove();
+    printFrame.onload = () => {
+      const printWindow = printFrame.contentWindow;
+      if (!printWindow || typeof printWindow.print !== 'function') {
+        setPrintError('This environment cannot open the print dialog. Try exporting the CSV instead.');
+        removePrintFrame();
+        return;
+      }
+      printWindow.addEventListener('afterprint', removePrintFrame, { once: true });
+      printWindow.focus();
+      printWindow.print();
+      window.setTimeout(removePrintFrame, 60_000);
+    };
+    printFrame.onerror = () => {
+      setPrintError('The PDF report could not be prepared. Try exporting the CSV instead.');
+      removePrintFrame();
+    };
+    printFrame.srcdoc = reportHtml;
+    document.body.appendChild(printFrame);
   };
 
   return (
@@ -351,6 +366,12 @@ export const PartsListModal: React.FC<PartsListModalProps> = ({
             </button>
           </div>
         </div>
+
+        {printError && (
+          <div role="alert" className="border-b border-rose-700/60 bg-rose-950/40 px-5 py-2 text-xs text-rose-200">
+            {printError}
+          </div>
+        )}
 
         <div className="px-5 py-2.5 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-1 bg-[var(--fs-input)] border border-[var(--fs-border)] rounded p-0.5 text-xs">
