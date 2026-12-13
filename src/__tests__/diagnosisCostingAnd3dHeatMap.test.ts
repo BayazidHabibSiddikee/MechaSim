@@ -481,7 +481,8 @@ function createHeadlessMaterials(): TwinMaterialLibrary {
       })
     );
 
-    expect(html3dView).toContain('toggle-3d-heatmap-btn');
+    expect(html3dView).toContain('Show 3D Controls');
+    expect(html3dView).not.toContain('toggle-3d-heatmap-btn');
     expect(html3dView).toContain('heatmap-legend-3d');
     expect(html3dView).toContain('Heater R1');
   });

@@ -13,6 +13,7 @@ candidates, not signed public installers.
 - Linux `.deb` install and headless first-launch smoke test on the CI runner.
 - Linux AppImage extract-and-run first-launch smoke test on the CI runner.
 - Windows `.msi` install, first-launch, and uninstall smoke test on the CI runner.
+- Windows NSIS install, first-launch, and uninstall smoke test on the CI runner.
 - Branded product identity: `MechaSim - Simulation to Creation`.
 - Explicit restrictive CSP and a `core:default` capability policy.
 

@@ -27,11 +27,8 @@ import {
 } from '../plc/types';
 import {
   LintWarning,
-  addParallelBranch,
   createEmptyRung,
   findNodeInTree,
-  insertAfterNode,
-  insertBeforeNode,
   isOutputNodeKind,
   moveNodeInTree,
   moveNodeToAdjacentRung,
@@ -51,6 +48,8 @@ import { PlcReportModal } from './PlcReportModal';
 import { PlcTimingDiagramView } from './PlcTimingDiagramView';
 import { PlcWatchConsole } from './PlcWatchConsole';
 import type { PlcLibraryElementKind } from './PlcLibraryPanel';
+import { findFirstLeafNodeId, insertPlcElementIntoProgram } from '../plc/editorActions';
+export { findFirstLeafNodeId, insertPlcElementIntoProgram } from '../plc/editorActions';
 
 export type PlcSubTab = 'ladder' | 'io_mapping' | 'timing';
 
@@ -105,24 +104,6 @@ const WIRE_DATUM_TOP = 49;
 
 const wireColor = (active?: boolean) => (active ? '#16a34a' : 'var(--fs-border-strong)');
 
-export function findFirstLeafNodeId(node: LadderNode): string | null {
-  if (node.kind === 'SERIES') {
-    for (const child of node.children) {
-      const hit = findFirstLeafNodeId(child);
-      if (hit) return hit;
-    }
-    return null;
-  }
-  if (node.kind === 'PARALLEL') {
-    for (const branch of node.branches) {
-      const hit = findFirstLeafNodeId(branch);
-      if (hit) return hit;
-    }
-    return null;
-  }
-  return node.id;
-}
-
 export function findLastLeafNodeId(node: LadderNode): string | null {
   if (node.kind === 'SERIES') {
     for (let i = node.children.length - 1; i >= 0; i--) {
@@ -166,109 +147,6 @@ function findFirstNodeIdByAddress(node: LadderNode, targetAddr: string): string 
  * Pure helper used by both Left PLC Library clicks and drag-and-drop onto any rung.
  * Inserts a new IEC 61131-3 element into `program` cleanly and returns the updated program + new node ID.
  */
-export function insertPlcElementIntoProgram(
-  program: PLCProgram,
-  kind: PlcLibraryElementKind,
-  selectedNodeId: string | null,
-  options?: { targetRungId?: string; targetNodeId?: string; insertPos?: 'auto' | 'before' | 'after' }
-): { nextProgram: PLCProgram; insertedNodeId: string } {
-  const id = `${kind === 'OR_BRANCH' ? 'b' : 'n'}_${Math.random().toString(36).slice(2, 8)}`;
-
-  // Ensure at least one rung exists
-  let rungs = program.rungs;
-  if (rungs.length === 0) {
-    rungs = [createEmptyRung(0)];
-  }
-
-  // Locate target rung + anchor node
-  let targetRung = options?.targetRungId
-    ? rungs.find((r) => r.id === options.targetRungId) ?? null
-    : null;
-  let anchorNode: LadderNode | null = null;
-
-  const lookupId = options?.targetNodeId ?? selectedNodeId;
-  if (lookupId) {
-    for (const rung of rungs) {
-      const hit = findNodeInTree(rung.root, lookupId);
-      if (hit) {
-        if (!targetRung || rung.id === targetRung.id) {
-          targetRung = rung;
-          anchorNode = hit;
-          break;
-        }
-      }
-    }
-  }
-
-  if (!targetRung) {
-    targetRung = rungs[rungs.length - 1];
-  }
-
-  if (!anchorNode) {
-    // Pick last leaf on target rung (or first contact before outputs)
-    const fallbackId = findLastLeafNodeId(targetRung.root);
-    if (fallbackId) {
-      anchorNode = findNodeInTree(targetRung.root, fallbackId);
-    }
-  }
-
-  if (kind === 'OR_BRANCH') {
-    const branchTargetId =
-      anchorNode && !isOutputNodeKind(anchorNode.kind)
-        ? anchorNode.id
-        : findFirstLeafNodeId(targetRung.root) ?? targetRung.root.id;
-    const nextRungs = rungs.map((r) =>
-      r.id === targetRung!.id
-        ? {
-            ...r,
-            root: addParallelBranch(r.root, branchTargetId, {
-              id,
-              kind: 'NO',
-              address: 'M0.0',
-            }),
-          }
-        : r
-    );
-    return { nextProgram: { ...program, rungs: nextRungs }, insertedNodeId: id };
-  }
-
-  const newNode: LadderNode =
-    kind === 'TON' || kind === 'TOF'
-      ? { id, kind, address: kind === 'TON' ? 'T1' : 'T2', presetMs: 1500 }
-      : kind === 'CTU'
-        ? { id, kind: 'CTU', address: 'C1', preset: 3 }
-        : kind === 'CTU_RESET'
-          ? { id, kind: 'CTU_RESET', address: 'C1' }
-          : kind === 'COIL'
-            ? { id, kind: 'COIL', address: 'Q0.0' }
-            : kind === 'SET' || kind === 'RESET'
-              ? { id, kind, address: 'M0.0' }
-              : kind === 'NC'
-                ? { id, kind: 'NC', address: 'I0.1' }
-                : { id, kind, address: 'I0.0' };
-
-  const insertPos = options?.insertPos ?? 'auto';
-  const anchorId = anchorNode?.id ?? targetRung.root.id;
-  const useBefore =
-    insertPos === 'before' ||
-    (insertPos === 'auto' &&
-      Boolean(anchorNode && isOutputNodeKind(anchorNode.kind)) &&
-      !isOutputNodeKind(kind));
-
-  const nextRungs = rungs.map((r) =>
-    r.id === targetRung!.id
-      ? {
-          ...r,
-          root: useBefore
-            ? insertBeforeNode(r.root, anchorId, newNode)
-            : insertAfterNode(r.root, anchorId, newNode),
-        }
-      : r
-  );
-
-  return { nextProgram: { ...program, rungs: nextRungs }, insertedNodeId: id };
-}
-
 /**
  * Splits a top-level SERIES rung into left-hand input logic and right-aligned output coils,
  * preserving linear rendering whenever an out-of-order contact follows a coil.

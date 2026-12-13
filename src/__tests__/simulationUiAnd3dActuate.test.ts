@@ -389,7 +389,8 @@ describe('Simulation Running Explanation Suppression', () => {
       React.createElement(CircuitCanvas, { ...commonProps, simRunning: true })
     );
 
-    expect(stoppedCanvas).toContain('Click any directional valve or electrical switch to toggle it');
-    expect(runningCanvas).not.toContain('Click any directional valve or electrical switch to toggle it');
+    expect(stoppedCanvas).toContain('ACTUATE MODE');
+    expect(runningCanvas).toContain('ACTUATE MODE');
+    expect(stoppedCanvas).not.toContain('Click any directional valve or electrical switch to toggle it');
   });
 });

@@ -31,6 +31,7 @@ test.describe('MechaSim — 2D Schematic, Simulation & 3D Digital Twin E2E', () 
     // Switch to the full 3D Twin view and verify Collision Guard control works.
     await page.getByRole('button', { name: /^3D$/ }).click();
     await expect(page.locator('canvas').first()).toBeVisible();
+    await page.getByRole('button', { name: 'Show 3D Controls' }).click();
     const guardBtn = page.getByRole('button', { name: /Collision Guard/i });
     await expect(guardBtn).toBeVisible();
     await guardBtn.click();

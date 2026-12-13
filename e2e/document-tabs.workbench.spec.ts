@@ -7,6 +7,11 @@ test('open circuit tabs expose overflow controls and keep the active tab visible
   await expect(page.getByTestId('plc-document-tab-bar')).toBeVisible();
   await page.getByRole('button', { name: '2D', exact: true }).click();
 
+  const newCircuitTab = page.getByTitle('New MechaSim circuit tab');
+  for (let tabCount = 1; tabCount < 8; tabCount += 1) {
+    await newCircuitTab.click();
+  }
+
   const tabs = page.getByRole('tab');
   const viewport = page.getByTestId('circuit-tabs-viewport');
   await expect(tabs).toHaveCount(8);
