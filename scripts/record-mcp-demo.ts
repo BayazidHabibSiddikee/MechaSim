@@ -50,12 +50,15 @@ async function main() {
     await page.goto(url);
     await page.getByTestId('circuit-canvas').waitFor();
     await page.getByRole('combobox', { name: 'Simulation mode' }).selectOption('electrical');
+    await page.getByRole('button', { name: 'File', exact: true }).click();
+    await page.getByRole('button', { name: 'New Circuit (.ct)' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid^="canvas-port-"]').length === 0);
     await page.evaluate(() => {
       const panel = document.createElement('div');
       panel.id = 'mcp-demo-overlay';
       panel.setAttribute('aria-label', 'Demo overlay showing real MCP tool calls');
-      panel.style.cssText = 'position:fixed;z-index:2147483647;right:24px;top:65px;width:390px;padding:22px;border:1px solid #55c4dd;border-radius:12px;background:rgba(9,18,34,.96);color:#eaf8ff;font:19px/1.4 system-ui;box-shadow:0 18px 60px #0009;pointer-events:none';
-      panel.innerHTML = '<div style="color:#6ee7ff;font-size:14px;letter-spacing:.1em">DEMO OVERLAY · ACTUAL MCP CALLS</div><div id="mcp-demo-step" style="margin-top:14px;font-weight:700">AI-assisted circuit creation</div><div id="mcp-demo-detail" style="margin-top:10px;color:#b8cad9;font-size:16px">MechaSim workbench</div>';
+      panel.style.cssText = 'position:fixed;z-index:2147483647;right:24px;top:65px;width:430px;padding:20px;border:1px solid #55c4dd;border-radius:12px;background:rgba(9,18,34,.96);color:#eaf8ff;font:18px/1.4 system-ui;box-shadow:0 18px 60px #0009;pointer-events:none';
+      panel.innerHTML = '<div style="color:#6ee7ff;font-size:13px;letter-spacing:.1em">DEMO OVERLAY · MCP TOOL CALLS</div><div id="mcp-demo-step" style="margin-top:12px;font-weight:700">MechaSim circuit drafting</div><div id="mcp-demo-detail" style="margin-top:8px;color:#b8cad9;font-size:15px">Prepared MCP workflow</div><ol id="mcp-demo-progress" style="margin:12px 0 0;padding-left:22px;color:#d8e7f2;font-size:14px;line-height:1.55"></ol>';
       document.body.append(panel);
     });
     const trimSeconds = Math.max(0, (Date.now() - recordingStartedAt) / 1000 - 0.5);
@@ -68,16 +71,27 @@ async function main() {
       }, { step, detail });
       await page.waitForTimeout(holdMs);
     };
+    const completedSteps: string[] = [];
     const call = async (name: string, args: Record<string, unknown>, detail: string) => {
       const result = await client.callTool({ name, arguments: args });
       if (result.isError) throw new Error(`${name} failed: ${JSON.stringify(result.content)}`);
       await caption(name, detail);
+      completedSteps.push(detail);
+      await page.evaluate((steps) => {
+        const list = document.getElementById('mcp-demo-progress');
+        if (!list) return;
+        list.replaceChildren(...steps.map((step) => {
+          const item = document.createElement('li');
+          item.textContent = step;
+          return item;
+        }));
+      }, completedSteps);
       return result;
     };
 
-    await caption('MechaSim · Simulation to Creation', 'AI-assisted circuit drafting with MCP', 1200);
+    await caption('MechaSim · Simulation to Creation', 'MCP circuit drafting · prepared demo workflow', 900);
     await client.connect(transport);
-    await caption('MCP connected', 'Building a 24 V lamp circuit', 900);
+    await caption('MCP connected', 'Building a 24 V lamp circuit', 600);
     await call('start_circuit', { name: 'AI Lamp Demo', mode: 'electrical' }, 'New electrical schematic');
     await call('add_component', { type: 'dc_supply', id: 'source', x: 80, y: 160, properties: { voltage: 24 } }, '24 V DC supply');
     await call('add_component', { type: 'lamp', id: 'lamp', x: 280, y: 160 }, 'Lamp');
