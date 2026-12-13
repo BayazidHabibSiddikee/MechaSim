@@ -7,22 +7,19 @@ against the final artifact hashes.
 
 ## Candidate record
 
-### Current integrated unsigned candidate
+### Current release-candidate head — unsigned
 
 | Field | Value |
 | --- | --- |
-| Git commit and version | `9c8ca3dae0420b255f1617036d56676cbc3f2b37`, application `1.0.0`; PR #69 stacked on PR #58 and PR #45 |
-| Main CI | [Run 49133266827](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49133266827) — all four jobs passed: Node 22, Node 24, Chromium workbench tests, and ngspice reference validation. |
-| Desktop validation | [Run 49133266879](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49133266879) — all six jobs passed across Ubuntu, Windows, and macOS. Linux `.deb` install/launch/uninstall and AppImage launch passed; Windows MSI and NSIS install/launch/uninstall passed; macOS app and DMG validation passed. |
-| Linux bundle | 282,337,782-byte GitHub artifact archive; SHA-256 `f28b88674d5f312a3707e4200518355204437cdf637970ef16bf444a6b810422`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16684496867/zip). |
-| Windows bundle | 9,296,413-byte GitHub artifact archive; SHA-256 `24a19882aa790e9f252d2b321280b976783e4bee77c354354529b35c3a5ff7ce`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16684542355/zip). |
-| macOS bundle | 19,778,895-byte GitHub artifact archive; SHA-256 `2559fe0c96025f5e484694f2d0f43ac94ad94be8656a1886e6bb0e778dba6678`; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16684527349/zip). |
-| Artifact expiry | March 13, 2027. Archive digests above identify GitHub ZIP artifacts; the included `SHA256SUMS.txt` files identify individual installers. |
-| Signing identity and verification evidence | Not configured. The Windows installers are unsigned; Linux package/app signatures are not configured. Do not publish these as final installers. |
+| Git commit and version | ef865fd36568d6a440ec6babf321d8cbc8470d6a, application 1.0.0; PR #45 targets main and remains open, draft, and unmerged. |
+| Main CI | [Run 49136699516](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49136699516) — all four jobs passed: Node 22, Node 24, Chromium workbench tests, and independent ngspice reference validation. |
+| Desktop validation | [Run 49136699503](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49136699503) — all six jobs passed: Rust checks and bundle builds on Ubuntu, Windows, and macOS. Linux .deb install/launch/uninstall and AppImage launch passed; Windows MSI install/launch/uninstall passed; macOS app and DMG formats were verified. |
+| Linux bundle | 281,874,637-byte GitHub artifact archive; SHA-256 1a65b67619d54db372c709b615c12f42c6301722c3156ae74e9a6f91a794631b; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16685474000/zip). |
+| Windows bundle | 9,172,953-byte GitHub artifact archive; SHA-256 2b9d032dc36c975dc83a4f8c75117a90d30a214503c7075dcb64a304ca9cd1de; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16686510521/zip). |
+| macOS bundle | 19,655,832-byte GitHub artifact archive; SHA-256 d5ea57a9ab6c6458a59657fcaa315a91b05f224087d84e27e9ee019bbea1f371; [download artifact](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16685079327/zip). |
+| Artifact expiry | March 13, 2027. Archive digests identify GitHub ZIP artifacts; each archive includes SHA256SUMS.txt for its individual installers. |
+| Signing identity and verification evidence | Not configured. Windows installers and Linux packages are unsigned; do not publish these as final public installers. |
 | Clean-machine install, manual upgrade, data preservation, and uninstall | Not run on clean-machine snapshots. CI runner install/launch/uninstall checks passed, but do not verify upgrade over an earlier release or project/settings preservation. |
-
-The candidate remains open and unmerged. PR #45, PR #58, and PR #69 are
-drafts; this artifact set is release evidence, not a public release.
 
 ### Historical unsigned candidate — superseded
 
