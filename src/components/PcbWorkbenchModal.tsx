@@ -41,6 +41,7 @@ import {
 import { extractUnifiedEcadGraph } from '../core/ecad/ecadNetlist';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
 import { createPcbDocument, PcbDocument, restorePcbEditorOverrides } from '../core/ecad/pcbDocument';
+import { getEstimatedFootprintGerberBlockReason } from '../core/ecad/fabricationExportPolicy';
 
 export type PcbEntryMode = 'create' | 'inspect';
 export type PcbViewportSubMode = 'artwork' | 'inspector' | 'gerber' | 'report';
@@ -404,6 +405,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
             : !activeLayout.drc.passed
               ? `PCB validation has ${activeLayout.drc.errorCount} blocking error(s). Resolve them before exporting fabrication files.`
           : null;
+  const gerberExportBlockReason = createExportBlockReason ??
+    getEstimatedFootprintGerberBlockReason(entryMode, activeLayout);
 
   React.useEffect(() => {
     if (entryMode === 'create') onSaveDocument?.(createPcbDocument(createModePcbLayout, savedDocument?.sourceCircuitId ?? null, manualRoutes));
@@ -1026,6 +1029,16 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               ) : null}
             </div>
           )}
+          {gerberExportBlockReason && !createExportBlockReason && (
+            <div
+              data-testid="pcb-gerber-estimates-blocked-notice"
+              role="alert"
+              className="rounded border border-amber-700/70 bg-amber-950/40 p-2 text-amber-200 leading-snug"
+            >
+              <div className="font-semibold">Fabrication export needs verified footprints</div>
+              <p className="mt-1">{gerberExportBlockReason}</p>
+            </div>
+          )}
           {entryMode === 'create' ? (
             <>
               {/* Step-focused Create Controls */}
@@ -1309,8 +1322,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    disabled={Boolean(createExportBlockReason)}
-                    title={createExportBlockReason ?? 'Download the selected Gerber layer'}
+                    disabled={Boolean(gerberExportBlockReason)}
+                    title={gerberExportBlockReason ?? 'Download the selected Gerber layer'}
                     onClick={() => {
                       downloadTextArtifact(activeGerber.filename, activeGerber.content);
                       onStatus?.(`Downloaded ${activeGerber.filename}`);
