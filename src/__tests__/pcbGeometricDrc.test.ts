@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildPcbLayoutFromCircuit,
+  createDefaultPcbBoardConfig,
+  runPcbDrc,
+  type PcbFootprint,
+  type PcbLayoutResult,
+  type PcbTraceSegment,
+} from '../engine/ultiboardPcbEngine';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
+
+const makeFootprint = (compId: string, xMm: number, yMm: number, netName: string): PcbFootprint => ({
+  compId,
+  designator: compId.toUpperCase(),
+  compName: compId,
+  compType: 'test',
+  packageStyle: 'TERM-2',
+  xMm,
+  yMm,
+  widthMm: 4,
+  heightMm: 4,
+  rotationDeg: 0,
+  pads: [{
+    id: `${compId}:1`,
+    pinNumber: 1,
+    portLabel: '1',
+    netName,
+    xMm,
+    yMm,
+    shape: 'circle',
+    widthMm: 0.8,
+    heightMm: 0.8,
+    drillMm: 0,
+  }],
+});
+
+const makeLayout = (footprints: PcbFootprint[], traces: PcbTraceSegment[]) => {
+  const nets = [...new Set(traces.map((trace) => trace.netName))].map((netName) => ({
+    netName,
+    isPowerOrGround: false,
+    padIds: footprints.flatMap((footprint) =>
+      footprint.pads.filter((pad) => pad.netName === netName).map((pad) => pad.id)
+    ),
+  }));
+  return {
+    config: createDefaultPcbBoardConfig('DRC_Test'),
+    footprints,
+    nets,
+    traces,
+    vias: [],
+    mountingHoles: [],
+  } satisfies Omit<PcbLayoutResult, 'drc'>;
+};
+
+describe('PCB geometric DRC', () => {
+  it('routes a representative board around keepouts while keeping unknown source pins blocking', () => {
+    const preset = CIRCUIT_PRESETS.find((item) => item.id === 'mcu_hydraulic_lcd_press');
+    expect(preset).toBeDefined();
+    const layout = buildPcbLayoutFromCircuit(preset!.data.components, preset!.data.connections);
+
+    expect(layout.unroutedRoutes).toEqual([]);
+    expect(layout.traces.some((trace) => trace.points.length > 2)).toBe(true);
+    expect(layout.drc.violations.filter((violation) => violation.ruleCode === 'COPPER_CLEARANCE')).toHaveLength(0);
+    expect(layout.unmappedConnections?.length).toBeGreaterThan(0);
+    expect(layout.drc.passed).toBe(false);
+    expect(layout.drc.routedCompletionPct).toBe(0);
+  });
+
+  it('detects unlike-net track crossings on the same copper layer', () => {
+    const footprints = [
+      makeFootprint('a1', 20, 20, 'A'),
+      makeFootprint('a2', 80, 80, 'A'),
+      makeFootprint('b1', 20, 80, 'B'),
+      makeFootprint('b2', 80, 20, 'B'),
+    ];
+    const traces: PcbTraceSegment[] = [
+      { id: 'route_a', netName: 'A', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 20, yMm: 20 }, { xMm: 80, yMm: 80 }] },
+      { id: 'route_b', netName: 'B', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 20, yMm: 80 }, { xMm: 80, yMm: 20 }] },
+    ];
+
+    const drc = runPcbDrc(makeLayout(footprints, traces));
+
+    expect(drc.passed).toBe(false);
+    expect(drc.violations.some((violation) =>
+      violation.ruleCode === 'COPPER_CLEARANCE' && violation.id.includes('route_a') && violation.id.includes('route_b')
+    )).toBe(true);
+  });
+
+  it('allows intersecting copper segments on the same electrical net', () => {
+    const footprints = [
+      makeFootprint('a1', 20, 20, 'A'),
+      makeFootprint('a2', 80, 80, 'A'),
+      makeFootprint('a3', 20, 80, 'A'),
+      makeFootprint('a4', 80, 20, 'A'),
+    ];
+    const traces: PcbTraceSegment[] = [
+      { id: 'route_a1', netName: 'A', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 20, yMm: 20 }, { xMm: 80, yMm: 80 }] },
+      { id: 'route_a2', netName: 'A', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 20, yMm: 80 }, { xMm: 80, yMm: 20 }] },
+    ];
+
+    const drc = runPcbDrc(makeLayout(footprints, traces));
+
+    expect(drc.violations.some((violation) => violation.ruleCode === 'COPPER_CLEARANCE')).toBe(false);
+  });
+
+  it('detects a routed track passing through a foreign pad', () => {
+    const foreignPad = makeFootprint('b1', 50, 50, 'B');
+    const footprints = [
+      makeFootprint('a1', 20, 50, 'A'),
+      makeFootprint('a2', 80, 50, 'A'),
+      foreignPad,
+    ];
+    const traces: PcbTraceSegment[] = [
+      { id: 'route_a', netName: 'A', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 20, yMm: 50 }, { xMm: 80, yMm: 50 }] },
+    ];
+
+    const drc = runPcbDrc(makeLayout(footprints, traces));
+
+    expect(drc.violations.some((violation) =>
+      violation.ruleCode === 'COPPER_CLEARANCE' && violation.id.includes(foreignPad.pads[0].id)
+    )).toBe(true);
+  });
+
+  it('detects foreign-net vias colliding with copper and mounting-hole keepouts', () => {
+    const footprints = [makeFootprint('a1', 20, 50, 'A'), makeFootprint('a2', 80, 50, 'A')];
+    const base = makeLayout(footprints, [
+      { id: 'route_a', netName: 'A', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 20, yMm: 50 }, { xMm: 80, yMm: 50 }] },
+    ]);
+    const drc = runPcbDrc({
+      ...base,
+      vias: [
+        { id: 'via_crossing', netName: 'B', xMm: 50, yMm: 50, outerDiaMm: 0.9, drillDiaMm: 0.45 },
+        { id: 'via_hole', netName: 'C', xMm: 5, yMm: 5, outerDiaMm: 0.9, drillDiaMm: 0.45 },
+      ],
+      mountingHoles: [{ id: 'mounting_hole', xMm: 5, yMm: 5, drillDiaMm: 3.2, annularDiaMm: 6 }],
+    });
+
+    expect(drc.violations.some((violation) => violation.id.startsWith('drc_via_track_clearance_via_crossing'))).toBe(true);
+    expect(drc.violations.some((violation) => violation.id === 'drc_via_hole_clearance_via_hole_mounting_hole')).toBe(true);
+  });
+
+  it('blocks undersized boards when the router cannot find a legal path', () => {
+    const components = [
+      { id: 'r1', type: 'resistor', name: 'R1', x: 0, y: 0, width: 50, height: 30, rotation: 0, properties: {} },
+      { id: 'r2', type: 'resistor', name: 'R2', x: 100, y: 0, width: 50, height: 30, rotation: 0, properties: {} },
+    ];
+    const layout = buildPcbLayoutFromCircuit(components, [{
+      id: 'w1', from_component: 'r1', from_port: '1', to_component: 'r2', to_port: '2', points: [],
+    }], {
+      widthMm: 16,
+      heightMm: 12,
+      clearanceMinMm: 2,
+      signalTraceWidthMm: 1.4,
+      powerTraceWidthMm: 1.4,
+    });
+
+    expect(layout.unroutedRoutes).toHaveLength(1);
+    expect(layout.drc.passed).toBe(false);
+    expect(layout.drc.routedCompletionPct).toBe(0);
+    expect(layout.drc.violations.some((violation) => violation.ruleCode === 'UNROUTED_NET')).toBe(true);
+  });
+});

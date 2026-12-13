@@ -23,8 +23,8 @@ describe('PCB placement edits', () => {
     const end = edited.footprints.flatMap((fp) => fp.pads).find((pad) => pad.id === endId)!;
     const matchingRoute = edited.traces.find((trace) => trace.netName === edited.nets[0].netName)!;
 
-    expect(matchingRoute.points[0]).toEqual({ xMm: start.xMm, yMm: start.yMm });
-    expect(matchingRoute.points.at(-1)).toEqual({ xMm: end.xMm, yMm: end.yMm });
+    expect({ xMm: matchingRoute.points[0].xMm, yMm: matchingRoute.points[0].yMm }).toEqual({ xMm: start.xMm, yMm: start.yMm });
+    expect({ xMm: matchingRoute.points.at(-1)?.xMm, yMm: matchingRoute.points.at(-1)?.yMm }).toEqual({ xMm: end.xMm, yMm: end.yMm });
     expect(edited.drc.totalTraceLengthMm).not.toBe(original.drc.totalTraceLengthMm);
     expect(edited.drc.routedCompletionPct).toBe(100);
   });
