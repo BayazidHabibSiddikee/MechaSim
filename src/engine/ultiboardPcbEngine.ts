@@ -252,6 +252,18 @@ interface PcbRouteSearchInput {
 /** Grid A* route that keeps trace-width and clearance envelopes away from existing copper and pads. */
 function routePcbPath(input: PcbRouteSearchInput): Array<{ xMm: number; yMm: number }> | null {
   const { config, start, end, widthMm } = input;
+  const endpointClearsBoardEdge = (point: { xMm: number; yMm: number }) => {
+    const endpoint = point as { xMm: number; yMm: number; widthMm?: number; heightMm?: number };
+    const halfWidth = (endpoint.widthMm ?? widthMm) / 2;
+    const halfHeight = (endpoint.heightMm ?? widthMm) / 2;
+    return endpoint.xMm - halfWidth >= config.clearanceMinMm &&
+      endpoint.yMm - halfHeight >= config.clearanceMinMm &&
+      endpoint.xMm + halfWidth <= config.widthMm - config.clearanceMinMm &&
+      endpoint.yMm + halfHeight <= config.heightMm - config.clearanceMinMm;
+  };
+  // Grid indices are clamped for array safety; they must not turn an off-board
+  // pad into a routable endpoint at the nearest board edge.
+  if (!endpointClearsBoardEdge(start) || !endpointClearsBoardEdge(end)) return null;
   const step = Math.max(0.5, Math.min(0.635, config.gridPitchMm / 4));
   const columns = Math.floor(config.widthMm / step) + 1;
   const rows = Math.floor(config.heightMm / step) + 1;
@@ -778,39 +790,69 @@ export function buildPcbLayoutFromCircuit(
   // filtered source stays empty and is flagged by DRC below.
   const effectiveComponents = candidateComponents;
 
-  // Auto-place components on a structured grid inside the board courtyard with edge-safe clamping
-  const cols = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(effectiveComponents.length * (config.widthMm / Math.max(40, config.heightMm))))));
-  const rows = Math.max(1, Math.ceil(effectiveComponents.length / cols));
   const marginMm = 14;
-  const usableW = Math.max(40, config.widthMm - marginMm * 2);
-  const usableH = Math.max(30, config.heightMm - marginMm * 2);
-
+  const cellGapMm = 3;
   const prefixCounts: Record<string, number> = {};
-  const footprints: PcbFootprint[] = effectiveComponents.map((comp, idx) => {
+  const placementInputs = effectiveComponents.map((comp) => {
     const pkg = classifyPackageForComponent(comp, config.preferSmdPassives);
     prefixCounts[pkg.prefix] = (prefixCounts[pkg.prefix] ?? 0) + 1;
     const designator = `${pkg.prefix}${prefixCounts[pkg.prefix]}`;
+    const envelopeX = Math.max(
+      pkg.bodyW / 2 + 0.25,
+      ...pkg.pinDefs.map((pad) => Math.abs(pad.dx) + pad.w / 2 + config.clearanceMinMm)
+    );
+    const envelopeY = Math.max(
+      pkg.bodyH / 2 + 0.25,
+      ...pkg.pinDefs.map((pad) => Math.abs(pad.dy) + pad.h / 2 + config.clearanceMinMm)
+    );
+    return { comp, pkg, designator, envelopeX, envelopeY };
+  });
+  // Select columns from actual package and pad envelopes. The component-count
+  // square-root heuristic can put tall MCUs in too many rows and push pads off
+  // the board even when a single wider row would fit safely.
+  const maxColumns = Math.max(1, Math.min(6, placementInputs.length));
+  const usableWidth = Math.max(1, config.widthMm - marginMm * 2);
+  const usableHeight = Math.max(1, config.heightMm - marginMm * 2);
+  const arrangements = Array.from({ length: maxColumns }, (_, index) => index + 1).map((cols) => {
+    const rows = Math.max(1, Math.ceil(placementInputs.length / cols));
+    const columnWidths = Array.from({ length: cols }, (_, col) => Math.max(
+      0,
+      ...placementInputs.filter((_, itemIndex) => itemIndex % cols === col).map((item) => item.envelopeX * 2)
+    ));
+    const rowHeights = Array.from({ length: rows }, (_, row) => Math.max(
+      0,
+      ...placementInputs.slice(row * cols, (row + 1) * cols).map((item) => item.envelopeY * 2)
+    ));
+    const gridWidth = columnWidths.reduce((sum, width) => sum + width, 0) + cellGapMm * Math.max(0, cols - 1);
+    const gridHeight = rowHeights.reduce((sum, height) => sum + height, 0) + cellGapMm * Math.max(0, rows - 1);
+    const overflow = Math.max(0, gridWidth - usableWidth) * config.heightMm +
+      Math.max(0, gridHeight - usableHeight) * config.widthMm;
+    const aspectPenalty = Math.abs(Math.log(
+      Math.max(1, gridWidth) / Math.max(1, gridHeight) / (usableWidth / usableHeight)
+    ));
+    return { cols, rows, columnWidths, rowHeights, gridWidth, gridHeight, score: overflow * 100 + aspectPenalty };
+  });
+  const { cols, rows, columnWidths, rowHeights, gridWidth, gridHeight } = arrangements.reduce((best, item) =>
+    item.score < best.score ? item : best
+  );
+  const gridStartX = Math.max(marginMm, (config.widthMm - gridWidth) / 2);
+  const gridStartY = Math.max(marginMm, (config.heightMm - gridHeight) / 2);
+  const columnCenters = columnWidths.map((width, col) => {
+    const before = columnWidths.slice(0, col).reduce((sum, item) => sum + item, 0) + col * cellGapMm;
+    return gridStartX + before + width / 2;
+  });
+  const rowCenters = rowHeights.map((height, row) => {
+    const before = rowHeights.slice(0, row).reduce((sum, item) => sum + item, 0) + row * cellGapMm;
+    return gridStartY + before + height / 2;
+  });
 
+  const footprints: PcbFootprint[] = placementInputs.map(({ comp, pkg, designator }, idx) => {
     const col = idx % cols;
     const row = Math.floor(idx / cols);
-    const cellW = usableW / cols;
-    const cellH = usableH / rows;
-
-    const rawX = marginMm + (col + 0.5) * cellW;
-    const rawY = marginMm + (row + 0.5) * cellH;
-    // Compute max pad offset so clamping guarantees >= 2.2mm pad-to-edge clearance
-    const maxPadDx = pkg.pinDefs.reduce((m, pd) => Math.max(m, Math.abs(pd.dx)), 0);
-    const maxPadDy = pkg.pinDefs.reduce((m, pd) => Math.max(m, Math.abs(pd.dy)), 0);
-    const minCenterX = Math.min(config.widthMm / 2, maxPadDx + 2.54);
-    const maxCenterX = Math.max(config.widthMm / 2, config.widthMm - maxPadDx - 2.54);
-    const minCenterY = Math.min(config.heightMm / 2, maxPadDy + 2.54);
-    const maxCenterY = Math.max(config.heightMm / 2, config.heightMm - maxPadDy - 2.54);
-
-    // Snap footprint center to 1.27 mm half-pitch grid, clamped inside safe keep-in zone
-    const snappedX = Math.round(rawX / 1.27) * 1.27;
-    const snappedY = Math.round(rawY / 1.27) * 1.27;
-    const xMm = Number(Math.max(minCenterX, Math.min(maxCenterX, snappedX)).toFixed(2));
-    const yMm = Number(Math.max(minCenterY, Math.min(maxCenterY, snappedY)).toFixed(2));
+    // Snap to the common 1.27 mm half-pitch grid without clamping distinct parts
+    // onto the same point when the configured board is too small.
+    const xMm = Number((Math.round(columnCenters[col] / 1.27) * 1.27).toFixed(2));
+    const yMm = Number((Math.round(rowCenters[row] / 1.27) * 1.27).toFixed(2));
 
     const pads: PcbPad[] = pkg.pinDefs.map((pd, pIdx) => ({
       id: `${comp.id}:pad_${pIdx + 1}`,
@@ -1693,21 +1735,102 @@ export function runPcbDrc(
     }
   }
 
-  // Check pad-to-pad clearance across different footprints
-  for (let i = 0; i < layout.footprints.length; i++) {
-    for (let j = i + 1; j < layout.footprints.length; j++) {
-      const fpA = layout.footprints[i];
-      const fpB = layout.footprints[j];
-      const centerDist = Math.hypot(fpA.xMm - fpB.xMm, fpA.yMm - fpB.yMm);
-      const minCenterDist = (fpA.widthMm + fpB.widthMm) * 0.35;
-      if (centerDist < minCenterDist) {
+  const courtyardCorners = (footprint: PcbFootprint) => {
+    const halfWidth = Math.max(0, footprint.widthMm) / 2 + 0.25;
+    const halfHeight = Math.max(0, footprint.heightMm) / 2 + 0.25;
+    const angle = (footprint.rotationDeg * Math.PI) / 180;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return [
+      { xMm: -halfWidth, yMm: -halfHeight },
+      { xMm: halfWidth, yMm: -halfHeight },
+      { xMm: halfWidth, yMm: halfHeight },
+      { xMm: -halfWidth, yMm: halfHeight },
+    ].map((point) => ({
+      xMm: footprint.xMm + point.xMm * cos - point.yMm * sin,
+      yMm: footprint.yMm + point.xMm * sin + point.yMm * cos,
+    }));
+  };
+  const courtyardsOverlap = (
+    first: ReturnType<typeof courtyardCorners>,
+    second: ReturnType<typeof courtyardCorners>
+  ): boolean => {
+    for (const polygon of [first, second]) {
+      for (let index = 0; index < polygon.length; index += 1) {
+        const start = polygon[index];
+        const end = polygon[(index + 1) % polygon.length];
+        const axisX = -(end.yMm - start.yMm);
+        const axisY = end.xMm - start.xMm;
+        const length = Math.hypot(axisX, axisY);
+        if (length < 1e-9) continue;
+        const unitX = axisX / length;
+        const unitY = axisY / length;
+        const firstProjection = first.map((point) => point.xMm * unitX + point.yMm * unitY);
+        const secondProjection = second.map((point) => point.xMm * unitX + point.yMm * unitY);
+        const firstMin = Math.min(...firstProjection);
+        const firstMax = Math.max(...firstProjection);
+        const secondMin = Math.min(...secondProjection);
+        const secondMax = Math.max(...secondProjection);
+        if (firstMax <= secondMin + 1e-6 || secondMax <= firstMin + 1e-6) return false;
+      }
+    }
+    return true;
+  };
+  const pointInCourtyard = (
+    point: { xMm: number; yMm: number },
+    footprint: PcbFootprint
+  ): boolean => {
+    const angle = (footprint.rotationDeg * Math.PI) / 180;
+    const dx = point.xMm - footprint.xMm;
+    const dy = point.yMm - footprint.yMm;
+    const localX = dx * Math.cos(angle) + dy * Math.sin(angle);
+    const localY = -dx * Math.sin(angle) + dy * Math.cos(angle);
+    return (
+      Math.abs(localX) <= Math.max(0, footprint.widthMm) / 2 + 0.25 + 1e-6 &&
+      Math.abs(localY) <= Math.max(0, footprint.heightMm) / 2 + 0.25 + 1e-6
+    );
+  };
+
+  // KiCad's generated courtyard is the body rectangle expanded by 0.25 mm.
+  // Use rotated polygon overlap so tall packages cannot pass on center distance alone.
+  const footprintCourtyards = layout.footprints.map((footprint) => ({
+    footprint,
+    corners: courtyardCorners(footprint),
+  }));
+  for (let first = 0; first < footprintCourtyards.length; first += 1) {
+    const a = footprintCourtyards[first];
+    for (let second = first + 1; second < footprintCourtyards.length; second += 1) {
+      const b = footprintCourtyards[second];
+      if (courtyardsOverlap(a.corners, b.corners)) {
         violations.push({
-          id: `drc_clr_${fpA.compId}_${fpB.compId}`,
-          severity: 'warning',
+          id: `drc_courtyard_overlap_${a.footprint.compId}_${b.footprint.compId}`,
+          severity: 'error',
           ruleCode: 'CLEARANCE',
-          message: `Courtyard proximity between ${fpA.designator} and ${fpB.designator} (${centerDist.toFixed(1)} mm).`,
-          xMm: Number(((fpA.xMm + fpB.xMm) / 2).toFixed(2)),
-          yMm: Number(((fpA.yMm + fpB.yMm) / 2).toFixed(2)),
+          message: `Footprint courtyards for ${a.footprint.designator} and ${b.footprint.designator} overlap; move one part to preserve assembly clearance.`,
+          xMm: Number(((a.footprint.xMm + b.footprint.xMm) / 2).toFixed(2)),
+          yMm: Number(((a.footprint.yMm + b.footprint.yMm) / 2).toFixed(2)),
+        });
+      }
+      for (const pad of a.footprint.pads) {
+        if (pad.drillMm <= 0 || !pointInCourtyard(pad, b.footprint)) continue;
+        violations.push({
+          id: `drc_drill_courtyard_${pad.id}_${b.footprint.compId}`,
+          severity: 'error',
+          ruleCode: 'DRILL_OVERLAP',
+          message: `Through-hole pad ${a.footprint.designator}:${pad.portLabel} lies inside ${b.footprint.designator}'s courtyard; move one part to preserve assembly clearance.`,
+          xMm: pad.xMm,
+          yMm: pad.yMm,
+        });
+      }
+      for (const pad of b.footprint.pads) {
+        if (pad.drillMm <= 0 || !pointInCourtyard(pad, a.footprint)) continue;
+        violations.push({
+          id: `drc_drill_courtyard_${pad.id}_${a.footprint.compId}`,
+          severity: 'error',
+          ruleCode: 'DRILL_OVERLAP',
+          message: `Through-hole pad ${b.footprint.designator}:${pad.portLabel} lies inside ${a.footprint.designator}'s courtyard; move one part to preserve assembly clearance.`,
+          xMm: pad.xMm,
+          yMm: pad.yMm,
         });
       }
     }
