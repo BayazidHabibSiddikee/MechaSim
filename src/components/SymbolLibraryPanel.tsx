@@ -874,6 +874,8 @@ export const SymbolLibraryPanel: React.FC<SymbolLibraryPanelProps> = ({
               <button
                 key={id}
                 type="button"
+                data-testid={`tool-${id}-button`}
+                aria-pressed={active}
                 title={`${tip} (${shortcut})`}
                 onClick={() => onSelectTool(id)}
                 className={`flex flex-col items-center justify-center py-2 px-1 rounded-md border text-[11px] font-medium transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--fs-accent)] ${

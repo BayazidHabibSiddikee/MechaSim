@@ -615,7 +615,7 @@ export function exportCircuitToKiCadSch(
   let uuidSeq = 1;
   const nextUuid = (salt: string) => makeDeterministicUuid(uuidSeq++, salt);
   const rootUuid = nextUuid(`root:${graph.title}`);
-  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Project';
+  const projectName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Project';
 
   const originOffsetX = 50.8;
   const originOffsetY = 38.1;
@@ -791,7 +791,7 @@ ${pinUuidLines.join('\n')}
 
   const content = `(kicad_sch
   (version 20231120)
-  (generator "robosim_fluidsim_studio")
+  (generator "mechasim")
   (generator_version "1.0")
   (uuid "${rootUuid}")
   (paper "A4")
@@ -1718,6 +1718,14 @@ export function importKiCadPcb(
           : padShapeRaw === 'oval'
             ? 'oval'
             : 'circle';
+      const copperLayerNode = findSExprChild(pNode, 'layers');
+      const declaredLayers = copperLayerNode?.slice(1).filter((layer): layer is string => typeof layer === 'string') ?? [];
+      const copperLayers: PcbCopperLayer[] = declaredLayers.includes('*.Cu')
+        ? ['F.Cu', 'B.Cu']
+        : [
+            ...(declaredLayers.includes('F.Cu') ? ['F.Cu' as const] : []),
+            ...(declaredLayers.includes('B.Cu') ? ['B.Cu' as const] : []),
+          ];
 
       pads.push({
         id: padId,
@@ -1730,6 +1738,11 @@ export function importKiCadPcb(
         widthMm: Number(w.toFixed(2)),
         heightMm: Number(h.toFixed(2)),
         drillMm: Number(drill.toFixed(2)),
+        copperLayers: copperLayers.length > 0
+          ? copperLayers
+          : drill > 0
+            ? ['F.Cu', 'B.Cu']
+            : ['F.Cu'],
       });
 
       if (netName) {
@@ -1862,13 +1875,22 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   filename: string;
   content: string;
 } {
+  for (const footprint of layout.footprints) {
+    const pinNumbers = new Set<number>();
+    for (const pad of footprint.pads) {
+      if (!Number.isInteger(pad.pinNumber) || pad.pinNumber < 1 || pinNumbers.has(pad.pinNumber)) {
+        throw new Error(`Cannot export ${footprint.designator}: pad numbers must be unique positive integers.`);
+      }
+      pinNumbers.add(pad.pinNumber);
+    }
+  }
   const netNumByName = new Map<string, number>();
   layout.nets.forEach((n, idx) => netNumByName.set(n.netName, idx + 1));
 
   const lines: string[] = [
     `(kicad_pcb`,
     `  (version 20240108)`,
-    `  (generator "robosim_fluidsim_studio")`,
+    `  (generator "mechasim")`,
     `  (generator_version "1.0")`,
     `  (general (thickness 1.6))`,
     `  (paper "A4")`,
@@ -1897,7 +1919,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
   // Footprints + Pads
   for (const fp of layout.footprints) {
     lines.push(
-      `  (footprint "RoboSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
+      `  (footprint "MechaSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
       `    (property "Reference" "${esc(fp.designator)}" (at 0 ${(-fp.heightMm / 2 - 1.5).toFixed(2)} 0) (layer "F.SilkS"))`,
       `    (property "Value" "${esc(fp.compName)}" (at 0 ${(fp.heightMm / 2 + 1.5).toFixed(2)} 0) (layer "F.Fab"))`
     );
@@ -1910,7 +1932,7 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
       const netId = pad.netName ? netNumByName.get(pad.netName) ?? 0 : 0;
       const netPart = pad.netName ? ` (net ${netId} "${esc(pad.netName)}")` : '';
       lines.push(
-        `    (pad "${esc(pad.portLabel)}" ${padType} ${pad.shape} (at ${dx} ${dy}) (size ${pad.widthMm} ${pad.heightMm})${drillPart} (layers ${layers})${netPart})`
+        `    (pad "${pad.pinNumber}" ${padType} ${pad.shape} (at ${dx} ${dy}) (size ${pad.widthMm} ${pad.heightMm})${drillPart} (layers ${layers}) (pinfunction "${esc(pad.portLabel)}")${netPart})`
       );
     }
     lines.push(`  )`);

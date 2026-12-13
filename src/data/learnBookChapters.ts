@@ -392,7 +392,7 @@ export const LEARN_BOOK_CHAPTERS: LearnChapter[] = [
       {
         heading: '6.2 Parts List & Bill of Materials (BOM)',
         paragraphs: [
-          'Click BOM / Parts List in the bottom workbench bar to generate a live FluidSIM-style parts schedule of your active circuit. Switch between Itemized by Tag (showing each designation, symbol, domain, spec, and fault status) and Grouped Summary (counting identical part specifications automatically), click any row to locate it on the schematic, or export the full schedule as a CSV spreadsheet.',
+          'Click BOM / Parts List in the bottom workbench bar to generate a live MechaSim parts schedule of your active circuit. Switch between Itemized by Tag (showing each designation, symbol, domain, spec, and fault status) and Grouped Summary (counting identical part specifications automatically), click any row to locate it on the schematic, or export the full schedule as a CSV spreadsheet.',
         ],
       },
     ],

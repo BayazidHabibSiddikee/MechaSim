@@ -165,7 +165,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
     ];
 
     const scopeSvg = buildOscilloscopeSvg({
-      title: 'RoboSim Oscilloscope Capture',
+      title: 'MechaSim Oscilloscope Capture',
       layoutMode: 'overlay',
       frames: sampleFrames,
       channels,
@@ -207,7 +207,7 @@ describe('Default White UI, Support User Settings Page & Windows/Linux/Apple Rea
 
     const mcRes = runMonteCarloAnalysis([], [], createDefaultMonteCarloConfig());
     const mcCsv = buildMonteCarloCsv(mcRes);
-    expect(mcCsv).toContain('# RoboSim Monte Carlo Statistical Tolerance & Yield Report');
+    expect(mcCsv).toContain('# MechaSim Monte Carlo Statistical Tolerance & Yield Report');
     expect(mcCsv).toContain('x_value,nominal_y,mean_y,min_y,max_y');
   });
 });

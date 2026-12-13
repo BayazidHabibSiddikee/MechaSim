@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { executeMcuStep, isMcuBoardType, MCU_BOARD_SPECS, McuBoardType } from '../engine/mcuEngine';
 import { compileMcuFirmware, MCU_SKETCH_PRESETS } from '../engine/mcuFirmwareCompiler';
 import {
@@ -34,6 +34,7 @@ import { TwinMaterialLibrary } from '../components/digitalTwin/materials';
 import {
   computeAssemblyStructureKey,
   computeCadStructureKey,
+  resolveDigitalTwinClickAction,
 } from '../components/digitalTwin/DigitalTwinView';
 import { ImportedCadModel } from '../core/cad/types';
 import { MCU_TYPES, SYMBOL_MAP } from '../symbols/catalog';
@@ -75,6 +76,26 @@ function makeConn(
     points: [],
   };
 }
+
+describe('single-click actuation', () => {
+  it('actuates a mechanical control in 3D select mode', () => {
+    const button = makeComp('push-1', 'switch_push');
+    expect(resolveDigitalTwinClickAction({
+      activeTool: 'select',
+      picked: { compId: button.id, cadId: null },
+      components: [button],
+    })).toEqual({ actuateCompId: button.id, selectCompId: button.id, selectCadId: null });
+  });
+
+  it('does not actuate ordinary components in select mode', () => {
+    const motor = makeComp('motor-1', 'motor');
+    expect(resolveDigitalTwinClickAction({
+      activeTool: 'select',
+      picked: { compId: motor.id, cadId: null },
+      components: [motor],
+    }).actuateCompId).toBeNull();
+  });
+});
 
 describe('Microcontroller Engine (ESP32, STM32, Arduino)', () => {
   it('supports Direct Follow, SR Latch, Toggle, On-Delay Timer, Blink, and Custom Pin Rules', () => {
@@ -731,18 +752,24 @@ void loop() {
 
   it('builds 3D port maps and 3D hardware assemblies cleanly for every new MCU board', () => {
     const mats = createHeadlessMaterials();
-    for (const board of NEW_HARDWARE_MCUS) {
-      const comp = makeComp(`m_${board}`, board);
-      const portMap = getComponentPortMap3D(comp);
-      const def = SYMBOL_MAP[board];
-      expect(portMap.portList).toHaveLength(def.ports.length);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const board of NEW_HARDWARE_MCUS) {
+        const comp = makeComp(`m_${board}`, board);
+        const portMap = getComponentPortMap3D(comp);
+        const def = SYMBOL_MAP[board];
+        expect(portMap.portList).toHaveLength(def.ports.length);
 
-      const rig = buildComponentAssembly3D(comp, 0, 0, mats);
-      expect(rig.root.children.length).toBeGreaterThan(2);
-      expect(rig.compType).toBe(board);
-      expect(rig.statusLedMat).toBeDefined();
-      expect(rig.plcInputLedMats).toBeDefined();
-      expect(rig.plcOutputLedMats).toBeDefined();
+        const rig = buildComponentAssembly3D(comp, 0, 0, mats);
+        expect(rig.root.children.length).toBeGreaterThan(2);
+        expect(rig.compType).toBe(board);
+        expect(rig.statusLedMat).toBeDefined();
+        expect(rig.plcInputLedMats).toBeDefined();
+        expect(rig.plcOutputLedMats).toBeDefined();
+      }
+      expect(warn.mock.calls.flat().join(' ')).not.toContain("parameter 'map'");
+    } finally {
+      warn.mockRestore();
     }
   });
 });

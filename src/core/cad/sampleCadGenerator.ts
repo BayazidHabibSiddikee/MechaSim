@@ -222,7 +222,7 @@ export function generateSampleStepFile(): ArrayBuffer {
   const stepText = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ISO 4401 Hydraulic Valve Subplate Block'),'2;1');
-FILE_NAME('valve_block_iso4401.step','2026-01-15T10:00:00',('FluidSim Studio'),('Mechatronics Lab'),'OpenCASCADE STEP processor','FreeCAD 0.21 / SOLIDWORKS Compatible','');
+FILE_NAME('valve_block_iso4401.step','2026-01-15T10:00:00',('MechaSim'),('Mechatronics Lab'),'OpenCASCADE STEP processor','FreeCAD 0.21 / SOLIDWORKS Compatible','');
 FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
 ENDSEC;
 DATA;

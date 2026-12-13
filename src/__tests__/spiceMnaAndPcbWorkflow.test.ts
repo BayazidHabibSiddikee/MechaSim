@@ -12,6 +12,7 @@ import { CircuitComponent, CircuitConnection } from '../types/circuit';
 import { SpiceAnalysisToolbar } from '../components/SpiceAnalysisToolbar';
 import { WaveformProbeWindow } from '../components/WaveformProbeWindow';
 import { PcbWorkbenchModal } from '../components/PcbWorkbenchModal';
+import { getEstimatedFootprintGerberBlockReason } from '../core/ecad/fabricationExportPolicy';
 
 function makeComp(
   id: string,
@@ -350,8 +351,14 @@ describe('SPICE Toolbar, Floating Waveform Probe & Standalone PCB Studio UI', ()
     expect(createHtml).toContain('Create New PCB');
     expect(createHtml).toContain('Inspect Existing PCB');
     expect(createHtml).toContain('1. Load Schematic');
-    expect(createHtml).toContain('7. Export Gerber');
+    expect(createHtml).toContain('7. Export Options');
+    expect(createHtml).toContain('2. Suggested Footprints');
+    expect(createHtml).toContain('Prefer estimated SMD 0805 passives');
     expect(createHtml).toContain('data-testid="pcb-board-svg"');
+    expect(createHtml).toContain('data-testid="pcb-gerber-estimates-blocked-notice"');
+    expect(createHtml).toContain('Fabrication export needs verified footprints');
+    expect(createHtml).toMatch(/Download Active Gerber[^]*?disabled/);
+    expect(createHtml).toMatch(/\.kicad_pcb[^]*?disabled=\"\"/);
 
     // Simulate Inspect mode via externalKiCadPcb with an edge violation footprint
     const inspectHtml = renderToStaticMarkup(
@@ -415,5 +422,15 @@ describe('SPICE Toolbar, Floating Waveform Probe & Standalone PCB Studio UI', ()
     );
     expect(inspectHtml).toContain('data-testid="pcb-board-marker-v_edge_1"');
     expect(inspectHtml).toContain('data-testid="pcb-export-validation-report-btn"');
+  });
+
+  it('blocks Gerber fabrication only for generated estimated layouts', () => {
+    const layout = {
+      footprints: [{ designator: 'U1' }],
+    } as unknown as import('../engine/ultiboardPcbEngine').PcbLayoutResult;
+
+    expect(getEstimatedFootprintGerberBlockReason('create', layout)).toMatch(/estimates/);
+    expect(getEstimatedFootprintGerberBlockReason('inspect', layout)).toBeNull();
+    expect(getEstimatedFootprintGerberBlockReason('create', { footprints: [] } as unknown as import('../engine/ultiboardPcbEngine').PcbLayoutResult)).toBeNull();
   });
 });

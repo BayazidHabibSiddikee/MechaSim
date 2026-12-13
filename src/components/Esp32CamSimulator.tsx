@@ -408,7 +408,7 @@ export const Esp32CamPreviewThumbnail: React.FC<Esp32CamPreviewThumbnailProps> =
             <div className="text-[10px] text-slate-300 leading-tight">
               {stream.cameraStatus === 'requesting'
                 ? 'Requesting PC webcam...'
-                : stream.cameraError || 'Use your PC webcam as ESP32-CAM OV2640'}
+                : stream.cameraError || 'Uses your PC webcam as a simulated camera source; OV2640 sensor hardware is not emulated.'}
             </div>
             <button
               type="button"
@@ -686,7 +686,7 @@ export const Esp32CamSimulator: React.FC<Esp32CamSimulatorProps> = ({
                 </div>
                 <p className="text-[11px] text-slate-400 font-sans leading-relaxed">
                   {stream.cameraError ||
-                    'Your live PC camera feeds directly into the ESP32-CAM OV2640 sensor and streams live monochrome video to any wired SSD1306 OLED display.'}
+                    'The PC webcam acts as a simulated camera source. When the circuit is running, its low-resolution monochrome preview appears on connected SSD1306 OLED displays. This does not emulate OV2640 sensor hardware.'}
                 </p>
               </div>
               <div className="flex items-center gap-2">

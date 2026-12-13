@@ -493,6 +493,29 @@ D1 0 N001 D1N4148
     expect(Math.abs((r1Fp?.pads[0].yMm ?? 0) - (r1Fp?.pads[1].yMm ?? 0))).toBeCloseTo(2.0, 1);
   });
 
+  it('exports numeric KiCad pad numbers while preserving MechaSim port names as pin functions', () => {
+    const layout = buildPcbLayoutFromCircuit([
+      { id: 'r1', type: 'resistor', name: 'R1', x: 40, y: 40, width: 50, height: 30, rotation: 0, properties: {} },
+    ], []);
+    layout.footprints[0].pads[0].portLabel = 'positive';
+    layout.footprints[0].pads[1].portLabel = 'negative';
+    const exported = exportPcbLayoutToKiCadPcb(layout).content;
+
+    expect(exported).toContain('(pad "1"');
+    expect(exported).toContain('(pinfunction "positive")');
+    expect(exported).toContain('(pinfunction "negative")');
+    expect(exported).not.toContain('(pad "positive"');
+  });
+
+  it('rejects invalid or duplicate pad numbers during KiCad board export', () => {
+    const layout = buildPcbLayoutFromCircuit([
+      { id: 'r1', type: 'resistor', name: 'R1', x: 40, y: 40, width: 50, height: 30, rotation: 0, properties: {} },
+    ], []);
+    layout.footprints[0].pads[1].pinNumber = layout.footprints[0].pads[0].pinNumber;
+
+    expect(() => exportPcbLayoutToKiCadPcb(layout)).toThrow(/unique positive integers/);
+  });
+
   it('detects and parses direct ECAD files across .kicad_sch, .kicad_pcb, .cir, and .edf formats', () => {
     expect(isEcadFileName('controller.kicad_sch')).toBe(true);
     expect(isEcadFileName('board.kicad_pcb')).toBe(true);

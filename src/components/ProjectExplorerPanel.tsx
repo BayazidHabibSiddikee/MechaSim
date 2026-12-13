@@ -453,7 +453,7 @@ export const ProjectExplorerPanel: React.FC<ProjectExplorerPanelProps> = ({
         <div className="grid grid-cols-4 gap-1">
           <button
             type="button"
-            title="New FluidSIM .ct circuit"
+            title="New MechaSim .ct circuit"
             onClick={() => {
               setCreatingMode('circuit');
               setCreatingParentId(DEFAULT_FOLDER_IDS.circuits);

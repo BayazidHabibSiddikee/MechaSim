@@ -1,9 +1,28 @@
 name: Desktop Runtime Validation
 
 on:
+  push:
+    branches:
+      - main
+      - release/v1-candidate
+    paths:
+      - "src-tauri/**"
+      - "src/**"
+      - "public/**"
+      - "icons/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - ".github/workflows/desktop-runtime.yml"
   pull_request:
     paths:
       - "src-tauri/**"
+      - "src/**"
+      - "public/**"
+      - "icons/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
       - ".github/workflows/desktop-runtime.yml"
   workflow_dispatch:
 
@@ -11,6 +30,7 @@ jobs:
   rust-check:
     name: Tauri Rust check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -46,6 +66,7 @@ jobs:
     name: Build desktop bundle (${{ matrix.os }})
     needs: rust-check
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -87,7 +108,10 @@ jobs:
         run: node --input-type=module -e "import fs from 'node:fs'; const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); const p=JSON.parse(fs.readFileSync('package.json','utf8')); const m=JSON.parse(fs.readFileSync('metadata.json','utf8')); if(c.productName!=='MechaSim'||p.name!=='mechasim'||m.name!=='MechaSim') throw new Error('MechaSim identity mismatch'); if(c.version!==p.version) throw new Error('Tauri and npm versions differ'); if(c.identifier!=='io.github.bayazidhabibsiddikee.mechasim') throw new Error('Unexpected Tauri identifier'); if(c.app?.windows?.[0]?.title!=='MechaSim - Simulation to Creation') throw new Error('Unexpected window title'); if(!c.app?.security?.csp || c.app.security.csp==='null') throw new Error('Desktop CSP must be explicitly configured'); if(c.app.security.csp.includes('default-src *')) throw new Error('Wildcard CSP is forbidden');"
 
       - name: Build desktop bundle
-        run: npx --yes @tauri-apps/cli@2.13.0 build --ci
+        env:
+          CARGO_TERM_COLOR: always
+          RUST_BACKTRACE: "1"
+        run: npx --yes @tauri-apps/cli@2.13.0 build --ci --verbose
 
       - name: Verify Linux installer formats
         if: runner.os == 'Linux'
@@ -212,6 +236,33 @@ jobs:
             $uninstall = Start-Process msiexec.exe -ArgumentList "/x $productCode /qn /norestart" -Wait -PassThru
             if ($uninstall.ExitCode -ne 0) { throw "MSI uninstall failed: $($uninstall.ExitCode)" }
             if (Test-Path $exe) { throw "Installed executable remains after MSI uninstall: $exe" }
+          }
+
+      - name: Install, launch, and uninstall Windows NSIS
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $nsis = @(Get-ChildItem -Path "src-tauri/target/release/bundle/nsis" -Filter *.exe)[0]
+          $install = Start-Process $nsis.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "NSIS installation failed: $($install.ExitCode)" }
+          $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+          $entry = Get-ChildItem $uninstallRoot | Get-ItemProperty | Where-Object { $_.DisplayName -eq 'MechaSim' } | Select-Object -First 1
+          if (!$entry) { throw 'NSIS MechaSim uninstall registry entry was not created' }
+          $uninstallerMatch = [regex]::Match($entry.UninstallString, '^"?(.+?uninstall\.exe)"?(?:\s|$)', 'IgnoreCase')
+          if (!$uninstallerMatch.Success) { throw "Could not resolve NSIS uninstaller: $($entry.UninstallString)" }
+          $uninstaller = $uninstallerMatch.Groups[1].Value
+          $exe = Join-Path (Split-Path $uninstaller -Parent) 'mechasim.exe'
+          try {
+            if (!(Test-Path $exe)) { throw "NSIS-installed executable not found: $exe" }
+            $app = Start-Process $exe -PassThru
+            Start-Sleep -Seconds 8
+            if ($app.HasExited) { throw "NSIS-installed MechaSim exited during first launch: $($app.ExitCode)" }
+            Stop-Process -Id $app.Id -Force
+          } finally {
+            $uninstall = Start-Process $uninstaller -ArgumentList '/S' -Wait -PassThru
+            if ($uninstall.ExitCode -ne 0) { throw "NSIS uninstall failed: $($uninstall.ExitCode)" }
+            if (Test-Path $exe) { throw "NSIS-installed executable remains after uninstall: $exe" }
           }
 
       - name: Verify macOS application and disk image

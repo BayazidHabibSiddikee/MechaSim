@@ -1416,7 +1416,7 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
     if (!built) return;
     downloadTextArtifact(
       built.svg,
-      `robosim-oscilloscope-${built.slug}.svg`,
+      `mechasim-oscilloscope-${built.slug}.svg`,
       'image/svg+xml;charset=utf-8'
     );
   };
@@ -1428,7 +1428,7 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
     if (canvasRef.current && canvasRef.current.width > 0 && canvasRef.current.height > 0) {
       exportCanvasGraphToPng(
         canvasRef.current,
-        `robosim-oscilloscope-${slug}.png`,
+        `mechasim-oscilloscope-${slug}.png`,
         `MechaSim 4-Channel Oscilloscope (${timebase.label})`,
         `${TRACE_NAMES[selectedSlotIdx]} · ${activeChannelMeta?.label ?? 'Waveform Capture'}`
       );
@@ -1436,7 +1436,7 @@ export const SimulationScope: React.FC<SimulationScopeProps> = ({
     }
     const built = buildActiveScopeSvgMarkup();
     if (built) {
-      exportSvgStringToPng(built.svg, `robosim-oscilloscope-${built.slug}.png`);
+      exportSvgStringToPng(built.svg, `mechasim-oscilloscope-${built.slug}.png`);
     }
   };
 

@@ -30,20 +30,19 @@ for (const analysis of ['op', 'ac', 'tran'] as const) {
     await page.getByTestId('toolbar-run-spice-btn').click();
     await expect(page.getByTestId('waveform-probe-window')).toBeVisible({ timeout: 30000 });
     await page.getByTestId('close-waveform-window-btn').click();
-    await expect(page.getByTestId('waveform-probe-window')).toBeHidden();
-    await expect(page.getByTestId('toolbar-run-spice-btn')).toBeVisible();
+    await expect(page.getByTestId('waveform-probe-window')).toBeHidden({ timeout: 10000 });
+    await expect(page.getByTestId('toolbar-run-spice-btn')).toBeVisible({ timeout: 10000 });
     expect(errors).toEqual([]);
   });
 }
 
-test('switches from electro-hydraulic example to PCB', async ({ page }) => {
+test('switches from electro-hydraulic SPICE to the PCB workbench', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await loadElectroHydraulicExample(page);
-  const mode = page.getByTestId('spice-analysis-mode-select');
   await page.getByTestId('header-open-pcb-btn').click();
   await expect(page.getByTestId('pcb-workbench-modal')).toBeVisible();
   await page.getByRole('button', { name: /^2D$/ }).click();
-  await expect(mode).toBeVisible();
+  await expect(page.getByTestId('spice-analysis-mode-select')).toBeVisible();
   expect(errors).toEqual([]);
 });

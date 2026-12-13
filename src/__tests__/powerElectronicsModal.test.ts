@@ -760,7 +760,7 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(html).toContain('fft-three-phase-analysis');
     expect(html).toContain('Line-to-line RMS');
     expect(html).toContain('L1 · 0°');
-    expect(html).toContain('Classified spectral peaks');
+    expect(html).toContain('Detailed spectral peak classification');
   });
 
   it('keeps rectifier FFT results finite when the load RC time constant is below the solver step', () => {
@@ -929,6 +929,8 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(openHtml).toContain('Filter Atten');
     expect(openHtml).toContain('overflow-x-auto');
     expect(openHtml).toContain('Power FFT Workbench');
+    expect(openHtml).toContain('FFT bin spacing');
+    expect(openHtml).toContain('Record resolution');
     expect(openHtml).toContain('Harmonic Component Breakdown');
 
     // When fundamental + first 3 harmonics toggle is active, renders f1–4f1 legend & marker strip

@@ -133,6 +133,7 @@ export interface DigitalTwinViewProps {
   onSelectComp: (id: string | null) => void;
   onSelectCad?: (id: string | null) => void;
   onToggleActuation: (id: string) => void;
+  onStatus?: (message: string) => void;
   onOpenCadImport?: () => void;
   onMoveCompLive?: (id: string, x: number, y: number) => void;
   onCommitMove?: (id: string, oldX: number, oldY: number, newX: number, newY: number) => void;
@@ -164,6 +165,12 @@ export function resolveDigitalTwinClickAction(params: {
       }
     }
     return { actuateCompId: null, selectCompId: undefined, selectCadId: undefined };
+  }
+  if (activeTool === 'select' && picked.compId) {
+    const comp = components.find((c) => c.id === picked.compId);
+    if (comp && isActuatable(comp.type)) {
+      return { actuateCompId: comp.id, selectCompId: comp.id, selectCadId: null };
+    }
   }
   if (picked.cadId) {
     return { actuateCompId: null, selectCompId: null, selectCadId: picked.cadId };
@@ -657,6 +664,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   onSelectComp,
   onSelectCad,
   onToggleActuation,
+  onStatus,
   onOpenCadImport,
   onMoveCompLive,
   onCommitMove,
@@ -668,7 +676,8 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   onSpiceProbeConn,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [dockOpen, setDockOpen] = useState(true);
+  // Keep the 3D objects unobstructed on entry; show the floating controls on demand.
+  const [dockOpen, setDockOpen] = useState(false);
   const [explodeFactor, setExplodeFactor] = useState(0);
   const [activePreset, setActivePreset] = useState<CameraPresetId | null>('iso');
   const [collisionEnabled, setCollisionEnabled] = useState(true);
@@ -785,6 +794,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     onSelectComp,
     onSelectCad,
     onToggleActuation,
+    onStatus,
     onMoveCompLive,
     onCommitMove,
     onRotateComp,
@@ -820,6 +830,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     onSelectComp,
     onSelectCad,
     onToggleActuation,
+    onStatus,
     onMoveCompLive,
     onCommitMove,
     onRotateComp,
@@ -850,6 +861,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     pos: [number, number, number];
     target: [number, number, number];
   }>({ active: false, pos: CAMERA_PRESETS.iso.pos, target: CAMERA_PRESETS.iso.target });
+  const cameraDistanceScaleRef = useRef(1);
 
   // Stable single WebGLRenderer lifecycle
   useEffect(() => {
@@ -865,7 +877,14 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     scene.fog = new THREE.FogExp2(0x11151c, 0.032);
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
-    camera.position.set(...CAMERA_PRESETS.iso.pos);
+    const initialCameraScale = Math.max(1, Math.min(2.5, 1.3 / (width / height)));
+    cameraDistanceScaleRef.current = initialCameraScale;
+    const [initialTargetX, initialTargetY, initialTargetZ] = CAMERA_PRESETS.iso.target;
+    camera.position.set(
+      initialTargetX + (CAMERA_PRESETS.iso.pos[0] - initialTargetX) * initialCameraScale,
+      initialTargetY + (CAMERA_PRESETS.iso.pos[1] - initialTargetY) * initialCameraScale,
+      initialTargetZ + (CAMERA_PRESETS.iso.pos[2] - initialTargetZ) * initialCameraScale,
+    );
 
     const renderer = new THREE.WebGLRenderer({
       antialias: !isSoftwareGl,
@@ -873,6 +892,8 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     });
     renderer.setSize(width, height);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.domElement.dataset.testid = 'digital-twin-canvas';
+    renderer.domElement.dataset.cameraDistanceScale = String(initialCameraScale);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
@@ -1260,6 +1281,28 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       for (const c of comps) {
         const rig = buildComponentAssembly3D(c, centerX, centerY, mats);
         rig.root.position.y = currentExplode * rig.explodeLift;
+        if (isActuatable(c.type)) {
+          // Invisible, forgiving body target: tiny mesh details made 3D valve clicks unreliable.
+          const hitTargetMaterial = new THREE.MeshBasicMaterial({
+            transparent: true,
+            opacity: 0,
+            colorWrite: false,
+            depthWrite: false,
+          });
+          rig.ownedMaterials.push(hitTargetMaterial);
+          const hitTarget = new THREE.Mesh(
+            new THREE.BoxGeometry(
+              Math.max(0.5, c.width * WORLD_SCALE * 0.78),
+              0.5,
+              Math.max(0.48, c.height * WORLD_SCALE * 0.78)
+            ),
+            hitTargetMaterial
+          );
+          hitTarget.position.y = 0.28;
+          hitTarget.userData.compId = c.id;
+          hitTarget.userData.isActuationHitTarget = true;
+          rig.root.add(hitTarget);
+        }
         assemblyGroup.add(rig.root);
         rigs.push(rig);
         rigMap.set(c.id, rig);
@@ -1650,6 +1693,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       for (const h of hits) {
         if (h.object.userData?.isHelperOverlay || h.object.userData?.isGizmo) continue;
         if (typeof h.object.userData?.connId === 'string') {
+          if (activeToolRef.current === 'toggle') continue;
           return { compId: null, cadId: null, connId: h.object.userData.connId };
         }
         if (typeof h.object.userData?.cadId === 'string') {
@@ -1666,7 +1710,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     const onPointerDown = (e: PointerEvent) => {
       pointerDownPos = { x: e.clientX, y: e.clientY };
       if (e.button !== 0) return;
-      if (spiceProbeModeRef.current) return;
+      if (spiceProbeModeRef.current && activeToolRef.current === 'select') return;
       if (activeToolRef.current === 'toggle') return;
 
       if (edit3dModeRef.current === 'move' && transformControls.object) {
@@ -1859,7 +1903,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       const dy = e.clientY - pointerDownPos.y;
       if (Math.hypot(dx, dy) > 5) return; // Ignore orbit drags
       const picked = pickTarget(e);
-      if (spiceProbeModeRef.current) {
+      if (spiceProbeModeRef.current && activeToolRef.current === 'select') {
         if (picked.connId) {
           callbacksRef.current.onSpiceProbeConn?.(picked.connId);
           return;
@@ -1876,6 +1920,13 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       });
       if (outcome.actuateCompId) {
         callbacksRef.current.onToggleActuation(outcome.actuateCompId);
+      } else if (activeToolRef.current === 'toggle' && picked.compId) {
+        const target = componentsRef.current.find((comp) => comp.id === picked.compId);
+        if (target) {
+          callbacksRef.current.onStatus?.(`${target.name} cannot be manually actuated`);
+        }
+      } else if (activeToolRef.current === 'toggle' && !picked.compId) {
+        callbacksRef.current.onStatus?.('No component was hit. Click a valve, switch, or other actuatable body.');
       }
       if (outcome.selectCadId !== undefined) {
         callbacksRef.current.onSelectCad?.(outcome.selectCadId);
@@ -1886,23 +1937,11 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       requestRender();
     };
 
-    const onDblClick = (e: MouseEvent) => {
-      if (activeToolRef.current === 'toggle') return;
-      const picked = pickTarget(e);
-      if (!picked.compId) return;
-      const comp = componentsRef.current.find((c) => c.id === picked.compId);
-      if (comp && isActuatable(comp.type)) {
-        callbacksRef.current.onToggleActuation(picked.compId);
-        requestRender();
-      }
-    };
-
     renderer.domElement.addEventListener('pointerdown', onPointerDown, { capture: true });
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
     renderer.domElement.addEventListener('click', onClick);
-    renderer.domElement.addEventListener('dblclick', onDblClick);
 
     // Update all 3D mechanical assemblies, tracked world port anchors & hoses from SimulationSnapshot
     const updateSceneKinematics = (dt: number): boolean => {
@@ -2405,11 +2444,33 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
     controls.addEventListener('change', requestRender);
 
     // ResizeObserver for responsive workspace split/collapse
+    let previousAspect = camera.aspect;
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = Math.max(1, Math.floor(entry.contentRect.width));
         const h = Math.max(1, Math.floor(entry.contentRect.height));
-        camera.aspect = w / h;
+        const nextAspect = w / h;
+        if (previousAspect > 0 && nextAspect > 0) {
+          const distanceScale = Math.max(0.5, Math.min(2.5, previousAspect / nextAspect));
+          if (Math.abs(distanceScale - 1) > 0.01) {
+            const offset = camera.position.clone().sub(controls.target).multiplyScalar(distanceScale);
+            camera.position.copy(controls.target).add(offset);
+            if (cameraGoalRef.current.active) {
+              const goal = cameraGoalRef.current;
+              const [tx, ty, tz] = goal.target;
+              cameraGoalRef.current.pos = [
+                tx + (goal.pos[0] - tx) * distanceScale,
+                ty + (goal.pos[1] - ty) * distanceScale,
+                tz + (goal.pos[2] - tz) * distanceScale,
+              ];
+            }
+            controls.update();
+            cameraDistanceScaleRef.current *= distanceScale;
+            renderer.domElement.dataset.cameraDistanceScale = String(cameraDistanceScaleRef.current);
+          }
+        }
+        previousAspect = nextAspect;
+        camera.aspect = nextAspect;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
         requestRender();
@@ -2434,7 +2495,6 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
       renderer.domElement.removeEventListener('click', onClick);
-      renderer.domElement.removeEventListener('dblclick', onDblClick);
       clearAssembly();
       clearCadModels();
       clearBreadboardParts3D();
@@ -2569,10 +2629,17 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
 
   const applyCameraPreset = (preset: CameraPresetId) => {
     setActivePreset(preset);
+    const spec = CAMERA_PRESETS[preset];
+    const [targetX, targetY, targetZ] = spec.target;
+    const distanceScale = cameraDistanceScaleRef.current;
     cameraGoalRef.current = {
       active: true,
-      pos: CAMERA_PRESETS[preset].pos,
-      target: CAMERA_PRESETS[preset].target,
+      pos: [
+        targetX + (spec.pos[0] - targetX) * distanceScale,
+        targetY + (spec.pos[1] - targetY) * distanceScale,
+        targetZ + (spec.pos[2] - targetZ) * distanceScale,
+      ],
+      target: spec.target,
     };
     requestRenderRef.current?.();
   };
@@ -2647,7 +2714,7 @@ export const DigitalTwinView: React.FC<DigitalTwinViewProps> = ({
   };
 
   return (
-    <div className="relative flex-1 min-h-0 bg-[#11151C] overflow-hidden select-none">
+    <div className="relative flex-1 min-w-0 min-h-0 w-full bg-[#11151C] overflow-hidden select-none">
       {/* Isolated WebGL mount container (accepts 3D breadboard part drops) */}
       <div
         ref={mountRef}

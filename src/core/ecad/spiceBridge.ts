@@ -138,7 +138,7 @@ export function exportCircuitToSpiceNetlist(
   const graph = extractUnifiedEcadGraph(circuit);
 
   const lines: string[] = [
-    `* ${graph.title} - Exported from RoboSim (FluidSim Studio)`,
+    `* ${graph.title} - Exported from MechaSim`,
     `* Compatible with NI Multisim, LTspice, KiCad ngspice & Proteus SPICE`,
     `* Electrical/PLC components: ${graph.electricalComponents.length} | Filtered fluid parts: ${graph.filteredFluidCount}`,
   ];
@@ -428,7 +428,7 @@ export function exportCircuitToSpiceNetlist(
 
   lines.push('.TRAN 1m 200m', '.END');
 
-  const safeName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'RoboSim_Netlist';
+  const safeName = graph.title.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Netlist';
   return {
     content: `${lines.join('\n')}\n`,
     filename: `${safeName}.cir`,

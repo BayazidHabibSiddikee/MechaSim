@@ -89,5 +89,5 @@ export function formatDisplacementStepCsv(
 
 export function buildTelemetryCsvFilename(componentName: string): string {
   const slug = componentName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'component';
-  return `fluidsim-telemetry-${slug}.csv`;
+  return `mechasim-telemetry-${slug}.csv`;
 }

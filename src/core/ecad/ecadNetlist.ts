@@ -327,7 +327,7 @@ export function extractUnifiedEcadGraph(circuit: CircuitData): UnifiedEcadGraph 
   }
 
   return {
-    title: circuit.name || 'RoboSim_Electrical_Export',
+    title: circuit.name || 'MechaSim_Electrical_Export',
     electricalComponents,
     filteredFluidCount,
     electricalConnections,
