@@ -5268,7 +5268,7 @@ void loop() {
   {
     id: 'esp32_cam_oled_live_view',
     title: 'ESP32-CAM Live Camera View on SSD1306 OLED',
-    subtitle: 'OV2640 Camera Stream -> I²C 128×64 OLED Viewfinder + GPIO4 Flash LED & Snapshot Trigger',
+    subtitle: 'PC webcam preview -> simulated ESP32-CAM + I²C 128×64 OLED + flash/snapshot controls',
     mode: 'electrical',
     recommendedDomain: 'electrical',
     data: buildWiredCircuit(
@@ -5447,9 +5447,9 @@ void loop() {
             title: 'ESP32-CAM -> SSD1306 OLED',
             note_color: 'cyan',
             text:
-              '1. Press Play to stream live OV2640 camera frames onto the SSD1306 128×64 OLED viewfinder.\n\n' +
-              '2. Toggle "Flash & Snapshot Trigger (GPIO12)" to illuminate the GPIO4 Flash LED and brighten the OLED exposure.\n\n' +
-              '3. Open Hardware Lab to view the full OV2640 RTSP stream, live Preview thumbnail, and edit the C++ firmware.',
+              '1. Open Hardware Lab and choose Start PC Camera. Allow camera access when the browser asks.\n\n' +
+              '2. Press Run. The PC webcam is downsampled to a low-resolution monochrome preview on the simulated SSD1306 OLED.\n\n' +
+              '3. The Flash & Snapshot controls affect the simulation. This preset does not emulate OV2640 sensor hardware or provide an RTSP stream.',
           },
         },
       ],
