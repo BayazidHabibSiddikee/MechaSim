@@ -98,10 +98,18 @@ export function parsePcbDocument(raw: string): PcbDocument {
   const validHoles = layout.mountingHoles.every((hole) => isRecord(hole) && typeof hole.id === 'string' &&
     finite(hole.xMm) && finite(hole.yMm) && positive(hole.drillDiaMm) &&
     finite(hole.annularDiaMm) && hole.annularDiaMm >= hole.drillDiaMm);
+  const boardConfig = layout.config as Record<string, unknown>;
   const validManualRoutes = doc.manualRoutes === undefined || (Array.isArray(doc.manualRoutes) &&
-    doc.manualRoutes.every((route) => isRecord(route) && typeof route.id === 'string' && !!route.id &&
-      typeof route.fromPadId === 'string' && typeof route.toPadId === 'string' && route.fromPadId !== route.toPadId &&
-      (route.layer === 'F.Cu' || route.layer === 'B.Cu')));
+    doc.manualRoutes.every((route) => {
+      if (!isRecord(route) || typeof route.id !== 'string' || !route.id ||
+          typeof route.fromPadId !== 'string' || typeof route.toPadId !== 'string' ||
+          route.fromPadId === route.toPadId || (route.layer !== 'F.Cu' && route.layer !== 'B.Cu')) return false;
+      if (route.waypoints === undefined) return true;
+      return Array.isArray(route.waypoints) && route.waypoints.length <= 64 &&
+        route.waypoints.every((point) => isRecord(point) && finite(point.xMm) && finite(point.yMm) &&
+          point.xMm >= 0 && point.yMm >= 0 && point.xMm <= (boardConfig.widthMm as number) &&
+          point.yMm <= (boardConfig.heightMm as number));
+    }));
   const manualRoutesMatchGeometry = doc.manualRoutes === undefined || (Array.isArray(doc.manualRoutes) && (() => {
     const routeIds = new Set<string>();
     const footprints = layout.footprints as unknown[];

@@ -37,7 +37,7 @@ describe('versioned PCB document', () => {
     ];
     withPads.nets = [{ netName: 'N1', isPowerOrGround: false, padIds: ['r1:1', 'r2:1'] }];
     const saved = createPcbDocument(withPads, 'circuit_1', [
-      { id: 'route_1', fromPadId: 'r1:1', toPadId: 'r2:1', layer: 'B.Cu' },
+      { id: 'route_1', fromPadId: 'r1:1', toPadId: 'r2:1', layer: 'B.Cu', waypoints: [{ xMm: 25.4, yMm: 25.4 }] },
     ]);
     expect(parsePcbDocument(serializePcbDocument(saved)).manualRoutes).toEqual(saved.manualRoutes);
   });

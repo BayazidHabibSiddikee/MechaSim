@@ -55,6 +55,7 @@ export interface PcbManualRoute {
   fromPadId: string;
   toPadId: string;
   layer: PcbCopperLayer;
+  waypoints?: Array<{ xMm: number; yMm: number }>;
 }
 
 export interface PcbVia {
@@ -1136,11 +1137,25 @@ export function applyManualPcbRoutes(layout: PcbLayoutResult, routes: PcbManualR
     const widthMm = net.isPowerOrGround ? layout.config.powerTraceWidthMm : layout.config.signalTraceWidthMm;
     const otherPads = layout.footprints.flatMap((footprint) => footprint.pads)
       .filter((pad) => pad.id !== start.id && pad.id !== end.id && pad.netName !== net.netName && padExistsOnLayer(pad, route.layer));
-    const points = routePcbPath({
-      start, end, config: layout.config, layer: route.layer, netName: net.netName, widthMm,
-      blockedPads: otherPads, traces: otherTraces, vias: layout.vias, mountingHoles: layout.mountingHoles,
-    });
-    if (!points) continue;
+    const routeStops = [...(route.waypoints ?? []), end];
+    if (routeStops.some((point) => !Number.isFinite(point.xMm) || !Number.isFinite(point.yMm) ||
+      point.xMm < 0 || point.yMm < 0 || point.xMm > layout.config.widthMm || point.yMm > layout.config.heightMm)) continue;
+    const points: Array<{ xMm: number; yMm: number }> = [];
+    let legStart: { xMm: number; yMm: number } = start;
+    let validPath = true;
+    for (const legEnd of routeStops) {
+      const leg = routePcbPath({
+        start: legStart, end: legEnd, config: layout.config, layer: route.layer, netName: net.netName, widthMm,
+        blockedPads: otherPads, traces: otherTraces, vias: layout.vias, mountingHoles: layout.mountingHoles,
+      });
+      if (!leg) {
+        validPath = false;
+        break;
+      }
+      points.push(...(points.length ? leg.slice(1) : leg));
+      legStart = legEnd;
+    }
+    if (!validPath) continue;
     if (replaced >= 0) traces.splice(replaced, 1);
     const manualTraceId = `manual_${route.id.replace(/[^A-Za-z0-9_-]/g, '_')}`;
     if (traces.some((trace) => trace.id === manualTraceId)) {

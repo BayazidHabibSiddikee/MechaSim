@@ -39,11 +39,13 @@ describe('PCB placement edits', () => {
     ];
     const layout = buildPcbLayoutFromCircuit(components, connections);
     const [fromPadId, toPadId] = layout.nets[0].padIds;
-    const edited = applyManualPcbRoutes(layout, [{ id: 'route-test', fromPadId, toPadId, layer: 'B.Cu' }]);
+    const waypoint = { xMm: 60.96, yMm: 71.12 };
+    const edited = applyManualPcbRoutes(layout, [{ id: 'route-test', fromPadId, toPadId, layer: 'B.Cu', waypoints: [waypoint] }]);
     const manual = edited.traces.find((trace) => trace.id === 'manual_route-test');
 
     expect(manual?.layer).toBe('B.Cu');
     expect(manual?.points.length).toBeGreaterThanOrEqual(2);
+    expect(manual?.points).toContainEqual(waypoint);
     expect(edited.drc.totalTraceLengthMm).toBeGreaterThan(0);
   });
 

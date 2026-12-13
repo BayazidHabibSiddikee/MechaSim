@@ -164,3 +164,30 @@ test('routes adjacent same-net pads interactively and renders the copper path', 
   await expect(page.locator('[data-testid^="pcb-trace-manual_"]')).toHaveCount(1);
   await expect(page.locator('footer')).toContainText(/run DRC before fabrication export/i);
 });
+
+test('honors user-placed board waypoints while routing a same-net connection', async ({ page }) => {
+  await openElectronicBoardEditor(page);
+  await page.getByTestId('pcb-manual-route-toggle').click();
+  const padNets = await page.locator('[data-testid^="pcb-pad-"]').evaluateAll((elements) =>
+    elements.map((element) => ({ id: element.getAttribute('data-testid'), net: element.getAttribute('data-pad-net') }))
+  );
+  const connectedNet = padNets.find((entry) => entry.net && padNets.filter((candidate) => candidate.net === entry.net).length >= 2)?.net;
+  expect(connectedNet).toBeTruthy();
+  const matchingPads = page.locator(`[data-testid^="pcb-pad-"][data-pad-net="${connectedNet}"]`);
+  await matchingPads.nth(0).click();
+  const board = page.getByTestId('pcb-board-svg');
+  const target = await board.evaluate((svg: SVGSVGElement) => {
+    const point = svg.createSVGPoint();
+    point.x = 60.96;
+    point.y = 71.12;
+    const screen = point.matrixTransform(svg.getScreenCTM()!);
+    return { x: screen.x, y: screen.y };
+  });
+  await page.mouse.click(target.x, target.y);
+  await expect(page.getByTestId('pcb-route-waypoint')).toHaveAttribute('data-x-mm', '60.96');
+  await expect(page.getByTestId('pcb-route-waypoint')).toHaveAttribute('data-y-mm', '71.12');
+  await matchingPads.nth(1).click();
+  const manualTrace = page.locator('[data-testid^="pcb-trace-manual_"]');
+  await expect(manualTrace).toHaveCount(1);
+  await expect(manualTrace).toHaveAttribute('points', /60\.96,71\.12/);
+});

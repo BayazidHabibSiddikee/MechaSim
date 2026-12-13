@@ -232,6 +232,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [manualRouteMode, setManualRouteMode] = useState(false);
   const [manualRouteLayer, setManualRouteLayer] = useState<'F.Cu' | 'B.Cu'>('F.Cu');
   const [manualRouteStartPad, setManualRouteStartPad] = useState<string | null>(null);
+  const [manualRouteWaypoints, setManualRouteWaypoints] = useState<Array<{ xMm: number; yMm: number }>>([]);
 
   // Visibility & viewport state
   const [showTopCopper, setShowTopCopper] = useState<boolean>(true);
@@ -665,6 +666,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     event.stopPropagation();
     if (!manualRouteStartPad) {
       setManualRouteStartPad(padId);
+      setManualRouteWaypoints([]);
       const pad = activeLayout.footprints.flatMap((footprint) => footprint.pads).find((item) => item.id === padId);
       onStatus?.(pad?.netName
         ? `Start selected on ${pad.netName}. Choose an adjacent same-net pad.`
@@ -696,6 +698,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       fromPadId: from.id,
       toPadId: to!.id,
       layer: manualRouteLayer,
+      waypoints: manualRouteWaypoints,
     };
     const nextRoutes = [...manualRoutes.filter((item) =>
       !((item.fromPadId === from.id && item.toPadId === to!.id) || (item.fromPadId === to!.id && item.toPadId === from.id))), route];
@@ -708,7 +711,26 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     setManualRoutes(nextRoutes);
     setSelectedNetName(from.netName);
     setManualRouteStartPad(null);
+    setManualRouteWaypoints([]);
     onStatus?.(`Routed ${from.netName} on ${manualRouteLayer}; run DRC before fabrication export.`);
+  };
+
+  const addManualRouteWaypoint = (event: React.MouseEvent<SVGSVGElement>) => {
+    if (!manualRouteMode || entryMode !== 'create' || !manualRouteStartPad) return;
+    const target = event.target as Element;
+    if (target.closest('[data-testid^="pcb-pad-"]') || target.closest('[data-testid^="pcb-footprint-"]') ||
+        target.closest('[data-testid^="pcb-board-marker-"]')) return;
+    const point = pcbPointFromClient(event.clientX, event.clientY);
+    if (!point) return;
+    const pitch = Math.max(0.1, pcbConfig.gridPitchMm);
+    const snapped = {
+      xMm: Number((Math.round(point.xMm / pitch) * pitch).toFixed(2)),
+      yMm: Number((Math.round(point.yMm / pitch) * pitch).toFixed(2)),
+    };
+    if (snapped.xMm < 1 || snapped.yMm < 1 || snapped.xMm > activeLayout.config.widthMm - 1 ||
+        snapped.yMm > activeLayout.config.heightMm - 1) return;
+    setManualRouteWaypoints((waypoints) => [...waypoints, snapped]);
+    onStatus?.(`Waypoint ${manualRouteWaypoints.length + 1} added at ${snapped.xMm.toFixed(2)}, ${snapped.yMm.toFixed(2)} mm.`);
   };
 
   const movePcbFootprintDrag = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -1150,6 +1172,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       onClick={() => {
                         setManualRouteMode((enabled) => !enabled);
                         setManualRouteStartPad(null);
+                        setManualRouteWaypoints([]);
                       }}
                       className={`rounded px-2 py-1 text-xs border ${manualRouteMode ? 'border-emerald-500 bg-emerald-950 text-emerald-200' : 'border-[var(--fs-border-strong)] bg-[var(--fs-input)]'}`}
                     >{manualRouteMode ? 'Cancel routing' : 'Route pads'}</button>
@@ -1161,9 +1184,20 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       className="rounded border border-[var(--fs-border-strong)] bg-[var(--fs-input)] px-2 py-1">
                       <option value="F.Cu">F.Cu</option><option value="B.Cu">B.Cu</option>
                     </select>
-                    <span className="text-[var(--fs-text-3)]">{manualRouteMode ? (manualRouteStartPad ? 'Choose an adjacent same-net pad' : 'Click start pad, then end pad') : 'Select Route pads to edit copper'}</span>
+                    <span className="text-[var(--fs-text-3)]">{manualRouteMode ? (manualRouteStartPad ? `Add waypoints (${manualRouteWaypoints.length}), then click adjacent same-net pad` : 'Click start pad, add board waypoints, then end pad') : 'Select Route pads to edit copper'}</span>
                   </div>
-                  <p className="text-[10px] leading-snug text-[var(--fs-text-3)]">The obstacle-aware router calculates the path. Manual routing currently replaces adjacent schematic connections; DRC remains required before export.</p>
+                  {manualRouteMode && manualRouteStartPad && (
+                    <div className="flex items-center gap-2">
+                      <button type="button" data-testid="pcb-route-undo-waypoint" disabled={manualRouteWaypoints.length === 0}
+                        onClick={() => setManualRouteWaypoints((waypoints) => waypoints.slice(0, -1))}
+                        className="rounded border border-[var(--fs-border-strong)] px-2 py-1 text-[10px] disabled:opacity-40">Undo waypoint</button>
+                      <button type="button" data-testid="pcb-route-clear-waypoints" disabled={manualRouteWaypoints.length === 0}
+                        onClick={() => setManualRouteWaypoints([])}
+                        className="rounded border border-[var(--fs-border-strong)] px-2 py-1 text-[10px] disabled:opacity-40">Clear waypoints</button>
+                      <span className="text-[10px] text-[var(--fs-text-3)]">Waypoints snap to the board grid.</span>
+                    </div>
+                  )}
+                  <p className="text-[10px] leading-snug text-[var(--fs-text-3)]">The obstacle-aware router finds a clear route through your waypoints. Only adjacent same-net connections can be replaced; DRC remains required before export.</p>
                 </div>
 
                 {selectedFp && (
@@ -1711,6 +1745,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                   onPointerMove={movePcbFootprintDrag}
                   onPointerUp={finishPcbFootprintDrag}
                   onPointerCancel={finishPcbFootprintDrag}
+                  onClick={addManualRouteWaypoint}
                   onMouseMove={(e) => {
                     setPcbHoverCoord(pcbPointFromClient(e.clientX, e.clientY));
                   }}
@@ -1759,6 +1794,27 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         strokeWidth={0.15}
                       />
                     ))}
+
+                  {manualRouteMode && manualRouteStartPad && manualRouteWaypoints.length > 0 && (() => {
+                    const start = activeLayout.footprints.flatMap((footprint) => footprint.pads)
+                      .find((pad) => pad.id === manualRouteStartPad);
+                    if (!start) return null;
+                    const points = [start, ...manualRouteWaypoints];
+                    return (
+                      <g data-testid="pcb-route-waypoint-preview" pointerEvents="none">
+                        <polyline points={points.map((point) => `${point.xMm},${point.yMm}`).join(' ')}
+                          fill="none" stroke="#fbbf24" strokeWidth={0.45} strokeDasharray="1.2 0.8" />
+                        {manualRouteWaypoints.map((point, index) => (
+                          <g key={`${point.xMm}-${point.yMm}-${index}`} data-testid="pcb-route-waypoint"
+                            data-x-mm={point.xMm} data-y-mm={point.yMm}>
+                            <circle cx={point.xMm} cy={point.yMm} r={0.85} fill="#fbbf24" stroke="#111827" strokeWidth={0.2} />
+                            <text x={point.xMm} y={point.yMm + 0.32} textAnchor="middle" fontSize={0.75}
+                              fontFamily="monospace" fill="#111827">{index + 1}</text>
+                          </g>
+                        ))}
+                      </g>
+                    );
+                  })()}
 
                   {/* Bottom Copper Traces */}
                   {showBottomCopper &&
