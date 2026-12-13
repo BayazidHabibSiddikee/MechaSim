@@ -226,11 +226,9 @@ export function App() {
   const [snapshots, setSnapshots] = useState<ProjectSnapshotEntry[]>(() => loadProjectSnapshots());
   const [resizingSide, setResizingSide] = useState<'left' | 'right' | null>(null);
 
-  const initialCompId = initialPreset.data.components[0]?.id ?? null;
-  const [selectedCompId, setSelectedCompId] = useState<string | null>(initialCompId);
-  const [selectedCompIds, setSelectedCompIds] = useState<string[]>(
-    initialCompId ? [initialCompId] : []
-  );
+  // Start with a clean canvas; users select parts when they are ready to edit them.
+  const [selectedCompId, setSelectedCompId] = useState<string | null>(null);
+  const [selectedCompIds, setSelectedCompIds] = useState<string[]>([]);
   const [selectedConnId, setSelectedConnId] = useState<string | null>(null);
   const [selectedConnIds, setSelectedConnIds] = useState<string[]>([]);
   const [selectedWireSegments, setSelectedWireSegments] = useState<WireSegmentRef[]>([]);

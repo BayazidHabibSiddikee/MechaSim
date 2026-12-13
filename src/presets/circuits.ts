@@ -3220,7 +3220,7 @@ void loop() {
         {
           id: 'p1_cyl',
           type: 'pneu_cylinder_double',
-          name: 'Double-Acting Cylinder 1A',
+          name: 'Cylinder 1A',
           x: 340,
           y: 80,
           width: 140,
@@ -3231,7 +3231,7 @@ void loop() {
         {
           id: 'p1_gA',
           type: 'pressure_gauge',
-          name: 'Chamber A Gauge',
+          name: 'Gauge A',
           x: 200,
           y: 160,
           width: 64,
@@ -3242,7 +3242,7 @@ void loop() {
         {
           id: 'p1_gB',
           type: 'pressure_gauge',
-          name: 'Chamber B Gauge',
+          name: 'Gauge B',
           x: 560,
           y: 160,
           width: 64,
@@ -3253,7 +3253,7 @@ void loop() {
         {
           id: 'p1_v52',
           type: 'valve_5_2',
-          name: '5/2 Manual Valve (1V1)',
+          name: 'Valve 1V1',
           x: 360,
           y: 260,
           width: 112,
@@ -3264,7 +3264,7 @@ void loop() {
         {
           id: 'p1_silR',
           type: 'silencer',
-          name: 'Exhaust R (3)',
+          name: 'Exhaust R',
           x: 280,
           y: 380,
           width: 56,
@@ -3275,7 +3275,7 @@ void loop() {
         {
           id: 'p1_silS',
           type: 'silencer',
-          name: 'Exhaust S (5)',
+          name: 'Exhaust S',
           x: 480,
           y: 380,
           width: 56,
@@ -3286,7 +3286,7 @@ void loop() {
         {
           id: 'p1_frl',
           type: 'air_service_unit',
-          name: 'Air Service Unit (FRL · 6 bar)',
+          name: 'FRL · 6 bar',
           x: 180,
           y: 440,
           width: 96,
@@ -3297,7 +3297,7 @@ void loop() {
         {
           id: 'p1_air',
           type: 'air_supply',
-          name: 'Compressed Air Supply (6 bar)',
+          name: 'Air Supply · 6 bar',
           x: 60,
           y: 440,
           width: 64,

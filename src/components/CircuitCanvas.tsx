@@ -3848,7 +3848,19 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
 
                 {/* Component Label positioned cleanly below rotated visual bounds */}
                 {showPinLabels && comp.type !== 'text_label' && comp.type !== 'sticky_note' && (
-                  <text
+                  <>
+                    <rect
+                      x={cx - comp.name.length * 3.2 - 4}
+                      y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16) - 12}
+                      width={comp.name.length * 6.4 + 8}
+                      height={16}
+                      rx={4}
+                      fill="#F8FAFC"
+                      stroke="#CBD5E1"
+                      strokeWidth={0.6}
+                      pointerEvents="none"
+                    />
+                    <text
                     data-testid="component-name-label"
                     x={cx}
                     y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16)}
@@ -3857,12 +3869,15 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     fontWeight={500}
                     fill={sensorStatus.shouldGlowPulse ? '#047857' : isSel ? '#0369A1' : '#334155'}
                     stroke="#F8FAFC"
-                    strokeWidth={3.5}
+                    strokeWidth={6}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
                     paintOrder="stroke"
                     pointerEvents="none"
                   >
                     {comp.name}
-                  </text>
+                    </text>
+                  </>
                 )}
               </g>
             );

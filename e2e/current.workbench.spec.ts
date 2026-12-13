@@ -10,6 +10,21 @@ const component = (id: string, type: string, x: number, properties: CircuitCompo
   id, type, name: id, x, y: 160, width: 80, height: 60, rotation: 0, properties,
 });
 
+test('fresh workspace opens with a clean unselected design', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Inspector' })).toBeVisible();
+  await expect(page.getByText(/Click any component or wire on the canvas to view live readings/)).toBeVisible();
+});
+
+test('an unselected startup lets users select and edit parts normally', async ({ page }) => {
+  await page.goto('/');
+  const cylinder = page.getByTestId('canvas-component-p1_cyl');
+  await expect(cylinder).toBeVisible();
+  await cylinder.click();
+  await page.keyboard.press('r');
+  await expect(page.getByText(/Rotated component 90° CW/i)).toBeVisible();
+});
+
 test('fresh workspace opens one design and leaves the example labs available on demand', async ({ page }) => {
   await page.goto('/');
   const tabs = page.getByRole('tablist', { name: 'Open circuits' }).getByRole('tab');
