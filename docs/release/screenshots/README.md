@@ -1,12 +1,16 @@
 # MechaSim release screenshots
 
-These 1600×900 captures are included for PR review and release materials. They
-are captured from the current Chromium workbench by
+These current-workbench captures are included for PR review and release
+materials. They are captured from the current Chromium workbench by
 `scripts/record-mcp-demo.ts`.
 
 ## First-launch workbench
 
 ![MechaSim opens one pneumatic design in the workbench](./workbench-start.png)
+
+## Minimum desktop window
+
+![MechaSim at 1024 by 680 with the circuit fitted and main controls visible](./minimum-window.png)
 
 ## FFT spectrum analysis
 

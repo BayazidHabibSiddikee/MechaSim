@@ -19,6 +19,57 @@ test('fresh workspace opens one design and leaves the example labs available on 
   await expect(tabs).toHaveCount(8);
 });
 
+test('minimum desktop width keeps the design, main controls, and SPICE action in view', async ({ page }) => {
+  await page.goto('/');
+  await page.setViewportSize({ width: 1024, height: 680 });
+  const canvas = page.getByTestId('circuit-canvas');
+  await expect(canvas).toBeVisible();
+  const canvasBox = await canvas.boundingBox();
+  const headerBox = await page.getByTestId('header-compact-toolbar').boundingBox();
+  const spiceToolbarBox = await page.getByTestId('spice-analysis-toolbar').boundingBox();
+  const spiceRunBox = await page.getByTestId('toolbar-run-spice-btn').boundingBox();
+  if (!canvasBox || !headerBox || !spiceToolbarBox || !spiceRunBox) {
+    throw new Error('A primary workbench control has no visible layout box at 1024×680');
+  }
+  await expect.poll(async () => {
+    const currentCanvasBox = await canvas.boundingBox();
+    const bounds = await page.locator('[data-testid^="canvas-component-"]').evaluateAll((elements) =>
+      elements.map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+      })
+    );
+    return Boolean(currentCanvasBox && bounds.length > 0 && bounds.every((rect) =>
+      rect.left >= currentCanvasBox.x - 2 && rect.top >= currentCanvasBox.y - 2 &&
+      rect.right <= currentCanvasBox.x + currentCanvasBox.width + 2 &&
+      rect.bottom <= currentCanvasBox.y + currentCanvasBox.height + 2
+    ));
+  }, { timeout: 5000 }).toBe(true);
+  expect(headerBox.x + headerBox.width).toBeLessThanOrEqual(1024);
+  expect(spiceRunBox.x).toBeGreaterThanOrEqual(spiceToolbarBox.x);
+  expect(spiceRunBox.x + spiceRunBox.width).toBeLessThanOrEqual(spiceToolbarBox.x + spiceToolbarBox.width);
+  const unnamedButtons = await page.locator('button:visible').evaluateAll((buttons) =>
+    buttons.filter((button) => {
+      const label = button.getAttribute('aria-label') || button.getAttribute('title') || button.textContent || '';
+      return label.trim().length === 0;
+    }).map((button) => button.outerHTML.slice(0, 160))
+  );
+  expect(unnamedButtons).toEqual([]);
+  const componentBounds = await page.locator('[data-testid^="canvas-component-"]').evaluateAll((elements) =>
+    elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    })
+  );
+  expect(componentBounds.length).toBeGreaterThan(0);
+  for (const bounds of componentBounds) {
+    expect(bounds.left).toBeGreaterThanOrEqual(canvasBox.x - 2);
+    expect(bounds.top).toBeGreaterThanOrEqual(canvasBox.y - 2);
+    expect(bounds.right).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 2);
+    expect(bounds.bottom).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 2);
+  }
+});
+
 async function click3dComponent(page: import('@playwright/test').Page, componentToClick: CircuitComponent) {
   const canvas = page.getByTestId('digital-twin-canvas');
   await expect(canvas).toBeVisible();

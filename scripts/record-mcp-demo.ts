@@ -123,6 +123,11 @@ async function main() {
     await capturePage.goto(url);
     await capturePage.getByTestId('circuit-canvas').waitFor();
     await capturePage.screenshot({ path: resolve('docs/release/screenshots/workbench-start.png') });
+    await capturePage.setViewportSize({ width: 1024, height: 680 });
+    await capturePage.waitForTimeout(500);
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/minimum-window.png') });
+    await capturePage.setViewportSize({ width: 1600, height: 900 });
+    await capturePage.waitForTimeout(250);
     await capturePage.getByTestId('header-open-power-fft-btn').click();
     await capturePage.getByTestId('power-electronics-modal').waitFor();
     await capturePage.screenshot({ path: resolve('docs/release/screenshots/fft-analysis.png') });

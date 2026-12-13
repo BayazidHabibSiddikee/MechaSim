@@ -50,7 +50,7 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 ## Phase 5 — Native Desktop Distribution & CAD-Integrated 3D Digital Twin (In Progress)
 - [x] Package MechaSim with Tauri for Linux (`.deb`, AppImage), Windows (MSI, NSIS), and macOS (`.app`, DMG) in platform-native CI.
 - [x] Run Linux `.deb` install/launch/uninstall, AppImage launch, and Windows MSI install/launch/uninstall smoke checks on CI runners.
-- [ ] Run Windows NSIS install/launch/uninstall smoke checks on CI runners (workflow change pending CI verification).
+- [x] Run Windows NSIS install/launch/uninstall smoke checks on CI runners.
 - [ ] Complete organization code signing and clean-machine install/upgrade/uninstall qualification before public distribution.
 - [x] Implement synchronized `2D | Split | 3D` Digital Twin workspace powered by Three.js driven live by `SimulationSnapshot` (`src/components/DigitalTwinView.tsx`)
 - [x] Build parametric 3D procedural component models (cylinders scaled by `bore`, `rod_diameter`, `stroke`; valves, pumps, motors, tanks, accumulators scaled by properties) with exact per-port 3D anchor maps & rotated port-to-port hose routing (`src/components/digitalTwin/componentBuilders.ts`)
@@ -69,6 +69,7 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [x] Improve FFT spectrum metadata hierarchy with a compact summary for fundamental reference, record resolution, sample rate, and Nyquist limit.
 - [x] Open one starter circuit by default and keep the eight pneumatic labs available as an explicit Examples action.
 - [x] Keep detailed FFT peak tables expandable so the spectrum chart remains visible in the initial viewport.
-- [x] Generate reproducible MCP demonstration video and current 1600×900 workbench, FFT, PCB, and running-circuit screenshots.
+- [x] Generate reproducible MCP demonstration video and current workbench, minimum-window, FFT, PCB, and running-circuit screenshots.
+- [x] Keep the MechaSim toolbar, SPICE Run action, and fitted schematic visible at the desktop minimum window size (1024×680).
 - [ ] Complete the broader app-wide interaction audit, including context menus, all toolbar and panel controls, keyboard focus, and responsive breakpoints beyond the tested Chromium workflows.
 - [ ] Complete organization signing and clean-machine desktop install/upgrade/uninstall qualification before public desktop release.
