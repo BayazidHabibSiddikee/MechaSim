@@ -19,18 +19,13 @@ test('fresh workspace opens one design and leaves the example labs available on 
   await expect(tabs).toHaveCount(8);
 });
 
-test('ESP32-CAM PC webcam frames update the connected simulated OLED live', async ({ page }) => {
+test('Run starts the ESP32-CAM preview and updates the connected simulated OLED live', async ({ page }) => {
   await page.context().grantPermissions(['camera']);
   await page.goto('/');
   await page.getByRole('button', { name: 'Examples' }).click();
   await page.getByRole('button', { name: /ESP32-CAM Live Camera View on SSD1306 OLED/ }).click();
 
   await expect(page.getByTestId('canvas-component-cam_mcu')).toBeVisible();
-  await page.getByTestId('canvas-component-cam_mcu').click();
-  const inspector = page.getByTestId('esp32-cam-inspector-feed');
-  await expect(inspector).toBeVisible();
-  await inspector.getByRole('button', { name: 'Start PC Camera' }).click();
-
   await page.getByRole('button', { name: /^Run$/ }).click();
   await expect(page.getByTestId('oled-live-camera-frame')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('oled-live-camera-frame')).toHaveAttribute('href', /^data:image\/png/);

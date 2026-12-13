@@ -107,7 +107,7 @@ describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
         properties: { camera_view: true },
       })
     );
-    expect(oledSvg).toContain('CAM:LIVE OV2640');
+    expect(oledSvg).toContain('RUN TO START CAMERA');
     expect(oledSvg).toContain('stroke-dasharray="2 1.5"');
 
     // Verify every sketch across all ESP, Arduino, and STM32 boards compiles cleanly

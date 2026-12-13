@@ -68,7 +68,9 @@ function LiveOledCameraOverlay({
       ? 'CAMERA PERMISSION DENIED'
       : camera.status === 'unavailable'
         ? 'PC CAMERA UNAVAILABLE'
-        : statusLine;
+        : camera.status === 'idle'
+          ? 'RUN TO START CAMERA'
+          : statusLine;
   const topLine = (frameUrl ? `CAM:PC LIVE F${camera.frameSeq}` : inactiveLine).slice(0, 19);
   const bottomLine = (frameUrl
     ? `LUMA:${camera.brightnessPct}% MOT:${camera.motionPct}%`
