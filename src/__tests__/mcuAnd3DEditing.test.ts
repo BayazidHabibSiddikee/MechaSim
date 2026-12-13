@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { executeMcuStep, isMcuBoardType, MCU_BOARD_SPECS, McuBoardType } from '../engine/mcuEngine';
 import { compileMcuFirmware, MCU_SKETCH_PRESETS } from '../engine/mcuFirmwareCompiler';
 import {
@@ -752,18 +752,24 @@ void loop() {
 
   it('builds 3D port maps and 3D hardware assemblies cleanly for every new MCU board', () => {
     const mats = createHeadlessMaterials();
-    for (const board of NEW_HARDWARE_MCUS) {
-      const comp = makeComp(`m_${board}`, board);
-      const portMap = getComponentPortMap3D(comp);
-      const def = SYMBOL_MAP[board];
-      expect(portMap.portList).toHaveLength(def.ports.length);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const board of NEW_HARDWARE_MCUS) {
+        const comp = makeComp(`m_${board}`, board);
+        const portMap = getComponentPortMap3D(comp);
+        const def = SYMBOL_MAP[board];
+        expect(portMap.portList).toHaveLength(def.ports.length);
 
-      const rig = buildComponentAssembly3D(comp, 0, 0, mats);
-      expect(rig.root.children.length).toBeGreaterThan(2);
-      expect(rig.compType).toBe(board);
-      expect(rig.statusLedMat).toBeDefined();
-      expect(rig.plcInputLedMats).toBeDefined();
-      expect(rig.plcOutputLedMats).toBeDefined();
+        const rig = buildComponentAssembly3D(comp, 0, 0, mats);
+        expect(rig.root.children.length).toBeGreaterThan(2);
+        expect(rig.compType).toBe(board);
+        expect(rig.statusLedMat).toBeDefined();
+        expect(rig.plcInputLedMats).toBeDefined();
+        expect(rig.plcOutputLedMats).toBeDefined();
+      }
+      expect(warn.mock.calls.flat().join(' ')).not.toContain("parameter 'map'");
+    } finally {
+      warn.mockRestore();
     }
   });
 });

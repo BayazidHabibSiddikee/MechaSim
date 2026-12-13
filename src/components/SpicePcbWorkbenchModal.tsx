@@ -55,6 +55,7 @@ import {
 } from '../core/ecad/kicadBridge';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
 import { importEdifToCircuit } from '../core/ecad/edifExporter';
+import { getEstimatedFootprintGerberBlockReason } from '../core/ecad/fabricationExportPolicy';
 import {
   createDefaultInverterSimConfig,
   runInverterSimulation,
@@ -544,6 +545,8 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
           : !pcbLayout.drc.passed
             ? `PCB validation has ${pcbLayout.drc.errorCount} blocking error(s).`
             : null;
+  const gerberExportBlockReason = pcbFabricationBlockReason ??
+    getEstimatedFootprintGerberBlockReason(importedKiCadPcbLayout ? 'inspect' : 'create', pcbLayout);
 
   const electricalPartCount =
     spiceResult.extracted.sourceCount +
@@ -2194,13 +2197,13 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </span>
                   <span className="font-mono text-[10px] text-[var(--fs-ok-text)]">7 Files</span>
                 </div>
-                {pcbFabricationBlockReason && (
+                {gerberExportBlockReason && (
                   <div
                     data-testid="pcb-fabrication-blocked-notice"
                     role="alert"
                     className="rounded border border-amber-700/70 bg-amber-950/40 p-2 text-[11px] text-amber-200"
                   >
-                    Fabrication export blocked: {pcbFabricationBlockReason} Resolve source and DRC issues first.
+                    Fabrication export blocked: {gerberExportBlockReason}
                   </div>
                 )}
 
@@ -2284,7 +2287,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       </div>
                       <button
                         type="button"
-                        disabled={Boolean(pcbFabricationBlockReason)}
+                        disabled={Boolean(gerberExportBlockReason)}
                         onClick={(e) => {
                           e.stopPropagation();
                           downloadTextFile(g.filename, g.content);
@@ -2302,7 +2305,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 <button
                   type="button"
                   data-testid="pcb-export-all-gerbers-btn"
-                  disabled={Boolean(pcbFabricationBlockReason)}
+                  disabled={Boolean(gerberExportBlockReason)}
                   onClick={() => {
                     const combinedManifest = gerberFiles
                       .map(

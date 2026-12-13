@@ -121,3 +121,44 @@
 - **Still outstanding**: The generated footprint library and pad mappings are incomplete and the router is limited, so generated PCB fabrication output is not release-ready. PR #46's latest GitHub workflows must validate the pushed revision. Desktop signing and clean-machine installation/upgrade/data-preservation checks remain external release gates.
 
 
+
+## Session 11 — Same-Net PCB Branch Routing
+- **Finding**: Interactive routing, route application, and saved-board validation all rejected connections unless the chosen endpoints were neighbors in the router's net chain. This blocked common PCB branch routing even when both pads belonged to the same validated schematic net.
+- **Fix**: Allow route endpoints anywhere within one mapped net; preserve layer/pad validation, obstacle-aware pathfinding, route persistence, copper geometry checks, and the requirement to run DRC before fabrication export. UI guidance now explains that a route may replace a matching trace or add same-net copper.
+- **Regression coverage**: Added unit coverage for non-adjacent branch routes, saved-document round trips for non-adjacent endpoints, and a Chromium interaction that selects the first and third pads on one net. Existing cross-net rejection remains covered.
+- **Validation**: 657 Vitest tests, TypeScript, production build, ngspice 45.2 (4 fixtures), and both targeted PCB Chromium tests pass. Production build retains the existing >500 kB main-chunk warning.
+- **Limitations**: A same-net branch adds copper; it does not prove that unrelated unrouted connections are resolved. Manufacturing readiness still depends on accurate footprint mappings, comprehensive DRC, and external CAM validation.
+
+## Session 12 — Physical PCB Copper Connectivity DRC
+- **Finding**: The DRC counted a net as routed when it had any trace and no failed route entry. This could report complete routing even when one or more pads were physically disconnected from the copper.
+- **Fix**: Build a copper connectivity graph from pad contact, same-layer trace joins, plated vias, and copper-layer-compatible pads. DRC now reports disconnected copper groups per net, and routed completion counts only nets whose pads share one physical copper group.
+- **Regression coverage**: Added cases for a trace that leaves a pad disconnected and for a front-to-back connection through a via and plated pads. Existing same-net intersections are exercised by the geometric DRC suite.
+- **Validation**: 659 Vitest tests, TypeScript, production build, ngspice 45.2 (4 fixtures), and all 24 Chromium end-to-end tests pass. Production build retains the existing large-main-chunk warning.
+- **Limitations**: This is a geometry model, not KiCad's full design-rule engine. Imported/rotated pad shapes and complex zone connectivity need external CAM/EDA validation; a passing internal connectivity check alone does not establish fabrication readiness.
+
+## Session 13 — KiCad Pad Identifier Interoperability
+- **Finding**: KiCad export used MechaSim port labels (for example, `positive` or `GND`) as pad numbers. KiCad expects the physical pad identifier there, with the symbol's function represented separately.
+- **Fix**: Export unique positive numeric pad identifiers from `pinNumber`, preserve the semantic source port as KiCad `pinfunction`, and reject invalid or duplicate pad numbers rather than emitting ambiguous board data.
+- **Regression / external validation**: Added tests for numeric pads, preserved pin functions, and duplicate-number rejection. KiCad CLI 10.0.8 parsed a generated MechaSim board and completed DRC; the only finding was the existing missing `MechaSim` footprint-library configuration warning.
+- **Local checks**: ECAD interop tests (10), TypeScript, and production build pass.
+- **Limitations**: `pinNumber` is still generated from the generic footprint template, not from a user-verified manufacturer/symbol pin map. This improves file semantics but does not establish package correctness; generated-board fabrication readiness remains blocked by the missing verified footprint/pin-map library.
+
+## Session 14 — Desktop Candidate and Promotion Media Qualification
+- **Candidate**: PR #58 head `07dcb362608a834599676efa5f8486500eb55697`, MechaSim `1.0.0`.
+- **Verification**: Main CI run `49085636794` passed Node 22/24, Vitest, production builds, 27 Chromium workbench tests, ngspice 45.2, and GitGuardian. Desktop run `49085636803` passed Tauri checks on Ubuntu/Windows/macOS; Linux DEB install/launch/uninstall and AppImage launch; Windows MSI and NSIS install/launch/uninstall; and macOS app/DMG verification.
+- **Artifacts**: Recorded archive digests and installer SHA-256 values in `docs/release/desktop-qualification.md`. The CI artifacts are unsigned and temporary, not public releases.
+- **Promotion assets**: README now links to the MCP circuit-build and current-flow videos and shows 2D, FFT, and PCB screenshots. The separate Business PR adds both videos and a three-image screenshot gallery to the MechaSim site preview. The MCP tool-call panel is disclosed as a demo overlay, not a live ChatGPT session.
+- **Open release gates**: Organization signing identities are not configured. Clean-machine install/first-launch/manual-upgrade/data-preservation/uninstall qualification remains unrecorded. No production deployment or PR merge was performed.
+
+## Session 15 — Responsive PCB Canvas Recovery
+- **Finding**: User-level inspection at an 843×900 viewport showed the guided PCB controls pushing the board workspace below the clipped application shell. The SVG board had a measured height of 0 px, leaving the design, placement, and routing canvas unusable even though the board data and DRC findings were present.
+- **Fix**: Switch to a side-by-side guided-controls / CAD layout from the medium desktop breakpoint, constrain the small-screen sidebar to a scrollable share of the available height, and apply `min-h-0` to the flexing CAD viewport so the SVG receives real height.
+- **Regression coverage**: Added a Chromium test asserting a visible PCB canvas with usable bounds at 844×900 and 1024×680. Tightened the example selector to target its button instead of ambiguous repeated text.
+- **Verification**: Targeted layout regression passed; the complete PCB browser suite passed (12/12); Vitest passed (86 files / 662 tests); TypeScript and production build passed. `npm run build` retains the existing large-main-chunk warning.
+- **Remaining release gates**: This only resolves the responsive canvas layout. Footprint/pin-map verification, robust fabrication routing, app-wide interaction audit, organization signing, and clean-machine install/upgrade/uninstall qualification remain open.
+
+## Session 16 — Clear PCB Connectivity Scope
+- **Finding**: The imported KiCad inspection screen could display “100% routed” alongside a warning that no schematic/netlist was linked. The percentage measures connected net groups on the PCB itself, not whether the PCB matches the source schematic; the wording could suggest a broader validation than was performed.
+- **Fix**: Label imported-board percentages as “PCB nets connected,” mark the top status as “GEOMETRIC DRC PASS,” and export the same measure in the validation report as “PCB Copper Connectivity.” Generated boards retain “routed” wording and identify the denominator as schematic nets.
+- **Regression coverage**: Chromium loads the imported ESP32 board without a netlist, verifies the geometric-only warning and board-net label, then downloads and inspects the report text.
+- **Remaining limits**: The imported-board metric confirms board-copper connectivity only. A linked netlist cross-check and independent KiCad DRC are still required for broader validation; internal checks do not establish fabrication readiness.

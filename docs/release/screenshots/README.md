@@ -20,14 +20,19 @@ materials. They are captured from the current Chromium workbench by
 
 ![Imported two-layer board and geometric validation results](./pcb-workbench.png)
 
+## PCB placement editor
+
+![PCB footprint selected with exact X and Y position, rotation, and undo and redo controls](./pcb-editor-controls.png)
+
 ![PCB creation blocked on a pneumatic-only source instead of inventing electronics](./pcb-source-warning.png)
 
 ## MCP-built circuit
 
 ![An MCP-created and simulated 24 V lamp circuit showing 0.50 A](./mcp-built-circuit.png)
 
-The reproducible 24-second H.264 promotional demo is [docs/demo.mp4](../../demo.mp4).
-It shows actual MCP stdio tool calls, `.ct` import, and the running circuit. The
-MCP overlay is explicitly marked as a demo overlay and is not part of the app.
+The reproducible 30-second H.264 promotional demo is [docs/demo.mp4](../../demo.mp4).
+It shows a prepared sequence of real MCP stdio calls, `.ct` import, and the
+running circuit. The MCP overlay is explicitly marked as a demo overlay and is
+not part of the app or a live ChatGPT session.
 The PCB view labels geometric DRC limitations; it does not claim full electrical
 connectivity validation or fabrication readiness.

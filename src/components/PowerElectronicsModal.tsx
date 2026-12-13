@@ -2299,15 +2299,16 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                     <div
                       data-testid="power-fft-readout-strip"
                       aria-label="FFT frequency analysis summary"
-                      className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 border-b border-[var(--fs-border)] bg-[var(--fs-bg)]"
+                      className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2 p-3 border-b border-[var(--fs-border)] bg-[var(--fs-bg)]"
                     >
                       {[
-                        ['Fundamental reference', formatFrequencyCompact(report.fftSettings.f1Hz)],
-                        ['Record resolution', `${report.fftSettings.freqResolutionHz.toFixed(3)} Hz`],
-                        ['Effective sample rate', `${formatFrequencyCompact(report.fftSettings.effectiveSampleRateHz)} sample/s`],
-                        ['Nyquist limit', formatFrequencyCompact(report.fftSettings.effectiveSampleRateHz / 2)],
-                      ].map(([label, value]) => (
-                        <div key={label} className="min-w-0 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] px-2.5 py-2">
+                        { label: 'Fundamental reference', value: formatFrequencyCompact(report.fftSettings.f1Hz), help: 'Reference frequency used to classify harmonic orders.' },
+                        { label: 'Record resolution', value: `${report.fftSettings.freqResolutionHz.toFixed(3)} Hz`, help: 'Physical resolving power is set by the captured record duration (approximately 1/T).' },
+                        { label: 'FFT bin spacing', value: `${(report.fftSettings.effectiveSampleRateHz / report.fftSettings.fftSize).toFixed(3)} Hz`, help: 'Displayed frequency step is fs/N. Zero-padding can make bins closer together, but does not improve the record’s ability to separate nearby tones.' },
+                        { label: 'Effective sample rate', value: `${formatFrequencyCompact(report.fftSettings.effectiveSampleRateHz)} sample/s`, help: 'Rate used to resample the captured waveform for this FFT.' },
+                        { label: 'Nyquist limit', value: formatFrequencyCompact(report.fftSettings.effectiveSampleRateHz / 2), help: 'Highest frequency represented without aliasing at this effective sample rate.' },
+                      ].map(({ label, value, help }) => (
+                        <div key={label} title={help} aria-label={`${label}: ${value}. ${help}`} className="min-w-0 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] px-2.5 py-2">
                           <div className="text-[10px] uppercase tracking-wide text-[var(--fs-text-4)]">{label}</div>
                           <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-[var(--fs-text-1)]">{value}</div>
                         </div>
@@ -3001,7 +3002,7 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>N={report.fftSettings.fftSize.toLocaleString()}</span>
                           <span aria-hidden="true">·</span>
-                          <span>Δf={report.fftSettings.freqResolutionHz}Hz</span>
+                          <span title="FFT bin spacing (fs/N). Record duration, not bin spacing alone, determines the ability to resolve nearby tones.">Bin Δf={report.fftSettings.effectiveSampleRateHz / report.fftSettings.fftSize}Hz</span>
                           <span aria-hidden="true">·</span>
                           <span>H1–H{report.fftSettings.maxOrderEvaluated}</span>
                         </>

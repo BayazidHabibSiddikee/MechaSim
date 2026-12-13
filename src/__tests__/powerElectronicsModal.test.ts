@@ -929,6 +929,8 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(openHtml).toContain('Filter Atten');
     expect(openHtml).toContain('overflow-x-auto');
     expect(openHtml).toContain('Power FFT Workbench');
+    expect(openHtml).toContain('FFT bin spacing');
+    expect(openHtml).toContain('Record resolution');
     expect(openHtml).toContain('Harmonic Component Breakdown');
 
     // When fundamental + first 3 harmonics toggle is active, renders f1–4f1 legend & marker strip

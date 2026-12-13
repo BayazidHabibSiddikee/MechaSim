@@ -20,6 +20,94 @@ const HIGH_COL = '#059669';
 const ACT_COL = '#0284C7';
 const WARN_COL = '#D97706';
 
+const subscribeToCameraBus = (onStoreChange: () => void) =>
+  cameraStreamBus.subscribe(() => onStoreChange());
+const getCameraBusSnapshot = () => cameraStreamBus.getState();
+const CAMERA_BUS_SERVER_SNAPSHOT = {
+  status: 'idle' as const,
+  error: null,
+  deviceId: '',
+  deviceLabel: 'PC Camera',
+  devices: [],
+  frameSeq: 0,
+  fps: 0,
+  width: 0,
+  height: 0,
+  brightnessPct: 0,
+  motionPct: 0,
+  oledFrameDataUrl: null,
+};
+const getCameraBusServerSnapshot = () => CAMERA_BUS_SERVER_SNAPSHOT;
+
+function LiveOledCameraOverlay({
+  x,
+  y,
+  width,
+  height,
+  statusLine,
+  telemetryLine,
+  flashOn,
+}: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  statusLine: string;
+  telemetryLine: string;
+  flashOn: boolean;
+}) {
+  const camera = React.useSyncExternalStore(
+    subscribeToCameraBus,
+    getCameraBusSnapshot,
+    getCameraBusServerSnapshot
+  );
+  const frameUrl = camera.status === 'live' ? camera.oledFrameDataUrl : null;
+  const inactiveLine = camera.status === 'requesting'
+    ? 'REQUESTING CAMERA'
+    : camera.status === 'denied'
+      ? 'CAMERA PERMISSION DENIED'
+      : camera.status === 'unavailable'
+        ? 'PC CAMERA UNAVAILABLE'
+        : statusLine;
+  const topLine = (frameUrl ? `CAM:PC LIVE F${camera.frameSeq}` : inactiveLine).slice(0, 19);
+  const bottomLine = (frameUrl
+    ? `LUMA:${camera.brightnessPct}% MOT:${camera.motionPct}%`
+    : telemetryLine).slice(0, 20);
+
+  return (
+    <g>
+      <rect x={x + 1} y={y + 1} width={width - 2} height={11} fill="#0F172A" />
+      <text x={x + 4} y={y + 9} fontSize={6.2} fontWeight={700} fontFamily={MONO} fill="#FACC15">
+        {topLine}
+      </text>
+      {frameUrl ? (
+        <image
+          data-testid="oled-live-camera-frame"
+          href={frameUrl}
+          x={x + 2}
+          y={y + 13}
+          width={width - 4}
+          height={Math.max(10, height - 24)}
+          preserveAspectRatio="xMidYMid slice"
+        />
+      ) : (
+        <g data-testid="oled-camera-standby">
+          <path
+            d={`M ${x + 6} ${y + 20} L ${x + 6} ${y + 15} L ${x + 11} ${y + 15} M ${x + width - 11} ${y + 15} L ${x + width - 6} ${y + 15} L ${x + width - 6} ${y + 20} M ${x + 6} ${y + height - 16} L ${x + 6} ${y + height - 11} L ${x + 11} ${y + height - 11} M ${x + width - 11} ${y + height - 11} L ${x + width - 6} ${y + height - 11} L ${x + width - 6} ${y + height - 16}`}
+            fill="none" stroke="#38BDF8" strokeWidth={1}
+          />
+          <rect x={x + width * 0.22} y={y + height * 0.28} width={width * 0.56} height={height * 0.42} fill="none" stroke="#22D3EE" strokeDasharray="2 1.5" strokeWidth={0.9} />
+          <circle cx={x + width * 0.5} cy={y + height * 0.49} r={6.5} fill="none" stroke="#38BDF8" strokeWidth={1} />
+          <circle cx={x + width * 0.5} cy={y + height * 0.49} r={2.4} fill="#38BDF8" />
+        </g>
+      )}
+      <text x={x + 4} y={y + height - 3} fontSize={5.8} fontWeight={600} fontFamily={MONO} fill={flashOn ? '#FEF08A' : '#BAE6FD'}>
+        {bottomLine}
+      </text>
+    </g>
+  );
+}
+
 /**
  * High-fidelity IEEE Std 91a / IEC 60617 Digital IC, Mixed-Signal & Mechatronics symbols.
  * Eliminates every generic DIP box or placeholder fallback across the 253-component catalog.
@@ -762,10 +850,6 @@ export function renderDigitalIcSymbol({
     const scrW = w - 28;
     const scrH = h - 36;
 
-    // Live PC webcam monochrome feed (if user enabled PC Camera) + OLED status text
-    const camBusState = cameraStreamBus.getState();
-    const liveWebcamOledUrl =
-      camBusState.status === 'live' ? camBusState.oledFrameDataUrl : null;
     const joined = lines.join(' ');
     const flashOn = /FLASH:ON|FL:ON/i.test(joined);
 
@@ -788,77 +872,15 @@ export function renderDigitalIcSymbol({
         {on ? (
           isCameraView ? (
             <>
-              {/* Dual-zone SSD1306 Yellow Top Status Strip */}
-              <rect x={scrX + 1} y={scrY + 1} width={scrW - 2} height={11} fill="#0F172A" />
-              <text
-                x={scrX + 4}
-                y={scrY + 9}
-                fontSize={6.2}
-                fontWeight={700}
-                fontFamily={MONO}
-                fill="#FACC15"
-              >
-                {(liveWebcamOledUrl
-                  ? `CAM:PC LIVE F${camBusState.frameSeq}`
-                  : (lines[0] ?? 'CAM:OV2640 READY')
-                ).slice(0, 19)}
-              </text>
-
-              {liveWebcamOledUrl ? (
-                /* Real-time 1-bit monochrome dithered PC webcam image on SSD1306 OLED */
-                <image
-                  href={liveWebcamOledUrl}
-                  x={scrX + 2}
-                  y={scrY + 13}
-                  width={scrW - 4}
-                  height={Math.max(10, scrH - 24)}
-                  preserveAspectRatio="xMidYMid slice"
-                />
-              ) : (
-                /* Clean OV2640 Camera Standby Viewfinder (no fake cylinder) */
-                <g>
-                  <path
-                    d={`M ${scrX + 6} ${scrY + 20} L ${scrX + 6} ${scrY + 15} L ${scrX + 11} ${scrY + 15} M ${scrX + scrW - 11} ${scrY + 15} L ${scrX + scrW - 6} ${scrY + 15} L ${scrX + scrW - 6} ${scrY + 20} M ${scrX + 6} ${scrY + scrH - 16} L ${scrX + 6} ${scrY + scrH - 11} L ${scrX + 11} ${scrY + scrH - 11} M ${scrX + scrW - 11} ${scrY + scrH - 11} L ${scrX + scrW - 6} ${scrY + scrH - 11} L ${scrX + scrW - 6} ${scrY + scrH - 16}`}
-                    fill="none"
-                    stroke="#38BDF8"
-                    strokeWidth={1}
-                  />
-                  <rect
-                    x={scrX + scrW * 0.22}
-                    y={scrY + scrH * 0.28}
-                    width={scrW * 0.56}
-                    height={scrH * 0.42}
-                    fill="none"
-                    stroke="#22D3EE"
-                    strokeDasharray="2 1.5"
-                    strokeWidth={0.9}
-                  />
-                  <circle
-                    cx={scrX + scrW * 0.5}
-                    cy={scrY + scrH * 0.49}
-                    r={6.5}
-                    fill="none"
-                    stroke="#38BDF8"
-                    strokeWidth={1}
-                  />
-                  <circle cx={scrX + scrW * 0.5} cy={scrY + scrH * 0.49} r={2.4} fill="#38BDF8" />
-                </g>
-              )}
-
-              {/* Bottom OLED Live Telemetry Line */}
-              <text
-                x={scrX + 4}
-                y={scrY + scrH - 3}
-                fontSize={5.8}
-                fontWeight={600}
-                fontFamily={MONO}
-                fill={flashOn ? '#FEF08A' : '#BAE6FD'}
-              >
-                {(liveWebcamOledUrl
-                  ? `LUMA:${camBusState.brightnessPct}% MOT:${camBusState.motionPct}%`
-                  : (lines[2] || lines[1] || 'ENABLE PC CAMERA')
-                ).slice(0, 20)}
-              </text>
+              <LiveOledCameraOverlay
+                x={scrX}
+                y={scrY}
+                width={scrW}
+                height={scrH}
+                statusLine={lines[0] ?? 'CAM:PC CAMERA OFF'}
+                telemetryLine={lines[2] || lines[1] || 'START PC CAMERA'}
+                flashOn={flashOn}
+              />
             </>
           ) : hasMultiLine ? (
             <>

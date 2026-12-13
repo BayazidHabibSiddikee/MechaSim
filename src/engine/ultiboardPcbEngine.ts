@@ -50,6 +50,14 @@ export interface PcbTraceSegment {
   points: Array<{ xMm: number; yMm: number }>;
 }
 
+export interface PcbManualRoute {
+  id: string;
+  fromPadId: string;
+  toPadId: string;
+  layer: PcbCopperLayer;
+  waypoints?: Array<{ xMm: number; yMm: number }>;
+}
+
 export interface PcbVia {
   id: string;
   netName: string;
@@ -70,7 +78,14 @@ export interface PcbMountingHole {
 export interface PcbDrcViolation {
   id: string;
   severity: 'error' | 'warning';
-  ruleCode: 'CLEARANCE' | 'EDGE_DIST' | 'UNROUTED_NET' | 'DRILL_OVERLAP' | 'EMPTY_DESIGN';
+  ruleCode:
+    | 'CLEARANCE'
+    | 'COPPER_CLEARANCE'
+    | 'BOARD_CLEARANCE'
+    | 'EDGE_DIST'
+    | 'UNROUTED_NET'
+    | 'DRILL_OVERLAP'
+    | 'EMPTY_DESIGN';
   message: string;
   xMm: number;
   yMm: number;
@@ -117,6 +132,7 @@ export interface PcbLayoutResult {
   drc: PcbDrcReport;
   filteredFluidCount?: number;
   unmappedConnections?: string[];
+  unroutedRoutes?: string[];
 }
 
 export interface GerberFileArtifact {
@@ -166,6 +182,255 @@ export function createDefaultPcbBoardConfig(boardName = 'MechaSim_Mechatronics_P
     routingAngleMode: '45deg',
     excludeFluidComponents: false,
   };
+}
+
+function padExistsOnLayer(pad: PcbPad, layer: PcbCopperLayer): boolean {
+  return pad.copperLayers
+    ? pad.copperLayers.includes(layer)
+    : pad.drillMm > 0 || layer === 'F.Cu';
+}
+
+interface RouteQueueItem {
+  node: number;
+  estimate: number;
+}
+
+class RouteQueue {
+  private readonly items: RouteQueueItem[] = [];
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  push(item: RouteQueueItem): void {
+    let index = this.items.length;
+    this.items.push(item);
+    while (index > 0) {
+      const parent = Math.floor((index - 1) / 2);
+      if (this.items[parent].estimate <= item.estimate) break;
+      this.items[index] = this.items[parent];
+      index = parent;
+    }
+    this.items[index] = item;
+  }
+
+  pop(): RouteQueueItem | undefined {
+    if (this.items.length === 0) return undefined;
+    const result = this.items[0];
+    const tail = this.items.pop()!;
+    if (this.items.length > 0) {
+      let index = 0;
+      while (true) {
+        const left = index * 2 + 1;
+        if (left >= this.items.length) break;
+        const right = left + 1;
+        const child = right < this.items.length && this.items[right].estimate < this.items[left].estimate ? right : left;
+        if (this.items[child].estimate >= tail.estimate) break;
+        this.items[index] = this.items[child];
+        index = child;
+      }
+      this.items[index] = tail;
+    }
+    return result;
+  }
+}
+
+interface PcbRouteSearchInput {
+  start: { xMm: number; yMm: number };
+  end: { xMm: number; yMm: number };
+  config: PcbBoardConfig;
+  layer: PcbCopperLayer;
+  netName: string;
+  widthMm: number;
+  blockedPads: PcbPad[];
+  traces: PcbTraceSegment[];
+  vias: PcbVia[];
+  mountingHoles: PcbMountingHole[];
+}
+
+/** Grid A* route that keeps trace-width and clearance envelopes away from existing copper and pads. */
+function routePcbPath(input: PcbRouteSearchInput): Array<{ xMm: number; yMm: number }> | null {
+  const { config, start, end, widthMm } = input;
+  const step = Math.max(0.5, Math.min(0.635, config.gridPitchMm / 4));
+  const columns = Math.floor(config.widthMm / step) + 1;
+  const rows = Math.floor(config.heightMm / step) + 1;
+  const count = columns * rows;
+  const blocked = new Uint8Array(count);
+  const halfCellDiagonal = Math.SQRT2 * step / 2;
+  const routeRadius = widthMm / 2;
+  const baseMargin = config.clearanceMinMm + routeRadius + halfCellDiagonal;
+  const nodeId = (column: number, row: number) => row * columns + column;
+  const pointAt = (node: number) => ({
+    xMm: (node % columns) * step,
+    yMm: Math.floor(node / columns) * step,
+  });
+  const rasterize = (
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    contains: (x: number, y: number) => boolean
+  ) => {
+    const firstColumn = Math.max(0, Math.floor(minX / step));
+    const lastColumn = Math.min(columns - 1, Math.ceil(maxX / step));
+    const firstRow = Math.max(0, Math.floor(minY / step));
+    const lastRow = Math.min(rows - 1, Math.ceil(maxY / step));
+    for (let row = firstRow; row <= lastRow; row += 1) {
+      for (let column = firstColumn; column <= lastColumn; column += 1) {
+        const x = column * step;
+        const y = row * step;
+        if (contains(x, y)) blocked[nodeId(column, row)] = 1;
+      }
+    }
+  };
+  const pointSegmentDistance = (
+    x: number,
+    y: number,
+    a: { xMm: number; yMm: number },
+    b: { xMm: number; yMm: number }
+  ) => {
+    const dx = b.xMm - a.xMm;
+    const dy = b.yMm - a.yMm;
+    const lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared < 1e-12) return Math.hypot(x - a.xMm, y - a.yMm);
+    const t = Math.max(0, Math.min(1, ((x - a.xMm) * dx + (y - a.yMm) * dy) / lengthSquared));
+    return Math.hypot(x - (a.xMm + t * dx), y - (a.yMm + t * dy));
+  };
+
+  // Keep trace centerlines inside the actual copper-to-edge envelope.
+  for (let row = 0; row < rows; row += 1) {
+    for (let column = 0; column < columns; column += 1) {
+      const x = column * step;
+      const y = row * step;
+      if (
+        x < baseMargin || y < baseMargin ||
+        x > config.widthMm - baseMargin || y > config.heightMm - baseMargin
+      ) blocked[nodeId(column, row)] = 1;
+    }
+  }
+
+  for (const pad of input.blockedPads) {
+    const margin = config.clearanceMinMm + routeRadius + halfCellDiagonal;
+    const halfWidth = pad.widthMm / 2 + margin;
+    const halfHeight = pad.heightMm / 2 + margin;
+    rasterize(
+      pad.xMm - halfWidth,
+      pad.yMm - halfHeight,
+      pad.xMm + halfWidth,
+      pad.yMm + halfHeight,
+      (x, y) => Math.abs(x - pad.xMm) <= halfWidth && Math.abs(y - pad.yMm) <= halfHeight
+    );
+  }
+  for (const trace of input.traces) {
+    if (trace.layer !== input.layer || trace.netName === input.netName) continue;
+    const margin = config.clearanceMinMm + routeRadius + trace.widthMm / 2 + halfCellDiagonal;
+    for (let index = 0; index < trace.points.length - 1; index += 1) {
+      const a = trace.points[index];
+      const b = trace.points[index + 1];
+      rasterize(
+        Math.min(a.xMm, b.xMm) - margin,
+        Math.min(a.yMm, b.yMm) - margin,
+        Math.max(a.xMm, b.xMm) + margin,
+        Math.max(a.yMm, b.yMm) + margin,
+        (x, y) => pointSegmentDistance(x, y, a, b) <= margin
+      );
+    }
+  }
+  for (const via of input.vias) {
+    if (via.netName === input.netName) continue;
+    const margin = via.outerDiaMm / 2 + baseMargin;
+    rasterize(
+      via.xMm - margin,
+      via.yMm - margin,
+      via.xMm + margin,
+      via.yMm + margin,
+      (x, y) => Math.hypot(x - via.xMm, y - via.yMm) <= margin
+    );
+  }
+  for (const hole of input.mountingHoles) {
+    const margin = hole.drillDiaMm / 2 + baseMargin;
+    rasterize(
+      hole.xMm - margin,
+      hole.yMm - margin,
+      hole.xMm + margin,
+      hole.yMm + margin,
+      (x, y) => Math.hypot(x - hole.xMm, y - hole.yMm) <= margin
+    );
+  }
+
+  const startColumn = Math.max(0, Math.min(columns - 1, Math.round(start.xMm / step)));
+  const startRow = Math.max(0, Math.min(rows - 1, Math.round(start.yMm / step)));
+  const endColumn = Math.max(0, Math.min(columns - 1, Math.round(end.xMm / step)));
+  const endRow = Math.max(0, Math.min(rows - 1, Math.round(end.yMm / step)));
+  const startNode = nodeId(startColumn, startRow);
+  const endNode = nodeId(endColumn, endRow);
+  if (startNode === endNode) return [start, end];
+  if (blocked[startNode] || blocked[endNode]) return null;
+
+  const distances = new Float64Array(count);
+  distances.fill(Infinity);
+  distances[startNode] = 0;
+  const parents = new Int32Array(count);
+  parents.fill(-1);
+  const closed = new Uint8Array(count);
+  const queue = new RouteQueue();
+  const goalX = endColumn * step;
+  const goalY = endRow * step;
+  const heuristic = (column: number, row: number) => {
+    const dx = Math.abs(goalX - column * step) / step;
+    const dy = Math.abs(goalY - row * step) / step;
+    return config.routingAngleMode === '45deg'
+      ? Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy)
+      : dx + dy;
+  };
+  queue.push({ node: startNode, estimate: heuristic(startColumn, startRow) });
+  const moves: Array<[number, number, number]> = config.routingAngleMode === '45deg'
+    ? [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]]
+    : [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1]];
+  while (queue.size > 0) {
+    const current = queue.pop()!;
+    if (closed[current.node]) continue;
+    if (current.node === endNode) break;
+    closed[current.node] = 1;
+    const column = current.node % columns;
+    const row = Math.floor(current.node / columns);
+    for (const [dx, dy, cost] of moves) {
+      const nextColumn = column + dx;
+      const nextRow = row + dy;
+      if (nextColumn < 0 || nextRow < 0 || nextColumn >= columns || nextRow >= rows) continue;
+      const next = nodeId(nextColumn, nextRow);
+      if (blocked[next] || closed[next]) continue;
+      if (dx && dy && (blocked[nodeId(column + dx, row)] || blocked[nodeId(column, row + dy)])) continue;
+      const score = distances[current.node] + cost;
+      if (score >= distances[next]) continue;
+      distances[next] = score;
+      parents[next] = current.node;
+      queue.push({ node: next, estimate: score + heuristic(nextColumn, nextRow) });
+    }
+  }
+  if (parents[endNode] < 0) return null;
+
+  const reversed: number[] = [];
+  for (let node = endNode; node >= 0; node = parents[node]) {
+    reversed.push(node);
+    if (node === startNode) break;
+  }
+  reversed.reverse();
+  const compressed: Array<{ xMm: number; yMm: number }> = [];
+  for (let index = 0; index < reversed.length; index += 1) {
+    const point = pointAt(reversed[index]);
+    const previous = index > 0 ? pointAt(reversed[index - 1]) : null;
+    const next = index + 1 < reversed.length ? pointAt(reversed[index + 1]) : null;
+    if (previous && next) {
+      const before = [Math.sign(point.xMm - previous.xMm), Math.sign(point.yMm - previous.yMm)];
+      const after = [Math.sign(next.xMm - point.xMm), Math.sign(next.yMm - point.yMm)];
+      if (before[0] === after[0] && before[1] === after[1]) continue;
+    }
+    compressed.push({ xMm: Number(point.xMm.toFixed(3)), yMm: Number(point.yMm.toFixed(3)) });
+  }
+  return [start, ...compressed, end].filter((point, index, points) =>
+    index === 0 || Math.hypot(point.xMm - points[index - 1].xMm, point.yMm - points[index - 1].yMm) > 0.02
+  );
 }
 
 function getCatalogPorts(compType: string): string[] {
@@ -668,9 +933,9 @@ export function buildPcbLayoutFromCircuit(
   const traces: PcbTraceSegment[] = [];
   const vias: PcbVia[] = [];
   let traceCounter = 1;
-  let viaCounter = 1;
+  const unroutedRoutes: string[] = [];
 
-  nets.forEach((net, netIdx) => {
+  nets.forEach((net) => {
     const traceW = net.isPowerOrGround
       ? config.powerTraceWidthMm
       : config.signalTraceWidthMm;
@@ -680,76 +945,49 @@ export function buildPcbLayoutFromCircuit(
       const pEnd = padById.get(net.padIds[i + 1]);
       if (!pStart || !pEnd) continue;
 
-      const dx = pEnd.xMm - pStart.xMm;
-      const dy = pEnd.yMm - pStart.yMm;
-      const dist = Math.hypot(dx, dy);
-
-      // SMD pads are top-layer only; keep routes on F.Cu unless explicit transition vias exist.
-      const endpointsRequireTop = [pStart, pEnd].some((pad) =>
-        pad.copperLayers
-          ? pad.copperLayers.includes('F.Cu') && !pad.copperLayers.includes('B.Cu')
-          : pad.drillMm === 0
+      const blockedPads = footprints
+        .flatMap((footprint) => footprint.pads)
+        .filter((pad) => pad.id !== pStart.id && pad.id !== pEnd.id && pad.netName !== net.netName);
+      const canUseBottom = [pStart, pEnd].every((pad) =>
+        pad.copperLayers ? pad.copperLayers.includes('B.Cu') : pad.drillMm > 0
       );
-      const preferredLayer: PcbCopperLayer =
-        Math.abs(dx) >= Math.abs(dy) ? 'F.Cu' : netIdx % 2 === 0 ? 'F.Cu' : 'B.Cu';
-      const primaryLayer: PcbCopperLayer = endpointsRequireTop ? 'F.Cu' : preferredLayer;
-      const useTwoLayerVia = dist > 38 && netIdx % 2 === 1 && !endpointsRequireTop;
-
-      if (useTwoLayerVia) {
-        const midX = Number(((pStart.xMm + pEnd.xMm) / 2).toFixed(2));
-        const midY = Number(((pStart.yMm + pEnd.yMm) / 2).toFixed(2));
-
-        traces.push({
-          id: `trk_${traceCounter++}`,
+      const layerChoices: PcbCopperLayer[] = canUseBottom ? ['F.Cu', 'B.Cu'] : ['F.Cu'];
+      let routed: { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } | null = null;
+      for (const layer of layerChoices) {
+        const layerPads = blockedPads.filter((pad) => padExistsOnLayer(pad, layer));
+        const points = routePcbPath({
+          start: pStart,
+          end: pEnd,
+          config,
+          layer,
           netName: net.netName,
-          layer: 'F.Cu',
           widthMm: traceW,
-          points: buildChamferedSegmentPoints(
-            pStart.xMm,
-            pStart.yMm,
-            midX,
-            midY,
-            config.routingAngleMode
-          ),
+          blockedPads: layerPads,
+          traces,
+          vias,
+          mountingHoles: [
+            { id: 'mh_1', xMm: 5, yMm: 5, drillDiaMm: 3.2, annularDiaMm: 6 },
+            { id: 'mh_2', xMm: config.widthMm - 5, yMm: 5, drillDiaMm: 3.2, annularDiaMm: 6 },
+            { id: 'mh_3', xMm: 5, yMm: config.heightMm - 5, drillDiaMm: 3.2, annularDiaMm: 6 },
+            { id: 'mh_4', xMm: config.widthMm - 5, yMm: config.heightMm - 5, drillDiaMm: 3.2, annularDiaMm: 6 },
+          ],
         });
-
-        vias.push({
-          id: `via_${viaCounter++}`,
-          netName: net.netName,
-          xMm: midX,
-          yMm: midY,
-          outerDiaMm: config.viaOuterMm,
-          drillDiaMm: config.viaDrillMm,
-        });
-
-        traces.push({
-          id: `trk_${traceCounter++}`,
-          netName: net.netName,
-          layer: 'B.Cu',
-          widthMm: traceW,
-          points: buildChamferedSegmentPoints(
-            midX,
-            midY,
-            pEnd.xMm,
-            pEnd.yMm,
-            config.routingAngleMode
-          ),
-        });
-      } else {
-        traces.push({
-          id: `trk_${traceCounter++}`,
-          netName: net.netName,
-          layer: primaryLayer,
-          widthMm: traceW,
-          points: buildChamferedSegmentPoints(
-            pStart.xMm,
-            pStart.yMm,
-            pEnd.xMm,
-            pEnd.yMm,
-            config.routingAngleMode
-          ),
-        });
+        if (points) {
+          routed = { layer, points };
+          break;
+        }
       }
+      if (!routed) {
+        unroutedRoutes.push(`${net.netName}:${pStart.id}->${pEnd.id}`);
+        continue;
+      }
+      traces.push({
+        id: `trk_${traceCounter++}`,
+        netName: net.netName,
+        layer: routed.layer,
+        widthMm: traceW,
+        points: routed.points,
+      });
     }
   });
 
@@ -776,6 +1014,7 @@ export function buildPcbLayoutFromCircuit(
     vias,
     mountingHoles,
     unmappedConnections,
+    unroutedRoutes,
   });
 
   return {
@@ -788,77 +1027,70 @@ export function buildPcbLayoutFromCircuit(
     drc,
     filteredFluidCount,
     unmappedConnections,
+    unroutedRoutes,
   };
 }
 
-/** Rebuilds copper from edited pad positions and reruns geometric DRC. */
+/** Rebuilds obstacle-aware copper from edited pad positions and reruns geometric DRC. */
 export function reroutePcbLayoutAfterPlacement(
   layout: PcbLayoutResult,
   footprints: PcbFootprint[]
 ): PcbLayoutResult {
-  const footprintByPadId = new Map(
-    footprints.flatMap((fp) => fp.pads.map((pad) => [pad.id, pad] as const))
-  );
-  const originalFootprintByPadId = new Map(
-    layout.footprints.flatMap((fp) => fp.pads.map((pad) => [pad.id, pad] as const))
-  );
+  const padById = new Map(footprints.flatMap((footprint) => footprint.pads.map((pad) => [pad.id, pad] as const)));
+  const allPads = footprints.flatMap((footprint) => footprint.pads);
   const traces: PcbTraceSegment[] = [];
   const vias: PcbVia[] = [];
+  const unroutedRoutes: string[] = [];
   let traceCounter = 1;
-  let viaCounter = 1;
 
-  layout.nets.forEach((net) => {
+  for (const net of layout.nets) {
+    const widthMm = net.isPowerOrGround
+      ? layout.config.powerTraceWidthMm
+      : layout.config.signalTraceWidthMm;
     for (let index = 0; index < net.padIds.length - 1; index += 1) {
-      const startId = net.padIds[index];
-      const endId = net.padIds[index + 1];
-      const start = footprintByPadId.get(startId);
-      const end = footprintByPadId.get(endId);
-      const oldStart = originalFootprintByPadId.get(startId);
-      const oldEnd = originalFootprintByPadId.get(endId);
-      if (!start || !end || !oldStart || !oldEnd) continue;
-
-      const samePoint = (a: { xMm: number; yMm: number }, b: { xMm: number; yMm: number }) =>
-        Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) < 0.02;
-      const oldFirst = layout.traces.find((trace) =>
-        trace.netName === net.netName && samePoint(trace.points[0], oldStart)
+      const start = padById.get(net.padIds[index]);
+      const end = padById.get(net.padIds[index + 1]);
+      if (!start || !end) continue;
+      const blockedPads = allPads.filter(
+        (pad) => pad.id !== start.id && pad.id !== end.id && pad.netName !== net.netName
       );
-      const oldFirstEnd = oldFirst?.points[oldFirst.points.length - 1];
-      const direct = Boolean(oldFirstEnd && samePoint(oldFirstEnd, oldEnd));
-      const oldSecond = !direct && oldFirstEnd
-        ? layout.traces.find((trace) =>
-            trace.netName === net.netName && samePoint(trace.points[0], oldFirstEnd) &&
-            samePoint(trace.points[trace.points.length - 1], oldEnd)
-          )
-        : undefined;
-      const hasLayerTransition = Boolean(oldFirst && oldSecond);
-      const originalVia = hasLayerTransition && oldFirstEnd
-        ? layout.vias.find((via) => via.netName === net.netName && samePoint(via, oldFirstEnd))
-        : undefined;
-      const midpoint = { xMm: (start.xMm + end.xMm) / 2, yMm: (start.yMm + end.yMm) / 2 };
-      const routeSegments = hasLayerTransition ? [oldFirst, oldSecond] : [oldFirst];
-      if (hasLayerTransition && originalVia) {
-        vias.push({ ...originalVia, id: `via_${viaCounter++}`, ...midpoint });
-      }
-      routeSegments.forEach((template, segmentIndex) => {
-        if (!template) return;
-        const from = hasLayerTransition && segmentIndex === 1 ? midpoint : start;
-        const to = hasLayerTransition && segmentIndex === 0 ? midpoint : end;
-        traces.push({
-          id: `trk_${traceCounter++}`,
+      const canUseBottom = [start, end].every((pad) =>
+        pad.copperLayers ? pad.copperLayers.includes('B.Cu') : pad.drillMm > 0
+      );
+      const layers: PcbCopperLayer[] = canUseBottom ? ['F.Cu', 'B.Cu'] : ['F.Cu'];
+      let routed: { layer: PcbCopperLayer; points: Array<{ xMm: number; yMm: number }> } | null = null;
+      for (const layer of layers) {
+        const layerPads = blockedPads.filter((pad) => padExistsOnLayer(pad, layer));
+        const points = routePcbPath({
+          start,
+          end,
+          config: layout.config,
+          layer,
           netName: net.netName,
-          layer: template.layer,
-          widthMm: template.widthMm,
-          points: buildChamferedSegmentPoints(
-            from.xMm,
-            from.yMm,
-            to.xMm,
-            to.yMm,
-            layout.config.routingAngleMode
-          ),
+          widthMm,
+          blockedPads: layerPads,
+          traces,
+          vias,
+          mountingHoles: layout.mountingHoles,
         });
+        if (points) {
+          routed = { layer, points };
+          break;
+        }
+      }
+      if (!routed) {
+        unroutedRoutes.push(`${net.netName}:${start.id}->${end.id}`);
+        continue;
+      }
+      traces.push({
+        id: `trk_${traceCounter++}`,
+        netName: net.netName,
+        layer: routed.layer,
+        widthMm,
+        points: routed.points,
       });
     }
-  });
+  }
 
   const drc = runPcbDrc({
     config: layout.config,
@@ -868,8 +1100,69 @@ export function reroutePcbLayoutAfterPlacement(
     vias,
     mountingHoles: layout.mountingHoles,
     unmappedConnections: layout.unmappedConnections,
+    unroutedRoutes,
   });
-  return { ...layout, footprints, traces, vias, drc };
+  return { ...layout, footprints, traces, vias, drc, unroutedRoutes };
+}
+
+/** Rebuilds explicitly routed same-net pad connections after automatic routing. */
+export function applyManualPcbRoutes(layout: PcbLayoutResult, routes: PcbManualRoute[]): PcbLayoutResult {
+  if (!routes.length) return layout;
+  const pads = new Map(layout.footprints.flatMap((footprint) => footprint.pads.map((pad) => [pad.id, pad] as const)));
+  const traces = [...layout.traces];
+  const unroutedRoutes = [...(layout.unroutedRoutes ?? [])];
+  for (const route of routes) {
+    if (!route.id || route.fromPadId === route.toPadId || !['F.Cu', 'B.Cu'].includes(route.layer)) continue;
+    const start = pads.get(route.fromPadId);
+    const end = pads.get(route.toPadId);
+    if (!start || !end || !start.netName || start.netName !== end.netName) continue;
+    if (!padExistsOnLayer(start, route.layer) || !padExistsOnLayer(end, route.layer)) continue;
+    const net = layout.nets.find((item) => item.netName === start.netName &&
+      item.padIds.includes(start.id) && item.padIds.includes(end.id));
+    if (!net) continue;
+    const pairId = `${net.netName}:${start.id}->${end.id}`;
+    const reversePairId = `${net.netName}:${end.id}->${start.id}`;
+    const isEndpoint = (point: { xMm: number; yMm: number }, pad: PcbPad) =>
+      Math.hypot(point.xMm - pad.xMm, point.yMm - pad.yMm) <= 0.02;
+    const replaced = traces.findIndex((trace) => trace.netName === net.netName &&
+      ((isEndpoint(trace.points[0], start) && isEndpoint(trace.points[trace.points.length - 1], end)) ||
+        (isEndpoint(trace.points[0], end) && isEndpoint(trace.points[trace.points.length - 1], start))));
+    const otherTraces = traces.filter((_, index) => index !== replaced);
+    const widthMm = net.isPowerOrGround ? layout.config.powerTraceWidthMm : layout.config.signalTraceWidthMm;
+    const otherPads = layout.footprints.flatMap((footprint) => footprint.pads)
+      .filter((pad) => pad.id !== start.id && pad.id !== end.id && pad.netName !== net.netName && padExistsOnLayer(pad, route.layer));
+    const routeStops = [...(route.waypoints ?? []), end];
+    if (routeStops.some((point) => !Number.isFinite(point.xMm) || !Number.isFinite(point.yMm) ||
+      point.xMm < 0 || point.yMm < 0 || point.xMm > layout.config.widthMm || point.yMm > layout.config.heightMm)) continue;
+    const points: Array<{ xMm: number; yMm: number }> = [];
+    let legStart: { xMm: number; yMm: number } = start;
+    let validPath = true;
+    for (const legEnd of routeStops) {
+      const leg = routePcbPath({
+        start: legStart, end: legEnd, config: layout.config, layer: route.layer, netName: net.netName, widthMm,
+        blockedPads: otherPads, traces: otherTraces, vias: layout.vias, mountingHoles: layout.mountingHoles,
+      });
+      if (!leg) {
+        validPath = false;
+        break;
+      }
+      points.push(...(points.length ? leg.slice(1) : leg));
+      legStart = legEnd;
+    }
+    if (!validPath) continue;
+    if (replaced >= 0) traces.splice(replaced, 1);
+    const manualTraceId = `manual_${route.id.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+    if (traces.some((trace) => trace.id === manualTraceId)) {
+      const existingManual = traces.findIndex((trace) => trace.id === manualTraceId);
+      if (existingManual >= 0) traces.splice(existingManual, 1);
+    }
+    traces.push({ id: manualTraceId, netName: net.netName, layer: route.layer, widthMm, points });
+    const failedIndex = unroutedRoutes.findIndex((id) => id === pairId || id === reversePairId);
+    if (failedIndex >= 0) unroutedRoutes.splice(failedIndex, 1);
+  }
+  const withoutDrc = { ...layout, traces, unroutedRoutes };
+  const drc = runPcbDrc(withoutDrc);
+  return { ...withoutDrc, drc };
 }
 
 function buildChamferedSegmentPoints(
@@ -963,24 +1256,406 @@ export function runPcbDrc(
     }
   }
 
-  // Check pad-to-edge clearance (>= 1.5 mm)
+  const pointToSegmentDistance = (
+    point: { xMm: number; yMm: number },
+    a: { xMm: number; yMm: number },
+    b: { xMm: number; yMm: number }
+  ): number => {
+    const dx = b.xMm - a.xMm;
+    const dy = b.yMm - a.yMm;
+    const lengthSquared = dx * dx + dy * dy;
+    if (lengthSquared < 1e-12) return Math.hypot(point.xMm - a.xMm, point.yMm - a.yMm);
+    const t = Math.max(
+      0,
+      Math.min(1, ((point.xMm - a.xMm) * dx + (point.yMm - a.yMm) * dy) / lengthSquared)
+    );
+    return Math.hypot(point.xMm - (a.xMm + t * dx), point.yMm - (a.yMm + t * dy));
+  };
+  const orient = (
+    a: { xMm: number; yMm: number },
+    b: { xMm: number; yMm: number },
+    c: { xMm: number; yMm: number }
+  ): number => (b.xMm - a.xMm) * (c.yMm - a.yMm) - (b.yMm - a.yMm) * (c.xMm - a.xMm);
+  const segmentsIntersect = (
+    a: { xMm: number; yMm: number },
+    b: { xMm: number; yMm: number },
+    c: { xMm: number; yMm: number },
+    d: { xMm: number; yMm: number }
+  ): boolean => {
+    const o1 = orient(a, b, c);
+    const o2 = orient(a, b, d);
+    const o3 = orient(c, d, a);
+    const o4 = orient(c, d, b);
+    const eps = 1e-9;
+    return (
+      (o1 * o2 < -eps && o3 * o4 < -eps) ||
+      pointToSegmentDistance(c, a, b) < eps ||
+      pointToSegmentDistance(d, a, b) < eps ||
+      pointToSegmentDistance(a, c, d) < eps ||
+      pointToSegmentDistance(b, c, d) < eps
+    );
+  };
+  const segmentDistance = (
+    a: { xMm: number; yMm: number },
+    b: { xMm: number; yMm: number },
+    c: { xMm: number; yMm: number },
+    d: { xMm: number; yMm: number }
+  ): number =>
+    segmentsIntersect(a, b, c, d)
+      ? 0
+      : Math.min(
+          pointToSegmentDistance(a, c, d),
+          pointToSegmentDistance(b, c, d),
+          pointToSegmentDistance(c, a, b),
+          pointToSegmentDistance(d, a, b)
+        );
+  const pointToPadDistance = (
+    point: { xMm: number; yMm: number },
+    pad: PcbPad
+  ): number => {
+    const halfW = Math.max(0, pad.widthMm) / 2;
+    const halfH = Math.max(0, pad.heightMm) / 2;
+    const dx = Math.max(0, Math.abs(point.xMm - pad.xMm) - halfW);
+    const dy = Math.max(0, Math.abs(point.yMm - pad.yMm) - halfH);
+    return Math.hypot(dx, dy);
+  };
+  const segmentToPadDistance = (
+    a: { xMm: number; yMm: number },
+    b: { xMm: number; yMm: number },
+    pad: PcbPad
+  ): number => {
+    const left = pad.xMm - Math.max(0, pad.widthMm) / 2;
+    const right = pad.xMm + Math.max(0, pad.widthMm) / 2;
+    const top = pad.yMm - Math.max(0, pad.heightMm) / 2;
+    const bottom = pad.yMm + Math.max(0, pad.heightMm) / 2;
+    const inside = (p: { xMm: number; yMm: number }) =>
+      p.xMm >= left && p.xMm <= right && p.yMm >= top && p.yMm <= bottom;
+    if (inside(a) || inside(b)) return 0;
+    const corners = [
+      { xMm: left, yMm: top },
+      { xMm: right, yMm: top },
+      { xMm: right, yMm: bottom },
+      { xMm: left, yMm: bottom },
+    ];
+    let distance = Math.min(pointToPadDistance(a, pad), pointToPadDistance(b, pad));
+    for (let index = 0; index < corners.length; index += 1) {
+      distance = Math.min(
+        distance,
+        segmentDistance(a, b, corners[index], corners[(index + 1) % corners.length])
+      );
+    }
+    return distance;
+  };
+
+  // Trace presence alone is not evidence of a complete net. Build physical
+  // copper connectivity from pad touches, same-layer track joins, and vias.
+  const parent = new Map<string, string>();
+  const find = (node: string): string => {
+    const current = parent.get(node);
+    if (current === undefined) {
+      parent.set(node, node);
+      return node;
+    }
+    if (current === node) return node;
+    const root = find(current);
+    parent.set(node, root);
+    return root;
+  };
+  const union = (first: string, second: string): void => {
+    const firstRoot = find(first);
+    const secondRoot = find(second);
+    if (firstRoot !== secondRoot) parent.set(secondRoot, firstRoot);
+  };
+  const padNode = (padId: string) => `pad:${padId}`;
+  const traceNode = (traceIndex: number) => `trace:${traceIndex}`;
+  const viaNode = (viaId: string) => `via:${viaId}`;
+  const connectivityPads = layout.footprints.flatMap((footprint) => footprint.pads);
+  const connectivityTracks = layout.traces.flatMap((trace, traceIndex) => trace.points.slice(0, -1).map((point, index) => ({
+    trace,
+    traceIndex,
+    start: point,
+    end: trace.points[index + 1],
+  })));
+  for (const track of connectivityTracks) find(traceNode(track.traceIndex));
+  for (const via of layout.vias) find(viaNode(via.id));
+
+  for (const track of connectivityTracks) {
+    for (const pad of connectivityPads) {
+      if (pad.netName !== track.trace.netName || !padExistsOnLayer(pad, track.trace.layer)) continue;
+      if (segmentToPadDistance(track.start, track.end, pad) <= track.trace.widthMm / 2 + 0.01) {
+        union(traceNode(track.traceIndex), padNode(pad.id));
+      }
+    }
+    for (const via of layout.vias) {
+      if (via.netName === track.trace.netName && pointToSegmentDistance(via, track.start, track.end) <=
+          via.outerDiaMm / 2 + track.trace.widthMm / 2 + 0.01) {
+        union(traceNode(track.traceIndex), viaNode(via.id));
+      }
+    }
+  }
+  for (let first = 0; first < connectivityTracks.length; first += 1) {
+    const a = connectivityTracks[first];
+    for (let second = first + 1; second < connectivityTracks.length; second += 1) {
+      const b = connectivityTracks[second];
+      if (a.traceIndex === b.traceIndex || a.trace.netName !== b.trace.netName || a.trace.layer !== b.trace.layer) continue;
+      if (segmentDistance(a.start, a.end, b.start, b.end) <= (a.trace.widthMm + b.trace.widthMm) / 2 + 0.01) {
+        union(traceNode(a.traceIndex), traceNode(b.traceIndex));
+      }
+    }
+  }
+  for (const via of layout.vias) {
+    for (const pad of connectivityPads) {
+      if (pad.netName === via.netName && (['F.Cu', 'B.Cu'] as const).some((layer) => padExistsOnLayer(pad, layer)) &&
+          pointToPadDistance(via, pad) <= via.outerDiaMm / 2 + 0.01) {
+        union(viaNode(via.id), padNode(pad.id));
+      }
+    }
+  }
+  for (let first = 0; first < layout.vias.length; first += 1) {
+    const a = layout.vias[first];
+    for (let second = first + 1; second < layout.vias.length; second += 1) {
+      const b = layout.vias[second];
+      if (a.netName === b.netName && Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) <=
+          (a.outerDiaMm + b.outerDiaMm) / 2 + 0.01) {
+        union(viaNode(a.id), viaNode(b.id));
+      }
+    }
+  }
+
+  const disconnectedNetNames = new Set<string>();
+  for (const net of layout.nets) {
+    const netPads = net.padIds.map((padId) => connectivityPads.find((pad) => pad.id === padId)).filter((pad): pad is PcbPad => Boolean(pad));
+    if (net.padIds.length === 1 && netPads.length === 1) continue;
+    const roots = new Set(netPads.map((pad) => find(padNode(pad.id))));
+    net.padIds.forEach((padId, index) => {
+      if (!connectivityPads.some((pad) => pad.id === padId)) roots.add(`missing:${net.netName}:${index}`);
+    });
+    if (net.padIds.length > 0 && roots.size === 1) continue;
+    disconnectedNetNames.add(net.netName);
+    const position = netPads.reduce((sum, pad) => ({ xMm: sum.xMm + pad.xMm / netPads.length, yMm: sum.yMm + pad.yMm / netPads.length }), { xMm: 0, yMm: 0 });
+    violations.push({
+      id: `drc_connectivity_${net.netName.replace(/[^A-Za-z0-9_-]/g, '_')}`,
+      severity: 'error',
+      ruleCode: 'UNROUTED_NET',
+      message: `Net ${net.netName} has ${roots.size} separate copper groups; connect every pad through traces and vias before fabrication export.`,
+      xMm: Number(position.xMm.toFixed(2)),
+      yMm: Number(position.yMm.toFixed(2)),
+    });
+  }
+
+  // Check copper pad-to-edge clearance using the pad's actual bounding dimensions.
   for (const fp of layout.footprints) {
     for (const pad of fp.pads) {
       if (
-        pad.xMm < 1.5 ||
-        pad.yMm < 1.5 ||
-        pad.xMm > layout.config.widthMm - 1.5 ||
-        pad.yMm > layout.config.heightMm - 1.5
+        pad.xMm - pad.widthMm / 2 < layout.config.clearanceMinMm ||
+        pad.yMm - pad.heightMm / 2 < layout.config.clearanceMinMm ||
+        pad.xMm + pad.widthMm / 2 > layout.config.widthMm - layout.config.clearanceMinMm ||
+        pad.yMm + pad.heightMm / 2 > layout.config.heightMm - layout.config.clearanceMinMm
       ) {
         violations.push({
           id: `drc_edge_${pad.id}`,
           severity: 'error',
           ruleCode: 'EDGE_DIST',
-          message: `Pad ${fp.designator}:${pad.portLabel} is closer than 1.5 mm to board edge.`,
+          message: `Pad ${fp.designator}:${pad.portLabel} violates the configured copper-to-edge clearance of ${layout.config.clearanceMinMm.toFixed(2)} mm.`,
           xMm: pad.xMm,
           yMm: pad.yMm,
         });
       }
+    }
+  }
+
+  for (const routeId of layout.unroutedRoutes ?? []) {
+    violations.push({
+      id: `drc_route_failed_${routeId.replace(/[^A-Za-z0-9_-]/g, '_')}`,
+      severity: 'error',
+      ruleCode: 'UNROUTED_NET',
+      message: `The obstacle-aware router could not find a legal copper path for ${routeId}. Adjust placement, clearances, or board size and route again.`,
+      xMm: layout.config.widthMm / 2,
+      yMm: layout.config.heightMm / 2,
+    });
+  }
+
+  // Check pad-to-pad copper clearance, including pads on the same footprint.
+  const pads = layout.footprints.flatMap((fp) =>
+    fp.pads.map((pad) => ({ footprint: fp, pad }))
+  );
+  for (let first = 0; first < pads.length; first += 1) {
+    for (let second = first + 1; second < pads.length; second += 1) {
+      const a = pads[first];
+      const b = pads[second];
+      if (a.pad.netName !== null && a.pad.netName === b.pad.netName) continue;
+      if (!(['F.Cu', 'B.Cu'] as const).some((layer) => padExistsOnLayer(a.pad, layer) && padExistsOnLayer(b.pad, layer))) continue;
+      const dx = Math.max(
+        0,
+        Math.abs(a.pad.xMm - b.pad.xMm) - (a.pad.widthMm + b.pad.widthMm) / 2
+      );
+      const dy = Math.max(
+        0,
+        Math.abs(a.pad.yMm - b.pad.yMm) - (a.pad.heightMm + b.pad.heightMm) / 2
+      );
+      const gap = Math.hypot(dx, dy);
+      if (gap + 1e-6 >= layout.config.clearanceMinMm) continue;
+      const marker = `${a.pad.id}_${b.pad.id}`;
+      violations.push({
+        id: `drc_pad_clearance_${marker}`,
+        severity: 'error',
+        ruleCode: 'COPPER_CLEARANCE',
+        message: `Pads ${a.footprint.designator}:${a.pad.portLabel} and ${b.footprint.designator}:${b.pad.portLabel} are only ${gap.toFixed(3)} mm apart; ${layout.config.clearanceMinMm.toFixed(3)} mm is required.`,
+        xMm: Number(((a.pad.xMm + b.pad.xMm) / 2).toFixed(2)),
+        yMm: Number(((a.pad.yMm + b.pad.yMm) / 2).toFixed(2)),
+      });
+    }
+  }
+
+  // Detect unlike-net copper crossings and insufficient track-to-pad clearance.
+  const copperTracks = layout.traces.flatMap((trace) =>
+    trace.points.slice(0, -1).map((point, index) => ({
+      trace,
+      a: point,
+      b: trace.points[index + 1],
+      segmentIndex: index,
+    }))
+  );
+  for (let first = 0; first < copperTracks.length; first += 1) {
+    const a = copperTracks[first];
+    for (let second = first + 1; second < copperTracks.length; second += 1) {
+      const b = copperTracks[second];
+      if (a.trace.layer !== b.trace.layer || a.trace.netName === b.trace.netName) continue;
+      const required = (a.trace.widthMm + b.trace.widthMm) / 2 + layout.config.clearanceMinMm;
+      const gap = segmentDistance(a.a, a.b, b.a, b.b);
+      if (gap + 1e-6 >= required) continue;
+      violations.push({
+        id: `drc_track_clearance_${a.trace.id}_${a.segmentIndex}_${b.trace.id}_${b.segmentIndex}`,
+        severity: 'error',
+        ruleCode: 'COPPER_CLEARANCE',
+        message: `Tracks ${a.trace.id} (${a.trace.netName}) and ${b.trace.id} (${b.trace.netName}) violate copper clearance: ${gap.toFixed(3)} mm gap, ${required.toFixed(3)} mm required.`,
+        xMm: Number(((a.a.xMm + a.b.xMm + b.a.xMm + b.b.xMm) / 4).toFixed(2)),
+        yMm: Number(((a.a.yMm + a.b.yMm + b.a.yMm + b.b.yMm) / 4).toFixed(2)),
+      });
+    }
+    for (const { footprint, pad } of pads) {
+      if (pad.netName === a.trace.netName) continue;
+      if (!padExistsOnLayer(pad, a.trace.layer)) continue;
+      const gap = segmentToPadDistance(a.a, a.b, pad) - a.trace.widthMm / 2;
+      if (gap + 1e-6 >= layout.config.clearanceMinMm) continue;
+      violations.push({
+        id: `drc_track_pad_clearance_${a.trace.id}_${a.segmentIndex}_${pad.id}`,
+        severity: 'error',
+        ruleCode: 'COPPER_CLEARANCE',
+        message: `Track ${a.trace.id} (${a.trace.netName}) violates clearance to pad ${footprint.designator}:${pad.portLabel}: ${Math.max(0, gap).toFixed(3)} mm gap, ${layout.config.clearanceMinMm.toFixed(3)} mm required.`,
+        xMm: pad.xMm,
+        yMm: pad.yMm,
+      });
+    }
+  }
+
+  // Vias are copper on both layers and must clear pads, tracks, holes, and board edges.
+  for (let index = 0; index < layout.vias.length; index += 1) {
+    const via = layout.vias[index];
+    const viaRadius = via.outerDiaMm / 2;
+    const viaEdgeGap = Math.min(
+      via.xMm,
+      via.yMm,
+      layout.config.widthMm - via.xMm,
+      layout.config.heightMm - via.yMm
+    ) - viaRadius;
+    if (viaEdgeGap + 1e-6 < layout.config.clearanceMinMm) {
+      violations.push({
+        id: `drc_via_edge_${via.id}`,
+        severity: 'error',
+        ruleCode: 'BOARD_CLEARANCE',
+        message: `Via ${via.id} violates copper-to-edge clearance: ${Math.max(0, viaEdgeGap).toFixed(3)} mm available, ${layout.config.clearanceMinMm.toFixed(3)} mm required.`,
+        xMm: via.xMm,
+        yMm: via.yMm,
+      });
+    }
+    for (const { footprint, pad } of pads) {
+      if (pad.netName === via.netName) continue;
+      const gap = pointToPadDistance(via, pad) - viaRadius;
+      if (gap + 1e-6 >= layout.config.clearanceMinMm) continue;
+      violations.push({
+        id: `drc_via_pad_clearance_${via.id}_${pad.id}`,
+        severity: 'error',
+        ruleCode: 'COPPER_CLEARANCE',
+        message: `Via ${via.id} (${via.netName}) violates clearance to pad ${footprint.designator}:${pad.portLabel}: ${Math.max(0, gap).toFixed(3)} mm gap, ${layout.config.clearanceMinMm.toFixed(3)} mm required.`,
+        xMm: via.xMm,
+        yMm: via.yMm,
+      });
+    }
+    for (const track of copperTracks) {
+      if (track.trace.netName === via.netName) continue;
+      const gap = pointToSegmentDistance(via, track.a, track.b) - viaRadius - track.trace.widthMm / 2;
+      if (gap + 1e-6 >= layout.config.clearanceMinMm) continue;
+      violations.push({
+        id: `drc_via_track_clearance_${via.id}_${track.trace.id}_${track.segmentIndex}`,
+        severity: 'error',
+        ruleCode: 'COPPER_CLEARANCE',
+        message: `Via ${via.id} (${via.netName}) violates clearance to track ${track.trace.id} (${track.trace.netName}): ${Math.max(0, gap).toFixed(3)} mm gap, ${layout.config.clearanceMinMm.toFixed(3)} mm required.`,
+        xMm: via.xMm,
+        yMm: via.yMm,
+      });
+    }
+    for (let otherIndex = index + 1; otherIndex < layout.vias.length; otherIndex += 1) {
+      const other = layout.vias[otherIndex];
+      const centerDistance = Math.hypot(via.xMm - other.xMm, via.yMm - other.yMm);
+      if (via.netName === other.netName) continue;
+      const gap = centerDistance - viaRadius - other.outerDiaMm / 2;
+      if (gap + 1e-6 >= layout.config.clearanceMinMm) continue;
+      violations.push({
+        id: `drc_via_clearance_${via.id}_${other.id}`,
+        severity: 'error',
+        ruleCode: 'COPPER_CLEARANCE',
+        message: `Vias ${via.id} and ${other.id} violate copper clearance: ${Math.max(0, gap).toFixed(3)} mm gap, ${layout.config.clearanceMinMm.toFixed(3)} mm required.`,
+        xMm: Number(((via.xMm + other.xMm) / 2).toFixed(2)),
+        yMm: Number(((via.yMm + other.yMm) / 2).toFixed(2)),
+      });
+    }
+    for (const hole of layout.mountingHoles) {
+      const gap = Math.hypot(via.xMm - hole.xMm, via.yMm - hole.yMm) - viaRadius - hole.drillDiaMm / 2;
+      if (gap + 1e-6 >= layout.config.clearanceMinMm) continue;
+      violations.push({
+        id: `drc_via_hole_clearance_${via.id}_${hole.id}`,
+        severity: 'error',
+        ruleCode: 'DRILL_OVERLAP',
+        message: `Via ${via.id} overlaps mounting-hole keepout ${hole.id}.`,
+        xMm: via.xMm,
+        yMm: via.yMm,
+      });
+    }
+  }
+
+  // Check copper-to-board-edge clearance for every routed segment.
+  for (const track of copperTracks) {
+    const edgeGap = Math.min(
+      track.a.xMm,
+      track.a.yMm,
+      layout.config.widthMm - track.a.xMm,
+      layout.config.heightMm - track.a.yMm,
+      track.b.xMm,
+      track.b.yMm,
+      layout.config.widthMm - track.b.xMm,
+      layout.config.heightMm - track.b.yMm
+    ) - track.trace.widthMm / 2;
+    if (edgeGap + 1e-6 >= layout.config.clearanceMinMm) continue;
+    violations.push({
+      id: `drc_track_edge_${track.trace.id}_${track.segmentIndex}`,
+      severity: 'error',
+      ruleCode: 'BOARD_CLEARANCE',
+      message: `Track ${track.trace.id} violates copper-to-edge clearance: ${Math.max(0, edgeGap).toFixed(3)} mm available, ${layout.config.clearanceMinMm.toFixed(3)} mm required.`,
+      xMm: Number(((track.a.xMm + track.b.xMm) / 2).toFixed(2)),
+      yMm: Number(((track.a.yMm + track.b.yMm) / 2).toFixed(2)),
+    });
+    for (const hole of layout.mountingHoles) {
+      const gap = pointToSegmentDistance(hole, track.a, track.b) - hole.drillDiaMm / 2 - track.trace.widthMm / 2;
+      if (gap + 1e-6 >= layout.config.clearanceMinMm) continue;
+      violations.push({
+        id: `drc_track_hole_clearance_${track.trace.id}_${track.segmentIndex}_${hole.id}`,
+        severity: 'error',
+        ruleCode: 'DRILL_OVERLAP',
+        message: `Track ${track.trace.id} intersects mounting-hole keepout ${hole.id}.`,
+        xMm: hole.xMm,
+        yMm: hole.yMm,
+      });
     }
   }
 
@@ -1007,11 +1682,16 @@ export function runPcbDrc(
   const errorCount = violations.filter((v) => v.severity === 'error').length;
   const warningCount = violations.filter((v) => v.severity === 'warning').length;
   const totalNetCount = layout.nets.length;
-  const routedNetCount = layout.nets.filter((n) =>
-    layout.traces.some((t) => t.netName === n.netName)
+  const routeFailedNets = new Set(
+    (layout.unroutedRoutes ?? []).map((route) => route.slice(0, route.indexOf(':')))
+  );
+  const routedNetCount = layout.nets.filter((net) =>
+    !routeFailedNets.has(net.netName) && !disconnectedNetNames.has(net.netName)
   ).length;
   const routedCompletionPct =
-    totalNetCount === 0 ? 0 : Number(((routedNetCount / totalNetCount) * 100).toFixed(1));
+    totalNetCount === 0 || (layout.unmappedConnections?.length ?? 0) > 0
+      ? 0
+      : Number(((routedNetCount / totalNetCount) * 100).toFixed(1));
 
   return {
     passed: errorCount === 0 && routedNetCount === totalNetCount,

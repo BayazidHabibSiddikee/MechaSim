@@ -19,6 +19,23 @@ test('fresh workspace opens one design and leaves the example labs available on 
   await expect(tabs).toHaveCount(8);
 });
 
+test('ESP32-CAM PC webcam frames update the connected simulated OLED live', async ({ page }) => {
+  await page.context().grantPermissions(['camera']);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByRole('button', { name: /ESP32-CAM Live Camera View on SSD1306 OLED/ }).click();
+
+  await expect(page.getByTestId('canvas-component-cam_mcu')).toBeVisible();
+  await page.getByTestId('canvas-component-cam_mcu').click();
+  const inspector = page.getByTestId('esp32-cam-inspector-feed');
+  await expect(inspector).toBeVisible();
+  await inspector.getByRole('button', { name: 'Start PC Camera' }).click();
+
+  await page.getByRole('button', { name: /^Run$/ }).click();
+  await expect(page.getByTestId('oled-live-camera-frame')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('oled-live-camera-frame')).toHaveAttribute('href', /^data:image\/png/);
+});
+
 test('minimum desktop width keeps the design, main controls, and SPICE action in view', async ({ page }) => {
   await page.goto('/');
   await page.setViewportSize({ width: 1024, height: 680 });
@@ -72,7 +89,8 @@ test('minimum desktop width keeps the design, main controls, and SPICE action in
 
 async function click3dComponent(page: import('@playwright/test').Page, componentToClick: CircuitComponent) {
   const canvas = page.getByTestId('digital-twin-canvas');
-  await expect(canvas).toBeVisible();
+  // 3D is code-split and initializes WebGL after the view is opened; allow its real startup time.
+  await expect(canvas).toBeVisible({ timeout: 20_000 });
   await page.waitForTimeout(1800);
   const box = await canvas.boundingBox();
   if (!box) throw new Error('3D canvas has no bounding box');
@@ -200,7 +218,7 @@ test('Actuate remains active and works in split view', async ({ page }) => {
   const split = page.getByRole('group', { name: 'Workspace Views' }).getByRole('button', { name: 'Split', exact: true });
   await split.click();
   await expect(split).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId('digital-twin-canvas')).toBeVisible();
+  await expect(page.getByTestId('digital-twin-canvas')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('canvas-component-p1_v52')).toBeVisible();
   await expect(actuate).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('canvas-component-p1_v52').click();
@@ -240,4 +258,22 @@ test('Wire tool starts a route instead of probing the selected component or open
 
   await page.keyboard.press('Escape');
   await expect(page.getByText(/Routing from port P/)).toHaveCount(0);
+});
+
+test('selecting an existing wire does not open SPICE analysis by default', async ({ page }) => {
+  await page.goto('/');
+  const wire = page.locator('[data-testid^="wire-hit-"]').first();
+  await expect(wire).toBeVisible();
+  await expect(page.getByTestId('toolbar-run-spice-btn')).toBeVisible();
+  const midpoint = await wire.evaluate((element) => {
+    const path = element as SVGPathElement;
+    const matrix = path.getScreenCTM();
+    if (!matrix || path.getTotalLength() <= 0) throw new Error('Default wire has no visible path');
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(matrix);
+    return { x: point.x, y: point.y };
+  });
+  await page.mouse.click(midpoint.x, midpoint.y);
+
+  await expect(page.getByTestId('waveform-probe-window')).toHaveCount(0);
+  await expect(page.getByTestId('toolbar-run-spice-btn')).toBeVisible();
 });
