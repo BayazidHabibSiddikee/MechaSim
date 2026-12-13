@@ -33,6 +33,7 @@ test('labels imported-board copper connectivity separately from schematic routin
   const completion = page.getByTestId('pcb-route-completion-label');
   await expect(completion).toContainText(/% PCB nets connected/);
   await expect(completion).not.toContainText(/routed/i);
+  await expect(page.getByTestId('pcb-top-drc-status')).toContainText('GEOMETRIC DRC PASS');
   await expect(page.getByTestId('pcb-geometric-only-warning')).toContainText(
     /full electrical connectivity cannot be verified/i
   );

@@ -863,10 +863,13 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               {activeLayout.vias.length} Vias
               {' · '}
               {activeLayout.drc.passed ? (
-                <span className="text-emerald-400 font-semibold">DRC PASS</span>
+                <span data-testid="pcb-top-drc-status" className="text-emerald-400 font-semibold">
+                  {entryMode === 'inspect' ? 'GEOMETRIC DRC PASS' : 'DRC PASS'}
+                </span>
               ) : (
-                <span className="text-rose-400 font-semibold">
-                  {activeLayout.drc.errorCount} DRC Errors
+                <span data-testid="pcb-top-drc-status" className="text-rose-400 font-semibold">
+                  {activeLayout.drc.errorCount}{' '}
+                  {entryMode === 'inspect' ? 'GEOMETRIC DRC ERRORS' : 'DRC ERRORS'}
                 </span>
               )}
             </div>

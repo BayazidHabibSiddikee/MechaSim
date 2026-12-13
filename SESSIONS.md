@@ -152,6 +152,6 @@
 
 ## Session 15 — Clear PCB Connectivity Scope
 - **Finding**: The imported KiCad inspection screen could display “100% routed” alongside a warning that no schematic/netlist was linked. The percentage measures connected net groups on the PCB itself, not whether the PCB matches the source schematic; the wording could suggest a broader validation than was performed.
-- **Fix**: Label imported-board percentages as “PCB nets connected” and export the same measure in the validation report as “PCB Copper Connectivity.” Generated boards retain “routed” wording and identify the denominator as schematic nets.
+- **Fix**: Label imported-board percentages as “PCB nets connected,” mark the top status as “GEOMETRIC DRC PASS,” and export the same measure in the validation report as “PCB Copper Connectivity.” Generated boards retain “routed” wording and identify the denominator as schematic nets.
 - **Regression coverage**: Chromium loads the imported ESP32 board without a netlist, verifies the geometric-only warning and board-net label, then downloads and inspects the report text.
 - **Remaining limits**: The imported-board metric confirms board-copper connectivity only. A linked netlist cross-check and independent KiCad DRC are still required for broader validation; internal checks do not establish fabrication readiness.
