@@ -1659,21 +1659,102 @@ export function runPcbDrc(
     }
   }
 
-  // Check pad-to-pad clearance across different footprints
-  for (let i = 0; i < layout.footprints.length; i++) {
-    for (let j = i + 1; j < layout.footprints.length; j++) {
-      const fpA = layout.footprints[i];
-      const fpB = layout.footprints[j];
-      const centerDist = Math.hypot(fpA.xMm - fpB.xMm, fpA.yMm - fpB.yMm);
-      const minCenterDist = (fpA.widthMm + fpB.widthMm) * 0.35;
-      if (centerDist < minCenterDist) {
+  const courtyardCorners = (footprint: PcbFootprint) => {
+    const halfWidth = Math.max(0, footprint.widthMm) / 2 + 0.25;
+    const halfHeight = Math.max(0, footprint.heightMm) / 2 + 0.25;
+    const angle = (footprint.rotationDeg * Math.PI) / 180;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    return [
+      { xMm: -halfWidth, yMm: -halfHeight },
+      { xMm: halfWidth, yMm: -halfHeight },
+      { xMm: halfWidth, yMm: halfHeight },
+      { xMm: -halfWidth, yMm: halfHeight },
+    ].map((point) => ({
+      xMm: footprint.xMm + point.xMm * cos - point.yMm * sin,
+      yMm: footprint.yMm + point.xMm * sin + point.yMm * cos,
+    }));
+  };
+  const courtyardsOverlap = (
+    first: ReturnType<typeof courtyardCorners>,
+    second: ReturnType<typeof courtyardCorners>
+  ): boolean => {
+    for (const polygon of [first, second]) {
+      for (let index = 0; index < polygon.length; index += 1) {
+        const start = polygon[index];
+        const end = polygon[(index + 1) % polygon.length];
+        const axisX = -(end.yMm - start.yMm);
+        const axisY = end.xMm - start.xMm;
+        const length = Math.hypot(axisX, axisY);
+        if (length < 1e-9) continue;
+        const unitX = axisX / length;
+        const unitY = axisY / length;
+        const firstProjection = first.map((point) => point.xMm * unitX + point.yMm * unitY);
+        const secondProjection = second.map((point) => point.xMm * unitX + point.yMm * unitY);
+        const firstMin = Math.min(...firstProjection);
+        const firstMax = Math.max(...firstProjection);
+        const secondMin = Math.min(...secondProjection);
+        const secondMax = Math.max(...secondProjection);
+        if (firstMax <= secondMin + 1e-6 || secondMax <= firstMin + 1e-6) return false;
+      }
+    }
+    return true;
+  };
+  const pointInCourtyard = (
+    point: { xMm: number; yMm: number },
+    footprint: PcbFootprint
+  ): boolean => {
+    const angle = (footprint.rotationDeg * Math.PI) / 180;
+    const dx = point.xMm - footprint.xMm;
+    const dy = point.yMm - footprint.yMm;
+    const localX = dx * Math.cos(angle) + dy * Math.sin(angle);
+    const localY = -dx * Math.sin(angle) + dy * Math.cos(angle);
+    return (
+      Math.abs(localX) <= Math.max(0, footprint.widthMm) / 2 + 0.25 + 1e-6 &&
+      Math.abs(localY) <= Math.max(0, footprint.heightMm) / 2 + 0.25 + 1e-6
+    );
+  };
+
+  // KiCad's generated courtyard is the body rectangle expanded by 0.25 mm.
+  // Use rotated polygon overlap so tall packages cannot pass on center distance alone.
+  const footprintCourtyards = layout.footprints.map((footprint) => ({
+    footprint,
+    corners: courtyardCorners(footprint),
+  }));
+  for (let first = 0; first < footprintCourtyards.length; first += 1) {
+    const a = footprintCourtyards[first];
+    for (let second = first + 1; second < footprintCourtyards.length; second += 1) {
+      const b = footprintCourtyards[second];
+      if (courtyardsOverlap(a.corners, b.corners)) {
         violations.push({
-          id: `drc_clr_${fpA.compId}_${fpB.compId}`,
-          severity: 'warning',
+          id: `drc_courtyard_overlap_${a.footprint.compId}_${b.footprint.compId}`,
+          severity: 'error',
           ruleCode: 'CLEARANCE',
-          message: `Courtyard proximity between ${fpA.designator} and ${fpB.designator} (${centerDist.toFixed(1)} mm).`,
-          xMm: Number(((fpA.xMm + fpB.xMm) / 2).toFixed(2)),
-          yMm: Number(((fpA.yMm + fpB.yMm) / 2).toFixed(2)),
+          message: `Footprint courtyards for ${a.footprint.designator} and ${b.footprint.designator} overlap; move one part to preserve assembly clearance.`,
+          xMm: Number(((a.footprint.xMm + b.footprint.xMm) / 2).toFixed(2)),
+          yMm: Number(((a.footprint.yMm + b.footprint.yMm) / 2).toFixed(2)),
+        });
+      }
+      for (const pad of a.footprint.pads) {
+        if (pad.drillMm <= 0 || !pointInCourtyard(pad, b.footprint)) continue;
+        violations.push({
+          id: `drc_drill_courtyard_${pad.id}_${b.footprint.compId}`,
+          severity: 'error',
+          ruleCode: 'DRILL_OVERLAP',
+          message: `Through-hole pad ${a.footprint.designator}:${pad.portLabel} lies inside ${b.footprint.designator}'s courtyard; move one part to preserve assembly clearance.`,
+          xMm: pad.xMm,
+          yMm: pad.yMm,
+        });
+      }
+      for (const pad of b.footprint.pads) {
+        if (pad.drillMm <= 0 || !pointInCourtyard(pad, a.footprint)) continue;
+        violations.push({
+          id: `drc_drill_courtyard_${pad.id}_${a.footprint.compId}`,
+          severity: 'error',
+          ruleCode: 'DRILL_OVERLAP',
+          message: `Through-hole pad ${b.footprint.designator}:${pad.portLabel} lies inside ${a.footprint.designator}'s courtyard; move one part to preserve assembly clearance.`,
+          xMm: pad.xMm,
+          yMm: pad.yMm,
         });
       }
     }
