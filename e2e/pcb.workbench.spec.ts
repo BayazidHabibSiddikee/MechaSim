@@ -202,6 +202,32 @@ test('shift-selects PCB footprints and moves the group together on the board gri
   await expect(second).toHaveAttribute('data-footprint-x-mm', String(Number((afterX2 + 2.54).toFixed(2))));
 });
 
+test('duplicates and removes parts through the source schematic with undo support', async ({ page }) => {
+  await openElectronicBoardEditor(page);
+  const footprints = page.locator('[data-testid^="pcb-footprint-"]');
+  const initialCount = await footprints.count();
+  await footprints.first().click();
+  await page.getByTestId('pcb-duplicate-components-btn').click();
+  await expect(footprints).toHaveCount(initialCount + 1);
+
+  let confirmationMessage = '';
+  page.once('dialog', async (dialog) => {
+    confirmationMessage = dialog.message();
+    await dialog.accept();
+  });
+  await page.getByTestId('pcb-delete-components-btn').click();
+  expect(confirmationMessage).toMatch(/source schematic and PCB/i);
+  expect(confirmationMessage).toMatch(/connected wires/i);
+  await expect(footprints).toHaveCount(initialCount);
+
+  const undoButton = page.getByTestId('pcb-history-undo-btn');
+  await expect(undoButton).toBeEnabled();
+  await page.keyboard.press('Control+Z');
+  await expect(footprints).toHaveCount(initialCount + 1);
+  await undoButton.click();
+  await expect(footprints).toHaveCount(initialCount);
+});
+
 test('sets an exact footprint coordinate and restores it on reopen', async ({ page }) => {
   await openElectronicBoardEditor(page);
   const x = page.getByRole('spinbutton', { name: 'Footprint X position (mm)' });

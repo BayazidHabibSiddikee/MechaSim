@@ -6,14 +6,18 @@ import {
   ArrowRight,
   ArrowUp,
   CheckCircle2,
+  Copy,
   Download,
   FileCheck,
   FolderOpen,
   Layers,
   RotateCcw,
   RotateCw,
+  Redo2,
   ShieldAlert,
+  Undo2,
   Upload,
+  Trash2,
   X,
   ZoomIn,
   ZoomOut,
@@ -55,6 +59,12 @@ export interface PcbWorkbenchModalProps {
   externalKiCadPcb?: { name: string; layout: PcbLayoutResult; seq: number } | null;
   savedDocument?: PcbDocument | null;
   onSaveDocument?: (document: PcbDocument) => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onUndo?: () => boolean;
+  onRedo?: () => boolean;
+  onDeleteComponents?: (componentIds: string[]) => void;
+  onDuplicateComponents?: (componentIds: string[]) => { compIds: string[]; connIds: string[] };
   onClose: () => void;
   onStatus?: (msg: string) => void;
 }
@@ -194,6 +204,12 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   externalKiCadPcb,
   savedDocument,
   onSaveDocument,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  onDeleteComponents,
+  onDuplicateComponents,
   onClose,
   onStatus,
 }) => {
@@ -307,16 +323,23 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       if (event.key.toLowerCase() === 'z') {
         event.preventDefault();
-        if (event.shiftKey) redoPlacement();
-        else undoPlacement();
+        if (event.shiftKey) {
+          if (placementFuture.length > 0) redoPlacement();
+          else onRedo?.();
+        } else if (placementHistory.length > 0) {
+          undoPlacement();
+        } else {
+          onUndo?.();
+        }
       } else if (event.key.toLowerCase() === 'y') {
         event.preventDefault();
-        redoPlacement();
+        if (placementFuture.length > 0) redoPlacement();
+        else onRedo?.();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, entryMode, placementHistory, placementFuture, placementOverrides]);
+  }, [open, entryMode, placementHistory, placementFuture, placementOverrides, onUndo, onRedo]);
 
   React.useEffect(() => {
     if (!externalKiCadPcb) return;
@@ -333,6 +356,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       message: `Imported KiCad PCB "${externalKiCadPcb.name}" (${externalKiCadPcb.layout.footprints.length} footprints, ${externalKiCadPcb.layout.traces.length} tracks)`,
     });
   }, [externalKiCadPcb]);
+
+  React.useEffect(() => {
+    const liveIds = new Set(components.map((component) => component.id));
+    setSelectedFootprintIds((ids) => {
+      const next = ids.filter((id) => liveIds.has(id));
+      return next.length === ids.length ? ids : next;
+    });
+    setSelectedFootprintId((id) => id && !liveIds.has(id) ? null : id);
+  }, [components]);
 
   const cleanBoardName = useMemo(
     () => circuitName.replace(/[^A-Za-z0-9_-]/g, '_') || 'MechaSim_Mechatronics_PCB',
@@ -801,6 +833,45 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     commitPlacementOverrides(next);
   };
 
+  const getExplicitlySelectedComponentIds = () =>
+    selectedFootprintIds.length > 0
+      ? selectedFootprintIds
+      : selectedFootprintId
+        ? [selectedFootprintId]
+        : [];
+
+  const duplicateSelectedComponents = () => {
+    const ids = getExplicitlySelectedComponentIds();
+    if (entryMode !== 'create' || ids.length === 0 || !onDuplicateComponents) return;
+    const duplicated = onDuplicateComponents(ids);
+    if (duplicated.compIds.length === 0) return;
+    setSelectedFootprintIds(duplicated.compIds);
+    setSelectedFootprintId(duplicated.compIds[0]);
+    onStatus?.(`Added ${duplicated.compIds.length} part(s) to the schematic and PCB.`);
+  };
+
+  const deleteSelectedComponents = () => {
+    const ids = getExplicitlySelectedComponentIds();
+    if (entryMode !== 'create' || ids.length === 0 || !onDeleteComponents) return;
+    const idSet = new Set(ids);
+    const connectedWireCount = connections.filter((connection) =>
+      idSet.has(connection.from_component) || idSet.has(connection.to_component)
+    ).length;
+    const itemLabel = ids.length === 1 ? 'part' : `${ids.length} parts`;
+    const wireLabel = connectedWireCount === 1 ? 'wire' : 'wires';
+    if (!window.confirm(`Remove ${itemLabel} from the source schematic and PCB? This also removes ${connectedWireCount} connected ${wireLabel}. You can undo this with Ctrl+Z.`)) return;
+    const removedPadIds = new Set(activeLayout.footprints
+      .filter((footprint) => idSet.has(footprint.compId))
+      .flatMap((footprint) => footprint.pads.map((pad) => pad.id)));
+    setManualRoutes((routes) => routes.filter((route) =>
+      !removedPadIds.has(route.fromPadId) && !removedPadIds.has(route.toPadId)
+    ));
+    onDeleteComponents(ids);
+    setSelectedFootprintIds([]);
+    setSelectedFootprintId(null);
+    onStatus?.(`Removed ${itemLabel} and ${connectedWireCount} connected ${wireLabel} from the source design.`);
+  };
+
   const setSelectedFootprintCoordinate = (axis: 'xMm' | 'yMm', raw: string) => {
     if (!selectedFp || entryMode !== 'create') return;
     const requested = Number(raw);
@@ -950,6 +1021,30 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               <X className="w-4 h-4" />
             </button>
           )}
+          <div className="flex items-center gap-1" aria-label="PCB edit history">
+            <button
+              type="button"
+              data-testid="pcb-history-undo-btn"
+              title="Undo last schematic edit (Ctrl+Z)"
+              aria-label="Undo last schematic edit"
+              disabled={!canUndo}
+              onClick={() => onUndo?.()}
+              className="p-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] disabled:opacity-40"
+            >
+              <Undo2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              data-testid="pcb-history-redo-btn"
+              title="Redo last schematic edit (Ctrl+Y)"
+              aria-label="Redo last schematic edit"
+              disabled={!canRedo}
+              onClick={() => onRedo?.()}
+              className="p-1.5 rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] disabled:opacity-40"
+            >
+              <Redo2 className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1337,6 +1432,33 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         <RotateCw className="w-3 h-3" />
                         <span>90°</span>
                       </button>
+                    </div>
+                    <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2 space-y-1.5">
+                      <div className="text-[10px] text-[var(--fs-text-3)]">
+                        Part actions update the source schematic too. Removing a part also removes its connected wires; use the main Undo action to restore it.
+                      </div>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          data-testid="pcb-duplicate-components-btn"
+                          disabled={entryMode !== 'create' || !onDuplicateComponents || !(selectedFootprintIds.length || selectedFootprintId)}
+                          onClick={duplicateSelectedComponents}
+                          className="inline-flex items-center gap-1 rounded border border-[var(--fs-border-strong)] px-2 py-1 disabled:opacity-40"
+                        >
+                          <Copy className="w-3 h-3" />
+                          Duplicate selected
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="pcb-delete-components-btn"
+                          disabled={entryMode !== 'create' || !onDeleteComponents || !(selectedFootprintIds.length || selectedFootprintId)}
+                          onClick={deleteSelectedComponents}
+                          className="inline-flex items-center gap-1 rounded border border-rose-800 text-rose-300 px-2 py-1 disabled:opacity-40"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          Remove from design
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}

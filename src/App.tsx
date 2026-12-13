@@ -3142,6 +3142,12 @@ Ohm's Law:
                 circuitName={circuitName}
                 components={components}
                 connections={connections}
+                canUndo={history.canUndo}
+                canRedo={history.canRedo}
+                onUndo={history.undo}
+                onRedo={history.redo}
+                onDeleteComponents={history.deleteComps}
+                onDuplicateComponents={history.duplicateSelection}
                 externalKiCadPcb={externalKiCadPcb}
                 onClose={() => handleSwitchViewMode('2d')}
                 onStatus={setStatusMsg}
