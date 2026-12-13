@@ -4,9 +4,11 @@ An interactive engineering workbench for hydraulic, pneumatic, electrical, SPICE
 
 ## MechaSim in action
 
-[![Watch the MechaSim MCP circuit-building demo](docs/release/screenshots/mcp-built-circuit.png)](docs/demo.mp4)
+| MCP circuit-building | Electrical current flow |
+| --- | --- |
+| [![Watch the MechaSim MCP circuit-building demo](docs/release/screenshots/mcp-built-circuit.png)](docs/demo.mp4) | [![Watch the electrical current-flow demo](docs/release/screenshots/current-flow.png)](docs/demo-current-flow.mp4) |
 
-Watch a short demonstration of MechaSim’s local MCP workflow creating, validating, and simulating a 24 V lamp circuit. The MCP call overlay is an explanatory demo overlay, not a live ChatGPT session. Click the image to play the video.
+Watch MechaSim’s local MCP workflow create, validate, and simulate a 24 V lamp circuit, then see current animate through a closed electrical circuit. The MCP call overlay is an explanatory demo overlay showing actual local tool calls; it is not a live ChatGPT session. Click either image to play its video.
 
 ## Screenshots
 
