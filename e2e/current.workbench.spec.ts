@@ -167,7 +167,7 @@ test('single-click Actuate changes the valve once and reports unsupported target
   await expect(page.getByTestId('actuate-mode-hint')).toContainText('ACTUATE MODE');
 
   await valve.click();
-  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
+  await expect(page.locator('footer').first()).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
   await expect(page.getByRole('button', { name: /Actuated — Click to Release/ })).toBeVisible();
 
   await page.getByTestId('tool-select-button').click();
@@ -176,7 +176,7 @@ test('single-click Actuate changes the valve once and reports unsupported target
   await expect(actuate).toHaveAttribute('aria-pressed', 'true');
 
   await valve.click();
-  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → NEUTRAL/);
+  await expect(page.locator('footer').first()).toContainText(/5\/2 Manual Valve \(1V1\) → NEUTRAL/);
   await expect(page.getByRole('button', { name: /Neutral — Click to Actuate/ })).toBeVisible();
 
   await page.getByRole('button', { name: /^Run$/ }).click();
@@ -184,10 +184,10 @@ test('single-click Actuate changes the valve once and reports unsupported target
   await expect(actuate).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('actuate-mode-hint')).toBeVisible();
   await valve.click();
-  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
+  await expect(page.locator('footer').first()).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
 
   await page.getByTestId('canvas-component-p1_cyl').click();
-  await expect(page.locator('footer')).toContainText(/Double-Acting Cylinder 1A cannot be manually actuated/);
+  await expect(page.locator('footer').first()).toContainText(/Double-Acting Cylinder 1A cannot be manually actuated/);
 });
 
 test('Actuate remains active and works in split view', async ({ page }) => {
@@ -205,11 +205,11 @@ test('Actuate remains active and works in split view', async ({ page }) => {
   await expect(page.getByTestId('canvas-component-p1_v52')).toBeVisible();
   await expect(actuate).toHaveAttribute('aria-pressed', 'true');
   await page.getByTestId('canvas-component-p1_v52').click();
-  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
+  await expect(page.locator('footer').first()).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
   const valve = preset?.data.components.find((entry) => entry.id === 'p1_v52');
   if (!valve) throw new Error('Missing default pneumatic valve');
   await click3dComponent(page, valve);
-  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → NEUTRAL/);
+  await expect(page.locator('footer').first()).toContainText(/5\/2 Manual Valve \(1V1\) → NEUTRAL/);
 });
 
 test('single-click Actuate works on a 3D component without opening SPICE traces', async ({ page }) => {
@@ -224,7 +224,7 @@ test('single-click Actuate works on a 3D component without opening SPICE traces'
   await toggle.click();
   await page.getByRole('group', { name: 'Workspace Views' }).getByRole('button', { name: '3D', exact: true }).click();
   await click3dComponent(page, valve);
-  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
+  await expect(page.locator('footer').first()).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
   await expect(page.getByTestId('waveform-probe-toggle-btn')).toHaveCount(0);
 });
 
