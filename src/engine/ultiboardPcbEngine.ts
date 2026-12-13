@@ -472,7 +472,7 @@ function classifyPackageForComponent(
       '5V', '3V3', 'VCC', 'GND', 'D2', 'D3', 'D4', 'D7', 'D8', 'D9', 'D12', 'D13', 'A0', 'A1',
       'GPIO2', 'GPIO4', 'GPIO12', 'GPIO18', 'GPIO21', 'GPIO22', 'SDA', 'SCL',
     ];
-    const ports = (catalogPorts.length >= 4 ? catalogPorts : fallbackPorts).slice(0, 16);
+    const ports = catalogPorts.length >= 4 ? catalogPorts : fallbackPorts;
     const half = Math.ceil(ports.length / 2);
     const pinDefs = ports.map((lbl, idx) => {
       const col = idx < half ? -7.62 : 7.62;

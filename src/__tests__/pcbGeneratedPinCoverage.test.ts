@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
+import { SYMBOL_MAP } from '../symbols/catalog';
 import { buildPcbLayoutFromCircuit, createDefaultPcbBoardConfig } from '../engine/ultiboardPcbEngine';
 
 describe('schematic pin coverage in generated PCB layouts', () => {
@@ -29,5 +30,25 @@ describe('schematic pin coverage in generated PCB layouts', () => {
     expect(layout.unmappedConnections).toEqual([]);
     expect(layout.drc.passed).toBe(true);
     expect(layout.drc.routedCompletionPct).toBe(100);
+  });
+
+  it('keeps every Arduino catalog port in the generated footprint instead of truncating at sixteen pins', () => {
+    const preset = CIRCUIT_PRESETS.find((candidate) => candidate.title === 'ATmega328P Arduino + Relay & LEDs');
+    expect(preset).toBeDefined();
+    if (!preset) return;
+    const component = preset.data.components.find((candidate) => candidate.type === 'mcu_arduino');
+    expect(component).toBeDefined();
+    if (!component) return;
+
+    const layout = buildPcbLayoutFromCircuit(
+      preset.data.components,
+      preset.data.connections,
+      createDefaultPcbBoardConfig(preset.title)
+    );
+    const footprint = layout.footprints.find((candidate) => candidate.compId === component.id);
+    const mappedPorts = new Set(footprint?.pads.map((pad) => pad.portLabel));
+
+    expect(footprint?.pads.length).toBe(SYMBOL_MAP[component.type].ports.length);
+    expect(SYMBOL_MAP[component.type].ports.every((port) => mappedPorts.has(port.label))).toBe(true);
   });
 });
