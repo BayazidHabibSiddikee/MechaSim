@@ -1988,6 +1988,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       <g
                         key={v.id}
                         data-testid={`pcb-board-marker-${v.id}`}
+                        // Keep visual DRC markers from stealing clicks from footprints.
+                        // Findings remain selectable from the DRC list beside the board.
+                        pointerEvents="none"
                         onClick={() => setSelectedViolationId(v.id)}
                         className="cursor-pointer"
                       >
