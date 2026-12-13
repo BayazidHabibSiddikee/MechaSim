@@ -10,6 +10,20 @@ async function openElectronicBoardEditor(page: import('@playwright/test').Page) 
   await page.getByTestId('pcb-mode-create-btn').click();
 }
 
+test('maps a built-in 24V logic design to a complete reviewable PCB layout', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByText('24V Interlock & AND Logic', { exact: true }).click();
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-create-btn').click();
+
+  await expect(page.getByTestId('pcb-create-blocked-notice')).toHaveCount(0);
+  await expect(page.getByTestId('pcb-board-svg')).toBeVisible();
+  await expect(page.getByRole('button', { name: '.kicad_pcb', exact: true })).toBeEnabled();
+  await expect(page.getByTestId('pcb-gerber-estimates-blocked-notice')).toContainText(/generated package footprints are estimates/i);
+  await expect(page.getByRole('button', { name: 'Download Active Gerber' })).toBeDisabled();
+});
+
 test('opens the PCB workspace and inspects a sample board', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
