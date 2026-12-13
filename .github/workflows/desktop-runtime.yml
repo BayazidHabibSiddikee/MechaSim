@@ -99,6 +99,14 @@ jobs:
           test -s "${deb[0]}"
           test -s "${appimage[0]}"
           file "${deb[0]}" "${appimage[0]}"
+          dependencies=$(dpkg-deb -f "${deb[0]}" Depends)
+          for required in libwebkit2gtk-4.1-0 libgtk-3-0; do
+            if ! grep -Eq "(^|, )[[:space:]]*${required}([[:space:]<(,]|$)" <<<"$dependencies"; then
+              echo "Debian package is missing required runtime dependency ${required}: ${dependencies}"
+              exit 1
+            fi
+          done
+          printf 'Debian runtime dependencies: %s\n' "$dependencies"
           (
             cd src-tauri/target/release/bundle
             sha256sum deb/*.deb appimage/*.AppImage > SHA256SUMS.txt
