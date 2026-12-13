@@ -50,9 +50,6 @@ async function main() {
     await page.goto(url);
     await page.getByTestId('circuit-canvas').waitFor();
     await page.getByRole('combobox', { name: 'Simulation mode' }).selectOption('electrical');
-    await page.getByRole('button', { name: 'File', exact: true }).click();
-    await page.getByRole('button', { name: 'New Circuit (.ct)' }).click();
-    await page.getByTestId('circuit-canvas').waitFor();
     await page.evaluate(() => {
       const panel = document.createElement('div');
       panel.id = 'mcp-demo-overlay';
@@ -97,10 +94,23 @@ async function main() {
     });
     await page.getByTestId('canvas-port-source-+').waitFor();
     await page.getByTestId('canvas-port-lamp-A').waitFor();
+    await page.getByTestId('canvas-port-ground-G').waitFor();
+    const wireCount = await page.locator('[data-testid^="wire-path-"]').count();
+    if (wireCount !== 3) throw new Error(`Expected 3 MCP-generated wires, found ${wireCount}`);
+    const tabs = page.getByRole('tablist', { name: 'Open circuits' }).getByRole('tab');
+    if (await tabs.count() > 1) {
+      for (let index = await tabs.count() - 1; index >= 0; index--) {
+        const tab = tabs.nth(index);
+        if (!(await tab.innerText()).toLowerCase().includes('ai-lamp-demo')) {
+          await tab.getByRole('button', { name: 'Close circuit tab' }).click();
+        }
+      }
+    }
     await caption('Imported into MechaSim', '3 components · 3 wires · editable schematic', 1500);
     await page.evaluate(() => document.getElementById('mcp-demo-overlay')?.remove());
     await page.getByRole('button', { name: /^Run$/ }).click();
     await page.waitForTimeout(3500);
+    await page.screenshot({ path: resolve('docs/release/screenshots/mcp-built-circuit.png') });
     const video = page.video();
     await context.close();
     if (!video) throw new Error('Playwright video recording was not created');
@@ -108,6 +118,22 @@ async function main() {
     await video.saveAs(webm);
     // Playwright records setup; trim to shortly before the first branded overlay.
     await run('ffmpeg', ['-y', '-ss', trimSeconds.toFixed(2), '-i', webm, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-preset', 'medium', '-movflags', '+faststart', output]);
+    const screenshots = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    const capturePage = await screenshots.newPage();
+    await capturePage.goto(url);
+    await capturePage.getByTestId('circuit-canvas').waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/workbench-start.png') });
+    await capturePage.getByTestId('header-open-power-fft-btn').click();
+    await capturePage.getByTestId('power-electronics-modal').waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/fft-analysis.png') });
+    await capturePage.getByTestId('power-modal-close-btn').click();
+    await capturePage.getByTestId('header-open-pcb-btn').click();
+    await capturePage.getByTestId('pcb-workbench-modal').waitFor();
+    await capturePage.getByTestId('pcb-mode-inspect-btn').click();
+    await capturePage.getByTestId('pcb-load-sample-esp32-btn').click();
+    await capturePage.getByTestId('pcb-board-svg').waitFor();
+    await capturePage.screenshot({ path: resolve('docs/release/screenshots/pcb-workbench.png') });
+    await screenshots.close();
     console.log(output);
   } finally {
     await client.close();

@@ -9,6 +9,16 @@ import { CIRCUIT_PRESETS, PNEUMATIC_CONTROL_PRESET_IDS } from '../src/presets/ci
 const component = (id: string, type: string, x: number, properties: CircuitComponent['properties'] = {}): CircuitComponent => ({
   id, type, name: id, x, y: 160, width: 80, height: 60, rotation: 0, properties,
 });
+
+test('fresh workspace opens one design and leaves the example labs available on demand', async ({ page }) => {
+  await page.goto('/');
+  const tabs = page.getByRole('tablist', { name: 'Open circuits' }).getByRole('tab');
+  await expect(tabs).toHaveCount(1);
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByTestId('open-all-pneu-labs-btn').click();
+  await expect(tabs).toHaveCount(8);
+});
+
 async function click3dComponent(page: import('@playwright/test').Page, componentToClick: CircuitComponent) {
   const canvas = page.getByTestId('digital-twin-canvas');
   await expect(canvas).toBeVisible();

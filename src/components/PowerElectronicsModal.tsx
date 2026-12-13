@@ -2246,11 +2246,12 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                 )}
 
                 {report.spectralPeaks && report.spectralPeaks.some((set) => set.peaks.length > 0) && (
-                  <section data-testid="fft-classified-spectral-peaks" className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] p-3.5 space-y-2 shrink-0">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-xs font-semibold text-[var(--fs-text-1)]">Classified spectral peaks</h3>
-                      <span className="text-[10px] text-[var(--fs-text-3)]">Harmonics · switching · sidebands · interharmonics</span>
-                    </div>
+                  <details data-testid="fft-classified-spectral-peaks" className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] shrink-0">
+                    <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3.5 py-3 text-xs font-semibold text-[var(--fs-text-1)] hover:bg-[var(--fs-surface-alt)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--fs-accent)]">
+                      <span>Detailed spectral peak classification</span>
+                      <span className="text-[10px] font-normal text-[var(--fs-text-3)]">{report.spectralPeaks.reduce((sum, set) => sum + set.peaks.length, 0)} peaks · harmonics · switching · sidebands · interharmonics</span>
+                    </summary>
+                    <div className="space-y-2 border-t border-[var(--fs-border)] p-3.5">
                     <div className="grid grid-cols-1 xl:grid-cols-3 gap-2">
                       {report.spectralPeaks.map((set) => (
                         <div key={set.signalLabel} className="min-w-0 rounded-md border border-[var(--fs-border)] overflow-hidden">
@@ -2266,7 +2267,8 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
                         </div>
                       ))}
                     </div>
-                  </section>
+                    </div>
+                  </details>
                 )}
 
                 {report.waveformMeasurements && showAdvancedAnalysis && (

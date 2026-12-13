@@ -304,11 +304,17 @@ export function createDefaultFluidSimProject(): FluidSimProject {
     nodes[id] = buildPresetFsNode(preset, now, DEFAULT_FOLDER_IDS.circuits);
   }
 
-  const pneumaticTabIds = PNEUMATIC_CONTROL_PRESET_IDS.map((id) => `ct_${id}`).filter(
-    (id) => Boolean(nodes[id])
-  );
-  const defaultOpenTabs =
-    pneumaticTabIds.length > 0 ? pneumaticTabIds : firstCircuitId ? [firstCircuitId] : [];
+  // Keep a fresh workspace focused on one circuit. The full starter library remains
+  // available in Examples and the project tree; opening every lab as a tab on first
+  // launch overwhelms the tab bar and makes the active design hard to identify.
+  const defaultPneumaticTab = PNEUMATIC_CONTROL_PRESET_IDS
+    .map((id) => `ct_${id}`)
+    .find((id) => Boolean(nodes[id]));
+  const defaultOpenTabs = defaultPneumaticTab
+    ? [defaultPneumaticTab]
+    : firstCircuitId
+      ? [firstCircuitId]
+      : [];
   const defaultActiveTab = defaultOpenTabs[0] ?? firstCircuitId;
 
   return {

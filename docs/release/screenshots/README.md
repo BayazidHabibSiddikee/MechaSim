@@ -1,21 +1,27 @@
 # MechaSim release screenshots
 
-These 1600×900 captures are included for PR review and release notes. They show
-the current MechaSim workbench, animated electrical current, and a circuit
-created through the MCP workflow.
+These 1600×900 captures are included for PR review and release materials. They
+are captured from the current Chromium workbench by
+`scripts/record-mcp-demo.ts`.
 
-## Workbench circuit
+## First-launch workbench
 
-![MechaSim workbench showing a circuit](./workbench-circuit.png)
+![MechaSim opens one pneumatic design in the workbench](./workbench-start.png)
 
-## Directed current flow
+## FFT spectrum analysis
 
-![Animated current-flow view](./current-flow.png)
+![FFT frequency spectrum with primary readouts and the chart visible](./fft-analysis.png)
+
+## PCB inspection
+
+![Imported two-layer board and geometric validation results](./pcb-workbench.png)
 
 ## MCP-built circuit
 
-![Circuit created through the MechaSim MCP workflow](./mcp-built-circuit.png)
+![An MCP-created and simulated 24 V lamp circuit showing 0.50 A](./mcp-built-circuit.png)
 
-The promotional video and additional captures remain in the external
-`MechaSim-promo` asset folder; see its `ASSET_MANIFEST.md` for publication
-notes and the recommended caption.
+The reproducible 24-second H.264 promotional demo is [docs/demo.mp4](../../demo.mp4).
+It shows actual MCP stdio tool calls, `.ct` import, and the running circuit. The
+MCP overlay is explicitly marked as a demo overlay and is not part of the app.
+The PCB view labels geometric DRC limitations; it does not claim full electrical
+connectivity validation or fabrication readiness.

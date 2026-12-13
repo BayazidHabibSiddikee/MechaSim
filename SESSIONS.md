@@ -101,4 +101,14 @@
 - **Verification**: `npm run lint`, `npm test -- --run` (84 files / 640 tests), `npm run build`, pinned ngspice 45.2 validation (4 fixtures), and Playwright Chromium (14/14) pass. A 1280×720 walkthrough produced no page errors, console errors, or failed requests.
 - **Known Scope Limits**: The app-wide control/context-menu/accessibility audit is not complete. PCB autorouting remains a limited router, and visual placement plus geometric DRC do not prove manufacturable connectivity. Desktop code signing and clean-machine installation lifecycle checks remain external release gates.
 
+## Session 9 — Release UX and Desktop Lifecycle Follow-up (PR pending)
+- **Context**: Continued the user-facing release audit on the MechaSim UX branch and inspected the actual MCP demo, first-launch workspace, FFT screen, PCB inspection screen, and desktop packaging workflow.
+- **Findings and fixes**:
+  1. Fresh workspaces previously opened eight pneumatic lab tabs at once. They now open one pneumatic starter circuit; all eight example labs remain available through the explicit Examples action.
+  2. FFT peak tables displaced the spectrum chart below the initial viewport. Detailed spectral peaks are now an accessible collapsed disclosure, keeping the chart and frequency metadata in view.
+  3. Windows NSIS installers were built and checksummed but not installed in CI. Added silent install, first-launch, and uninstall smoke coverage using the installer’s per-user uninstall registry entry.
+  4. Re-recorded the promo asset from real MCP stdio calls. The demo asserts the exported circuit has three components and three wires, imports it in the app, and shows the 24 V / 0.50 A simulation. Updated current workbench, FFT, PCB, and circuit screenshots.
+- **Verification**: TypeScript passed; Vitest passed (84 files / 640 tests); production build passed; pinned ngspice 45.2 passed (4 fixtures); Playwright Chromium passed (15/15). Reproducible MCP demo recorded as a 1600×900 H.264 video; fresh screenshot captures are 1600×900.
+- **Remaining release gates**: GitHub CI still needs to validate the new NSIS lifecycle step. No organization signing secrets are configured; installers remain unsigned. Clean-machine Windows/Linux install, upgrade/data-preservation and uninstall qualification is still required. PCB sample inspection reports geometric DRC only and does not prove full copper connectivity or fabrication readiness. Broader accessibility and responsive-device audit remains incomplete.
+
 
