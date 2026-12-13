@@ -323,14 +323,20 @@ test('duplicates and removes parts through the source schematic with undo suppor
   await page.getByTestId('pcb-duplicate-components-btn').click();
   await expect(footprints).toHaveCount(initialCount + 1);
 
-  let confirmationMessage = '';
-  page.once('dialog', async (dialog) => {
-    confirmationMessage = dialog.message();
-    await dialog.accept();
-  });
   await page.getByTestId('pcb-delete-components-btn').click();
-  expect(confirmationMessage).toMatch(/source schematic and PCB/i);
-  expect(confirmationMessage).toMatch(/connected wires/i);
+  const deleteDialog = page.getByRole('alertdialog', { name: 'Remove selected parts?' });
+  await expect(deleteDialog).toContainText(/source schematic and PCB/i);
+  await expect(deleteDialog).toContainText(/connected wires/i);
+  await page.keyboard.press('Escape');
+  await expect(deleteDialog).toHaveCount(0);
+  await expect(footprints).toHaveCount(initialCount + 1);
+
+  await page.getByTestId('pcb-delete-components-btn').click();
+  await page.getByTestId('pcb-cancel-delete-btn').click();
+  await expect(footprints).toHaveCount(initialCount + 1);
+
+  await page.getByTestId('pcb-delete-components-btn').click();
+  await page.getByTestId('pcb-confirm-delete-btn').click();
   await expect(footprints).toHaveCount(initialCount);
 
   const undoButton = page.getByTestId('pcb-history-undo-btn');
