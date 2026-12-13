@@ -1011,9 +1011,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       )}
 
       {/* Main Split Workspace: Left Guided Control Sidebar + Right CAD Canvas/CAM/Report */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
         {/* Left Guided Controls Sidebar */}
-        <aside className="w-full lg:w-80 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 overflow-y-auto space-y-3 text-xs shrink-0">
+        <aside className="w-full max-h-[42%] md:max-h-none md:w-80 border-b md:border-b-0 md:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 overflow-y-auto space-y-3 text-xs shrink-0">
           {createExportBlockReason && (
             <div
               data-testid="pcb-create-blocked-notice"
@@ -1534,7 +1534,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
         </aside>
 
         {/* Right Main Viewport */}
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* Sub-mode & Layer Controls */}
           <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
             <div className="flex items-center gap-1">
