@@ -248,13 +248,13 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [selectedGerberIdx, setSelectedGerberIdx] = useState<number>(0);
   const [pcbSubMode, setPcbSubMode] = useState<PcbViewportSubMode>('artwork');
   const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
+  const [selectedFootprintIds, setSelectedFootprintIds] = useState<string[]>([]);
   const pcbDragRef = useRef<{
-    compId: string;
+    compIds: string[];
     pointerId: number;
     startXmm: number;
     startYmm: number;
-    startDxMm: number;
-    startDyMm: number;
+    startOffsets: Record<string, { dxMm: number; dyMm: number; rotDeg: number }>;
     beforeOverrides: PcbPlacementOverrides;
   } | null>(null);
   const [selectedNetName, setSelectedNetName] = useState<string | null>(null);
@@ -648,17 +648,30 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     if (!point) return;
     event.preventDefault();
     event.stopPropagation();
-    const current = placementOverrides[footprint.compId];
+    const compIds = selectedFootprintIds.includes(footprint.compId)
+      ? selectedFootprintIds
+      : event.shiftKey
+        ? [...selectedFootprintIds, footprint.compId]
+        : [footprint.compId];
+    const startOffsets = Object.fromEntries(compIds.map((compId) => {
+      const current = placementOverrides[compId];
+      const selected = activeLayout.footprints.find((item) => item.compId === compId);
+      return [compId, {
+        dxMm: current?.dxMm ?? 0,
+        dyMm: current?.dyMm ?? 0,
+        rotDeg: current?.rotDeg ?? selected?.rotationDeg ?? 0,
+      }];
+    }));
     pcbDragRef.current = {
-      compId: footprint.compId,
+      compIds,
       pointerId: event.pointerId,
       startXmm: point.xMm,
       startYmm: point.yMm,
-      startDxMm: current?.dxMm ?? 0,
-      startDyMm: current?.dyMm ?? 0,
+      startOffsets,
       beforeOverrides: placementOverrides,
     };
     setSelectedFootprintId(footprint.compId);
+    setSelectedFootprintIds(compIds);
     try {
       pcbSvgRef.current?.setPointerCapture(event.pointerId);
     } catch {
@@ -745,16 +758,20 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     const point = pcbPointFromClient(event.clientX, event.clientY);
     if (!point) return;
     const pitch = Math.max(0.1, pcbConfig.gridPitchMm);
-    const dxMm = Number((drag.startDxMm + Math.round((point.xMm - drag.startXmm) / pitch) * pitch).toFixed(2));
-    const dyMm = Number((drag.startDyMm + Math.round((point.yMm - drag.startYmm) / pitch) * pitch).toFixed(2));
-    setPlacementOverrides((prev) => ({
-      ...prev,
-      [drag.compId]: {
-        dxMm,
-        dyMm,
-        rotDeg: prev[drag.compId]?.rotDeg ?? activeLayout.footprints.find((fp) => fp.compId === drag.compId)?.rotationDeg ?? 0,
-      },
-    }));
+    const deltaXmm = Math.round((point.xMm - drag.startXmm) / pitch) * pitch;
+    const deltaYmm = Math.round((point.yMm - drag.startYmm) / pitch) * pitch;
+    setPlacementOverrides((prev) => {
+      const next = { ...prev };
+      for (const compId of drag.compIds) {
+        const start = drag.startOffsets[compId];
+        next[compId] = {
+          dxMm: Number((start.dxMm + deltaXmm).toFixed(2)),
+          dyMm: Number((start.dyMm + deltaYmm).toFixed(2)),
+          rotDeg: start.rotDeg,
+        };
+      }
+      return next;
+    });
   };
 
   const finishPcbFootprintDrag = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -765,24 +782,27 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       setPlacementHistory((history) => [...history, drag.beforeOverrides]);
       setPlacementFuture([]);
     }
-    onStatus?.(`Moved ${activeLayout.footprints.find((fp) => fp.compId === drag.compId)?.designator ?? 'footprint'}; copper and DRC recalculated.`);
+    const moved = drag.compIds.length === 1
+      ? activeLayout.footprints.find((fp) => fp.compId === drag.compIds[0])?.designator ?? 'footprint'
+      : `${drag.compIds.length} selected footprints`;
+    onStatus?.(`Moved ${moved}; copper and DRC recalculated.`);
   };
 
   const nudgeSelectedFootprint = (dxMm: number, dyMm: number, deltaRot = 0) => {
     if (!selectedFp || entryMode !== 'create') return;
-    const cur = placementOverrides[selectedFp.compId] ?? {
-      dxMm: 0,
-      dyMm: 0,
-      rotDeg: selectedFp.rotationDeg,
-    };
-    commitPlacementOverrides({
-      ...placementOverrides,
-      [selectedFp.compId]: {
+    const compIds = selectedFootprintIds.length > 0 ? selectedFootprintIds : [selectedFp.compId];
+    const next = { ...placementOverrides };
+    for (const compId of compIds) {
+      const footprint = activeLayout.footprints.find((item) => item.compId === compId);
+      if (!footprint) continue;
+      const cur = placementOverrides[compId] ?? { dxMm: 0, dyMm: 0, rotDeg: footprint.rotationDeg };
+      next[compId] = {
         dxMm: Number((cur.dxMm + dxMm).toFixed(2)),
         dyMm: Number((cur.dyMm + dyMm).toFixed(2)),
         rotDeg: (cur.rotDeg + deltaRot + 360) % 360,
-      },
-    });
+      };
+    }
+    commitPlacementOverrides(next);
   };
 
   const setSelectedFootprintCoordinate = (axis: 'xMm' | 'yMm', raw: string) => {
@@ -1219,6 +1239,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                   <p className="text-[10px] leading-snug text-[var(--fs-text-3)]">The obstacle-aware router finds a clear path through your waypoints. Routes can replace a directly matching trace or add same-net copper; run DRC before fabrication export.</p>
                 </div>
 
+                {entryMode === 'create' && (
+                  <div data-testid="pcb-selection-summary" role="status" className="text-[10px] text-[var(--fs-text-3)]">
+                    {selectedFootprintIds.length || (selectedFootprintId ? 1 : 0)} part(s) selected. Shift-click to add parts; drag any selected part to move them together.
+                  </div>
+                )}
                 {selectedFp && (
                   <div className="pt-1 space-y-1">
                     <div className="text-[11px] font-mono text-[var(--fs-text-2)]">
@@ -1725,9 +1750,14 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         {activeLayout.footprints.map((fp) => (
                           <tr
                             key={fp.compId}
-                            onClick={() => setSelectedFootprintId(fp.compId)}
+                            onClick={(event) => {
+                              setSelectedFootprintId(fp.compId);
+                              setSelectedFootprintIds(event.shiftKey
+                                ? [...new Set([...selectedFootprintIds, fp.compId])]
+                                : [fp.compId]);
+                            }}
                             className={`border-b border-[var(--fs-border)] cursor-pointer ${
-                              selectedFootprintId === fp.compId
+                              selectedFootprintIds.includes(fp.compId) || selectedFootprintId === fp.compId
                                 ? 'bg-emerald-950/40 text-emerald-300 font-bold'
                                 : 'hover:bg-[var(--fs-elevated)]'
                             }`}
@@ -1917,9 +1947,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                     <g
                       key={fp.compId}
                       data-testid={`pcb-footprint-${fp.compId}`}
+                      data-selected={selectedFootprintIds.includes(fp.compId) || selectedFootprintId === fp.compId}
                       data-footprint-x-mm={fp.xMm}
                       data-footprint-y-mm={fp.yMm}
-                      onClick={() => setSelectedFootprintId(fp.compId)}
+                      onClick={(event) => {
+                        setSelectedFootprintId(fp.compId);
+                        setSelectedFootprintIds(event.shiftKey
+                          ? [...new Set([...selectedFootprintIds, fp.compId])]
+                          : [fp.compId]);
+                      }}
                       onPointerDown={(event) => startPcbFootprintDrag(event, fp)}
                       className={entryMode === 'create' ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'}
                     >
@@ -1928,7 +1964,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         y={fp.yMm - fp.heightMm / 2}
                         width={fp.widthMm}
                         height={fp.heightMm}
-                        fill={selectedFootprintId === fp.compId ? '#38bdf8' : 'transparent'}
+                        fill={selectedFootprintIds.includes(fp.compId) || selectedFootprintId === fp.compId ? '#38bdf8' : 'transparent'}
                         fillOpacity={0.18}
                         stroke={showSilkscreen ? '#fef08a' : 'transparent'}
                         strokeWidth={0.28}

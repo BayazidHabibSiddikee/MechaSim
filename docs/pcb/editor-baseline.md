@@ -19,10 +19,11 @@ The global header is owned by `App.tsx` and remains mounted when the PCB workspa
 | Copper/silkscreen/via/grid switches and zoom | Changes visibility or viewport | Working |
 | Gerber, KiCad PCB/project and report downloads | Produces artifacts from current layout | KiCad project is portable for review; fabrication needs verified geometry and independent validation |
 | Drag a footprint | Snaps its position to the board grid and saves it | Working for generated boards |
-| Place, multi-select, duplicate, delete, undo/redo | No direct editor controls | Missing |
+| Shift-click and drag a group of footprints | Moves the selected group together on the board grid | Working for generated boards |
+| Place, duplicate, delete, undo/redo | No direct editor controls | Missing |
 | Manual track, via, zone and board-outline editing | No direct editor controls | Missing |
 
-Click selects a footprint; drag moves it on the grid in create mode. The create view exposes nudge and rotation buttons. Double-click, keyboard shortcuts and right-click have no PCB-specific editing action. Imported boards are inspection-only. The visible 4/5 “Place Parts / Route & Vias” step labels still overstate the available interaction.
+Click selects a footprint; Shift-click adds footprints to the selection; dragging any selected footprint moves the group on the grid in create mode. The create view exposes nudge and rotation buttons. Double-click, keyboard shortcuts and right-click have no PCB-specific editing action. Imported boards are inspection-only. The visible 4/5 “Place Parts / Route & Vias” step labels still overstate the available interaction.
 
 ## Data and persistence
 
