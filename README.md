@@ -1,6 +1,6 @@
 # MechaSim - Simulation to Creation
 
-An interactive web-based hydraulic, pneumatic, electrical, SPICE, power-electronics, FFT, PCB/ECAD, PLC, MCU, and 3D digital-twin simulator.
+An interactive engineering workbench for hydraulic, pneumatic, electrical, SPICE, power-electronics, FFT, PCB/ECAD, PLC, MCU, and 3D digital-twin workflows, with browser and Tauri desktop builds.
 
 ## MechaSim in action
 
@@ -43,6 +43,8 @@ For strict localhost-only binding on a local machine:
 ```bash
 VITE_HOST=127.0.0.1 VITE_ALLOWED_HOSTS=localhost,127.0.0.1 npm run dev
 ```
+
+Windows, Linux, and macOS desktop bundles are currently release-candidate builds. They are unsigned and still require clean-machine installation and manual-upgrade qualification before public distribution. See [desktop release qualification](docs/release/desktop-qualification.md).
 
 ## Documentation
 - `MISSION.md` — Technical repository audit, architectural principles, and long-term Digital Twin vision

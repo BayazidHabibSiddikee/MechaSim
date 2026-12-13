@@ -142,3 +142,10 @@
 - **Regression / external validation**: Added tests for numeric pads, preserved pin functions, and duplicate-number rejection. KiCad CLI 10.0.8 parsed a generated MechaSim board and completed DRC; the only finding was the existing missing `MechaSim` footprint-library configuration warning.
 - **Local checks**: ECAD interop tests (10), TypeScript, and production build pass.
 - **Limitations**: `pinNumber` is still generated from the generic footprint template, not from a user-verified manufacturer/symbol pin map. This improves file semantics but does not establish package correctness; generated-board fabrication readiness remains blocked by the missing verified footprint/pin-map library.
+
+## Session 14 — Desktop Candidate and Promotion Media Qualification
+- **Candidate**: PR #58 head `07dcb362608a834599676efa5f8486500eb55697`, MechaSim `1.0.0`.
+- **Verification**: Main CI run `49085636794` passed Node 22/24, Vitest, production builds, 27 Chromium workbench tests, ngspice 45.2, and GitGuardian. Desktop run `49085636803` passed Tauri checks on Ubuntu/Windows/macOS; Linux DEB install/launch/uninstall and AppImage launch; Windows MSI and NSIS install/launch/uninstall; and macOS app/DMG verification.
+- **Artifacts**: Recorded archive digests and installer SHA-256 values in `docs/release/desktop-qualification.md`. The CI artifacts are unsigned and temporary, not public releases.
+- **Promotion assets**: README now links to the MCP circuit-build and current-flow videos and shows 2D, FFT, and PCB screenshots. The separate Business PR adds both videos and a three-image screenshot gallery to the MechaSim site preview. The MCP tool-call panel is disclosed as a demo overlay, not a live ChatGPT session.
+- **Open release gates**: Organization signing identities are not configured. Clean-machine install/first-launch/manual-upgrade/data-preservation/uninstall qualification remains unrecorded. No production deployment or PR merge was performed.
