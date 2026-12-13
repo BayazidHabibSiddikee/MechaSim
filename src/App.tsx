@@ -1,6 +1,6 @@
 import { Keyboard } from 'lucide-react';
 import { KeyboardShortcutsCheatSheetModal } from './components/KeyboardShortcutsCheatSheetModal';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play,
   Pause,
@@ -131,7 +131,9 @@ import { ProjectExplorerPanel } from './components/ProjectExplorerPanel';
 import { DocumentTabBar } from './components/DocumentTabBar';
 import { CadImportModal } from './components/CadImportModal';
 import { CircuitCanvas } from './components/CircuitCanvas';
-import { DigitalTwinView } from './components/DigitalTwinView';
+const DigitalTwinView = lazy(() =>
+  import('./components/DigitalTwinView').then((module) => ({ default: module.DigitalTwinView }))
+);
 import {
   LadderEditor,
   PlcSubTab,
@@ -144,7 +146,9 @@ import { PlcEditorDrawer } from './components/PlcEditorDrawer';
 import { McuIdeDrawer } from './components/McuIdeDrawer';
 import { HelpModal } from './components/HelpModal';
 import { AboutMechaSimModal } from './components/AboutMechaSimModal';
-import { TelemetryGraph } from './components/TelemetryGraph';
+const TelemetryGraph = lazy(() =>
+  import('./components/TelemetryGraph').then((module) => ({ default: module.TelemetryGraph }))
+);
 import { SimulationLogsConsole, SimLogEntry } from './components/SimulationLogsConsole';
 import { SettingsModal, SettingsModalTab } from './components/SettingsModal';
 import { AddonsManagerModal } from './components/AddonsManagerModal';
@@ -154,13 +158,15 @@ import { LearnBookModal } from './components/LearnBookModal';
 import { PartsListModal } from './components/PartsListModal';
 import { HardwareLabView } from './components/HardwareLabView';
 import { HeaderMoreMenu, MoreSubmenuId } from './components/HeaderMoreMenu';
-import {
-  SpicePcbWorkbenchModal,
-  SpicePcbWorkbenchTab,
-} from './components/SpicePcbWorkbenchModal';
+import type { SpicePcbWorkbenchTab } from './components/SpicePcbWorkbenchModal';
+const SpicePcbWorkbenchModal = lazy(() =>
+  import('./components/SpicePcbWorkbenchModal').then((module) => ({ default: module.SpicePcbWorkbenchModal }))
+);
 import { SpiceAnalysisToolbar } from './components/SpiceAnalysisToolbar';
 import { WaveformProbeWindow } from './components/WaveformProbeWindow';
-import { PcbWorkbenchModal } from './components/PcbWorkbenchModal';
+const PcbWorkbenchModal = lazy(() =>
+  import('./components/PcbWorkbenchModal').then((module) => ({ default: module.PcbWorkbenchModal }))
+);
 import {
   SpiceEditorAnalysisConfig,
   SpiceSimulationRunResult,
@@ -170,10 +176,10 @@ import {
   runSpiceSimulationAsync,
 } from './engine/spiceAdapter';
 import { EcadInteropModal, EcadInteropTab } from './components/EcadInteropModal';
-import {
-  PowerElectronicsModal,
-  PvCircuitApplyPatch,
-} from './components/PowerElectronicsModal';
+import type { PvCircuitApplyPatch } from './components/PowerElectronicsModal';
+const PowerElectronicsModal = lazy(() =>
+  import('./components/PowerElectronicsModal').then((module) => ({ default: module.PowerElectronicsModal }))
+);
 import { VirtualInstrumentModal } from './components/VirtualInstrumentModal';
 import { RoboSimLogoIcon } from './components/RoboSimLogoIcon';
 import { HeatMapFocus } from './utils/heatMap';
@@ -185,6 +191,18 @@ import { PcbLayoutResult } from './engine/ultiboardPcbEngine';
 function inferCircuitDomain(_comps: CircuitComponent[], fallbackMode: SimMode): DomainMode {
   if (fallbackMode === 'master') return 'all';
   return fallbackMode;
+}
+
+function WorkbenchLoadingFallback({ label }: { label: string }) {
+  return (
+    <div
+      className="flex min-h-0 flex-1 items-center justify-center bg-[var(--fs-bg)] text-sm text-[var(--fs-text-muted)]"
+      role="status"
+      aria-live="polite"
+    >
+      Loading {label}…
+    </div>
+  );
 }
 
 export function App() {
@@ -277,6 +295,10 @@ Ohm's Law:
   const [preHardwareContext, setPreHardwareContext] = useState<WorkspacePanelSnapshot | null>(null);
   const [hardwareTargetId, setHardwareTargetId] = useState<string | null>(null);
   const [graphOpen, setGraphOpen] = useState(false);
+  const [graphMounted, setGraphMounted] = useState(false);
+  useEffect(() => {
+    if (graphOpen) setGraphMounted(true);
+  }, [graphOpen]);
   const [logsOpen, setLogsOpen] = useState(false);
   const [simLogs, setSimLogs] = useState<SimLogEntry[]>([
     {
@@ -386,6 +408,10 @@ Ohm's Law:
   const [ecadBridgeOpen, setEcadBridgeOpen] = useState(false);
   const [ecadBridgeTab, setEcadBridgeTab] = useState<EcadInteropTab>('export');
   const [powerAnalysisOpen, setPowerAnalysisOpen] = useState(false);
+  const [powerAnalysisMounted, setPowerAnalysisMounted] = useState(false);
+  useEffect(() => {
+    if (powerAnalysisOpen) setPowerAnalysisMounted(true);
+  }, [powerAnalysisOpen]);
   const [virtualInstrumentOpen, setVirtualInstrumentOpen] = useState(false);
   const [virtualInstrumentCompId, setVirtualInstrumentCompId] = useState<string | null>(null);
   const [presetsOpen, setPresetsOpen] = useState(false);
@@ -3098,50 +3124,54 @@ Ohm's Law:
               onStatus={setStatusMsg}
             />
           ) : viewMode === 'pcb' ? (
-            <PcbWorkbenchModal
-              embedded
-              open
-              circuitName={circuitName}
-              components={components}
-              connections={connections}
-              externalKiCadPcb={externalKiCadPcb}
-              onClose={() => handleSwitchViewMode('2d')}
-              onStatus={setStatusMsg}
-            />
+            <Suspense fallback={<WorkbenchLoadingFallback label="PCB workbench" />}>
+              <PcbWorkbenchModal
+                embedded
+                open
+                circuitName={circuitName}
+                components={components}
+                connections={connections}
+                externalKiCadPcb={externalKiCadPcb}
+                onClose={() => handleSwitchViewMode('2d')}
+                onStatus={setStatusMsg}
+              />
+            </Suspense>
           ) : viewMode === 'spice_pcb' ? (
-            <SpicePcbWorkbenchModal
-              embedded
-              open
-              initialTab={spicePcbTab}
-              circuitName={circuitName}
-              components={components}
-              connections={connections}
-              externalKiCadPcb={externalKiCadPcb}
-              onClose={() => handleSwitchViewMode('2d')}
-              onImportCircuit={(importedCircuit, sourceLabel) => {
-                sim.resetSim(true);
-                const rebuilt = rebuildConnections(
-                  importedCircuit.components,
-                  importedCircuit.connections,
-                  gridSize
-                );
-                history.commit({
-                  components: importedCircuit.components,
-                  connections: rebuilt,
-                });
-                setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
-                setSimMode('electrical');
-                setActiveDomain('electrical');
-                setSelectedCompId(importedCircuit.components[0]?.id ?? null);
-                setSelectedCompIds(
-                  importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
-                );
-                setStatusMsg(
-                  `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
-                );
-              }}
-              onStatus={setStatusMsg}
-            />
+            <Suspense fallback={<WorkbenchLoadingFallback label="SPICE workbench" />}>
+              <SpicePcbWorkbenchModal
+                embedded
+                open
+                initialTab={spicePcbTab}
+                circuitName={circuitName}
+                components={components}
+                connections={connections}
+                externalKiCadPcb={externalKiCadPcb}
+                onClose={() => handleSwitchViewMode('2d')}
+                onImportCircuit={(importedCircuit, sourceLabel) => {
+                  sim.resetSim(true);
+                  const rebuilt = rebuildConnections(
+                    importedCircuit.components,
+                    importedCircuit.connections,
+                    gridSize
+                  );
+                  history.commit({
+                    components: importedCircuit.components,
+                    connections: rebuilt,
+                  });
+                  setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
+                  setSimMode('electrical');
+                  setActiveDomain('electrical');
+                  setSelectedCompId(importedCircuit.components[0]?.id ?? null);
+                  setSelectedCompIds(
+                    importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
+                  );
+                  setStatusMsg(
+                    `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
+                  );
+                }}
+                onStatus={setStatusMsg}
+              />
+            </Suspense>
           ) : (
             <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
               <SpiceAnalysisToolbar
@@ -3321,49 +3351,51 @@ Ohm's Law:
 
               {(viewMode === '3d' || viewMode === 'split') && (
                 <div className="flex-1 min-w-0 h-full flex overflow-hidden">
-                  <DigitalTwinView
-                    components={components}
-                    connections={connections}
-                    cadModels={fs.cadModels}
-                    selectedCompId={selectedCompId}
-                    selectedCadId={fs.selectedCadId}
-                    activeTool={activeTool}
-                    simSnapshot={sim.simSnapshot}
-                    simRunning={sim.simRunning}
-                    simMode={simMode}
-                    heatMapEnabled={heatMapEnabled}
-                    heatMapFocus={heatMapFocus}
-                    heatMapConfig={settings.heatMap}
-                    onToggleHeatMap={() => setHeatMapEnabled((v) => !v)}
-                    onChangeHeatMapFocus={setHeatMapFocus}
-                    onSelectComp={(id) => {
-                      if (id) {
-                        selectSingleComp(id);
-                        fs.setSelectedCadId(null);
-                      } else {
-                        selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
+                  <Suspense fallback={<WorkbenchLoadingFallback label="3D view" />}>
+                    <DigitalTwinView
+                      components={components}
+                      connections={connections}
+                      cadModels={fs.cadModels}
+                      selectedCompId={selectedCompId}
+                      selectedCadId={fs.selectedCadId}
+                      activeTool={activeTool}
+                      simSnapshot={sim.simSnapshot}
+                      simRunning={sim.simRunning}
+                      simMode={simMode}
+                      heatMapEnabled={heatMapEnabled}
+                      heatMapFocus={heatMapFocus}
+                      heatMapConfig={settings.heatMap}
+                      onToggleHeatMap={() => setHeatMapEnabled((v) => !v)}
+                      onChangeHeatMapFocus={setHeatMapFocus}
+                      onSelectComp={(id) => {
+                        if (id) {
+                          selectSingleComp(id);
+                          fs.setSelectedCadId(null);
+                        } else {
+                          selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
+                        }
+                      }}
+                      onSelectCad={(cadId) => {
+                        fs.setSelectedCadId(cadId);
+                        if (cadId) {
+                          selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
+                        }
+                      }}
+                      onToggleActuation={history.toggleActuation}
+                      onStatus={setStatusMsg}
+                      onOpenCadImport={() => setCadModalOpen(true)}
+                      onMoveCompLive={history.moveCompLive}
+                      onCommitMove={history.commitMove}
+                      onRotateComp={history.rotateComp}
+                      onUpdateComponentProperties={history.updateProperties}
+                      onUpdateCadTransform={(cadId, transform) =>
+                        fs.updateCadModel(cadId, (m) => ({ ...m, transform }))
                       }
-                    }}
-                    onSelectCad={(cadId) => {
-                      fs.setSelectedCadId(cadId);
-                      if (cadId) {
-                        selectMixedItems({ compIds: [], connIds: [], wireSegments: [] });
-                      }
-                    }}
-                    onToggleActuation={history.toggleActuation}
-                    onStatus={setStatusMsg}
-                    onOpenCadImport={() => setCadModalOpen(true)}
-                    onMoveCompLive={history.moveCompLive}
-                    onCommitMove={history.commitMove}
-                    onRotateComp={history.rotateComp}
-                    onUpdateComponentProperties={history.updateProperties}
-                    onUpdateCadTransform={(cadId, transform) =>
-                      fs.updateCadModel(cadId, (m) => ({ ...m, transform }))
-                    }
-                    spiceProbeMode={spiceProbeMode}
-                    onSpiceProbeComp={handleSpiceProbeComp}
-                    onSpiceProbeConn={handleSpiceProbeConn}
-                  />
+                      spiceProbeMode={spiceProbeMode}
+                      onSpiceProbeComp={handleSpiceProbeComp}
+                      onSpiceProbeConn={handleSpiceProbeConn}
+                    />
+                  </Suspense>
                 </div>
               )}
               </div>
@@ -3427,24 +3459,28 @@ Ohm's Law:
 
           {!isFullScreenToolView && viewMode !== 'plc' && (
             <>
-              <TelemetryGraph
-                open={graphOpen}
-                onToggleOpen={() => setGraphOpen((o) => !o)}
-                selectedComponent={selectedComp}
-                components={components}
-                onSelectComponent={(id) => {
-                  selectSingleComp(id);
-                  setSelectedConnId(null);
-                  fs.setSelectedCadId(null);
-                }}
-                series={selectedComp ? sim.telemetryHistory[selectedComp.id] ?? [] : []}
-                telemetryHistory={sim.telemetryHistory}
-                displacementSeries={sim.displacementHistory}
-                simRunning={sim.simRunning}
-                plcRunning={plc.plcRunning}
-                simMode={simMode}
-                onClearSeries={sim.clearTelemetry}
-              />
+              {graphMounted && (
+                <Suspense fallback={graphOpen ? <WorkbenchLoadingFallback label="telemetry graph" /> : null}>
+                  <TelemetryGraph
+                    open={graphOpen}
+                    onToggleOpen={() => setGraphOpen((o) => !o)}
+                    selectedComponent={selectedComp}
+                    components={components}
+                    onSelectComponent={(id) => {
+                      selectSingleComp(id);
+                      setSelectedConnId(null);
+                      fs.setSelectedCadId(null);
+                    }}
+                    series={selectedComp ? sim.telemetryHistory[selectedComp.id] ?? [] : []}
+                    telemetryHistory={sim.telemetryHistory}
+                    displacementSeries={sim.displacementHistory}
+                    simRunning={sim.simRunning}
+                    plcRunning={plc.plcRunning}
+                    simMode={simMode}
+                    onClearSeries={sim.clearTelemetry}
+                  />
+                </Suspense>
+              )}
 
               <SimulationLogsConsole
                 open={logsOpen}
@@ -4151,21 +4187,25 @@ Ohm's Law:
         }}
         onStatus={setStatusMsg}
       />
-      <PowerElectronicsModal
-        open={powerAnalysisOpen}
-        circuitName={circuitName}
-        components={components}
-        connections={connections}
-        onClose={() => setPowerAnalysisOpen(false)}
-        onLoadPreset={handleLoadPreset}
-        onSwitchToSpicePcb={(tab = 'spice') => {
-          setPowerAnalysisOpen(false);
-          setSpicePcbTab(tab);
-          handleSwitchViewMode(tab === 'pcb' ? 'pcb' : 'spice_pcb');
-        }}
-        onApplyPvOverrides={handleApplyPvOverrides}
-        onStatus={setStatusMsg}
-      />
+      {powerAnalysisMounted && (
+        <Suspense fallback={powerAnalysisOpen ? <WorkbenchLoadingFallback label="Power FFT analyzer" /> : null}>
+          <PowerElectronicsModal
+            open={powerAnalysisOpen}
+            circuitName={circuitName}
+            components={components}
+            connections={connections}
+            onClose={() => setPowerAnalysisOpen(false)}
+            onLoadPreset={handleLoadPreset}
+            onSwitchToSpicePcb={(tab = 'spice') => {
+              setPowerAnalysisOpen(false);
+              setSpicePcbTab(tab);
+              handleSwitchViewMode(tab === 'pcb' ? 'pcb' : 'spice_pcb');
+            }}
+            onApplyPvOverrides={handleApplyPvOverrides}
+            onStatus={setStatusMsg}
+          />
+        </Suspense>
+      )}
       <VirtualInstrumentModal
         isOpen={virtualInstrumentOpen}
         onClose={() => setVirtualInstrumentOpen(false)}
