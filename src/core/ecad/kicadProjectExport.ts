@@ -2,7 +2,12 @@ import { strToU8, zipSync } from 'fflate';
 import { PcbFootprint, PcbLayoutResult, PcbPad } from '../../engine/ultiboardPcbEngine';
 import { exportPcbLayoutToKiCadPcb, getKiCadLocalPadPosition } from './kicadBridge';
 
-const escapeSExprText = (value: string) => value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+const escapeSExprText = (value: string) => {
+  if (/[\u0000-\u001f\u007f]/.test(value)) {
+    throw new Error('KiCad text fields cannot contain control characters.');
+  }
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+};
 
 export interface KiCadProjectBundle {
   filename: string;

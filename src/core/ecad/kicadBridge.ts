@@ -508,7 +508,12 @@ interface KiCadSegment {
   y2: number;
 }
 
-const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+const esc = (s: string) => {
+  if (/[\u0000-\u001f\u007f]/.test(s)) {
+    throw new Error('KiCad text fields cannot contain control characters.');
+  }
+  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+};
 
 function makeDeterministicUuid(seedIdx: number, salt: string): string {
   const hex = (n: number, len: number) =>

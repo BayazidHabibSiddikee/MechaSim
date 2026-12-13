@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import { buildPcbLayoutFromCircuit, createDefaultPcbBoardConfig } from '../engine/ultiboardPcbEngine';
-import { getKiCadLocalPadPosition } from '../core/ecad/kicadBridge';
+import { exportPcbLayoutToKiCadPcb, getKiCadLocalPadPosition } from '../core/ecad/kicadBridge';
 import { exportPcbLayoutToKiCadProjectBundle } from '../core/ecad/kicadProjectExport';
 
 describe('portable KiCad project export', () => {
@@ -60,5 +60,15 @@ describe('portable KiCad project export', () => {
     const board = strFromU8(unzipSync(bundle.content)['Prototype_ID_Board.kicad_pcb']);
 
     expect(board).toContain('MechaSim_Prototype_ID_Board_Generated:001_R1');
+  });
+
+  it('rejects control characters in pad labels and board text before writing KiCad S-expressions', () => {
+    const padLabelLayout = layout();
+    padLabelLayout.footprints[0].pads[0].portLabel = 'Signal\n1';
+    expect(() => exportPcbLayoutToKiCadProjectBundle(padLabelLayout)).toThrow(/control characters/);
+
+    const boardNameLayout = layout();
+    boardNameLayout.config.boardName = 'Validation\nBoard';
+    expect(() => exportPcbLayoutToKiCadPcb(boardNameLayout)).toThrow(/control characters/);
   });
 });
