@@ -90,7 +90,7 @@ test('blocks estimated Gerber export in legacy SPICE studio while allowing KiCad
       mimeType: 'application/json',
       buffer: Buffer.from(file.contents),
     });
-    await expect(page.locator('header')).toContainText('PCB Estimate Gate');
+    await expect(page.locator('header').first()).toContainText('PCB Estimate Gate');
     await page.getByTestId('header-more-menu-btn').click();
     const moreMenu = page.getByTestId('header-more-menu');
     await moreMenu.getByTestId('more-submenu-instruments-btn').click();
@@ -122,12 +122,12 @@ test('PCB footprints can be dragged on the board and trigger routing and DRC ref
   const startY = footprintBox.y + footprintBox.height / 2;
   await page.mouse.move(startX, startY);
   await page.mouse.down();
-  await expect(page.locator('footer')).toContainText(/Moving/);
+  await expect(page.locator('footer').first()).toContainText(/Moving/);
   await page.mouse.move(startX + 48, startY + 24, { steps: 5 });
   await page.mouse.up();
 
   await expect(footprint).not.toHaveAttribute('data-footprint-x-mm', String(before));
-  await expect(page.locator('footer')).toContainText(/copper and DRC recalculated/i);
+  await expect(page.locator('footer').first()).toContainText(/copper and DRC recalculated/i);
 });
 
 test('moves a footprint and restores its position after closing PCB Studio', async ({ page }) => {
@@ -211,7 +211,7 @@ test('routes any same-net pads interactively and renders the copper path', async
   await matchingPads.nth(0).click();
   await matchingPads.nth(2).click();
   await expect(page.locator('[data-testid^="pcb-trace-manual_"]')).toHaveCount(1);
-  await expect(page.locator('footer')).toContainText(/run DRC before fabrication export/i);
+  await expect(page.locator('footer').first()).toContainText(/run DRC before fabrication export/i);
 });
 
 test('honors user-placed board waypoints while routing a same-net connection', async ({ page }) => {
