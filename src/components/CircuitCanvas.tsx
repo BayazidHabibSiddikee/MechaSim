@@ -374,6 +374,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const [editingAnnotationId, setEditingAnnotationId] = useState<string | null>(null);
   const [annotationDraft, setAnnotationDraft] = useState('');
   const annotationInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const annotationPointerMovedRef = useRef(false);
+  const suppressRightPanContextUntilRef = useRef(0);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
@@ -1204,8 +1206,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       const dy = e.clientY - panStateRef.current.startClient.y;
       if (Math.hypot(dx, dy) > 4) {
         panStateRef.current.moved = true;
+        setContextMenu(null);
         if (panStateRef.current.button === 2) {
           rightPanMovedRef.current = true;
+          suppressRightPanContextUntilRef.current = Date.now() + 500;
         }
       }
       onPanChange({
@@ -1312,6 +1316,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       if (changed) {
         st.lastPositions = nextPositions;
         st.moved = true;
+        annotationPointerMovedRef.current = true;
         if (ids.length === 1) {
           const id = ids[0];
           onMoveCompLive(id, nextPositions[id].x, nextPositions[id].y);
@@ -1493,6 +1498,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
         panStateRef.current.button === 2 && !panStateRef.current.moved;
       if (panStateRef.current.button === 2 && panStateRef.current.moved) {
         rightPanMovedRef.current = true;
+        suppressRightPanContextUntilRef.current = Date.now() + 500;
       }
       panStateRef.current.active = false;
       setIsPanning(false);
@@ -1744,6 +1750,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     setContextMenu(null);
     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
     e.stopPropagation();
+    if (comp.type === 'text_label' || comp.type === 'sticky_note') {
+      annotationPointerMovedRef.current = false;
+    }
 
     if (spiceProbeMode && activeTool === 'select' && onSpiceProbeComp) {
       onSpiceProbeComp(comp.id);
@@ -1862,8 +1871,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     e.stopPropagation();
     if (comp.type === 'text_label' || comp.type === 'sticky_note') {
       e.preventDefault();
-      setAnnotationDraft(String(comp.properties.text ?? ''));
-      setEditingAnnotationId(comp.id);
+      if (editingAnnotationId !== comp.id) {
+        setAnnotationDraft(String(comp.properties.text ?? ''));
+        setEditingAnnotationId(comp.id);
+      }
     } else if (MCU_TYPES.has(comp.type) && onOpenMcuIde) {
       onOpenMcuIde(comp.id);
     } else if (comp.type === 'plc_8i8o' && onOpenPlcEditor) {
@@ -2050,8 +2061,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     (e: React.MouseEvent, comp: CircuitComponent) => {
       e.preventDefault();
       e.stopPropagation();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2071,8 +2086,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     (e: React.MouseEvent, conn: CircuitConnection) => {
       e.preventDefault();
       e.stopPropagation();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2099,8 +2118,12 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   const handleCanvasContextMenu = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
-      if (rightPanMovedRef.current) {
+      if (
+        rightPanMovedRef.current ||
+        Date.now() < suppressRightPanContextUntilRef.current
+      ) {
         rightPanMovedRef.current = false;
+        e.preventDefault();
         return;
       }
       if (wireSession) return;
@@ -2539,6 +2562,16 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onContextMenuCapture={(e) => {
+        if (
+          rightPanMovedRef.current ||
+          Date.now() < suppressRightPanContextUntilRef.current
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          rightPanMovedRef.current = false;
+        }
+      }}
       onPointerLeave={() => {
         setGhostCursor(null);
         setSnapGuide(null);
@@ -3294,7 +3327,21 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const heatComp = heatMapEnabled ? heatAnalysis.compMap[comp.id] : undefined;
 
             return (
-              <g key={comp.id} onContextMenu={(e) => handleComponentContextMenu(e, comp)}>
+              <g
+                key={comp.id}
+                onContextMenu={(e) => handleComponentContextMenu(e, comp)}
+                onPointerUp={(e) => {
+                  if (
+                    e.button !== 0 ||
+                    (comp.type !== 'text_label' && comp.type !== 'sticky_note') ||
+                    annotationPointerMovedRef.current ||
+                    spiceProbeMode ||
+                    (activeTool !== 'select' && activeTool !== 'annotate')
+                  ) return;
+                  setAnnotationDraft(String(comp.properties.text ?? ''));
+                  setEditingAnnotationId(comp.id);
+                }}
+              >
                 <g
                   data-testid={`canvas-component-${comp.id}`}
                   data-component-id={comp.id}
