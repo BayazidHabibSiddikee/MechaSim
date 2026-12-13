@@ -1347,6 +1347,102 @@ export function runPcbDrc(
     return distance;
   };
 
+  // Trace presence alone is not evidence of a complete net. Build physical
+  // copper connectivity from pad touches, same-layer track joins, and vias.
+  const parent = new Map<string, string>();
+  const find = (node: string): string => {
+    const current = parent.get(node);
+    if (current === undefined) {
+      parent.set(node, node);
+      return node;
+    }
+    if (current === node) return node;
+    const root = find(current);
+    parent.set(node, root);
+    return root;
+  };
+  const union = (first: string, second: string): void => {
+    const firstRoot = find(first);
+    const secondRoot = find(second);
+    if (firstRoot !== secondRoot) parent.set(secondRoot, firstRoot);
+  };
+  const padNode = (padId: string) => `pad:${padId}`;
+  const traceNode = (traceIndex: number) => `trace:${traceIndex}`;
+  const viaNode = (viaId: string) => `via:${viaId}`;
+  const connectivityPads = layout.footprints.flatMap((footprint) => footprint.pads);
+  const connectivityTracks = layout.traces.flatMap((trace, traceIndex) => trace.points.slice(0, -1).map((point, index) => ({
+    trace,
+    traceIndex,
+    start: point,
+    end: trace.points[index + 1],
+  })));
+  for (const track of connectivityTracks) find(traceNode(track.traceIndex));
+  for (const via of layout.vias) find(viaNode(via.id));
+
+  for (const track of connectivityTracks) {
+    for (const pad of connectivityPads) {
+      if (pad.netName !== track.trace.netName || !padExistsOnLayer(pad, track.trace.layer)) continue;
+      if (segmentToPadDistance(track.start, track.end, pad) <= track.trace.widthMm / 2 + 0.01) {
+        union(traceNode(track.traceIndex), padNode(pad.id));
+      }
+    }
+    for (const via of layout.vias) {
+      if (via.netName === track.trace.netName && pointToSegmentDistance(via, track.start, track.end) <=
+          via.outerDiaMm / 2 + track.trace.widthMm / 2 + 0.01) {
+        union(traceNode(track.traceIndex), viaNode(via.id));
+      }
+    }
+  }
+  for (let first = 0; first < connectivityTracks.length; first += 1) {
+    const a = connectivityTracks[first];
+    for (let second = first + 1; second < connectivityTracks.length; second += 1) {
+      const b = connectivityTracks[second];
+      if (a.traceIndex === b.traceIndex || a.trace.netName !== b.trace.netName || a.trace.layer !== b.trace.layer) continue;
+      if (segmentDistance(a.start, a.end, b.start, b.end) <= (a.trace.widthMm + b.trace.widthMm) / 2 + 0.01) {
+        union(traceNode(a.traceIndex), traceNode(b.traceIndex));
+      }
+    }
+  }
+  for (const via of layout.vias) {
+    for (const pad of connectivityPads) {
+      if (pad.netName === via.netName && (['F.Cu', 'B.Cu'] as const).some((layer) => padExistsOnLayer(pad, layer)) &&
+          pointToPadDistance(via, pad) <= via.outerDiaMm / 2 + 0.01) {
+        union(viaNode(via.id), padNode(pad.id));
+      }
+    }
+  }
+  for (let first = 0; first < layout.vias.length; first += 1) {
+    const a = layout.vias[first];
+    for (let second = first + 1; second < layout.vias.length; second += 1) {
+      const b = layout.vias[second];
+      if (a.netName === b.netName && Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) <=
+          (a.outerDiaMm + b.outerDiaMm) / 2 + 0.01) {
+        union(viaNode(a.id), viaNode(b.id));
+      }
+    }
+  }
+
+  const disconnectedNetNames = new Set<string>();
+  for (const net of layout.nets) {
+    const netPads = net.padIds.map((padId) => connectivityPads.find((pad) => pad.id === padId)).filter((pad): pad is PcbPad => Boolean(pad));
+    if (net.padIds.length === 1 && netPads.length === 1) continue;
+    const roots = new Set(netPads.map((pad) => find(padNode(pad.id))));
+    net.padIds.forEach((padId, index) => {
+      if (!connectivityPads.some((pad) => pad.id === padId)) roots.add(`missing:${net.netName}:${index}`);
+    });
+    if (net.padIds.length > 0 && roots.size === 1) continue;
+    disconnectedNetNames.add(net.netName);
+    const position = netPads.reduce((sum, pad) => ({ xMm: sum.xMm + pad.xMm / netPads.length, yMm: sum.yMm + pad.yMm / netPads.length }), { xMm: 0, yMm: 0 });
+    violations.push({
+      id: `drc_connectivity_${net.netName.replace(/[^A-Za-z0-9_-]/g, '_')}`,
+      severity: 'error',
+      ruleCode: 'UNROUTED_NET',
+      message: `Net ${net.netName} has ${roots.size} separate copper groups; connect every pad through traces and vias before fabrication export.`,
+      xMm: Number(position.xMm.toFixed(2)),
+      yMm: Number(position.yMm.toFixed(2)),
+    });
+  }
+
   // Check copper pad-to-edge clearance using the pad's actual bounding dimensions.
   for (const fp of layout.footprints) {
     for (const pad of fp.pads) {
@@ -1589,8 +1685,8 @@ export function runPcbDrc(
   const routeFailedNets = new Set(
     (layout.unroutedRoutes ?? []).map((route) => route.slice(0, route.indexOf(':')))
   );
-  const routedNetCount = layout.nets.filter((n) =>
-    !routeFailedNets.has(n.netName) && layout.traces.some((t) => t.netName === n.netName)
+  const routedNetCount = layout.nets.filter((net) =>
+    !routeFailedNets.has(net.netName) && !disconnectedNetNames.has(net.netName)
   ).length;
   const routedCompletionPct =
     totalNetCount === 0 || (layout.unmappedConnections?.length ?? 0) > 0

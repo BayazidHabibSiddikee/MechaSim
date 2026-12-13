@@ -5,6 +5,7 @@ import {
   runPcbDrc,
   type PcbFootprint,
   type PcbLayoutResult,
+  type PcbCopperLayer,
   type PcbTraceSegment,
 } from '../engine/ultiboardPcbEngine';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
@@ -101,6 +102,43 @@ describe('PCB geometric DRC', () => {
     const drc = runPcbDrc(makeLayout(footprints, traces));
 
     expect(drc.violations.some((violation) => violation.ruleCode === 'COPPER_CLEARANCE')).toBe(false);
+    expect(drc.routedNetCount).toBe(1);
+    expect(drc.routedCompletionPct).toBe(100);
+  });
+
+  it('rejects a net with a trace that leaves one pad physically disconnected', () => {
+    const footprints = [makeFootprint('a1', 20, 20, 'A'), makeFootprint('a2', 80, 80, 'A')];
+    const drc = runPcbDrc(makeLayout(footprints, [
+      { id: 'partial_route', netName: 'A', layer: 'F.Cu', widthMm: 0.35,
+        points: [{ xMm: 20, yMm: 20 }, { xMm: 60, yMm: 20 }] },
+    ]));
+
+    expect(drc.passed).toBe(false);
+    expect(drc.routedNetCount).toBe(0);
+    expect(drc.routedCompletionPct).toBe(0);
+    expect(drc.violations.some((violation) => violation.id === 'drc_connectivity_A' && /2 separate copper groups/.test(violation.message))).toBe(true);
+  });
+
+  it('counts through-hole pads and a via as a continuous cross-layer connection', () => {
+    const footprints = [makeFootprint('a1', 20, 50, 'A'), makeFootprint('a2', 50, 80, 'A')].map((footprint) => ({
+      ...footprint,
+      pads: footprint.pads.map((pad) => ({ ...pad, drillMm: 0.8, copperLayers: ['F.Cu', 'B.Cu'] as PcbCopperLayer[] })),
+    }));
+    const layout = makeLayout(footprints, [
+      { id: 'front', netName: 'A', layer: 'F.Cu', widthMm: 0.35, points: [{ xMm: 20, yMm: 50 }, { xMm: 50, yMm: 50 }] },
+      { id: 'back', netName: 'A', layer: 'B.Cu', widthMm: 0.35, points: [{ xMm: 50, yMm: 50 }, { xMm: 50, yMm: 80 }] },
+    ]);
+    const missingVia = runPcbDrc({ ...layout, vias: [] });
+    expect(missingVia.routedNetCount).toBe(0);
+    expect(missingVia.violations.some((violation) => violation.id === 'drc_connectivity_A')).toBe(true);
+    const drc = runPcbDrc({
+      ...layout,
+      vias: [{ id: 'via_1', netName: 'A', xMm: 50, yMm: 50, outerDiaMm: 0.9, drillDiaMm: 0.45 }],
+    });
+
+    expect(drc.routedNetCount).toBe(1);
+    expect(drc.routedCompletionPct).toBe(100);
+    expect(drc.violations.some((violation) => violation.id === 'drc_connectivity_A')).toBe(false);
   });
 
   it('detects a routed track passing through a foreign pad', () => {

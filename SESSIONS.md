@@ -128,3 +128,10 @@
 - **Regression coverage**: Added unit coverage for non-adjacent branch routes, saved-document round trips for non-adjacent endpoints, and a Chromium interaction that selects the first and third pads on one net. Existing cross-net rejection remains covered.
 - **Validation**: 657 Vitest tests, TypeScript, production build, ngspice 45.2 (4 fixtures), and both targeted PCB Chromium tests pass. Production build retains the existing >500 kB main-chunk warning.
 - **Limitations**: A same-net branch adds copper; it does not prove that unrelated unrouted connections are resolved. Manufacturing readiness still depends on accurate footprint mappings, comprehensive DRC, and external CAM validation.
+
+## Session 12 — Physical PCB Copper Connectivity DRC
+- **Finding**: The DRC counted a net as routed when it had any trace and no failed route entry. This could report complete routing even when one or more pads were physically disconnected from the copper.
+- **Fix**: Build a copper connectivity graph from pad contact, same-layer trace joins, plated vias, and copper-layer-compatible pads. DRC now reports disconnected copper groups per net, and routed completion counts only nets whose pads share one physical copper group.
+- **Regression coverage**: Added cases for a trace that leaves a pad disconnected and for a front-to-back connection through a via and plated pads. Existing same-net intersections are exercised by the geometric DRC suite.
+- **Validation**: 659 Vitest tests, TypeScript, production build, ngspice 45.2 (4 fixtures), and all 24 Chromium end-to-end tests pass. Production build retains the existing large-main-chunk warning.
+- **Limitations**: This is a geometry model, not KiCad's full design-rule engine. Imported/rotated pad shapes and complex zone connectivity need external CAM/EDA validation; a passing internal connectivity check alone does not establish fabrication readiness.
