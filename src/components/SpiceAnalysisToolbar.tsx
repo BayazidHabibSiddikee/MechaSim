@@ -74,7 +74,7 @@ export const SpiceAnalysisToolbar: React.FC<SpiceAnalysisToolbarProps> = ({
       data-testid="spice-analysis-toolbar"
       className="flex flex-col bg-[var(--fs-surface)] border-b border-[var(--fs-border)] text-xs shrink-0"
     >
-      <div className="flex items-center gap-2 px-3 py-1.5 overflow-x-auto">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-1.5">
         <div className="flex items-center gap-1.5 font-semibold text-[var(--fs-text-1)] shrink-0">
           <div className="w-6 h-6 rounded bg-[var(--fs-accent-soft)] border border-[var(--fs-accent-border)] flex items-center justify-center text-[var(--fs-accent-text)]">
             <Activity className="w-3.5 h-3.5" />

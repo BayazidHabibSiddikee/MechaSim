@@ -760,7 +760,7 @@ describe('Power Electronics Modal & Arbitrary-Length Coherent FFT Engine', () =>
     expect(html).toContain('fft-three-phase-analysis');
     expect(html).toContain('Line-to-line RMS');
     expect(html).toContain('L1 · 0°');
-    expect(html).toContain('Classified spectral peaks');
+    expect(html).toContain('Detailed spectral peak classification');
   });
 
   it('keeps rectifier FFT results finite when the load RC time constant is below the solver step', () => {

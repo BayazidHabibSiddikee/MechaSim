@@ -55,6 +55,7 @@ import {
 } from '../core/ecad/kicadBridge';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
 import { importEdifToCircuit } from '../core/ecad/edifExporter';
+import { getEstimatedFootprintGerberBlockReason } from '../core/ecad/fabricationExportPolicy';
 import {
   createDefaultInverterSimConfig,
   runInverterSimulation,
@@ -534,6 +535,18 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
   const sweptParamMeta = getSweptParameterMetadata(spiceConfig.sweptParameter);
   const activeGerber =
     gerberFiles[Math.min(selectedGerberIdx, gerberFiles.length - 1)] ?? gerberFiles[0];
+  const pcbFabricationBlockReason =
+    pcbLayout.footprints.length === 0
+      ? 'No PCB footprints are available from the current source.'
+      : pcbLayout.nets.length === 0
+        ? 'No connected electrical nets are available to fabricate.'
+        : pcbLayout.unmappedConnections?.length
+          ? 'Some schematic connections do not match known footprint pads.'
+          : !pcbLayout.drc.passed
+            ? `PCB validation has ${pcbLayout.drc.errorCount} blocking error(s).`
+            : null;
+  const gerberExportBlockReason = pcbFabricationBlockReason ??
+    getEstimatedFootprintGerberBlockReason(importedKiCadPcbLayout ? 'inspect' : 'create', pcbLayout);
 
   const electricalPartCount =
     spiceResult.extracted.sourceCount +
@@ -801,7 +814,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
         {/* ===================================================================== */}
         {/* FLUID-ONLY CANVAS NOTICE & 1-CLICK ELECTRICAL/PCB PRESET STRIP        */}
         {/* ===================================================================== */}
-        {(autoRoutedPcbLayout.usingSyntheticFallback || electricalPartCount === 0) &&
+        {electricalPartCount === 0 &&
           !importedKiCadPcbLayout && (
             <div
               data-testid="workbench-fluid-fallback-notice"
@@ -814,7 +827,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   {autoRoutedPcbLayout.filteredFluidCount
                     ? ` (${autoRoutedPcbLayout.filteredFluidCount} fluid/pneumatic parts excluded from PCB)`
                     : ''}
-                  — showing Reference Analog &amp; Mechatronics Driver Deck. Load a real test bench:
+                  — no generated PCB is available. Load an electronic test bench to continue:
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -2184,6 +2197,15 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   </span>
                   <span className="font-mono text-[10px] text-[var(--fs-ok-text)]">7 Files</span>
                 </div>
+                {gerberExportBlockReason && (
+                  <div
+                    data-testid="pcb-fabrication-blocked-notice"
+                    role="alert"
+                    className="rounded border border-amber-700/70 bg-amber-950/40 p-2 text-[11px] text-amber-200"
+                  >
+                    Fabrication export blocked: {gerberExportBlockReason}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 gap-1.5">
                   <button
@@ -2231,12 +2253,13 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                   <button
                     type="button"
                     data-testid="pcb-export-kicad-pcb-btn"
+                    disabled={Boolean(pcbFabricationBlockReason)}
                     onClick={() => {
                       const exported = exportPcbLayoutToKiCadPcb(pcbLayout);
                       downloadTextFile(exported.filename, exported.content);
                       onStatus?.(`Exported KiCad 8/9 PCB board file (${exported.filename})`);
                     }}
-                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 font-semibold cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border border-[var(--fs-accent-border)] bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] hover:opacity-90 font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     title="Export 2-layer PCB layout to native KiCad 8/9 (.kicad_pcb)"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -2264,12 +2287,13 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       </div>
                       <button
                         type="button"
+                        disabled={Boolean(gerberExportBlockReason)}
                         onClick={(e) => {
                           e.stopPropagation();
                           downloadTextFile(g.filename, g.content);
                           onStatus?.(`Downloaded ${g.filename}`);
                         }}
-                        className="p-1 rounded hover:bg-emerald-500/20 text-[var(--fs-ok-text)] shrink-0 cursor-pointer"
+                        className="p-1 rounded hover:bg-emerald-500/20 text-[var(--fs-ok-text)] shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         title={`Download ${g.filename}`}
                       >
                         <Download className="w-3.5 h-3.5" />
@@ -2281,6 +2305,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                 <button
                   type="button"
                   data-testid="pcb-export-all-gerbers-btn"
+                  disabled={Boolean(gerberExportBlockReason)}
                   onClick={() => {
                     const combinedManifest = gerberFiles
                       .map(
@@ -2296,7 +2321,7 @@ export const SpicePcbWorkbenchModal: React.FC<SpicePcbWorkbenchModalProps> = ({
                       `Exported complete 7-file RS-274X Gerber + Excellon Drill CAM package`
                     );
                   }}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-xs cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Export Complete Gerber CAM Bundle</span>

@@ -1,10 +1,101 @@
 import { expect, test } from '@playwright/test';
+import * as THREE from 'three';
 import { serializeCtFile } from '../src/core/filesystem/ctFormat';
 import type { CircuitComponent, CircuitData } from '../src/types/circuit';
+import { CAMERA_PRESETS, computeSchematicCenter } from '../src/components/digitalTwin/DigitalTwinView';
+import { schematicToWorldXZ } from '../src/components/digitalTwin/componentBuilders';
+import { CIRCUIT_PRESETS, PNEUMATIC_CONTROL_PRESET_IDS } from '../src/presets/circuits';
 
 const component = (id: string, type: string, x: number, properties: CircuitComponent['properties'] = {}): CircuitComponent => ({
   id, type, name: id, x, y: 160, width: 80, height: 60, rotation: 0, properties,
 });
+
+test('fresh workspace opens one design and leaves the example labs available on demand', async ({ page }) => {
+  await page.goto('/');
+  const tabs = page.getByRole('tablist', { name: 'Open circuits' }).getByRole('tab');
+  await expect(tabs).toHaveCount(1);
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByTestId('open-all-pneu-labs-btn').click();
+  await expect(tabs).toHaveCount(8);
+});
+
+test('minimum desktop width keeps the design, main controls, and SPICE action in view', async ({ page }) => {
+  await page.goto('/');
+  await page.setViewportSize({ width: 1024, height: 680 });
+  const canvas = page.getByTestId('circuit-canvas');
+  await expect(canvas).toBeVisible();
+  const canvasBox = await canvas.boundingBox();
+  const headerBox = await page.getByTestId('header-compact-toolbar').boundingBox();
+  const spiceToolbarBox = await page.getByTestId('spice-analysis-toolbar').boundingBox();
+  const spiceRunBox = await page.getByTestId('toolbar-run-spice-btn').boundingBox();
+  if (!canvasBox || !headerBox || !spiceToolbarBox || !spiceRunBox) {
+    throw new Error('A primary workbench control has no visible layout box at 1024×680');
+  }
+  await expect.poll(async () => {
+    const currentCanvasBox = await canvas.boundingBox();
+    const bounds = await page.locator('[data-testid^="canvas-component-"]').evaluateAll((elements) =>
+      elements.map((element) => {
+        const rect = element.getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+      })
+    );
+    return Boolean(currentCanvasBox && bounds.length > 0 && bounds.every((rect) =>
+      rect.left >= currentCanvasBox.x - 2 && rect.top >= currentCanvasBox.y - 2 &&
+      rect.right <= currentCanvasBox.x + currentCanvasBox.width + 2 &&
+      rect.bottom <= currentCanvasBox.y + currentCanvasBox.height + 2
+    ));
+  }, { timeout: 5000 }).toBe(true);
+  expect(headerBox.x + headerBox.width).toBeLessThanOrEqual(1024);
+  expect(spiceRunBox.x).toBeGreaterThanOrEqual(spiceToolbarBox.x);
+  expect(spiceRunBox.x + spiceRunBox.width).toBeLessThanOrEqual(spiceToolbarBox.x + spiceToolbarBox.width);
+  const unnamedButtons = await page.locator('button:visible').evaluateAll((buttons) =>
+    buttons.filter((button) => {
+      const label = button.getAttribute('aria-label') || button.getAttribute('title') || button.textContent || '';
+      return label.trim().length === 0;
+    }).map((button) => button.outerHTML.slice(0, 160))
+  );
+  expect(unnamedButtons).toEqual([]);
+  const componentBounds = await page.locator('[data-testid^="canvas-component-"]').evaluateAll((elements) =>
+    elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+    })
+  );
+  expect(componentBounds.length).toBeGreaterThan(0);
+  for (const bounds of componentBounds) {
+    expect(bounds.left).toBeGreaterThanOrEqual(canvasBox.x - 2);
+    expect(bounds.top).toBeGreaterThanOrEqual(canvasBox.y - 2);
+    expect(bounds.right).toBeLessThanOrEqual(canvasBox.x + canvasBox.width + 2);
+    expect(bounds.bottom).toBeLessThanOrEqual(canvasBox.y + canvasBox.height + 2);
+  }
+});
+
+async function click3dComponent(page: import('@playwright/test').Page, componentToClick: CircuitComponent) {
+  const canvas = page.getByTestId('digital-twin-canvas');
+  await expect(canvas).toBeVisible();
+  await page.waitForTimeout(1800);
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('3D canvas has no bounding box');
+  const cameraDistanceScale = Number(await canvas.getAttribute('data-camera-distance-scale') ?? '1');
+  const preset = CIRCUIT_PRESETS.find((entry) => entry.id === PNEUMATIC_CONTROL_PRESET_IDS[0]);
+  if (!preset) throw new Error('Missing default pneumatic preset');
+  const center = computeSchematicCenter(preset.data.components);
+  const world = schematicToWorldXZ(componentToClick, center.centerX, center.centerY);
+  const camera = new THREE.PerspectiveCamera(42, box.width / box.height, 0.1, 120);
+  const [targetX, targetY, targetZ] = CAMERA_PRESETS.iso.target;
+  camera.position.set(
+    targetX + (CAMERA_PRESETS.iso.pos[0] - targetX) * cameraDistanceScale,
+    targetY + (CAMERA_PRESETS.iso.pos[1] - targetY) * cameraDistanceScale,
+    targetZ + (CAMERA_PRESETS.iso.pos[2] - targetZ) * cameraDistanceScale,
+  );
+  camera.lookAt(...CAMERA_PRESETS.iso.target);
+  camera.updateMatrixWorld();
+  const projected = new THREE.Vector3(world.x, 0.34, world.z).project(camera);
+  await page.mouse.click(
+    box.x + ((projected.x + 1) / 2) * box.width,
+    box.y + ((1 - projected.y) / 2) * box.height
+  );
+}
 
 test('a grounded series loop shows the same current on every wire', async ({ page }) => {
   const circuit: CircuitData = {
@@ -60,4 +151,93 @@ test('a grounded series loop shows the same current on every wire', async ({ pag
 
   await page.getByRole('button', { name: /^Pause$/ }).click();
   await expect(page.locator('[data-testid^="wire-current-dot-"]')).toHaveCount(0);
+});
+
+test('single-click Actuate changes the valve once and reports unsupported targets', async ({ page }) => {
+  await page.goto('/');
+
+  const actuate = page.getByTestId('tool-toggle-button');
+  const valve = page.getByTestId('canvas-component-p1_v52');
+  await expect(valve).toBeVisible();
+  await expect(actuate).toHaveAttribute('aria-pressed', 'false');
+
+  await page.keyboard.press('a');
+  await expect(actuate).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('actuate-mode-hint')).toContainText('ACTUATE MODE');
+
+  await valve.click();
+  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
+  await expect(page.getByRole('button', { name: /Actuated — Click to Release/ })).toBeVisible();
+
+  await page.getByTestId('tool-select-button').click();
+  await expect(actuate).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('a');
+  await expect(actuate).toHaveAttribute('aria-pressed', 'true');
+
+  await valve.click();
+  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → NEUTRAL/);
+  await expect(page.getByRole('button', { name: /Neutral — Click to Actuate/ })).toBeVisible();
+
+  await page.getByRole('button', { name: /^Run$/ }).click();
+  await page.keyboard.press('a');
+  await expect(actuate).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('actuate-mode-hint')).toBeVisible();
+  await valve.click();
+  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
+
+  await page.getByTestId('canvas-component-p1_cyl').click();
+  await expect(page.locator('footer')).toContainText(/Double-Acting Cylinder 1A cannot be manually actuated/);
+});
+
+test('Actuate remains active and works in split view', async ({ page }) => {
+  const preset = CIRCUIT_PRESETS.find((entry) => entry.id === PNEUMATIC_CONTROL_PRESET_IDS[0]);
+  if (!preset) throw new Error('Missing default pneumatic preset');
+  await page.goto('/');
+  const actuate = page.getByTestId('tool-toggle-button');
+  await actuate.click();
+  await expect(actuate).toHaveAttribute('aria-pressed', 'true');
+
+  const split = page.getByRole('group', { name: 'Workspace Views' }).getByRole('button', { name: 'Split', exact: true });
+  await split.click();
+  await expect(split).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('digital-twin-canvas')).toBeVisible();
+  await expect(page.getByTestId('canvas-component-p1_v52')).toBeVisible();
+  await expect(actuate).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('canvas-component-p1_v52').click();
+  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
+  const valve = preset?.data.components.find((entry) => entry.id === 'p1_v52');
+  if (!valve) throw new Error('Missing default pneumatic valve');
+  await click3dComponent(page, valve);
+  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → NEUTRAL/);
+});
+
+test('single-click Actuate works on a 3D component without opening SPICE traces', async ({ page }) => {
+  const presetId = PNEUMATIC_CONTROL_PRESET_IDS[0];
+  const preset = CIRCUIT_PRESETS.find((entry) => entry.id === presetId);
+  if (!preset) throw new Error(`Missing default pneumatic preset ${presetId}`);
+  const valve = preset.data.components.find((entry) => entry.id === 'p1_v52');
+  if (!valve) throw new Error('Missing default pneumatic valve');
+
+  await page.goto('/');
+  const toggle = page.getByTestId('tool-toggle-button');
+  await toggle.click();
+  await page.getByRole('group', { name: 'Workspace Views' }).getByRole('button', { name: '3D', exact: true }).click();
+  await click3dComponent(page, valve);
+  await expect(page.locator('footer')).toContainText(/5\/2 Manual Valve \(1V1\) → ACTUATED/);
+  await expect(page.getByTestId('waveform-probe-toggle-btn')).toHaveCount(0);
+});
+
+test('Wire tool starts a route instead of probing the selected component or opening SPICE traces', async ({ page }) => {
+  await page.goto('/');
+  const wire = page.getByTestId('tool-wire-button');
+  await wire.click();
+  await expect(wire).toHaveAttribute('aria-pressed', 'true');
+
+  await page.getByTestId('canvas-port-p1_v52-P').click();
+  await expect(page.locator('[data-testid="actuate-mode-hint"]')).toHaveCount(0);
+  await expect(page.getByText(/Routing from port P/)).toBeVisible();
+  await expect(page.getByTestId('waveform-probe-toggle-btn')).toHaveCount(0);
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByText(/Routing from port P/)).toHaveCount(0);
 });

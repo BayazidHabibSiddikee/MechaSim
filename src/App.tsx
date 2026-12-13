@@ -1,6 +1,7 @@
 import { Keyboard } from 'lucide-react';
 import { KeyboardShortcutsCheatSheetModal } from './components/KeyboardShortcutsCheatSheetModal';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PcbDocument } from './core/ecad/pcbDocument';
 import {
   Play,
   Pause,
@@ -18,6 +19,7 @@ import {
   Activity,
   Box,
   CircuitBoard,
+  Columns2,
   Cpu,
   FolderTree,
   Shapes,
@@ -372,7 +374,7 @@ Ohm's Law:
   const [spiceProgress, setSpiceProgress] = useState(0);
   const [spiceLastRun, setSpiceLastRun] = useState<SpiceSimulationRunResult | null>(null);
   const [savedSpiceOp, setSavedSpiceOp] = useState<Record<string, number> | null>(null);
-  const [spiceProbeMode, setSpiceProbeMode] = useState(true);
+  const [spiceProbeMode, setSpiceProbeMode] = useState(false);
   const [waveformWindowOpen, setWaveformWindowOpen] = useState(false);
   const [probedTraceIds, setProbedTraceIds] = useState<string[]>([]);
   const [hiddenTraceIds, setHiddenTraceIds] = useState<string[]>([]);
@@ -600,7 +602,63 @@ Ohm's Law:
   const validation = useCircuitValidation(components, connections, simMode);
 
   // 4. Canvas viewport (zoom, pan, cursor coordinates & Fit View)
-  const viewport = useViewport(svgRef, () => presentRef.current.components);
+  const getViewportComponents = useCallback(() => presentRef.current.components, [presentRef]);
+  const viewport = useViewport(svgRef, getViewportComponents);
+  const autoFitViewportOnResize = useRef(true);
+  const lastViewportSize = useRef<{ width: number; height: number } | null>(null);
+
+  const handleViewportFit = useCallback(() => {
+    autoFitViewportOnResize.current = true;
+    viewport.fitView();
+  }, [viewport.fitView]);
+  const handleViewportZoomChange = useCallback((zoom: number, pan: { x: number; y: number }) => {
+    autoFitViewportOnResize.current = false;
+    viewport.handleZoomChange(zoom, pan);
+  }, [viewport.handleZoomChange]);
+  const handleViewportZoomIn = useCallback(() => {
+    autoFitViewportOnResize.current = false;
+    viewport.zoomIn();
+  }, [viewport.zoomIn]);
+  const handleViewportZoomOut = useCallback(() => {
+    autoFitViewportOnResize.current = false;
+    viewport.zoomOut();
+  }, [viewport.zoomOut]);
+  const handleViewportPanChange = useCallback((pan: { x: number; y: number }) => {
+    autoFitViewportOnResize.current = false;
+    viewport.setPan(pan);
+  }, [viewport.setPan]);
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg || typeof ResizeObserver === 'undefined') return;
+    let frame = 0;
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width <= 0 || height <= 0) return;
+      const previous = lastViewportSize.current;
+      if (previous && Math.abs(previous.width - width) < 1 && Math.abs(previous.height - height) < 1) return;
+      lastViewportSize.current = { width, height };
+      if (autoFitViewportOnResize.current) {
+        window.cancelAnimationFrame(frame);
+        frame = window.requestAnimationFrame(viewport.fitView);
+      }
+    });
+    observer.observe(svg);
+    return () => {
+      observer.disconnect();
+      window.cancelAnimationFrame(frame);
+    };
+  }, [viewport.fitView]);
+
+  useEffect(() => {
+    if (viewMode !== 'split' || components.length === 0) return;
+    // Wait for the split pane and its SVG to finish layout before measuring it.
+    const frame = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(handleViewportFit);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [viewMode, components.length, handleViewportFit]);
 
   // 5. Actual FluidSIM Filesystem (.prj workspace, .ct multi-document tabs, CAD model store)
   const fs = useProjectFilesystem({
@@ -610,6 +668,12 @@ Ohm's Law:
     fileSettings: settings.fileSettings,
     enabledAddons: settings.enabledAddons,
   });
+  const saveActivePcbDocument = useCallback((document: PcbDocument) => {
+    if (fs.project.activeTabId) {
+      const sourceCircuitId = fs.project.activeTabId;
+      fs.savePcbDocument(sourceCircuitId, { ...document, sourceCircuitId });
+    }
+  }, [fs.project.activeTabId, fs.savePcbDocument]);
   fsSyncRef.current = (nextComps, nextConns) => fs.syncActiveCircuit(nextComps, nextConns, simMode);
 
   loadFromFsRef.current = (data: CircuitData, mode: SimMode) => {
@@ -631,7 +695,7 @@ Ohm's Law:
     setPlcEditorCompId(null);
     setScopeProbes([]);
     fs.setSelectedCadId(null);
-    window.setTimeout(viewport.fitView, 30);
+    window.setTimeout(handleViewportFit, 30);
   };
 
   // Sync structural edits (place, drag, wire, delete, undo/redo) back to active .ct node
@@ -1567,6 +1631,11 @@ Ohm's Law:
       } else {
         setViewMode(targetMode);
       }
+      // The schematic canvas is narrower in split view. Recompute zoom/pan
+      // after React lays out the two panes so all components remain reachable.
+      if (targetMode === 'split') {
+        window.setTimeout(handleViewportFit, 40);
+      }
     },
     [
       viewMode,
@@ -1577,6 +1646,7 @@ Ohm's Law:
       logsOpen,
       scopeOpen,
       preHardwareContext,
+      handleViewportFit,
     ]
   );
 
@@ -1600,7 +1670,7 @@ Ohm's Law:
       setSelectedConnId(null);
       fs.setSelectedCadId(null);
       handleSwitchViewMode('2d');
-      window.setTimeout(viewport.fitView, 40);
+      window.setTimeout(handleViewportFit, 40);
       setStatusMsg(built.summary);
     },
     [
@@ -1610,7 +1680,7 @@ Ohm's Law:
       selectSingleComp,
       fs,
       handleSwitchViewMode,
-      viewport.fitView,
+      handleViewportFit,
     ]
   );
 
@@ -1889,7 +1959,7 @@ Ohm's Law:
           }
           case 'fit_view':
             e.preventDefault();
-            viewport.fitView();
+            handleViewportFit();
             return;
           case 'tool_select':
             setActiveTool('select');
@@ -2229,7 +2299,7 @@ Ohm's Law:
             </span>
           </div>
           <div className="hidden sm:block h-4 w-px bg-[var(--fs-border)] shrink-0" />
-          <div className="hidden sm:flex items-center gap-1.5 min-w-0 max-w-[160px] xl:max-w-[230px]">
+          <div className="hidden xl:flex items-center gap-1.5 min-w-0 max-w-[160px] xl:max-w-[230px]">
             <span
               title={headerDocLabel}
               className="text-xs font-medium text-[var(--fs-text-2)] truncate"
@@ -2492,6 +2562,20 @@ Ohm's Law:
             </button>
             <button
               type="button"
+              onClick={() => handleSwitchViewMode('split')}
+              aria-pressed={viewMode === 'split'}
+              title="Show the 2D schematic and 3D digital twin side by side"
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'split'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
               onClick={() => handleSwitchViewMode('plc')}
               aria-pressed={viewMode === 'plc'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
@@ -2515,7 +2599,7 @@ Ohm's Law:
               }`}
             >
               <Usb className="w-3.5 h-3.5 shrink-0" />
-              <span>Hardware</span>
+              <span className="hidden xl:inline">Hardware</span>
             </button>
               <button
                 type="button"
@@ -2525,7 +2609,7 @@ Ohm's Law:
                 className="flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-[var(--fs-elevated)] border-[var(--fs-border)] hover:bg-[var(--fs-elevated-hover)] text-[var(--fs-text-2)] hover:text-[var(--fs-text-1)]"
               >
                 <Keyboard className="w-3 h-3 shrink-0" />
-                <span className="hidden sm:inline">Shortcuts</span>
+                <span className="hidden xl:inline">Shortcuts</span>
               </button>
 
             <button
@@ -2541,7 +2625,7 @@ Ohm's Law:
               }`}
             >
               <Layers className="w-3.5 h-3.5 shrink-0" />
-              <span>PCB Studio</span>
+              <span className="hidden xl:inline">PCB Studio</span>
             </button>
             <button
               type="button"
@@ -2556,7 +2640,7 @@ Ohm's Law:
               }`}
             >
               <Activity className="w-3.5 h-3.5 shrink-0" />
-              <span>Power FFT</span>
+              <span className="hidden xl:inline">Power FFT</span>
             </button>
           </div>
 
@@ -2591,6 +2675,7 @@ Ohm's Law:
             <button
               type="button"
               onClick={handleTopBarToggleRun}
+              aria-label={isTopBarRunning ? 'Pause' : 'Run'}
               className={`flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isTopBarRunning
                   ? 'bg-amber-600 hover:bg-amber-500 text-white'
@@ -2598,7 +2683,7 @@ Ohm's Law:
               }`}
             >
               {isTopBarRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{isTopBarRunning ? 'Pause' : 'Run'}</span>
+              <span className="hidden xl:inline">{isTopBarRunning ? 'Pause' : 'Run'}</span>
             </button>
 
             <ToolbarIconBtn
@@ -3021,8 +3106,11 @@ Ohm's Law:
             />
           ) : viewMode === 'pcb' ? (
             <PcbWorkbenchModal
+              key={externalKiCadPcb ? `imported-${externalKiCadPcb.seq}` : fs.project.activeTabId ?? 'unsaved-board'}
               embedded
               open
+              savedDocument={fs.project.activeTabId ? fs.project.pcbDocuments?.[fs.project.activeTabId] : null}
+              onSaveDocument={fs.project.activeTabId ? saveActivePcbDocument : undefined}
               circuitName={circuitName}
               components={components}
               connections={connections}
@@ -3124,17 +3212,17 @@ Ohm's Law:
                     circuitName={circuitName}
                     svgRef={svgRef}
                     onExportPng={handleExportPng}
-                    onZoomChange={viewport.handleZoomChange}
-                    onZoomIn={viewport.zoomIn}
-                    onZoomOut={viewport.zoomOut}
-                    onFitView={viewport.fitView}
+                    onZoomChange={handleViewportZoomChange}
+                    onZoomIn={handleViewportZoomIn}
+                    onZoomOut={handleViewportZoomOut}
+                    onFitView={handleViewportFit}
                     onGridSizeChange={setGridSize}
                     onToggleSnapToGrid={() => setSnapToGrid((s) => !s)}
                     onTogglePinLabels={handleTogglePinLabels}
                     onOpenPlcEditor={(compId) => setPlcEditorCompId(compId)}
                     onOpenMcuIde={(compId) => setMcuEditorCompId(compId)}
                     onOpenInstrumentGraph={handleOpenInstrumentGraph}
-                    onPanChange={viewport.setPan}
+                    onPanChange={handleViewportPanChange}
                     onCursorMove={viewport.setCursorPos}
                     onSelectComp={(id) => {
                       selectSingleComp(id);
@@ -3186,6 +3274,7 @@ Ohm's Law:
                     onDuplicateComp={history.duplicateComp}
                     onDuplicateSelection={(compIds) => handleDuplicateSelection(compIds)}
                     onToggleActuation={history.toggleActuation}
+                    onStatus={setStatusMsg}
                     onUpdateField={history.updateField}
                     onUpdateProperty={history.updateProperty}
                     onUpdateProperties={history.updateProperties}
@@ -3241,7 +3330,7 @@ Ohm's Law:
               )}
 
               {(viewMode === '3d' || viewMode === 'split') && (
-                <div className="flex-1 min-w-0 h-full flex">
+                <div className="flex-1 min-w-0 h-full flex overflow-hidden">
                   <DigitalTwinView
                     components={components}
                     connections={connections}
@@ -3272,6 +3361,7 @@ Ohm's Law:
                       }
                     }}
                     onToggleActuation={history.toggleActuation}
+                    onStatus={setStatusMsg}
                     onOpenCadImport={() => setCadModalOpen(true)}
                     onMoveCompLive={history.moveCompLive}
                     onCommitMove={history.commitMove}
