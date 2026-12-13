@@ -2,6 +2,12 @@
 
 An interactive web-based hydraulic, pneumatic, electrical, SPICE, power-electronics, FFT, PCB/ECAD, PLC, MCU, and 3D digital-twin simulator.
 
+## MechaSim in action
+
+[![Watch the MechaSim MCP circuit-building demo](docs/release/screenshots/mcp-built-circuit.png)](docs/demo.mp4)
+
+Watch a short demonstration of MechaSim’s local MCP workflow creating, validating, and simulating a 24 V lamp circuit. The MCP call overlay is an explanatory demo overlay, not a live ChatGPT session. Click the image to play the video.
+
 ## Features
 
 - **Modular Multi-Domain Physics Engine**
