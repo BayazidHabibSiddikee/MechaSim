@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
 async function openElectronicBoardEditor(page: import('@playwright/test').Page) {
   await page.goto('/');
@@ -55,6 +57,53 @@ test('blocks invalid source designs from legacy SPICE studio fabrication exports
   await expect(page.getByTestId('pcb-export-kicad-pcb-btn')).toBeDisabled();
   await expect(page.getByTestId('pcb-export-all-gerbers-btn')).toBeDisabled();
   await expect(page.getByRole('button', { name: /^Download .*TopCopper\.GTL$/i })).toBeDisabled();
+});
+
+test('blocks estimated Gerber export in legacy SPICE studio while allowing KiCad review', async ({ page }) => {
+  const client = new Client({ name: 'mechasim-pcb-estimated-gerber-test', version: '1.0.0' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ['--import', 'tsx', 'src/mcp/server.ts'],
+    cwd: process.cwd(),
+    stderr: 'pipe',
+  });
+
+  try {
+    await client.connect(transport);
+    await client.callTool({ name: 'start_circuit', arguments: { name: 'PCB Estimate Gate', mode: 'electrical' } });
+    await client.callTool({ name: 'add_component', arguments: { type: 'dc_supply', id: 'source', x: 80, y: 160, properties: { voltage: 24 } } });
+    await client.callTool({ name: 'add_component', arguments: { type: 'resistor', id: 'r1', x: 220, y: 160, properties: { resistance: 220 } } });
+    await client.callTool({ name: 'add_component', arguments: { type: 'led_indicator', id: 'd1', x: 360, y: 160 } });
+    await client.callTool({ name: 'add_component', arguments: { type: 'ground', id: 'g1', x: 500, y: 160 } });
+    await client.callTool({ name: 'connect_components', arguments: { fromComponent: 'source', fromPort: '+', toComponent: 'r1', toPort: '1' } });
+    await client.callTool({ name: 'connect_components', arguments: { fromComponent: 'r1', fromPort: '2', toComponent: 'd1', toPort: 'A' } });
+    await client.callTool({ name: 'connect_components', arguments: { fromComponent: 'd1', fromPort: 'K', toComponent: 'g1', toPort: 'G' } });
+    await client.callTool({ name: 'connect_components', arguments: { fromComponent: 'source', fromPort: '-', toComponent: 'g1', toPort: 'G' } });
+    const exported = await client.callTool({ name: 'export_circuit', arguments: {} });
+    const text = exported.content.find(item => item.type === 'text');
+    if (text?.type !== 'text') throw new Error('MCP export returned no circuit data');
+    const file = JSON.parse(text.text) as { fileName: string; contents: string };
+
+    await page.goto('/');
+    await page.locator('input[type="file"][multiple]').first().setInputFiles({
+      name: file.fileName,
+      mimeType: 'application/json',
+      buffer: Buffer.from(file.contents),
+    });
+    await expect(page.locator('header')).toContainText('PCB Estimate Gate');
+    await page.getByTestId('header-more-menu-btn').click();
+    const moreMenu = page.getByTestId('header-more-menu');
+    await moreMenu.getByTestId('more-submenu-instruments-btn').click();
+    await moreMenu.getByTestId('more-action-spice-sweeps').click();
+    await page.getByTestId('workbench-tab-pcb').click();
+
+    await expect(page.getByTestId('pcb-fabrication-blocked-notice')).toContainText(/generated package footprints are estimates/i);
+    await expect(page.getByTestId('pcb-export-all-gerbers-btn')).toBeDisabled();
+    await expect(page.getByRole('button', { name: /^Download .*TopCopper\.GTL$/i })).toBeDisabled();
+    await expect(page.getByTestId('pcb-export-kicad-pcb-btn')).toBeEnabled();
+  } finally {
+    await client.close();
+  }
 });
 
 test('PCB footprints can be dragged on the board and trigger routing and DRC refresh', async ({ page }) => {
