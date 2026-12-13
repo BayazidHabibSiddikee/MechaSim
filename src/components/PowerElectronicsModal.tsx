@@ -2293,6 +2293,25 @@ export const PowerElectronicsModal: React.FC<PowerElectronicsModalProps> = ({
 
                 {/* Tier 2: Dominant Primary Spectrum / Waveform / Gate Stage */}
                 <section className="rounded-lg border border-[var(--fs-border)] bg-[var(--fs-surface)] overflow-hidden shrink-0">
+                  {chartView === 'spectrum' && (
+                    <div
+                      data-testid="power-fft-readout-strip"
+                      aria-label="FFT frequency analysis summary"
+                      className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-3 border-b border-[var(--fs-border)] bg-[var(--fs-bg)]"
+                    >
+                      {[
+                        ['Fundamental reference', formatFrequencyCompact(report.fftSettings.f1Hz)],
+                        ['Record resolution', `${report.fftSettings.freqResolutionHz.toFixed(3)} Hz`],
+                        ['Effective sample rate', `${formatFrequencyCompact(report.fftSettings.effectiveSampleRateHz)} sample/s`],
+                        ['Nyquist limit', formatFrequencyCompact(report.fftSettings.effectiveSampleRateHz / 2)],
+                      ].map(([label, value]) => (
+                        <div key={label} className="min-w-0 rounded-md border border-[var(--fs-border)] bg-[var(--fs-surface)] px-2.5 py-2">
+                          <div className="text-[10px] uppercase tracking-wide text-[var(--fs-text-4)]">{label}</div>
+                          <div className="mt-0.5 truncate font-mono text-xs font-semibold tabular-nums text-[var(--fs-text-1)]">{value}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {/* Chart Controls Header */}
                   <div className="px-3.5 py-2.5 bg-[var(--fs-surface-alt)] border-b border-[var(--fs-border)] flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">

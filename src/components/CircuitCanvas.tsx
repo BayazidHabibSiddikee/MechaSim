@@ -211,6 +211,7 @@ interface CircuitCanvasProps {
   onDuplicateComp?: (id: string) => void;
   onDuplicateSelection?: (compIds: string[], connIds?: string[]) => void;
   onToggleActuation: (id: string) => void;
+  onStatus?: (message: string) => void;
   onUpdateField?: (compId: string, field: 'name' | 'x' | 'y' | 'rotation', value: string | number) => void;
   onUpdateProperty?: (compId: string, key: string, value: number | string | boolean) => void;
   onUpdateProperties?: (compId: string, patch: Record<string, number | string | boolean>) => void;
@@ -337,6 +338,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
   onDuplicateComp,
   onDuplicateSelection,
   onToggleActuation,
+  onStatus,
   onUpdateField,
   onUpdateProperty,
   onUpdateProperties,
@@ -1722,7 +1724,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
     e.stopPropagation();
 
-    if (spiceProbeMode && onSpiceProbeComp) {
+    if (spiceProbeMode && activeTool === 'select' && onSpiceProbeComp) {
       onSpiceProbeComp(comp.id);
       return;
     }
@@ -1738,6 +1740,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       e.preventDefault();
       if (isActuatable(comp.type)) {
         onToggleActuation(comp.id);
+      } else {
+        onStatus?.(`${comp.name} cannot be manually actuated`);
       }
       onSelectComp(comp.id);
       return;
@@ -1851,7 +1855,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
     if (e.button !== 0 || spaceHeldRef.current) return;
     e.stopPropagation();
 
-    if (spiceProbeMode && onSpiceProbePort) {
+    if (spiceProbeMode && activeTool === 'select' && onSpiceProbePort) {
       onSpiceProbePort(port.compId, port.label);
       return;
     }
@@ -2779,7 +2783,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     setContextMenu(null);
                     if (e.button === 1 || e.button === 2 || spaceHeldRef.current) return;
                     e.stopPropagation();
-                    if (spiceProbeMode && onSpiceProbeConn) {
+                    if (spiceProbeMode && activeTool === 'select' && onSpiceProbeConn) {
                       onSpiceProbeConn(conn.id);
                       return;
                     }
@@ -3267,6 +3271,8 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             return (
               <g key={comp.id} onContextMenu={(e) => handleComponentContextMenu(e, comp)}>
                 <g
+                  data-testid={`canvas-component-${comp.id}`}
+                  data-component-id={comp.id}
                   transform={`rotate(${rot}, ${cx}, ${cy}) translate(${comp.x}, ${comp.y})`}
                   onPointerDown={(e) => handleComponentPointerDown(e, comp)}
                   onClick={(e) => {
@@ -3281,12 +3287,21 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     activeTool === 'delete'
                       ? 'cursor-pointer'
                       : activeTool === 'toggle' && clickableValve
-                        ? 'cursor-pointer'
+                        ? 'cursor-pointer transition-[filter] hover:drop-shadow-[0_0_8px_rgba(34,197,94,0.8)]'
                         : activeTool === 'select'
                           ? 'cursor-move'
                           : ''
                   }
                 >
+                  <rect
+                    x={0}
+                    y={0}
+                    width={comp.width}
+                    height={comp.height}
+                    fill="transparent"
+                    pointerEvents="all"
+                    aria-hidden="true"
+                  />
                   {heatComp &&
                     (heatComp.score >= 0.16 ||
                       heatTierFilter === heatComp.severity ||
@@ -3562,10 +3577,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                       onPointerDown={(e) => handlePortPointerDown(e, port)}
                       className="cursor-crosshair"
                     >
-                      {spiceProbeMode && (
+                      {spiceProbeMode && activeTool === 'select' && (
                         <title>{`Probe pin ${port.label} voltage V(node)`}</title>
                       )}
-                      {spiceProbeMode && isHovered && (
+                      {spiceProbeMode && activeTool === 'select' && isHovered && (
                         <circle
                           cx={port.pos.x}
                           cy={port.pos.y}
@@ -5461,14 +5476,20 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
       {/* Contextual Action Hint (bottom-left) */}
       {(wireSession ||
         isCanvasDragActive ||
+        activeTool === 'toggle' ||
         (!simRunning &&
           (activeTool === 'wire' ||
             activeTool === 'place' ||
-            activeTool === 'toggle' ||
             activeTool === 'lasso' ||
             activeTool === 'annotate'))) && (
         <div
-          className={`absolute bottom-3 left-3 max-w-[calc(100%-320px)] truncate text-xs px-3 py-1.5 rounded-md border shadow-md pointer-events-none ${
+          data-testid={activeTool === 'toggle' ? 'actuate-mode-hint' : undefined}
+          role={activeTool === 'toggle' ? 'status' : undefined}
+          aria-live={activeTool === 'toggle' ? 'polite' : undefined}
+          aria-label={activeTool === 'toggle'
+            ? 'Actuate mode. Click a supported valve, switch, sensor, or source once to change its state. Press Escape to select.'
+            : undefined}
+          className={`absolute bottom-3 left-3 ${activeTool === 'toggle' ? 'max-w-[calc(100%-160px)]' : 'max-w-[calc(100%-320px)]'} truncate text-xs px-3 py-1.5 rounded-md border shadow-md pointer-events-none ${
             wirePreviewFault
               ? 'bg-rose-950/95 text-rose-100 border-rose-500/70'
               : 'bg-[var(--fs-surface)] text-[var(--fs-text-1)] border-[var(--fs-border-strong)]'
@@ -5503,11 +5524,10 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             (ghostDef
               ? `Click on the grid to place ${ghostLabel ?? ghostDef.shortName} · R to rotate · Hold Shift for multiple · Esc to cancel`
               : 'Choose a part from the left library')}
-          {!simRunning &&
-            !wireSession &&
+          {!wireSession &&
             !isCanvasDragActive &&
             activeTool === 'toggle' &&
-            'Click any directional valve or electrical switch to toggle it'}
+            'ACTUATE MODE · Click once · Esc to exit'}
           {!simRunning &&
             !wireSession &&
             !isCanvasDragActive &&

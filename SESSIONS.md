@@ -87,4 +87,18 @@
   5. **P2 — Timing Robustness & Automated Verification**: Raised fixed-timestep accumulator step budget (`25` steps/frame with bounded carryover) so `4x` playback holds exact speed under heavy 3D GPU load; added `.github/workflows/ci.yml`, `playwright.config.ts`, `e2e/smoke.spec.ts`, and `src/__tests__/auditFixesAnd3D.test.ts`.
   6. **P3 & Phase 3 Polish**: Upgraded workspace to synchronized `2D | Split | 3D` view switcher (`App.tsx`), added CSV telemetry export (`telemetryCsv.ts`), marquee multi-select & batch drag/delete (`CircuitCanvas.tsx`), and procedural component/connection working audio + generative ambient music (`sound.ts`).
 
+---
+
+## Session 8 — Release-Candidate UX Reliability (PR pending)
+- **Context**: Reproduced the reported wire-to-SPICE misrouting, unreliable Actuate interactions across views, awkward PCB placement/validation language, and poor FFT summary hierarchy in a clean UX worktree based on release candidate `10ce73b`.
+- **Key Fixes Delivered**:
+  1. **Wire/SPICE interaction contract (`App.tsx`, `CircuitCanvas.tsx`)**: SPICE probe mode now starts off and component, pin, and wire probe handlers only intercept clicks while Select is active. The Wire tool can start a route without opening SPICE traces.
+  2. **Single-click actuation (`CircuitCanvas.tsx`, `DigitalTwinView.tsx`)**: Added full-component 2D hit targets, Actuate-mode hover affordance and accessible guidance, unsupported-target status feedback, 3D actuation hit proxies, and a collapsed-by-default 3D control dock that had covered clickable machines.
+  3. **Split view framing (`App.tsx`, `DigitalTwinView.tsx`)**: Refit the 2D viewport after split layout and scale the 3D camera distance for narrow panes, including camera animation targets, so both views remain usable at split width.
+  4. **PCB design safety (`PcbWorkbenchModal.tsx`, `ultiboardPcbEngine.ts`, `kicadBridge.ts`)**: Added snapped drag placement with pointer capture, pad-aware board bounds, attached trace endpoint updates and DRC recomputation. Disabled unverified arbitrary footprint swaps that could desynchronize symbol pin maps. Validation text now clarifies that net-name agreement does not prove copper continuity.
+  5. **FFT readability (`PowerElectronicsModal.tsx`)**: Added a spectrum summary strip for fundamental reference, record-limited resolution, effective sample rate, and Nyquist limit.
+  6. **Browser regressions**: Added Playwright interaction coverage for wire routing, single-click 2D/3D/split actuation, running simulation, active-tool persistence, unsupported targets, PCB drag/recalculation, and FFT readouts.
+- **Verification**: `npm run lint`, `npm test -- --run` (84 files / 640 tests), `npm run build`, pinned ngspice 45.2 validation (4 fixtures), and Playwright Chromium (14/14) pass. A 1280×720 walkthrough produced no page errors, console errors, or failed requests.
+- **Known Scope Limits**: The app-wide control/context-menu/accessibility audit is not complete. PCB autorouting remains a limited router, and visual placement plus geometric DRC do not prove manufacturable connectivity. Desktop code signing and clean-machine installation lifecycle checks remain external release gates.
+
 

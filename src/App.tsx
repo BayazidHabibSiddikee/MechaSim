@@ -18,6 +18,7 @@ import {
   Activity,
   Box,
   CircuitBoard,
+  Columns2,
   Cpu,
   FolderTree,
   Shapes,
@@ -372,7 +373,7 @@ Ohm's Law:
   const [spiceProgress, setSpiceProgress] = useState(0);
   const [spiceLastRun, setSpiceLastRun] = useState<SpiceSimulationRunResult | null>(null);
   const [savedSpiceOp, setSavedSpiceOp] = useState<Record<string, number> | null>(null);
-  const [spiceProbeMode, setSpiceProbeMode] = useState(true);
+  const [spiceProbeMode, setSpiceProbeMode] = useState(false);
   const [waveformWindowOpen, setWaveformWindowOpen] = useState(false);
   const [probedTraceIds, setProbedTraceIds] = useState<string[]>([]);
   const [hiddenTraceIds, setHiddenTraceIds] = useState<string[]>([]);
@@ -601,6 +602,15 @@ Ohm's Law:
 
   // 4. Canvas viewport (zoom, pan, cursor coordinates & Fit View)
   const viewport = useViewport(svgRef, () => presentRef.current.components);
+
+  useEffect(() => {
+    if (viewMode !== 'split' || components.length === 0) return;
+    // Wait for the split pane and its SVG to finish layout before measuring it.
+    const frame = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(viewport.fitView);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [viewMode, components.length, viewport.fitView]);
 
   // 5. Actual FluidSIM Filesystem (.prj workspace, .ct multi-document tabs, CAD model store)
   const fs = useProjectFilesystem({
@@ -1567,6 +1577,11 @@ Ohm's Law:
       } else {
         setViewMode(targetMode);
       }
+      // The schematic canvas is narrower in split view. Recompute zoom/pan
+      // after React lays out the two panes so all components remain reachable.
+      if (targetMode === 'split') {
+        window.setTimeout(viewport.fitView, 40);
+      }
     },
     [
       viewMode,
@@ -1577,6 +1592,7 @@ Ohm's Law:
       logsOpen,
       scopeOpen,
       preHardwareContext,
+      viewport.fitView,
     ]
   );
 
@@ -2492,6 +2508,20 @@ Ohm's Law:
             </button>
             <button
               type="button"
+              onClick={() => handleSwitchViewMode('split')}
+              aria-pressed={viewMode === 'split'}
+              title="Show the 2D schematic and 3D digital twin side by side"
+              className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
+                viewMode === 'split'
+                  ? 'bg-[var(--fs-accent-soft)] text-[var(--fs-accent-text)] border border-[var(--fs-accent-border)]'
+                  : 'text-[var(--fs-text-3)] hover:text-[var(--fs-text-1)] border border-transparent'
+              }`}
+            >
+              <Columns2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Split</span>
+            </button>
+            <button
+              type="button"
               onClick={() => handleSwitchViewMode('plc')}
               aria-pressed={viewMode === 'plc'}
               className={`flex items-center gap-1 px-2 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap cursor-pointer ${
@@ -3186,6 +3216,7 @@ Ohm's Law:
                     onDuplicateComp={history.duplicateComp}
                     onDuplicateSelection={(compIds) => handleDuplicateSelection(compIds)}
                     onToggleActuation={history.toggleActuation}
+                    onStatus={setStatusMsg}
                     onUpdateField={history.updateField}
                     onUpdateProperty={history.updateProperty}
                     onUpdateProperties={history.updateProperties}
@@ -3241,7 +3272,7 @@ Ohm's Law:
               )}
 
               {(viewMode === '3d' || viewMode === 'split') && (
-                <div className="flex-1 min-w-0 h-full flex">
+                <div className="flex-1 min-w-0 h-full flex overflow-hidden">
                   <DigitalTwinView
                     components={components}
                     connections={connections}
@@ -3272,6 +3303,7 @@ Ohm's Law:
                       }
                     }}
                     onToggleActuation={history.toggleActuation}
+                    onStatus={setStatusMsg}
                     onOpenCadImport={() => setCadModalOpen(true)}
                     onMoveCompLive={history.moveCompLive}
                     onCommitMove={history.commitMove}

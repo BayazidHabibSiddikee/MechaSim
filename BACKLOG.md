@@ -54,3 +54,15 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [ ] Package FluidSim Studio as a native Linux desktop app via Tauri (AppImage + `.deb` builds)
 - [ ] Support independent 3D physical component placement (3D transform gizmos decoupled from 2D schematic layout)
 - [ ] Support external CAD assembly mesh import (`GLB / GLTF` native + STL/GLTF export + optional headless FreeCAD `STEP → GLB` pipeline)
+
+---
+
+## Release-candidate UX follow-up (review pending)
+- [x] Keep SPICE probing opt-in and subordinate to the Select tool so Wire clicks start routing instead of opening traces.
+- [x] Make single-click actuation work in 2D, 3D, and Split views, including while the simulation is running, with clear active-tool and unsupported-target feedback.
+- [x] Refit the 2D viewport and 3D camera when entering Split view so the schematic and digital twin remain visible and clickable.
+- [x] Allow safe PCB footprint placement by drag; synchronize attached copper routes and rerun geometric DRC after placement.
+- [x] Make PCB validation wording distinguish geometric DRC and name-level schematic matching from proven copper connectivity.
+- [x] Improve FFT spectrum metadata hierarchy with a compact summary for fundamental reference, record resolution, sample rate, and Nyquist limit.
+- [ ] Complete the broader app-wide interaction audit, including context menus, all toolbar and panel controls, keyboard focus, and responsive breakpoints beyond the tested Chromium workflows.
+- [ ] Complete organization signing and clean-machine desktop install/upgrade/uninstall qualification before public desktop release.

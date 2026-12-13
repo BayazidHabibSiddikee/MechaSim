@@ -1718,6 +1718,14 @@ export function importKiCadPcb(
           : padShapeRaw === 'oval'
             ? 'oval'
             : 'circle';
+      const copperLayerNode = findSExprChild(pNode, 'layers');
+      const declaredLayers = copperLayerNode?.slice(1).filter((layer): layer is string => typeof layer === 'string') ?? [];
+      const copperLayers: PcbCopperLayer[] = declaredLayers.includes('*.Cu')
+        ? ['F.Cu', 'B.Cu']
+        : [
+            ...(declaredLayers.includes('F.Cu') ? ['F.Cu' as const] : []),
+            ...(declaredLayers.includes('B.Cu') ? ['B.Cu' as const] : []),
+          ];
 
       pads.push({
         id: padId,
@@ -1730,6 +1738,11 @@ export function importKiCadPcb(
         widthMm: Number(w.toFixed(2)),
         heightMm: Number(h.toFixed(2)),
         drillMm: Number(drill.toFixed(2)),
+        copperLayers: copperLayers.length > 0
+          ? copperLayers
+          : drill > 0
+            ? ['F.Cu', 'B.Cu']
+            : ['F.Cu'],
       });
 
       if (netName) {

@@ -48,7 +48,7 @@ describe('Compact Header Toolbar & Hardware Mode Workspace Context Restoration',
     expect(toolbarHtml).toContain('File');
     expect(toolbarHtml).toContain('Examples');
     expect(toolbarHtml).toContain('aria-label="Workspace Views"');
-    expect(toolbarHtml).not.toContain('<span>Split</span>');
+    expect(toolbarHtml).toContain('<span>Split</span>');
     expect(toolbarHtml).not.toContain('data-testid="header-fit-view-btn"');
     expect(toolbarHtml).toContain('aria-label="Simulation mode"');
     expect(toolbarHtml).toContain('data-testid="header-more-menu-btn"');

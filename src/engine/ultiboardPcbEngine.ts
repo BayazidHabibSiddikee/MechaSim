@@ -25,6 +25,7 @@ export interface PcbPad {
   widthMm: number;
   heightMm: number;
   drillMm: number; // 0 for SMD pad, >0 for plated through-hole
+  copperLayers?: PcbCopperLayer[];
 }
 
 export interface PcbFootprint {
@@ -605,6 +606,7 @@ export function buildPcbLayoutFromCircuit(
       widthMm: pd.w,
       heightMm: pd.h,
       drillMm: pd.drill,
+      copperLayers: pd.drill > 0 ? ['F.Cu', 'B.Cu'] : ['F.Cu'],
     }));
 
     return {
@@ -763,10 +765,16 @@ export function buildPcbLayoutFromCircuit(
       const dy = pEnd.yMm - pStart.yMm;
       const dist = Math.hypot(dx, dy);
 
-      // Assign predominant horizontal routes to F.Cu (Top Red) and vertical/long routes to B.Cu (Bottom Blue) with via transition
-      const useTwoLayerVia = dist > 38 && netIdx % 2 === 1;
-      const primaryLayer: PcbCopperLayer =
+      // SMD pads are top-layer only; keep routes on F.Cu unless explicit transition vias exist.
+      const endpointsRequireTop = [pStart, pEnd].some((pad) =>
+        pad.copperLayers
+          ? pad.copperLayers.includes('F.Cu') && !pad.copperLayers.includes('B.Cu')
+          : pad.drillMm === 0
+      );
+      const preferredLayer: PcbCopperLayer =
         Math.abs(dx) >= Math.abs(dy) ? 'F.Cu' : netIdx % 2 === 0 ? 'F.Cu' : 'B.Cu';
+      const primaryLayer: PcbCopperLayer = endpointsRequireTop ? 'F.Cu' : preferredLayer;
+      const useTwoLayerVia = dist > 38 && netIdx % 2 === 1 && !endpointsRequireTop;
 
       if (useTwoLayerVia) {
         const midX = Number(((pStart.xMm + pEnd.xMm) / 2).toFixed(2));
@@ -861,6 +869,86 @@ export function buildPcbLayoutFromCircuit(
     filteredFluidCount,
     usingSyntheticFallback: candidateComponents.length === 0,
   };
+}
+
+/** Rebuilds copper from edited pad positions and reruns geometric DRC. */
+export function reroutePcbLayoutAfterPlacement(
+  layout: PcbLayoutResult,
+  footprints: PcbFootprint[]
+): PcbLayoutResult {
+  const footprintByPadId = new Map(
+    footprints.flatMap((fp) => fp.pads.map((pad) => [pad.id, pad] as const))
+  );
+  const originalFootprintByPadId = new Map(
+    layout.footprints.flatMap((fp) => fp.pads.map((pad) => [pad.id, pad] as const))
+  );
+  const traces: PcbTraceSegment[] = [];
+  const vias: PcbVia[] = [];
+  let traceCounter = 1;
+  let viaCounter = 1;
+
+  layout.nets.forEach((net) => {
+    for (let index = 0; index < net.padIds.length - 1; index += 1) {
+      const startId = net.padIds[index];
+      const endId = net.padIds[index + 1];
+      const start = footprintByPadId.get(startId);
+      const end = footprintByPadId.get(endId);
+      const oldStart = originalFootprintByPadId.get(startId);
+      const oldEnd = originalFootprintByPadId.get(endId);
+      if (!start || !end || !oldStart || !oldEnd) continue;
+
+      const samePoint = (a: { xMm: number; yMm: number }, b: { xMm: number; yMm: number }) =>
+        Math.hypot(a.xMm - b.xMm, a.yMm - b.yMm) < 0.02;
+      const oldFirst = layout.traces.find((trace) =>
+        trace.netName === net.netName && samePoint(trace.points[0], oldStart)
+      );
+      const oldFirstEnd = oldFirst?.points[oldFirst.points.length - 1];
+      const direct = Boolean(oldFirstEnd && samePoint(oldFirstEnd, oldEnd));
+      const oldSecond = !direct && oldFirstEnd
+        ? layout.traces.find((trace) =>
+            trace.netName === net.netName && samePoint(trace.points[0], oldFirstEnd) &&
+            samePoint(trace.points[trace.points.length - 1], oldEnd)
+          )
+        : undefined;
+      const hasLayerTransition = Boolean(oldFirst && oldSecond);
+      const originalVia = hasLayerTransition && oldFirstEnd
+        ? layout.vias.find((via) => via.netName === net.netName && samePoint(via, oldFirstEnd))
+        : undefined;
+      const midpoint = { xMm: (start.xMm + end.xMm) / 2, yMm: (start.yMm + end.yMm) / 2 };
+      const routeSegments = hasLayerTransition ? [oldFirst, oldSecond] : [oldFirst];
+      if (hasLayerTransition && originalVia) {
+        vias.push({ ...originalVia, id: `via_${viaCounter++}`, ...midpoint });
+      }
+      routeSegments.forEach((template, segmentIndex) => {
+        if (!template) return;
+        const from = hasLayerTransition && segmentIndex === 1 ? midpoint : start;
+        const to = hasLayerTransition && segmentIndex === 0 ? midpoint : end;
+        traces.push({
+          id: `trk_${traceCounter++}`,
+          netName: net.netName,
+          layer: template.layer,
+          widthMm: template.widthMm,
+          points: buildChamferedSegmentPoints(
+            from.xMm,
+            from.yMm,
+            to.xMm,
+            to.yMm,
+            layout.config.routingAngleMode
+          ),
+        });
+      });
+    }
+  });
+
+  const drc = runPcbDrc({
+    config: layout.config,
+    footprints,
+    nets: layout.nets,
+    traces,
+    vias,
+    mountingHoles: layout.mountingHoles,
+  });
+  return { ...layout, footprints, traces, vias, drc };
 }
 
 function buildChamferedSegmentPoints(

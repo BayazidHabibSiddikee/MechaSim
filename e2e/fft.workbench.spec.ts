@@ -9,6 +9,8 @@ test('opens FFT, changes spectrum settings, and returns to the schematic', async
   await expect(modal).toBeVisible();
   await expect(modal.getByTestId('power-view-spectrum-btn')).toBeVisible();
   await expect(modal.getByText('Frequency (Hz)')).toBeVisible();
+  await expect(modal.getByTestId('power-fft-readout-strip')).toContainText('Record resolution');
+  await expect(modal.getByTestId('power-fft-readout-strip')).toContainText('Nyquist limit');
   await modal.getByTestId('power-fft-advanced-toggle').click();
   await expect(modal.getByTestId('fft-window-select')).toBeVisible();
   await modal.getByTestId('power-modal-close-btn').click();
