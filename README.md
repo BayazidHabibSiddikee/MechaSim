@@ -1,6 +1,6 @@
 # MechaSim - Simulation to Creation
 
-An interactive engineering workbench for hydraulic, pneumatic, electrical, SPICE, power-electronics, FFT, PCB/ECAD, PLC, MCU, and 3D digital-twin workflows, with browser and Tauri desktop builds.
+MechaSim is a cross-platform engineering workspace for hydraulic, pneumatic, electrical, SPICE, power-electronics, FFT, PCB/ECAD, PLC, MCU, and 3D digital-twin workflows. It runs as a Tauri desktop application and as a browser build.
 
 ## MechaSim in action
 
@@ -13,9 +13,15 @@ Watch the local MCP workflow create, validate, and simulate a 24 V lamp circuit.
 
 ## Workbench screenshots
 
-| 2D design workbench | Power FFT analyzer | PCB layout and DRC |
-| --- | --- | --- |
-| ![MechaSim 2D workbench](docs/release/screenshots/workbench-start.png) | ![MechaSim Power FFT analyzer](docs/release/screenshots/fft-analysis.png) | ![MechaSim PCB workbench](docs/release/screenshots/pcb-workbench.png) |
+| 2D design workbench | Power FFT analyzer |
+| --- | --- |
+| ![MechaSim 2D circuit workbench with component library, schematic, and inspector](docs/release/screenshots/workbench-start.png) | ![MechaSim Power FFT analyzer showing waveform measurements, harmonic spectrum, and physical frequency axis](docs/release/screenshots/fft-analysis.png) |
+
+| Desktop at minimum supported size | PCB Studio |
+| --- | --- |
+| ![MechaSim fitted to its 1024 by 680 minimum desktop window](docs/release/screenshots/minimum-window.png) | ![PCB Studio showing an imported board, geometric DRC, and a warning that no schematic netlist is linked](docs/release/screenshots/pcb-workbench.png) |
+
+The PCB capture shows geometry and imported copper connectivity only. Without a linked schematic/netlist, it does not establish schematic-to-board correctness or fabrication readiness.
 
 ## Features
 
