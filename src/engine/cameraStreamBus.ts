@@ -81,6 +81,11 @@ class CameraStreamBus {
     return this.videoEl;
   }
 
+  /** Latest downsampled, 1-bit OLED frame sampled from the active webcam. */
+  getOledFrameCanvas(): HTMLCanvasElement | null {
+    return this.sampleCanvas;
+  }
+
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
     return () => {
