@@ -1,4 +1,4 @@
-import { PcbLayoutResult } from '../../engine/ultiboardPcbEngine';
+import { PcbLayoutResult, PcbManualRoute } from '../../engine/ultiboardPcbEngine';
 import { PcbPackageStyle } from '../../engine/ultiboardPcbEngine';
 
 export interface PcbDocument {
@@ -6,10 +6,11 @@ export interface PcbDocument {
   version: 1;
   sourceCircuitId: string | null;
   layout: PcbLayoutResult;
+  manualRoutes?: PcbManualRoute[];
 }
 
-export function createPcbDocument(layout: PcbLayoutResult, sourceCircuitId: string | null = null): PcbDocument {
-  return { format: 'mechasim-pcb', version: 1, sourceCircuitId, layout: structuredClone(layout) };
+export function createPcbDocument(layout: PcbLayoutResult, sourceCircuitId: string | null = null, manualRoutes: PcbManualRoute[] = []): PcbDocument {
+  return { format: 'mechasim-pcb', version: 1, sourceCircuitId, layout: structuredClone(layout), manualRoutes: structuredClone(manualRoutes) };
 }
 
 export function serializePcbDocument(document: PcbDocument): string {
@@ -97,11 +98,36 @@ export function parsePcbDocument(raw: string): PcbDocument {
   const validHoles = layout.mountingHoles.every((hole) => isRecord(hole) && typeof hole.id === 'string' &&
     finite(hole.xMm) && finite(hole.yMm) && positive(hole.drillDiaMm) &&
     finite(hole.annularDiaMm) && hole.annularDiaMm >= hole.drillDiaMm);
+  const validManualRoutes = doc.manualRoutes === undefined || (Array.isArray(doc.manualRoutes) &&
+    doc.manualRoutes.every((route) => isRecord(route) && typeof route.id === 'string' && !!route.id &&
+      typeof route.fromPadId === 'string' && typeof route.toPadId === 'string' && route.fromPadId !== route.toPadId &&
+      (route.layer === 'F.Cu' || route.layer === 'B.Cu')));
+  const manualRoutesMatchGeometry = doc.manualRoutes === undefined || (Array.isArray(doc.manualRoutes) && (() => {
+    const routeIds = new Set<string>();
+    const footprints = layout.footprints as unknown[];
+    const nets = layout.nets as unknown[];
+    return doc.manualRoutes.every((route) => {
+      if (!isRecord(route) || typeof route.id !== 'string' || routeIds.has(route.id)) return false;
+      routeIds.add(route.id);
+      const from = footprints.flatMap((footprint) => isRecord(footprint) && Array.isArray(footprint.pads) ? footprint.pads : [])
+        .find((pad) => isRecord(pad) && pad.id === route.fromPadId);
+      const to = footprints.flatMap((footprint) => isRecord(footprint) && Array.isArray(footprint.pads) ? footprint.pads : [])
+        .find((pad) => isRecord(pad) && pad.id === route.toPadId);
+      if (!isRecord(from) || !isRecord(to) || !from.netName || from.netName !== to.netName) return false;
+      return nets.some((net) => {
+        if (!isRecord(net) || net.netName !== from.netName || !Array.isArray(net.padIds)) return false;
+        const padIds = net.padIds;
+        return padIds.some((id: unknown, index: number) => index < padIds.length - 1 &&
+          ((id === from.id && padIds[index + 1] === to.id) || (id === to.id && padIds[index + 1] === from.id)));
+      });
+    });
+  })());
   if (!validConfig || !validFootprints || !validNets || !validTraces || !validVias || !validHoles ||
-      typeof layout.drc.passed !== 'boolean' || !Array.isArray(layout.drc.violations)) {
+      !validManualRoutes || !manualRoutesMatchGeometry || typeof layout.drc.passed !== 'boolean' || !Array.isArray(layout.drc.violations)) {
     throw new Error('Invalid PCB geometry');
   }
-  return createPcbDocument(layout as unknown as PcbLayoutResult, doc.sourceCircuitId as string | null);
+  return createPcbDocument(layout as unknown as PcbLayoutResult, doc.sourceCircuitId as string | null,
+    (doc.manualRoutes as PcbManualRoute[] | undefined) ?? []);
 }
 
 export function parsePcbDocuments(value: unknown): Record<string, PcbDocument> {

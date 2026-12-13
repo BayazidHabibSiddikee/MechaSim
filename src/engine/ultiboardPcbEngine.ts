@@ -50,6 +50,13 @@ export interface PcbTraceSegment {
   points: Array<{ xMm: number; yMm: number }>;
 }
 
+export interface PcbManualRoute {
+  id: string;
+  fromPadId: string;
+  toPadId: string;
+  layer: PcbCopperLayer;
+}
+
 export interface PcbVia {
   id: string;
   netName: string;
@@ -1095,6 +1102,58 @@ export function reroutePcbLayoutAfterPlacement(
     unroutedRoutes,
   });
   return { ...layout, footprints, traces, vias, drc, unroutedRoutes };
+}
+
+/** Rebuilds explicitly routed same-net pad connections after automatic routing. */
+export function applyManualPcbRoutes(layout: PcbLayoutResult, routes: PcbManualRoute[]): PcbLayoutResult {
+  if (!routes.length) return layout;
+  const pads = new Map(layout.footprints.flatMap((footprint) => footprint.pads.map((pad) => [pad.id, pad] as const)));
+  const traces = [...layout.traces];
+  const unroutedRoutes = [...(layout.unroutedRoutes ?? [])];
+  for (const route of routes) {
+    if (!route.id || route.fromPadId === route.toPadId || !['F.Cu', 'B.Cu'].includes(route.layer)) continue;
+    const start = pads.get(route.fromPadId);
+    const end = pads.get(route.toPadId);
+    if (!start || !end || !start.netName || start.netName !== end.netName) continue;
+    if (!padExistsOnLayer(start, route.layer) || !padExistsOnLayer(end, route.layer)) continue;
+    const net = layout.nets.find((item) => item.netName === start.netName &&
+      item.padIds.includes(start.id) && item.padIds.includes(end.id));
+    if (!net) continue;
+    const pairId = `${net.netName}:${start.id}->${end.id}`;
+    const reversePairId = `${net.netName}:${end.id}->${start.id}`;
+    const adjacent = net.padIds.some((padId, index) =>
+      index < net.padIds.length - 1 &&
+      ((padId === start.id && net.padIds[index + 1] === end.id) ||
+        (padId === end.id && net.padIds[index + 1] === start.id))
+    );
+    if (!adjacent) continue;
+    const isEndpoint = (point: { xMm: number; yMm: number }, pad: PcbPad) =>
+      Math.hypot(point.xMm - pad.xMm, point.yMm - pad.yMm) <= 0.02;
+    const replaced = traces.findIndex((trace) => trace.netName === net.netName &&
+      ((isEndpoint(trace.points[0], start) && isEndpoint(trace.points[trace.points.length - 1], end)) ||
+        (isEndpoint(trace.points[0], end) && isEndpoint(trace.points[trace.points.length - 1], start))));
+    const otherTraces = traces.filter((_, index) => index !== replaced);
+    const widthMm = net.isPowerOrGround ? layout.config.powerTraceWidthMm : layout.config.signalTraceWidthMm;
+    const otherPads = layout.footprints.flatMap((footprint) => footprint.pads)
+      .filter((pad) => pad.id !== start.id && pad.id !== end.id && pad.netName !== net.netName && padExistsOnLayer(pad, route.layer));
+    const points = routePcbPath({
+      start, end, config: layout.config, layer: route.layer, netName: net.netName, widthMm,
+      blockedPads: otherPads, traces: otherTraces, vias: layout.vias, mountingHoles: layout.mountingHoles,
+    });
+    if (!points) continue;
+    if (replaced >= 0) traces.splice(replaced, 1);
+    const manualTraceId = `manual_${route.id.replace(/[^A-Za-z0-9_-]/g, '_')}`;
+    if (traces.some((trace) => trace.id === manualTraceId)) {
+      const existingManual = traces.findIndex((trace) => trace.id === manualTraceId);
+      if (existingManual >= 0) traces.splice(existingManual, 1);
+    }
+    traces.push({ id: manualTraceId, netName: net.netName, layer: route.layer, widthMm, points });
+    const failedIndex = unroutedRoutes.findIndex((id) => id === pairId || id === reversePairId);
+    if (failedIndex >= 0) unroutedRoutes.splice(failedIndex, 1);
+  }
+  const withoutDrc = { ...layout, traces, unroutedRoutes };
+  const drc = runPcbDrc(withoutDrc);
+  return { ...withoutDrc, drc };
 }
 
 function buildChamferedSegmentPoints(

@@ -147,3 +147,20 @@ test('undoes and redoes a placement edit with buttons and keyboard shortcuts', a
   await page.keyboard.press('Control+Shift+Z');
   await expect(placement).toHaveText(changed ?? '');
 });
+
+test('routes adjacent same-net pads interactively and renders the copper path', async ({ page }) => {
+  await openElectronicBoardEditor(page);
+  await page.getByTestId('pcb-manual-route-toggle').click();
+  const padNets = await page.locator('[data-testid^="pcb-pad-"]').evaluateAll((elements) =>
+    elements.map((element) => ({ id: element.getAttribute('data-testid'), net: element.getAttribute('data-pad-net') }))
+  );
+  const connectedNet = padNets.find((entry) => entry.net && padNets.filter((candidate) => candidate.net === entry.net).length >= 2)?.net;
+  expect(connectedNet).toBeTruthy();
+  // Select the first two board pads for the same connection chain.
+  const matchingPads = page.locator(`[data-testid^="pcb-pad-"][data-pad-net="${connectedNet}"]`);
+  await expect(matchingPads.first()).toBeVisible();
+  await matchingPads.nth(0).click();
+  await matchingPads.nth(1).click();
+  await expect(page.locator('[data-testid^="pcb-trace-manual_"]')).toHaveCount(1);
+  await expect(page.locator('footer')).toContainText(/run DRC before fabrication export/i);
+});

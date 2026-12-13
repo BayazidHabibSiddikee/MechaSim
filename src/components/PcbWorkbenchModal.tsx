@@ -26,6 +26,8 @@ import {
   PcbFootprint,
   PcbLayoutResult,
   PcbPackageStyle,
+  PcbManualRoute,
+  applyManualPcbRoutes,
   buildPcbLayoutFromCircuit,
   createDefaultPcbBoardConfig,
   exportGerberBundle,
@@ -226,6 +228,10 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   });
   const [placementHistory, setPlacementHistory] = useState<PcbPlacementOverrides[]>([]);
   const [placementFuture, setPlacementFuture] = useState<PcbPlacementOverrides[]>([]);
+  const [manualRoutes, setManualRoutes] = useState<PcbManualRoute[]>(() => savedDocument?.manualRoutes ?? []);
+  const [manualRouteMode, setManualRouteMode] = useState(false);
+  const [manualRouteLayer, setManualRouteLayer] = useState<'F.Cu' | 'B.Cu'>('F.Cu');
+  const [manualRouteStartPad, setManualRouteStartPad] = useState<string | null>(null);
 
   // Visibility & viewport state
   const [showTopCopper, setShowTopCopper] = useState<boolean>(true);
@@ -337,7 +343,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       ...pcbConfig,
       boardName: cleanBoardName,
     });
-    if (Object.keys(placementOverrides).length === 0) return base;
+    if (Object.keys(placementOverrides).length === 0) return applyManualPcbRoutes(base, manualRoutes);
 
     const updatedFootprints: PcbFootprint[] = base.footprints.map((fp) => {
       const pkg = fp.packageStyle;
@@ -378,8 +384,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       };
     });
 
-    return reroutePcbLayoutAfterPlacement(base, updatedFootprints);
-  }, [components, connections, pcbConfig, cleanBoardName, placementOverrides]);
+    return applyManualPcbRoutes(reroutePcbLayoutAfterPlacement(base, updatedFootprints), manualRoutes);
+  }, [components, connections, pcbConfig, cleanBoardName, placementOverrides, manualRoutes]);
 
   const activeLayout: PcbLayoutResult =
     entryMode === 'inspect' && importedKiCadPcbLayout
@@ -399,8 +405,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
           : null;
 
   React.useEffect(() => {
-    if (entryMode === 'create') onSaveDocument?.(createPcbDocument(createModePcbLayout, savedDocument?.sourceCircuitId ?? null));
-  }, [createModePcbLayout, entryMode, onSaveDocument]);
+    if (entryMode === 'create') onSaveDocument?.(createPcbDocument(createModePcbLayout, savedDocument?.sourceCircuitId ?? null, manualRoutes));
+  }, [createModePcbLayout, entryMode, onSaveDocument, manualRoutes]);
 
   // Schematic / Netlist cross-check for Inspect Existing PCB (or Create mode consistency)
   const connectivityCheck = useMemo<{
@@ -624,6 +630,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   };
 
   const startPcbFootprintDrag = (event: React.PointerEvent, footprint: PcbFootprint) => {
+    if (manualRouteMode) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (entryMode !== 'create' || event.button !== 0) return;
     const point = pcbPointFromClient(event.clientX, event.clientY);
     if (!point) return;
@@ -646,6 +657,58 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       // Continue with ordinary bubbling pointer events when capture is unavailable.
     }
     onStatus?.(`Moving ${footprint.designator}; drag to place on the ${pcbConfig.gridPitchMm} mm grid.`);
+  };
+
+  const selectPadForManualRoute = (event: React.MouseEvent, padId: string) => {
+    if (!manualRouteMode || entryMode !== 'create') return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!manualRouteStartPad) {
+      setManualRouteStartPad(padId);
+      const pad = activeLayout.footprints.flatMap((footprint) => footprint.pads).find((item) => item.id === padId);
+      onStatus?.(pad?.netName
+        ? `Start selected on ${pad.netName}. Choose an adjacent same-net pad.`
+        : 'This pad has no mapped schematic net and cannot be routed.');
+      return;
+    }
+    const from = activeLayout.footprints.flatMap((footprint) => footprint.pads).find((item) => item.id === manualRouteStartPad);
+    const to = activeLayout.footprints.flatMap((footprint) => footprint.pads).find((item) => item.id === padId);
+    if (from?.id === to?.id) {
+      setManualRouteStartPad(null);
+      onStatus?.('Manual route canceled.');
+      return;
+    }
+    if (!from?.netName || from.netName !== to?.netName) {
+      onStatus?.('Route blocked: both pads must belong to the same mapped net.');
+      setManualRouteStartPad(null);
+      return;
+    }
+    const net = activeLayout.nets.find((item) => item.netName === from.netName);
+    const adjacent = net?.padIds.some((id, index) => index < net.padIds.length - 1 &&
+      ((id === from.id && net.padIds[index + 1] === to?.id) || (id === to?.id && net.padIds[index + 1] === from.id)));
+    if (!adjacent) {
+      onStatus?.('Manual edits currently replace one adjacent connection in the schematic net chain.');
+      setManualRouteStartPad(null);
+      return;
+    }
+    const route: PcbManualRoute = {
+      id: `${from.id}_${to!.id}_${manualRouteLayer}`,
+      fromPadId: from.id,
+      toPadId: to!.id,
+      layer: manualRouteLayer,
+    };
+    const nextRoutes = [...manualRoutes.filter((item) =>
+      !((item.fromPadId === from.id && item.toPadId === to!.id) || (item.fromPadId === to!.id && item.toPadId === from.id))), route];
+    const preview = applyManualPcbRoutes(createModePcbLayout, nextRoutes);
+    if (!preview.traces.some((trace) => trace.id === `manual_${route.id.replace(/[^A-Za-z0-9_-]/g, '_')}`)) {
+      onStatus?.('No valid path was found on this layer. The existing board route was kept.');
+      setManualRouteStartPad(null);
+      return;
+    }
+    setManualRoutes(nextRoutes);
+    setSelectedNetName(from.netName);
+    setManualRouteStartPad(null);
+    onStatus?.(`Routed ${from.netName} on ${manualRouteLayer}; run DRC before fabrication export.`);
   };
 
   const movePcbFootprintDrag = (event: React.PointerEvent<SVGSVGElement>) => {
@@ -1076,6 +1139,31 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       <option value="orthogonal">90° Ortho</option>
                     </select>
                   </label>
+                </div>
+                <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold">Interactive copper routing</span>
+                    <button
+                      type="button"
+                      data-testid="pcb-manual-route-toggle"
+                      aria-pressed={manualRouteMode}
+                      onClick={() => {
+                        setManualRouteMode((enabled) => !enabled);
+                        setManualRouteStartPad(null);
+                      }}
+                      className={`rounded px-2 py-1 text-xs border ${manualRouteMode ? 'border-emerald-500 bg-emerald-950 text-emerald-200' : 'border-[var(--fs-border-strong)] bg-[var(--fs-input)]'}`}
+                    >{manualRouteMode ? 'Cancel routing' : 'Route pads'}</button>
+                  </div>
+                  <div className="flex items-center gap-2 text-xs">
+                    <label htmlFor="pcb-manual-route-layer">Layer</label>
+                    <select id="pcb-manual-route-layer" data-testid="pcb-manual-route-layer" value={manualRouteLayer}
+                      onChange={(event) => setManualRouteLayer(event.target.value === 'B.Cu' ? 'B.Cu' : 'F.Cu')}
+                      className="rounded border border-[var(--fs-border-strong)] bg-[var(--fs-input)] px-2 py-1">
+                      <option value="F.Cu">F.Cu</option><option value="B.Cu">B.Cu</option>
+                    </select>
+                    <span className="text-[var(--fs-text-3)]">{manualRouteMode ? (manualRouteStartPad ? 'Choose an adjacent same-net pad' : 'Click start pad, then end pad') : 'Select Route pads to edit copper'}</span>
+                  </div>
+                  <p className="text-[10px] leading-snug text-[var(--fs-text-3)]">The obstacle-aware router calculates the path. Manual routing currently replaces adjacent schematic connections; DRC remains required before export.</p>
                 </div>
 
                 {selectedFp && (
@@ -1754,7 +1842,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                         pointerEvents="all"
                       />
                       {fp.pads.map((pad) => (
-                        <g key={pad.id}>
+                        <g key={pad.id} data-testid={`pcb-pad-${pad.id}`} data-pad-net={pad.netName ?? ''}
+                          onClick={(event) => selectPadForManualRoute(event, pad.id)}
+                          className={manualRouteMode ? 'cursor-crosshair' : undefined}>
                           {pad.shape === 'rect' ? (
                             <rect
                               x={pad.xMm - pad.widthMm / 2}
@@ -1763,6 +1853,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                               height={pad.heightMm}
                               fill={pad.drillMm === 0 ? '#f87171' : '#facc15'}
                               rx={0.15}
+                              stroke={manualRouteStartPad === pad.id ? '#22c55e' : 'transparent'}
+                              strokeWidth={manualRouteStartPad === pad.id ? 0.55 : 0}
                             />
                           ) : (
                             <circle
@@ -1770,6 +1862,8 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                               cy={pad.yMm}
                               r={Math.max(pad.widthMm, pad.heightMm) / 2}
                               fill={pad.drillMm === 0 ? '#f87171' : '#facc15'}
+                              stroke={manualRouteStartPad === pad.id ? '#22c55e' : 'transparent'}
+                              strokeWidth={manualRouteStartPad === pad.id ? 0.55 : 0}
                             />
                           )}
                           {pad.drillMm > 0 && (

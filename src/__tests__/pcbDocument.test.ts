@@ -25,6 +25,23 @@ describe('versioned PCB document', () => {
     expect(reopened.layout).not.toBe(populated);
   });
 
+  it('persists manual routing intent in a PCB project document', () => {
+    const withPads = structuredClone(layout);
+    const pad = (id: string) => ({ id, pinNumber: 1, portLabel: '1', netName: 'N1', xMm: 20, yMm: 20,
+      shape: 'circle' as const, widthMm: 1, heightMm: 1, drillMm: 0 });
+    withPads.footprints = [
+      { compId: 'r1', designator: 'R1', compName: 'R1', compType: 'resistor', packageStyle: 'SMD-0805',
+        xMm: 20, yMm: 20, widthMm: 2, heightMm: 1, rotationDeg: 0, pads: [pad('r1:1')] },
+      { compId: 'r2', designator: 'R2', compName: 'R2', compType: 'resistor', packageStyle: 'SMD-0805',
+        xMm: 30, yMm: 20, widthMm: 2, heightMm: 1, rotationDeg: 0, pads: [pad('r2:1')] },
+    ];
+    withPads.nets = [{ netName: 'N1', isPowerOrGround: false, padIds: ['r1:1', 'r2:1'] }];
+    const saved = createPcbDocument(withPads, 'circuit_1', [
+      { id: 'route_1', fromPadId: 'r1:1', toPadId: 'r2:1', layer: 'B.Cu' },
+    ]);
+    expect(parsePcbDocument(serializePcbDocument(saved)).manualRoutes).toEqual(saved.manualRoutes);
+  });
+
   it('rejects unsupported versions and non-finite geometry', () => {
     expect(() => parsePcbDocument('{"format":"mechasim-pcb","version":2}')).toThrow(/version/);
     const broken = createPcbDocument(layout);
