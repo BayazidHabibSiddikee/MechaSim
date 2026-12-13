@@ -251,6 +251,18 @@ interface PcbRouteSearchInput {
 /** Grid A* route that keeps trace-width and clearance envelopes away from existing copper and pads. */
 function routePcbPath(input: PcbRouteSearchInput): Array<{ xMm: number; yMm: number }> | null {
   const { config, start, end, widthMm } = input;
+  const endpointClearsBoardEdge = (point: { xMm: number; yMm: number }) => {
+    const endpoint = point as { xMm: number; yMm: number; widthMm?: number; heightMm?: number };
+    const halfWidth = (endpoint.widthMm ?? widthMm) / 2;
+    const halfHeight = (endpoint.heightMm ?? widthMm) / 2;
+    return endpoint.xMm - halfWidth >= config.clearanceMinMm &&
+      endpoint.yMm - halfHeight >= config.clearanceMinMm &&
+      endpoint.xMm + halfWidth <= config.widthMm - config.clearanceMinMm &&
+      endpoint.yMm + halfHeight <= config.heightMm - config.clearanceMinMm;
+  };
+  // Grid indices are clamped for array safety; they must not turn an off-board
+  // pad into a routable endpoint at the nearest board edge.
+  if (!endpointClearsBoardEdge(start) || !endpointClearsBoardEdge(end)) return null;
   const step = Math.max(0.5, Math.min(0.635, config.gridPitchMm / 4));
   const columns = Math.floor(config.widthMm / step) + 1;
   const rows = Math.floor(config.heightMm / step) + 1;
@@ -757,39 +769,55 @@ export function buildPcbLayoutFromCircuit(
   // filtered source stays empty and is flagged by DRC below.
   const effectiveComponents = candidateComponents;
 
-  // Auto-place components on a structured grid inside the board courtyard with edge-safe clamping
-  const cols = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(effectiveComponents.length * (config.widthMm / Math.max(40, config.heightMm))))));
+  // Use a variable-size grid so large packages and their pads get real space.
+  // The fixed 3 mm inter-cell gap also leaves clearance between generated courtyards.
+  const cols = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(effectiveComponents.length * (config.widthMm / Math.max(40, config.heightMm))))));
   const rows = Math.max(1, Math.ceil(effectiveComponents.length / cols));
   const marginMm = 14;
-  const usableW = Math.max(40, config.widthMm - marginMm * 2);
-  const usableH = Math.max(30, config.heightMm - marginMm * 2);
-
+  const cellGapMm = 3;
   const prefixCounts: Record<string, number> = {};
-  const footprints: PcbFootprint[] = effectiveComponents.map((comp, idx) => {
+  const placementInputs = effectiveComponents.map((comp) => {
     const pkg = classifyPackageForComponent(comp, config.preferSmdPassives);
     prefixCounts[pkg.prefix] = (prefixCounts[pkg.prefix] ?? 0) + 1;
     const designator = `${pkg.prefix}${prefixCounts[pkg.prefix]}`;
+    const envelopeX = Math.max(
+      pkg.bodyW / 2 + 0.25,
+      ...pkg.pinDefs.map((pad) => Math.abs(pad.dx) + pad.w / 2 + config.clearanceMinMm)
+    );
+    const envelopeY = Math.max(
+      pkg.bodyH / 2 + 0.25,
+      ...pkg.pinDefs.map((pad) => Math.abs(pad.dy) + pad.h / 2 + config.clearanceMinMm)
+    );
+    return { comp, pkg, designator, envelopeX, envelopeY };
+  });
+  const columnWidths = Array.from({ length: cols }, (_, col) => Math.max(
+    0,
+    ...placementInputs.filter((_, idx) => idx % cols === col).map((item) => item.envelopeX * 2)
+  ));
+  const rowHeights = Array.from({ length: rows }, (_, row) => Math.max(
+    0,
+    ...placementInputs.slice(row * cols, (row + 1) * cols).map((item) => item.envelopeY * 2)
+  ));
+  const gridWidth = columnWidths.reduce((sum, width) => sum + width, 0) + cellGapMm * Math.max(0, cols - 1);
+  const gridHeight = rowHeights.reduce((sum, height) => sum + height, 0) + cellGapMm * Math.max(0, rows - 1);
+  const gridStartX = Math.max(marginMm, (config.widthMm - gridWidth) / 2);
+  const gridStartY = Math.max(marginMm, (config.heightMm - gridHeight) / 2);
+  const columnCenters = columnWidths.map((width, col) => {
+    const before = columnWidths.slice(0, col).reduce((sum, item) => sum + item, 0) + col * cellGapMm;
+    return gridStartX + before + width / 2;
+  });
+  const rowCenters = rowHeights.map((height, row) => {
+    const before = rowHeights.slice(0, row).reduce((sum, item) => sum + item, 0) + row * cellGapMm;
+    return gridStartY + before + height / 2;
+  });
 
+  const footprints: PcbFootprint[] = placementInputs.map(({ comp, pkg, designator }, idx) => {
     const col = idx % cols;
     const row = Math.floor(idx / cols);
-    const cellW = usableW / cols;
-    const cellH = usableH / rows;
-
-    const rawX = marginMm + (col + 0.5) * cellW;
-    const rawY = marginMm + (row + 0.5) * cellH;
-    // Compute max pad offset so clamping guarantees >= 2.2mm pad-to-edge clearance
-    const maxPadDx = pkg.pinDefs.reduce((m, pd) => Math.max(m, Math.abs(pd.dx)), 0);
-    const maxPadDy = pkg.pinDefs.reduce((m, pd) => Math.max(m, Math.abs(pd.dy)), 0);
-    const minCenterX = Math.min(config.widthMm / 2, maxPadDx + 2.54);
-    const maxCenterX = Math.max(config.widthMm / 2, config.widthMm - maxPadDx - 2.54);
-    const minCenterY = Math.min(config.heightMm / 2, maxPadDy + 2.54);
-    const maxCenterY = Math.max(config.heightMm / 2, config.heightMm - maxPadDy - 2.54);
-
-    // Snap footprint center to 1.27 mm half-pitch grid, clamped inside safe keep-in zone
-    const snappedX = Math.round(rawX / 1.27) * 1.27;
-    const snappedY = Math.round(rawY / 1.27) * 1.27;
-    const xMm = Number(Math.max(minCenterX, Math.min(maxCenterX, snappedX)).toFixed(2));
-    const yMm = Number(Math.max(minCenterY, Math.min(maxCenterY, snappedY)).toFixed(2));
+    // Snap to the common 1.27 mm half-pitch grid without clamping distinct parts
+    // onto the same point when the configured board is too small.
+    const xMm = Number((Math.round(columnCenters[col] / 1.27) * 1.27).toFixed(2));
+    const yMm = Number((Math.round(rowCenters[row] / 1.27) * 1.27).toFixed(2));
 
     const pads: PcbPad[] = pkg.pinDefs.map((pd, pIdx) => ({
       id: `${comp.id}:pad_${pIdx + 1}`,

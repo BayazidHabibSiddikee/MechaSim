@@ -67,6 +67,26 @@ describe('PCB geometric DRC', () => {
     expect(layout.drc.routedCompletionPct).toBe(0);
   });
 
+  it('spaces generated footprints by their courtyard and pad envelopes', () => {
+    const components = Array.from({ length: 4 }, (_, index) => ({
+      id: `mcu_${index + 1}`,
+      type: 'esp32_devkit',
+      name: `ESP32 ${index + 1}`,
+      x: index * 100,
+      y: 0,
+      width: 50,
+      height: 30,
+      rotation: 0,
+      properties: {},
+    }));
+    const layout = buildPcbLayoutFromCircuit(components, []);
+
+    expect(layout.drc.violations.filter((violation) =>
+      ['CLEARANCE', 'DRILL_OVERLAP', 'EDGE_DIST'].includes(violation.ruleCode)
+    )).toEqual([]);
+    expect(new Set(layout.footprints.map((footprint) => `${footprint.xMm}:${footprint.yMm}`)).size).toBe(4);
+  });
+
   it('detects unlike-net track crossings on the same copper layer', () => {
     const footprints = [
       makeFootprint('a1', 20, 20, 'A'),
