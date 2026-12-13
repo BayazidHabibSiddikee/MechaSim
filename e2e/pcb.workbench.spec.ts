@@ -6,7 +6,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 async function openElectronicBoardEditor(page: import('@playwright/test').Page) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Examples' }).click();
-  await page.getByText('Electro-Hydraulic Solenoid Control', { exact: true }).click();
+  await page.getByRole('button', { name: /Electro-Hydraulic Solenoid Control/ }).click();
   await page.getByTestId('header-open-pcb-btn').click();
   await page.getByTestId('pcb-mode-create-btn').click();
 }
@@ -48,6 +48,23 @@ test('labels imported-board copper connectivity separately from schematic routin
   expect(markdown).toContain('PCB nets connected');
   expect(markdown).toContain('full electrical connectivity cannot be verified');
   expect(markdown).not.toContain('Routed Completion:');
+});
+
+test('keeps the PCB design canvas visible at compact and minimum desktop sizes', async ({ page }) => {
+  for (const viewport of [
+    { width: 844, height: 900 },
+    { width: 1024, height: 680 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await openElectronicBoardEditor(page);
+    const board = page.getByTestId('pcb-board-svg');
+    await expect(board).toBeVisible();
+    const bounds = await board.boundingBox();
+    expect(bounds, `PCB canvas should have bounds at ${viewport.width}×${viewport.height}`).not.toBeNull();
+    expect(bounds!.width, `PCB canvas should have width at ${viewport.width}×${viewport.height}`).toBeGreaterThan(100);
+    expect(bounds!.height, `PCB canvas should have height at ${viewport.width}×${viewport.height}`).toBeGreaterThan(160);
+    await page.getByRole('button', { name: /^2D$/ }).click();
+  }
 });
 
 test('does not turn a pneumatic-only schematic into a fictional electronics PCB', async ({ page }) => {
