@@ -2309,7 +2309,7 @@ Ohm's Law:
       />
 
       {/* Clean, Compact Header with Unified Control Toolbar */}
-      <header className="h-11 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-3 flex items-center justify-between gap-2 select-none">
+      <header data-testid="app-header" className="h-11 shrink-0 bg-[var(--fs-surface)] border-b border-[var(--fs-border)] px-3 flex items-center justify-between gap-2 select-none">
         {/* Left: Brand Lockup & Active File Name */}
         <div className="flex items-center gap-2 min-w-0">
           <RoboSimLogoIcon className="w-7 h-7 shrink-0 rounded-md shadow-sm" size={28} />
@@ -3600,7 +3600,7 @@ Ohm's Law:
       </div>
 
       {/* Clean Bottom Status Bar */}
-      <footer className="h-8 shrink-0 bg-[var(--fs-surface)] border-t border-[var(--fs-border)] px-2.5 flex items-center justify-between gap-2 text-[11px] text-[var(--fs-text-3)] select-none relative">
+      <footer data-testid="app-footer" className="h-8 shrink-0 bg-[var(--fs-surface)] border-t border-[var(--fs-border)] px-2.5 flex items-center justify-between gap-2 text-[11px] text-[var(--fs-text-3)] select-none relative">
         {/* Left side: Left Panel toggle + concise status */}
         <div className="flex items-center gap-2 min-w-0 flex-1">
           {!isFullScreenToolView && (

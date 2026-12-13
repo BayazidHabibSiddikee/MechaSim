@@ -40,7 +40,7 @@ test('an MCP-built circuit opens in the MechaSim workbench', async ({ page }) =>
     await expect(page.getByTestId('canvas-port-lamp-A')).toBeVisible();
     await expect(page.getByTestId('canvas-port-ground-G')).toBeVisible();
     await expect(page.locator('[data-testid^="wire-path-"]')).toHaveCount(3);
-    await expect(page.locator('header')).toContainText('AI Lamp Demo');
+    await expect(page.getByTestId('app-header')).toContainText('AI Lamp Demo');
   } finally {
     await client.close();
   }

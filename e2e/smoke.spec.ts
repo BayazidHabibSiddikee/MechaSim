@@ -13,7 +13,7 @@ test.describe('MechaSim — 2D Schematic, Simulation & 3D Digital Twin E2E', () 
     await expect(page.getByRole('button', { name: /^Pause$/ })).toBeVisible();
 
     // Wait briefly for simulation ticks to advance
-    await expect(page.locator('footer')).toContainText(/t = [0-9]+\.[1-9]s|t = [1-9]/, {
+    await expect(page.getByTestId('app-footer')).toContainText(/t = [0-9]+\.[1-9]s|t = [1-9]/, {
       timeout: 5_000,
     });
 
