@@ -265,6 +265,10 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [pcbSubMode, setPcbSubMode] = useState<PcbViewportSubMode>('artwork');
   const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
   const [selectedFootprintIds, setSelectedFootprintIds] = useState<string[]>([]);
+  const [pendingDeleteRequest, setPendingDeleteRequest] = useState<{
+    componentIds: string[];
+    connectedWireCount: number;
+  } | null>(null);
   const pcbDragRef = useRef<{
     compIds: string[];
     pointerId: number;
@@ -861,9 +865,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     const connectedWireCount = connections.filter((connection) =>
       idSet.has(connection.from_component) || idSet.has(connection.to_component)
     ).length;
+    setPendingDeleteRequest({ componentIds: ids, connectedWireCount });
+  };
+
+  const confirmDeleteSelectedComponents = () => {
+    if (!pendingDeleteRequest || !onDeleteComponents) return;
+    const { componentIds: ids, connectedWireCount } = pendingDeleteRequest;
+    const idSet = new Set(ids);
     const itemLabel = ids.length === 1 ? 'part' : `${ids.length} parts`;
     const wireLabel = connectedWireCount === 1 ? 'wire' : 'wires';
-    if (!window.confirm(`Remove ${itemLabel} from the source schematic and PCB? This also removes ${connectedWireCount} connected ${wireLabel}. You can undo this with Ctrl+Z.`)) return;
     const removedPadIds = new Set(activeLayout.footprints
       .filter((footprint) => idSet.has(footprint.compId))
       .flatMap((footprint) => footprint.pads.map((pad) => pad.id)));
@@ -873,7 +883,32 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     onDeleteComponents(ids);
     setSelectedFootprintIds([]);
     setSelectedFootprintId(null);
+    setPendingDeleteRequest(null);
     onStatus?.(`Removed ${itemLabel} and ${connectedWireCount} connected ${wireLabel} from the source design.`);
+  };
+
+  const handleDeleteDialogKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setPendingDeleteRequest(null);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    const focusable = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+    );
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   };
 
   const setSelectedFootprintCoordinate = (axis: 'xMm' | 'yMm', raw: string) => {
@@ -2220,6 +2255,56 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               : 'Geometric DRC Pass (Schematic Not Linked)'}
         </span>
       </div>
+
+      {pendingDeleteRequest && (
+        <div
+          data-testid="pcb-delete-confirmation-backdrop"
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setPendingDeleteRequest(null);
+          }}
+        >
+          <section
+            data-testid="pcb-delete-confirmation-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="pcb-delete-confirmation-title"
+            aria-describedby="pcb-delete-confirmation-description"
+            onKeyDown={handleDeleteDialogKeyDown}
+            className="w-full max-w-md rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] p-5 shadow-2xl"
+          >
+            <h2 id="pcb-delete-confirmation-title" className="text-base font-semibold text-[var(--fs-text-1)]">
+              Remove selected parts?
+            </h2>
+            <p id="pcb-delete-confirmation-description" className="mt-2 text-sm leading-relaxed text-[var(--fs-text-2)]">
+              This removes {pendingDeleteRequest.componentIds.length}{' '}
+              {pendingDeleteRequest.componentIds.length === 1 ? 'part' : 'parts'} from the source schematic and PCB,
+              along with {pendingDeleteRequest.connectedWireCount}{' '}
+              {pendingDeleteRequest.connectedWireCount === 1 ? 'connected wire' : 'connected wires'}.
+              You can restore the change with Undo.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                data-testid="pcb-cancel-delete-btn"
+                autoFocus
+                onClick={() => setPendingDeleteRequest(null)}
+                className="rounded-md border border-[var(--fs-border-strong)] px-3 py-2 text-sm font-medium text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="pcb-confirm-delete-btn"
+                onClick={confirmDeleteSelectedComponents}
+                className="rounded-md border border-rose-700 bg-rose-700 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-600"
+              >
+                Remove parts
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 
