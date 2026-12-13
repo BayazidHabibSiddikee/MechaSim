@@ -39,10 +39,23 @@ async function openElectronicBoardEditor(page: import('@playwright/test').Page) 
   } finally {
     await client.close();
   }
-
   await page.getByTestId('header-open-pcb-btn').click();
   await page.getByTestId('pcb-mode-create-btn').click();
 }
+
+test('maps a built-in 24V logic design to a complete reviewable PCB layout', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByText('24V Interlock & AND Logic', { exact: true }).click();
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-create-btn').click();
+
+  await expect(page.getByTestId('pcb-create-blocked-notice')).toHaveCount(0);
+  await expect(page.getByTestId('pcb-board-svg')).toBeVisible();
+  await expect(page.getByRole('button', { name: '.kicad_pcb', exact: true })).toBeEnabled();
+  await expect(page.getByTestId('pcb-gerber-estimates-blocked-notice')).toContainText(/generated package footprints are estimates/i);
+  await expect(page.getByRole('button', { name: 'Download Active Gerber' })).toBeDisabled();
+});
 
 test('opens the PCB workspace and inspects a sample board', async ({ page }) => {
   const errors: string[] = [];
@@ -78,6 +91,49 @@ test('downloads a portable KiCad project with a matching generated footprint lib
   expect(names.some((name) => name.startsWith(`${prettyDir}/`) && name.endsWith('.kicad_mod'))).toBe(true);
   expect(strFromU8(files[boardPath!])).toContain(`${library}:`);
   expect(strFromU8(files['README.txt'])).toContain('not verified against manufacturer datasheets');
+});
+
+test('labels imported-board copper connectivity separately from schematic routing', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('header-open-pcb-btn').click();
+  await page.getByTestId('pcb-mode-inspect-btn').click();
+  await page.getByTestId('pcb-load-sample-esp32-btn').click();
+
+  const completion = page.getByTestId('pcb-route-completion-label');
+  await expect(completion).toContainText(/% PCB nets connected/);
+  await expect(completion).not.toContainText(/routed/i);
+  await expect(page.getByTestId('pcb-top-drc-status')).toContainText('GEOMETRIC DRC PASS');
+  await expect(page.getByTestId('pcb-geometric-only-warning')).toContainText(
+    /full electrical connectivity cannot be verified/i
+  );
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('pcb-export-validation-report-btn').click();
+  const report = await downloadPromise;
+  const reportPath = await report.path();
+  if (!reportPath) throw new Error('PCB validation report download is unavailable');
+  const markdown = await readFile(reportPath, 'utf8');
+  expect(markdown).toContain('PCB Copper Connectivity:');
+  expect(markdown).toContain('PCB nets connected');
+  expect(markdown).toContain('full electrical connectivity cannot be verified');
+  expect(markdown).not.toContain('Routed Completion:');
+});
+
+test('keeps the PCB design canvas visible at compact and minimum desktop sizes', async ({ page }) => {
+  for (const viewport of [
+    { width: 844, height: 900 },
+    { width: 1024, height: 680 },
+  ]) {
+    await page.setViewportSize(viewport);
+    await openElectronicBoardEditor(page);
+    const board = page.getByTestId('pcb-board-svg');
+    await expect(board).toBeVisible();
+    const bounds = await board.boundingBox();
+    expect(bounds, `PCB canvas should have bounds at ${viewport.width}×${viewport.height}`).not.toBeNull();
+    expect(bounds!.width, `PCB canvas should have width at ${viewport.width}×${viewport.height}`).toBeGreaterThan(100);
+    expect(bounds!.height, `PCB canvas should have height at ${viewport.width}×${viewport.height}`).toBeGreaterThan(160);
+    await page.getByRole('button', { name: /^2D$/ }).click();
+  }
 });
 
 test('does not turn a pneumatic-only schematic into a fictional electronics PCB', async ({ page }) => {

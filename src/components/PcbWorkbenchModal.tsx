@@ -496,7 +496,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       `Mode: ${entryMode === 'create' ? 'Created from Active Schematic' : 'Inspected External KiCad PCB'}`,
       `Board Dimensions: ${activeLayout.config.widthMm.toFixed(1)} mm × ${activeLayout.config.heightMm.toFixed(1)} mm`,
       `Footprints: ${activeLayout.footprints.length} | Nets: ${activeLayout.nets.length} | Tracks: ${activeLayout.traces.length} | Vias: ${activeLayout.vias.length}`,
-      `Routed Completion: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} nets)`,
+      entryMode === 'inspect'
+        ? `PCB Copper Connectivity: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} PCB nets connected)`
+        : `Routed Completion: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} schematic nets)`,
       ``,
       `## Verification Scope`,
       connectivityCheck.verifiedAgainstSchematic
@@ -863,10 +865,13 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               {activeLayout.vias.length} Vias
               {' · '}
               {activeLayout.drc.passed ? (
-                <span className="text-emerald-400 font-semibold">DRC PASS</span>
+                <span data-testid="pcb-top-drc-status" className="text-emerald-400 font-semibold">
+                  {entryMode === 'inspect' ? 'GEOMETRIC DRC PASS' : 'DRC PASS'}
+                </span>
               ) : (
-                <span className="text-rose-400 font-semibold">
-                  {activeLayout.drc.errorCount} DRC Errors
+                <span data-testid="pcb-top-drc-status" className="text-rose-400 font-semibold">
+                  {activeLayout.drc.errorCount}{' '}
+                  {entryMode === 'inspect' ? 'GEOMETRIC DRC ERRORS' : 'DRC ERRORS'}
                 </span>
               )}
             </div>
@@ -1013,9 +1018,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       )}
 
       {/* Main Split Workspace: Left Guided Control Sidebar + Right CAD Canvas/CAM/Report */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
         {/* Left Guided Controls Sidebar */}
-        <aside className="w-full lg:w-80 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 overflow-y-auto space-y-3 text-xs shrink-0">
+        <aside className="w-full max-h-[42%] md:max-h-none md:w-80 border-b md:border-b-0 md:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 overflow-y-auto space-y-3 text-xs shrink-0">
           {createExportBlockReason && (
             <div
               data-testid="pcb-create-blocked-notice"
@@ -1507,8 +1512,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 )}
                 <span>Findings ({allViolations.length})</span>
               </span>
-              <span className="font-mono text-[10px] text-[var(--fs-text-3)]">
-                {activeLayout.drc.routedCompletionPct}% routed
+              <span
+                data-testid="pcb-route-completion-label"
+                className="font-mono text-[10px] text-[var(--fs-text-3)]"
+              >
+                {activeLayout.drc.routedCompletionPct}% {entryMode === 'inspect' ? 'PCB nets connected' : 'routed'}
               </span>
             </div>
 
@@ -1551,7 +1559,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
         </aside>
 
         {/* Right Main Viewport */}
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* Sub-mode & Layer Controls */}
           <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
             <div className="flex items-center gap-1">
