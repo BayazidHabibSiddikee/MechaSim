@@ -1,12 +1,13 @@
 # MechaSim desktop release qualification
 
 Updated 2026-12-14 after PR #96 merged. This record separates GitHub runner
-checks from public release qualification. The current `main` commit is
-`ad562d9d0d9c196e21863f6ee7c1f871f7ae2a9a`, version `1.0.0`. PR #96 adds a
-macOS disk-image install and first-launch smoke test; it does not change the
-application source.
+checks from public release qualification. The validated application source
+revision is `ad562d9d0d9c196e21863f6ee7c1f871f7ae2a9a`, version `1.0.0`.
+PR #96 changed only the desktop validation workflow; PRs #95 and #97 changed
+only this evidence record. No application source changed after the cited
+workflows ran.
 
-## Current main candidate
+## Validated application candidate
 
 | Gate | Evidence / status |
 | --- | --- |
