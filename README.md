@@ -4,11 +4,11 @@ MechaSim is a cross-platform engineering workspace for hydraulic, pneumatic, ele
 
 ## MechaSim in action
 
-| MCP circuit-building | Electrical current flow |
+| Live Codex AI + MCP circuit-building | Electrical current flow |
 | --- | --- |
-| [![Watch the MechaSim MCP circuit-building demo](docs/release/screenshots/mcp-built-circuit.png)](docs/demo.mp4) | [![Watch current animate through a closed electrical circuit](docs/release/screenshots/current-flow.png)](docs/demo-current-flow.mp4) |
+| [![Watch Codex build and validate a MechaSim circuit through MCP](docs/release/screenshots/mcp-built-circuit.png)](docs/ai-assisted-circuit-demo.mp4) | [![Watch current animate through a closed electrical circuit](docs/release/screenshots/current-flow.png)](docs/demo-current-flow.mp4) |
 
-The MCP clip shows local MCP tool calls creating and simulating a 24 V lamp circuit; its overlay is not a live ChatGPT session. The second clip shows current animating through a closed circuit.
+The 70-second time-lapsed AI clip records a live Codex session using MechaSim's local MCP server to build and validate a 24 V circuit, then imports and runs it in the workbench. It is a Codex session, not a ChatGPT UI. The second clip shows current animating through a closed circuit. The earlier prepared MCP workflow remains at [docs/demo.mp4](docs/demo.mp4).
 
 ## Workbench screenshots
 
