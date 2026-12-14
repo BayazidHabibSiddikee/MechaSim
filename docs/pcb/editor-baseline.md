@@ -1,38 +1,46 @@
-# PCB Studio preflight baseline
+# PCB Studio capability baseline
 
-## Portable KiCad review export
+Checked against `main` at `76c288a` on 2026-12-14. This is an in-app PCB
+editor and verification workflow with explicit fabrication limits; it should
+not be described as a full KiCad replacement.
 
-The PCB create workspace can download a portable KiCad project ZIP containing the board, project file, local footprint table, and generated footprint geometry. Open its `.kicad_pro` file so KiCad resolves the bundled library through `${KIPRJMOD}`. Pad coordinates are converted from board space to footprint-local coordinates, including rotated components.
+## Current design and validation workflow
 
-Generated footprints are estimates. The bundle is for review and editing in KiCad; Gerber fabrication export remains blocked until manufacturer-verified packages and pin maps are available. A four-component DC supply, resistor, LED, and ground fixture was checked with KiCad CLI 10.0.8: zero DRC violations, zero unconnected pads, and zero footprint errors. This validates file interoperability for that fixture only; it does not establish manufacturing readiness.
-
-The global header is owned by `App.tsx` and remains mounted when the PCB workspace opens. PCB Studio is the embedded `PcbWorkbenchModal` below it.
-
-## Controls and interactions
-
-| Control | Current behavior | Classification |
+| Capability | Current behavior | Boundary |
 | --- | --- | --- |
-| Create/import PCB, sample board, link schematic | Loads or generates a layout | Working |
-| Footprint package, arrow nudges, 90° rotate | Updates the active project's PCB document | Working for generated boards |
-| Board width, height, routing settings | Regenerates the layout | Partial: no saved PCB document |
-| Footprint click, net click, DRC marker click | Selects an item or highlights a net | Working for inspection |
-| Copper/silkscreen/via/grid switches and zoom | Changes visibility or viewport | Working |
-| Gerber, KiCad PCB/project and report downloads | Produces artifacts from current layout | KiCad project is portable for review; fabrication needs verified geometry and independent validation |
-| Drag a footprint | Snaps its position to the board grid and saves it | Working for generated boards |
-| Shift-click and drag a group of footprints | Moves the selected group together on the board grid | Working for generated boards |
-| Duplicate or remove selected parts | Updates the source schematic, PCB footprint list, connected wires, and selection | Working in create mode |
-| Undo/redo schematic edits from PCB Studio | Keyboard shortcuts and visible in-modal history controls | Working; placement-specific history remains local to the board document |
-| Place new parts from a footprint library | No direct editor controls | Missing |
-| Manual track, via, zone and board-outline editing | No direct editor controls | Missing |
+| Create a board from the active schematic or inspect an imported KiCad board | Generates a layout or loads a board for inspection | Imported boards are inspection-only. |
+| Place and refine generated footprints | Drag, group-move, nudge, rotate, choose supported package styles, and set exact coordinates | Generated package dimensions and pin maps remain estimates. |
+| Edit the source schematic from PCB Studio | Duplicate or remove selected parts; connected schematic wires are updated with the part | Available in create mode; undo/redo is available. |
+| Route copper | Start a route between pads on the same net, select a copper layer, and add waypoints | This is guided same-net routing; there is no unrestricted cross-net route or manual via placement. |
+| Inspect connectivity and DRC | Highlights nets and markers; checks geometric DRC and schematic/net-name consistency | A name-level match does not prove copper continuity. Disconnected copper blocks fabrication export. |
+| Export a portable KiCad review project | Downloads the board, project and local footprint definitions | Generated packages are estimates, so this supports review/editing in KiCad, not manufacturing. |
+| Export Gerber | Export is blocked for estimated/unverified footprints | Keep blocked until manufacturer package geometry and pin mapping are verified and independent CAM validation passes. |
 
-Click selects a footprint; Shift-click adds footprints to the selection; dragging any selected footprint moves the group on the grid in create mode. The create view exposes nudge, rotation, duplicate, remove, and undo/redo controls. Removing a part also removes its schematic wires and is undoable. Imported boards are inspection-only. The visible 4/5 “Place Parts / Route & Vias” step labels still overstate the available interaction.
+Additional editor limitations: direct placement from a verified footprint
+library, manual via placement, copper zones, and board-outline editing are not
+available in the current main build. Board generation/settings and editor state
+have project persistence, but project round-trip and upgrade behavior still
+need release acceptance checks.
 
-## Data and persistence
+## Evidence already in CI
 
-`PcbLayoutResult` holds board config in millimeters, footprints and absolute pad positions, nets, two copper layers of traces, vias, mounting holes and a derived DRC report. Generated boards come from schematic components and connections. Package and placement overrides live only in `PcbWorkbenchModal` state. `FluidSimProject` stores circuit, PLC, CAD and telemetry nodes, but no PCB document. Consequently PCB adjustments do not survive closing and reopening the workspace.
+The browser suite in the current main CI exercises board creation, footprint
+placement and persistence, manual same-net routing, waypoint routing,
+connectivity warnings, Gerber export blocking, and portable KiCad project
+download. The full CI run is [49186806606](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49186806606).
 
-Phase 1 has a versioned document envelope, `.prj` archive round-trip validation and editor state restoration for generated boards. A browser test verifies nudge, drag and close/reopen. Board settings, footprint package choices, nudges and rotation are written into the active project document. Full browser export/import remains to be tested. Direct placement of new footprints and the remaining editing commands belong to Phase 2.
+The repository includes KiCad CLI 10.0.8 validation evidence for selected
+generated review fixtures: zero DRC violations, unconnected pads, and footprint
+errors in those fixtures. This does not generalize to arbitrary user boards,
+manufacturer package correctness, external CAM inspection, or fabrication
+readiness.
 
-## Built-in 24 V logic circuit coverage
+## Safe next engineering steps
 
-The generated footprint model includes all pins on built-in logic gates, including outputs, retains all 25 ports on the Arduino catalog symbol, and gives shared `rail_24v` / `rail_0v` symbols four terminal pads connected to one routed bus net each. The `24V Interlock & AND Logic` preset is a supported review-board example with zero unmapped wires, 100% routed completion, and zero internal DRC errors. KiCad CLI 10.0.8 reports zero violations, unconnected pads, and footprint errors for its portable project. The footprint dimensions and pin mapping remain estimates; use manufacturer-verified packages before fabrication.
+1. Add a verified footprint library with manufacturer links and pin mappings;
+   do not turn estimated packages into Gerber-eligible geometry.
+2. Add persisted board-document editing for direct component placement,
+   board outlines, vias, and copper zones.
+3. Expand routing and electrical connectivity checks, then test with KiCad CLI
+   and a separate CAM viewer before enabling fabrication export.
+4. Test project save/export/import and recovery through the packaged desktop app.
