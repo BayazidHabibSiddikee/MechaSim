@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import { SYMBOL_LIST } from '../symbols/catalog';
-import { CircuitDraft } from './circuitDraft';
+import { CircuitDraft, MCP_MAX_COMPONENTS, MCP_MAX_CONNECTIONS } from './circuitDraft';
 import { validateCircuitData } from '../core/validation/circuitSchema';
 import { FluidSimEngine } from '../engine/simulation';
 import { CIRCUIT_PRESETS } from '../presets/circuits';
@@ -11,7 +11,6 @@ import {
   auditCircuitModelCoverage,
   runReferenceValidationSuite,
 } from '../engine/validationLab';
-import type { CircuitComponent, CircuitConnection } from '../types/circuit';
 
 export function listComponentsHandler(args: {
   category?: string;
@@ -55,6 +54,21 @@ export function listComponentsHandler(args: {
 }
 
 export function validateCircuitHandler(args: { circuitJson: unknown }) {
+  if (typeof args.circuitJson === 'object' && args.circuitJson !== null && !Array.isArray(args.circuitJson)) {
+    const circuit = args.circuitJson as Record<string, unknown>;
+    if (Array.isArray(circuit.components) && circuit.components.length > MCP_MAX_COMPONENTS) {
+      return {
+        valid: false,
+        errors: [`Circuit exceeds the MCP component limit of ${MCP_MAX_COMPONENTS}`],
+      };
+    }
+    if (Array.isArray(circuit.connections) && circuit.connections.length > MCP_MAX_CONNECTIONS) {
+      return {
+        valid: false,
+        errors: [`Circuit exceeds the MCP connection limit of ${MCP_MAX_CONNECTIONS}`],
+      };
+    }
+  }
   return validateCircuitData(args.circuitJson);
 }
 
@@ -69,26 +83,62 @@ export function listCircuitExamplesHandler() {
   }));
 }
 
+function validateMcpCircuit(components: unknown, connections: unknown) {
+  if (!Array.isArray(components)) throw new Error('Circuit components must be an array');
+  if (!Array.isArray(connections)) throw new Error('Circuit connections must be an array');
+  if (components.length > MCP_MAX_COMPONENTS) {
+    throw new Error(`Circuit exceeds the MCP component limit of ${MCP_MAX_COMPONENTS}`);
+  }
+  if (connections.length > MCP_MAX_CONNECTIONS) {
+    throw new Error(`Circuit exceeds the MCP connection limit of ${MCP_MAX_CONNECTIONS}`);
+  }
+
+  const validated = validateCircuitData({ components, connections });
+  if (!validated.valid || !validated.data) {
+    throw new Error(`Circuit validation failed: ${validated.errors.join('; ')}`);
+  }
+  return validated.data;
+}
+
 export function runSimulationHandler(args: {
-  components: CircuitComponent[];
-  connections: CircuitConnection[];
+  components: unknown[];
+  connections: unknown[];
   durationMs?: number;
   stepMs?: number;
 }) {
-  const durationMs = Math.max(10, Math.min(args.durationMs ?? 500, 10000));
-  const stepMs = Math.max(5, Math.min(args.stepMs ?? 20, 200));
-  const steps = Math.floor(durationMs / stepMs);
+  const circuit = validateMcpCircuit(args.components, args.connections);
+  const requestedDurationMs = typeof args.durationMs === 'number' && Number.isFinite(args.durationMs)
+    ? args.durationMs
+    : 500;
+  const durationMs = Math.max(10, Math.min(requestedDurationMs, 10000));
 
   const engine = new FluidSimEngine();
+  const stepMs = engine.dt * 1000;
+  if (args.stepMs !== undefined && args.stepMs !== stepMs) {
+    throw new Error(`Unsupported timestep: the simulation engine requires only ${stepMs} ms.`);
+  }
+  const steps = Math.floor(durationMs / stepMs);
   let state: unknown = null;
   for (let i = 0; i < steps; i++) {
-    state = engine.step(args.components, args.connections);
+    state = engine.step(circuit.components, circuit.connections);
   }
   return {
     stepsExecuted: steps,
     durationMs,
+    simulatedDurationMs: steps * stepMs,
     stepMs,
     finalState: state,
+  };
+}
+
+export function runErcAndCoverageHandler(args: {
+  components: unknown[];
+  connections: unknown[];
+}) {
+  const circuit = validateMcpCircuit(args.components, args.connections);
+  return {
+    erc: runCircuitErc(circuit.components, circuit.connections),
+    coverage: auditCircuitModelCoverage(circuit.components),
   };
 }
 
@@ -186,7 +236,7 @@ export function createMechaSimMcpServer(): McpServer {
 
   server.tool(
     'validate_circuit',
-    'Validate a MechaSim circuit JSON object against the circuit schema.',
+    'Validate a MechaSim circuit JSON object against the strict schema and 500-component/1000-connection limits.',
     {
       circuitJson: z.unknown().describe('Circuit object with components and connections arrays'),
     },
@@ -197,12 +247,12 @@ export function createMechaSimMcpServer(): McpServer {
 
   server.tool(
     'run_simulation',
-    'Run a headless MechaSim simulation for a given duration and return the final node/actuator state.',
+    'Run a bounded, headless MechaSim simulation. Circuit schema, component count, and connection count are validated before execution. The engine uses a fixed 20 ms timestep.',
     {
-      components: z.array(z.any()).describe('Array of CircuitComponent objects'),
-      connections: z.array(z.any()).describe('Array of CircuitConnection objects'),
-      durationMs: z.number().optional().describe('Total simulation duration in ms (default 500, max 10000)'),
-      stepMs: z.number().optional().describe('Timestep in ms (default 20)'),
+      components: z.array(z.unknown()).max(MCP_MAX_COMPONENTS).describe(`Array of CircuitComponent objects (maximum ${MCP_MAX_COMPONENTS})`),
+      connections: z.array(z.unknown()).max(MCP_MAX_CONNECTIONS).describe(`Array of CircuitConnection objects (maximum ${MCP_MAX_CONNECTIONS})`),
+      durationMs: z.number().finite().optional().describe('Requested duration in ms (default 500, clamped to 10–10000)'),
+      stepMs: z.number().finite().optional().describe('Engine timestep in ms; only the fixed 20 ms timestep is supported'),
     },
     async (args) => ({
       content: [
@@ -210,8 +260,8 @@ export function createMechaSimMcpServer(): McpServer {
           type: 'text',
           text: JSON.stringify(
             runSimulationHandler({
-              components: args.components as CircuitComponent[],
-              connections: args.connections as CircuitConnection[],
+              components: args.components,
+              connections: args.connections,
               durationMs: args.durationMs,
               stepMs: args.stepMs,
             }),
@@ -225,23 +275,17 @@ export function createMechaSimMcpServer(): McpServer {
 
   server.tool(
     'run_erc_and_coverage',
-    'Run Electrical Rule Check (ERC) and model-fidelity coverage audit on a circuit.',
+    'Run schematic ERC and model-fidelity coverage on a schema-validated circuit. This is not PCB geometric DRC.',
     {
-      components: z.array(z.any()).describe('Array of CircuitComponent objects'),
-      connections: z.array(z.any()).describe('Array of CircuitConnection objects'),
+      components: z.array(z.unknown()).max(MCP_MAX_COMPONENTS).describe(`Array of CircuitComponent objects (maximum ${MCP_MAX_COMPONENTS})`),
+      connections: z.array(z.unknown()).max(MCP_MAX_CONNECTIONS).describe(`Array of CircuitConnection objects (maximum ${MCP_MAX_CONNECTIONS})`),
     },
     async (args) => ({
       content: [
         {
           type: 'text',
           text: JSON.stringify(
-            {
-              erc: runCircuitErc(
-                args.components as CircuitComponent[],
-                args.connections as CircuitConnection[]
-              ),
-              coverage: auditCircuitModelCoverage(args.components as CircuitComponent[]),
-            },
+            runErcAndCoverageHandler(args),
             null,
             2
           ),

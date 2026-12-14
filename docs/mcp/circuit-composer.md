@@ -19,6 +19,16 @@ The circuit draft tools are stateful within one server session:
 4. `connect_components` to wire valid ports. Invalid edits leave the draft unchanged.
 5. `export_circuit` to receive a validated `.ct` file name and contents.
 
+The local MCP boundary caps each circuit at 500 components and 1,000
+connections. `validate_circuit`, `run_simulation`, and
+`run_erc_and_coverage` reject malformed or oversized input before invoking
+engineering logic. Simulation uses the engine's fixed 20 ms timestep;
+`stepMs` may be omitted or set to 20, and other values are rejected. The
+requested duration defaults to 500 ms and is clamped to 10–10,000 ms. The
+engine advances only whole 20 ms steps, so results include
+`simulatedDurationMs` to distinguish actual simulated time from the clamped
+request. MCP schematic ERC is not PCB geometric DRC or fabrication approval.
+
 Save the returned `contents` as the returned `fileName`, then use MechaSim's
 **File → Open File** command to load it. The MCP server does not directly control
 an open desktop window or write arbitrary files. The user remains in control of
