@@ -81,6 +81,7 @@ const SymbolGraphicBody: React.FC<SymbolRendererProps> = ({
 
     return (
       <g>
+        <title>Double-click to edit this note</title>
         <rect
           x={0}
           y={0}
@@ -129,6 +130,7 @@ const SymbolGraphicBody: React.FC<SymbolRendererProps> = ({
 
     return (
       <g>
+        <title>Click to edit this text label</title>
         <rect
           x={0}
           y={0}

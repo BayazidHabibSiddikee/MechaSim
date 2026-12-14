@@ -446,11 +446,11 @@ describe('PLC Workbench UI/UX & Library Overhaul', () => {
     expect(timingHtml).toContain('>Run<');
   });
 
-  it('renders App with unified PLC header styling and Diagnostics bar present in 2D mode', () => {
+  it('renders App with unified PLC header styling and a helpful initial inspector in 2D mode', () => {
     const html = renderToStaticMarkup(React.createElement(App));
     expect(html).toContain('>PLC<');
     expect(html).not.toContain('bg-emerald-600/20 text-[var(--fs-ok-text)] border border-emerald-500/50');
-    expect(html).toContain('Diagnostics');
+    expect(html).toContain('Quick Start Guide');
   });
 
   it('exposes searchable draggable Ladder Macros in PlcLibraryPanel and drop targets in LadderEditor', () => {

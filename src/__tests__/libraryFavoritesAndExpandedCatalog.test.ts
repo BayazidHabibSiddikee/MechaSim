@@ -89,7 +89,13 @@ describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
     }
     const oledState = snap.componentStates['cam_oled'];
     expect(oledState?.energized).toBe(true);
-    expect(oledState?.displayLines?.[0] ?? '').toMatch(/^CAM:LIVE F\d+/);
+    expect(oledState?.displayLines?.[0] ?? '').toMatch(/^CAM:/);
+
+    const cameraSketch = preset!.data.components.find((component) => component.id === 'cam_mcu')?.properties?.uploaded_firmware;
+    expect(String(cameraSketch)).toContain('esp_camera_init(&config)');
+    expect(String(cameraSketch)).toContain('esp_camera_fb_get()');
+    expect(String(cameraSketch)).toContain('frame->buf[sourceY * frame->width + sourceX]');
+    expect(String(cameraSketch)).toContain('oledFlush()');
 
     // Render the live OLED camera viewfinder via SymbolGraphic
     const oledSvg = renderToStaticMarkup(
@@ -101,7 +107,7 @@ describe('Expanded Catalog (200+ components) & Library Favorites Suite', () => {
         properties: { camera_view: true },
       })
     );
-    expect(oledSvg).toContain('CAM:LIVE F');
+    expect(oledSvg).toContain('RUN TO START CAMERA');
     expect(oledSvg).toContain('stroke-dasharray="2 1.5"');
 
     // Verify every sketch across all ESP, Arduino, and STM32 boards compiles cleanly

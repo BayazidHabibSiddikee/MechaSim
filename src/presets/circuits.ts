@@ -5268,7 +5268,7 @@ void loop() {
   {
     id: 'esp32_cam_oled_live_view',
     title: 'ESP32-CAM Live Camera View on SSD1306 OLED',
-    subtitle: 'OV2640 Camera Stream -> I²C 128×64 OLED Viewfinder + GPIO4 Flash LED & Snapshot Trigger',
+    subtitle: 'PC webcam simulation plus real OV2640-to-SSD1306 firmware for AI-Thinker ESP32-CAM',
     mode: 'electrical',
     recommendedDomain: 'electrical',
     data: buildWiredCircuit(
@@ -5311,55 +5311,135 @@ void loop() {
             auto_power: true,
             firmware_revision: 1,
             firmware_filename: 'esp32_cam_oled_live.ino',
-            uploaded_firmware: `// ESP32-CAM AI-Thinker (OV2640) -> I2C SSD1306 128x64 Live Camera View
+            uploaded_firmware: `// AI-Thinker ESP32-CAM (OV2640) -> SSD1306 128x64 monochrome viewfinder
+// Board: AI Thinker ESP32-CAM. OLED: 3V3/GND, SDA=GPIO15, SCL=GPIO14, I2C 0x3C.
+// Flash trigger: connect a switch from 3V3 to GPIO13 (GPIO12 is a boot-strapping pin).
+#include "esp_camera.h"
 #include <Wire.h>
-#include <Adafruit_SSD1306.h>
-Adafruit_SSD1306 display(128, 64, &Wire, -1);
 
-int frameCount = 1;
-int targetMode = 0;
+static const uint8_t OLED_ADDRESS = 0x3C;
+static const int OLED_SDA = 15;
+static const int OLED_SCL = 14;
+static const int FLASH_TRIGGER = 13;
+static const int FLASH_LED = 4;
+static const int STATUS_LED = 2;
+static uint8_t oledBuffer[128 * 64 / 8];
+static const uint8_t bayer4x4[4][4] = {
+  {0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}
+};
+
+void oledCommand(uint8_t value) {
+  Wire.beginTransmission(OLED_ADDRESS);
+  Wire.write(0x00);
+  Wire.write(value);
+  Wire.endTransmission();
+}
+
+void oledBegin() {
+  Wire.setPins(OLED_SDA, OLED_SCL);
+  Wire.begin();
+  Wire.setClock(400000);
+  const uint8_t initSequence[] = {
+    0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40,
+    0x8D, 0x14, 0x20, 0x00, 0xA1, 0xC8, 0xDA, 0x12,
+    0x81, 0x7F, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF
+  };
+  for (uint8_t command : initSequence) oledCommand(command);
+}
+
+bool oledFlush() {
+  oledCommand(0x21); oledCommand(0); oledCommand(127);
+  oledCommand(0x22); oledCommand(0); oledCommand(7);
+  for (size_t offset = 0; offset < sizeof(oledBuffer); offset += 16) {
+    Wire.beginTransmission(OLED_ADDRESS);
+    Wire.write(0x40);
+    Wire.write(oledBuffer + offset, 16);
+    if (Wire.endTransmission() != 0) return false;
+  }
+  return true;
+}
+
+void drawCameraFrame(const camera_fb_t *frame) {
+  memset(oledBuffer, 0, sizeof(oledBuffer));
+  const float scaleX = 128.0f / frame->width;
+  const float scaleY = 64.0f / frame->height;
+  const float scale = scaleX < scaleY ? scaleX : scaleY;
+  const int imageWidth = (int)(frame->width * scale);
+  const int imageHeight = (int)(frame->height * scale);
+  const int left = (128 - imageWidth) / 2;
+  const int top = (64 - imageHeight) / 2;
+
+  for (int y = 0; y < imageHeight; y++) {
+    const int sourceY = (int)(y / scale);
+    for (int x = 0; x < imageWidth; x++) {
+      const int sourceX = (int)(x / scale);
+      const uint8_t luma = frame->buf[sourceY * frame->width + sourceX];
+      const uint8_t threshold = (uint8_t)(bayer4x4[(y + top) & 3][(x + left) & 3] * 16 + 8);
+      if (luma > threshold) {
+        const int displayX = x + left;
+        const int displayY = y + top;
+        oledBuffer[displayX + (displayY / 8) * 128] |= (uint8_t)(1 << (displayY & 7));
+      }
+    }
+  }
+  oledFlush();
+}
+
+bool cameraBegin() {
+  camera_config_t config = {};
+  config.ledc_channel = LEDC_CHANNEL_0;
+  config.ledc_timer = LEDC_TIMER_0;
+  config.pin_d0 = 5;
+  config.pin_d1 = 18;
+  config.pin_d2 = 19;
+  config.pin_d3 = 21;
+  config.pin_d4 = 36;
+  config.pin_d5 = 39;
+  config.pin_d6 = 34;
+  config.pin_d7 = 35;
+  config.pin_xclk = 0;
+  config.pin_pclk = 22;
+  config.pin_vsync = 25;
+  config.pin_href = 23;
+  config.pin_sccb_sda = 26;
+  config.pin_sccb_scl = 27;
+  config.pin_pwdn = 32;
+  config.pin_reset = -1;
+  config.xclk_freq_hz = 20000000;
+  config.pixel_format = PIXFORMAT_GRAYSCALE;
+  config.frame_size = FRAMESIZE_QQVGA;
+  config.fb_location = CAMERA_FB_IN_DRAM;
+  config.fb_count = 1;
+  config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
+  return esp_camera_init(&config) == ESP_OK;
+}
 
 void setup() {
   Serial.begin(115200);
-  pinMode(GPIO12, INPUT);
-  pinMode(GPIO2, OUTPUT);
-  pinMode(GPIO4, OUTPUT);
-  Wire.begin();
-  display.begin(2, 60);
-  Serial.println("ESP32-CAM OV2640 + SSD1306 OLED Ready @ 240MHz");
+  pinMode(FLASH_TRIGGER, INPUT_PULLDOWN);
+  pinMode(STATUS_LED, OUTPUT);
+  pinMode(FLASH_LED, OUTPUT);
+  oledBegin();
+  if (!cameraBegin()) {
+    Serial.println("OV2640 init failed; check AI-Thinker board and camera ribbon.");
+    while (true) delay(1000);
+  }
+  Serial.println("OV2640 grayscale capture ready; OLED preview is 128x64.");
 }
 
 void loop() {
-  int flashReq = digitalRead(GPIO12);
-  digitalWrite(GPIO4, flashReq);
-  digitalWrite(GPIO2, HIGH);
-
-  frameCount = frameCount + 1;
-  targetMode = (frameCount / 6) % 3;
-
-  display.clearDisplay();
-  display.setCursor(0, 0);
-  display.println("CAM:LIVE F" + String(frameCount));
-  display.setCursor(0, 16);
-  display.println("OV2640 24FPS SVGA");
-  display.setCursor(0, 32);
-  if (flashReq == HIGH) {
-    display.println("FLASH:ON  SNAP!");
-  } else if (targetMode == 0) {
-    display.println("OBJ:CYL ROD 98%");
-  } else if (targetMode == 1) {
-    display.println("OBJ:GRIPPER 99%");
-  } else {
-    display.println("OBJ:QR LOT26 97%");
+  const bool flash = digitalRead(FLASH_TRIGGER) == HIGH;
+  digitalWrite(FLASH_LED, flash ? HIGH : LOW);
+  digitalWrite(STATUS_LED, HIGH);
+  camera_fb_t *frame = esp_camera_fb_get();
+  if (!frame) {
+    Serial.println("Camera capture failed; retrying.");
+    delay(100);
+    return;
   }
-  display.setCursor(0, 48);
-  display.println("IP:192.168.1.184");
-  display.display();
-
-  Serial.print("OV2640 Frame #");
-  Serial.print(frameCount);
-  Serial.println(flashReq == HIGH ? " [FLASH ON]" : " [STREAM OK]");
-  delay(120);
+  drawCameraFrame(frame);
+  esp_camera_fb_return(frame);
+  Serial.println(flash ? "Live OLED frame (flash on)." : "Live OLED frame.");
 }`,
           },
         },
@@ -5447,9 +5527,9 @@ void loop() {
             title: 'ESP32-CAM -> SSD1306 OLED',
             note_color: 'cyan',
             text:
-              '1. Press Play to stream live OV2640 camera frames onto the SSD1306 128×64 OLED viewfinder.\n\n' +
-              '2. Toggle "Flash & Snapshot Trigger (GPIO12)" to illuminate the GPIO4 Flash LED and brighten the OLED exposure.\n\n' +
-              '3. Open Hardware Lab to view the full OV2640 RTSP stream, live Preview thumbnail, and edit the C++ firmware.',
+              '1. Press Run and allow PC camera access to show a low-resolution monochrome preview on the simulated OLED. To select another camera or start it separately, open Hardware Lab and choose Start PC Camera.\n\n' +
+              '2. The bundled firmware captures grayscale frames from a real AI-Thinker OV2640 and draws a 128×64 preview on a physical SSD1306. It uses the Arduino ESP32 core and does not need an external OLED graphics library.\n\n' +
+              '3. The in-app preview uses your PC webcam as a simulated camera source; it does not emulate OV2640 sensor hardware. Wire a physical OLED to 3V3/GND, SDA GPIO15 and SCL GPIO14 at address 0x3C. The flash switch goes from 3V3 to GPIO13; do not use GPIO12 because it is a boot-strapping pin. No RTSP stream is implemented.',
           },
         },
       ],
@@ -5462,7 +5542,7 @@ void loop() {
         ['cam_mcu', 'GPIO14', 'cam_oled', 'SCL'],
         ['cam_mcu', 'GPIO15', 'cam_oled', 'SDA'],
         ['cam_mcu', '3V3', 'cam_sw_flash', '1'],
-        ['cam_sw_flash', '2', 'cam_mcu', 'GPIO12'],
+        ['cam_sw_flash', '2', 'cam_mcu', 'GPIO13'],
         ['cam_mcu', 'GPIO4', 'cam_r_flash', '1'],
         ['cam_r_flash', '2', 'cam_led_flash', 'A'],
         ['cam_led_flash', 'K', 'cam_gnd', 'G'],

@@ -23,10 +23,14 @@ the result as a working engineering circuit.
 
 ## Reproducible demo recording
 
-Run `npx tsx scripts/record-mcp-demo.ts /absolute/path/to/demo.mp4` after
-installing dependencies and Playwright Chromium. The script makes real MCP
-stdio calls, imports the exported circuit into the Chromium workbench, starts
-the visual simulation, and produces a 1600×900 MP4 with FFmpeg. Its floating
-tool-call panel is explicitly marked as a demo overlay; it is not part of the
-MechaSim interface. This is browser workbench footage, not a recording of a
-signed desktop installer or a claim of independent circuit accuracy.
+For a prepared MCP workflow, run `npx tsx scripts/record-mcp-demo.ts
+/absolute/path/to/demo.mp4` after installing dependencies and Playwright
+Chromium. It makes actual MCP stdio calls, imports the exported circuit, and
+runs the simulation.
+
+For a live AI-assisted recording, configure the Codex CLI in `PATH` (or set
+`CODEX_CLI`) and run `npm run record:ai-demo -- docs/ai-assisted-circuit-demo.mp4`.
+It starts a real Codex session against the local MechaSim MCP server, records
+the calls and app import, then runs the circuit. The video is time-lapsed and
+its overlay is part of the recording, not the app UI. It is a browser recording,
+not a signed desktop installer or an independent circuit-accuracy claim.

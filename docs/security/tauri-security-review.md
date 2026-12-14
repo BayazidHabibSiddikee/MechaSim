@@ -1,65 +1,129 @@
-# Tauri desktop security review
+# MechaSim Tauri Security Review
 
-Review scope: static read-only inspection of the current `src-tauri/` tree and web-to-native integration. No security behavior was changed.
+Review refreshed 2026-12-14 against `main` commit `a55e3f9`. This is a static
+review of the checked-in Tauri configuration and web-to-native boundary; it is
+not a penetration test or a substitute for signed, clean-machine qualification.
 
-## Architecture and threat model
+## Threat model
 
-The repository currently contains a Tauri v2 configuration but no Rust application entrypoint, capability files, commands, updater configuration, or native IPC implementation. The deployed surface is therefore primarily the Vite web application running in a Tauri webview. The relevant threats are:
+The application opens user-controlled circuit, project, CAD, firmware, and
+fabrication files. A malformed import or compromised frontend must not gain
+unnecessary filesystem, shell, process, or network privileges. Desktop
+packages must also preserve product identity and user data through manual
+upgrades and uninstall.
 
-- A malicious circuit/project file or imported ECAD/netlist payload reaching parser, export, or persistence code.
-- A compromised or injected web asset gaining native privileges through future Tauri commands.
-- External links, downloaded artifacts, or Web Serial devices being used for data exfiltration or unsafe device actions.
-- Packaging/update metadata being trusted without provenance or signature checks.
-- Secrets or sensitive project data being retained in browser storage or logs.
+## Current controls
 
-## Findings
+- Tauri v2 has a minimal Rust entry point at `src-tauri/src/main.rs`; it
+  registers no application commands or native plugins.
+- `src-tauri/capabilities/default.json` is scoped to the `main` window and
+  declares `core:default`. No filesystem, shell, updater, or serial plugin
+  permissions are declared.
+- The native permission callback allows camera capture only in the `main`
+  workbench window. Other permission types retain their platform defaults.
+- The application identifier is
+  `io.github.bayazidhabibsiddikee.mechasim`.
+- CSP is explicitly configured. It denies objects and non-self scripts,
+  allows no wildcard sources or `unsafe-eval`, and limits workers, images,
+  media, fonts, and connections. It currently permits inline styles, Google
+  Fonts endpoints, and localhost Vite development connections.
+- External URL validation in `src/utils/externalUrlPolicy.ts` accepts HTTPS
+  URLs only on `github.com` and `p.redotpay.com`; tests reject executable,
+  local-file, malformed, and deceptive destinations. About and support links
+  are source-controlled constants and use `rel="noopener noreferrer"`.
+- Browser persistence stores projects, settings, notes, snapshots, and export
+  presets. `serializeBrowserStorageValue` recursively removes fields with
+  credential-like names on the persistence paths that call it. This is
+  accidental-field filtering, not encryption or a secret store.
+- No updater endpoint, updater key, shell plugin, filesystem plugin, or native
+  IPC command handler is configured.
 
-### High — CSP is disabled
+## Findings and actions
 
-`src-tauri/tauri.conf.json` sets `app.security.csp` to `null`. This removes a defense-in-depth boundary against injected script, unsafe remote content, and accidental third-party resource loading. The current app also uses Google Fonts from the network.
+### Medium — packaged CSP retains development and remote font sources
 
-Recommendation: define an explicit CSP after inventorying required local assets and font endpoints. Keep `default-src 'self'`; restrict scripts, connections, images, styles, fonts, and workers individually. Add a regression test that rejects `null` CSP and verifies the generated policy contains no `*` or `unsafe-eval`.
+The production Tauri CSP still permits `http://localhost:3000`,
+`ws://localhost:3000`, and Google Fonts. The app can therefore request those
+origins when packaged. Google Fonts also means typography can differ or fall
+back when offline.
 
-### Medium — No capability/permission policy is present
+**Action:** bundle the required font files locally and split the development
+HMR policy from the packaged CSP. Keep production `connect-src` self-only unless
+a named product feature requires another origin. Add a regression test for the
+production policy.
 
-No `src-tauri/capabilities/*.json` files or Rust commands were found. This is safe only because no native API is currently exposed; it is not a release-ready permission model. Future filesystem, shell, dialog, serial, or updater plugins must be allowlisted per window and command.
+### Medium — external links are not qualified in the native WebView
 
-Recommendation: add the minimum capability file when native functionality is introduced, with explicit plugin permissions and a deny-by-default review test.
+Support and About links are safe static destinations in the web UI, but native
+Windows/Linux behavior for `target="_blank"` has not been demonstrated. The
+native app has no opener plugin, so do not assume those links launch the system
+browser.
 
-### Medium — Desktop identifier is stale
+**Action:** test each approved link in packaged Windows and Linux builds. If a
+native opener is needed, add it with exact HTTPS host/URL capabilities and keep
+scheme/host validation at the UI boundary. Do not add generic shell execution.
 
-The product is branded MechaSim, but the identifier remains `io.github.bayazidhabibsiddikee.fluidsim`. This can cause package identity collisions and ambiguous OS permission/update state.
+### Low — native camera capture needs package-level qualification
 
-Recommendation: change it in a separately reviewed packaging PR and verify migration/update behavior for existing installations.
+The Tauri runtime now grants camera capture only to the `main` workbench window,
+because the ESP32-CAM sample and Hardware Lab use the PC webcam. The app requests
+capture from an explicit Run or Start PC Camera action. Browser automation
+confirms the UI flow, but the Windows WebView2 and Linux WebKitGTK permission
+paths have not yet been exercised in signed, installed packages.
 
-### Medium — Native application boundary is incomplete
+**Action:** verify the camera prompt/permission state, live OLED preview, and
+camera shutdown in packaged Windows and Linux builds. Keep microphone and all
+other webview permissions on the platform default.
 
-There is no checked-in `src-tauri/src/main.rs`, `Cargo.toml`, command handler, or IPC validation layer. Linux packaging metadata exists, but the repository cannot demonstrate process isolation, command authorization, or native error handling from static inspection.
+### Low — browser storage is recoverable state, not protected storage
 
-Recommendation: treat desktop security as incomplete until the native entrypoint and capability policy are present and tested in CI.
+Projects and notes may include user-entered text. The serializer filters
+credential-like object keys on selected persistence paths, but it cannot detect
+secrets embedded in free text and does not encrypt stored data.
 
-### Low — External URL and secret-storage policy is undocumented
+**Action:** continue to avoid credential-entry features in the webview, document
+the storage boundary, and test that any future credential field uses a native
+secure store rather than project or browser storage.
 
-The web app uses browser storage for settings, snapshots, exports, and project fallback data. No native secret store or explicit external-URL allowlist was found. This is not evidence of secret leakage, but the policy is implicit.
+### Release blocker — Windows/Linux installers are unsigned
 
-Recommendation: document that browser storage is non-secret; restrict external navigation to an allowlist; add tests for URL scheme filtering and redaction of tokens/credentials from logs and exports.
+The repository has no configured signing secrets. CI bundle and install smoke
+tests establish that unsigned packages can be produced and launched; they do
+not establish a trusted publisher identity or a public-release signature.
 
-### Low — Updater signature validation is not configured
+**Action:** obtain organization signing material, configure it only as CI
+secrets, sign Windows MSI/NSIS installers, publish a verifiable Linux signature
+or repository signature, and verify signatures against the exact release
+artifact hashes. Never print or commit certificate material.
 
-No updater endpoint, public key, or signature policy appears in the Tauri configuration. This means update authenticity cannot be assessed from this repository.
+### Release blocker — clean-machine lifecycle is unqualified
 
-Recommendation: do not enable updates until signed artifacts, pinned public keys, rollback behavior, and a tamper-failure test are defined.
+Current workflow tests install/launch/uninstall on ephemeral GitHub runners.
+They do not verify clean-machine first launch, manual upgrade over an earlier
+version, project/settings preservation, or final uninstall behavior on real
+Windows/Linux user environments.
 
-## Regression-test plan
+**Action:** run the procedure in `docs/release/desktop-qualification.md` on
+clean Windows and Linux machines after signing. Record OS image, artifact hashes,
+tester, results, and cleanup behavior.
 
-1. Parse Tauri config and fail if CSP is null, wildcarded, or permits `unsafe-eval`.
-2. Enumerate capability files and assert every native plugin permission is explicit and window-scoped.
-3. Exercise IPC commands with malformed, oversized, and unauthorized payloads; assert structured errors and no side effects.
-4. Test external URL handling for `https` allowlist entries and rejection of `file:`, `javascript:`, custom schemes, and untrusted hosts.
-5. Scan packaged files and logs for API keys, OAuth tokens, project secrets, and absolute developer paths.
-6. Verify updater signatures, wrong-key failures, downgrade rejection, and interrupted-update recovery.
-7. Build AppImage/deb in CI and inspect file permissions, bundled resources, and executable locations.
+## Regression checks
+
+- Keep URL policy tests for HTTPS allowlist entries and rejected schemes/hosts.
+- Keep storage serialization tests, while documenting that free-text values
+  are not a secret detector.
+- Verify CSP has no wildcard or `unsafe-eval`, and production sources omit
+  development endpoints after CSP cleanup.
+- Keep desktop CI checks for identity, Rust compilation, installer format,
+  checksums, install, first launch, and uninstall.
+- Add packaged smoke tests for approved external-link handling and disabled
+  unapproved schemes before enabling any native opener.
 
 ## Release assessment
 
-The web application validation is strong, but the desktop security gate is **not complete**. The highest-priority remediation is an explicit CSP, followed by a real Tauri native boundary and least-privilege capability policy. No deployment or custom-domain changes were made.
+The native boundary is intentionally small and currently exposes no filesystem,
+shell, updater, or custom IPC commands. That reduces attack surface, but it also
+means native file dialogs, secure credential storage, and external-browser
+launching are not implemented through plugins. Windows/Linux CI artifacts are
+release candidates until signing and clean-machine lifecycle qualification
+pass.

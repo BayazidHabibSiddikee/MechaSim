@@ -10,6 +10,23 @@ const component = (id: string, type: string, x: number, properties: CircuitCompo
   id, type, name: id, x, y: 160, width: 80, height: 60, rotation: 0, properties,
 });
 
+test('fresh workspace opens with a clean unselected design', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Inspector' })).toBeVisible();
+  await expect(page.getByText(/Click any component or wire on the canvas to view live readings/)).toBeVisible();
+  await expect(page.locator('[data-testid="component-name-label"]').filter({ hasText: /^Cylinder 1A$/ })).toHaveCount(1);
+  await expect(page.locator('[data-testid="component-name-label"]').filter({ hasText: /^Double-Acting Cylinder 1A$/ })).toHaveCount(0);
+});
+
+test('an unselected startup lets users select and edit parts normally', async ({ page }) => {
+  await page.goto('/');
+  const cylinder = page.getByTestId('canvas-component-p1_cyl');
+  await expect(cylinder).toBeVisible();
+  await cylinder.click();
+  await page.keyboard.press('r');
+  await expect(page.getByText(/Rotated component 90° CW/i)).toBeVisible();
+});
+
 test('fresh workspace opens one design and leaves the example labs available on demand', async ({ page }) => {
   await page.goto('/');
   const tabs = page.getByRole('tablist', { name: 'Open circuits' }).getByRole('tab');
@@ -17,6 +34,18 @@ test('fresh workspace opens one design and leaves the example labs available on 
   await page.getByRole('button', { name: 'Examples' }).click();
   await page.getByTestId('open-all-pneu-labs-btn').click();
   await expect(tabs).toHaveCount(8);
+});
+
+test('Run starts the ESP32-CAM preview and updates the connected simulated OLED live', async ({ page }) => {
+  await page.context().grantPermissions(['camera']);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Examples' }).click();
+  await page.getByRole('button', { name: /ESP32-CAM Live Camera View on SSD1306 OLED/ }).click();
+
+  await expect(page.getByTestId('canvas-component-cam_mcu')).toBeVisible();
+  await page.getByRole('button', { name: /^Run$/ }).click();
+  await expect(page.getByTestId('oled-live-camera-frame')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('oled-live-camera-frame')).toHaveAttribute('href', /^data:image\/png/);
 });
 
 test('minimum desktop width keeps the design, main controls, and SPICE action in view', async ({ page }) => {

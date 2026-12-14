@@ -46,6 +46,8 @@ import { extractUnifiedEcadGraph } from '../core/ecad/ecadNetlist';
 import { importSpiceNetlistToCircuit } from '../core/ecad/spiceBridge';
 import { createPcbDocument, PcbDocument, restorePcbEditorOverrides } from '../core/ecad/pcbDocument';
 import { getEstimatedFootprintGerberBlockReason } from '../core/ecad/fabricationExportPolicy';
+import { exportPcbLayoutToKiCadProjectBundle } from '../core/ecad/kicadProjectExport';
+import { triggerBinaryDownload } from '../utils/download';
 import { SYMBOL_MAP } from '../symbols/catalog';
 
 export type PcbEntryMode = 'create' | 'inspect';
@@ -272,6 +274,10 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
   const [selectedFootprintId, setSelectedFootprintId] = useState<string | null>(null);
   const [selectedFootprintIds, setSelectedFootprintIds] = useState<string[]>([]);
   const [addComponentType, setAddComponentType] = useState<string>(PCB_ADDABLE_SYMBOL_IDS[0]);
+  const [pendingDeleteRequest, setPendingDeleteRequest] = useState<{
+    componentIds: string[];
+    connectedWireCount: number;
+  } | null>(null);
   const pcbDragRef = useRef<{
     compIds: string[];
     pointerId: number;
@@ -535,7 +541,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       `Mode: ${entryMode === 'create' ? 'Created from Active Schematic' : 'Inspected External KiCad PCB'}`,
       `Board Dimensions: ${activeLayout.config.widthMm.toFixed(1)} mm × ${activeLayout.config.heightMm.toFixed(1)} mm`,
       `Footprints: ${activeLayout.footprints.length} | Nets: ${activeLayout.nets.length} | Tracks: ${activeLayout.traces.length} | Vias: ${activeLayout.vias.length}`,
-      `Routed Completion: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} nets)`,
+      entryMode === 'inspect'
+        ? `PCB Copper Connectivity: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} PCB nets connected)`
+        : `Routed Completion: ${activeLayout.drc.routedCompletionPct.toFixed(1)}% (${activeLayout.drc.routedNetCount}/${activeLayout.drc.totalNetCount} schematic nets)`,
       ``,
       `## Verification Scope`,
       connectivityCheck.verifiedAgainstSchematic
@@ -859,6 +867,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     onStatus?.(`Added ${duplicated.compIds.length} part(s) to the schematic and PCB.`);
   };
 
+  const addComponentToSource = () => {
+    if (entryMode !== 'create' || !onAddComponent) return;
+    const componentId = onAddComponent(addComponentType);
+    if (!componentId) return;
+    setSelectedFootprintIds([]);
+    setSelectedFootprintId(componentId);
+    onStatus?.(`${SYMBOL_MAP[addComponentType]?.name ?? 'Part'} added to the source schematic and PCB.`);
+  };
+
   const deleteSelectedComponents = () => {
     const ids = getExplicitlySelectedComponentIds();
     if (entryMode !== 'create' || ids.length === 0 || !onDeleteComponents) return;
@@ -866,9 +883,15 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     const connectedWireCount = connections.filter((connection) =>
       idSet.has(connection.from_component) || idSet.has(connection.to_component)
     ).length;
+    setPendingDeleteRequest({ componentIds: ids, connectedWireCount });
+  };
+
+  const confirmDeleteSelectedComponents = () => {
+    if (!pendingDeleteRequest || !onDeleteComponents) return;
+    const { componentIds: ids, connectedWireCount } = pendingDeleteRequest;
+    const idSet = new Set(ids);
     const itemLabel = ids.length === 1 ? 'part' : `${ids.length} parts`;
     const wireLabel = connectedWireCount === 1 ? 'wire' : 'wires';
-    if (!window.confirm(`Remove ${itemLabel} from the source schematic and PCB? This also removes ${connectedWireCount} connected ${wireLabel}. You can undo this with Ctrl+Z.`)) return;
     const removedPadIds = new Set(activeLayout.footprints
       .filter((footprint) => idSet.has(footprint.compId))
       .flatMap((footprint) => footprint.pads.map((pad) => pad.id)));
@@ -878,16 +901,32 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
     onDeleteComponents(ids);
     setSelectedFootprintIds([]);
     setSelectedFootprintId(null);
+    setPendingDeleteRequest(null);
     onStatus?.(`Removed ${itemLabel} and ${connectedWireCount} connected ${wireLabel} from the source design.`);
   };
 
-  const addComponentToSource = () => {
-    if (entryMode !== 'create' || !onAddComponent) return;
-    const componentId = onAddComponent(addComponentType);
-    if (!componentId) return;
-    setSelectedFootprintIds([]);
-    setSelectedFootprintId(componentId);
-    onStatus?.(`${SYMBOL_MAP[addComponentType]?.name ?? 'Part'} added to the source schematic and PCB.`);
+  const handleDeleteDialogKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      setPendingDeleteRequest(null);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    const focusable = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+    );
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   };
 
   const setSelectedFootprintCoordinate = (axis: 'xMm' | 'yMm', raw: string) => {
@@ -970,10 +1009,13 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               {activeLayout.vias.length} Vias
               {' · '}
               {activeLayout.drc.passed ? (
-                <span className="text-emerald-400 font-semibold">DRC PASS</span>
+                <span data-testid="pcb-top-drc-status" className="text-emerald-400 font-semibold">
+                  {entryMode === 'inspect' ? 'GEOMETRIC DRC PASS' : 'DRC PASS'}
+                </span>
               ) : (
-                <span className="text-rose-400 font-semibold">
-                  {activeLayout.drc.errorCount} DRC Errors
+                <span data-testid="pcb-top-drc-status" className="text-rose-400 font-semibold">
+                  {activeLayout.drc.errorCount}{' '}
+                  {entryMode === 'inspect' ? 'GEOMETRIC DRC ERRORS' : 'DRC ERRORS'}
                 </span>
               )}
             </div>
@@ -1144,9 +1186,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
       )}
 
       {/* Main Split Workspace: Left Guided Control Sidebar + Right CAD Canvas/CAM/Report */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
         {/* Left Guided Controls Sidebar */}
-        <aside className="w-full lg:w-80 border-b lg:border-b-0 lg:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 overflow-y-auto space-y-3 text-xs shrink-0">
+        <aside className="w-full max-h-[42%] md:max-h-none md:w-80 border-b md:border-b-0 md:border-r border-[var(--fs-border)] bg-[var(--fs-surface-alt)] p-3 overflow-y-auto space-y-3 text-xs shrink-0">
           {createExportBlockReason && (
             <div
               data-testid="pcb-create-blocked-notice"
@@ -1198,33 +1240,6 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       Filtered {activeLayout.filteredFluidCount} fluid parts at tag boundary
                     </div>
                   )}
-                <div className="rounded border border-[var(--fs-border)] bg-[var(--fs-surface)] p-2 space-y-1.5">
-                  <label className="block space-y-1">
-                    <span className="font-medium text-[var(--fs-text-2)]">Add an electronic part</span>
-                    <select
-                      data-testid="pcb-add-component-type"
-                      value={addComponentType}
-                      onChange={(event) => setAddComponentType(event.target.value)}
-                      className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1"
-                    >
-                      {PCB_ADDABLE_SYMBOL_IDS.map((symbolId) => (
-                        <option key={symbolId} value={symbolId}>{SYMBOL_MAP[symbolId]?.name ?? symbolId}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <button
-                    type="button"
-                    data-testid="pcb-add-component-btn"
-                    disabled={!onAddComponent}
-                    onClick={addComponentToSource}
-                    className="w-full rounded border border-emerald-700 bg-emerald-950/50 px-2 py-1.5 text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-40"
-                  >
-                    Add to schematic and PCB
-                  </button>
-                  <p className="text-[10px] leading-snug text-[var(--fs-warn-text)]">
-                    This adds a source schematic symbol. The generated package is an estimate; confirm its exact part and pad map in KiCad. Gerber export remains blocked for estimated packages.
-                  </p>
-                </div>
               </div>
 
               <div className="space-y-2 border-b border-[var(--fs-border)] pb-3">
@@ -1260,6 +1275,34 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                     Click a footprint on the board to reassign its package.
                   </div>
                 )}
+              </div>
+
+              <div className="space-y-1.5 border-b border-[var(--fs-border)] pb-3">
+                <label className="block space-y-1">
+                  <span className="font-semibold text-[var(--fs-text-1)]">Add an electronic part</span>
+                  <select
+                    data-testid="pcb-add-component-type"
+                    value={addComponentType}
+                    onChange={(event) => setAddComponentType(event.target.value)}
+                    className="w-full bg-[var(--fs-input)] border border-[var(--fs-border-strong)] rounded px-2 py-1"
+                  >
+                    {PCB_ADDABLE_SYMBOL_IDS.map((symbolId) => (
+                      <option key={symbolId} value={symbolId}>{SYMBOL_MAP[symbolId]?.name ?? symbolId}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  data-testid="pcb-add-component-btn"
+                  disabled={!onAddComponent}
+                  onClick={addComponentToSource}
+                  className="w-full rounded border border-emerald-700 bg-emerald-950/50 px-2 py-1.5 text-emerald-200 hover:bg-emerald-900/60 disabled:opacity-40"
+                >
+                  Add to schematic and PCB
+                </button>
+                <p className="text-[10px] leading-snug text-[var(--fs-warn-text)]">
+                  Adds the symbol to the source circuit. The generated PCB package is an estimate; fabrication export remains blocked until footprint geometry is verified.
+                </p>
               </div>
 
               <div className="space-y-2 border-b border-[var(--fs-border)] pb-3">
@@ -1514,6 +1557,21 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
+                    data-testid="pcb-export-kicad-project-btn"
+                    disabled={Boolean(createExportBlockReason)}
+                    title={createExportBlockReason ?? 'Download a portable KiCad project with the generated estimate library'}
+                    onClick={() => {
+                      const projectOut = exportPcbLayoutToKiCadProjectBundle(activeLayout);
+                      triggerBinaryDownload(projectOut.content, projectOut.filename, 'application/zip');
+                      onStatus?.(`Downloaded ${projectOut.filename}; open its .kicad_pro file in KiCad and verify each estimated footprint.`);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] hover:bg-[var(--fs-elevated)] font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>KiCad project (.zip)</span>
+                  </button>
+                  <button
+                    type="button"
                     disabled={Boolean(gerberExportBlockReason)}
                     title={gerberExportBlockReason ?? 'Download the selected Gerber layer'}
                     onClick={() => {
@@ -1682,8 +1740,11 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                 )}
                 <span>Findings ({allViolations.length})</span>
               </span>
-              <span className="font-mono text-[10px] text-[var(--fs-text-3)]">
-                {activeLayout.drc.routedCompletionPct}% routed
+              <span
+                data-testid="pcb-route-completion-label"
+                className="font-mono text-[10px] text-[var(--fs-text-3)]"
+              >
+                {activeLayout.drc.routedCompletionPct}% {entryMode === 'inspect' ? 'PCB nets connected' : 'routed'}
               </span>
             </div>
 
@@ -1726,7 +1787,7 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
         </aside>
 
         {/* Right Main Viewport */}
-        <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
           {/* Sub-mode & Layer Controls */}
           <div className="px-4 py-1.5 border-b border-[var(--fs-border)] bg-[var(--fs-surface-alt)] flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
             <div className="flex items-center gap-1">
@@ -2166,6 +2227,9 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
                       <g
                         key={v.id}
                         data-testid={`pcb-board-marker-${v.id}`}
+                        // Keep visual DRC markers from stealing clicks from footprints.
+                        // Findings remain selectable from the DRC list beside the board.
+                        pointerEvents="none"
                         onClick={() => setSelectedViolationId(v.id)}
                         className="cursor-pointer"
                       >
@@ -2237,6 +2301,56 @@ export const PcbWorkbenchModal: React.FC<PcbWorkbenchModalProps> = ({
               : 'Geometric DRC Pass (Schematic Not Linked)'}
         </span>
       </div>
+
+      {pendingDeleteRequest && (
+        <div
+          data-testid="pcb-delete-confirmation-backdrop"
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setPendingDeleteRequest(null);
+          }}
+        >
+          <section
+            data-testid="pcb-delete-confirmation-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="pcb-delete-confirmation-title"
+            aria-describedby="pcb-delete-confirmation-description"
+            onKeyDown={handleDeleteDialogKeyDown}
+            className="w-full max-w-md rounded-xl border border-[var(--fs-border-strong)] bg-[var(--fs-surface)] p-5 shadow-2xl"
+          >
+            <h2 id="pcb-delete-confirmation-title" className="text-base font-semibold text-[var(--fs-text-1)]">
+              Remove selected parts?
+            </h2>
+            <p id="pcb-delete-confirmation-description" className="mt-2 text-sm leading-relaxed text-[var(--fs-text-2)]">
+              This removes {pendingDeleteRequest.componentIds.length}{' '}
+              {pendingDeleteRequest.componentIds.length === 1 ? 'part' : 'parts'} from the source schematic and PCB,
+              along with {pendingDeleteRequest.connectedWireCount}{' '}
+              {pendingDeleteRequest.connectedWireCount === 1 ? 'connected wire' : 'connected wires'}.
+              You can restore the change with Undo.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                data-testid="pcb-cancel-delete-btn"
+                autoFocus
+                onClick={() => setPendingDeleteRequest(null)}
+                className="rounded-md border border-[var(--fs-border-strong)] px-3 py-2 text-sm font-medium text-[var(--fs-text-1)] hover:bg-[var(--fs-elevated)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="pcb-confirm-delete-btn"
+                onClick={confirmDeleteSelectedComponents}
+                className="rounded-md border border-rose-700 bg-rose-700 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-600"
+              >
+                Remove parts
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 

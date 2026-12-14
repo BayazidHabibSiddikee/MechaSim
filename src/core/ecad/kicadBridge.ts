@@ -508,7 +508,12 @@ interface KiCadSegment {
   y2: number;
 }
 
-const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+const esc = (s: string) => {
+  if (/[\u0000-\u001f\u007f]/.test(s)) {
+    throw new Error('KiCad text fields cannot contain control characters.');
+  }
+  return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+};
 
 function makeDeterministicUuid(seedIdx: number, salt: string): string {
   const hex = (n: number, len: number) =>
@@ -1868,10 +1873,32 @@ export function importKiCadPcb(
   };
 }
 
+export interface KiCadPcbExportOptions {
+  footprintLibraryNickname?: string;
+  footprintNameByComponentId?: Record<string, string>;
+}
+
+/** Convert absolute MechaSim pad positions back to their local KiCad footprint coordinates. */
+export function getKiCadLocalPadPosition(footprint: PcbFootprint, pad: PcbPad) {
+  const angle = (footprint.rotationDeg * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const dx = pad.xMm - footprint.xMm;
+  const dy = pad.yMm - footprint.yMm;
+  return {
+    xMm: Number((dx * cos + dy * sin).toFixed(2)),
+    yMm: Number((-dx * sin + dy * cos).toFixed(2)),
+  };
+}
+
 /**
- * Exports a RoboSim Ultiboard 2-layer PCB layout to a native KiCad 8/9 `.kicad_pcb` S-expression board file.
+ * Exports a MechaSim PCB layout to a native KiCad `.kicad_pcb` board file.
+ * Optional library references are used by the portable project bundle exporter.
  */
-export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
+export function exportPcbLayoutToKiCadPcb(
+  layout: PcbLayoutResult,
+  options: KiCadPcbExportOptions = {}
+): {
   filename: string;
   content: string;
 } {
@@ -1918,14 +1945,21 @@ export function exportPcbLayoutToKiCadPcb(layout: PcbLayoutResult): {
 
   // Footprints + Pads
   for (const fp of layout.footprints) {
+    const footprintName = options.footprintNameByComponentId?.[fp.compId] ?? fp.packageStyle;
+    const footprintId = options.footprintLibraryNickname
+      ? `${options.footprintLibraryNickname}:${footprintName}`
+      : `MechaSim:${footprintName}`;
+    const halfW = fp.widthMm / 2;
+    const halfH = fp.heightMm / 2;
     lines.push(
-      `  (footprint "MechaSim:${esc(fp.packageStyle)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
+      `  (footprint "${esc(footprintId)}" (layer "F.Cu") (at ${fp.xMm} ${fp.yMm} ${fp.rotationDeg})`,
       `    (property "Reference" "${esc(fp.designator)}" (at 0 ${(-fp.heightMm / 2 - 1.5).toFixed(2)} 0) (layer "F.SilkS"))`,
-      `    (property "Value" "${esc(fp.compName)}" (at 0 ${(fp.heightMm / 2 + 1.5).toFixed(2)} 0) (layer "F.Fab"))`
+      `    (property "Value" "${esc(fp.compName)}" (at 0 ${(fp.heightMm / 2 + 1.5).toFixed(2)} 0) (layer "F.Fab"))`,
+      `    (fp_rect (start ${(-halfW).toFixed(2)} ${(-halfH).toFixed(2)}) (end ${halfW.toFixed(2)} ${halfH.toFixed(2)}) (stroke (width 0.12) (type default)) (fill none) (layer "F.Fab"))`,
+      `    (fp_rect (start ${(-halfW - 0.25).toFixed(2)} ${(-halfH - 0.25).toFixed(2)}) (end ${(halfW + 0.25).toFixed(2)} ${(halfH + 0.25).toFixed(2)}) (stroke (width 0.05) (type default)) (fill none) (layer "F.CrtYd"))`
     );
     for (const pad of fp.pads) {
-      const dx = Number((pad.xMm - fp.xMm).toFixed(2));
-      const dy = Number((pad.yMm - fp.yMm).toFixed(2));
+      const { xMm: dx, yMm: dy } = getKiCadLocalPadPosition(fp, pad);
       const padType = pad.drillMm > 0 ? 'thru_hole' : 'smd';
       const layers = pad.drillMm > 0 ? '"*.Cu" "*.Mask"' : '"F.Cu" "F.Paste" "F.Mask"';
       const drillPart = pad.drillMm > 0 ? ` (drill ${pad.drillMm})` : '';
