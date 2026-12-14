@@ -5,7 +5,9 @@ MechaSim MCP server over stdio. Configure an MCP client to launch that command.
 
 The circuit draft tools are stateful within one server session:
 
-1. `list_components` to discover component types and port labels.
+1. `list_components` to discover component types and port labels. The response
+   reports the full filtered `total`; request further pages with `limit` (up to
+   100) and `offset`, following `nextOffset` while `hasMore` is true.
 2. `start_circuit` with a name and domain mode.
 3. `add_component` to place each symbol with coordinates and optional property overrides.
 4. `connect_components` to wire valid ports. Invalid edits leave the draft unchanged.

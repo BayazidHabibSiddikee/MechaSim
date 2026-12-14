@@ -169,3 +169,10 @@
 - **Documentation**: Added the exact GitHub secret names and clean-machine verification steps to the signing runbook and desktop checklist. Updated the qualification report and backlog to state that keys are still missing.
 - **Validation**: Pending GitHub Actions on this branch. No signing secret is present, so the credential-gated release path cannot be exercised here; no unsigned artifact is being represented as signed.
 - **Remaining limits**: Configure organization keys, verify the Linux manifest with the publicly trusted fingerprint and AppImage validator, complete Windows/Linux clean-machine lifecycle checks, and separately sign/notarize macOS if that platform is in v1.
+
+## Session 18 — MCP Component Catalog Pagination
+- **Finding**: MCP `list_components` truncated results to 100 before calculating `total`, with no pagination parameters. An AI client could therefore miss catalog entries without knowing the result was incomplete.
+- **Fix**: Return the full filtered total and add bounded page size (1–100), offset, `hasMore`, and `nextOffset` metadata. Validate the parameters in the MCP tool schema and normalize direct handler calls. Renamed the internal MCP factory from the stale FluidSim name to `createMechaSimMcpServer`.
+- **Regression coverage**: Added checks that the catalog exceeds 100 entries, pages do not overlap, total is uncapped, and the final page has correct continuation metadata; added direct-input normalization checks.
+- **Documentation**: Updated the MCP circuit-composer guide with page traversal instructions.
+- **Validation**: TypeScript, full Vitest (89 files / 678 tests), production build, pinned ngspice 45.2 (4 fixtures), and full Chromium E2E (41 tests) passed locally. Re-ran the live Codex MCP workflow to build and import a 24 V / 48 Ω resistor circuit, then recorded the UI: 1600×900 H.264, 25 fps, 60.52 s.

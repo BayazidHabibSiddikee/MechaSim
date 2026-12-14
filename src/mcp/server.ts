@@ -12,7 +12,12 @@ import {
 } from '../engine/validationLab';
 import type { CircuitComponent, CircuitConnection } from '../types/circuit';
 
-export function listComponentsHandler(args: { category?: string; search?: string }) {
+export function listComponentsHandler(args: {
+  category?: string;
+  search?: string;
+  limit?: number;
+  offset?: number;
+}) {
   const cat = args.category?.trim().toLowerCase();
   const q = args.search?.trim().toLowerCase();
   const matches = SYMBOL_LIST.filter((s) => {
@@ -23,11 +28,21 @@ export function listComponentsHandler(args: { category?: string; search?: string
     if (cat && sCat !== cat && sDomain !== cat) return false;
     if (q && !sName.includes(q) && !sType.includes(q)) return false;
     return true;
-  }).slice(0, 100);
+  });
+  const requestedLimit = Number.isFinite(args.limit) ? Math.trunc(args.limit!) : 100;
+  const limit = Math.max(1, Math.min(requestedLimit, 100));
+  const requestedOffset = Number.isFinite(args.offset) ? Math.trunc(args.offset!) : 0;
+  const offset = Math.max(0, requestedOffset);
+  const components = matches.slice(offset, offset + limit);
+  const nextOffset = offset + components.length < matches.length ? offset + components.length : null;
 
   return {
     total: matches.length,
-    components: matches.map((s) => ({
+    limit,
+    offset,
+    hasMore: nextOffset !== null,
+    nextOffset,
+    components: components.map((s) => ({
       type: s.id,
       name: s.name,
       domain: s.domain,
@@ -65,7 +80,7 @@ export function runSimulationHandler(args: {
   };
 }
 
-export function createFluidsimMcpServer(): McpServer {
+export function createMechaSimMcpServer(): McpServer {
   const server = new McpServer({
     name: 'mechasim',
     version: '1.0.0',
@@ -123,6 +138,8 @@ export function createFluidsimMcpServer(): McpServer {
     {
       category: z.string().optional().describe('Filter by category (e.g. pneumatic, hydraulic, electrical, plc)'),
       search: z.string().optional().describe('Search substring in component name or type'),
+      limit: z.number().int().min(1).max(100).optional().describe('Page size (default 100, maximum 100)'),
+      offset: z.number().int().min(0).optional().describe('Zero-based result offset (default 0)'),
     },
     async (args) => ({
       content: [{ type: 'text', text: JSON.stringify(listComponentsHandler(args), null, 2) }],
@@ -208,7 +225,7 @@ export function createFluidsimMcpServer(): McpServer {
 }
 
 async function main() {
-  const server = createFluidsimMcpServer();
+  const server = createMechaSimMcpServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

@@ -85,3 +85,9 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [ ] Replace approximate generated PCB packages with a validated footprint/pin-map library and obstacle-aware autorouting before presenting generated boards as fabrication-ready.
 - [ ] Complete the broader app-wide interaction audit, including context menus, all toolbar and panel controls, keyboard focus, and responsive breakpoints beyond the tested Chromium workflows.
 - [ ] Configure organization signing keys and complete clean-machine desktop install/upgrade/uninstall qualification before public desktop release.
+
+## MCP catalog pagination follow-up
+- [x] Report the uncapped filtered catalog size and add bounded `limit`/`offset` pagination to `list_components`.
+- [x] Add regression coverage for a catalog larger than 100 entries, non-overlapping pages, final-page metadata, and safe normalization of direct handler inputs.
+- [x] Rename the internal MCP server factory to the current MechaSim product name and document how MCP clients page through the catalog.
+- **Verification**: TypeScript, full Vitest (89 files / 678 tests), production build, pinned ngspice 45.2 (4 fixtures), and full Chromium E2E (41 tests) passed locally. The updated AI-assisted MCP circuit demo recorded successfully as 1600×900 H.264 at 25 fps (60.52 s); its imported circuit screenshot was refreshed.
