@@ -171,7 +171,10 @@ export function detectDigitalTwinCollisions(
   const segB = new THREE.Vector3();
 
   for (const tube of tubes) {
-    const pts = tube.curve.getPoints(HOSE_SAMPLES);
+    // Physical checks need samples spaced by distance along the hose, not by the spline's
+    // parameter t. Equal-t samples bunch up around low-curvature spans and can make the
+    // finite-difference bend-radius estimate report false kinks.
+    const pts = tube.curve.getSpacedPoints(HOSE_SAMPLES);
     tubeSamples.set(tube.connId, pts);
 
     let floorViolationPos: THREE.Vector3 | null = null;

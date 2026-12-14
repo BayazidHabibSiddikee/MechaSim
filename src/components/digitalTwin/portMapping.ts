@@ -1660,14 +1660,16 @@ export function buildHoseControlPoints3D(
   const gravitySag = Math.min(0.24, Math.max(0.05, dist * 0.055));
   const midY = Math.max(floorMinY + 0.04, avgY - gravitySag);
 
-  const shoulder1 = lead1.clone().lerp(lead2, 0.25);
-  shoulder1.y = Math.max(floorMinY + 0.04, THREE.MathUtils.lerp(lead1.y, midY, 0.65));
+  const shoulder1 = lead1.clone().lerp(lead2, 0.35);
+  // Keep the hose on the connector-exit plane until the central sag. Dropping here
+  // introduces a short, sharp S-bend immediately after upward-facing ports.
+  shoulder1.y = Math.max(floorMinY + 0.04, lead1.y);
 
   const mid = lead1.clone().lerp(lead2, 0.5);
   mid.y = midY;
 
-  const shoulder2 = lead1.clone().lerp(lead2, 0.75);
-  shoulder2.y = Math.max(floorMinY + 0.04, THREE.MathUtils.lerp(lead2.y, midY, 0.65));
+  const shoulder2 = lead1.clone().lerp(lead2, 0.65);
+  shoulder2.y = Math.max(floorMinY + 0.04, lead2.y);
 
   return [startPos.clone(), lead1, shoulder1, mid, shoulder2, lead2, endPos.clone()];
 }
