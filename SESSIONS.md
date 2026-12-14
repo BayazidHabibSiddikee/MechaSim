@@ -190,3 +190,9 @@
 - **Fail-closed release controls**: A release tag must match the app version and exact tested `main` commit. Publish requires a configured independently verified Linux GPG fingerprint and `MECHASIM_PUBLIC_RELEASE_APPROVED=clean-machine-qualified`. No automatic updater is included.
 - **Documentation**: Add v1.0.0 release notes and refresh signing/qualification docs against main `a9f0c43d`. Temporary CI bundles remain explicitly labeled unsigned test artifacts.
 - **Validation**: Pending workflow lint, local project checks, and GitHub Actions on the focused branch. Organization signing credentials and clean-machine lifecycle evidence are unavailable in this worktree; public release remains blocked until the owner supplies/configures them and the qualification record is completed.
+
+## Session 21 — Six-Cylinder MCP Promotion Media
+- **Video**: Recorded a 1920×1080, 30 fps, 52.6-second H.264 clip showing the MTE 3205 example reconstructed through actual MechaSim MCP tool calls (61 components, 94 connections), schema-validated, imported into the workbench, and run in pneumatic mode. The call-progress panel is identified as a video overlay.
+- **Screenshots and docs**: Added a frame from the validated/imported circuit to the release screenshot gallery, linked the video and screenshot from the repository README, and retained the separate live Codex AI/MCP 24 V demo.
+- **Validation**: Six-cylinder MCP export reported `validated: true`; full Vitest passed (89 files / 679 tests); TypeScript passed; video verified at 1920×1080 / 30 fps / 52.6 seconds. Desktop runtime run 49236345454 and main CI run 49236345581 passed; GitHub reported Windows, Linux, macOS ARM, and macOS Intel package jobs successful.
+- **Release status**: The repository has no configured Windows/macOS/Linux signing identities or Linux signing fingerprint variable. Public publishing is still correctly gated, and clean-machine data-persistence/lifecycle evidence remains pending.
