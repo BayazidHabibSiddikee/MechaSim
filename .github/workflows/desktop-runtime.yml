@@ -83,7 +83,6 @@ jobs:
 
   package:
     name: Build desktop bundle (${{ matrix.os }})
-    needs: rust-check
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -541,7 +540,9 @@ jobs:
   publish:
     name: Publish signed desktop release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
+    needs:
+      - rust-check
+      - package
     runs-on: ubuntu-latest
     permissions:
       contents: write
