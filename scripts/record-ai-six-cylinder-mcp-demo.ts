@@ -68,7 +68,7 @@ async function main() {
       panel.id = 'ai-six-cylinder-overlay';
       panel.setAttribute('aria-label', 'Codex AI using the MechaSim MCP server; explanatory video overlay');
       panel.style.cssText = 'position:fixed;z-index:2147483647;right:30px;bottom:42px;width:480px;padding:20px 22px;border:1px solid #63d8cd;border-radius:16px;background:rgba(8,20,31,.96);color:#ecfbff;font:18px/1.45 system-ui;box-shadow:0 18px 60px #0009;pointer-events:none';
-      panel.innerHTML = '<div style="color:#7ce4d6;font-size:13px;letter-spacing:.12em;font-weight:700">CODEX AI SESSION · MECHASIM MCP · TIME-LAPSED VIDEO OVERLAY</div><div id="ai-six-title" style="margin-top:10px;font-size:22px;font-weight:750">Building the six-cylinder packaging line</div><div id="ai-six-detail" style="margin-top:6px;color:#c5d5df;font-size:15px">Request: create the MTE 3205 example using MechaSim tools</div><div style="display:flex;gap:12px;margin-top:16px"><div style="flex:1;border-radius:10px;background:#102b39;padding:10px"><div style="font-size:12px;color:#92aebd">COMPONENTS</div><div id="ai-six-components" style="font-size:24px;font-weight:750">0 / 61</div></div><div style="flex:1;border-radius:10px;background:#102b39;padding:10px"><div style="font-size:12px;color:#92aebd">CONNECTIONS</div><div id="ai-six-connections" style="font-size:24px;font-weight:750">0 / 94</div></div></div><div id="ai-six-tool" style="margin-top:12px;color:#7ce4d6;font-size:14px">Codex AI connecting to the local MCP server</div><div style="height:4px;background:#253c48;border-radius:8px;margin-top:10px;overflow:hidden"><div id="ai-six-progress" style="height:100%;width:0;background:linear-gradient(90deg,#36b8c2,#8ae8bb);transition:width .2s linear"></div></div><div style="margin-top:10px;color:#93a9b4;font-size:12px">This floating panel visualizes actual Codex/MCP events; it is not part of MechaSim.</div>';
+      panel.innerHTML = '<div style="color:#7ce4d6;font-size:13px;letter-spacing:.12em;font-weight:700">CODEX AI SESSION · MECHASIM MCP · TIME-LAPSED VIDEO OVERLAY</div><div id="ai-six-title" style="margin-top:10px;font-size:22px;font-weight:750">Loading the six-cylinder packaging example</div><div id="ai-six-detail" style="margin-top:6px;color:#c5d5df;font-size:15px">Request: find and load the MTE 3205 example using MechaSim MCP</div><div style="display:flex;gap:12px;margin-top:16px"><div style="flex:1;border-radius:10px;background:#102b39;padding:10px"><div style="font-size:12px;color:#92aebd">COMPONENTS</div><div id="ai-six-components" style="font-size:24px;font-weight:750">0 / 61</div></div><div style="flex:1;border-radius:10px;background:#102b39;padding:10px"><div style="font-size:12px;color:#92aebd">CONNECTIONS</div><div id="ai-six-connections" style="font-size:24px;font-weight:750">0 / 94</div></div></div><div id="ai-six-tool" style="margin-top:12px;color:#7ce4d6;font-size:14px">Codex AI connecting to the local MCP server</div><div style="height:4px;background:#253c48;border-radius:8px;margin-top:10px;overflow:hidden"><div id="ai-six-progress" style="height:100%;width:0;background:linear-gradient(90deg,#36b8c2,#8ae8bb);transition:width .2s linear"></div></div><div style="margin-top:10px;color:#93a9b4;font-size:12px">This floating panel visualizes actual Codex/MCP events; it is not part of MechaSim.</div>';
       document.body.append(panel);
     });
 
@@ -112,7 +112,7 @@ async function main() {
       const item = event.item;
       if (item?.type === 'mcp_tool_call' && item.tool) {
         if (event.type === 'item.started') {
-          await updateOverlay('Codex AI is building the MTE 3205 example', 'Selecting a validated MechaSim circuit template', `${item.tool} · running`, loadedCounts?.componentCount, loadedCounts?.connectionCount);
+          await updateOverlay('Codex AI is loading the MTE 3205 example', 'Selecting a saved MechaSim circuit template', `${item.tool} · running`, loadedCounts?.componentCount, loadedCounts?.connectionCount);
         }
         if (event.type === 'item.completed') {
           if (item.error) throw new Error(`Codex MCP call ${item.tool} failed: ${item.error.message}`);
@@ -127,14 +127,13 @@ async function main() {
             exported = JSON.parse(resultText) as ExportedCircuit;
           }
           if (item.tool === 'validate_circuit') {
-            if (!resultText) throw new Error('MCP validation returned no result');
             const validation = JSON.parse(resultText) as { valid: boolean; errors?: string[] };
             if (!validation.valid) throw new Error(`MCP validation failed: ${(validation.errors ?? []).join('; ')}`);
             validated = true;
           }
           toolSteps.push(`${item.tool} ✓`);
           await updateOverlay(
-            item.tool === 'validate_circuit' ? 'Codex AI validated the circuit' : 'Codex AI is building the MTE 3205 example',
+            item.tool === 'validate_circuit' ? 'Codex AI validated the circuit' : 'Codex AI is loading the MTE 3205 example',
             item.tool === 'load_circuit_example' ? 'Loading the six-cylinder pneumatic line through MCP' : 'Using live MechaSim MCP tools',
             toolSteps.slice(-3).join('  ·  '),
             loadedCounts?.componentCount,
