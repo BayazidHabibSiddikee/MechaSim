@@ -1,8 +1,6 @@
 # PCB Studio capability baseline
 
-Checked against `main` at `018fca0` on 2026-12-14. This is an in-app PCB
-editor and verification workflow with explicit fabrication limits; it should
-not be described as a full KiCad replacement.
+Checked against application commit `018fca0` on 2026-12-14. Repository `main` is now `ddf2ea2`; only documentation changed after that application baseline. This is an in-app PCB editor and verification workflow with explicit fabrication limits; it should not be described as a full KiCad replacement.
 
 ## Current design and validation workflow
 
