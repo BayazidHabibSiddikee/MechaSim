@@ -51,7 +51,8 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [x] Package MechaSim with Tauri for Linux (`.deb`, AppImage), Windows (MSI, NSIS), and macOS (`.app`, DMG) in platform-native CI.
 - [x] Run Linux `.deb` install/launch/uninstall, AppImage launch, and Windows MSI install/launch/uninstall smoke checks on CI runners.
 - [x] Run Windows NSIS install/launch/uninstall smoke checks on CI runners.
-- [ ] Complete organization code signing and clean-machine install/upgrade/uninstall qualification before public distribution.
+- [x] Add release-branch CI signing gates for Windows Authenticode installers and Linux AppImage/checksum signatures.
+- [ ] Configure organization signing keys and complete clean-machine install/upgrade/uninstall qualification before public distribution.
 - [x] Implement synchronized `2D | Split | 3D` Digital Twin workspace powered by Three.js driven live by `SimulationSnapshot` (`src/components/DigitalTwinView.tsx`)
 - [x] Build parametric 3D procedural component models (cylinders scaled by `bore`, `rod_diameter`, `stroke`; valves, pumps, motors, tanks, accumulators scaled by properties) with exact per-port 3D anchor maps & rotated port-to-port hose routing (`src/components/digitalTwin/componentBuilders.ts`)
 - [x] Implement real-time 3D spatial collision detection & invalid hose routing diagnostics (`src/components/digitalTwin/collisionDetection.ts`)
@@ -83,4 +84,4 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [x] Keep the PCB board canvas visible and editable beside guided controls at compact desktop widths and the 1024×680 minimum window.
 - [ ] Replace approximate generated PCB packages with a validated footprint/pin-map library and obstacle-aware autorouting before presenting generated boards as fabrication-ready.
 - [ ] Complete the broader app-wide interaction audit, including context menus, all toolbar and panel controls, keyboard focus, and responsive breakpoints beyond the tested Chromium workflows.
-- [ ] Complete organization signing and clean-machine desktop install/upgrade/uninstall qualification before public desktop release.
+- [ ] Configure organization signing keys and complete clean-machine desktop install/upgrade/uninstall qualification before public desktop release.

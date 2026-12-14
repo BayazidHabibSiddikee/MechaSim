@@ -19,11 +19,13 @@ candidates, not signed public installers.
 
 ## Required before public distribution
 
-1. Sign Windows installers with the organization's Authenticode certificate and
-   verify the publisher identity on a clean Windows machine.
-2. Sign Linux packages according to the chosen distribution channel (for example,
-   repository signing for `.deb` or a trusted release-signature workflow for
-   AppImage) and verify installation on a clean Linux machine.
+1. Add the Windows signing secrets and build from `release/v1-candidate`; that
+   workflow signs and verifies both MSI and NSIS installers. Verify the publisher
+   identity again on a clean Windows machine.
+2. Add the Linux AppImage GPG secrets and build from `release/v1-candidate`; that
+   workflow signs the AppImage and detached-signs the SHA-256 manifest covering
+   both Linux packages. Verify the manifest against the published trusted key,
+   run the AppImage validator, and test installation on a clean Linux machine.
 3. Sign and notarize the macOS application and disk image with the organization's
    Apple Developer identity, then verify Gatekeeper acceptance on a clean Mac.
 4. Record SHA-256 checksums for every published installer.
@@ -39,5 +41,7 @@ candidates, not signed public installers.
    add updater metadata or publish updater artifacts until a separately reviewed
    updater-signing workflow exists.
 
-Until those steps are completed, CI artifacts must remain release candidates and
-must not be advertised as trusted production installers.
+Until the signing secrets are configured and clean-machine qualification is
+complete, main-branch CI artifacts remain unsigned release candidates and must
+not be advertised as trusted production installers. macOS signing and
+notarization remain a separate gate.
