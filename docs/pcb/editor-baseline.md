@@ -1,6 +1,6 @@
 # PCB Studio capability baseline
 
-Checked against `main` at `76c288a` on 2026-12-14. This is an in-app PCB
+Checked against `main` at `9ad9328` on 2026-12-14. This is an in-app PCB
 editor and verification workflow with explicit fabrication limits; it should
 not be described as a full KiCad replacement.
 
@@ -10,7 +10,7 @@ not be described as a full KiCad replacement.
 | --- | --- | --- |
 | Create a board from the active schematic or inspect an imported KiCad board | Generates a layout or loads a board for inspection | Imported boards are inspection-only. |
 | Place and refine generated footprints | Drag, group-move, nudge, rotate, choose supported package styles, and set exact coordinates | Generated package dimensions and pin maps remain estimates. |
-| Edit the source schematic from PCB Studio | Duplicate or remove selected parts; connected schematic wires are updated with the part | Available in create mode; undo/redo is available. |
+| Edit the source schematic from PCB Studio | Add supported electronic symbols, duplicate or remove selected parts; connected schematic wires are updated with the part | Available in create mode; package geometry remains estimated; undo/redo is available. |
 | Route copper | Start a route between pads on the same net, select a copper layer, and add waypoints | This is guided same-net routing; there is no unrestricted cross-net route or manual via placement. |
 | Inspect connectivity and DRC | Highlights nets and markers; checks geometric DRC and schematic/net-name consistency | A name-level match does not prove copper continuity. Disconnected copper blocks fabrication export. |
 | Export a portable KiCad review project | Downloads the board, project and local footprint definitions | Generated packages are estimates, so this supports review/editing in KiCad, not manufacturing. |
@@ -27,7 +27,7 @@ need release acceptance checks.
 The browser suite in the current main CI exercises board creation, footprint
 placement and persistence, manual same-net routing, waypoint routing,
 connectivity warnings, Gerber export blocking, and portable KiCad project
-download. The full CI run is [49186806606](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49186806606).
+download. The latest integrated main CI run is [49193050279](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49193050279).
 
 The repository includes KiCad CLI 10.0.8 validation evidence for selected
 generated review fixtures: zero DRC violations, unconnected pads, and footprint

@@ -66,6 +66,7 @@ Tracked directly against the Technical Repository Audits and stabilization roadm
 - [x] Refit the 2D viewport and 3D camera when entering Split view so the schematic and digital twin remain visible and clickable.
 - [x] Allow safe PCB footprint placement by drag; synchronize attached copper routes and rerun geometric DRC after placement.
 - [x] Multi-select generated PCB footprints with Shift-click and move the selected group together on the grid.
+- [x] Add selected electronic symbols from PCB Studio through the source schematic, then show the estimated generated footprint and keep Gerber export blocked.
 - [x] Duplicate or remove selected PCB parts through the source schematic; remove connected wires together and expose working undo/redo controls inside PCB Studio.
 - [x] Make PCB validation wording distinguish geometric DRC and name-level schematic matching from proven copper connectivity.
 - [x] Improve FFT spectrum metadata hierarchy with a compact summary for fundamental reference, record resolution, sample rate, and Nyquist limit.

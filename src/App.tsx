@@ -438,6 +438,7 @@ Ohm's Law:
   draggingSymbolRef.current = draggingSymbol;
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const fitAfterPcbComponentAddRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const presetsMenuRef = useRef<HTMLDivElement | null>(null);
   const fileMenuRef = useRef<HTMLDivElement | null>(null);
@@ -3175,8 +3176,26 @@ Ohm's Law:
                 onRedo={history.redo}
                 onDeleteComponents={history.deleteComps}
                 onDuplicateComponents={history.duplicateSelection}
+                onAddComponent={(symbolType) => {
+                  const rightEdge = components.reduce(
+                    (maxX, component) => Math.max(maxX, component.x + component.width),
+                    0
+                  );
+                  const centerY = components.length > 0
+                    ? components.reduce((sum, component) => sum + component.y + component.height / 2, 0) / components.length
+                    : 200;
+                  const componentId = history.placeSymbol(symbolType, { x: rightEdge + 120, y: centerY }, 20, true);
+                  fitAfterPcbComponentAddRef.current = componentId !== null;
+                  return componentId;
+                }}
                 externalKiCadPcb={externalKiCadPcb}
-                onClose={() => handleSwitchViewMode('2d')}
+                onClose={() => {
+                  handleSwitchViewMode('2d');
+                  if (fitAfterPcbComponentAddRef.current) {
+                    fitAfterPcbComponentAddRef.current = false;
+                    window.setTimeout(handleViewportFit, 40);
+                  }
+                }}
                 onStatus={setStatusMsg}
               />
             </Suspense>
