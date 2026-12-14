@@ -18,7 +18,8 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test:e2e": "playwright test",
     "mcp:serve": "tsx src/mcp/server.ts",
-    "record:ai-demo": "tsx scripts/record-ai-mcp-demo.ts"
+    "record:ai-demo": "tsx scripts/record-ai-mcp-demo.ts",
+    "record:ai-six-cylinder-demo": "tsx scripts/record-ai-six-cylinder-mcp-demo.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

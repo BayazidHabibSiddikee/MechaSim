@@ -131,7 +131,9 @@ import { SymbolLibraryPanel, SensorTemplateOverride } from './components/SymbolL
 import { PlcLibraryPanel, PlcLibraryElementKind } from './components/PlcLibraryPanel';
 import { ProjectExplorerPanel } from './components/ProjectExplorerPanel';
 import { DocumentTabBar } from './components/DocumentTabBar';
-import { CadImportModal } from './components/CadImportModal';
+const CadImportModal = lazy(() =>
+  import('./components/CadImportModal').then((module) => ({ default: module.CadImportModal }))
+);
 import { CircuitCanvas } from './components/CircuitCanvas';
 const DigitalTwinView = lazy(() =>
   import('./components/DigitalTwinView').then((module) => ({ default: module.DigitalTwinView }))
@@ -174,7 +176,10 @@ import {
   createDefaultSpiceAnalysisConfig,
   runSpiceSimulationAsync,
 } from './engine/spiceAdapter';
-import { EcadInteropModal, EcadInteropTab } from './components/EcadInteropModal';
+import type { EcadInteropTab } from './components/EcadInteropModal';
+const EcadInteropModal = lazy(() =>
+  import('./components/EcadInteropModal').then((module) => ({ default: module.EcadInteropModal }))
+);
 import type { PvCircuitApplyPatch } from './components/PowerElectronicsModal';
 const PowerElectronicsModal = lazy(() =>
   import('./components/PowerElectronicsModal').then((module) => ({ default: module.PowerElectronicsModal }))
@@ -3237,28 +3242,30 @@ Ohm's Law:
             </Suspense>
           ) : (
             <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
-              <SpiceAnalysisToolbar
-                config={spiceConfig}
-                onChangeConfig={setSpiceConfig}
-                isRunning={spiceRunning}
-                progressPercent={spiceProgress}
-                probedTraceCount={probedTraceIds.length}
-                lastRun={spiceLastRun}
-                currentCircuitHash={currentSpiceCircuitHash}
-                availableSourceRefs={liveSpiceBuild.availableSourceRefs}
-                onRunSpice={() => void handleRunSpiceAnalysis(true)}
-                onCancelSpice={handleCancelSpiceAnalysis}
-                onOpenWaveformWindow={() => setWaveformWindowOpen(true)}
-                onOpenMonteCarlo={() => {
-                  setSpicePcbTab('montecarlo');
-                  handleSwitchViewMode('spice_pcb');
-                }}
-                onOpenValidationLab={() => {
-                  setSpicePcbTab('validation');
-                  handleSwitchViewMode('spice_pcb');
-                }}
-                onOpenPcbWorkspace={() => handleSwitchViewMode('pcb')}
-              />
+              {(simMode === 'electrical' || simMode === 'master') && (
+                <SpiceAnalysisToolbar
+                  config={spiceConfig}
+                  onChangeConfig={setSpiceConfig}
+                  isRunning={spiceRunning}
+                  progressPercent={spiceProgress}
+                  probedTraceCount={probedTraceIds.length}
+                  lastRun={spiceLastRun}
+                  currentCircuitHash={currentSpiceCircuitHash}
+                  availableSourceRefs={liveSpiceBuild.availableSourceRefs}
+                  onRunSpice={() => void handleRunSpiceAnalysis(true)}
+                  onCancelSpice={handleCancelSpiceAnalysis}
+                  onOpenWaveformWindow={() => setWaveformWindowOpen(true)}
+                  onOpenMonteCarlo={() => {
+                    setSpicePcbTab('montecarlo');
+                    handleSwitchViewMode('spice_pcb');
+                  }}
+                  onOpenValidationLab={() => {
+                    setSpicePcbTab('validation');
+                    handleSwitchViewMode('spice_pcb');
+                  }}
+                  onOpenPcbWorkspace={() => handleSwitchViewMode('pcb')}
+                />
+              )}
               <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
               {(viewMode === '2d' || viewMode === 'split') && (
                 <div
@@ -4034,14 +4041,18 @@ Ohm's Law:
         onUpdateKeybindings={handleUpdateKeybindings}
         onResetKeybindings={handleResetKeybindings}
       />
-      <CadImportModal
-        open={cadModalOpen}
-        onClose={() => setCadModalOpen(false)}
-        components={components}
-        enabledAddons={settings.enabledAddons}
-        defaultUnitSystem={settings.fileSettings.cadDefaultUnits}
-        onCommitCadModel={handleCommitCadModel}
-      />
+      {cadModalOpen && (
+        <Suspense fallback={<WorkbenchLoadingFallback label="CAD import" />}>
+          <CadImportModal
+            open={cadModalOpen}
+            onClose={() => setCadModalOpen(false)}
+            components={components}
+            enabledAddons={settings.enabledAddons}
+            defaultUnitSystem={settings.fileSettings.cadDefaultUnits}
+            onCommitCadModel={handleCommitCadModel}
+          />
+        </Suspense>
+      )}
       {plcEditorComp && <Suspense fallback={<WorkbenchLoadingFallback label="PLC component editor" />}><PlcEditorDrawer
         component={plcEditorComp}
         simState={plcEditorComp ? sim.simSnapshot?.componentStates[plcEditorComp.id] : undefined}
@@ -4156,100 +4167,104 @@ Ohm's Law:
           setViewMode((m) => (m === 'plc' || m === 'hardware' || m === 'spice_pcb' ? '2d' : m));
         }}
       />
-      <EcadInteropModal
-        open={ecadBridgeOpen}
-        initialTab={ecadBridgeTab}
-        circuitName={circuitName}
-        components={components}
-        connections={connections}
-        existingSnapshotIds={partSnapshots.map((s) => s.id)}
-        onClose={() => setEcadBridgeOpen(false)}
-        onOpenKiCadPcb={(_raw, fileName, layout) => {
-          setExternalKiCadPcb((prev) => ({
-            name: fileName.replace(/\.[^.]+$/, ''),
-            layout,
-            seq: (prev?.seq ?? 0) + 1,
-          }));
-          handleSwitchViewMode('pcb');
-          setStatusMsg(
-            `Opened KiCad PCB "${fileName}" (${layout.footprints.length} footprints, ${layout.traces.length} tracks)`
-          );
-        }}
-        onImportCircuit={(importedCircuit, sourceLabel) => {
-          sim.resetSim(true);
-          const rebuilt = rebuildConnections(
-            importedCircuit.components,
-            importedCircuit.connections,
-            gridSize
-          );
-          history.commit({
-            components: importedCircuit.components,
-            connections: rebuilt,
-          });
-          setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
-          setSimMode('electrical');
-          setActiveDomain('electrical');
-          setSelectedCompId(importedCircuit.components[0]?.id ?? null);
-          setSelectedCompIds(
-            importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
-          );
-          setSelectedConnId(null);
-          setViewMode('2d');
-          soundFX.toggle();
-          setStatusMsg(
-            `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
-          );
-        }}
-        onAppendCircuit={(importedCircuit, sourceLabel) => {
-          sim.resetSim(true);
-          let maxExistingX = 120;
-          let avgExistingY = 260;
-          if (components.length > 0) {
-            maxExistingX = Math.max(...components.map((c) => c.x + (c.width || 80))) + 140;
-            avgExistingY =
-              components.reduce((acc, c) => acc + c.y, 0) / components.length;
-          }
-          const placed = instantiateSubcircuitAtPoint(
-            {
-              components: importedCircuit.components,
-              connections: importedCircuit.connections,
-            },
-            { x: maxExistingX + 120, y: avgExistingY },
-            components,
-            connections,
-            gridSize,
-            snapToGrid
-          );
-          history.commit({
-            components: placed.components,
-            connections: placed.connections,
-          });
-          setSelectedCompIds(placed.addedCompIds);
-          setSelectedCompId(placed.addedCompIds[0] ?? null);
-          setSelectedConnIds(placed.addedConnIds);
-          setSelectedConnId(null);
-          setViewMode('2d');
-          soundFX.place();
-          setStatusMsg(
-            `Inserted ${placed.addedCompIds.length} parts & ${placed.addedConnIds.length} wires from ${sourceLabel} into active circuit`
-          );
-        }}
-        onSaveAsLibraryPresets={(presets, sourceTitle) => {
-          if (presets.length === 0) return;
-          setPartSnapshots((prev) => {
-            let nextList = prev;
-            for (const preset of presets) {
-              nextList = upsertPartSnapshot(nextList, preset);
-            }
-            return nextList;
-          });
-          soundFX.place();
-          setStatusMsg(
-            `Saved "${sourceTitle}" (${presets.length} reusable component preset${presets.length === 1 ? '' : 's'}) to Symbol Library → Saved Part Presets`
-          );
-        }}
-        onStatus={setStatusMsg}
-      />
+      {ecadBridgeOpen && (
+        <Suspense fallback={<WorkbenchLoadingFallback label="ECAD tools" />}>
+          <EcadInteropModal
+            open={ecadBridgeOpen}
+            initialTab={ecadBridgeTab}
+            circuitName={circuitName}
+            components={components}
+            connections={connections}
+            existingSnapshotIds={partSnapshots.map((s) => s.id)}
+            onClose={() => setEcadBridgeOpen(false)}
+            onOpenKiCadPcb={(_raw, fileName, layout) => {
+              setExternalKiCadPcb((prev) => ({
+                name: fileName.replace(/\.[^.]+$/, ''),
+                layout,
+                seq: (prev?.seq ?? 0) + 1,
+              }));
+              handleSwitchViewMode('pcb');
+              setStatusMsg(
+                `Opened KiCad PCB "${fileName}" (${layout.footprints.length} footprints, ${layout.traces.length} tracks)`
+              );
+            }}
+            onImportCircuit={(importedCircuit, sourceLabel) => {
+              sim.resetSim(true);
+              const rebuilt = rebuildConnections(
+                importedCircuit.components,
+                importedCircuit.connections,
+                gridSize
+              );
+              history.commit({
+                components: importedCircuit.components,
+                connections: rebuilt,
+              });
+              setCircuitName(importedCircuit.name || 'Imported ECAD Schematic');
+              setSimMode('electrical');
+              setActiveDomain('electrical');
+              setSelectedCompId(importedCircuit.components[0]?.id ?? null);
+              setSelectedCompIds(
+                importedCircuit.components[0]?.id ? [importedCircuit.components[0].id] : []
+              );
+              setSelectedConnId(null);
+              setViewMode('2d');
+              soundFX.toggle();
+              setStatusMsg(
+                `Imported ${importedCircuit.components.length} parts & ${rebuilt.length} wires from ${sourceLabel}`
+              );
+            }}
+            onAppendCircuit={(importedCircuit, sourceLabel) => {
+              sim.resetSim(true);
+              let maxExistingX = 120;
+              let avgExistingY = 260;
+              if (components.length > 0) {
+                maxExistingX = Math.max(...components.map((c) => c.x + (c.width || 80))) + 140;
+                avgExistingY =
+                  components.reduce((acc, c) => acc + c.y, 0) / components.length;
+              }
+              const placed = instantiateSubcircuitAtPoint(
+                {
+                  components: importedCircuit.components,
+                  connections: importedCircuit.connections,
+                },
+                { x: maxExistingX + 120, y: avgExistingY },
+                components,
+                connections,
+                gridSize,
+                snapToGrid
+              );
+              history.commit({
+                components: placed.components,
+                connections: placed.connections,
+              });
+              setSelectedCompIds(placed.addedCompIds);
+              setSelectedCompId(placed.addedCompIds[0] ?? null);
+              setSelectedConnIds(placed.addedConnIds);
+              setSelectedConnId(null);
+              setViewMode('2d');
+              soundFX.place();
+              setStatusMsg(
+                `Inserted ${placed.addedCompIds.length} parts & ${placed.addedConnIds.length} wires from ${sourceLabel} into active circuit`
+              );
+            }}
+            onSaveAsLibraryPresets={(presets, sourceTitle) => {
+              if (presets.length === 0) return;
+              setPartSnapshots((prev) => {
+                let nextList = prev;
+                for (const preset of presets) {
+                  nextList = upsertPartSnapshot(nextList, preset);
+                }
+                return nextList;
+              });
+              soundFX.place();
+              setStatusMsg(
+                `Saved "${sourceTitle}" (${presets.length} reusable component preset${presets.length === 1 ? '' : 's'}) to Symbol Library → Saved Part Presets`
+              );
+            }}
+            onStatus={setStatusMsg}
+          />
+        </Suspense>
+      )}
       {powerAnalysisMounted && (
         <Suspense fallback={powerAnalysisOpen ? <WorkbenchLoadingFallback label="Power FFT analyzer" /> : null}>
           <PowerElectronicsModal

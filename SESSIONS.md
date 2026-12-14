@@ -177,8 +177,28 @@
 - **Documentation**: Updated the MCP circuit-composer guide with page traversal instructions.
 - **Validation**: TypeScript, full Vitest (89 files / 678 tests), production build, pinned ngspice 45.2 (4 fixtures), and full Chromium E2E (41 tests) passed locally. Re-ran the live Codex MCP workflow to build and import a 24 V / 48 Ω resistor circuit, then recorded the UI: 1600×900 H.264, 25 fps, 60.52 s.
 
-## Session 19 — Current Desktop Candidate Evidence
-- **Finding**: The desktop qualification report still pointed to the pre-pagination candidate and three-month-old artifact IDs even though PR #86 had merged and new Windows/Linux/macOS bundle artifacts were available.
-- **Fix**: Updated `docs/release/desktop-qualification.md` to the exact current `main` commit `9f9c0e6`, its three successful post-merge workflow runs, fresh artifact IDs, byte sizes and GitHub archive digests, and the current Vercel status after Business PR #15.
-- **Release gates**: Kept Windows/Linux installer signing and clean real-machine first-install persistence/lifecycle qualification marked open. CI runner install/launch/uninstall evidence remains labeled as CI evidence only.
-- **Validation**: Compared all run IDs, conclusions, artifact metadata and Vercel statuses against live GitHub records. Documentation diff passes `git diff --check`.
+## Session 19 — Domain-Scoped SPICE Controls
+- **Finding**: A manual UI inspection showed the pneumatic workspace displaying the separate SPICE analysis toolbar alongside the general simulation controls. This exposed irrelevant SPICE run/graph controls in hydraulic and pneumatic designs and could make wire selection appear coupled to SPICE.
+- **Reproduction**: On a fresh Chromium page in Pneumatic mode, clicking a wire selected it without opening the waveform window. The reported direct graph launch was not reproduced; SPICE probe mode is off by default and a probe must be explicitly armed. The unrelated SPICE toolbar was present on that same pneumatic screen.
+- **Fix**: Render the SPICE analysis toolbar only for Electronics and All Systems modes. Hydraulic and Pneumatic still use their normal simulation controls.
+- **Regression coverage**: Added a browser case that verifies toolbar absence in Pneumatic/Hydraulic and presence in Electronics/All Systems. Updated the SPICE viewport and empty-circuit SPICE browser cases to explicitly enter Electronics mode.
+- **Validation**: TypeScript, production build, 89 Vitest files / 678 tests, the focused workspace-mode browser case, and 36 Chromium cases spanning wire selection, Actuate in 2D/3D/split, SPICE, PCB editing/DRC, text editing/right-drag pan, and ESP32-CAM-to-OLED preview all passed. Vite still emits its existing >500 kB entry-chunk advisory.
+
+## Session 20 — Cross-Platform Public Desktop Release Pipeline
+- **Release goal**: Provide official, signed download assets for Windows x64, Linux x64, macOS Intel, and Apple Silicon. Video and marketing-site work are outside this release task.
+- **Pipeline changes**: Split macOS architecture builds onto native Intel/Apple Silicon runners; pass explicit Rust targets and use Tauri's target-specific bundle output paths. Add macOS Developer ID signing/notarization and verification, Windows Authenticode and Linux AppImage/manifest signatures for tagged release builds, checksums, and a GitHub release assembly job.
+- **Fail-closed release controls**: A release tag must match the app version and exact tested `main` commit. Publish requires a configured independently verified Linux GPG fingerprint and `MECHASIM_PUBLIC_RELEASE_APPROVED=clean-machine-qualified`. No automatic updater is included.
+- **Documentation**: Add v1.0.0 release notes and refresh signing/qualification docs against main `a9f0c43d`. Temporary CI bundles remain explicitly labeled unsigned test artifacts.
+- **Validation**: Pending workflow lint, local project checks, and GitHub Actions on the focused branch. Organization signing credentials and clean-machine lifecycle evidence are unavailable in this worktree; public release remains blocked until the owner supplies/configures them and the qualification record is completed.
+
+## Session 21 — Six-Cylinder MCP Promotion Media
+- **Video**: Recorded a 1920×1080, 30 fps, 52.6-second H.264 clip showing the MTE 3205 example reconstructed through actual MechaSim MCP tool calls (61 components, 94 connections), schema-validated, imported into the workbench, and run in pneumatic mode. The call-progress panel is identified as a video overlay.
+- **Screenshots and docs**: Added a frame from the validated/imported circuit to the release screenshot gallery, linked the video and screenshot from the repository README, and retained the separate live Codex AI/MCP 24 V demo.
+- **Validation**: Six-cylinder MCP export reported `validated: true`; full Vitest passed (89 files / 679 tests); TypeScript passed; video verified at 1920×1080 / 30 fps / 52.6 seconds. Desktop runtime run 49236345454 and main CI run 49236345581 passed; GitHub reported Windows, Linux, macOS ARM, and macOS Intel package jobs successful.
+- **Release status**: The repository has no configured Windows/macOS/Linux signing identities or Linux signing fingerprint variable. Public publishing is still correctly gated, and clean-machine data-persistence/lifecycle evidence remains pending.
+
+## Session 22 — Post-Merge Desktop Release Evidence
+- **Candidate**: `main` commit `83a664a1389210341825f0b9afc460710ffe9b5e`, after release-pipeline PR #90 and MCP/demo PR #91 were merged.
+- **Verification**: Main CI run `49251146845`, cross-platform run `49251146838`, and desktop runtime run `49251147047` all passed. The desktop run produced Windows x64, Linux x64, macOS Apple Silicon, and Intel bundles. Linux `.deb` install/launch/purge, AppImage launch, and Windows MSI/NSIS install/launch/uninstall passed on GitHub-hosted runners.
+- **Artifacts**: Recorded exact temporary artifact IDs, sizes, SHA-256 digests, and expiry in `docs/release/desktop-qualification.md`. They expire 2027-03-14 and are unsigned CI test artifacts, not official downloads.
+- **Release blockers**: No repository-level Windows/macOS/Linux signing secrets or verified Linux signing variable are configured. macOS packages were built and checked but not clean-machine installed/launched. Project/settings persistence and manual upgrade behavior remain unqualified. No official MechaSim v1.0.0 release exists; the older `FluidSim_v1.0.0` release is unrelated legacy conversion material.

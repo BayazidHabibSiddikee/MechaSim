@@ -30,6 +30,15 @@ materials. They are captured from the current Chromium workbench by
 
 ![An MCP-created and simulated 24 V lamp circuit showing 0.50 A](./mcp-built-circuit.png)
 
+## Six-cylinder packaging example
+
+![The MTE 3205 six-cylinder packaging circuit with its live MCP build progress overlay](./mcp-six-cylinder-build.png)
+
+The [six-cylinder MCP demo](../../ai-assisted-six-cylinder-packaging-demo.mp4)
+reconstructs and validates the saved MTE 3205 example, imports the result, and
+starts the pneumatic/PLC simulation. The tool-call panel is a video overlay,
+not part of the MechaSim interface.
+
 The 70-second AI-assisted H.264 promotional demo is [docs/ai-assisted-circuit-demo.mp4](../../ai-assisted-circuit-demo.mp4).
 It time-lapses a live Codex session invoking the local MCP server, importing the
 validated `.ct` export, and running the circuit. The floating call panel is a

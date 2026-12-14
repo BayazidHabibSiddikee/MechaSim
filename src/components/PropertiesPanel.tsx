@@ -53,7 +53,6 @@ import {
   buildPartSnapshotSpecSummary,
   normalizeSnapshotThumbnailSvg,
 } from '../utils/partSnapshots';
-import { generateComponentThumbnailSvg } from '../utils/partSnapshotThumbnail';
 import { SymbolGraphic } from '../symbols/renderer';
 import {
   CadKinematicLink,

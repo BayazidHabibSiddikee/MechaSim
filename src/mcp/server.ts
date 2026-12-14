@@ -5,6 +5,7 @@ import { SYMBOL_LIST } from '../symbols/catalog';
 import { CircuitDraft } from './circuitDraft';
 import { validateCircuitData } from '../core/validation/circuitSchema';
 import { FluidSimEngine } from '../engine/simulation';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
 import {
   runCircuitErc,
   auditCircuitModelCoverage,
@@ -57,6 +58,17 @@ export function validateCircuitHandler(args: { circuitJson: unknown }) {
   return validateCircuitData(args.circuitJson);
 }
 
+export function listCircuitExamplesHandler() {
+  return CIRCUIT_PRESETS.map(({ id, title, subtitle, mode, data }) => ({
+    id,
+    title,
+    description: subtitle,
+    mode,
+    componentCount: data.components.length,
+    connectionCount: data.connections.length,
+  }));
+}
+
 export function runSimulationHandler(args: {
   components: CircuitComponent[];
   connections: CircuitConnection[];
@@ -86,6 +98,32 @@ export function createMechaSimMcpServer(): McpServer {
     version: '1.0.0',
   });
   const draft = new CircuitDraft();
+
+  server.registerTool('list_circuit_examples', {
+    description: 'List built-in MechaSim circuit examples that can be loaded into the current MCP draft.',
+    inputSchema: {},
+  }, async () => ({
+    content: [{ type: 'text', text: JSON.stringify(listCircuitExamplesHandler()) }],
+  }));
+
+  server.registerTool('load_circuit_example', {
+    description: 'Replace the current MCP draft with a validated built-in MechaSim circuit example. Call list_circuit_examples first to select an exact example ID. Preserves component positions, dimensions, properties, and wire routes.',
+    inputSchema: { id: z.string().trim().min(1).max(128) },
+  }, async ({ id }) => {
+    const example = CIRCUIT_PRESETS.find((candidate) => candidate.id === id);
+    if (!example) throw new Error(`Unknown MechaSim circuit example: ${id}`);
+    const circuit = draft.load(example.data);
+    return {
+      content: [{ type: 'text', text: JSON.stringify({
+        id: example.id,
+        title: example.title,
+        mode: circuit.mode,
+        componentCount: circuit.components.length,
+        connectionCount: circuit.connections.length,
+        loaded: true,
+      }) }],
+    };
+  });
 
   server.registerTool('start_circuit', {
     description: 'Start a new MechaSim circuit draft for AI-assisted editing.',

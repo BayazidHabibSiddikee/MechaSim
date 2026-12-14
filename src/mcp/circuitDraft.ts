@@ -13,6 +13,11 @@ export class CircuitDraft {
     return this.snapshot();
   }
 
+  load(circuit: CircuitData): CircuitData {
+    this.commit(structuredClone(circuit));
+    return this.snapshot();
+  }
+
   addComponent(args: {
     type: string;
     id?: string;
