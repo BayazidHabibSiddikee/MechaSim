@@ -16,15 +16,17 @@ Updated 2026-12-14. The application-code baseline is `018fca021cd5ce2a642fe443c5
 | macOS CI artifact | `mechasim-macOS-bundle`, 19,798,816 bytes; SHA-256 archive digest `f1d02f65dcf2192b99e122b3d9ed3122b26e07621f8c6fef1604d1a8577fe0b1`; [download](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16710607181/zip). |
 | Artifact expiry | 2027-03-14. These are temporary workflow artifacts; publish final release files from a tagged release, not from these archives. Each platform archive contains `SHA256SUMS.txt` for its installer files. |
 | Signing | **Not qualified.** The repository workflow has no signing configuration, and the current Windows installers and Linux packages are unsigned. Organization certificates and secure CI configuration are still required if signed distribution is the release requirement. See [signing runbook](./signing-runbook.md). |
-| Clean-machine lifecycle | **Partially qualified in CI only.** Single-run install/launch/uninstall smoke checks passed on GitHub runners. Manual upgrade over an earlier public version, project/settings preservation, and qualification on clean real-machine images remain untested. |
+| Clean-machine lifecycle | **Partially qualified in CI only.** Windows MSI/NSIS and Linux `.deb` install/launch checks passed on GitHub runners; Windows uninstall and `.deb` uninstall also passed. AppImage launch passed. No earlier MechaSim desktop release exists, so upgrade-over-previous-MechaSim-release testing is **not applicable to v1**. Project/settings persistence and qualification on clean real-machine images remain untested. |
 
 ## Release decision
 
 The merged application is suitable for a competition walkthrough and its
-current CI packages are useful for internal evaluation. Do not describe these
-unsigned CI artifacts as a signed public desktop release. The v1 scope defers
-automatic updates; upgrade qualification means manually installing a newer
-release over an older installation.
+current CI packages are useful for internal evaluation and recording a
+competition walkthrough. Do not describe these unsigned CI artifacts as a
+signed public desktop release. The v1 scope defers automatic updates. Since
+there is no earlier MechaSim desktop release, upgrade-over-previous-MechaSim
+qualification is not a v1 gate; first-install project/settings persistence,
+clean real-machine lifecycle checks, and any required signing remain open.
 
 ## Clean-machine qualification record
 
@@ -32,14 +34,17 @@ Complete this section against the final signed artifacts on fresh OS snapshots.
 Retain screenshots, logs, exact installer hashes, OS build, architecture,
 snapshot ID, tester, and test date.
 
-| Platform / format | CI install and first launch | Manual upgrade and data preservation | CI uninstall | Signature verification |
+| Platform / format | CI lifecycle evidence | First-install project/settings persistence on clean machine | Upgrade over prior MechaSim release | Signature verification |
 | --- | --- | --- | --- | --- |
-| Windows MSI | Pending | Pending | Pending | Pending |
-| Windows NSIS | Pending | Pending | Pending | Pending |
-| Linux `.deb` | Pending | Pending | Pending | Pending |
-| Linux AppImage | Pending | Pending | Pending | Pending |
+| Windows MSI | Install/launch/uninstall passed on GitHub runner | Pending | N/A for v1 | Pending |
+| Windows NSIS | Install/launch/uninstall passed on GitHub runner | Pending | N/A for v1 | Pending |
+| Linux `.deb` | Install/launch/uninstall passed on GitHub runner | Pending | N/A for v1 | Pending |
+| Linux AppImage | Launch passed on GitHub runner; install/uninstall not applicable to this format | Pending | N/A for v1 | Pending |
 
-The CI runner checks do not fill these rows. For each format, install without a
-repository checkout, launch the bundled workbench offline for local-only use,
-save a project and setting, upgrade manually, verify they survive, then uninstall
-and compare remaining user data with the documented retention policy.
+The CI runner checks do not establish clean-machine persistence or signing. For
+each installable format, install without a repository checkout on a clean real
+machine, launch the bundled workbench offline for local-only use, save a project
+and setting, restart and verify they survive, then uninstall and compare
+remaining user data with the documented retention policy. No prior MechaSim
+desktop version is available for an upgrade test; revisit that gate after the
+first release if a v1.0.x-to-v1.1 upgrade is planned.
