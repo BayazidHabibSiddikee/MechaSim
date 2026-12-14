@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  createFluidsimMcpServer,
+  createMechaSimMcpServer,
   listComponentsHandler,
   validateCircuitHandler,
   runSimulationHandler,
@@ -13,7 +13,7 @@ import process from 'node:process';
 
 describe('MechaSim MCP Server', () => {
   it('creates an McpServer instance', () => {
-    const server = createFluidsimMcpServer();
+    const server = createMechaSimMcpServer();
     expect(server).toBeDefined();
   });
 
@@ -22,6 +22,38 @@ describe('MechaSim MCP Server', () => {
     expect(res.total).toBeGreaterThan(0);
     expect(res.components[0]).toHaveProperty('type');
     expect(res.components[0]).toHaveProperty('ports');
+  });
+
+  it('paginates the full catalog and reports the uncapped total', () => {
+    const first = listComponentsHandler({ limit: 100 });
+    expect(first.total).toBeGreaterThan(100);
+    expect(first.components).toHaveLength(100);
+    expect(first.offset).toBe(0);
+    expect(first.hasMore).toBe(true);
+    expect(first.nextOffset).toBe(100);
+
+    const seen = new Set(first.components.map((component) => component.type));
+    let page = first;
+    let fetched = first.components.length;
+    while (page.nextOffset !== null) {
+      page = listComponentsHandler({ limit: 100, offset: page.nextOffset });
+      expect(page.offset).toBe(fetched);
+      for (const component of page.components) {
+        expect(seen.has(component.type)).toBe(false);
+        seen.add(component.type);
+      }
+      fetched += page.components.length;
+    }
+    expect(page.hasMore).toBe(false);
+    expect(page.components.length).toBeLessThanOrEqual(100);
+    expect(fetched).toBe(first.total);
+    expect(seen.size).toBe(first.total);
+  });
+
+  it('normalizes direct handler pagination arguments safely', () => {
+    expect(listComponentsHandler({ limit: 1000, offset: -4 }).limit).toBe(100);
+    expect(listComponentsHandler({ limit: 1000, offset: -4 }).offset).toBe(0);
+    expect(listComponentsHandler({ limit: 0 }).limit).toBe(1);
   });
 
   it('validates circuit data', () => {
@@ -90,6 +122,16 @@ describe('MCP stdio circuit tools', () => {
       await client.connect(transport);
       const tools = await client.listTools();
       expect(tools.tools.map(tool => tool.name)).toContain('export_circuit');
+      const pageOutput = await client.callTool({ name: 'list_components', arguments: { limit: 2, offset: 1 } });
+      const pageContent = pageOutput.content as Array<{ type: string; text?: string }>;
+      const pageText = pageContent.find(item => item.type === 'text')?.text;
+      expect(pageText).toBeTruthy();
+      if (!pageText) return;
+      const page = JSON.parse(pageText) as { total: number; limit: number; offset: number; components: unknown[] };
+      expect(page.total).toBeGreaterThan(2);
+      expect(page.limit).toBe(2);
+      expect(page.offset).toBe(1);
+      expect(page.components).toHaveLength(2);
       await client.callTool({ name: 'start_circuit', arguments: { name: 'Protocol Demo', mode: 'electrical' } });
       await client.callTool({ name: 'add_component', arguments: { type: 'dc_supply', id: 'source', x: 40, y: 80 } });
       const output = await client.callTool({ name: 'export_circuit', arguments: {} });
