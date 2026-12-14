@@ -7,10 +7,17 @@ import {
   ConnectionTube3D,
   buildConnectionTube3D,
   computeCylinderGeometryParams,
+  schematicToWorldXZ,
   resolveWorldPortAnchor,
   updateRigOledCameraFrame,
 } from '../components/digitalTwin/componentBuilders';
+import {
+  buildHoseControlPoints3D,
+  computeWorldPortEndpoint,
+  getComponentPortMap3D,
+} from '../components/digitalTwin/portMapping';
 import { detectDigitalTwinCollisions } from '../components/digitalTwin/collisionDetection';
+import { findPortOnComponent } from '../symbols/catalog';
 import {
   ISO_VG_46_HYDRAULIC_OIL,
   computeManifoldCapacitanceLPerBar,
@@ -37,6 +44,7 @@ import {
 import { TelemetryGraph } from '../components/TelemetryGraph';
 import { soundFX } from '../utils/sound';
 import { CircuitComponent, CircuitConnection, ComponentSimState } from '../types/circuit';
+import { CIRCUIT_PRESETS } from '../presets/circuits';
 
 function makeComp(
   id: string,
@@ -138,6 +146,68 @@ function makeMockRig(
 }
 
 describe('Audit Fixes — Parametric 3D Geometry, Port Anchors & Spatial Collision Detection', () => {
+  it('routes the default pneumatic circuit without false minimum-bend-radius warnings', () => {
+    const preset = CIRCUIT_PRESETS.find((item) => item.id === 'pneu_direct_double_acting');
+    expect(preset).toBeDefined();
+    if (!preset) return;
+
+    const { components, connections } = preset.data;
+    const minX = Math.min(...components.map((comp) => comp.x));
+    const maxX = Math.max(...components.map((comp) => comp.x + comp.width));
+    const minY = Math.min(...components.map((comp) => comp.y));
+    const maxY = Math.max(...components.map((comp) => comp.y + comp.height));
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const componentById = new Map(components.map((comp) => [comp.id, comp]));
+    const anchors = new Map<string, ReturnType<typeof computeWorldPortEndpoint>>();
+
+    for (const comp of components) {
+      const rotation = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(0, -THREE.MathUtils.degToRad(comp.rotation ?? 0), 0)
+      );
+      const worldMatrix = new THREE.Matrix4().compose(
+        schematicToWorldXZ(comp, centerX, centerY),
+        rotation,
+        new THREE.Vector3(1, 1, 1)
+      );
+      const portMap = getComponentPortMap3D(comp);
+      for (const port of portMap.portList) {
+        anchors.set(
+          `${comp.id}:${port.label}`,
+          computeWorldPortEndpoint(port.tipPos, port.outwardDir, worldMatrix)
+        );
+      }
+    }
+
+    const tubes: ConnectionTube3D[] = connections.map((connection) => {
+      const from = componentById.get(connection.from_component)!;
+      const to = componentById.get(connection.to_component)!;
+      const fromLabel = findPortOnComponent(from, connection.from_port)?.label ?? connection.from_port;
+      const toLabel = findPortOnComponent(to, connection.to_port)?.label ?? connection.to_port;
+      const start = anchors.get(`${from.id}:${fromLabel}`)!;
+      const end = anchors.get(`${to.id}:${toLabel}`)!;
+      const controlPoints = buildHoseControlPoints3D(start.pos, start.dir, end.pos, end.dir);
+      const curve = new THREE.CatmullRomCurve3(controlPoints);
+      const material = new THREE.MeshStandardMaterial();
+      return {
+        connId: connection.id,
+        fromCompId: from.id,
+        toCompId: to.id,
+        fromPortLabel: fromLabel,
+        toPortLabel: toLabel,
+        domain: 'fluid',
+        radius: 0.04,
+        curve,
+        mesh: new THREE.Mesh(new THREE.TubeGeometry(curve, 28, 0.04, 8, false), material),
+        material,
+      };
+    });
+
+    const report = detectDigitalTwinCollisions([], tubes, new Map());
+    expect(report.issues.filter((issue) => issue.kind === 'hose-bend')).toEqual([]);
+    expect(report.invalidConnIds.size).toBe(0);
+  });
+
   it('scales 3D cylinder barrel, rod, caps, and travel parametrically from bore, rod_diameter, and stroke', () => {
     const cyl50 = computeCylinderGeometryParams(
       makeComp('c50', 'cylinder_double', { bore: 50, rod_diameter: 20, stroke: 200 })
