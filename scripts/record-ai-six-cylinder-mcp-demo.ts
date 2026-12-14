@@ -158,20 +158,17 @@ async function main() {
       document.querySelectorAll('[data-testid^="canvas-component-"]').length === 61 &&
       document.querySelectorAll('[data-testid^="wire-path-"]').length === 94,
     { timeout: 30_000 });
-    const circuitTabs = page.getByRole('tablist', { name: 'Open circuits' }).getByRole('tab');
-    const targetTab = exported.fileName.replace(/\.ct$/i, '').toLowerCase();
-    for (let index = await circuitTabs.count() - 1; index >= 0; index--) {
-      const tab = circuitTabs.nth(index);
-      if (!(await tab.innerText()).toLowerCase().includes(targetTab)) {
-        await tab.getByRole('button', { name: 'Close circuit tab' }).click();
-      }
-    }
+    const startCycle = page.getByTestId('canvas-component-mte_start');
+    if (!(await startCycle.isVisible())) throw new Error('Imported example components are not visible on the active canvas');
     await page.getByTestId('canvas-fit-view-btn').click();
     await updateOverlay('Codex AI circuit imported', 'MTE 3205 · pneumatic · PLC 16I/16O', '61 components · 94 connections · schema valid', 61, 94);
     await page.waitForTimeout(2200);
     const video = page.video();
-    await page.getByTestId('canvas-component-mte_start').click();
+    await startCycle.click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
+    if (!(await page.getByRole('button', { name: 'Pause', exact: true }).isVisible())) {
+      throw new Error('The circuit did not enter the running state after pressing Run');
+    }
     await updateOverlay('Codex selected and ran the packaging line', 'Six pneumatic cylinders · sequential PLC cycle started', 'Codex → MCP → validated .ct → MechaSim', 61, 94);
     await page.waitForTimeout(12_000);
     await page.waitForTimeout(1800);
