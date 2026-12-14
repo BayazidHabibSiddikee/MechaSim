@@ -49,7 +49,11 @@ For strict localhost-only binding on a local machine:
 VITE_HOST=127.0.0.1 VITE_ALLOWED_HOSTS=localhost,127.0.0.1 npm run dev
 ```
 
-Windows, Linux, and macOS desktop bundles are currently release-candidate builds. They are unsigned and still require clean-machine installation and manual-upgrade qualification before public distribution. See [desktop release qualification](docs/release/desktop-qualification.md).
+Windows, Linux, and macOS desktop bundles are available as an unsigned beta for competition demos and early evaluation. They may trigger platform security warnings and are not qualified for safety-critical or production use. See [desktop release qualification](docs/release/desktop-qualification.md).
+
+## Desktop beta download
+
+[MechaSim v1.0.0-beta.1 downloads](https://github.com/BayazidHabibSiddikee/MechaSim/releases/tag/v1.0.0-beta.1) include Windows MSI/NSIS installers, Linux AppImage/deb/rpm/tar packages, and Apple Silicon/Intel macOS DMGs. Verify the published `SHA256SUMS.txt` before installing. The beta is unsigned; final signed release qualification is still pending.
 
 ## Documentation
 - `MISSION.md` — Technical repository audit, architectural principles, and long-term Digital Twin vision
