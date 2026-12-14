@@ -4,11 +4,11 @@ MechaSim is a cross-platform engineering workspace for hydraulic, pneumatic, ele
 
 ## MechaSim in action
 
-| Codex AI builds through MCP | MCP rebuilds the six-cylinder packaging example |
+| Codex AI builds through MCP | Codex AI loads the six-cylinder example through MCP |
 | --- | --- |
-| [![Watch Codex AI build and validate a MechaSim circuit through MCP](docs/release/screenshots/mcp-built-circuit.png)](docs/ai-assisted-circuit-demo.mp4) | [![Watch MCP reconstruct and validate the MTE 3205 six-cylinder packaging circuit](docs/release/screenshots/mcp-six-cylinder-build.png)](docs/ai-assisted-six-cylinder-packaging-demo.mp4) |
+| [![Watch Codex AI build and validate a MechaSim circuit through MCP](docs/release/screenshots/mcp-built-circuit.png)](docs/ai-assisted-circuit-demo.mp4) | [![Watch Codex AI select, validate, and run the MTE 3205 six-cylinder packaging circuit through MCP](docs/release/screenshots/ai-six-cylinder-mcp-build.png)](docs/ai-assisted-six-cylinder-codex-demo.mp4) |
 
-The first time-lapsed clip records a live Codex AI session using MechaSim's local MCP server to build and validate a 24 V circuit, then imports and runs it in the workbench. It is a Codex session, not a ChatGPT UI. The second clip records real MCP calls reconstructing the MTE 3205 example (61 components, 94 connections), validating and importing it, then starting the pneumatic/PLC simulation. Its floating call counter is a video overlay, not part of the application. [Watch electrical current animate through a closed circuit](docs/demo-current-flow.mp4). The earlier prepared MCP workflow remains at [docs/demo.mp4](docs/demo.mp4).
+These time-lapsed clips record live Codex AI sessions using MechaSim's local MCP server. In the six-cylinder example, Codex selects the built-in MTE 3205 design, validates and exports its 61 components and 94 connections, then imports and runs it in the workbench. The call counter is a video overlay, not part of the app. Both sessions use Codex CLI rather than a ChatGPT UI. [Watch electrical current animate through a closed circuit](docs/demo-current-flow.mp4). The reproducible scripted MCP reconstruction is also available at [docs/ai-assisted-six-cylinder-packaging-demo.mp4](docs/ai-assisted-six-cylinder-packaging-demo.mp4); the earlier prepared MCP workflow remains at [docs/demo.mp4](docs/demo.mp4).
 
 ## Workbench screenshots
 
