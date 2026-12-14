@@ -3242,28 +3242,30 @@ Ohm's Law:
             </Suspense>
           ) : (
             <div className="flex-1 flex flex-col min-h-0 min-w-0 overflow-hidden">
-              <SpiceAnalysisToolbar
-                config={spiceConfig}
-                onChangeConfig={setSpiceConfig}
-                isRunning={spiceRunning}
-                progressPercent={spiceProgress}
-                probedTraceCount={probedTraceIds.length}
-                lastRun={spiceLastRun}
-                currentCircuitHash={currentSpiceCircuitHash}
-                availableSourceRefs={liveSpiceBuild.availableSourceRefs}
-                onRunSpice={() => void handleRunSpiceAnalysis(true)}
-                onCancelSpice={handleCancelSpiceAnalysis}
-                onOpenWaveformWindow={() => setWaveformWindowOpen(true)}
-                onOpenMonteCarlo={() => {
-                  setSpicePcbTab('montecarlo');
-                  handleSwitchViewMode('spice_pcb');
-                }}
-                onOpenValidationLab={() => {
-                  setSpicePcbTab('validation');
-                  handleSwitchViewMode('spice_pcb');
-                }}
-                onOpenPcbWorkspace={() => handleSwitchViewMode('pcb')}
-              />
+              {(simMode === 'electrical' || simMode === 'master') && (
+                <SpiceAnalysisToolbar
+                  config={spiceConfig}
+                  onChangeConfig={setSpiceConfig}
+                  isRunning={spiceRunning}
+                  progressPercent={spiceProgress}
+                  probedTraceCount={probedTraceIds.length}
+                  lastRun={spiceLastRun}
+                  currentCircuitHash={currentSpiceCircuitHash}
+                  availableSourceRefs={liveSpiceBuild.availableSourceRefs}
+                  onRunSpice={() => void handleRunSpiceAnalysis(true)}
+                  onCancelSpice={handleCancelSpiceAnalysis}
+                  onOpenWaveformWindow={() => setWaveformWindowOpen(true)}
+                  onOpenMonteCarlo={() => {
+                    setSpicePcbTab('montecarlo');
+                    handleSwitchViewMode('spice_pcb');
+                  }}
+                  onOpenValidationLab={() => {
+                    setSpicePcbTab('validation');
+                    handleSwitchViewMode('spice_pcb');
+                  }}
+                  onOpenPcbWorkspace={() => handleSwitchViewMode('pcb')}
+                />
+              )}
               <div className="flex-1 flex min-h-0 min-w-0 overflow-hidden">
               {(viewMode === '2d' || viewMode === 'split') && (
                 <div

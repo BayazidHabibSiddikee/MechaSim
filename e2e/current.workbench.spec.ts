@@ -50,6 +50,7 @@ test('Run starts the ESP32-CAM preview and updates the connected simulated OLED 
 
 test('minimum desktop width keeps the design, main controls, and SPICE action in view', async ({ page }) => {
   await page.goto('/');
+  await page.getByRole('combobox', { name: 'Simulation mode' }).selectOption('electrical');
   await page.setViewportSize({ width: 1024, height: 680 });
   const canvas = page.getByTestId('circuit-canvas');
   await expect(canvas).toBeVisible();
@@ -276,7 +277,7 @@ test('selecting an existing wire does not open SPICE analysis by default', async
   await page.goto('/');
   const wire = page.locator('[data-testid^="wire-hit-"]').first();
   await expect(wire).toBeVisible();
-  await expect(page.getByTestId('toolbar-run-spice-btn')).toBeVisible();
+  await expect(page.getByTestId('spice-analysis-toolbar')).toHaveCount(0);
   const midpoint = await wire.evaluate((element) => {
     const path = element as SVGPathElement;
     const matrix = path.getScreenCTM();
@@ -287,5 +288,5 @@ test('selecting an existing wire does not open SPICE analysis by default', async
   await page.mouse.click(midpoint.x, midpoint.y);
 
   await expect(page.getByTestId('waveform-probe-window')).toHaveCount(0);
-  await expect(page.getByTestId('toolbar-run-spice-btn')).toBeVisible();
+  await expect(page.getByTestId('spice-analysis-toolbar')).toHaveCount(0);
 });
