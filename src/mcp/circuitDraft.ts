@@ -3,6 +3,9 @@ import { validateCircuitData } from '../core/validation/circuitSchema';
 import { SYMBOL_MAP } from '../symbols/catalog';
 import type { CircuitComponent, CircuitConnection, CircuitData, SimMode } from '../types/circuit';
 
+export const MCP_MAX_COMPONENTS = 500;
+export const MCP_MAX_CONNECTIONS = 1000;
+
 export class CircuitDraft {
   private circuit: CircuitData = { name: 'Untitled Circuit', mode: 'electrical', components: [], connections: [] };
 
@@ -78,6 +81,12 @@ export class CircuitDraft {
   }
 
   private commit(candidate: CircuitData): void {
+    if (candidate.components.length > MCP_MAX_COMPONENTS) {
+      throw new Error(`Circuit exceeds the MCP component limit of ${MCP_MAX_COMPONENTS}`);
+    }
+    if (candidate.connections.length > MCP_MAX_CONNECTIONS) {
+      throw new Error(`Circuit exceeds the MCP connection limit of ${MCP_MAX_CONNECTIONS}`);
+    }
     const validated = validateCircuitData(candidate);
     if (!validated.valid || !validated.data) throw new Error(validated.errors.join('; '));
     this.circuit = validated.data;

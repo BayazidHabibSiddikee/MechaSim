@@ -4,6 +4,7 @@ import {
   listComponentsHandler,
   listCircuitExamplesHandler,
   validateCircuitHandler,
+  runErcAndCoverageHandler,
   runSimulationHandler,
 } from '../mcp/server';
 import { CircuitDraft } from '../mcp/circuitDraft';
@@ -74,14 +75,104 @@ describe('MechaSim MCP Server', () => {
     expect(res).toHaveProperty('valid');
   });
 
-  it('runs headless simulation steps', () => {
-    const res = runSimulationHandler({ components: [], connections: [], durationMs: 60, stepMs: 20 });
+  it('runs headless simulation steps and reports actual fixed-step duration', () => {
+    const circuit = CIRCUIT_PRESETS.find((preset) => preset.id === 'mte3205_carton_packaging_machine');
+    expect(circuit).toBeDefined();
+    if (!circuit) return;
+
+    const res = runSimulationHandler({
+      components: circuit.data.components,
+      connections: circuit.data.connections,
+      durationMs: 65,
+      stepMs: 20,
+    });
     expect(res.stepsExecuted).toBe(3);
+    expect(res.stepMs).toBe(20);
+    expect(res.durationMs).toBe(65);
+    expect(res.simulatedDurationMs).toBe(60);
     expect(res.finalState).toBeDefined();
+  });
+
+  it('rejects a timestep that does not match the simulation engine', () => {
+    const circuit = CIRCUIT_PRESETS.find((preset) => preset.id === 'mte3205_carton_packaging_machine');
+    expect(circuit).toBeDefined();
+    if (!circuit) return;
+
+    expect(() => runSimulationHandler({
+      components: circuit.data.components,
+      connections: circuit.data.connections,
+      stepMs: 10,
+    })).toThrow(/only 20 ms/);
+  });
+
+  it('rejects malformed and oversized circuits before simulation or ERC', () => {
+    const circuit = CIRCUIT_PRESETS.find((preset) => preset.id === 'mte3205_carton_packaging_machine');
+    expect(circuit).toBeDefined();
+    if (!circuit) return;
+
+    expect(() => runSimulationHandler({
+      components: [{ id: 'invalid' }],
+      connections: [],
+    })).toThrow(/Circuit validation failed/);
+    expect(() => runErcAndCoverageHandler({
+      components: [{ id: 'invalid' }],
+      connections: [],
+    })).toThrow(/Circuit validation failed/);
+
+    const tooManyComponents = Array.from({ length: 501 }, (_, index) => ({
+      ...circuit.data.components[0],
+      id: `component_${index}`,
+    }));
+    expect(() => runSimulationHandler({ components: tooManyComponents, connections: [] }))
+      .toThrow(/component limit of 500/);
+
+    const tooManyConnections = Array.from({ length: 1001 }, (_, index) => ({
+      ...circuit.data.connections[0],
+      id: `connection_${index}`,
+    }));
+    expect(() => runErcAndCoverageHandler({
+      components: circuit.data.components,
+      connections: tooManyConnections,
+    })).toThrow(/connection limit of 1000/);
+  });
+
+  it('reports oversized circuit payloads as validation errors', () => {
+    const res = validateCircuitHandler({
+      circuitJson: {
+        components: Array.from({ length: 501 }, (_, index) => ({ id: `component_${index}` })),
+        connections: [],
+      },
+    });
+    expect(res.valid).toBe(false);
+    expect(res.errors).toContain('Circuit exceeds the MCP component limit of 500');
   });
 });
 
 describe('MCP circuit draft', () => {
+  it('rejects drafts that exceed bounded component or connection counts', () => {
+    const preset = CIRCUIT_PRESETS.find((candidate) => candidate.id === 'mte3205_carton_packaging_machine');
+    expect(preset).toBeDefined();
+    if (!preset) return;
+
+    const draft = new CircuitDraft();
+    draft.load(preset.data);
+    const tooManyComponents = Array.from({ length: 501 }, (_, index) => ({
+      ...preset.data.components[0],
+      id: `component_${index}`,
+    }));
+    expect(() => draft.load({ ...preset.data, components: tooManyComponents, connections: [] }))
+      .toThrow(/component limit of 500/);
+
+    const tooManyConnections = Array.from({ length: 1001 }, (_, index) => ({
+      ...preset.data.connections[0],
+      id: `connection_${index}`,
+    }));
+    expect(() => draft.load({ ...preset.data, connections: tooManyConnections }))
+      .toThrow(/connection limit of 1000/);
+    expect(draft.snapshot().components).toHaveLength(61);
+    expect(draft.snapshot().connections).toHaveLength(94);
+  });
+
   it('builds a validated circuit that opens through the MechaSim .ct parser', () => {
     const draft = new CircuitDraft();
     draft.start('AI Lamp Demo', 'electrical');
