@@ -162,3 +162,10 @@
 - **Fix**: Label imported-board percentages as “PCB nets connected,” mark the top status as “GEOMETRIC DRC PASS,” and export the same measure in the validation report as “PCB Copper Connectivity.” Generated boards retain “routed” wording and identify the denominator as schematic nets.
 - **Regression coverage**: Chromium loads the imported ESP32 board without a netlist, verifies the geometric-only warning and board-net label, then downloads and inspects the report text.
 - **Remaining limits**: The imported-board metric confirms board-copper connectivity only. A linked netlist cross-check and independent KiCad DRC are still required for broader validation; internal checks do not establish fabrication readiness.
+
+## Session 17 — Windows/Linux Release Signing Gate
+- **Finding**: The Tauri workflow built Windows/Linux desktop packages but had no signing stage. GitHub has no configured signing secrets, so current CI artifacts cannot be presented as authenticated public installers.
+- **Fix**: On the trusted `release/v1-candidate` branch, the workflow now imports a Windows PFX, signs through Tauri with SHA-256 timestamping, and verifies the MSI/NSIS Authenticode signer. Linux candidate builds import a configured GPG key, require AppImage signing to succeed, and create and locally verify a detached signature for the SHA-256 manifest. PR and main builds stay unsigned and do not receive signing secrets.
+- **Documentation**: Added the exact GitHub secret names and clean-machine verification steps to the signing runbook and desktop checklist. Updated the qualification report and backlog to state that keys are still missing.
+- **Validation**: Pending GitHub Actions on this branch. No signing secret is present, so the credential-gated release path cannot be exercised here; no unsigned artifact is being represented as signed.
+- **Remaining limits**: Configure organization keys, verify the Linux manifest with the publicly trusted fingerprint and AppImage validator, complete Windows/Linux clean-machine lifecycle checks, and separately sign/notarize macOS if that platform is in v1.

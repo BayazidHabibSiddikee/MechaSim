@@ -110,7 +110,109 @@ jobs:
       - name: Validate desktop identity, version, and security policy
         run: node --input-type=module -e "import fs from 'node:fs'; const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8')); const p=JSON.parse(fs.readFileSync('package.json','utf8')); const m=JSON.parse(fs.readFileSync('metadata.json','utf8')); if(c.productName!=='MechaSim'||p.name!=='mechasim'||m.name!=='MechaSim') throw new Error('MechaSim identity mismatch'); if(c.version!==p.version) throw new Error('Tauri and npm versions differ'); if(c.identifier!=='io.github.bayazidhabibsiddikee.mechasim') throw new Error('Unexpected Tauri identifier'); if(c.app?.windows?.[0]?.title!=='MechaSim - Simulation to Creation') throw new Error('Unexpected window title'); if(!c.app?.security?.csp || c.app.security.csp==='null') throw new Error('Desktop CSP must be explicitly configured'); if(c.app.security.csp.includes('default-src *')) throw new Error('Wildcard CSP is forbidden');"
 
-      - name: Build desktop bundle
+      - name: Build signed Windows desktop bundle for release candidate
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/release/v1-candidate'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          CARGO_TERM_COLOR: always
+          RUST_BACKTRACE: "1"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!$env:WINDOWS_CERTIFICATE -or !$env:WINDOWS_CERTIFICATE_PASSWORD) {
+            throw 'Release-candidate builds require WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD secrets.'
+          }
+
+          $certificateDir = Join-Path $env:RUNNER_TEMP 'mechasim-signing'
+          New-Item -ItemType Directory -Force -Path $certificateDir | Out-Null
+          $encodedCertificate = Join-Path $certificateDir 'certificate.base64'
+          $certificatePath = Join-Path $certificateDir 'certificate.pfx'
+          try {
+            Set-Content -Path $encodedCertificate -Value $env:WINDOWS_CERTIFICATE -NoNewline
+            certutil -f -decode $encodedCertificate $certificatePath | Out-Null
+            $importedCertificates = @(Import-PfxCertificate `
+              -FilePath $certificatePath `
+              -CertStoreLocation Cert:\CurrentUser\My `
+              -Password (ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force))
+            $certificate = $importedCertificates |
+              Where-Object { $_.HasPrivateKey } |
+              Select-Object -First 1
+            if (!$certificate) {
+              throw 'The imported Windows signing certificate has no private key.'
+            }
+            $thumbprint = $certificate.Thumbprint
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $encodedCertificate, $certificatePath
+          }
+
+          $signingConfig = @{
+            bundle = @{
+              windows = @{
+                certificateThumbprint = $thumbprint
+                digestAlgorithm = 'sha256'
+                timestampUrl = 'http://timestamp.digicert.com'
+              }
+            }
+          } | ConvertTo-Json -Depth 5 -Compress
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --verbose --config $signingConfig
+
+          $installers = @(
+            Get-ChildItem 'src-tauri/target/release/bundle/msi/*.msi'
+            Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe'
+          )
+          if ($installers.Count -lt 2) { throw 'Expected both MSI and NSIS installers after the signed build.' }
+          foreach ($installer in $installers) {
+            $signature = Get-AuthenticodeSignature $installer.FullName
+            if ($signature.Status -ne 'Valid') {
+              throw "Windows installer signature is not valid: $($installer.Name) ($($signature.Status))"
+            }
+            if ($signature.SignerCertificate.Thumbprint -ne $thumbprint) {
+              throw "Windows installer signer does not match the imported organization certificate: $($installer.Name)"
+            }
+            Write-Output "Verified Authenticode signature: $($installer.Name) ($thumbprint)"
+          }
+
+      - name: Build signed Linux desktop bundle for release candidate
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/release/v1-candidate'
+        shell: bash
+        env:
+          APPIMAGE_GPG_PRIVATE_KEY: ${{ secrets.APPIMAGE_GPG_PRIVATE_KEY }}
+          APPIMAGE_GPG_KEY_ID: ${{ secrets.APPIMAGE_GPG_KEY_ID }}
+          APPIMAGE_GPG_PASSPHRASE: ${{ secrets.APPIMAGE_GPG_PASSPHRASE }}
+          CARGO_TERM_COLOR: always
+          RUST_BACKTRACE: "1"
+        run: |
+          set -euo pipefail
+          : "${APPIMAGE_GPG_PRIVATE_KEY:?Release-candidate builds require APPIMAGE_GPG_PRIVATE_KEY}"
+          : "${APPIMAGE_GPG_KEY_ID:?Release-candidate builds require APPIMAGE_GPG_KEY_ID}"
+          : "${APPIMAGE_GPG_PASSPHRASE:?Release-candidate builds require APPIMAGE_GPG_PASSPHRASE}"
+
+          export GNUPGHOME="$RUNNER_TEMP/mechasim-gnupg"
+          install -d -m 700 "$GNUPGHOME"
+          printf '%s' "$APPIMAGE_GPG_PRIVATE_KEY" | gpg --batch --import >/dev/null
+          if ! gpg --batch --list-secret-keys "$APPIMAGE_GPG_KEY_ID" >/dev/null 2>&1; then
+            echo 'The configured AppImage GPG key ID has no matching private key.' >&2
+            exit 1
+          fi
+
+          export SIGN=1
+          export SIGN_KEY="$APPIMAGE_GPG_KEY_ID"
+          export APPIMAGETOOL_SIGN_PASSPHRASE="$APPIMAGE_GPG_PASSPHRASE"
+          export APPIMAGETOOL_FORCE_SIGN=1
+          npx --yes @tauri-apps/cli@2.13.0 build --ci --verbose
+
+          appimage=(src-tauri/target/release/bundle/appimage/*.AppImage)
+          test -s "${appimage[0]}"
+          signature=$("${appimage[0]}" --appimage-signature)
+          if [ -z "$signature" ]; then
+            echo 'The signed release candidate has no embedded AppImage signature.' >&2
+            exit 1
+          fi
+          printf 'AppImage signature embedded for configured GPG key %s.\n' "$APPIMAGE_GPG_KEY_ID"
+
+      - name: Build unsigned desktop bundle
+        if: runner.os == 'macOS' || github.ref != 'refs/heads/release/v1-candidate'
         env:
           CARGO_TERM_COLOR: always
           RUST_BACKTRACE: "1"
@@ -140,6 +242,25 @@ jobs:
             cat SHA256SUMS.txt
             sha256sum --check SHA256SUMS.txt
           )
+
+      - name: Sign Linux checksums for release candidate
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/release/v1-candidate'
+        shell: bash
+        env:
+          APPIMAGE_GPG_KEY_ID: ${{ secrets.APPIMAGE_GPG_KEY_ID }}
+          APPIMAGE_GPG_PASSPHRASE: ${{ secrets.APPIMAGE_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          : "${APPIMAGE_GPG_KEY_ID:?Release-candidate builds require APPIMAGE_GPG_KEY_ID}"
+          : "${APPIMAGE_GPG_PASSPHRASE:?Release-candidate builds require APPIMAGE_GPG_PASSPHRASE}"
+          export GNUPGHOME="$RUNNER_TEMP/mechasim-gnupg"
+          manifest="src-tauri/target/release/bundle/SHA256SUMS.txt"
+          printf '%s' "$APPIMAGE_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback \
+            --passphrase-fd 0 \
+            --local-user "$APPIMAGE_GPG_KEY_ID" \
+            --armor --detach-sign \
+            --output "${manifest}.asc" "$manifest"
+          gpg --batch --verify "${manifest}.asc" "$manifest"
 
       - name: Verify Windows installer formats
         if: runner.os == 'Windows'

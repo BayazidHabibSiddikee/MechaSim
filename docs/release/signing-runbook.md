@@ -15,10 +15,12 @@ secrets:
 - `WINDOWS_CERTIFICATE` — base64-encoded `.pfx`
 - `WINDOWS_CERTIFICATE_PASSWORD` — export password
 
-The certificate must be imported into the Windows runner's current-user store
-before `tauri build`. Verify both the MSI and NSIS outputs with `signtool
-verify /pa /v` and record the signer subject, thumbprint, timestamp, and exact
-SHA-256 hashes.
+On `release/v1-candidate`, the desktop workflow imports the certificate into the
+Windows runner's current-user store, configures Tauri's signing thumbprint and
+SHA-256 timestamping, then verifies both MSI and NSIS installers with
+Authenticode. It fails if the expected certificate is unavailable or either
+installer is unsigned or signed by another identity. Ordinary main and PR builds
+remain unsigned and do not receive signing secrets.
 
 ### macOS
 
@@ -37,15 +39,26 @@ and staple status. Do not ship a DMG that only has an ad-hoc signature.
 ### Linux
 
 Linux does not require a platform certificate, but the AppImage can carry a
-GPG signature. If used, configure the signing key only in CI, set
-`APPIMAGETOOL_FORCE_SIGN=1`, publish the public key fingerprint through the
-authenticated release site, and validate the final AppImage with the AppImage
-validator. The SHA-256 manifest remains mandatory for every format.
+GPG signature. For the release candidate configure these repository secrets:
+
+- `APPIMAGE_GPG_PRIVATE_KEY` — armored private key for the release signer
+- `APPIMAGE_GPG_KEY_ID` — exact signing key ID or fingerprint
+- `APPIMAGE_GPG_PASSPHRASE` — private-key passphrase
+
+The workflow imports this key only on the trusted `release/v1-candidate`
+branch, sets `APPIMAGETOOL_FORCE_SIGN=1`, embeds the AppImage signature, and
+creates a detached GPG signature for `SHA256SUMS.txt` (covering both `.deb` and
+AppImage). It fails if signing inputs or signature outputs are missing. Publish
+the corresponding public-key fingerprint over an authenticated channel, verify
+the detached manifest signature against that trusted key, and run the AppImage
+validator before release. AppImage does not check its embedded signature
+automatically. Ordinary main and PR builds remain unsigned.
 
 ## Release procedure
 
 1. Confirm the candidate commit, application version, and clean CI status.
-2. Confirm all required signing secrets exist without printing their values.
+2. Confirm the required Windows and Linux signing secrets exist without
+   printing their values. The `release/v1-candidate` workflow enforces them.
 3. Build on the native runner for each platform.
 4. Fail the release if any expected signature, notarization result, or checksum
    is missing.
