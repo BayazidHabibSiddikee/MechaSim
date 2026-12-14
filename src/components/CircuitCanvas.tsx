@@ -35,6 +35,17 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { exportSvgElementToPng } from '../utils/exportPng';
+
+const CANVAS_COMPONENT_LABELS: Record<string, string> = {
+  'Double-Acting Cylinder 1A': 'Cylinder 1A',
+  'Chamber A Gauge': 'Gauge A',
+  'Chamber B Gauge': 'Gauge B',
+  '5/2 Manual Valve (1V1)': 'Valve 1V1',
+  'Exhaust R (3)': 'Exhaust R',
+  'Exhaust S (5)': 'Exhaust S',
+  'Air Service Unit (FRL · 6 bar)': 'FRL · 6 bar',
+  'Compressed Air Supply (6 bar)': 'Air Supply · 6 bar',
+};
 import {
   CircuitComponent,
   CircuitConnection,
@@ -3335,6 +3346,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
             const cx = comp.x + comp.width / 2;
             const cy = comp.y + comp.height / 2;
             const rot = comp.rotation || 0;
+            const canvasLabel = CANVAS_COMPONENT_LABELS[comp.name] ?? comp.name;
             const clickableValve = isActuatable(comp.type);
             const sensorStatus = getSensorConnectionStatus(comp, connections, simState);
             const heatComp = heatMapEnabled ? heatAnalysis.compMap[comp.id] : undefined;
@@ -3850,9 +3862,9 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                 {showPinLabels && comp.type !== 'text_label' && comp.type !== 'sticky_note' && (
                   <>
                     <rect
-                      x={cx - comp.name.length * 3.2 - 4}
+                      x={cx - canvasLabel.length * 3.2 - 4}
                       y={cy + (Math.abs(rot) % 180 !== 0 ? comp.width : comp.height) / 2 + (comp.type === 'plc_8i8o' ? 24 : MCU_TYPES.has(comp.type) ? 19 : 16) - 12}
-                      width={comp.name.length * 6.4 + 8}
+                      width={canvasLabel.length * 6.4 + 8}
                       height={16}
                       rx={4}
                       fill="#F8FAFC"
@@ -3875,7 +3887,7 @@ export const CircuitCanvas: React.FC<CircuitCanvasProps> = ({
                     paintOrder="stroke"
                     pointerEvents="none"
                   >
-                    {comp.name}
+                    {canvasLabel}
                     </text>
                   </>
                 )}

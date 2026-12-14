@@ -14,6 +14,8 @@ test('fresh workspace opens with a clean unselected design', async ({ page }) =>
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Inspector' })).toBeVisible();
   await expect(page.getByText(/Click any component or wire on the canvas to view live readings/)).toBeVisible();
+  await expect(page.locator('[data-testid="component-name-label"]').filter({ hasText: /^Cylinder 1A$/ })).toHaveCount(1);
+  await expect(page.locator('[data-testid="component-name-label"]').filter({ hasText: /^Double-Acting Cylinder 1A$/ })).toHaveCount(0);
 });
 
 test('an unselected startup lets users select and edit parts normally', async ({ page }) => {
