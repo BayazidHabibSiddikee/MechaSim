@@ -87,7 +87,13 @@ jobs:
           node-version: 22.x
       - name: Install pinned ngspice
         run: |
-          sudo apt-get update
+          # The hosted image's third-party Microsoft feed can intermittently
+          # return 403. Update Ubuntu package indexes only; ngspice comes from
+          # the Ubuntu archive and remains pinned below.
+          sudo apt-get update \
+            -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" \
+            -o Dir::Etc::sourceparts="-" \
+            -o APT::Get::List-Cleanup="0"
           sudo apt-get install --yes "ngspice=${NGSPICE_PACKAGE_VERSION}"
           sudo apt-mark hold ngspice
           ngspice -v | grep -F "ngspice-${NGSPICE_VERSION}"
