@@ -36,6 +36,35 @@ test('fresh workspace opens one design and leaves the example labs available on 
   await expect(tabs).toHaveCount(8);
 });
 
+test('persists an imported circuit across a desktop-style relaunch', async ({ page }) => {
+  const circuit: CircuitData = {
+    name: 'Desktop Persistence Reference',
+    mode: 'electrical',
+    components: [
+      component('persisted_source', 'dc_supply', 120, { voltage: 12, running: true }),
+      component('persisted_load', 'lamp', 340, { resistance: 24 }),
+    ],
+    connections: [
+      { id: 'persisted_positive', from_component: 'persisted_source', from_port: '+', to_component: 'persisted_load', to_port: 'A', points: [] },
+    ],
+  };
+
+  // Playwright gives each test a fresh browser context, so this exercises the real IndexedDB store.
+  await page.goto('/');
+  await page.waitForTimeout(1200);
+  await page.locator('input[type="file"][multiple]').first().setInputFiles({
+    name: 'desktop-persistence-reference.ct',
+    mimeType: 'application/json',
+    buffer: Buffer.from(serializeCtFile(circuit)),
+  });
+  await expect(page.getByTestId('canvas-component-persisted_source')).toBeVisible();
+  await page.waitForTimeout(1500);
+
+  await page.reload();
+  await expect(page.getByTestId('canvas-component-persisted_source')).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('canvas-component-persisted_load')).toBeVisible();
+});
+
 test('Run starts the ESP32-CAM preview and updates the connected simulated OLED live', async ({ page }) => {
   await page.context().grantPermissions(['camera']);
   await page.goto('/');
