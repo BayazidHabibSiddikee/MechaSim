@@ -48,7 +48,7 @@ retention of user data.
 | Linux x64 `.deb` | Install/launch/uninstall on GitHub runner | Pending | N/A for v1; no prior desktop release | Pending |
 | Linux x64 AppImage | Launch on GitHub runner; install/uninstall not applicable | Pending | N/A for v1; no prior desktop release | Pending |
 | macOS Apple Silicon DMG | Bundle check only | Pending | N/A for v1; no prior desktop release | Pending |
-| macOS Intel DMG | Not yet built in the current pipeline | Pending | N/A for v1; no prior desktop release | Pending |
+| macOS Intel DMG | Bundle built and checked on GitHub runner; clean-machine install/launch not performed | Pending | N/A for v1; no prior desktop release | Pending |
 
 Do not set `MECHASIM_PUBLIC_RELEASE_APPROVED=clean-machine-qualified` until all
 applicable clean-machine checks and signatures are recorded for the exact final
