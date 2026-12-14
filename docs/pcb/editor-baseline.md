@@ -1,6 +1,6 @@
 # PCB Studio capability baseline
 
-Checked against `main` at `9ad9328` on 2026-12-14. This is an in-app PCB
+Checked against `main` at `018fca0` on 2026-12-14. This is an in-app PCB
 editor and verification workflow with explicit fabrication limits; it should
 not be described as a full KiCad replacement.
 
@@ -27,7 +27,7 @@ need release acceptance checks.
 The browser suite in the current main CI exercises board creation, footprint
 placement and persistence, manual same-net routing, waypoint routing,
 connectivity warnings, Gerber export blocking, and portable KiCad project
-download. The latest integrated main CI run is [49193050279](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49193050279).
+download. The latest integrated main CI run is [49195620227](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49195620227), with the PCB editing additions from PR #64.
 
 The repository includes KiCad CLI 10.0.8 validation evidence for selected
 generated review fixtures: zero DRC violations, unconnected pads, and footprint
