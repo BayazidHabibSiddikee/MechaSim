@@ -2,30 +2,32 @@
 
 Updated 2026-12-14. This record separates GitHub runner checks from public
 release qualification. The current `main` candidate is commit
-`a9f0c43d776faa7b6d52c68e7957995f1610a0e8` (PR #89), version `1.0.0`.
+`83a664a1389210341825f0b9afc460710ffe9b5e` (PRs #90 and #91), version `1.0.0`.
 
 ## Current main candidate
 
 | Gate | Evidence / status |
 | --- | --- |
-| Source | `a9f0c43d776faa7b6d52c68e7957995f1610a0e8`, MechaSim `1.0.0`. |
-| Main CI | [Run 49231175579](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49231175579) — Node 22, Node 24, Chromium, and pinned ngspice 45.2 checks passed on this exact commit. |
-| Desktop runtime | [Run 49231175500](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49231175500) — Tauri checks and Linux/Windows/macOS package/lifecycle checks passed on this exact commit. |
-| Cross-platform compatibility | [Run 49231175498](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49231175498) — passed on this exact commit. |
-| Linux x64 CI archive | 282,516,803 bytes; archive SHA-256 `de8143d9cbb7c94757da4cb3f501c7925eb79d9cce5281bebdec23b1cb91385f`; [temporary artifact 16725641686](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16725641686/zip). Contains unsigned `.deb` and AppImage test packages. |
-| Windows x64 CI archive | 9,337,932 bytes; archive SHA-256 `7202853ac44aadb9c10dd71232a378a107f16636cc18493ffd7bc5534feae055`; [temporary artifact 16726065251](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16726065251/zip). Contains unsigned MSI and NSIS test packages. |
-| macOS CI archive | 19,824,818 bytes; archive SHA-256 `98391bd446ceeaa418755890954709060601e9eec3544a34d45e11f9d0d50365`; [temporary artifact 16725483711](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16725483711/zip). Current workflow built the default macOS architecture; it does not yet provide separate Intel and Apple Silicon public DMGs. |
-| Artifact expiry | 2027-03-14. These are temporary CI artifacts, not official downloads. |
-| Signing | **Not qualified.** No organization signing identities were configured when these artifacts were created. Windows and macOS are unsigned; Linux is not authenticated for public distribution. |
-| Clean-machine lifecycle | Linux `.deb` install/launch/uninstall, AppImage launch, and Windows MSI/NSIS install/launch/uninstall passed on GitHub runners. These checks do not establish clean-machine user-data persistence. macOS app/DMG bundle checks passed but no clean-machine installation qualification exists. |
-| Public release | **No official MechaSim v1.0.0 release exists yet.** The current workflow changes add a gated, signed tag-release path; a GitHub release is created only after signing and qualification gates pass. |
+| Source | `83a664a1389210341825f0b9afc460710ffe9b5e`, MechaSim `1.0.0`; includes the gated release pipeline and MCP six-cylinder demo. |
+| Main CI | [Run 49251146845](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49251146845) — Node 22, Node 24, Chromium, pinned ngspice 45.2, and GitGuardian passed on this exact commit. |
+| Desktop runtime | [Run 49251147047](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49251147047) — Rust checks and target-specific bundle/lifecycle checks passed for Windows x64, Linux x64, macOS Apple Silicon, and macOS Intel. The signed publish job was skipped because this was a main-branch validation run, not a release tag. |
+| Cross-platform compatibility | [Run 49251146838](https://github.com/BayazidHabibSiddikee/MechaSim/actions/runs/49251146838) — Windows, Linux, and macOS checks passed on this exact commit. |
+| Linux x64 CI archive | 282,525,249 bytes; GitHub artifact SHA-256 `d57515d039b71d7cfd123b862302d55c69fc85ffe087f6f8085752fec7af393d`; [temporary artifact 16734403005](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16734403005/zip). Contains unsigned `.deb` and AppImage test packages. |
+| Windows x64 CI archive | 9,338,928 bytes; GitHub artifact SHA-256 `ac19127fd4842ac902ed7214ca54ac5c952ebc9b0b11a23a236c2a636ef93715`; [temporary artifact 16733702812](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16733702812/zip). Contains unsigned MSI and NSIS test packages. |
+| macOS Apple Silicon archive | 19,825,003 bytes; GitHub artifact SHA-256 `149bf2ab806118171adfdf7609f52a04b75273e9f3cabbffb50fefe27cc5ded2`; [temporary artifact 16733892607](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16733892607/zip). Contains an unsigned Apple Silicon app/DMG bundle. |
+| macOS Intel archive | 19,852,075 bytes; GitHub artifact SHA-256 `72066838aaf1374ada434d5ef7e7d3cadd34ef017b83c64dc0afe4ae35595fcb`; [temporary artifact 16735225616](https://api.github.com/repos/BayazidHabibSiddikee/MechaSim/actions/artifacts/16735225616/zip). Contains an unsigned Intel app/DMG bundle. |
+| Artifact expiry | 2027-03-14. These temporary CI artifacts are build/test evidence, not official downloads. |
+| Signing | **Not qualified.** No repository-level Windows, Apple, or Linux signing secrets or verified Linux fingerprint variable are configured. These bundles are unsigned and are not authenticated for public distribution. |
+| Runner lifecycle | Linux `.deb` install/launch/purge, AppImage launch, and Windows MSI/NSIS install/launch/uninstall passed on fresh GitHub-hosted runners. macOS app/DMG artifacts were built and checked, but not installed/launched on clean macOS machines. Runner checks do not verify saved project/settings persistence or manual upgrade behavior. |
+| Public release | **No official MechaSim v1.0.0 release exists.** The repository’s older `FluidSim_v1.0.0` release is legacy conversion material, not a MechaSim desktop release. The signed tag-release path remains fail-closed until signing and qualification gates pass. |
 
 ## Release decision
 
 The tested CI bundles are useful for internal evaluation and demos. They are
 not yet suitable to present as official public downloads: they are unsigned,
-macOS does not yet have a separate Intel package, and first-install
-project/settings persistence has not been verified on clean machines.
+and project/settings persistence across first install and manual upgrade has
+not been verified on clean machines. Windows, Linux, Apple Silicon, and Intel
+macOS bundle generation now passes CI.
 
 MechaSim v1 does not include automatic in-app updates. Users will install later
 versions manually. The web workbench and marketing site are separate from the
@@ -46,7 +48,7 @@ retention of user data.
 | Linux x64 `.deb` | Install/launch/uninstall on GitHub runner | Pending | N/A for v1; no prior desktop release | Pending |
 | Linux x64 AppImage | Launch on GitHub runner; install/uninstall not applicable | Pending | N/A for v1; no prior desktop release | Pending |
 | macOS Apple Silicon DMG | Bundle check only | Pending | N/A for v1; no prior desktop release | Pending |
-| macOS Intel DMG | Not yet built in the current pipeline | Pending | N/A for v1; no prior desktop release | Pending |
+| macOS Intel DMG | Bundle built and checked on GitHub runner; clean-machine install/launch not performed | Pending | N/A for v1; no prior desktop release | Pending |
 
 Do not set `MECHASIM_PUBLIC_RELEASE_APPROVED=clean-machine-qualified` until all
 applicable clean-machine checks and signatures are recorded for the exact final
