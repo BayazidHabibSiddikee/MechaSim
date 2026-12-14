@@ -509,6 +509,51 @@ jobs:
             shasum -a 256 -c SHA256SUMS.txt
           )
 
+      - name: Install and launch macOS application from disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmgs=(src-tauri/target/${{ matrix.rust_target }}/release/bundle/dmg/*.dmg)
+          test -s "${dmgs[0]}"
+          mount_point="$RUNNER_TEMP/mechasim-dmg"
+          applications="$RUNNER_TEMP/mechasim-applications"
+          installed_app="$applications/MechaSim.app"
+          mkdir -p "$mount_point" "$applications"
+          hdiutil attach -readonly -nobrowse -quiet -mountpoint "$mount_point" "${dmgs[0]}"
+          cleanup() {
+            osascript -e 'tell application "MechaSim" to quit' >/dev/null 2>&1 || true
+            hdiutil detach "$mount_point" -quiet >/dev/null 2>&1 || true
+            rm -rf "$installed_app" "$mount_point"
+          }
+          trap cleanup EXIT
+          mounted_apps=("$mount_point"/*.app)
+          if [[ ! -d "${mounted_apps[0]}" ]]; then
+            echo 'The macOS disk image does not contain an application bundle.' >&2
+            exit 1
+          fi
+          ditto "${mounted_apps[0]}" "$installed_app"
+          executable="$installed_app/Contents/MacOS/mechasim"
+          test -s "$executable"
+          open -n "$installed_app"
+          launched=false
+          for ((attempt = 0; attempt < 30; attempt++)); do
+            if pgrep -f "$executable" >/dev/null; then
+              launched=true
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$launched" != true ]]; then
+            echo 'MechaSim did not start from the installed macOS application bundle.' >&2
+            exit 1
+          fi
+          sleep 5
+          if ! pgrep -f "$executable" >/dev/null; then
+            echo 'MechaSim exited during the macOS first-launch smoke test.' >&2
+            exit 1
+          fi
+
       - name: Verify macOS signing and notarization
         if: runner.os == 'macOS' && (github.ref == 'refs/heads/release/v1-candidate' || startsWith(github.ref, 'refs/tags/v'))
         shell: bash
