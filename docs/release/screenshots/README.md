@@ -39,10 +39,22 @@ reconstructs and validates the saved MTE 3205 example, imports the result, and
 starts the pneumatic/PLC simulation. The tool-call panel is a video overlay,
 not part of the MechaSim interface.
 
-The 70-second AI-assisted H.264 promotional demo is [docs/ai-assisted-circuit-demo.mp4](../../ai-assisted-circuit-demo.mp4).
+The 60-second AI-assisted H.264 promotional demo is [docs/ai-assisted-circuit-demo.mp4](../../ai-assisted-circuit-demo.mp4).
 It time-lapses a live Codex session invoking the local MCP server, importing the
 validated `.ct` export, and running the circuit. The floating call panel is a
 video overlay, not part of the application. It is not a ChatGPT UI recording.
 The earlier prepared MCP workflow is [docs/demo.mp4](../../demo.mp4).
+
+## Six-cylinder packaging example
+
+![MTE 3205 six-cylinder pneumatic packaging circuit running after Codex MCP import](./ai-six-cylinder-mcp-build.png)
+
+The 20-second H.264 promotional demo is
+[docs/ai-assisted-six-cylinder-codex-demo.mp4](../../ai-assisted-six-cylinder-codex-demo.mp4).
+It records a live Codex CLI session using the MCP server to discover and load
+the MTE 3205 example, validate and export 61 components and 94 connections,
+import the `.ct` file, actuate Start Cycle, and run the pneumatic PLC simulation.
+The call panel is a video overlay, not application UI; the recording is not a
+ChatGPT interface.
 The PCB view labels geometric DRC limitations; it does not claim full electrical
 connectivity validation or fabrication readiness.

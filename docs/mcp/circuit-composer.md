@@ -46,12 +46,15 @@ not a signed desktop installer or an independent circuit-accuracy claim.
 For a live AI-assisted six-cylinder session, configure the Codex CLI and run
 `npm run record:ai-six-cylinder-demo --
 docs/ai-assisted-six-cylinder-codex-demo.mp4`. Codex selects the MTE 3205
-example through the local MCP tools, validates and exports it, and the recorder
-imports and runs it in the UI. The video overlay is based on the actual Codex
-MCP event stream and is not part of the application UI.
+example through the local MCP tools, validates and exports its 61 components
+and 94 connections, and the recorder imports it, actuates Start Cycle, and
+runs it in the UI. The video overlay follows actual Codex MCP events and is not
+part of the application UI. The capture ends on a clean simulation screenshot.
 
 [Watch the time-lapsed Codex/MCP session](../ai-assisted-six-cylinder-codex-demo.mp4):
 the built-in six-cylinder packaging design is loaded and validated through MCP,
-then imported into MechaSim and run. The video uses Codex CLI, not a ChatGPT UI.
+then imported into MechaSim, actuated, and run. The video uses Codex CLI, not a
+ChatGPT UI. A separate [granular MCP reconstruction](../six-cylinder-mcp-packaging-demo.mp4)
+shows the example being built from component and wire tool calls.
 
 ![MTE 3205 six-cylinder packaging circuit loaded and running in MechaSim](../release/screenshots/ai-six-cylinder-mcp-build.png)

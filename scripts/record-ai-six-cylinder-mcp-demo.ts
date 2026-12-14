@@ -164,14 +164,19 @@ async function main() {
     await updateOverlay('Codex AI circuit imported', 'MTE 3205 · pneumatic · PLC 16I/16O', '61 components · 94 connections · schema valid', 61, 94);
     await page.waitForTimeout(2200);
     const video = page.video();
-    await startCycle.click();
     await page.getByRole('button', { name: 'Run', exact: true }).click();
+    await page.getByTestId('tool-toggle-button').click();
+    await startCycle.click();
+    await page.waitForFunction(() => document.querySelector('footer')?.textContent?.includes('Start Cycle (I0.0) → ACTUATED'));
     if (!(await page.getByRole('button', { name: 'Pause', exact: true }).isVisible())) {
       throw new Error('The circuit did not enter the running state after pressing Run');
     }
-    await updateOverlay('Codex selected and ran the packaging line', 'Six pneumatic cylinders · sequential PLC cycle started', 'Codex → MCP → validated .ct → MechaSim', 61, 94);
+    await updateOverlay('Codex AI started the packaging line', 'Actuated Start Cycle · six pneumatic cylinders · PLC simulation', 'Codex → MCP → validated .ct → MechaSim', 61, 94);
     await page.waitForTimeout(12_000);
     await page.waitForTimeout(1800);
+    await page.evaluate(() => document.getElementById('ai-six-cylinder-overlay')?.remove());
+    await page.waitForTimeout(900);
+    await page.screenshot({ path: resolve(repo, 'docs/release/screenshots/ai-six-cylinder-mcp-build.png') });
 
     await context.close();
     if (!video) throw new Error('Playwright did not create a video recording');
@@ -184,7 +189,7 @@ async function main() {
       '-r', '30', '-c:v', 'libx264',
       '-pix_fmt', 'yuv420p', '-crf', '23', '-preset', 'fast', '-movflags', '+faststart', output,
     ]);
-    console.log(JSON.stringify({ output, model: 'gpt-6.2-sol', components: 61, connections: 94, validated, aiSession: true, speed: 'time-lapse' }));
+    console.log(JSON.stringify({ output, model: 'gpt-6.2-sol', components: 61, connections: 94, validated, aiSession: true, startCycleActuated: true, speed: 'time-lapse' }));
   } finally {
     await browser?.close();
     if (agent && agent.exitCode === null && !agent.killed) agent.kill('SIGTERM');
