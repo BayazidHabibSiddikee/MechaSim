@@ -3,6 +3,12 @@
 Run `npm ci` and then `npm run mcp:serve` from the repository root to start the
 MechaSim MCP server over stdio. Configure an MCP client to launch that command.
 
+AI clients can discover and load a built-in design with `list_circuit_examples`
+and `load_circuit_example`. The latter replaces the current draft with a
+schema-validated template while preserving its component geometry, properties,
+and wire routing. Use `validate_circuit` and `export_circuit` before importing
+the resulting `.ct` file into the workbench.
+
 The circuit draft tools are stateful within one server session:
 
 1. `list_components` to discover component types and port labels. The response
@@ -36,3 +42,16 @@ It starts a real Codex session against the local MechaSim MCP server, records
 the calls and app import, then runs the circuit. The video is time-lapsed and
 its overlay is part of the recording, not the app UI. It is a browser recording,
 not a signed desktop installer or an independent circuit-accuracy claim.
+
+For a live AI-assisted six-cylinder session, configure the Codex CLI and run
+`npm run record:ai-six-cylinder-demo --
+docs/ai-assisted-six-cylinder-codex-demo.mp4`. Codex selects the MTE 3205
+example through the local MCP tools, validates and exports it, and the recorder
+imports and runs it in the UI. The video overlay is based on the actual Codex
+MCP event stream and is not part of the application UI.
+
+[Watch the time-lapsed Codex/MCP session](../ai-assisted-six-cylinder-codex-demo.mp4):
+the built-in six-cylinder packaging design is loaded and validated through MCP,
+then imported into MechaSim and run. The video uses Codex CLI, not a ChatGPT UI.
+
+![MTE 3205 six-cylinder packaging circuit loaded and running in MechaSim](../release/screenshots/ai-six-cylinder-mcp-build.png)
