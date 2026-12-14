@@ -5527,9 +5527,9 @@ void loop() {
             title: 'ESP32-CAM -> SSD1306 OLED',
             note_color: 'cyan',
             text:
-              '1. In the simulator, open Hardware Lab and choose Start PC Camera; allow camera access. Press Run to show its low-resolution monochrome preview on the simulated OLED.\n\n' +
+              '1. Press Run and allow PC camera access to show a low-resolution monochrome preview on the simulated OLED. To select another camera or start it separately, open Hardware Lab and choose Start PC Camera.\n\n' +
               '2. The bundled firmware captures grayscale frames from a real AI-Thinker OV2640 and draws a 128×64 preview on a physical SSD1306. It uses the Arduino ESP32 core and does not need an external OLED graphics library.\n\n' +
-              '3. Wire the OLED to 3V3/GND, SDA GPIO15 and SCL GPIO14 at address 0x3C. The flash switch goes from 3V3 to GPIO13; do not use GPIO12 because it is a boot-strapping pin. No RTSP stream is implemented.',
+              '3. The in-app preview uses your PC webcam as a simulated camera source; it does not emulate OV2640 sensor hardware. Wire a physical OLED to 3V3/GND, SDA GPIO15 and SCL GPIO14 at address 0x3C. The flash switch goes from 3V3 to GPIO13; do not use GPIO12 because it is a boot-strapping pin. No RTSP stream is implemented.',
           },
         },
       ],

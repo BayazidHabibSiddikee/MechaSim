@@ -72,6 +72,7 @@ class CameraStreamBus {
   private sampleTimer: number | null = null;
   private prevLuma: Uint8Array | null = null;
   private lastSampleTimeMs = 0;
+  private cameraRequestGeneration = 0;
 
   getState(): CameraBusState {
     return this.state;
@@ -147,6 +148,7 @@ class CameraStreamBus {
     }
 
     this.stopCamera(false);
+    const requestGeneration = ++this.cameraRequestGeneration;
     this.emit({ status: 'requesting', error: null });
 
     try {
@@ -166,6 +168,11 @@ class CameraStreamBus {
         video: videoConstraints,
         audio: false,
       });
+
+      if (requestGeneration !== this.cameraRequestGeneration) {
+        for (const staleTrack of stream.getTracks()) staleTrack.stop();
+        return false;
+      }
 
       this.mediaStream = stream;
       const track = stream.getVideoTracks()[0];
@@ -202,6 +209,7 @@ class CameraStreamBus {
       this.startSamplingLoop();
       return true;
     } catch (err) {
+      if (requestGeneration !== this.cameraRequestGeneration) return false;
       const name = (err as { name?: string })?.name ?? '';
       const msg = (err as { message?: string })?.message ?? 'Unable to access PC camera';
       const denied = name === 'NotAllowedError' || name === 'PermissionDeniedError';
@@ -216,6 +224,7 @@ class CameraStreamBus {
   }
 
   stopCamera(emitIdle = true): void {
+    this.cameraRequestGeneration += 1;
     if (this.sampleTimer !== null && typeof window !== 'undefined') {
       window.clearInterval(this.sampleTimer);
       this.sampleTimer = null;
