@@ -183,3 +183,10 @@
 - **Fix**: Render the SPICE analysis toolbar only for Electronics and All Systems modes. Hydraulic and Pneumatic still use their normal simulation controls.
 - **Regression coverage**: Added a browser case that verifies toolbar absence in Pneumatic/Hydraulic and presence in Electronics/All Systems. Updated the SPICE viewport and empty-circuit SPICE browser cases to explicitly enter Electronics mode.
 - **Validation**: TypeScript, production build, 89 Vitest files / 678 tests, the focused workspace-mode browser case, and 36 Chromium cases spanning wire selection, Actuate in 2D/3D/split, SPICE, PCB editing/DRC, text editing/right-drag pan, and ESP32-CAM-to-OLED preview all passed. Vite still emits its existing >500 kB entry-chunk advisory.
+
+## Session 20 — Cross-Platform Public Desktop Release Pipeline
+- **Release goal**: Provide official, signed download assets for Windows x64, Linux x64, macOS Intel, and Apple Silicon. Video and marketing-site work are outside this release task.
+- **Pipeline changes**: Split macOS architecture builds onto native Intel/Apple Silicon runners; pass explicit Rust targets and use Tauri's target-specific bundle output paths. Add macOS Developer ID signing/notarization and verification, Windows Authenticode and Linux AppImage/manifest signatures for tagged release builds, checksums, and a GitHub release assembly job.
+- **Fail-closed release controls**: A release tag must match the app version and exact tested `main` commit. Publish requires a configured independently verified Linux GPG fingerprint and `MECHASIM_PUBLIC_RELEASE_APPROVED=clean-machine-qualified`. No automatic updater is included.
+- **Documentation**: Add v1.0.0 release notes and refresh signing/qualification docs against main `a9f0c43d`. Temporary CI bundles remain explicitly labeled unsigned test artifacts.
+- **Validation**: Pending workflow lint, local project checks, and GitHub Actions on the focused branch. Organization signing credentials and clean-machine lifecycle evidence are unavailable in this worktree; public release remains blocked until the owner supplies/configures them and the qualification record is completed.
