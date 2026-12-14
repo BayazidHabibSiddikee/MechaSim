@@ -28,9 +28,11 @@ candidates, not signed public installers.
    Apple Developer identity, then verify Gatekeeper acceptance on a clean Mac.
 4. Record SHA-256 checksums for every published installer.
 5. On clean Windows, Linux, and macOS machines, test installation and first launch.
-6. Manually install a newer signed version over an existing installation on each
-   platform and verify that projects, settings, and expected configuration data
-   are preserved. This is a manual upgrade test, not an in-app updater test.
+6. There is no earlier MechaSim desktop release, so an upgrade-over-previous-
+   release test is not applicable to v1. On a later update, install the new signed
+   version over the immediately previous MechaSim release and verify that projects,
+   settings, and expected configuration data are preserved. Do not describe this
+   manual install as an in-app updater test.
 7. Uninstall on each platform and verify expected application cleanup without
    deleting user data that the product promises to preserve.
 8. Automatic updates are explicitly deferred from the v1 desktop release. Do not
