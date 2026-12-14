@@ -4,6 +4,7 @@ test('reports an invalid SPICE circuit and reopens the waveform window', async (
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('/');
+  await page.getByRole('combobox', { name: 'Simulation mode' }).selectOption('electrical');
   await page.getByTestId('spice-analysis-mode-select').selectOption('op');
   await page.getByTestId('toolbar-run-spice-btn').click();
   await expect(page.getByTestId('waveform-error-banner')).toContainText('No electrical SPICE elements', { timeout: 30000 });

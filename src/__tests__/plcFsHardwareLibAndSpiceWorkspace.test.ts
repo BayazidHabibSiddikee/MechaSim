@@ -198,12 +198,12 @@ describe('PLC Filesystem Tabs, Hardware Left Libraries & SPICE/PCB Main Workspac
     expect(html).not.toContain('Realism');
   });
 
-  it('renders PCB Studio separately in header and mounts SPICE Analysis Toolbar inside the 2D/3D editor', () => {
+  it('renders PCB Studio separately and keeps SPICE controls out of the default pneumatic editor', () => {
     installMockWindow();
     const appHtml = renderToStaticMarkup(React.createElement(App));
     expect(appHtml).toContain('data-testid="header-open-pcb-btn"');
     expect(appHtml).toContain('PCB Studio');
-    expect(appHtml).toContain('data-testid="spice-analysis-toolbar"');
+    expect(appHtml).not.toContain('data-testid="spice-analysis-toolbar"');
 
     const analogPreset =
       CIRCUIT_PRESETS.find((p) => p.id === 'elec_spice_ce_amp') ?? CIRCUIT_PRESETS[0];

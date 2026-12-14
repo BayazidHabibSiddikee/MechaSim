@@ -176,3 +176,10 @@
 - **Regression coverage**: Added checks that the catalog exceeds 100 entries, pages do not overlap, total is uncapped, and the final page has correct continuation metadata; added direct-input normalization checks.
 - **Documentation**: Updated the MCP circuit-composer guide with page traversal instructions.
 - **Validation**: TypeScript, full Vitest (89 files / 678 tests), production build, pinned ngspice 45.2 (4 fixtures), and full Chromium E2E (41 tests) passed locally. Re-ran the live Codex MCP workflow to build and import a 24 V / 48 Ω resistor circuit, then recorded the UI: 1600×900 H.264, 25 fps, 60.52 s.
+
+## Session 19 — Domain-Scoped SPICE Controls
+- **Finding**: A manual UI inspection showed the pneumatic workspace displaying the separate SPICE analysis toolbar alongside the general simulation controls. This exposed irrelevant SPICE run/graph controls in hydraulic and pneumatic designs and could make wire selection appear coupled to SPICE.
+- **Reproduction**: On a fresh Chromium page in Pneumatic mode, clicking a wire selected it without opening the waveform window. The reported direct graph launch was not reproduced; SPICE probe mode is off by default and a probe must be explicitly armed. The unrelated SPICE toolbar was present on that same pneumatic screen.
+- **Fix**: Render the SPICE analysis toolbar only for Electronics and All Systems modes. Hydraulic and Pneumatic still use their normal simulation controls.
+- **Regression coverage**: Added a browser case that verifies toolbar absence in Pneumatic/Hydraulic and presence in Electronics/All Systems. Updated the SPICE viewport and empty-circuit SPICE browser cases to explicitly enter Electronics mode.
+- **Validation**: TypeScript, production build, 89 Vitest files / 678 tests, the focused workspace-mode browser case, and 36 Chromium cases spanning wire selection, Actuate in 2D/3D/split, SPICE, PCB editing/DRC, text editing/right-drag pan, and ESP32-CAM-to-OLED preview all passed. Vite still emits its existing >500 kB entry-chunk advisory.
