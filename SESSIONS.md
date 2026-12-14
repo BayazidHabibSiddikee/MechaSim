@@ -176,3 +176,9 @@
 - **Regression coverage**: Added checks that the catalog exceeds 100 entries, pages do not overlap, total is uncapped, and the final page has correct continuation metadata; added direct-input normalization checks.
 - **Documentation**: Updated the MCP circuit-composer guide with page traversal instructions.
 - **Validation**: TypeScript, full Vitest (89 files / 678 tests), production build, pinned ngspice 45.2 (4 fixtures), and full Chromium E2E (41 tests) passed locally. Re-ran the live Codex MCP workflow to build and import a 24 V / 48 Ω resistor circuit, then recorded the UI: 1600×900 H.264, 25 fps, 60.52 s.
+
+## Session 19 — Current Desktop Candidate Evidence
+- **Finding**: The desktop qualification report still pointed to the pre-pagination candidate and three-month-old artifact IDs even though PR #86 had merged and new Windows/Linux/macOS bundle artifacts were available.
+- **Fix**: Updated `docs/release/desktop-qualification.md` to the exact current `main` commit `9f9c0e6`, its three successful post-merge workflow runs, fresh artifact IDs, byte sizes and GitHub archive digests, and the current Vercel status after Business PR #15.
+- **Release gates**: Kept Windows/Linux installer signing and clean real-machine first-install persistence/lifecycle qualification marked open. CI runner install/launch/uninstall evidence remains labeled as CI evidence only.
+- **Validation**: Compared all run IDs, conclusions, artifact metadata and Vercel statuses against live GitHub records. Documentation diff passes `git diff --check`.
